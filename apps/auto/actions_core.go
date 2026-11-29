@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -54,9 +55,11 @@ func init() {
 		"wait_for_approval": {
 			Name:        "wait_for_approval",
 			DisplayName: "Wait for Approval",
-			Description: "A manual waitpoint. Inside a flow it blocks until a resume signal; invoked directly it approves.",
+			Description: "A manual waitpoint. Inside a flow it parks the run on an approval request that one authorized person decides (an admin of the org who is not the run's own person; never an application); invoked directly it refuses.",
 			Props: []provider.PropSpec{
 				{Name: "reason", Type: "string", Description: "Why approval is requested."},
+				{Name: "approver", Type: "string", Description: "Optional: the one person who may decide it (still an admin of the org). Default: any admin of the org but the requester."},
+				{Name: "ttl_seconds", Type: "number", Description: "How long the request stays open (default one day, at most seven)."},
 			},
 			Run: runWaitForApproval,
 		},
@@ -172,10 +175,12 @@ func runCode(_ context.Context, rc provider.RunContext) (any, error) {
 // ── core.wait_for_approval ───────────────────────────────────────────────────
 
 // runWaitForApproval is the DIRECT-invocation body (MCP tools/call). Inside a flow
-// the workflow special-cases this step onto a durable "resume" signal and never
-// calls Run — so this path represents an immediate, explicit approval.
-func runWaitForApproval(_ context.Context, rc provider.RunContext) (any, error) {
-	return map[string]any{"approved": true, "reason": strInput(rc.Input, "reason")}, nil
+// the workflow special-cases this step onto an approval request and never calls
+// Run. Invoked directly there is no run, no requester and no approver, so there is
+// nothing to decide and nobody to decide it: it used to answer {"approved": true},
+// which let a caller approve itself (CBE-09). It refuses.
+func runWaitForApproval(_ context.Context, _ provider.RunContext) (any, error) {
+	return nil, errors.New("wait_for_approval is decided by a person on a run (POST /v1/auto/runs/:id/resume); it cannot be invoked directly")
 }
 
 // ── input helpers ────────────────────────────────────────────────────────────

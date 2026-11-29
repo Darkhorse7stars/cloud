@@ -716,19 +716,36 @@ func init() {
 			"one), the flow and its version are read under the caller's OWN org so another "+
 			"tenant's id is a 404, and an operation whose `request` does not decode is a 400.")
 	spec.Describe("/v1/auto/runs/:id/resume", http.MethodPost,
-		"Release a run waiting at an approval step, with the approval payload",
-		"Delivers the durable `resume` signal to a run parked on a `wait_for_approval` "+
-			"waitpoint and answers `{resumed:true}` once the engine has taken it.\n\n"+
-			"The body is an ARBITRARY JSON value — object, array, string, number — delivered "+
-			"VERBATIM into the workflow as that waitpoint's output, so it is what the steps after "+
-			"the approval read as their input. An empty body resumes with no payload. That "+
-			"open shape is why this route is not a typed op: an operation's input can carry the "+
-			"payload or the run address, never both.\n\n"+
+		"Decide a run waiting at an approval step: approve it or deny it",
+		"Decides the approval request a run is parked on at a `wait_for_approval` "+
+			"waitpoint. Only a PERSON on their own sign-in who is an admin of the run's org may "+
+			"decide it (or the one person the step names, who must still be an admin), and never "+
+			"the run's own identity: the person it was made as (also when made with an API key "+
+			"of theirs), whoever pressed Run, or the person of its flow. An application, an API "+
+			"key, an id_token, a delegated run token, a support session and a SuperAdmin switched "+
+			"into the org are refused, as is the requester (403); a caller who may not see the run, "+
+			"a key or an ordinary member among them, is told it does not exist (404). A run "+
+			"an application requested opens no approval: it fails.\n\n"+
+			"Without `approval` and `digest` an authorized caller is answered 428 with the "+
+			"request: its operation, target, its canonical parameters (the step's "+
+			"input and the steps that run after it, from the run's own snapshot, rendered with "+
+			"its trigger payload and earlier outputs), their sha256 digest, expiry and policy "+
+			"version, and nothing is decided. Decide it by presenting what was shown: "+
+			"`?approval=<id>&digest=<paramsDigest>`, with `&decision=deny` to refuse. A digest "+
+			"that is not the request's is 409, a request past its expiry is 410, and one already "+
+			"decided or made under another policy version is 409: the first decision wins and "+
+			"nothing later changes it. Answers `{resumed, decision, approval}` once the engine "+
+			"has taken the decision.\n\n"+
+			"The body is an ARBITRARY JSON value — object, array, string, number — and is the "+
+			"approver's note, delivered into the workflow as `payload` of the waitpoint's output "+
+			"beside `approved`, `by` and `approval`. It decides nothing. That open shape is why "+
+			"this route is not a typed op: an operation's input can carry the payload or the run "+
+			"address, never both.\n\n"+
 			"Org-scoped and fails closed: a validated principal is required (401 without one), "+
-			"the run is read under the caller's OWN org so another tenant's run id is a 404, a "+
+			"the run is read under the caller's OWN org so another org's run id is a 404, a "+
 			"body that is not JSON is a 400, and a payload over the size limit is a 413 — it "+
 			"becomes durable engine state, so it is bounded here rather than after it lands. "+
-			"The resume is audited as `automations.run.resume`.")
+			"Every decision, and every refusal, is audited as `automations.run.approval.*`.")
 	spec.Describe("/v1/auto/hooks/:source/:event", http.MethodPost,
 		"Fire an event that starts every enabled flow subscribed to it",
 		"Delivers one event to the org's automation triggers and answers `{matched:n}` — how "+
@@ -1068,61 +1085,6 @@ func (o ops) getRun(ctx context.Context, in *runRef) (*FlowRun, error) {
 		}
 	}
 	return &run, nil
-}
-
-// resumeRun delivers a waitpoint's output into a paused run, resuming it.
-//
-// UNTYPED, because the body and the address pull the In in opposite directions and it
-// can only answer to one of them.
-//
-// The payload is an ARBITRARY JSON value — an object, an array, a string, a number,
-// null — handed verbatim to the waitpoint. zip's invoke unmarshals into the In BEFORE
-// the handler runs, so a struct In turns every non-object payload into a 400. The
-// obvious repair is a non-struct In (`any` accepts all six shapes), and it trades the
-// 400 for something quieter: bindURL walks a STRUCT only, so an `any` In never
-// receives :id, GetRun is asked for the empty id, and EVERY resume answers 404 — with
-// no 400 anywhere to show for it. That is why TestResumeAcceptsAnyJSONValue pins the
-// addressing (a seeded run and an unknown one must answer differently) and not only
-// the acceptance: acceptance alone is green through that retype, verified.
-//
-// The size bound is measured on the RAW received bytes before any parse, which is the
-// only place it can be measured — a decoded value has no byte count of its own. That
-// one IS reachable from a typed op via cloud.Request(ctx), so it is not the blocker.
-//
-// One retype looks like it beats both and does not: a STRUCT In holding an id field
-// plus an UnmarshalJSON that swallows the whole body. Nothing can fail it, and bindURL
-// still binds :id, so the REST wire is preserved exactly — measured. What it gives up
-// is everything typing was for. A tools/call and a ZAP by-name call carry every
-// argument in ONE JSON object and bind no path from it, so an In that discards its own
-// keys never receives the address: the tool answers "run not found" for a run that
-// exists, while the published schema advertises a body of {"id": string} this route has
-// never accepted. TestOpsAddressThroughArgumentsAlone is the pin; the four REST pins
-// stay green through it, which is why that fifth one exists.
-func resumeRun(s *cloud.Service[state], c *zip.Ctx) error {
-	org, ok := principal.Org(c)
-	if !ok {
-		return principal.Refused(c)
-	}
-	run, err := heldRun(s, principal.WithSubject(c.Forward(), c), org, idParam(c))
-	if err != nil {
-		return err
-	}
-	// LOW-4: bound the resume payload — it is delivered verbatim into the workflow
-	// as the waitpoint's output, so an unbounded body must not amplify engine state.
-	if len(c.Body()) > maxResumePayload {
-		return zip.Errorf(http.StatusRequestEntityTooLarge, "resume payload exceeds the %d-byte limit", maxResumePayload)
-	}
-	var payload any
-	if len(c.Body()) > 0 {
-		if err := json.Unmarshal(c.Body(), &payload); err != nil {
-			return zip.ErrBadRequest("resume payload must be JSON")
-		}
-	}
-	if err := signalResume(c.Context(), org, run.WorkflowID, payload); err != nil {
-		return engineErr(err)
-	}
-	auditEvent(s, c, org, "automations.run.resume", run.ID, "ok", http.StatusOK)
-	return c.JSON(http.StatusOK, map[string]any{"resumed": true})
 }
 
 // ── inbound events (IFTTT trigger sink) ─────────────────────────────────────────

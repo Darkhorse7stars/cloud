@@ -718,6 +718,8 @@ func engineFor(ctx context.Context, t *testing.T, org string) tasksclient.Client
 	w.RegisterActivity(HoldPostActivity)
 	w.RegisterActivity(PostActivity)
 	w.RegisterActivity(NoteRunActivity)
+	w.RegisterActivity(RequestApprovalActivity)
+	w.RegisterActivity(AwaitApprovalActivity)
 	if err := w.Start(); err != nil {
 		t.Fatalf("worker: %v", err)
 	}

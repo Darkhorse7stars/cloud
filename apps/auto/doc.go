@@ -44,6 +44,7 @@
 //	✓ GET    /v1/auto/templates              the starter automations
 //	✓ GET    /v1/auto/runs                   list runs
 //	✓ GET    /v1/auto/runs/:id               run detail (refreshed from engine)
-//	  POST   /v1/auto/runs/:id/resume        resume a paused run — arbitrary JSON in
+//	  POST   /v1/auto/runs/:id/resume        approve or deny a run's approval step — an org
+//	                                                admin who is not the run's own person; never an app
 //	  POST   /v1/auto/hooks/:source/:event   inbound event sink — raw-byte dedupe
 package auto

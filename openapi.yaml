@@ -98513,11 +98513,13 @@ paths:
   /v1/auto/runs/{id}/resume:
     post:
       description: |-
-        Delivers the durable `resume` signal to a run parked on a `wait_for_approval` waitpoint and answers `{resumed:true}` once the engine has taken it.
+        Decides the approval request a run is parked on at a `wait_for_approval` waitpoint. Only a PERSON on their own sign-in who is an admin of the run's org may decide it (or the one person the step names, who must still be an admin), and never the run's own identity: the person it was made as (also when made with an API key of theirs), whoever pressed Run, or the person of its flow. An application, an API key, an id_token, a delegated run token, a support session and a SuperAdmin switched into the org are refused, as is the requester (403); a caller who may not see the run, a key or an ordinary member among them, is told it does not exist (404). A run an application requested opens no approval: it fails.
 
-        The body is an ARBITRARY JSON value — object, array, string, number — delivered VERBATIM into the workflow as that waitpoint's output, so it is what the steps after the approval read as their input. An empty body resumes with no payload. That open shape is why this route is not a typed op: an operation's input can carry the payload or the run address, never both.
+        Without `approval` and `digest` an authorized caller is answered 428 with the request: its operation, target, its canonical parameters (the step's input and the steps that run after it, from the run's own snapshot, rendered with its trigger payload and earlier outputs), their sha256 digest, expiry and policy version, and nothing is decided. Decide it by presenting what was shown: `?approval=<id>&digest=<paramsDigest>`, with `&decision=deny` to refuse. A digest that is not the request's is 409, a request past its expiry is 410, and one already decided or made under another policy version is 409: the first decision wins and nothing later changes it. Answers `{resumed, decision, approval}` once the engine has taken the decision.
 
-        Org-scoped and fails closed: a validated principal is required (401 without one), the run is read under the caller's OWN org so another tenant's run id is a 404, a body that is not JSON is a 400, and a payload over the size limit is a 413 — it becomes durable engine state, so it is bounded here rather than after it lands. The resume is audited as `automations.run.resume`.
+        The body is an ARBITRARY JSON value — object, array, string, number — and is the approver's note, delivered into the workflow as `payload` of the waitpoint's output beside `approved`, `by` and `approval`. It decides nothing. That open shape is why this route is not a typed op: an operation's input can carry the payload or the run address, never both.
+
+        Org-scoped and fails closed: a validated principal is required (401 without one), the run is read under the caller's OWN org so another org's run id is a 404, a body that is not JSON is a 400, and a payload over the size limit is a 413 — it becomes durable engine state, so it is bounded here rather than after it lands. Every decision, and every refusal, is audited as `automations.run.approval.*`.
       operationId: post_auto_runs_by_id_resume
       parameters:
       - in: path
@@ -98525,7 +98527,7 @@ paths:
         required: true
         schema:
           type: string
-      summary: Release a run waiting at an approval step, with the approval payload
+      summary: 'Decide a run waiting at an approval step: approve it or deny it'
       tags:
       - auto
       x-app: auto

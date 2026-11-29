@@ -26,9 +26,6 @@ const (
 	// taskQueue is this workflow family's own queue (<service>-<purpose>);
 	// nothing unrelated multiplexes onto it.
 	taskQueue = "automations-flow"
-	// resumeSignal is the signal a paused (wait_for_approval) flow blocks on; the
-	// /v1/auto/runs/:id/resume endpoint sends it.
-	resumeSignal = "resume"
 	// flowRunWorkflowType is the registered workflow name — MUST equal the reflected
 	// Go name of FlowRunWorkflow, so a cron schedule (which starts by name) resolves it.
 	flowRunWorkflowType = "FlowRunWorkflow"
@@ -142,14 +139,18 @@ func FlowRunWorkflow(ctx workflow.Context, in FlowRunInput) (FlowRunResult, erro
 	if in.Trigger != nil {
 		outputs["trigger"] = in.Trigger
 	}
-	for _, step := range in.Steps {
-		// wait_for_approval is the manual waitpoint: block on the durable resume
-		// signal rather than executing an activity. The engine persists the signal,
-		// so a resume survives a worker crash.
+	for i, step := range in.Steps {
+		// wait_for_approval is the manual waitpoint: the run parks on an approval
+		// REQUEST that one authorized person decides (approval.go), and goes on only
+		// when the store holds that decision for exactly this step, as the run's own
+		// snapshot of its steps renders it. A request is a row, so it survives a restart.
 		if step.ProviderName == coreProvider && step.ActionName == "wait_for_approval" {
-			var payload any
-			workflow.GetSignalChannel(ctx, resumeSignal).Receive(ctx, &payload)
-			outputs[step.Name] = payload
+			out, status, err := awaitApproval(ctx, bkCtx, in, runID, step, in.Steps[i+1:], outputs)
+			outputs[step.Name] = out
+			if status != "" {
+				_ = workflow.ExecuteActivity(bkCtx, RecordRunEndActivity, RunEndInput{RunID: runID, Owner: in.Owner, Status: string(status)}).Get(bkCtx, nil)
+				return FlowRunResult{RunID: runID, Status: status, Outputs: outputs, Steps: len(outputs)}, err
+			}
 			continue
 		}
 		// agent starts a Dev run and waits for it durably (agent.go). It is not an
@@ -311,6 +312,8 @@ func orgEngineClient(org string) (tasksclient.Client, error) {
 	w.RegisterActivity(HoldPostActivity)
 	w.RegisterActivity(PostActivity)
 	w.RegisterActivity(NoteRunActivity)
+	w.RegisterActivity(RequestApprovalActivity)
+	w.RegisterActivity(AwaitApprovalActivity)
 	if err := w.Start(); err != nil {
 		cli.Close()
 		return nil, fmt.Errorf("auto: worker start: %w", err)
@@ -378,16 +381,6 @@ func executeFlow(ctx context.Context, in FlowRunInput) (tasksclient.WorkflowRun,
 // and exactly-once dispatch — without standing up the engine. Production never
 // reassigns it. (Mirrors tokenSource above.)
 var runStarter = executeFlow
-
-// signalResume delivers the resume signal (with an optional approval payload) to a
-// paused run in the org's namespace.
-func signalResume(ctx context.Context, org, workflowID string, payload any) error {
-	cli, err := engineClient(org)
-	if err != nil {
-		return err
-	}
-	return cli.SignalWorkflow(ctx, workflowID, "", resumeSignal, payload)
-}
 
 // describeRunStatus reads the engine's current status for a run and maps it onto a
 // FlowRunStatus. Scoped to the org's namespace, so it can only observe that org's runs.

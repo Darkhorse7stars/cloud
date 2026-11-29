@@ -195,6 +195,9 @@ CREATE INDEX IF NOT EXISTS ix_auto_ticks_at ON automations_ticks(org, flow, at);
 	if err := migrateJobs(ctx, tx); err != nil {
 		return err
 	}
+	if err := migrateApprovals(ctx, tx); err != nil {
+		return err
+	}
 	added, err := addColumn(ctx, d, tx, "automations_flows", "automation", "BIGINT NOT NULL DEFAULT 0")
 	if err != nil {
 		return err
