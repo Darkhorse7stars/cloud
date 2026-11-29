@@ -56,8 +56,8 @@ func opsUnderTest(t *testing.T) (served map[string]bool, typed map[string]string
 // typed op nor named above — so the next route added here is typed by default.
 func TestEveryRouteIsTypedOrNamed(t *testing.T) {
 	served, typed, _ := opsUnderTest(t)
-	if len(served) != 14 {
-		t.Errorf("network serves %d operations, expected 14 — update this gate deliberately", len(served))
+	if len(served) != 22 {
+		t.Errorf("network serves %d operations, expected 22 — update this gate deliberately", len(served))
 	}
 
 	var untyped []string

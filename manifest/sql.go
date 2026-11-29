@@ -89,6 +89,7 @@ var SQLStores = map[string]string{
 	"link":               "link",
 	"link_index":         "dataroom",
 	"marketplace":        "marketplace",
+	"network":            "network",
 	"o11y":               "o11y",
 	"o11y_annotations":   "o11y",
 	"objects":            "git",

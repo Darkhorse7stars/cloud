@@ -45297,6 +45297,615 @@ components:
             has not expired, and false for every other reason, none of which is said.
           type: boolean
       type: object
+    network.MeshApplicationManifest:
+      properties:
+        app:
+          description: App is the DNS-label application name within the owning organization.
+          type: string
+        artifactDigest:
+          description: |-
+            ArtifactDigest is an optional content-addressed artifact digest (e.g.
+            sha256:...) pinned by this manifest revision.
+          type: string
+        policy:
+          $ref: '#/components/schemas/network.MeshPublishPolicy'
+          description: Policy is the normalized, validated HIP-1473 publish policy.
+        storageGB:
+          description: |-
+            StorageGB is the minimum free storage per replica required on eligible
+            hosting nodes, in gigabytes.
+          format: double
+          type: number
+        version:
+          description: |-
+            Version is an optional semantic version or release tag supplied by the
+            publisher.
+          type: string
+      type: object
+    network.MeshCapacityBucket:
+      properties:
+        key:
+          description: Key is the dimension value (execution class, trust tier, or
+            failure domain).
+          type: string
+        onlineNodes:
+          description: OnlineNodes is the number of currently online nodes in this
+            bucket.
+          format: int64
+          type: integer
+        totalAvailableHoursPerDay:
+          description: |-
+            TotalAvailableHoursPerDay is the sum of availableHoursPerDay across online
+            nodes in this bucket.
+          format: double
+          type: number
+        totalStorageGB:
+          description: TotalStorageGB is the sum of storageGB across online nodes
+            in this bucket.
+          format: double
+          type: number
+      type: object
+    network.MeshCapacityView:
+      properties:
+        byExecutionClass:
+          description: ByExecutionClass breaks down online capacity per execution
+            class.
+          items:
+            $ref: '#/components/schemas/network.MeshCapacityBucket'
+          type: array
+        byFailureDomain:
+          description: ByFailureDomain breaks down online capacity per failure domain.
+          items:
+            $ref: '#/components/schemas/network.MeshCapacityBucket'
+          type: array
+        byTrustTier:
+          description: ByTrustTier breaks down online capacity per trust tier.
+          items:
+            $ref: '#/components/schemas/network.MeshCapacityBucket'
+          type: array
+        degradedNodes:
+          description: DegradedNodes is the count of nodes reporting degraded status
+            within TTL.
+          format: int64
+          type: integer
+        independentFailureDomains:
+          description: |-
+            IndependentFailureDomains is the number of distinct failure domains with
+            at least one currently online node.
+          format: int64
+          type: integer
+        measuredAt:
+          description: MeasuredAt is the UTC RFC3339 timestamp when capacity was measured.
+          type: string
+        offlineNodes:
+          description: OfflineNodes is the count of offline or heartbeat-expired nodes.
+          format: int64
+          type: integer
+        onlineNodes:
+          description: OnlineNodes is the count of nodes currently online within heartbeat
+            TTL.
+          format: int64
+          type: integer
+        totalAvailableHoursPerDay:
+          description: |-
+            TotalAvailableHoursPerDay is the aggregate daily availability hours across
+            currently online nodes.
+          format: double
+          type: number
+        totalNodes:
+          description: TotalNodes is the total number of registered mesh nodes in
+            the org.
+          format: int64
+          type: integer
+        totalStorageGB:
+          description: TotalStorageGB is the aggregate storageGB across currently
+            online nodes.
+          format: double
+          type: number
+      type: object
+    network.MeshDataPolicy:
+      properties:
+        credentials:
+          description: |-
+            Credentials MUST be explicitly set to "never-replicate". Missing or any
+            other value fails closed with 400 Bad Request.
+          type: string
+        privateRecords:
+          description: |-
+            PrivateRecords explicitly controls placement of private application
+            records: MUST be "authorized-nodes-only" or "local-only". Missing or any
+            other value fails closed with 400 Bad Request.
+          type: string
+        publicArtifacts:
+          description: |-
+            PublicArtifacts controls replication of public artifacts: "permitted" or
+            "disabled" (default when omitted).
+          type: string
+      type: object
+    network.MeshExecutionPolicy:
+      properties:
+        checkpointable:
+          description: |-
+            Checkpointable reports whether workload state can be periodically
+            checkpointed for restart on another node.
+          type: boolean
+        classes:
+          description: |-
+            Classes lists permitted execution targets: browser-wasm-webgpu, mobile,
+            desktop, server, gpu, or trusted-enterprise. Continuous hosting in
+            public-decentralized or hybrid-cloud modes cannot target mobile alone
+            (HIP-1473 §3).
+          items:
+            type: string
+          type: array
+        migratable:
+          description: |-
+            Migratable reports whether running replicas can migrate across eligible
+            nodes during failover or rebalancing.
+          type: boolean
+      type: object
+    network.MeshFailoverReceipt:
+      properties:
+        app:
+          description: App is the published application name reconciled.
+          type: string
+        evictedDomain:
+          description: EvictedDomain is the failure domain of the evicted node.
+          type: string
+        evictedNode:
+          description: EvictedNode is the unhealthy or ineligible node evicted from
+            placement.
+          type: string
+        failureDomain:
+          description: FailureDomain is the independent failure domain of the replacement
+            node.
+          type: string
+        id:
+          description: ID is the unique receipt identifier.
+          type: string
+        reason:
+          description: |-
+            Reason states why failover occurred (e.g. node_offline, heartbeat_expired,
+            node_deleted, node_degraded, policy_mismatch, capacity_restored).
+          type: string
+        reconciledAt:
+          description: ReconciledAt is the UTC RFC3339Nano timestamp of reconciliation.
+          type: string
+        replacementNode:
+          description: |-
+            ReplacementNode is the healthy node promoted into placement, or empty if
+            no eligible replacement node was available.
+          type: string
+        status:
+          description: 'Status is the reconciliation outcome: replaced, unreplaced,
+            or placed.'
+          type: string
+      type: object
+    network.MeshNodeIn:
+      properties:
+        availableHoursPerDay:
+          description: |-
+            AvailableHoursPerDay is the node's expected daily uptime window in hours
+            (0 to 24).
+          format: double
+          type: number
+        displayName:
+          description: |-
+            DisplayName is an optional human-readable node name (composable with
+            apps/node sessions).
+          type: string
+        executionClasses:
+          description: |-
+            ExecutionClasses lists the runtime classes this node can host:
+            browser-wasm-webgpu, mobile, desktop, server, gpu, or trusted-enterprise.
+            At least one valid class is required.
+          items:
+            type: string
+          type: array
+        failureDomain:
+          description: |-
+            FailureDomain identifies the node's independent failure domain (zone,
+            host, ISP, or ASN, e.g. "us-west-1/asn-15169"). Required.
+          type: string
+        nodeId:
+          description: |-
+            NodeID is the node's unique identifier within the organization, bound
+            from the :nodeId path segment.
+          type: string
+        platform:
+          description: |-
+            Platform is an optional OS/architecture identifier (e.g. "linux/amd64",
+            composable with apps/node sessions).
+          type: string
+        status:
+          description: |-
+            Status is the node's reported health state: online (default), degraded,
+            or offline.
+          type: string
+        storageGB:
+          description: |-
+            StorageGB is the available storage capacity contributed by the node, in
+            gigabytes (must be >= 0).
+          format: double
+          type: number
+        trustTier:
+          description: |-
+            TrustTier classifies node ownership and isolation boundary: personal
+            (default), org, community, or cloud.
+          type: string
+        version:
+          description: |-
+            Version is an optional node agent version string (composable with
+            apps/node sessions).
+          type: string
+      type: object
+    network.MeshNodeList:
+      properties:
+        nodes:
+          description: |-
+            Nodes holds all mesh nodes registered in the caller's organization,
+            ordered by nodeId. Never null.
+          items:
+            $ref: '#/components/schemas/network.MeshNodeView'
+          type: array
+      type: object
+    network.MeshNodeView:
+      properties:
+        availableHoursPerDay:
+          description: AvailableHoursPerDay is the node's reported daily availability
+            in hours.
+          format: double
+          type: number
+        displayName:
+          description: DisplayName is the optional human-readable node name.
+          type: string
+        executionClasses:
+          description: ExecutionClasses lists the runtime classes this node serves.
+          items:
+            type: string
+          type: array
+        failureDomain:
+          description: FailureDomain is the node's failure domain (zone, host, ISP,
+            or ASN).
+          type: string
+        healthy:
+          description: Healthy is true when the node's live effective status is online.
+          type: boolean
+        lastHeartbeatAt:
+          description: LastHeartbeatAt is the UTC RFC3339 timestamp of the most recent
+            heartbeat.
+          type: string
+        nodeId:
+          description: NodeID is the node's unique identifier within the organization.
+          type: string
+        org:
+          description: Org is the validated organization owning this node registration.
+          type: string
+        platform:
+          description: Platform is the optional OS/architecture reported by the node.
+          type: string
+        reportedStatus:
+          description: ReportedStatus is the last status explicitly reported by the
+            node.
+          type: string
+        status:
+          description: |-
+            Status is the node's live effective status after heartbeat TTL evaluation:
+            online, degraded, or offline.
+          type: string
+        storageGB:
+          description: StorageGB is the node's reported available storage in gigabytes.
+          format: double
+          type: number
+        trustTier:
+          description: 'TrustTier is the node''s trust boundary: personal, org, community,
+            or cloud.'
+          type: string
+        version:
+          description: Version is the optional node agent version string.
+          type: string
+      type: object
+    network.MeshPermissions:
+      properties:
+        publicAccessibility:
+          description: |-
+            PublicAccessibility allows public network access to the published app
+            endpoints independent of source or data visibility.
+          type: boolean
+        publicData:
+          description: PublicData permits serving explicitly designated public data
+            artifacts.
+          type: boolean
+        publicExecution:
+          description: |-
+            PublicExecution permits running the application on community or public
+            mesh compute nodes.
+          type: boolean
+        publicSource:
+          description: PublicSource permits public inspection of the application source
+            bundle.
+          type: boolean
+      type: object
+    network.MeshPlacement:
+      properties:
+        executionClass:
+          description: ExecutionClass is the runtime execution class matched on this
+            node.
+          type: string
+        failureDomain:
+          description: FailureDomain is the failure domain of the hosting node.
+          type: string
+        nodeId:
+          description: NodeID is the mesh node hosting this replica.
+          type: string
+        placedAt:
+          description: PlacedAt is the UTC RFC3339 timestamp when this replica was
+            placed.
+          type: string
+        status:
+          description: |-
+            Status is the live replica state: active, degraded, offline,
+            heartbeat_expired, or node_deleted.
+          type: string
+        trustTier:
+          description: TrustTier is the trust tier of the hosting node.
+          type: string
+        updatedAt:
+          description: UpdatedAt is the UTC RFC3339 timestamp of the most recent update.
+          type: string
+      type: object
+    network.MeshPublishIn:
+      properties:
+        app:
+          description: App is the DNS-label application name bound from the :app path
+            segment.
+          type: string
+        artifactDigest:
+          description: |-
+            ArtifactDigest is an optional content-addressed artifact digest (e.g.
+            sha256:...) pinned by this publish revision.
+          type: string
+        policy:
+          $ref: '#/components/schemas/network.MeshPublishPolicy'
+          description: |-
+            Policy is the HIP-1473 publish policy governing mode, replication,
+            execution classes, orthogonal permissions, and fail-closed data safety.
+        storageGB:
+          description: |-
+            StorageGB is the minimum storage per replica required on eligible nodes,
+            in gigabytes.
+          format: double
+          type: number
+        version:
+          description: Version is an optional semantic version or release tag for
+            this manifest.
+          type: string
+      type: object
+    network.MeshPublishList:
+      properties:
+        applications:
+          description: |-
+            Applications lists the organization's published mesh applications ordered
+            by app name. Never null.
+          items:
+            $ref: '#/components/schemas/network.MeshPublishSummary'
+          type: array
+      type: object
+    network.MeshPublishPolicy:
+      properties:
+        data:
+          $ref: '#/components/schemas/network.MeshDataPolicy'
+          description: |-
+            Data specifies fail-closed artifact, private record, and credential
+            replication rules.
+        execution:
+          $ref: '#/components/schemas/network.MeshExecutionPolicy'
+          description: |-
+            Execution specifies eligible runtime classes and checkpoint/migration
+            capabilities.
+        mode:
+          description: |-
+            Mode selects the publication trust scope: local-only (default),
+            private-mesh, community-mesh, public-decentralized, or hybrid-cloud.
+          type: string
+        permissions:
+          $ref: '#/components/schemas/network.MeshPermissions'
+          description: Permissions specifies the four orthogonal public access permissions.
+        replication:
+          $ref: '#/components/schemas/network.MeshReplicationPolicy'
+          description: Replication specifies replica count and failure-domain independence.
+      type: object
+    network.MeshPublishSummary:
+      properties:
+        activeReplicas:
+          description: ActiveReplicas is the number of currently assigned replica
+            placements.
+          format: int64
+          type: integer
+        app:
+          description: App is the published application name.
+          type: string
+        desiredReplicas:
+          description: DesiredReplicas is the policy's replication.min target.
+          format: int64
+          type: integer
+        healthyReplicas:
+          description: |-
+            HealthyReplicas is the number of assigned replicas currently on online
+            eligible nodes within heartbeat TTL.
+          format: int64
+          type: integer
+        independentDomains:
+          description: |-
+            IndependentDomains is the count of distinct failure domains backed by
+            healthy replicas.
+          format: int64
+          type: integer
+        manifestDigest:
+          description: ManifestDigest is the canonical SHA-256 digest of the stored
+            manifest.
+          type: string
+        mode:
+          description: Mode is the HIP-1473 publish mode.
+          type: string
+        revision:
+          description: Revision is the monotonically increasing manifest revision
+            number.
+          format: int64
+          type: integer
+        status:
+          description: |-
+            Status is the live placement status: healthy, degraded, or
+            insufficient_capacity.
+          type: string
+        updatedAt:
+          description: UpdatedAt is the UTC RFC3339 timestamp of the last manifest
+            update.
+          type: string
+        version:
+          description: Version is the optional publisher-supplied version tag.
+          type: string
+      type: object
+    network.MeshPublishView:
+      properties:
+        activeReplicas:
+          description: ActiveReplicas is the number of currently assigned replica
+            placements.
+          format: int64
+          type: integer
+        app:
+          description: App is the published application name.
+          type: string
+        createdAt:
+          description: CreatedAt is the UTC RFC3339 timestamp when the app was first
+            published.
+          type: string
+        desiredReplicas:
+          description: DesiredReplicas is the policy's replication.min target.
+          format: int64
+          type: integer
+        failoverHistory:
+          description: FailoverHistory lists durable failover receipts for this app,
+            newest first.
+          items:
+            $ref: '#/components/schemas/network.MeshFailoverReceipt'
+          type: array
+        healthyReplicas:
+          description: HealthyReplicas is the number of assigned replicas currently
+            healthy.
+          format: int64
+          type: integer
+        independentDomains:
+          description: |-
+            IndependentDomains is the count of distinct failure domains hosting
+            healthy replicas.
+          format: int64
+          type: integer
+        manifest:
+          $ref: '#/components/schemas/network.MeshApplicationManifest'
+          description: Manifest is the normalized, validated HIP-1473 application
+            manifest.
+        manifestDigest:
+          description: ManifestDigest is the canonical SHA-256 digest of the normalized
+            manifest.
+          type: string
+        org:
+          description: Org is the validated organization owning this publication.
+          type: string
+        placements:
+          description: Placements lists the application's replica placements with
+            live health.
+          items:
+            $ref: '#/components/schemas/network.MeshPlacement'
+          type: array
+        revision:
+          description: Revision is the monotonically increasing manifest revision
+            number.
+          format: int64
+          type: integer
+        status:
+          description: |-
+            Status is the live placement status: healthy, degraded, or
+            insufficient_capacity.
+          type: string
+        updatedAt:
+          description: UpdatedAt is the UTC RFC3339 timestamp of the latest manifest
+            revision.
+          type: string
+      type: object
+    network.MeshReconcileIn:
+      properties:
+        app:
+          description: App is the DNS-label application name bound from the :app path
+            segment.
+          type: string
+        heartbeatTtlSeconds:
+          description: |-
+            HeartbeatTTLSeconds optionally overrides the heartbeat freshness TTL in
+            seconds for this reconciliation run (0 uses the default 90s; max 86400s).
+          format: int64
+          type: integer
+      type: object
+    network.MeshReconcileView:
+      properties:
+        activeReplicas:
+          description: ActiveReplicas is the post-reconciliation active replica count.
+          format: int64
+          type: integer
+        app:
+          description: App is the reconciled application name.
+          type: string
+        desiredReplicas:
+          description: DesiredReplicas is the policy's replication.min target.
+          format: int64
+          type: integer
+        independentDomains:
+          description: |-
+            IndependentDomains is the count of distinct failure domains hosting
+            active replicas after reconciliation.
+          format: int64
+          type: integer
+        placements:
+          description: Placements lists the active replica placements after reconciliation.
+          items:
+            $ref: '#/components/schemas/network.MeshPlacement'
+          type: array
+        receipts:
+          description: |-
+            Receipts lists the durable FailoverReceipts recorded by this reconciliation
+            pass (empty when all existing replicas were already healthy).
+          items:
+            $ref: '#/components/schemas/network.MeshFailoverReceipt'
+          type: array
+        reconciledAt:
+          description: ReconciledAt is the UTC RFC3339 timestamp when reconciliation
+            completed.
+          type: string
+        revision:
+          description: Revision is the manifest revision reconciled.
+          format: int64
+          type: integer
+        status:
+          description: |-
+            Status is the post-reconciliation placement status: healthy, degraded, or
+            insufficient_capacity.
+          type: string
+      type: object
+    network.MeshReplicationPolicy:
+      properties:
+        failureDomains:
+          description: |-
+            FailureDomains controls replica spread across failure domains:
+            "independent" (default for mesh/hybrid) requires distinct failure domains
+            per replica; "any" permits co-location (default for local-only).
+          type: string
+        min:
+          description: |-
+            Min is the minimum active replica count: 1 for local-only, or 1..9
+            (typically 3, 5, or 9; defaults to 3) for mesh and hybrid modes.
+          format: int64
+          type: integer
+      type: object
     network.WaitlistEntry:
       properties:
         status:
@@ -144582,6 +145191,336 @@ paths:
       security: []
       summary: 'Says whether an invite code is live: {"valid": true} or {"valid":
         false}, and nothing else.'
+      tags:
+      - network
+      x-app: network
+      x-public: true
+      x-tool: true
+  /v1/network/mesh/capacity:
+    get:
+      description: |-
+        Returns the real measured capacity summary across the caller
+        organization's currently online mesh nodes, grouped by execution class, trust
+        tier, and failure domain. Never fabricates or hardcodes capacity values.
+      operationId: get_network_mesh_capacity
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/network.MeshCapacityView'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Returns the real measured capacity summary across the caller organization's
+        currently online mesh nodes, grouped by execution class, trust tier, and failure
+        domain.
+      tags:
+      - network
+      x-app: network
+      x-public: true
+      x-tool: true
+  /v1/network/mesh/nodes:
+    get:
+      description: |-
+        Lists all mesh nodes registered in the caller's organization,
+        evaluating each node's live status against the heartbeat freshness TTL.
+      operationId: get_network_mesh_nodes
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/network.MeshNodeList'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Lists all mesh nodes registered in the caller's organization, evaluating
+        each node's live status against the heartbeat freshness TTL.
+      tags:
+      - network
+      x-app: network
+      x-public: true
+      x-tool: true
+  /v1/network/mesh/nodes/{nodeId}:
+    delete:
+      description: |-
+        Removes a node from the caller organization's mesh pool and
+        answers 204. A node belonging to another organization or absent from this
+        organization returns 404. Requires organization admin authority (HIP-0527 §2).
+      operationId: delete_network_mesh_nodes_by_nodeid
+      parameters:
+      - description: |-
+          NodeID is the node's unique identifier within the caller's organization,
+          bound from the :nodeId path segment.
+        in: path
+        name: nodeId
+        required: true
+        schema:
+          type: string
+      responses:
+        "204":
+          description: no content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Removes a node from the caller organization's mesh pool and answers
+        204.
+      tags:
+      - network
+      x-app: network
+      x-public: true
+      x-tool: true
+    put:
+      description: |-
+        Registers or refreshes a node heartbeat in the organization's
+        HIP-1473 mesh pool.
+
+        Records the node's failure domain, supported execution classes, storage
+        capacity, daily availability hours, trust tier, and health status, stamping
+        the server's UTC heartbeat time and owning organization from the validated
+        IAM principal. Requires organization admin authority (including audited
+        /v1/iam/assume sessions per HIP-0527 §2).
+      operationId: put_network_mesh_nodes_by_nodeid
+      parameters:
+      - description: |-
+          NodeID is the node's unique identifier within the organization, bound
+          from the :nodeId path segment.
+        example: node-us-west-1
+        in: path
+        name: nodeId
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            example:
+              availableHoursPerDay: 24
+              executionClasses:
+              - server
+              - desktop
+              failureDomain: us-west-1/asn-15169
+              nodeId: node-us-west-1
+              status: online
+              storageGB: 200
+              trustTier: community
+            schema:
+              $ref: '#/components/schemas/network.MeshNodeIn'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/network.MeshNodeView'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Registers or refreshes a node heartbeat in the organization's HIP-1473
+        mesh pool.
+      tags:
+      - network
+      x-app: network
+      x-public: true
+      x-tool: true
+  /v1/network/publish:
+    get:
+      description: |-
+        Lists the caller organization's published HIP-1473 mesh
+        applications alongside live placement status (healthy, degraded, or
+        insufficient_capacity) computed against current node heartbeats.
+      operationId: get_network_publish
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/network.MeshPublishList'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Lists the caller organization's published HIP-1473 mesh applications
+        alongside live placement status (healthy, degraded, or insufficient_capacity)
+        computed against current node heartbeats.
+      tags:
+      - network
+      x-app: network
+      x-public: true
+      x-tool: true
+  /v1/network/publish/{app}:
+    get:
+      description: |-
+        Inspects one published HIP-1473 mesh application, returning its
+        normalized manifest, canonical SHA-256 digest, live replica placements, and
+        durable failover receipt history. Another organization's application returns
+        404.
+      operationId: get_network_publish_by_app
+      parameters:
+      - description: App is the DNS-label application name bound from the :app path
+          segment.
+        in: path
+        name: app
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/network.MeshPublishView'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Inspects one published HIP-1473 mesh application, returning its normalized
+        manifest, canonical SHA-256 digest, live replica placements, and durable failover
+        receipt history.
+      tags:
+      - network
+      x-app: network
+      x-public: true
+      x-tool: true
+    put:
+      description: |-
+        Validates a HIP-1473 Universal Publish manifest (fail-closed
+        on credentials, private records, mobile-only continuous hosting, and invalid
+        modes), persists the versioned manifest with its canonical SHA-256 digest,
+        and executes deterministic failure-domain-independent replica placement
+        across eligible healthy nodes in the organization's mesh pool.
+
+        Requires organization admin authority (including audited /v1/iam/assume
+        sessions per HIP-0527 §2).
+      operationId: put_network_publish_by_app
+      parameters:
+      - description: App is the DNS-label application name bound from the :app path
+          segment.
+        example: ledger-ui
+        in: path
+        name: app
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            example:
+              app: ledger-ui
+              policy:
+                data:
+                  credentials: never-replicate
+                  privateRecords: authorized-nodes-only
+                  publicArtifacts: permitted
+                execution:
+                  checkpointable: true
+                  classes:
+                  - server
+                  - desktop
+                  migratable: true
+                mode: public-decentralized
+                permissions:
+                  publicAccessibility: true
+                  publicData: false
+                  publicExecution: true
+                  publicSource: false
+                replication:
+                  failureDomains: independent
+                  min: 3
+              version: 1.0.0
+            schema:
+              $ref: '#/components/schemas/network.MeshPublishIn'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/network.MeshPublishView'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Validates a HIP-1473 Universal Publish manifest (fail-closed on credentials,
+        private records, mobile-only continuous hosting, and invalid modes), persists
+        the versioned manifest with its canonical SHA-256 digest, and executes deterministic
+        failure-domain-independent replica placement across eligible healthy nodes
+        in the organization's mesh pool.
+      tags:
+      - network
+      x-app: network
+      x-public: true
+      x-tool: true
+  /v1/network/publish/{app}/reconcile:
+    post:
+      description: |-
+        Checks node online state and heartbeat freshness TTL for a
+        published application, evicts offline or unhealthy replicas, automatically
+        promotes replacement replicas on healthy eligible nodes in independent
+        failure domains, and persists durable FailoverReceipts.
+
+        Requires organization admin authority (including audited /v1/iam/assume
+        sessions per HIP-0527 §2).
+      operationId: post_network_publish_by_app_reconcile
+      parameters:
+      - description: App is the DNS-label application name bound from the :app path
+          segment.
+        example: ledger-ui
+        in: path
+        name: app
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            example:
+              app: ledger-ui
+            schema:
+              $ref: '#/components/schemas/network.MeshReconcileIn'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/network.MeshReconcileView'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Checks node online state and heartbeat freshness TTL for a published
+        application, evicts offline or unhealthy replicas, automatically promotes
+        replacement replicas on healthy eligible nodes in independent failure domains,
+        and persists durable FailoverReceipts.
       tags:
       - network
       x-app: network

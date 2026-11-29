@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/hanzoai/cloud/sdk"
 	"github.com/hanzoai/cloud/sdk/audit"
@@ -25,6 +26,26 @@ type state struct {
 	// (access.go).
 	seal  *secret.Sealed
 	grown *sync.Map
+	// mesh is the per-org durable SQL store for HIP-1473 mesh nodes, publish
+	// manifests, placements, and failover receipts (mesh_store.go).
+	mesh *cloud.OrgStore[*meshStore]
+	// now supplies the UTC clock for mesh heartbeat TTL and failover timestamps.
+	now func() time.Time
+}
+
+var (
+	meshCloseMu sync.Mutex
+	meshCloseFn = func() error { return nil }
+)
+
+// Shutdown closes every open per-org mesh store so a graceful stop flushes and
+// releases database handles cleanly.
+func Shutdown() error {
+	meshCloseMu.Lock()
+	fn := meshCloseFn
+	meshCloseFn = func() error { return nil }
+	meshCloseMu.Unlock()
+	return fn()
 }
 
 // Mount wires the networking surface onto app per HIP-0106 — one line over the
@@ -50,7 +71,13 @@ func build(b cloud.Base) (state, error) {
 	} else {
 		b.Log.Info("network surface mounted", "controller", cl.target, "brand", b.Brand, "env", b.Env)
 	}
-	return newState(cl, b.Coord), nil
+	st := newState(cl, b.Coord)
+	st.mesh = cloud.NewOrgStore[*meshStore](b, "network", openMeshStore)
+	st.now = time.Now
+	meshCloseMu.Lock()
+	meshCloseFn = st.mesh.CloseAll
+	meshCloseMu.Unlock()
+	return st, nil
 }
 
 // routes is the ONE place the surface is wired. Static paths register before their
@@ -83,6 +110,18 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	// before it, like every static path here.
 	g.Post("/invite/verify", o.verifyInvite)
 	g.Post("/waitlist", o.joinWaitlist, zip.WithStatus(http.StatusAccepted))
+
+	// HIP-1473 Universal Publish Policy, Mesh Node Pool, Placement, Failover
+	// Reconciliation & Capacity Metering (mesh.go). Registered ahead of ":id".
+	g.Put("/mesh/nodes/:nodeId", o.upsertMeshNode)
+	g.Get("/mesh/nodes", o.listMeshNodes)
+	g.Delete("/mesh/nodes/:nodeId", o.deleteMeshNode)
+	g.Get("/mesh/capacity", o.getMeshCapacity)
+	g.Put("/publish/:app", o.publishMeshApp)
+	g.Get("/publish", o.listMeshApps)
+	g.Get("/publish/:app", o.getMeshApp)
+	g.Post("/publish/:app/reconcile", o.reconcileMeshApp)
+
 	g.Get("/:id", o.getNetwork)
 
 	// The operator's own view of this capability (HIP-0139 §3.2): a SuperAdmin issues

@@ -28,9 +28,10 @@ import (
 // operator's own /v1/admin/network beside it.
 func main() {
 	if err := cloud.Listen([]cloud.Plugin{{
-		Name:  "network",
-		Price: cloud.Free,
-		Use:   network.Use,
+		Name:     "network",
+		Price:    cloud.Free,
+		Use:      network.Use,
+		Shutdown: cloud.CtxShutdown(network.Shutdown),
 	}}, []string{"network"}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

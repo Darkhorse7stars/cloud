@@ -32,6 +32,17 @@
 //	DELETE /v1/network/identities/:id  remove an identity
 //	GET    /v1/network/:id             one overlay network by id        -> networkView (404 if absent)
 //
+// HIP-1473 Universal Publish Policy, Mesh Node Pool & Failover (mesh.go):
+//
+//	PUT    /v1/network/mesh/nodes/:nodeId       register/heartbeat mesh node     -> MeshNodeView
+//	GET    /v1/network/mesh/nodes               list org's mesh nodes            -> {nodes:[MeshNodeView]}
+//	DELETE /v1/network/mesh/nodes/:nodeId       remove mesh node (204)
+//	GET    /v1/network/mesh/capacity            real measured online capacity    -> MeshCapacityView
+//	PUT    /v1/network/publish/:app             validate & place mesh manifest   -> MeshPublishView
+//	GET    /v1/network/publish                  list org's published mesh apps   -> {applications:[MeshPublishSummary]}
+//	GET    /v1/network/publish/:app             inspect manifest & placements    -> MeshPublishView
+//	POST   /v1/network/publish/:app/reconcile   evict unhealthy & record receipt -> MeshReconcileView
+//
 // and, beside the overlay, the way a person comes to be on it (access.go):
 //
 //	POST   /v1/network/invite/verify       is an invite code live?  ANONYMOUS     -> {valid}

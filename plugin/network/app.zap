@@ -36,6 +36,108 @@ struct InviteVerdict {
     Valid bool @0
 }
 
+struct MeshAppRef {
+    App text @0
+}
+
+struct MeshCapacityView {
+    MeasuredAt                text        @0
+    TotalNodes                i64         @8
+    OnlineNodes               i64         @16
+    DegradedNodes             i64         @24
+    OfflineNodes              i64         @32
+    IndependentFailureDomains i64         @40
+    TotalStorageGB            f64         @48
+    TotalAvailableHoursPerDay f64         @56
+    ByExecutionClass          list<bytes> @64
+    ByTrustTier               list<bytes> @72
+    ByFailureDomain           list<bytes> @80
+}
+
+struct MeshNodeIn {
+    NodeID               text       @0
+    FailureDomain        text       @8
+    ExecutionClasses     list<text> @16
+    StorageGB            f64        @24
+    AvailableHoursPerDay f64        @32
+    TrustTier            text       @40
+    Status               text       @48
+    DisplayName          text       @56
+    Platform             text       @64
+    Version              text       @72
+}
+
+struct MeshNodeList {
+    Nodes list<bytes> @0
+}
+
+struct MeshNodeRef {
+    NodeID text @0
+}
+
+struct MeshNodeView {
+    NodeID               text       @0
+    Org                  text       @8
+    FailureDomain        text       @16
+    ExecutionClasses     list<text> @24
+    StorageGB            f64        @32
+    AvailableHoursPerDay f64        @40
+    TrustTier            text       @48
+    Status               text       @56
+    ReportedStatus       text       @64
+    Healthy              bool       @72
+    DisplayName          text       @80
+    Platform             text       @88
+    Version              text       @96
+    LastHeartbeatAt      text       @104
+}
+
+struct MeshPublishIn {
+    App            text  @0
+    Version        text  @8
+    ArtifactDigest text  @16
+    StorageGB      f64   @24
+    Policy         bytes @32
+}
+
+struct MeshPublishList {
+    Applications list<bytes> @0
+}
+
+struct MeshPublishView {
+    App                text        @0
+    Org                text        @8
+    Revision           i64         @16
+    ManifestDigest     text        @24
+    Manifest           bytes       @32
+    Status             text        @40
+    DesiredReplicas    i64         @48
+    ActiveReplicas     i64         @56
+    HealthyReplicas    i64         @64
+    IndependentDomains i64         @72
+    Placements         list<bytes> @80
+    FailoverHistory    list<bytes> @88
+    CreatedAt          text        @96
+    UpdatedAt          text        @104
+}
+
+struct MeshReconcileIn {
+    App                 text @0
+    HeartbeatTTLSeconds i64  @8
+}
+
+struct MeshReconcileView {
+    App                text        @0
+    Revision           i64         @8
+    Status             text        @16
+    DesiredReplicas    i64         @24
+    ActiveReplicas     i64         @32
+    IndependentDomains i64         @40
+    Placements         list<bytes> @48
+    Receipts           list<bytes> @56
+    ReconciledAt       text        @64
+}
+
 struct WaitlistEntry {
     Status text @0
 }
@@ -126,6 +228,10 @@ interface network {
     # a plain member is its own identity. A fabric administrator is the
     # controller's own and is refused.
     delete_network_identities_by_id(req: identityRef)
+    # Removes a node from the caller organization's mesh pool and
+    # answers 204. A node belonging to another organization or absent from this
+    # organization returns 404. Requires organization admin authority (HIP-0527 §2).
+    delete_network_mesh_nodes_by_nodeid(req: MeshNodeRef)
     # Takes a name off the org's overlay: the two policies, the
     # service and its two configs that publishing made, in that order, and the
     # "<name>-host" role from each of the org's identities — that role exists
@@ -166,6 +272,22 @@ interface network {
     # A tenancy read over the full inventory, so like the mesh list it does NOT
     # degrade: an unconfigured deployment answers 503.
     get_network_identities() returns (rep: identityList)
+    # Returns the real measured capacity summary across the caller
+    # organization's currently online mesh nodes, grouped by execution class, trust
+    # tier, and failure domain. Never fabricates or hardcodes capacity values.
+    get_network_mesh_capacity() returns (rep: MeshCapacityView)
+    # Lists all mesh nodes registered in the caller's organization,
+    # evaluating each node's live status against the heartbeat freshness TTL.
+    get_network_mesh_nodes() returns (rep: MeshNodeList)
+    # Lists the caller organization's published HIP-1473 mesh
+    # applications alongside live placement status (healthy, degraded, or
+    # insufficient_capacity) computed against current node heartbeats.
+    get_network_publish() returns (rep: MeshPublishList)
+    # Inspects one published HIP-1473 mesh application, returning its
+    # normalized manifest, canonical SHA-256 digest, live replica placements, and
+    # durable failover receipt history. Another organization's application returns
+    # 404.
+    get_network_publish_by_app(req: MeshAppRef) returns (rep: MeshPublishView)
     # Returns the Zero Trust routers the caller's org owns.
     # One row per real ZT edge-router tagged with the org's "org-<org>" role attribute,
     # carrying the controller's own health signal: "online" when connected, "disabled"
@@ -229,6 +351,13 @@ interface network {
     # at sixteen times as much): clients behind one address share them, and so do callers
     # whose address is unknown.
     post_network_invite_verify(req: InviteCheckIn) returns (rep: InviteVerdict)
+    # Checks node online state and heartbeat freshness TTL for a
+    # published application, evicts offline or unhealthy replicas, automatically
+    # promotes replacement replicas on healthy eligible nodes in independent
+    # failure domains, and persists durable FailoverReceipts.
+    # Requires organization admin authority (including audited /v1/iam/assume
+    # sessions per HIP-0527 §2).
+    post_network_publish_by_app_reconcile(req: MeshReconcileIn) returns (rep: MeshReconcileView)
     # Puts a name on the org's overlay: a fabric service forwarding
     # to host:port on whichever of the org's devices carries the "<name>-host"
     # role, dialable at "<name>.<org>.zt" by any of the org's identities — and by
@@ -256,14 +385,41 @@ interface network {
     # and so do callers whose address is unknown. Nothing here is gated by an invite yet; the operations that will be answer with
     # the problem type invite_required.
     post_network_waitlist(req: WaitlistIn) returns (rep: WaitlistEntry)
+    # Registers or refreshes a node heartbeat in the organization's
+    # HIP-1473 mesh pool.
+    # Records the node's failure domain, supported execution classes, storage
+    # capacity, daily availability hours, trust tier, and health status, stamping
+    # the server's UTC heartbeat time and owning organization from the validated
+    # IAM principal. Requires organization admin authority (including audited
+    # /v1/iam/assume sessions per HIP-0527 §2).
+    put_network_mesh_nodes_by_nodeid(req: MeshNodeIn) returns (rep: MeshNodeView)
+    # Validates a HIP-1473 Universal Publish manifest (fail-closed
+    # on credentials, private records, mobile-only continuous hosting, and invalid
+    # modes), persists the versioned manifest with its canonical SHA-256 digest,
+    # and executes deterministic failure-domain-independent replica placement
+    # across eligible healthy nodes in the organization's mesh pool.
+    # Requires organization admin authority (including audited /v1/iam/assume
+    # sessions per HIP-0527 §2).
+    put_network_publish_by_app(req: MeshPublishIn) returns (rep: MeshPublishView)
 }
 
 # ---------------------------------------------------------------------
-# 14 op(s) here. What follows is what this schema does not carry.
+# 22 op(s) here. What follows is what this schema does not carry.
 #
-# opaque (6) — crosses, arrives without its name:
+# opaque (17) — crosses, arrives without its name:
 #   InviteIssued.Invites  network.IssuedInvite (list element)
 #   InviteList.Data  network.InviteView (list element)
+#   MeshCapacityView.ByExecutionClass  network.MeshCapacityBucket (list element)
+#   MeshCapacityView.ByFailureDomain  network.MeshCapacityBucket (list element)
+#   MeshCapacityView.ByTrustTier  network.MeshCapacityBucket (list element)
+#   MeshNodeList.Nodes  network.MeshNodeView (list element)
+#   MeshPublishIn.Policy  network.MeshPublishPolicy
+#   MeshPublishList.Applications  network.MeshPublishSummary (list element)
+#   MeshPublishView.FailoverHistory  network.MeshFailoverReceipt (list element)
+#   MeshPublishView.Manifest  network.MeshApplicationManifest
+#   MeshPublishView.Placements  network.MeshPlacement (list element)
+#   MeshReconcileView.Placements  network.MeshPlacement (list element)
+#   MeshReconcileView.Receipts  network.MeshFailoverReceipt (list element)
 #   identityList.Identities  network.identityView (list element)
 #   meshServiceList.Services  network.meshView (list element)
 #   networkList.Networks  network.networkView (list element)

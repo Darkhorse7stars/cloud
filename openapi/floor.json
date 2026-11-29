@@ -1,6 +1,6 @@
 {
-  "paths": 2145,
-  "operations": 2941,
+  "paths": 2151,
+  "operations": 2949,
   "products": {
     "account": 11,
     "ad": 7,
@@ -80,7 +80,7 @@
     "metrics": 11,
     "ml": 7,
     "mq": 15,
-    "network": 14,
+    "network": 22,
     "node": 5,
     "notify": 6,
     "o11y": 342,
