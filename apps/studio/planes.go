@@ -28,6 +28,7 @@ func putIn(in libraryIn) client.LibraryPutIn {
 	return client.LibraryPutIn{
 		Kind: in.Kind, Source: source, Name: in.Name, Mime: in.Mime, Ref: in.Ref, Origin: in.Origin, Key: in.Key,
 		Width: int64(in.Width), Height: int64(in.Height), Seconds: in.Seconds, Pages: int64(in.Pages),
+		Provenance: in.Provenance,
 	}
 }
 

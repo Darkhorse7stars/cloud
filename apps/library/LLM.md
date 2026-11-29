@@ -28,6 +28,13 @@ markup, SVG and script as `text/plain`.
   key `url` (SQLAlchemy spelling; `adminURL` reads every spelling of it). Key
   `url-go` held a placeholder: a plugin started on it exits at boot with "not a
   postgres URL", and the host answers 503 "no instance running".
+- A sibling that makes a file with a model states its `provenance` (model, op,
+  input items, run, `synthetic`, label) with the write; it is one column of the
+  item's row and comes back on every read of it. The plane states it and the public
+  save ignores it, so a person can neither write nor clear one (`provenance.go`).
+  `POST /v1/library` refuses `source: studio` (403): Studio's key `<run>/<step>/<item>`
+  is predictable, and a keyed write answers the item already there. A keyed put or
+  reserve that finds an item stating another provenance is a 409.
 - Writers today: Studio (its outputs), Chat (@hanzo/app `src/keep.ts`: blocks an
   answer writes, files on request), Dev (`apps/coding/library.go`: the run's
   patch and its deliverables, never edited source), automations (each run's

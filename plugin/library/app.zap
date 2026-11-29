@@ -5,30 +5,31 @@
 package library
 
 struct LibraryItem {
-    ID       text  @0
-    Kind     text  @8
-    Source   text  @16
-    Name     text  @24
-    Mime     text  @32
-    Bytes    i64   @40
-    Width    i64   @48
-    Height   i64   @56
-    Seconds  f64   @64
-    Pages    i64   @72
-    Owner    text  @80
-    Mine     bool  @88
-    Shared   bool  @89
-    Project  text  @96
-    Ref      text  @104
-    Origin   text  @112
-    URL      text  @120
-    Download text  @128
-    Preview  text  @136
-    Expires  text  @144
-    Created  text  @152
-    Updated  text  @160
-    By       text  @168
-    Upload   bytes @176
+    ID         text  @0
+    Kind       text  @8
+    Source     text  @16
+    Name       text  @24
+    Mime       text  @32
+    Bytes      i64   @40
+    Width      i64   @48
+    Height     i64   @56
+    Seconds    f64   @64
+    Pages      i64   @72
+    Owner      text  @80
+    Mine       bool  @88
+    Shared     bool  @89
+    Project    text  @96
+    Ref        text  @104
+    Origin     text  @112
+    URL        text  @120
+    Download   text  @128
+    Preview    text  @136
+    Expires    text  @144
+    Created    text  @152
+    Updated    text  @160
+    By         text  @168
+    Upload     bytes @176
+    Provenance bytes @184
 }
 
 struct itemPage {
@@ -109,13 +110,15 @@ interface library {
     # prefix of the Library's store, and it is listed to you alone until you share
     # it. Send `data` up to 10 MiB inline, or send `bytes` up to 2 GiB to reserve
     # a signed `upload` PUT and finish it with `PATCH /v1/library/:id` `{"commit": true}`.
-    # A save with the `key` of one already kept answers that item.
+    # A save with the `key` of one already kept answers that item. Source `studio`
+    # is Studio's own, written over the plane, and is refused here with 403.
     post_library(req: keepIn) returns (rep: LibraryItem)
 }
 
 # ---------------------------------------------------------------------
 # 6 op(s) here. What follows is what this schema does not carry.
 #
-# opaque (2) — crosses, arrives without its name:
+# opaque (3) — crosses, arrives without its name:
+#   LibraryItem.Provenance  client.LibraryProvenance
 #   LibraryItem.Upload  client.LibraryUpload
 #   itemPage.Data  client.LibraryItem (list element)

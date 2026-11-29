@@ -208,7 +208,7 @@ func TestPostgresHoldsTheSameScoping(t *testing.T) {
 
 func owned(t *testing.T, app *zip.App, f *fake) {
 	t.Helper()
-	code, b := call(t, app, http.MethodPost, "/v1/library", "alice", "acme", keep("poster.png", "studio", "run_1"))
+	code, b := call(t, app, http.MethodPost, "/v1/library", "alice", "acme", keep("poster.png", "workflow", "run_1"))
 	if code != http.StatusCreated {
 		t.Fatalf("keep: %d %s", code, b)
 	}
@@ -340,7 +340,7 @@ func TestAKeyMakesASaveIdempotent(t *testing.T) {
 func TestAListPagesWithoutLoss(t *testing.T) {
 	app, _, _ := mount(t)
 	for i := range 5 {
-		body := keep("n.png", "studio", "r")
+		body := keep("n.png", "workflow", "r")
 		if i%2 == 1 {
 			body["source"], body["mime"], body["name"] = "dev", "text/x-diff", "changes.patch"
 		}

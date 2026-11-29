@@ -104,6 +104,7 @@ func init() {
 		Description: "Lists the runs you may read — your own and those your org shares — newest\nfirst. Filter by kind or status.",
 		Fields: map[string]string{
 			"Graph.steps":        "Steps are the graph's steps, 1 to 64 of them.",
+			"Item.provenance":    "Provenance is what made it and that it is synthetic, for a file a run made.",
 			"Item.url":           "URL opens the file inline; Download saves it; Preview is its still.",
 			"Run.charged_cents":  "ChargedCents is what the finished steps cost; final once the run ends.",
 			"Run.estimate_cents": "EstimateCents is what was reserved when the run started.",
@@ -129,6 +130,7 @@ func init() {
 		Description: "Reads one run: its graph, its input, every step's state, the assets it made\nand what it cost. A run you may not read answers 404.",
 		Fields: map[string]string{
 			"Graph.steps":        "Steps are the graph's steps, 1 to 64 of them.",
+			"Item.provenance":    "Provenance is what made it and that it is synthetic, for a file a run made.",
 			"Item.url":           "URL opens the file inline; Download saves it; Preview is its still.",
 			"Run.charged_cents":  "ChargedCents is what the finished steps cost; final once the run ends.",
 			"Run.estimate_cents": "EstimateCents is what was reserved when the run started.",
@@ -157,6 +159,7 @@ func init() {
 		Description: "Lists every version of a creation you may read — the runs in this run's\nlineage — oldest (version 1) first.",
 		Fields: map[string]string{
 			"Graph.steps":        "Steps are the graph's steps, 1 to 64 of them.",
+			"Item.provenance":    "Provenance is what made it and that it is synthetic, for a file a run made.",
 			"Item.url":           "URL opens the file inline; Download saves it; Preview is its still.",
 			"Run.charged_cents":  "ChargedCents is what the finished steps cost; final once the run ends.",
 			"Run.estimate_cents": "EstimateCents is what was reserved when the run started.",
@@ -241,6 +244,7 @@ func init() {
 		Description: "Renames or shares one of your runs. Sharing a run lets every member of your\norg read it; its files are Library items, shared from the Library.",
 		Fields: map[string]string{
 			"Graph.steps":        "Steps are the graph's steps, 1 to 64 of them.",
+			"Item.provenance":    "Provenance is what made it and that it is synthetic, for a file a run made.",
 			"Item.url":           "URL opens the file inline; Download saves it; Preview is its still.",
 			"Run.charged_cents":  "ChargedCents is what the finished steps cost; final once the run ends.",
 			"Run.estimate_cents": "EstimateCents is what was reserved when the run started.",
@@ -322,6 +326,7 @@ func init() {
 		Description: "Starts a run: name exactly one of template, flow or graph, with the input its\ninputs schema asks for. The run is checked, priced and its estimate reserved\nagainst your org's wallet, then queued; the answer is the run at queued. Follow\nit on GET /v1/studio/runs/{id}/events.\n\nparent makes this run the next version of that run: it takes the parent's graph\nand input, overlaid by what this request states. Send Idempotency-Key to make a\nretried request start one run, not two. 402 when the wallet cannot cover the\nestimate; 422 when the graph or input does not validate.",
 		Fields: map[string]string{
 			"Graph.steps":        "Steps are the graph's steps, 1 to 64 of them.",
+			"Item.provenance":    "Provenance is what made it and that it is synthetic, for a file a run made.",
 			"Item.url":           "URL opens the file inline; Download saves it; Preview is its still.",
 			"Run.charged_cents":  "ChargedCents is what the finished steps cost; final once the run ends.",
 			"Run.estimate_cents": "EstimateCents is what was reserved when the run started.",
@@ -352,6 +357,7 @@ func init() {
 		Description: "Cancels one of your runs: a step in flight is told to stop, nothing new\nstarts, and the reservation settles to what finished steps cost. Cancelling a\nrun that already ended answers it unchanged.",
 		Fields: map[string]string{
 			"Graph.steps":        "Steps are the graph's steps, 1 to 64 of them.",
+			"Item.provenance":    "Provenance is what made it and that it is synthetic, for a file a run made.",
 			"Item.url":           "URL opens the file inline; Download saves it; Preview is its still.",
 			"Run.charged_cents":  "ChargedCents is what the finished steps cost; final once the run ends.",
 			"Run.estimate_cents": "EstimateCents is what was reserved when the run started.",
@@ -377,6 +383,7 @@ func init() {
 		Description: "Resumes one of your runs that failed or was cancelled: the steps that did not\nsucceed run again in the same run, and the steps that did keep their outputs\nand are neither run nor charged again. What is left to run is reserved first\n(402 when it cannot be); 409 while the run is still going or once it succeeded.",
 		Fields: map[string]string{
 			"Graph.steps":        "Steps are the graph's steps, 1 to 64 of them.",
+			"Item.provenance":    "Provenance is what made it and that it is synthetic, for a file a run made.",
 			"Item.url":           "URL opens the file inline; Download saves it; Preview is its still.",
 			"Run.charged_cents":  "ChargedCents is what the finished steps cost; final once the run ends.",
 			"Run.estimate_cents": "EstimateCents is what was reserved when the run started.",

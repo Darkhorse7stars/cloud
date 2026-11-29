@@ -41494,6 +41494,11 @@ components:
           type: string
         project:
           type: string
+        provenance:
+          $ref: '#/components/schemas/library.LibraryProvenance'
+          description: |-
+            Provenance is what made it and that it is synthetic; absent for a file
+            nothing stated it for.
         ref:
           type: string
         seconds:
@@ -41515,6 +41520,29 @@ components:
         width:
           format: int64
           type: integer
+      type: object
+    library.LibraryProvenance:
+      properties:
+        inputs:
+          description: Inputs are the Library items it was made from, at most 16.
+          items:
+            type: string
+          type: array
+        label:
+          description: Label is the words that say so, for a reader to show.
+          type: string
+        model:
+          description: Model is the model that made it, when one did.
+          type: string
+        op:
+          description: 'Op is what was done: the step kind, as image.edit.'
+          type: string
+        run:
+          description: Run is the run that made it.
+          type: string
+        synthetic:
+          description: Synthetic is true for a file a model made or altered.
+          type: boolean
       type: object
     library.LibraryUpload:
       properties:
@@ -73888,6 +73916,10 @@ components:
           type: integer
         preview:
           type: string
+        provenance:
+          $ref: '#/components/schemas/studio.LibraryProvenance'
+          description: Provenance is what made it and that it is synthetic, for a
+            file a run made.
         ref:
           type: string
         seconds:
@@ -73904,6 +73936,23 @@ components:
         width:
           format: int64
           type: integer
+      type: object
+    studio.LibraryProvenance:
+      properties:
+        inputs:
+          items:
+            type: string
+          type: array
+        label:
+          type: string
+        model:
+          type: string
+        op:
+          type: string
+        run:
+          type: string
+        synthetic:
+          type: boolean
       type: object
     studio.Message:
       properties:
@@ -140849,7 +140898,8 @@ paths:
         prefix of the Library's store, and it is listed to you alone until you share
         it. Send `data` up to 10 MiB inline, or send `bytes` up to 2 GiB to reserve
         a signed `upload` PUT and finish it with `PATCH /v1/library/:id` `{"commit": true}`.
-        A save with the `key` of one already kept answers that item.
+        A save with the `key` of one already kept answers that item. Source `studio`
+        is Studio's own, written over the plane, and is refused here with 403.
       operationId: post_library
       requestBody:
         content:

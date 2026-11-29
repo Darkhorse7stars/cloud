@@ -490,7 +490,7 @@ func (s *state) output(c *zip.Ctx, id string, body []byte) error {
 	}
 	item, up, err := s.lib.reserve(s.as(ctx, r), libraryIn{
 		Kind: libraryKind(want.Mime, p.Op), Name: nameFor(p, 0, want.Mime), Mime: want.Mime,
-		Ref: p.Run, Origin: origin(p.Run), Key: itemKey(p, 0),
+		Ref: p.Run, Origin: origin(p.Run), Key: itemKey(p, 0), Provenance: provenanceOf(Part{Run: p.Run, Op: p.Op, With: mustWith(a.Input)}),
 	}, want.Bytes)
 	if err != nil {
 		return err

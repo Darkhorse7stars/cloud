@@ -62,3 +62,35 @@ caller exactly as `ai_chat` buys a completion: the model API covers it
 **GPU (staged).** `studio.render` enqueues on the org's `gpu-jobs` lane with the
 graph as `prompt` and signed inputs; landing its files needs the GPU worker
 (`hanzo link`) to upload through the door's `output` verb, which it does not yet.
+
+**An edit's inputs are checked before anything is reserved (`images.go`).**
+`image.edit` takes only PNG, JPEG or WebP, by the item's BYTES (`detect`; the item's
+`mime` is its uploader's claim and the Library does not verify it), and at most
+`editMaxBytes` (= `putMax`, 10 MiB, the Library's whole-file bound). `POST
+/v1/studio/runs` reads every input the graph and input state (`checkEdits`: kind and
+size from the item, type from a 512-byte ranged read) and answers 422 naming the
+item, so a refused edit makes no run, holds no estimate, is debited nothing and asks
+no model. An input that is another step's output is only known at run time, so
+`dataURLs` makes the same check on the bytes before the model call (a part is
+debited only after one), and the data URL names the sniffed type. A refused part
+fails the run, which gives back its hold (`held` counts open runs only).
+`video.generate`/`model.generate`'s `image` takes the same rule (a behaviour change:
+it was any readable image item), and every refusal names its step kind.
+`checkInputs` checks, one by one, everything resolvable at create: ids in a list, the
+items of a fan-out whose array the input names. Only what a running step knows (another
+step's answer, a fan-out over one) is left to run time. `retry` runs `mayRead` and
+`checkInputs` over the steps still to run before it reserves. An empty item or one the
+store cannot serve is 422, not an image. A render the model refuses fails the run, charges 0 and files nothing.
+
+**Every file a run makes says what made it (`provenance.go`).** Each Library item a
+run keeps (`keep`, and the render door's `library_reserve`) is written with a
+provenance (`client.LibraryProvenance`): model, op (the step kind), the Library
+items it was made from (ids in the step's parameters, at most 16), the run, and
+`synthetic: true` with the label "AI-generated with Hanzo Studio". The Library keeps
+it on the item's own row (`apps/library/provenance.go`, one `provenance` column; no
+second store), so it comes back on `GET /v1/library/:id`, the list, and the `outputs`
+of `GET /v1/studio/runs/:id`. Only the plane states it. Every run output is
+labelled: runs are model work by construction (a render's model work is the chat step
+before it). Not done: `apps/content/studio_render.go` `draftAsset` still calls
+ComfyUI inline with no job, run or label; moving it onto a studio run is the
+follow-up, as is a retention rule for inputs and outputs.

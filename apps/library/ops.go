@@ -120,6 +120,7 @@ func kindOf(m string) string {
 // spec is a validated LibraryPutIn.
 type spec struct {
 	kind, source, name, mime, ref, origin, project, key string
+	provenance                                          string
 	width, height, pages                                int64
 	seconds                                             float64
 }
@@ -168,6 +169,10 @@ func check(ctx context.Context, org string, in *client.LibraryPutIn) (spec, erro
 		return sp, invalid("width, height, pages and seconds are small non-negative numbers")
 	}
 	sp.width, sp.height, sp.pages, sp.seconds = in.Width, in.Height, in.Pages, in.Seconds
+	var err error
+	if sp.provenance, err = provenanceOf(in.Provenance); err != nil {
+		return sp, err
+	}
 	if len(in.Preview) > maxStill {
 		return sp, invalid("preview is larger than 2 MiB")
 	}
@@ -330,6 +335,9 @@ func (s *service) put(ctx context.Context, in *client.LibraryPutIn) (*client.Lib
 		if r, ok, err := s.store.keyed(ctx, me, sp.source, sp.key); err != nil {
 			return nil, zip.Errorf(http.StatusServiceUnavailable, "library: the store is not reachable: %v", err)
 		} else if ok {
+			if err := sp.agrees(r); err != nil {
+				return nil, err
+			}
 			return s.present(ctx, me, r)
 		}
 	}
@@ -377,7 +385,7 @@ func (s *service) row(org, me string, sp spec) row {
 		ID: id, Owner: me, State: stateReady, Kind: sp.kind, Source: sp.source, Name: sp.name, Mime: sp.mime,
 		Width: sp.width, Height: sp.height, Seconds: sp.seconds, Pages: sp.pages,
 		Project: sp.project, Ref: sp.ref, Origin: sp.origin, Key: key,
-		Object: objectKey(org, me, id, sp.name), Created: at, Updated: at,
+		Object: objectKey(org, me, id, sp.name), Created: at, Updated: at, Provenance: sp.provenance,
 	}
 }
 
@@ -391,6 +399,9 @@ func (s *service) file(ctx context.Context, me string, r row) (*client.LibraryIt
 	_ = bucket.remove(ctx, r.Object, r.Still)
 	if tenant.Duplicate(err) {
 		if won, ok, kerr := s.store.keyed(ctx, me, r.Source, r.Key); kerr == nil && ok {
+			if err := (spec{provenance: r.Provenance}).agrees(won); err != nil {
+				return nil, err
+			}
 			return s.present(ctx, me, won)
 		}
 	}
@@ -404,6 +415,7 @@ func (s *service) present(ctx context.Context, me string, r row) (*client.Librar
 		Width: r.Width, Height: r.Height, Seconds: r.Seconds, Pages: r.Pages,
 		Owner: r.Owner, Mine: r.Owner == me, Shared: r.Shared, Project: r.Project,
 		Ref: r.Ref, Origin: r.Origin, Created: stamp(r.Created), Updated: stamp(r.Updated), By: r.By,
+		Provenance: provenanceFrom(r.Provenance),
 	}
 	if r.State != stateReady {
 		return it, nil
@@ -600,10 +612,17 @@ type keepIn struct {
 // prefix of the Library's store, and it is listed to you alone until you share
 // it. Send `data` up to 10 MiB inline, or send `bytes` up to 2 GiB to reserve
 // a signed `upload` PUT and finish it with `PATCH /v1/library/:id` `{"commit": true}`.
-// A save with the `key` of one already kept answers that item.
+// A save with the `key` of one already kept answers that item. Source `studio`
+// is Studio's own, written over the plane, and is refused here with 403.
 //
 // Example: {"name": "poster.png", "mime": "image/png", "data": "iVBORw0…", "source": "chat", "ref": "conv_1", "origin": "/chat?thread=conv_1"}
 func (o ops) keepItem(ctx context.Context, in *keepIn) (*client.LibraryItem, error) {
+	if strings.EqualFold(strings.TrimSpace(in.Source), "studio") {
+		// Studio's keys are predictable (<run>/<step>/<item>), and a keyed write
+		// answers the item already there: a person who saved first as studio would
+		// stand in for a run's output with bytes nothing labelled.
+		return nil, zip.ErrForbidden("library: source studio is written by Studio itself; save under chat, dev or workflow")
+	}
 	put := &client.LibraryPutIn{
 		Kind: in.Kind, Source: in.Source, Name: in.Name, Mime: in.Mime, Data: in.Data, Bytes: in.Bytes, Preview: in.Preview,
 		Ref: in.Ref, Origin: in.Origin, Project: in.Project, Key: in.Key,
@@ -826,6 +845,8 @@ func (s *service) reserve(ctx context.Context, in *client.LibraryPutIn) (*client
 	if sp.key != "" {
 		if r, ok, err := s.store.keyed(ctx, me, sp.source, sp.key); err != nil {
 			return nil, zip.Errorf(http.StatusServiceUnavailable, "library: the store is not reachable: %v", err)
+		} else if ok && sp.agrees(r) != nil {
+			return nil, sp.agrees(r)
 		} else if ok && r.State == stateReady {
 			it, err := s.present(ctx, me, r)
 			if err != nil {
@@ -845,6 +866,9 @@ func (s *service) reserve(ctx context.Context, in *client.LibraryPutIn) (*client
 	if err := s.store.insert(ctx, r); err != nil {
 		if tenant.Duplicate(err) {
 			if won, ok, kerr := s.store.keyed(ctx, me, r.Source, r.Key); kerr == nil && ok {
+				if err := (spec{provenance: r.Provenance}).agrees(won); err != nil {
+					return nil, err
+				}
 				return s.reopen(ctx, me, won)
 			}
 		}

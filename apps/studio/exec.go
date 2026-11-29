@@ -141,7 +141,7 @@ func (s *state) gateway(ctx context.Context, r runRow, p Part) (result, int64, e
 		}
 		if p.Op == "image.edit" {
 			path = "/v1/images/edits"
-			images, err := s.dataURLs(ctx, r, with["images"])
+			images, err := s.dataURLs(ctx, r, p.Op, with["images"])
 			if err != nil {
 				return result{}, 0, err
 			}
@@ -239,7 +239,7 @@ func (s *state) gateway(ctx context.Context, r runRow, p Part) (result, int64, e
 			root = "/v1/3d"
 		}
 		if img, ok := with["image"].(string); ok && img != "" {
-			urls, err := s.dataURLs(ctx, r, []any{img})
+			urls, err := s.dataURLs(ctx, r, p.Op, []any{img})
 			if err != nil {
 				return result{}, 0, err
 			}
@@ -476,19 +476,11 @@ func refusal(st int, body []byte) error {
 }
 
 // dataURLs reads image items the run's person may read as data: URLs for a model.
-func (s *state) dataURLs(ctx context.Context, r runRow, v any) ([]string, error) {
-	var ids []string
-	switch t := v.(type) {
-	case string:
-		ids = []string{t}
-	case []any:
-		for _, x := range t {
-			if id, ok := x.(string); ok {
-				ids = append(ids, id)
-			}
-		}
-	}
-	if len(ids) == 0 || len(ids) > 8 {
+// An item is judged by its bytes (editInput) before any of them is sent, and the
+// URL names the type they are, not the type its uploader claimed.
+func (s *state) dataURLs(ctx context.Context, r runRow, op string, v any) ([]string, error) {
+	ids, ok := editIDs(v)
+	if !ok {
 		return nil, fatal("images is 1 to 8 image items")
 	}
 	out := make([]string, len(ids))
@@ -497,14 +489,18 @@ func (s *state) dataURLs(ctx context.Context, r runRow, v any) ([]string, error)
 		if err != nil {
 			return nil, fatal("item %s is not one this run may read", id)
 		}
-		if it.Kind != "image" {
-			return nil, fatal("item %s is not an image", id)
+		if it.Kind != "image" || it.Bytes <= 0 || it.Bytes > editMaxBytes {
+			return nil, fatal("%s", editInput(op, it, it.Bytes, ""))
 		}
 		data, err := s.read(ctx, it)
 		if err != nil {
 			return nil, err
 		}
-		out[i] = "data:" + it.Mime + ";base64," + base64.StdEncoding.EncodeToString(data)
+		mime := detect(data)
+		if bad := editInput(op, it, int64(len(data)), mime); bad != "" {
+			return nil, fatal("%s", bad)
+		}
+		out[i] = "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data)
 	}
 	return out, nil
 }

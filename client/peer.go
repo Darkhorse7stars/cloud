@@ -7497,6 +7497,28 @@ type LibraryPutIn struct {
 	Height  int64   `json:"height,omitempty"`
 	Seconds float64 `json:"seconds,omitempty"`
 	Pages   int64   `json:"pages,omitempty"`
+	// Provenance says what made it and that it is synthetic. Only a sibling over
+	// the plane states it; a person's own save through /v1/library has no such
+	// field.
+	Provenance *LibraryProvenance `json:"provenance,omitempty"`
+}
+
+// LibraryProvenance is what made a file and the label it carries: the model, the
+// operation, the Library items it was made from, the run, and whether the file is
+// synthetic (made or altered by a model) with the words that say so.
+type LibraryProvenance struct {
+	// Model is the model that made it, when one did.
+	Model string `json:"model,omitempty"`
+	// Op is what was done: the step kind, as image.edit.
+	Op string `json:"op,omitempty"`
+	// Inputs are the Library items it was made from, at most 16.
+	Inputs []string `json:"inputs,omitempty"`
+	// Run is the run that made it.
+	Run string `json:"run,omitempty"`
+	// Synthetic is true for a file a model made or altered.
+	Synthetic bool `json:"synthetic"`
+	// Label is the words that say so, for a reader to show.
+	Label string `json:"label,omitempty"`
 }
 
 // LibraryItem is one thing in the Library, as a reader sees it.
@@ -7529,6 +7551,9 @@ type LibraryItem struct {
 	// Upload is where a reserved item's bytes go, on the reservation response
 	// before it is committed.
 	Upload *LibraryUpload `json:"upload,omitempty"`
+	// Provenance is what made it and that it is synthetic; absent for a file
+	// nothing stated it for.
+	Provenance *LibraryProvenance `json:"provenance,omitempty"`
 }
 
 // LibraryUpload is where a reservation's bytes go: one presigned PUT.

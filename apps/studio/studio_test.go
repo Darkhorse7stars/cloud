@@ -71,6 +71,11 @@ func newLibrary(t *testing.T) *fakeLibrary {
 		}
 		switch r.Method {
 		case http.MethodGet:
+			if r.Header.Get("Range") != "" && len(it.data) == 0 {
+				// A range of nothing is not satisfiable, as the store answers it.
+				http.Error(w, "range", http.StatusRequestedRangeNotSatisfiable)
+				return
+			}
 			_, _ = w.Write(it.data)
 		case http.MethodPut:
 			it.data, _ = io.ReadAll(r.Body)
@@ -89,7 +94,7 @@ func (l *fakeLibrary) add(org, owner string, in libraryIn, data []byte, ready bo
 	l.n++
 	id := fmt.Sprintf("lib_test%06d", l.n)
 	it := Item{ID: id, Kind: in.Kind, Source: "studio", Name: in.Name, Mime: in.Mime, Bytes: int64(len(data)),
-		Width: in.Width, Height: in.Height, Owner: owner, Ref: in.Ref, Origin: in.Origin, URL: l.srv.URL + "/" + id}
+		Width: in.Width, Height: in.Height, Owner: owner, Ref: in.Ref, Origin: in.Origin, Provenance: in.Provenance, URL: l.srv.URL + "/" + id}
 	l.items[id] = &stored{org: org, owner: owner, item: it, data: data, ready: ready, key: in.Key}
 	return it
 }
@@ -208,6 +213,9 @@ type media struct {
 	calls     atomic.Int32
 	mu        sync.Mutex
 	lastModel string
+	lastBody  []byte
+	// refuse makes the next image answers a 400, as a model that will not render.
+	refuse atomic.Bool
 }
 
 func (m *media) buy(ctx context.Context, in *client.MediaIn) (*client.Chat, error) {
@@ -218,9 +226,13 @@ func (m *media) buy(ctx context.Context, in *client.MediaIn) (*client.Chat, erro
 	_ = json.Unmarshal(in.Request, &top)
 	m.mu.Lock()
 	m.lastModel = top.Model
+	m.lastBody = in.Request
 	m.mu.Unlock()
+	if m.refuse.Load() {
+		return &client.Chat{Status: 400, Body: []byte(`{"error":{"message":"the model will not render this"}}`)}, nil
+	}
 	switch in.Path {
-	case "/v1/images/generations":
+	case "/v1/images/generations", "/v1/images/edits":
 		b, _ := json.Marshal(map[string]any{"data": []any{map[string]any{"b64_json": base64.StdEncoding.EncodeToString(png(1024, 1024))}}})
 		return &client.Chat{Status: 200, Body: b}, nil
 	case "/v1/audio/speech":

@@ -2167,6 +2167,10 @@
           "preview": {
             "type": "string"
           },
+          "provenance": {
+            "$ref": "#/components/schemas/studio.LibraryProvenance",
+            "description": "Provenance is what made it and that it is synthetic, for a file a run made."
+          },
           "ref": {
             "type": "string"
           },
@@ -2187,6 +2191,32 @@
           "width": {
             "format": "int64",
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "studio.LibraryProvenance": {
+        "properties": {
+          "inputs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "label": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "op": {
+            "type": "string"
+          },
+          "run": {
+            "type": "string"
+          },
+          "synthetic": {
+            "type": "boolean"
           }
         },
         "type": "object"

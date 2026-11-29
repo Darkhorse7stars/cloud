@@ -48,6 +48,8 @@ type Item struct {
 	Shared  bool    `json:"shared"`
 	Ref     string  `json:"ref,omitempty"`
 	Origin  string  `json:"origin,omitempty"`
+	// Provenance is what made it and that it is synthetic, for a file a run made.
+	Provenance *Provenance `json:"provenance,omitempty"`
 	// URL opens the file inline; Download saves it; Preview is its still.
 	URL      string `json:"url"`
 	Download string `json:"download,omitempty"`
@@ -68,6 +70,8 @@ type libraryIn struct {
 	Height  int
 	Seconds float64
 	Pages   int
+	// Provenance says what made the file; Studio states it for every one.
+	Provenance *Provenance
 }
 
 // upload is where a reserved file is PUT.
@@ -144,7 +148,7 @@ func (s *state) keep(ctx context.Context, r runRow, p Part, n int, data []byte) 
 	}
 	in := libraryIn{
 		Kind: libraryKind(mime, p.Op), Name: nameFor(p, n, mime), Mime: mime,
-		Ref: p.Run, Origin: origin(p.Run), Key: itemKey(p, n),
+		Ref: p.Run, Origin: origin(p.Run), Key: itemKey(p, n), Provenance: provenanceOf(p),
 	}
 	if w, h, ok := dims(data); ok {
 		in.Width, in.Height = w, h
