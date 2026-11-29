@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanzoai/authz"
 	"github.com/hanzoai/cloud/sdk"
 	"github.com/hanzoai/cloud/sdk/iam"
-	"github.com/hanzoai/authz"
 	"github.com/zap-proto/zip"
 )
 
@@ -250,6 +250,10 @@ type routedRunOut struct {
 	// machine checks the real path — symlinks and all — lies inside a folder it
 	// still holds before it runs anything there. Empty is the machine's own choice.
 	Dir string `json:"dir,omitempty"`
+	// Sandbox is the per-run sandbox policy the machine runner must enforce:
+	// "read-only", "workspace-write", or "danger-full-access". Empty uses the
+	// runner's default (or "read-only" when ReadOnly is true).
+	Sandbox string `json:"sandbox,omitempty"`
 	// ReadOnly tells the machine this run may not write to the granted folder or
 	// checkout, commit, push or open a pull request: its answer is the run's terminal
 	// status, reported with changed:false. The harness refuses the run if it cannot
@@ -410,7 +414,7 @@ func (o routingOps) report(ctx context.Context, in *reportRunIn) (*reportOut, er
 func claimAuthError(err error) error {
 	switch err {
 	case errNoClaimKey, errClaimKeyBad, errTargetNotFound:
-		return zip.ErrForbidden("target claim rejected: claim is the linked machine's own poll for work; to run work on a linked machine call create_agent_coding with targetId and dir")
+		return zip.ErrForbidden("target claim rejected: claim_agent_target (hanzo link) is the linked machine daemon's own poll for work and requires X-Target-Key; to dispatch work on a linked machine, call create_agent_coding with targetId and dir")
 	default:
 		return zip.Errorf(http.StatusInternalServerError, "claim auth: %v", err)
 	}
@@ -433,6 +437,7 @@ func routedRunView(run RoutedRun) *routedRunOut {
 		Effort:         run.Effort,
 		Instructions:   run.Instructions,
 		Dir:            run.Dir,
+		Sandbox:        run.Sandbox,
 		ReadOnly:       run.ReadOnly,
 	}
 	if g := run.Grant; g != nil {

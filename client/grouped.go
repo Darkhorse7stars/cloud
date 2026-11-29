@@ -3,6 +3,7 @@
 package client
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"sort"
@@ -286,6 +287,23 @@ func unwrap(args json.RawMessage) (op string, input json.RawMessage, ok bool) {
 	var e envelope
 	if err := json.Unmarshal(args, &e); err != nil || e.Op == "" {
 		return "", nil, false
+	}
+	trimmed := bytes.TrimSpace(e.Input)
+	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		return e.Op, e.Input, true
+	}
+	// If the caller placed operation parameters at the top level alongside "op"
+	// instead of nesting them under "input", forward those sibling fields rather
+	// than silently dropping them into an empty object.
+	var flat map[string]json.RawMessage
+	if err := json.Unmarshal(args, &flat); err == nil {
+		delete(flat, "op")
+		delete(flat, "input")
+		if len(flat) > 0 {
+			if b, merr := json.Marshal(flat); merr == nil {
+				return e.Op, b, true
+			}
+		}
 	}
 	return e.Op, e.Input, true
 }

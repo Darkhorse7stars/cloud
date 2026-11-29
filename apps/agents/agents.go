@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -23,6 +25,7 @@ import (
 
 	luxlog "github.com/luxfi/log"
 
+	"github.com/hanzoai/account"
 	"github.com/hanzoai/cloud/apps/tools"
 	"github.com/hanzoai/cloud/client"
 	"github.com/hanzoai/cloud/sdk"
@@ -32,7 +35,6 @@ import (
 	"github.com/hanzoai/cloud/sdk/mint"
 	"github.com/hanzoai/cloud/sdk/principal"
 	"github.com/hanzoai/cloud/sdk/spec"
-	"github.com/hanzoai/account"
 	iamschema "github.com/hanzoai/iam/pkg/schema"
 	"github.com/zap-proto/zip"
 	"go.opentelemetry.io/otel"
@@ -162,6 +164,11 @@ type state struct {
 	// svc is the service this state belongs to, for the paths that publish or log
 	// from below an op — the budget refuses from inside a run.
 	svc *cloud.Service[state]
+	// bgCtx / bgCancel / bgWG bound and drain async POST /v1/agent/:ref/run
+	// executions cleanly on Shutdown so background writes never race store close.
+	bgCtx    context.Context
+	bgCancel context.CancelFunc
+	bgWG     sync.WaitGroup
 }
 
 var mounted *cloud.Service[state]
@@ -320,9 +327,8 @@ type agentRunView struct {
 	// the metering ledger records this run's per-round token spend under, so it is
 	// how a bill and a run are joined.
 	ID string `json:"id"`
-	// Status is the run's outcome, and there are exactly two: "ok" when the model
-	// answered, "error" when it did not. It is written when the run ends, so no row
-	// here is in flight.
+	// Status is the run's state: "running" while an async run is still executing,
+	// "ok" when the model answered, or "error" when it failed.
 	Status string `json:"status"`
 	// Model is the model that actually SERVED this run, which is not always the one
 	// the agent is defined on — a failover records what answered. Normalized to our
@@ -518,6 +524,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// agents is a "complex" mount (package-global `mounted`, a background scheduler,
 	// a shutdown teardown), so it builds the Service value directly.
 	b := cloud.NewBase(deps, "agents")
+	bgCtx, bgCancel := context.WithCancel(context.Background())
 	s := &cloud.Service[state]{
 		Base: b,
 		State: state{
@@ -530,9 +537,11 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 			// bespoke engine. Default is record-only; wiring client.Dial(TASKS_URL)
 			// from github.com/hanzoai/tasks/pkg/sdk/client here makes control forward
 			// to the engine's Signal/Cancel API (see sessions_tasks.go).
-			tasks: disabledTaskController{},
-			prog:  newEstimator(deps.AI),
-			audit: deps.Audit,
+			tasks:    disabledTaskController{},
+			prog:     newEstimator(deps.AI),
+			audit:    deps.Audit,
+			bgCtx:    bgCtx,
+			bgCancel: bgCancel,
 		},
 	}
 	// Split a pre-existing fleet-wide agents database into per-org files BEFORE a
@@ -588,6 +597,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	g.Get("/metrics", o.metrics)
 	g.Get("/activity", o.activity)
 	g.Get("/runs", o.orgRuns)
+	g.Get("/runs/:id", o.getOrgRun)
 	g.Get("/roster/templates", o.rosterTemplates)
 	g.Post("/roster", o.applyRoster)
 	g.Post("/briefs", o.submitBrief)
@@ -623,6 +633,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// conditional-BODY twin of the conditional-status class — see LLM.md.
 	g.Raw(http.MethodPost, "/:ref/run", cloud.Handle(s, run))
 	g.Get("/:ref/runs", o.runs)
+	g.Get("/:ref/runs/:id", o.getRun)
 
 	// Long-running scheduler: invokes each long-running agent's run on its cron
 	// cadence through the SAME runAgent path as the HTTP handler (one run path,
@@ -695,11 +706,25 @@ type orgRunsQuery struct {
 	// Limit caps how many runs come back, newest first. Absent, zero or out of
 	// range (1..200) reads as 50.
 	Limit int `json:"limit"`
-	// Status keeps only runs with this outcome ("ok" or "error"). Empty keeps
-	// both. It is the filter an operator reaches for first — "show me what broke"
+	// Status keeps only runs with this state ("running", "ok", or "error"). Empty keeps
+	// all. It is the filter an operator reaches for first — "show me what broke"
 	// — and answering it here rather than by paging the whole history client-side
 	// is the difference between a usable feed and a download.
 	Status string `json:"status"`
+}
+
+// runRef addresses one recorded agent run by id.
+type runRef struct {
+	// ID is the run's handle ("run_..."), from the path.
+	ID string `json:"id"`
+}
+
+// agentRunRef addresses one recorded run belonging to a specific agent.
+type agentRunRef struct {
+	// Ref is the agent's public id or its org-unique name, from the path.
+	Ref string `json:"ref"`
+	// ID is the run's handle ("run_..."), from the path.
+	ID string `json:"id"`
 }
 
 // metricsQuery selects the dashboard window.
@@ -1369,6 +1394,14 @@ type runReq struct {
 	// Input is the caller's message for this run, composed with the agent's stored
 	// instructions as the system prompt. Capped at 128 KiB.
 	Input string `json:"input"`
+	// Async starts the run asynchronously and returns 202 Accepted immediately
+	// with the run handle (status "running"), avoiding edge proxy read timeouts
+	// on long multi-step tool runs. Poll GET /v1/agent/{ref}/runs/{id} or
+	// GET /v1/agent/runs/{id} for the terminal status and output.
+	Async bool `json:"async,omitempty"`
+	// MaxSteps optionally overrides the tool-round limit for this run (1..32,
+	// default 20). Zero uses the default.
+	MaxSteps int `json:"maxSteps,omitempty"`
 }
 
 // The run's prose, declared beside the wire fact that keeps it untyped: a 502
@@ -1449,6 +1482,9 @@ func run(s *cloud.Service[state], c *zip.Ctx) error {
 	if len(body.Input) > maxInput {
 		return zip.ErrBadRequest("input too large")
 	}
+	if body.MaxSteps < 0 {
+		return zip.ErrBadRequest("maxSteps must be non-negative")
+	}
 	if s.State.ai == nil {
 		return zip.Errorf(http.StatusServiceUnavailable, "inference is not configured on this deployment")
 	}
@@ -1460,7 +1496,8 @@ func run(s *cloud.Service[state], c *zip.Ctx) error {
 	// file the run under a name two people can share, so it runs nothing. Gating
 	// here means an unfunded org gets 402 and NO free inference; an unreachable
 	// commerce gets 503.
-	sub, keyed := principal.SubjectFrom(principal.WithSubject(c.Forward(), c))
+	fwd := c.Forward()
+	sub, keyed := principal.SubjectFrom(principal.WithSubject(fwd, c))
 	if !keyed {
 		return zip.ErrForbidden("a run is asked for by a caller with a stable subject")
 	}
@@ -1469,13 +1506,26 @@ func run(s *cloud.Service[state], c *zip.Ctx) error {
 	// payment is checked here, before any inference, and rides into the run as its
 	// ticket. An unfunded caller's refusal by the fee gate carries the fee's x402
 	// terms.
-	ctx := c.Context()
+	ctx := fwd
+	if body.MaxSteps > 0 {
+		ctx = withMaxToolRounds(ctx, body.MaxSteps)
+	}
 	pay, err := cloud.CheckFee(c, client.AgentRun.Resource())
 	if err != nil {
 		return cloud.DenyResource(c, err)
 	}
 	if pay != nil {
 		ctx = withFeePayment(ctx, pay)
+	}
+	if body.Async {
+		r, gateErr := startRunAsync(s, ctx, a, body.Input, nil, meter.Payer(c), actor, c.RequestID(), geo.IP(c))
+		if gateErr != nil {
+			if _, byFee := errors.AsType[*feeRefusal](gateErr); byFee {
+				cloud.ChallengeFee(c, client.AgentRun.Resource(), gateErr)
+			}
+			return cloud.DenyResource(c, gateErr)
+		}
+		return c.JSON(http.StatusAccepted, toRunView(r))
 	}
 	r, gateErr := runAgent(s, ctx, a, body.Input, nil, meter.Payer(c), actor, c.RequestID(), geo.IP(c))
 	if gateErr != nil {
@@ -1664,6 +1714,151 @@ func runAgent(s *cloud.Service[state], ctx context.Context, a Agent, input strin
 		})
 	}
 	return r, nil
+}
+
+// startRunAsync authorizes and persists a "running" run synchronously, then
+// executes the agent in a detached background goroutine so callers (and edge
+// proxies with 100s timeouts) receive 202 Accepted immediately and poll
+// GET /v1/agent/{ref}/runs/{id} or GET /v1/agent/runs/{id} for the result.
+func startRunAsync(s *cloud.Service[state], ctx context.Context, a Agent, input string, history []infer.ChatMessage, payer account.Account, actor, requestID, clientIP string) (Run, error) {
+	fee := cloud.ResourceFeeCents(agentFeeEnvPrefix, meterKind)
+	pay := takeFeePayment(ctx)
+	if err := s.State.bill.Authorize(ctx, payer, "", false, meterKind, fee); err != nil {
+		return Run{}, &feeRefusal{err: err}
+	}
+	sto, err := s.State.storeFor(a.Org)
+	if err != nil {
+		return Run{}, zip.Errorf(http.StatusInternalServerError, "store: %v", err)
+	}
+	id := mint.ID("run")
+	now := time.Now().Unix()
+	initial := Run{
+		ID:        id,
+		Org:       a.Org,
+		AgentName: a.Name,
+		Status:    "running",
+		Model:     a.Model,
+		Input:     input,
+		Actor:     actor,
+		CreatedAt: now,
+	}
+	if err := sto.InsertRun(ctx, initial); err != nil {
+		return Run{}, written("record run", err)
+	}
+
+	// Clone only value-typed caller identity and round cap onto a clean
+	// background context — never retain Fiber's pooled *zip.Ctx across the
+	// HTTP response boundary, or downstream principal/payer lookups will
+	// dereference a recycled request context.
+	caller := zip.CallerOf(ctx)
+	caller.Org = strings.Clone(caller.Org)
+	caller.Project = strings.Clone(caller.Project)
+	caller.User = strings.Clone(caller.User)
+	caller.Name = strings.Clone(caller.Name)
+	caller.Email = strings.Clone(caller.Email)
+	caller.Owner = strings.Clone(caller.Owner)
+	caller.RequestID = strings.Clone(caller.RequestID)
+	caller.IP = strings.Clone(caller.IP)
+	caller.Account = strings.Clone(caller.Account)
+	detached := zip.WithCaller(context.Background(), caller)
+	if mr := maxRoundsFor(ctx); mr != maxToolRounds {
+		detached = withMaxToolRounds(detached, mr)
+	}
+	s.State.bgWG.Add(1)
+	go func() {
+		defer s.State.bgWG.Done()
+		bgCtx, stopBg := context.WithCancel(detached)
+		defer stopBg()
+		if s.State.bgCtx != nil {
+			stopWatch := context.AfterFunc(s.State.bgCtx, stopBg)
+			defer stopWatch()
+		}
+
+		bgCtx, span := agentTracer().Start(bgCtx, "agent.run "+a.Name, trace.WithSpanKind(trace.SpanKindInternal))
+		defer span.End()
+		span.SetAttributes(
+			attribute.String("hanzo.agent.name", a.Name),
+			attribute.String("hanzo.org", a.Org),
+			attribute.String("gen_ai.request.model", a.Model),
+			attribute.String("hanzo.agent.run_id", id),
+		)
+		if sub := actorSub(a.Org, actor); sub != "" {
+			span.SetAttributes(attribute.String("hanzo.user", sub))
+		}
+
+		start := time.Now()
+		defer func() {
+			if rec := recover(); rec != nil {
+				s.Log.Error("async agent run panic", "org", a.Org, "agent", a.Name, "run", id, "err", rec, "stack", string(debug.Stack()))
+				failed := initial
+				failed.Status = "error"
+				failed.Error = fmt.Sprintf("agent run crashed: %v", rec)
+				failed.DurationMs = time.Since(start).Milliseconds()
+				if err := sto.UpdateRun(context.WithoutCancel(bgCtx), failed); err != nil {
+					s.Log.Warn("update panicked run failed", "org", a.Org, "agent", a.Name, "run", id, "err", err)
+				}
+			}
+		}()
+
+		tally := &runTally{ID: id}
+		b := &budgeted{inner: s.State.ai, st: &s.State, sto: sto, a: &a, payer: payer, run: tally, sess: sessionFrom(bgCtx)}
+		execCtx := withBudget(bgCtx, b)
+		execCtx = withCoordination(execCtx, s, sto, a.Org, &a, payer, actor, requestID, clientIP)
+		if boxFrom(execCtx) == nil {
+			var done context.CancelFunc
+			execCtx, done = context.WithCancel(execCtx)
+			execCtx = withBoxForAgent(execCtx, a.Org, actorSub(a.Org, actor), s.Log, nil, a.Name, a.ComputeRef)
+			bx, bctx := boxFrom(execCtx), execCtx
+			defer func() {
+				done()
+				bx.settle(context.Cause(bctx))
+			}()
+		}
+
+		r := executeRun(execCtx, b, a.Org, actor, a, input, history, s.State.failoverModel, id)
+		if b.refused != nil {
+			span.SetStatus(codes.Error, "budget refused")
+			r.Status = "error"
+			r.Error = b.refused.Error()
+			r.Output = ""
+		}
+		r.MicroUSD = tally.Micros
+		if sc := span.SpanContext(); sc.HasTraceID() {
+			r.TraceID = sc.TraceID().String()
+		}
+		span.SetAttributes(
+			attribute.String("hanzo.agent.run_status", r.Status),
+			attribute.Int64("hanzo.agent.duration_ms", r.DurationMs),
+			attribute.String("gen_ai.response.model", r.Model),
+			attribute.Int("gen_ai.usage.input_tokens", r.PromptTokens),
+			attribute.Int("gen_ai.usage.output_tokens", r.CompletionTokens),
+			attribute.Int("hanzo.agent.tool_calls", r.ToolCalls),
+		)
+		if r.Status == "error" {
+			span.SetStatus(codes.Error, r.Error)
+		}
+
+		writeCtx := context.WithoutCancel(bgCtx)
+		if err := sto.UpdateRun(writeCtx, r); err != nil {
+			s.Log.Warn("update async run failed", "org", a.Org, "agent", a.Name, "run", id, "err", err)
+		}
+		openRunSession(s, writeCtx, a, r, actor)
+		if r.Status == "ok" {
+			if pay.Settle() {
+				fee = 0
+			}
+			s.State.bill.Record(payer, meterKind, meter.Usage{
+				AmountCents: fee,
+				Model:       r.Model,
+				Actor:       actor,
+				RequestID:   requestID,
+				ClientIP:    clientIP,
+				Ref:         "agent_" + id,
+			})
+		}
+	}()
+
+	return initial, nil
 }
 
 // agentRunFee returns the optional flat per-run surcharge in cents. Defaults to
@@ -1991,6 +2186,57 @@ func (o agentOps) runs(ctx context.Context, in *runsQuery) (*runList, error) {
 		out = append(out, toRunView(r))
 	}
 	return &runList{Runs: out}, nil
+}
+
+// GetAgentRun returns one recorded run of a specific agent, scoped to the caller's
+// own runs (the same visibility rule ListAgentRuns uses). Poll this after starting
+// an async run with POST /v1/agent/{ref}/run {"async": true}.
+//
+// Example: {"ref": "helper", "id": "run_1"}
+func (o agentOps) getRun(ctx context.Context, in *agentRunRef) (*agentRunView, error) {
+	s := o.s
+	sto, org, err := tenantStore(ctx, &s.State)
+	if err != nil {
+		return nil, err
+	}
+	a, err := sto.Resolve(ctx, org, strings.TrimSpace(in.Ref))
+	if err == errNotFound {
+		return nil, zip.ErrNotFound("agent not found")
+	}
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "resolve: %v", err)
+	}
+	r, err := sto.GetRun(ctx, org, strings.TrimSpace(in.ID), runScopeOf(ctx, org))
+	if err == errRunNotFound || (err == nil && r.AgentName != a.Name) {
+		return nil, zip.ErrNotFound("run not found")
+	}
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "get run: %v", err)
+	}
+	v := toRunView(r)
+	return &v, nil
+}
+
+// GetOrgRun returns one recorded agent run by id in the caller's org, scoped to
+// the caller's own runs. Poll this after starting an async run with
+// POST /v1/agent/{ref}/run {"async": true}.
+//
+// Example: {"id": "run_1"}
+func (o agentOps) getOrgRun(ctx context.Context, in *runRef) (*agentRunView, error) {
+	s := o.s
+	sto, org, err := tenantStore(ctx, &s.State)
+	if err != nil {
+		return nil, err
+	}
+	r, err := sto.GetRun(ctx, org, strings.TrimSpace(in.ID), runScopeOf(ctx, org))
+	if err == errRunNotFound {
+		return nil, zip.ErrNotFound("run not found")
+	}
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "get run: %v", err)
+	}
+	v := toRunView(r)
+	return &v, nil
 }
 
 // ListOrgRuns returns the caller's own agent runs across EVERY agent of the org,
@@ -2366,6 +2612,21 @@ func Shutdown(ctx context.Context) error {
 	routedMailbox.attach(nil)
 	if mounted.State.sched != nil {
 		mounted.State.sched.stop(ctx)
+	}
+	// Cancel and drain in-flight async POST /v1/agent/:ref/run goroutines before
+	// closing the org stores so background writes cannot race store teardown.
+	if mounted.State.bgCancel != nil {
+		mounted.State.bgCancel()
+	}
+	bgWG := &mounted.State.bgWG
+	drained := make(chan struct{})
+	go func() {
+		bgWG.Wait()
+		close(drained)
+	}()
+	select {
+	case <-drained:
+	case <-ctx.Done():
 	}
 	// Before CloseAll: the pass reads every org's store, and a tick in flight
 	// against a closed store is an error line for money nobody lost and a session

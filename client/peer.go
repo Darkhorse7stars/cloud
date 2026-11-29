@@ -6447,8 +6447,10 @@ type CodingStartIn struct {
 	// is a plan put to one question: its agent explores the checkout, installs and
 	// checks what it finds, and ends with the codebase's environment, which is kept
 	// as the proposal at /v1/environment/{repo} until someone saves it. Empty is
-	// `build`. A plan or a setup runs in our sandbox only: a claimed machine clones
-	// and pushes with its own credential, so one routed to a machine is refused.
+	// `build`. A plan or a setup runs in our sandbox only: a claimed machine runs
+	// with its own credentials, so one routed to a machine is refused (for a
+	// read-only run on a claimed machine, use `build` with `readOnly: true` or
+	// `sandbox: "read-only"`).
 	Mode string `json:"mode,omitempty"`
 	// Model is the model the run's agent thinks with, by the id GET /v1/models
 	// lists. Empty takes the platform's coding model. The dev and codex harnesses
@@ -6475,6 +6477,10 @@ type CodingStartIn struct {
 	// DeveloperInstructions is the explicit alias for Instructions passed to the
 	// coding harness as developer_instructions; optional.
 	DeveloperInstructions string `json:"developerInstructions,omitempty"`
+	// Sandbox selects the per-run sandbox policy for a routed machine runner:
+	// "read-only", "workspace-write", or "danger-full-access". Empty leaves the
+	// runner's default (or "read-only" when ReadOnly is true).
+	Sandbox string `json:"sandbox,omitempty"`
 	// ReadOnly asks for a routed run whose harness may not write to the granted folder
 	// or checkout, commit, push or open a pull request. It needs a targetId: our own
 	// sandbox already hands plan runs a read-only credential, so use `mode: plan` for

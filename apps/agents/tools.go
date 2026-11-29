@@ -120,9 +120,13 @@ const (
 	// maxToolRounds is how many times the model may ask for tools in one run.
 	// A loop is only as safe as its bound: each round is a completion the org
 	// pays for, and a model that has decided to call the same tool forever will
-	// do exactly that. Eight is deep enough for read-then-act-then-confirm and
-	// shallow enough that a wedged agent costs a known amount.
-	maxToolRounds = 8
+	// do exactly that. Twenty gives multi-step orchestration (create routed
+	// session, wait for completion, inspect events, and format the final answer)
+	// comfortable headroom while keeping a wedged agent strictly bounded.
+	maxToolRounds = 20
+	// maxToolRoundsCeiling is the upper limit when a caller specifies maxSteps
+	// on POST /v1/agent/{ref}/run.
+	maxToolRoundsCeiling = 32
 	// toolRunBudget is the wall clock for the WHOLE loop, tools included. A caller
 	// carrying a tighter deadline still wins — this is a ceiling, never an
 	// extension.
@@ -167,6 +171,9 @@ const (
 	// toolCallTimeout bounds ONE dispatch, so a single hung connector cannot eat
 	// the whole run's budget and starve the turn of its answer.
 	toolCallTimeout = 30 * time.Second
+	// waitSessionCallTimeout bounds a wait_agent_session dispatch, which blocks
+	// server-side up to 55s waiting for a coding session to finish.
+	waitSessionCallTimeout = 65 * time.Second
 	// maxToolResult bounds what one tool may put back into the transcript. A tool
 	// that returns a megabyte would be paid for as prompt tokens on every
 	// remaining round; the model is told the result was truncated.
@@ -195,6 +202,49 @@ const (
 	// has to answer for itself.
 	maxAgentDepth = 3
 )
+
+// maxRoundsKey optionally overrides maxToolRounds for a single run, clamped
+// to [1, maxToolRoundsCeiling].
+type maxRoundsKey struct{}
+
+func withMaxToolRounds(ctx context.Context, n int) context.Context {
+	if n <= 0 {
+		return ctx
+	}
+	if n > maxToolRoundsCeiling {
+		n = maxToolRoundsCeiling
+	}
+	return context.WithValue(ctx, maxRoundsKey{}, n)
+}
+
+func maxRoundsFor(ctx context.Context) int {
+	if n, ok := ctx.Value(maxRoundsKey{}).(int); ok && n > 0 {
+		return n
+	}
+	return maxToolRounds
+}
+
+func dispatchTimeout(tc infer.ToolCall) time.Duration {
+	if isWaitSessionCall(tc.Name, tc.Arguments) {
+		return waitSessionCallTimeout
+	}
+	return toolCallTimeout
+}
+
+func isWaitSessionCall(name, args string) bool {
+	if name == "wait_agent_session" || name == "post_agent_sessions_by_id_wait" {
+		return true
+	}
+	if name == "agent" {
+		var env struct {
+			Op string `json:"op"`
+		}
+		if json.Unmarshal([]byte(args), &env) == nil {
+			return env.Op == "wait_agent_session" || env.Op == "post_agent_sessions_by_id_wait"
+		}
+	}
+	return false
+}
 
 // depthKey carries how many agents deep this run is. Unexported zero-size type,
 // so nothing outside this package can forge a shallower depth.
@@ -478,6 +528,7 @@ func completeWithTools(ctx context.Context, ai infer.Client, org, actor string, 
 	nudged := false
 	lastSig := ""
 	repeatCount := 0
+	limitRounds := maxRoundsFor(ctx)
 	for round := 0; ; round++ {
 		// What the person said into the turn since the model last looked, as their
 		// next words (steer.go). Between rounds, never inside one: a tool result
@@ -493,10 +544,10 @@ func completeWithTools(ctx context.Context, ai infer.Client, org, actor string, 
 		if coord != nil {
 			offer = append(offer[:len(offer):len(offer)], CoordinateTool)
 		}
-		spent := round >= maxToolRounds
+		spent := round >= limitRounds
 		if spent {
 			offer = nil // budget spent — answer in words
-			if round == maxToolRounds {
+			if round == limitRounds {
 				msgs = append(msgs, infer.ChatMessage{Role: infer.RoleSystem, Content: spentNote})
 			}
 		}
@@ -725,7 +776,7 @@ func dispatchOneWithMedia(ctx context.Context, org, actor string, tc infer.ToolC
 		span.SetStatus(codes.Error, err.Error())
 		return "error: " + err.Error(), ""
 	}
-	ctx, cancel := context.WithTimeout(deeper(ctx), toolCallTimeout)
+	ctx, cancel := context.WithTimeout(deeper(ctx), dispatchTimeout(tc))
 	defer cancel()
 
 	args, err = attest(ctx, tc.Name, address(ctx, tc.Name, args))

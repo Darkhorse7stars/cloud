@@ -64,9 +64,10 @@ const (
 const LiveWindow = 90 * time.Second
 
 const (
-	maxTargetLabel    = 128
-	maxTargetCapacity = 256
-	maxTargetID       = 128
+	maxTargetLabel      = 128
+	maxTargetCapacity   = 256
+	maxTargetID         = 128
+	maxInstructionsHash = 128
 )
 
 // EffectiveStatus is the ONE liveness answer every reader uses — the views here,
@@ -112,21 +113,23 @@ var errTargetNotFound = errors.New("agents: target not found")
 // (loadavg/memory/gpu-util); MetricsAt is the unix second that heartbeat was recorded
 // (0 = never). See targetspec.go for the value plane.
 type Target struct {
-	ID         string
-	Org        string
-	Owner      string // who registered this machine (self): their subject in a personal org, their validated user id elsewhere; "" for a pre-migration row
-	Label      string
-	Kind       string // laptop | cloud | gpu | cluster | machine
-	Status     string // online | offline | draining
-	Capacity   string // free-form ("8 vCPU / 32G", "1× GB10") — human summary
-	Host       string // hostname sessions on this machine report (maps sessions -> target)
-	Spec       Spec   // static capability
-	Metrics    Metrics
-	MetricsAt  int64
-	Terminal   string // the URL the machine published its live terminal at; "" when none (see LiveTerminal)
-	TerminalAt int64  // unix second the server stamped it
-	CreatedAt  int64
-	UpdatedAt  int64
+	ID        string
+	Org       string
+	Owner     string // who registered this machine (self): their subject in a personal org, their validated user id elsewhere; "" for a pre-migration row
+	Label     string
+	Kind      string // laptop | cloud | gpu | cluster | machine
+	Status    string // online | offline | draining
+	Capacity  string // free-form ("8 vCPU / 32G", "1× GB10") — human summary
+	Host      string // hostname sessions on this machine report (maps sessions -> target)
+	Spec      Spec   // static capability
+	Metrics   Metrics
+	MetricsAt int64
+	// InstructionsHash is the optional digest of the machine's active local instructions (AGENTS.md / CLAUDE.md).
+	InstructionsHash string
+	Terminal         string // the URL the machine published its live terminal at; "" when none (see LiveTerminal)
+	TerminalAt       int64  // unix second the server stamped it
+	CreatedAt        int64
+	UpdatedAt        int64
 }
 
 // TargetLoad is the live session load on a target.
@@ -151,6 +154,7 @@ CREATE TABLE IF NOT EXISTS agent_targets (
   spec       TEXT NOT NULL DEFAULT '',
   metrics    TEXT NOT NULL DEFAULT '',
   metrics_at BIGINT NOT NULL DEFAULT 0,
+  instructions_hash TEXT NOT NULL DEFAULT '',
   terminal    TEXT NOT NULL DEFAULT '',
   terminal_at BIGINT NOT NULL DEFAULT 0,
   created_at BIGINT NOT NULL,
@@ -162,30 +166,31 @@ CREATE INDEX IF NOT EXISTS ix_targets_org_created ON agent_targets(org, created_
 		return fmt.Errorf("migrate targets: %w", err)
 	}
 	// Forward, idempotent upgrade for target rows created before the capability +
-	// metrics + owner columns existed. column-guarded, so re-running on an upgraded
-	// DB is a no-op — the DDL above covers fresh installs, this covers pre-existing
-	// ones. A pre-owner row backfills owner='' (unowned) and is admin-only until its
-	// owner re-registers (register binds the owner) — see registerTarget.
+	// metrics + owner + instructions_hash columns existed. column-guarded, so re-running
+	// on an upgraded DB is a no-op — the DDL above covers fresh installs, this covers
+	// pre-existing ones. A pre-owner row backfills owner='' (unowned) and is admin-only
+	// until its owner re-registers (register binds the owner) — see registerTarget.
 	if err := s.addColumns(ctx, tx, "agent_targets", map[string]string{
-		"owner":       "TEXT NOT NULL DEFAULT ''",
-		"spec":        "TEXT NOT NULL DEFAULT ''",
-		"metrics":     "TEXT NOT NULL DEFAULT ''",
-		"metrics_at":  "BIGINT NOT NULL DEFAULT 0",
-		"terminal":    "TEXT NOT NULL DEFAULT ''",
-		"terminal_at": "BIGINT NOT NULL DEFAULT 0",
+		"owner":             "TEXT NOT NULL DEFAULT ''",
+		"spec":              "TEXT NOT NULL DEFAULT ''",
+		"metrics":           "TEXT NOT NULL DEFAULT ''",
+		"metrics_at":        "BIGINT NOT NULL DEFAULT 0",
+		"instructions_hash": "TEXT NOT NULL DEFAULT ''",
+		"terminal":          "TEXT NOT NULL DEFAULT ''",
+		"terminal_at":       "BIGINT NOT NULL DEFAULT 0",
 	}); err != nil {
 		return err
 	}
 	return nil
 }
 
-const targetCols = `id,org,owner,label,kind,status,capacity,host,spec,metrics,metrics_at,terminal,terminal_at,created_at,updated_at`
+const targetCols = `id,org,owner,label,kind,status,capacity,host,spec,metrics,metrics_at,instructions_hash,terminal,terminal_at,created_at,updated_at`
 
 func scanTarget(sc interface{ Scan(...any) error }) (Target, error) {
 	var t Target
 	var spec, metrics string
 	err := sc.Scan(&t.ID, &t.Org, &t.Owner, &t.Label, &t.Kind, &t.Status, &t.Capacity, &t.Host,
-		&spec, &metrics, &t.MetricsAt, &t.Terminal, &t.TerminalAt, &t.CreatedAt, &t.UpdatedAt)
+		&spec, &metrics, &t.MetricsAt, &t.InstructionsHash, &t.Terminal, &t.TerminalAt, &t.CreatedAt, &t.UpdatedAt)
 	if err != nil {
 		return t, err
 	}
@@ -197,7 +202,7 @@ func scanTarget(sc interface{ Scan(...any) error }) (Target, error) {
 // targetText refuses a target whose text one engine could not store
 // (dialect.Text), before a statement is written for it.
 func targetText(t Target) error {
-	return dialect.Text(t.ID, t.Org, t.Owner, t.Label, t.Kind, t.Status, t.Capacity, t.Host)
+	return dialect.Text(t.ID, t.Org, t.Owner, t.Label, t.Kind, t.Status, t.Capacity, t.Host, t.InstructionsHash)
 }
 
 // CreateTarget inserts one target. The id is caller-generated (mint.ID("tgt")).
@@ -206,9 +211,10 @@ func (s *Store) CreateTarget(ctx context.Context, t Target) error {
 		return fmt.Errorf("insert target: %w", err)
 	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO agent_targets (`+targetCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+		`INSERT INTO agent_targets (`+targetCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 		t.ID, t.Org, t.Owner, t.Label, t.Kind, t.Status, t.Capacity, t.Host,
-		encodeSpec(t.Spec), encodeMetrics(t.Metrics), t.MetricsAt, t.Terminal, t.TerminalAt, t.CreatedAt, t.UpdatedAt)
+		encodeSpec(t.Spec), encodeMetrics(t.Metrics), t.MetricsAt, t.InstructionsHash,
+		t.Terminal, t.TerminalAt, t.CreatedAt, t.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("insert target: %w", err)
 	}
@@ -258,10 +264,11 @@ func (s *Store) UpdateTarget(ctx context.Context, t Target) error {
 		return fmt.Errorf("update target: %w", err)
 	}
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE agent_targets SET owner=$1, label=$2, kind=$3, status=$4, capacity=$5, host=$6, spec=$7, metrics=$8, metrics_at=$9, terminal=$10, terminal_at=$11, updated_at=$12
-		 WHERE org=$13 AND id=$14`,
+		`UPDATE agent_targets SET owner=$1, label=$2, kind=$3, status=$4, capacity=$5, host=$6, spec=$7, metrics=$8, metrics_at=$9, instructions_hash=$10, terminal=$11, terminal_at=$12, updated_at=$13
+		 WHERE org=$14 AND id=$15`,
 		t.Owner, t.Label, t.Kind, t.Status, t.Capacity, t.Host,
-		encodeSpec(t.Spec), encodeMetrics(t.Metrics), t.MetricsAt, t.Terminal, t.TerminalAt, t.UpdatedAt, t.Org, t.ID)
+		encodeSpec(t.Spec), encodeMetrics(t.Metrics), t.MetricsAt, t.InstructionsHash,
+		t.Terminal, t.TerminalAt, t.UpdatedAt, t.Org, t.ID)
 	if err != nil {
 		return fmt.Errorf("update target: %w", err)
 	}
@@ -648,6 +655,10 @@ type targetView struct {
 	// owner granted them: a run may work in one or under one. A machine reads them
 	// on every heartbeat and drops any folder that is no longer here.
 	Folders []string `json:"folders"`
+	// InstructionsHash is the optional digest of the machine's active local
+	// instructions (such as AGENTS.md or CLAUDE.md), reported on register or
+	// heartbeat so the CLI and Console can verify instruction sync.
+	InstructionsHash string `json:"instructionsHash,omitempty"`
 	// Terminal is where the machine's live terminal can be watched, an https URL.
 	// It is the machine's own fact, kept alive by the machine's heartbeat: present
 	// only while the machine is online and has restated it within the last 90
@@ -678,7 +689,8 @@ func toTargetView(t Target, load TargetLoad) targetView {
 		Capacity: t.Capacity, Host: t.Host,
 		Sessions: load.Sessions, Running: load.Running,
 		CreatedAt: text.Unix(t.CreatedAt), UpdatedAt: text.Unix(t.UpdatedAt),
-		Folders: []string{},
+		Folders:          []string{},
+		InstructionsHash: t.InstructionsHash,
 	}
 	if !t.Spec.IsZero() {
 		spec := t.Spec

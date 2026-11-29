@@ -86,6 +86,10 @@ type RoutedRun struct {
 	// granted (folders.go); empty is the machine's own choice. It crosses to the
 	// machine, which re-checks the real path before it runs.
 	Dir string `json:"dir,omitempty"`
+	// Sandbox is the per-run sandbox policy enforced by the machine runner:
+	// "read-only", "workspace-write", or "danger-full-access". Empty uses the
+	// runner's default (or "read-only" when ReadOnly is true).
+	Sandbox string `json:"sandbox,omitempty"`
 	// ReadOnly constrains the whole run on the machine: no writes to the granted
 	// folder or checkout, no commit, no push, no PR. It is checked again at claim,
 	// the way Dir is, so a machine that lost the capability refuses the queued run.

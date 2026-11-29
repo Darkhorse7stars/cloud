@@ -454,6 +454,7 @@ func mountSessions(s *cloud.Service[state], app cloud.Router) {
 	g.Post("/sessions/:id/budget", o.budget)
 	g.Post("/sessions/:id/stop", o.stop)
 	g.Post("/sessions/:id/message", o.message)
+	g.Post("/sessions/:id/wait", o.wait)
 	// The app's conversation (talk.go): the first thing said opens a session and
 	// everything after continues it.
 	g.Post("/turns", o.talk)

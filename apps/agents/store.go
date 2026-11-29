@@ -18,8 +18,9 @@ import (
 )
 
 var (
-	errConflict = errors.New("agents: agent already exists")
-	errNotFound = errors.New("agents: agent not found")
+	errConflict    = errors.New("agents: agent already exists")
+	errNotFound    = errors.New("agents: agent not found")
+	errRunNotFound = errors.New("agents: run not found")
 )
 
 // Agent is the org-scoped definition of an autonomous worker: a model, a system
@@ -844,6 +845,40 @@ func (s *Store) InsertRun(ctx context.Context, r Run) error {
 		return fmt.Errorf("insert run: %w", err)
 	}
 	return nil
+}
+
+// UpdateRun updates a previously inserted run row (used when an async run
+// transitions from "running" to its terminal "ok" or "error" outcome).
+func (s *Store) UpdateRun(ctx context.Context, r Run) error {
+	if err := dialect.Text(r.ID, r.Org, r.AgentName, r.Status, r.Model, r.Input, r.Output, r.Error, r.Actor, r.TraceID); err != nil {
+		return fmt.Errorf("update run: %w", err)
+	}
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE agent_runs SET status=$1, model=$2, output=$3, error=$4, duration_ms=$5, trace_id=$6, prompt_tokens=$7, completion_tokens=$8, tool_calls=$9, micro_usd=$10
+		 WHERE org=$11 AND id=$12`,
+		r.Status, r.Model, r.Output, r.Error, r.DurationMs, r.TraceID,
+		r.PromptTokens, r.CompletionTokens, r.ToolCalls, r.MicroUSD, r.Org, r.ID)
+	if err != nil {
+		return fmt.Errorf("update run: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errRunNotFound
+	}
+	return nil
+}
+
+// GetRun returns one recorded run in org visible to scope, or errRunNotFound.
+func (s *Store) GetRun(ctx context.Context, org, id string, scope runScope) (Run, error) {
+	var b binder
+	q := `SELECT ` + runCols + ` FROM agent_runs WHERE org=` + b.bind(org) + ` AND id=` + b.bind(id) + scope.clause(org, &b)
+	r, err := scanRun(s.db.QueryRowContext(ctx, q, b.args...))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Run{}, errRunNotFound
+	}
+	if err != nil {
+		return Run{}, err
+	}
+	return r, nil
 }
 
 // scanRun reads one row of the runCols projection. It exists because there are

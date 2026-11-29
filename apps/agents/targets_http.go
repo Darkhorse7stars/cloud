@@ -112,6 +112,9 @@ type patchTargetIn struct {
 	// sample CLEARS the heartbeat — the machine goes back to having no liveness fact
 	// at all, and its stored status is taken at face value again.
 	Metrics *Metrics `json:"metrics"`
+	// InstructionsHash updates the optional digest of the machine's active local
+	// instructions (AGENTS.md / CLAUDE.md), up to 128 characters. "" clears it.
+	InstructionsHash *string `json:"instructionsHash,omitempty"`
 	// Terminal publishes, or with "" clears, the machine's live terminal URL (https).
 	// Omit it and the stored terminal is left alone, so a heartbeat from a process
 	// that publishes none never wipes another's. The server stamps the time.
@@ -183,6 +186,9 @@ type targetReq struct {
 	// a client can never age or backdate its own machine. Omit it to register a
 	// machine without claiming it is alive.
 	Metrics Metrics `json:"metrics"`
+	// InstructionsHash is the optional digest of the machine's active local
+	// instructions (AGENTS.md / CLAUDE.md), up to 128 characters.
+	InstructionsHash string `json:"instructionsHash,omitempty"`
 	// Terminal is the https URL this machine's live terminal is published at.
 	// Optional: omit it to leave the stored one alone, send "" to clear it (the
 	// link is ending). The server stamps the time, and the terminal shows on the
@@ -232,6 +238,10 @@ func (o targetOps) registerTarget(ctx context.Context, in *targetReq) (*targetVi
 	if len(host) > maxHost {
 		return nil, zip.ErrBadRequest("host too long")
 	}
+	instructionsHash := strings.TrimSpace(body.InstructionsHash)
+	if len(instructionsHash) > maxInstructionsHash {
+		return nil, zip.ErrBadRequest("instructionsHash too long")
+	}
 	if len(body.Spec.GPUs) > maxGPUs {
 		return nil, zip.ErrBadRequest("too many gpus")
 	}
@@ -277,6 +287,9 @@ func (o targetOps) registerTarget(ctx context.Context, in *targetReq) (*targetVi
 			existing.Owner = owner // bind an adopted unowned row, or carry one keyed on the row; no-op if already ours
 			existing.Label, existing.Kind, existing.Status, existing.Capacity = label, kind, status, capacity
 			existing.Spec, existing.Metrics, existing.MetricsAt = spec, metrics, metricsAt
+			if instructionsHash != "" {
+				existing.InstructionsHash = instructionsHash
+			}
 			if body.Terminal != nil {
 				existing.Terminal, existing.TerminalAt = published.Terminal, published.TerminalAt
 			}
@@ -294,7 +307,8 @@ func (o targetOps) registerTarget(ctx context.Context, in *targetReq) (*targetVi
 	t := Target{
 		ID: id, Org: org, Owner: owner, Label: label, Kind: kind, Status: status,
 		Capacity: capacity, Host: host, Spec: spec, Metrics: metrics, MetricsAt: metricsAt,
-		Terminal: published.Terminal, TerminalAt: published.TerminalAt,
+		InstructionsHash: instructionsHash,
+		Terminal:         published.Terminal, TerminalAt: published.TerminalAt,
 		CreatedAt: now, UpdatedAt: now,
 	}
 	if err := sto.CreateTarget(ctx, t); err != nil {
@@ -425,6 +439,13 @@ func (o targetOps) patchTarget(ctx context.Context, in *patchTargetIn) (*targetV
 			return nil, zip.ErrBadRequest("host too long")
 		}
 		t.Host = nh
+	}
+	if body.InstructionsHash != nil {
+		nh := strings.TrimSpace(*body.InstructionsHash)
+		if len(nh) > maxInstructionsHash {
+			return nil, zip.ErrBadRequest("instructionsHash too long")
+		}
+		t.InstructionsHash = nh
 	}
 	now := time.Now().Unix()
 	if body.Spec != nil {
