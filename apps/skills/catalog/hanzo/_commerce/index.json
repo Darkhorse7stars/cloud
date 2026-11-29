@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read commerce cart: List the org's carts, newest first, with how many were left, Read one cart with its lines and totals.",
-      "digest": "sha256:e3b46ef8a81cd25c2ab550343039d3061dd6b20c346dded4f85e6c1716f50214",
+      "digest": "sha256:e77b034110e4aa8297e979e955450899b55eb9be6106bb17d857c0ae3fd29992",
       "name": "commerce_cart",
       "service": "commerce",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read commerce catalog: The public product catalog projection for a brand.",
-      "digest": "sha256:60eb7b221f6cf1b05c7581c65b383efc4efd4e25345e14ee275c83b01d753730",
+      "digest": "sha256:da23925d75853e4e7e0a6b33a4c7841ae215c32cfc7699570d4493a7a56ad6ad",
       "name": "commerce_catalog",
       "service": "commerce",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read commerce collection: List your org's collections, as a page, Fetch one collection.",
-      "digest": "sha256:b56eb01cf2c98bf75fa0067134624be44ef3fab0b1499bf86b74e0e53cf41cae",
+      "digest": "sha256:f41412a82d006d67a3592dec1b4483f4cd78d9476f54061dd5b0fe96b08b9e22",
       "name": "commerce_collection",
       "service": "commerce",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read commerce currencies: The reference currency list the price and settings pickers render.",
-      "digest": "sha256:63ddcfbba71aade7d6ce7ce49faa9aa760111e7d09b7d1f891ea636dc39fc40d",
+      "digest": "sha256:b6dde5bf84f2604155e56618343a528da7f3eb48017efc01f2c69ebd4ff3410e",
       "name": "commerce_currencies",
       "service": "commerce",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read commerce disclosure: List your org's disclosures, as a page, Fetch one disclosure.",
-      "digest": "sha256:5ffef630971289890570ecf41c28fd8c45897644efa1305d0093da09ea7fbd0b",
+      "digest": "sha256:691750bc02ef19245ae2215856ec2fb827b270cd25bc80d38383f847319222cb",
       "name": "commerce_disclosure",
       "service": "commerce",
       "type": "skill-md",
@@ -53,7 +53,7 @@
     },
     {
       "description": "Read commerce discount: List your org's discounts, as a page, Fetch one discount.",
-      "digest": "sha256:5e81fff016d1be54007957c1001d886686ff1273f50888e9fb7373dc940c5709",
+      "digest": "sha256:51a666d0611fa400c0ab32fe79547c659e0f94d466988ace666f2eb0b0284647",
       "name": "commerce_discount",
       "service": "commerce",
       "type": "skill-md",
@@ -61,7 +61,7 @@
     },
     {
       "description": "Read commerce health: Answers ok whenever the commerce subsystem is mounted..",
-      "digest": "sha256:0637faab705cbcd587242170429c0b3b2659b360f12f971198a97caf09335d3c",
+      "digest": "sha256:7babd445d8e9f0ee4116edd22f077828c9abdabfbf739d544519b46ada8ce0e7",
       "name": "commerce_health",
       "service": "commerce",
       "type": "skill-md",
@@ -69,7 +69,7 @@
     },
     {
       "description": "Read commerce movie: List your org's movies, as a page, Fetch one movie.",
-      "digest": "sha256:24ac1e91e402777a951daee8a3f71f6b351b2610154237626e3ea5fbf09c2ef1",
+      "digest": "sha256:ee134ed5ee2d529d775f18ba1d02a7b67bf3598b8fd744dce7ffe27fd64630a5",
       "name": "commerce_movie",
       "service": "commerce",
       "type": "skill-md",
@@ -77,7 +77,7 @@
     },
     {
       "description": "Read commerce note: List your org's notes, as a page, Fetch one note.",
-      "digest": "sha256:da16036781b031f212c60489b4a4d057c2bc96117c019a59f96c79adfe9d5888",
+      "digest": "sha256:89af2483b8dacb474b2ed5d41f9f9a8cf3185946330fbff15686d52da13f6120",
       "name": "commerce_note",
       "service": "commerce",
       "type": "skill-md",
@@ -85,7 +85,7 @@
     },
     {
       "description": "Read commerce order: List the org's orders, newest first, with what they came to.",
-      "digest": "sha256:be9d9392c06053dbf7005686182e7c3e12ce9daaf5c2fcf5d0dbd0bae0665adc",
+      "digest": "sha256:ad4c688f22f8f07164fb2814cdfb2929d148b9e1c0e6351ec191fe0b566c08d8",
       "name": "commerce_order",
       "service": "commerce",
       "type": "skill-md",
@@ -93,7 +93,7 @@
     },
     {
       "description": "Read commerce org: The public org configuration a checkout page boots from.",
-      "digest": "sha256:a04bce918313d4902c2e41a9398943259e834b598331d72f8639476d51d8104d",
+      "digest": "sha256:4c6f703774e87bb8090aacbcc9b941eb32bb49faae8588c4744815a08260ba86",
       "name": "commerce_org",
       "service": "commerce",
       "type": "skill-md",
@@ -101,7 +101,7 @@
     },
     {
       "description": "Read commerce product: List your org's products, as a page, Fetch one product.",
-      "digest": "sha256:d5c180d46f223fb99d2ce959dc3d29efef031a3e8dda1ff51ec87c8414d0c2fa",
+      "digest": "sha256:d848570a7bf7201bb0935715bb3b998d5c27b0300efaa359ab39fbbeec23d518",
       "name": "commerce_product",
       "service": "commerce",
       "type": "skill-md",
@@ -109,7 +109,7 @@
     },
     {
       "description": "Read commerce return: List your org's returns, as a page, Fetch one return.",
-      "digest": "sha256:eb8049036da69eb9b5532638abcf6e3dbc39f5f3ba4728052e4b7268d1c46e1a",
+      "digest": "sha256:0572e7b5dba67c46b7e46cb78e99db6b6d76b3119f7e5cbae055ddcdb565d197",
       "name": "commerce_return",
       "service": "commerce",
       "type": "skill-md",
@@ -117,7 +117,7 @@
     },
     {
       "description": "Read commerce saleschannel: List your org's sales channels, as a page, Fetch one sales channel.",
-      "digest": "sha256:6853033e04f07182f94377204fe6e0380fa3c0ba2374e6654a6f34aa5d885fd7",
+      "digest": "sha256:0c65ef5eee0d272849b09ceeceb1b40d6c5ffe70f921e7f330aa3484f3d98da3",
       "name": "commerce_saleschannel",
       "service": "commerce",
       "type": "skill-md",
@@ -125,7 +125,7 @@
     },
     {
       "description": "Read commerce stocklocation: List your org's stock locations, as a page, Fetch one stock location.",
-      "digest": "sha256:690873409f3cb03f668f96398e8898264d7ae6c1a55a321e685121e5986361ba",
+      "digest": "sha256:faa624f25fc52fc27b3d9833d41f43e4b07f75075807046b9040737aebc332a4",
       "name": "commerce_stocklocation",
       "service": "commerce",
       "type": "skill-md",
@@ -133,7 +133,7 @@
     },
     {
       "description": "Read commerce store: List your org's storefronts as a page, Whether a store is entitled to trade, and why, Resolve your org's active storefront without naming an id.",
-      "digest": "sha256:ab50ce0c9b36ad7cc39feaf56cece37a843eaf9edc9c3657b5cc38213861654b",
+      "digest": "sha256:169cc8a08166b4ee8ec8938cae9e1c5e3d730491f51e172d9406f96e475337f2",
       "name": "commerce_store",
       "service": "commerce",
       "type": "skill-md",
@@ -141,7 +141,7 @@
     },
     {
       "description": "Read commerce tokentransaction: List your org's token transactions, as a page, Fetch one token transaction.",
-      "digest": "sha256:d443077b7b580f25c4d9d36ed84d3d4381d2d1a50063945b169146dafe6249e5",
+      "digest": "sha256:3e0d60247a40ef2e909a20bd04acfaac068d23b44938af55248d7fe197462e52",
       "name": "commerce_tokentransaction",
       "service": "commerce",
       "type": "skill-md",
@@ -149,7 +149,7 @@
     },
     {
       "description": "Read commerce transfer: List your org's transfers, as a page, Fetch one transfer.",
-      "digest": "sha256:99a51f72e18bd19555c61d3296f6bf187369e96c6042c993bde61e6cee263123",
+      "digest": "sha256:ea03bef441f137bbd7a23487f34dd2e6e779783d51f9ab559fa84b17b01bd8db",
       "name": "commerce_transfer",
       "service": "commerce",
       "type": "skill-md",
@@ -157,7 +157,7 @@
     },
     {
       "description": "Read commerce variant: List your org's variants, as a page, Fetch one variant.",
-      "digest": "sha256:2848d6d5530634572bd36a0e898628ea442d42615d62856e53e12e4280ceb4df",
+      "digest": "sha256:0657d070bef21e68281d7b2b701c8502472072b4a3e056eebfe24e8e70f4d7c3",
       "name": "commerce_variant",
       "service": "commerce",
       "type": "skill-md",
@@ -165,7 +165,7 @@
     },
     {
       "description": "Read commerce wallet: List your org's wallets, as a page, Fetch one wallet.",
-      "digest": "sha256:bc580071917abc609108d06d4a05a585d3290ccd3b1034daa062481f66abdcb8",
+      "digest": "sha256:2f5d2ca96b91d8aa522b64dd4e2cf62e52d40061d9628785f9ec98bcf5940620",
       "name": "commerce_wallet",
       "service": "commerce",
       "type": "skill-md",
@@ -173,7 +173,7 @@
     },
     {
       "description": "Read commerce watchlist: List your org's watchlists, as a page, Fetch one watchlist.",
-      "digest": "sha256:79bd49c43eaf7aafc510e2a2dc5eca63501682ea551dc6b1c75ad306f80e6f2c",
+      "digest": "sha256:41ff130444beb5316a64f909b9cb30f80a50a544e43b0cae178259541f6f9227",
       "name": "commerce_watchlist",
       "service": "commerce",
       "type": "skill-md",

@@ -145,7 +145,7 @@ must not be one: the module names all 367 routes precisely so an unconverted
 route 404s instead of falling through a wildcard, so `/v1/o11y/` is a 404 and
 every answer on the prefix is JSON. The console is `o11y-site` at
 `o11y.hanzo.ai` / `obs.hanzo.ai` behind `admin-guard`, which 302s a browser to
-hanzo.id PKCE and 401s a machine. One endpoint per concern.
+hanzo.ai PKCE and 401s a machine. One endpoint per concern.
 
 **The tests.** `red_forge_test.go` calls `gate()` directly against a backend that
 answers 200 to anything — it proves the predicate and CANNOT see the chain, which

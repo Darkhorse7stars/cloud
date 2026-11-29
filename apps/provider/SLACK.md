@@ -54,7 +54,7 @@ or a reply in a thread it answered in or was @mentioned in (for 30 days after th
 last answer or mention). Typing its name without the mention does not summon it.
 
 A person whose Slack account is not linked to a Hanzo account gets a private
-reply that says so and carries their own connect link. The link's hanzo.id leg
+reply that says so and carries their own connect link. The link's hanzo.ai leg
 returns to `https://api.hanzo.ai/v1/integrations/slack/link/callback`, the
 address the `hanzo-slack` IAM client registers.
 

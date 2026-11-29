@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read help articles: Returns the public knowledge base: the help center's Published, publicly-visible articles as cards., Returns one public article by slug, with its body..",
-      "digest": "sha256:1d3cf38ce6e45ebea67d9405dda647d24c8e888f3c50a711d5f92a3826e5da2b",
+      "digest": "sha256:d474c4126f1ba112064d8bcd1e187460e2f386adb3e5e9f7acf43ef66381aa6d",
       "name": "help_articles",
       "service": "help",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read help categories: Returns the knowledge-base sections for the public center's navigation — but ONLY the sections that front at least one Published, public article, so an internal (agent-only) category name or description never leaks..",
-      "digest": "sha256:0655a36d6b4505e0bf1f8eb5d1eeba319f3ea56bdafbf9c6ec331f1ed59554b1",
+      "digest": "sha256:a4ef66701a5a98d50a39125d192304eaa876f55384923901cd7d66dbf682f3f8",
       "name": "help_categories",
       "service": "help",
       "type": "skill-md",

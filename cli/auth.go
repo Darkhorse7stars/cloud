@@ -304,7 +304,7 @@ func newLoginCmd(envOf func() *Env, _ *globalFlags) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "login",
 		Short: "Authenticate against Hanzo IAM and store a token",
-		Long: "Authenticate against Hanzo IAM (hanzo.id) and store the token in\n" +
+		Long: "Authenticate against Hanzo IAM (hanzo.ai) and store the token in\n" +
 			"~/.hanzo/credentials.json (mode 0600). The sign-in is the device flow: scan\n" +
 			"the QR (or open the link) from any signed-in device and approve — no password\n" +
 			"touches this terminal, works over ssh/headless. --token stores an\n" +

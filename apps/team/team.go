@@ -332,7 +332,7 @@ func Shutdown() error {
 func loadConfig(deps cloud.Deps) config {
 	ctx := context.Background()
 	return config{
-		iamEndpoint:     cmp.Or(deps.IAMIssuer, env.Or("IAM_ENDPOINT", ""), "https://hanzo.id"),
+		iamEndpoint:     cmp.Or(deps.IAMIssuer, env.Or("IAM_ENDPOINT", ""), "https://hanzo.ai"),
 		iamClientID:     env.Or("TEAM_IAM_CLIENT_ID", "hanzo-team"),
 		iamClientSecret: string(deps.SecretFromEnv(ctx, "TEAM_IAM_CLIENT_SECRET_REF")),
 		serverSecret:    string(deps.SecretFromEnv(ctx, "SERVER_SECRET_REF")),

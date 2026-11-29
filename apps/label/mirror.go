@@ -16,7 +16,7 @@ package label
 //   - `org` LEADS the sort key and is the QUALIFIED key `<brand>/<org>`, matching
 //     hanzo.risk_feature exactly. A per-tenant read is then a prefix scan rather
 //     than a full-range filter (which is what hanzo.cloud_usage's
-//     ORDER BY (timestamp, organization, …) costs it), and `acme` on hanzo.id
+//     ORDER BY (timestamp, organization, …) costs it), and `acme` on hanzo.ai
 //     cannot answer `acme` on zoo.ngo's query.
 //
 //   - `seen` IS IN THE SORT KEY. A ReplacingMergeTree collapses rows that agree

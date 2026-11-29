@@ -488,11 +488,11 @@ func pickEmbedClient(cfg *cloud.Config, log luxlog.Logger) infer.Client {
 
 // aiM2MTokenURL resolves IAM's client_credentials endpoint the agent runner mints
 // its M2M inference token at. It MUST be reachable FROM INSIDE THE CLUSTER: the
-// runner runs in-cluster and the public issuer host (https://hanzo.id) is fronted
+// runner runs in-cluster and the public issuer host (https://hanzo.ai) is fronted
 // by Cloudflare, which 403s a server-side (non-browser) loopback POST with edge
 // error 1006 — so minting against the PUBLIC issuer URL fails and every
 // POST /v1/agent/:ref/run 502s. Measured: an in-cluster POST to
-// https://hanzo.id/v1/iam/oauth/token answers 403/1006, http://iam.hanzo.svc/... 200.
+// https://hanzo.ai/v1/iam/oauth/token answers 403/1006, http://iam.hanzo.svc/... 200.
 // This mirrors the KMS login-broker resolution (apps/kms/mount.go) exactly — one
 // split-horizon policy, no drift. Prefer, in order: an explicit override
 // (CLOUD_AI_IAM_TOKEN_URL), the in-cluster IAM service base (IAM_URL — already

@@ -95,11 +95,11 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	kc, _ := deps.KMS.(*Client)
 	// tokenURL is IAM's client_credentials endpoint the login broker exchanges a
 	// per-tenant machine credential at. It MUST be reachable FROM INSIDE THE CLUSTER:
-	// the broker runs in-cluster and the public issuer host (e.g. https://hanzo.id) is
+	// the broker runs in-cluster and the public issuer host (e.g. https://hanzo.ai) is
 	// fronted by Cloudflare, which 403s a server-side (non-browser) loopback POST — so
 	// brokering against the PUBLIC issuer URL fails 401 and the whole per-tenant KMS
 	// secret sync silently stays pending (root-caused 2026-07-04: in-cluster POST to
-	// https://hanzo.id/v1/iam/oauth/token → 403, while http://iam.hanzo.svc/... → 200).
+	// https://hanzo.ai/v1/iam/oauth/token → 403, while http://iam.hanzo.svc/... → 200).
 	// Prefer, in order: an explicit override (CLOUD_KMS_IAM_TOKEN_URL), the in-cluster
 	// IAM service base (IAM_URL — already wired to http://iam.hanzo.svc for JWKS), then
 	// the public issuer as a last resort (single-process / no split-horizon deploys).

@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read allowance allowance: Answers what the CALLER has left of their plan's free-call allowance in the window that holds them, and the instant that window reopens..",
-      "digest": "sha256:992d5919cd2fc1bb864e853c214d99e0145ad1741a54cd0f1a0ce2734336e9d1",
+      "digest": "sha256:0f5c93bb813e79beac71ecd291e5fa093269d179120b39e3e743a23d008f5efe",
       "name": "allowance_allowance",
       "service": "allowance",
       "type": "skill-md",

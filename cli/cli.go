@@ -25,7 +25,7 @@ var Version = "dev"
 
 // Default endpoints. Overridable per-field via config / env / flag.
 const (
-	defaultIAMIssuer   = "https://hanzo.id"
+	defaultIAMIssuer   = "https://hanzo.ai"
 	defaultPlatformURL = "https://platform.hanzo.ai"
 	defaultCloudURL    = "https://api.hanzo.ai"
 	// hanzo-cli is this binary's own IAM client (<org>-<app>, HIP-0111), and the

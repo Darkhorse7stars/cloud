@@ -42,7 +42,7 @@
 // This embed owns its OWN orm.DB outright, so the old fork's
 // "ai bootstrap unable to open database file (14)" crash is gone. Config
 // (orgs/apps/providers/signing certs) is seeded from the same init_data.json the
-// deployment already provides (server.Seed, new-only + idempotent), so hanzo.id's
+// deployment already provides (server.Seed, new-only + idempotent), so hanzo.ai's
 // OAuth/OIDC semantics are preserved.
 //
 // IN-PROCESS STORE ACCESS. DB() exposes the opened orm.DB to sibling subsystems that
@@ -81,7 +81,7 @@
 // STAGING (security-critical): activation is the standard enable-list gate — the
 // operator adds "iam" to the cloud deployment's --enable only AFTER the v2 config
 // (init_data + KMS signing keys) is present and the fold is verified
-// (login/authorize/token/jwks + the operator SSO chain). Until then hanzo.id is
+// (login/authorize/token/jwks + the operator SSO chain). Until then hanzo.ai is
 // served by the standalone iam pod via ingress. If a broken config slips through,
 // the subsystem serves 503 fail-closed rather than crashing cloud.
 package iam

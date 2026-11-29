@@ -27,13 +27,13 @@ services:
       HANZO_BRAND: ${HANZO_BRAND:-hanzo}
       HANZO_DOMAIN: ${HANZO_DOMAIN:-api.hanzo.local}
       HANZO_DATA_DIR: /var/lib/cloud
-      HANZO_IAM_ISSUER: ${HANZO_IAM_ISSUER:-https://iam.hanzo.id}
+      HANZO_IAM_ISSUER: ${HANZO_IAM_ISSUER:-https://hanzo.ai}
       HANZO_ENABLE: ${HANZO_ENABLE:-iam,base,kms,gateway,o11y}
     command:
       - "--brand=${HANZO_BRAND:-hanzo}"
       - "--domain=${HANZO_DOMAIN:-api.hanzo.local}"
       - "--data-dir=/var/lib/cloud"
-      - "--iam-issuer=${HANZO_IAM_ISSUER:-https://iam.hanzo.id}"
+      - "--iam-issuer=${HANZO_IAM_ISSUER:-https://hanzo.ai}"
     volumes:
       - cloud-data:/var/lib/cloud
     # /smoke, not `wget /health`. The image is distroless: there is no shell for

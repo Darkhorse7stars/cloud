@@ -68,7 +68,7 @@ type VerifiedIdentity struct {
 	// Empty when the token names none.
 	BillingAccount string
 	// Issuer is the validated `iss` claim: which identity provider minted the token
-	// (one of the brand's issuers, hanzo.id or hanzo.ai for hanzo). A downstream that
+	// (the brand's canonical issuer or one of its AlsoIssuers). A downstream that
 	// checks the same token itself against one issuer is told this one.
 	Issuer string
 	// Email is the validated `email` claim, when present.

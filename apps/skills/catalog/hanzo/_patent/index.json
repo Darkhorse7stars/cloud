@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read patent approvals: Returns the decision trail — each person's current word on each disclosure..",
-      "digest": "sha256:874607209ab03aaf08f6bc77b9f4cf8e165fdc4f65ed23e225fcadf798d94853",
+      "digest": "sha256:d93e17a5eeaae69492db866dd9df1dd984567b82b2267d6f2a72deeaf633f7b8",
       "name": "patent_approvals",
       "service": "patent",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read patent disclosures: Returns the canonical disclosures, each carrying its current approvals..",
-      "digest": "sha256:50026a6232ddf35ed6d19bdcdc6f57cd3f3a9a372f77440b64c3ad2d2c715a05",
+      "digest": "sha256:2a52d5165ace7c258b974d981a1cb664c8f364e246d75bbc00a056b8367ba458",
       "name": "patent_disclosures",
       "service": "patent",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read patent health: Reports what this deployment actually guarantees about the records it keeps, in honest states..",
-      "digest": "sha256:d33d6399e95c28cc323743dc9cc3002d794830a2e6a6fe5668e4da28b75041df",
+      "digest": "sha256:c7594870518e651f7f7f5f03b2d4772bc43ee237698d3b45adc5ae0bfe30cf11",
       "name": "patent_health",
       "service": "patent",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read patent ideas: Returns the caller org's canonical conception entries, oldest appended first, which is the order the log says they were thought..",
-      "digest": "sha256:e61762000cd413cda166fc846ef42685dcba7ff7bb5db570f04aec62be249fa3",
+      "digest": "sha256:8f8626b19b63bb8347c7537adfd17214b304748403421e84a4d1bcbc9734af26",
       "name": "patent_ideas",
       "service": "patent",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read patent implementations: Returns the canonical implementation records with their citations..",
-      "digest": "sha256:96a10d07b8f6b464d82a90c336a13ea149d16047ae100eaa64c77b09c9fa62b3",
+      "digest": "sha256:05b10a92426774fb10b8226ebc847d7f0233b5fd239ea2c913c967c14839f4f2",
       "name": "patent_implementations",
       "service": "patent",
       "type": "skill-md",
@@ -53,7 +53,7 @@
     },
     {
       "description": "Read patent proof: Folds the caller's record set and answers the ordering question over it..",
-      "digest": "sha256:2ffc7da5fe88ecc02cf3a3f53417c29f29ab2c729dd3cfed37d2cb5adedaee3e",
+      "digest": "sha256:762c102c2b0ab1a3c4ac23fd40d5a76941fce753626b91d6e6df16e84653ffdd",
       "name": "patent_proof",
       "service": "patent",
       "type": "skill-md",
@@ -61,7 +61,7 @@
     },
     {
       "description": "Read patent timeline: Returns every retained version of one entry, in append order..",
-      "digest": "sha256:82c531dcb8f741155ecd257b371cc6896aa5ad191a42bb4b39e620d2a7a07ce8",
+      "digest": "sha256:aec474a983d53568ba27792e009840825a5c876962c4daf0e975df09338a0fac",
       "name": "patent_timeline",
       "service": "patent",
       "type": "skill-md",

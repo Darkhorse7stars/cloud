@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read label coverage: How much of the window has matured, and how much of that is judged.",
-      "digest": "sha256:afc703b0ce8c48ee8a168a586ad48159413d4ca3bbe05a641a27c6c2025e807d",
+      "digest": "sha256:5b984e58473b816c79ef0bc442eb19b34c0f98d3935bd46f8ae331455686d9c5",
       "name": "label_coverage",
       "service": "label",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read label label: Read the assertions this tenant has recorded.",
-      "digest": "sha256:7571c9dd94cca06f021bc49f8b1c1eb7ed8f078b3c924948c70c6f75f14aeda8",
+      "digest": "sha256:e5018c4fffb1314a4ec5e9780b7174413462d5f3dd184228bd75e278713c4590",
       "name": "label_label",
       "service": "label",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read label vocabulary: The closed vocabularies and the precedence rule that resolves a conflict.",
-      "digest": "sha256:11b4d3b435119c60dc8ebe88698dd5f177b40eb80b21bfd85d4b8497774ff400",
+      "digest": "sha256:e7c1c6e150ce684fd56a3bca6ca23e7f79451d91356a3566745f31cb54c0033a",
       "name": "label_vocabulary",
       "service": "label",
       "type": "skill-md",

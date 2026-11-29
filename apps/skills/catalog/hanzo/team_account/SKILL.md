@@ -1,7 +1,7 @@
 ---
 name: team_account
 version: "8.0.0"
-description: "Read team account: Start a sign-in at hanzo.id, Complete a sign-in and hand the browser its session, Returns the identity providers this deployment starts a login with.."
+description: "Read team account: Start a sign-in at hanzo.ai, Complete a sign-in and hand the browser its session, Returns the identity providers this deployment starts a login with.."
 ---
 
 # Hanzo · TEAM · account
@@ -10,11 +10,11 @@ Read-only Hanzo capability derived from the `team` OpenAPI product. Base URL `ht
 
 ## Authentication
 
-Bearer JWT issued by Hanzo IAM (OIDC issuer `https://hanzo.id`). Send it as `Authorization: Bearer <token>`. The same token authenticates every Hanzo service; a `hk-…` API key minted on `https://hanzo.id` is also accepted.
+Bearer JWT issued by Hanzo IAM (OIDC issuer `https://hanzo.ai`). Send it as `Authorization: Bearer <token>`. The same token authenticates every Hanzo service; a `hk-…` API key minted on `https://hanzo.ai` is also accepted.
 
 ## Endpoints
 
-- `GET https://api.hanzo.ai/v1/team/account/auth/{provider}` — Start a sign-in at hanzo.id
+- `GET https://api.hanzo.ai/v1/team/account/auth/{provider}` — Start a sign-in at hanzo.ai
 - `GET https://api.hanzo.ai/v1/team/account/auth/{provider}/callback` — Complete a sign-in and hand the browser its session
 - `GET https://api.hanzo.ai/v1/team/account/providers` — Returns the identity providers this deployment starts a login with.
 

@@ -448,7 +448,7 @@ func federatedSubject(s *cloud.Service[state], org, provider, subject string) st
 }
 
 // linkURL builds the per-user "connect your Hanzo account" URL for a provider. Each
-// platform owns its own link flow (its native identify leg + the shared hanzo.id
+// platform owns its own link flow (its native identify leg + the shared hanzo.ai
 // OIDC leg), so the URL builder dispatches to the adapter. An unimplemented/absent
 // flow returns an error → the brain shows a URL-less prompt (never a dead-end).
 func linkURL(s *cloud.Service[state], provider, externalID, user string) (string, error) {

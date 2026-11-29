@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read leaderboard activity: Returns the per-day usage series for ONE authorized subject — the points a contribution heatmap and a timeline are drawn from, gap-filled so every day in the range is present..",
-      "digest": "sha256:ace306cea47aa66e950b5d93adefc3b45356732818aeea93b54a474db16bce87",
+      "digest": "sha256:82f3ac3d1637d6c6965e7bc1cc4e9f27c946f60da1e643d1c39573814fea9e5d",
       "name": "leaderboard_activity",
       "service": "leaderboard",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read leaderboard beta: Ranks everyone on the hanzo.ai/beta waitlist by one score: 1 per star on GitHub verified for the record and 1 per founder link followed, plus 1 per org that signed up with its referral code, plus 20 per such org that has made metered spend, plus 1 per 100,0",
-      "digest": "sha256:ae1293d04521b5920b0c085ea5a829b3a3b479e712a537e0130e5186ca426f6b",
+      "digest": "sha256:bb73e876f9fa050235c9626d5112f29e7715638880f9b64a89d7db3bf6f048fc",
       "name": "leaderboard_beta",
       "service": "leaderboard",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read leaderboard bounty: Returns the ranked bug hunters and bounty contributors, and the recent bug and bounty awards..",
-      "digest": "sha256:6e79745b3de114496a076e419e2d3d0f3b7f35462a959dc2cad41187322fcfc6",
+      "digest": "sha256:b352ed40071643db99c694d6f0687e0f4a164dfda63b4c2f2db4416964b26679",
       "name": "leaderboard_bounty",
       "service": "leaderboard",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read leaderboard feed: Stream the board's live lines to anyone as Server-Sent Events.",
-      "digest": "sha256:c4adc2711d414ee60afcc94c004c54f1f18f7250194d95f66d3b085a1fcef09c",
+      "digest": "sha256:2b8a0951b973e3a957dadd9d2ae1ecc531b043203603a3017dfd2b39de357ac4",
       "name": "leaderboard_feed",
       "service": "leaderboard",
       "type": "skill-md",
@@ -53,7 +53,7 @@
     },
     {
       "description": "Read leaderboard galaxy: Returns every ranked org as a star, for a page to draw the community as a galaxy: each star holds its band in the reward program's level table, a coarse size (a factor of two), the star of the org that referred it, if any, and, only for the ranks the read",
-      "digest": "sha256:1ecf64bc9add2884be330e449d895c6cd2217e99a889b01a529b3ff51f45dee8",
+      "digest": "sha256:41ac9ed5743320fbee35d9b3cf624bc23ef842c47a02f7ef9b139498157a5bb1",
       "name": "leaderboard_galaxy",
       "service": "leaderboard",
       "type": "skill-md",
@@ -61,7 +61,7 @@
     },
     {
       "description": "Read leaderboard leaderboard: Ranks AI usage over a window, either the users of the caller's own org or organizations against each other, and always reports the caller's own standing even when it falls outside the returned page..",
-      "digest": "sha256:4dfb34d38e3e940d5262e34a5ae72368b89373b62f8a0194e843d31e2b63cb49",
+      "digest": "sha256:336a92cb1521eb4dacd09f900d56f88fa70aa7eefc3c7e4672c1bb59eff212d1",
       "name": "leaderboard_leaderboard",
       "service": "leaderboard",
       "type": "skill-md",
@@ -69,7 +69,7 @@
     },
     {
       "description": "Read leaderboard optin: Returns the caller's own public-listing preference and their org's, each with whether the caller may change it..",
-      "digest": "sha256:93ce81762448cde972200562e6cee57e10b064f2ffa8ea2a23bf02c7c8fa0417",
+      "digest": "sha256:0f0db562517531cb61354a2ae4a7c95f28ce93881694de315ed10a96cadb0cee",
       "name": "leaderboard_optin",
       "service": "leaderboard",
       "type": "skill-md",
@@ -77,7 +77,7 @@
     },
     {
       "description": "Read leaderboard pulse: Returns how fast the platform is being used and is spreading, as counts by day for thirty days and by hour for the last day: tokens used, orgs active, orgs signed up, orgs that came through a referral link, orgs using a model for the first time (with the m",
-      "digest": "sha256:1b7e9bd921cd3630dfb2d705ce568d6b2f21ecca8bb6cbf0d8d38c89c24272eb",
+      "digest": "sha256:2d6a43e1b35b422dbd2d2bc5ef9b994c65fa9e9c36ccba2f3ff43e7de192f40a",
       "name": "leaderboard_pulse",
       "service": "leaderboard",
       "type": "skill-md",
@@ -85,7 +85,7 @@
     },
     {
       "description": "Read leaderboard standing: Returns the public board of who has used and built the most on Hanzo, shown as a window around the reader..",
-      "digest": "sha256:238474e95cb5beb791e80874b2118215340193c2e5ec52723e791ce27aa01b6d",
+      "digest": "sha256:9cb3cfc33b1b299405e930cea957c785da5563a40f18d09135abba5c8981f6dd",
       "name": "leaderboard_standing",
       "service": "leaderboard",
       "type": "skill-md",

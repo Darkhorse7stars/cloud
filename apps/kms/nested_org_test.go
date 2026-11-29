@@ -62,7 +62,7 @@ grants:
 		t.Fatalf("audit.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = chain.Close() })
-	if err := Use(app, cloud.Deps{KMS: c, IAMIssuer: "https://hanzo.id/", Audit: chain}); err != nil {
+	if err := Use(app, cloud.Deps{KMS: c, IAMIssuer: "https://hanzo.ai/", Audit: chain}); err != nil {
 		t.Fatalf("Use: %v", err)
 	}
 	return app, c

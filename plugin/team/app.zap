@@ -342,7 +342,7 @@ interface team {
     # made changes nothing and is not an error.
     delete_team_messages_by_id_reactions_by_emoji(req: teamReactionAt) returns (rep: teamMessage)
     # Returns the identity providers this deployment starts a login
-    # with. It is always exactly one — hanzo.id. Which identities that provider accepts
+    # with. It is always exactly one — hanzo.ai. Which identities that provider accepts
     # (Google, GitHub, passkey, password) is IAM's question, answered on IAM's own
     # page next to the identity check and the training-data consent that must
     # precede a first session; listing them here would be a second place holding

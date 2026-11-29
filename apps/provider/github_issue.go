@@ -179,7 +179,7 @@ func githubLogin(ctx context.Context, tok string) (string, error) {
 				return u.Login, nil
 			}
 		}
-		return "", zip.ErrForbidden("github issue: your Hanzo account has no GitHub linked — sign in to hanzo.id with GitHub once, then ask again")
+		return "", zip.ErrForbidden("github issue: your Hanzo account has no GitHub linked — sign in to hanzo.ai with GitHub once, then ask again")
 	}
 	var u struct {
 		Login string `json:"login"`

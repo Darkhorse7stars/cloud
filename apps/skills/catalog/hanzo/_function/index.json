@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read function deployments: Is what is live right now — each function's current record IS its live deployment, so this is the deployment inventory..",
-      "digest": "sha256:ca6e3c5eeedada33f8c33c60fd3817a869efd03422822099971108bbf1ee775b",
+      "digest": "sha256:c56430b3f278d4dc50caa1dae98404221df2b4e9cde98a22203c3ca64268b30a",
       "name": "function_deployments",
       "service": "function",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read function function: Is every serverless function the caller's org has published, each with its real 7-day rollup., Is one function with everything a detail page needs in one round-trip: its definition, its 7-day rollup, its trigger, its twenty most recent invocations and the ",
-      "digest": "sha256:fe45623afc674b7d4e8ab525b84c1324844e162c81f0cf3aa3bc50da5951ba25",
+      "digest": "sha256:f6abc0aa5d3b2d65b8ae510f62f80abf057cef316d80d744cf1c7852a05003cc",
       "name": "function_function",
       "service": "function",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read function invocations: Is one function's past runs, newest first — each with its status, HTTP code, method, time and duration..",
-      "digest": "sha256:954f4b317a6daa1709837b8aec196af1ce82d4c796026938ace3648ad308bd5b",
+      "digest": "sha256:fae123d8a45760a559c79416a05dd7f4021253bea89cb0e9e485b6c4f664b196",
       "name": "function_invocations",
       "service": "function",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read function logs: Is the output of a function's most recent run — its error text when that run failed, else what it printed..",
-      "digest": "sha256:46dbbd97c8310735a9149887b3f403c17ed158fe2d7210f51f5d3b008eeec3a5",
+      "digest": "sha256:8aa78694ee0fb895f5368eef6203baeebe834946ec3f2a712646a9a561446895",
       "name": "function_logs",
       "service": "function",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read function metrics: Is the org's serverless dashboard over a window: a per-function invocation costLine and how those invocations ended..",
-      "digest": "sha256:d40732313dba6b008df2b14ad40cfcd40c4287decad41ac1fa77f86314a9ca02",
+      "digest": "sha256:21d1b0b8efbad31c253eaae23d7ee76a30b671f808d6c589f5831fdaee4dd713",
       "name": "function_metrics",
       "service": "function",
       "type": "skill-md",
@@ -53,7 +53,7 @@
     },
     {
       "description": "Read function secrets: Is the NAMES of the secrets the caller org's functions mount..",
-      "digest": "sha256:413f87fafe93b9e8389100d1053caad266a954edc74139500ab28672006d74af",
+      "digest": "sha256:d42e97635b89f3c5f1c48d4aeaf116eec68a87a2c962121ea41de57260624617",
       "name": "function_secrets",
       "service": "function",
       "type": "skill-md",
@@ -61,7 +61,7 @@
     },
     {
       "description": "Read function triggers: Is what calls the caller org's functions — one row per function..",
-      "digest": "sha256:6f25fbe978a4e8539a1296a7c2b599f9d5ab450daa8a86033734b9de52fd6067",
+      "digest": "sha256:13b26d0507742ac7816fdd2ce1d6ad18596b64d1c6e75a2242de899e9e68a711",
       "name": "function_triggers",
       "service": "function",
       "type": "skill-md",

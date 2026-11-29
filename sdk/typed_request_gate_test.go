@@ -181,7 +181,7 @@ var allowedRequestUses = map[string]string{
 		"user agent the audit record carries beside the validated actor. The tenant is resolved from " +
 		"the principal, never through the request.",
 	"apps/bot/run.go": "asTheCaller — list and stop ask the bot runtime as the person who called, " +
-		"relaying their hanzo.id bearer token unchanged (cloud.CallerBearer), which principal.OrgFrom " +
+		"relaying their hanzo.ai bearer token unchanged (cloud.CallerBearer), which principal.OrgFrom " +
 		"does not carry. The tenant itself comes from principal.Acting, and a request carrying no " +
 		"relayable bearer fails closed with 403 before the runtime is asked.",
 	"apps/cloudflare/cloudflare.go": "authWrite / resolveAccount / the acting-org stamp. A mutation on the " +

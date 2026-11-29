@@ -75,14 +75,14 @@ var fleetTargets = []prober.Target{
 	// embedded IAM now"), so iam.hanzo.svc selects no pods and refused every
 	// probe — a healthy identity provider published as a standing outage, the
 	// same shape kms had above and for the same reason. What a customer of
-	// hanzo.id reaches is cloud's embedded IAM.
+	// hanzo.ai reaches is cloud's embedded IAM.
 	//
 	// The path is still the OIDC discovery document, for the reason it always
 	// was: it is the first thing every client fetches before it can sign anybody
 	// in, so if it answers a customer can log in and if it does not, none can.
 	// Unlike a health path it cannot drift away from the contract, because it IS
 	// the contract. Measured 200 through the edge that fronts this address, and
-	// it returns a real document (issuer https://hanzo.id) rather than the SPA
+	// it returns a real document (issuer https://hanzo.ai) rather than the SPA
 	// catch-all an unrouted path would give.
 	{Name: "iam", URL: "http://cloud.hanzo.svc:8000/v1/iam/.well-known/openid-configuration"},
 

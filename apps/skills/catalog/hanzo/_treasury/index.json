@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read treasury accounts: Returns the ledger accounts the caller may see, with their balances..",
-      "digest": "sha256:927772c668124b3356fefcb2e6f83bb5e1a82501b4610ce3b1935a832ec720f9",
+      "digest": "sha256:178e335de3466a1bd9dc3fb578306f1b31399aa7756b8fdc2d10a73fdf372f6b",
       "name": "treasury_accounts",
       "service": "treasury",
       "type": "skill-md",
@@ -24,7 +24,7 @@
     },
     {
       "description": "Read treasury treasury: Returns the reserve fund's health and the current revenue-share policy for any validated caller..",
-      "digest": "sha256:e4eb75925b5ad9e18839e7c3622576dd82bee97c8e939cba7bfc8f5e2eb34b23",
+      "digest": "sha256:6f991855f154bc14290d02f9491337df2cafeb35535ccad3c11dd6aadebd251b",
       "name": "treasury_treasury",
       "service": "treasury",
       "type": "skill-md",

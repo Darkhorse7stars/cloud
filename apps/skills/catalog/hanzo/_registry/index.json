@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read registry images: Lists the org's container repositories, read live from the OCI catalog and filtered server-side to the org's namespace — the page can only ever hold the caller's own images..",
-      "digest": "sha256:33c35c565b6579d638a1073746517ee44e3884a0cc82005f7e512796cde6a504",
+      "digest": "sha256:0a90abfb6fbfa8e0a80dae082a6f5ce6d8869139475e9be9902bbc6671c37eec",
       "name": "registry_images",
       "service": "registry",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read registry packages: Lists the org's npm packages — `<org>` and `@<org>/…` — from the npm registry's search index, optionally narrowed by a query within that scope..",
-      "digest": "sha256:5637aba2b29f018a1b58779e2e7a5bd133002283deda9cb4b55258e7e2e0562c",
+      "digest": "sha256:bac0044aa4a79fcd7502752229cb14a7218d805a3928320a76ecd37d3d8c829b",
       "name": "registry_packages",
       "service": "registry",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read registry projects: Lists the namespaces the caller can see with what each holds: the org's slug, its repository count on the OCI catalog, and its package count on the npm registry..",
-      "digest": "sha256:ab5b739c72bebf445730ec87284a42af6da06d4930a18ff8c43960a02cd96d36",
+      "digest": "sha256:1a1b6003e43f876aa7fe37dbcbdcd71715220e9556889dcc7850350ebb60b073",
       "name": "registry_projects",
       "service": "registry",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read registry status: Reports whether the OCI and npm registries are reachable and, when the OCI half is auth-gated, which token realm its challenge advertises — an honest lens for \"is the registry plane up\", never a fabricated ok..",
-      "digest": "sha256:15477700663286d527851e8fb609d42913769d90e7f3acb5394e8153afba13e2",
+      "digest": "sha256:7711b5c63a9cc17469f5114d91a555e2878ae1222eefe91be3e362a576c1395d",
       "name": "registry_status",
       "service": "registry",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read registry tags: Lists one org-owned repository's tags, read live from the OCI registry..",
-      "digest": "sha256:20cbc002abd53398773abd1a1fc1e81b8721b2a051ab526bb601026f90374ea2",
+      "digest": "sha256:51e84b7e61b35e9546168845c074870640f368552dcaaa141a1f666b2134705f",
       "name": "registry_tags",
       "service": "registry",
       "type": "skill-md",

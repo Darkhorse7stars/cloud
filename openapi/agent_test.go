@@ -34,7 +34,7 @@ func doored(t *testing.T) *zip.App {
 	r := Read(subsets)
 	UseIndex(app, r)
 	UseFleet(app, subsets)
-	UseAgent(app, r, []string{"/login/oauth"}, "https://hanzo.id", "hanzo")
+	UseAgent(app, r, []string{"/login/oauth"}, "https://hanzo.ai", "hanzo")
 	app.Raw(zip.MethodAll, "/*", func(c *zip.Ctx) error { return c.String(http.StatusNotFound, "console") })
 	return app
 }
@@ -335,7 +335,7 @@ func TestTheAgentCardNamesTheA2AServer(t *testing.T) {
 		t.Errorf("the card claims a capability the server does not have: %+v", c.Capabilities)
 	}
 	oidc, _ := c.SecuritySchemes["oauth"]["openIdConnectSecurityScheme"].(map[string]any)
-	if oidc["openIdConnectUrl"] != "https://hanzo.id/.well-known/openid-configuration" {
+	if oidc["openIdConnectUrl"] != "https://hanzo.ai/.well-known/openid-configuration" {
 		t.Errorf("the card signs callers in at %v", oidc["openIdConnectUrl"])
 	}
 	for _, r := range c.SecurityRequirements {
@@ -458,7 +458,7 @@ func trusting(t *testing.T) *zip.App {
 	r := Read(subsets)
 	UseIndex(app, r)
 	UseFleet(app, subsets)
-	UseAgent(app, r, []string{"/login/oauth"}, "https://hanzo.id", "hanzo")
+	UseAgent(app, r, []string{"/login/oauth"}, "https://hanzo.ai", "hanzo")
 	app.Raw(zip.MethodAll, "/*", func(c *zip.Ctx) error { return c.String(http.StatusNotFound, "console") })
 	return app
 }
@@ -522,10 +522,10 @@ func TestNoForwardedHeaderNamesAHost(t *testing.T) {
 func TestTheResourceMetadataIsTheHostsBrands(t *testing.T) {
 	app := trusting(t)
 	for _, tc := range []struct{ host, resource, issuer, name, docs string }{
-		{"api.hanzo.ai", "https://api.hanzo.ai", "https://hanzo.id", "Hanzo API", brand.For("hanzo").Docs},
+		{"api.hanzo.ai", "https://api.hanzo.ai", "https://hanzo.ai", "Hanzo API", brand.For("hanzo").Docs},
 		{"api.lux.network", "https://api.lux.network", "https://lux.id", "Lux API", brand.For("lux").Docs},
 		{"api.zoo.ngo", "https://api.zoo.ngo", "https://zoolabs.id", "Zoo API", brand.For("zoo").Docs},
-		{"cloud", "http://cloud", "https://hanzo.id", "Hanzo API", brand.For("hanzo").Docs},
+		{"cloud", "http://cloud", "https://hanzo.ai", "Hanzo API", brand.For("hanzo").Docs},
 	} {
 		for path, resource := range map[string]string{mcp.Metadata: tc.resource, mcp.MetadataMCP: tc.resource + mcp.Path} {
 			req, err := http.NewRequest(http.MethodGet, "http://"+tc.host+path, nil)

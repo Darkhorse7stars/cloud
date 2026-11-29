@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read project deployments: Returns a project's deploy history, newest version first., Returns one deployment of a project by id., Returns every object under a deployment's prefix as the object store itself records it: each key relative to the prefix, its size in bytes and its ETag",
-      "digest": "sha256:aa01c800dfe37a30d49a7776c41f4015579d89e8fb53e4a98a915932dd504fb1",
+      "digest": "sha256:d76024803066862518ec206a028931f33505482cc49a14a4a418f456e2fff081",
       "name": "project_deployments",
       "service": "project",
       "type": "skill-md",
@@ -24,7 +24,7 @@
     },
     {
       "description": "Read project domains: Returns every custom hostname this site holds: the live ones, plus any pending claim with the DNS records it still owes..",
-      "digest": "sha256:aa16e0622cb593eff7cc2921c8f77449d2cf73b00be6475a2ec81ac861ce4604",
+      "digest": "sha256:f1dc77cb9bd00a461742cd987588461b0f51a80b9e605834347c250624c8f0b6",
       "name": "project_domains",
       "service": "project",
       "type": "skill-md",
@@ -32,7 +32,7 @@
     },
     {
       "description": "Read project edge: health reports whether a publish reaches readers, rather than whether it was accepted..",
-      "digest": "sha256:a6fe456eb6a3dc8135b2a4bf16e97451660a46027446bd7bf31deb36ec5c1813",
+      "digest": "sha256:331eb73cfe5cc100668451945eaa66f1bda8290672a20abfa8360e9fdadba2b8",
       "name": "project_edge",
       "service": "project",
       "type": "skill-md",
@@ -40,7 +40,7 @@
     },
     {
       "description": "Read project project: Returns every project your org owns., Returns one project of yours by slug — its settings, its live URL and the deployment currently serving it..",
-      "digest": "sha256:5556d21af8e0eb58e9a0108edd26da7828b0f864efdb8a82bab6a86eecf84dfd",
+      "digest": "sha256:1f37ca79a0fe4215ce20dcc6b379938bd7242983762b23271be421cf25277a82",
       "name": "project_project",
       "service": "project",
       "type": "skill-md",
@@ -51,7 +51,7 @@
     },
     {
       "description": "Read project releases: Returns a site's releases newest-first, marking the active one — the rollback menu..",
-      "digest": "sha256:1cadad24e6f266f19ce1105085bd576f971da73bfdaf56be44715e6e8698ef89",
+      "digest": "sha256:5fdfe2502b0b653b388a01088ffe3eb003bc39d5348cc424b4ec4bf0f40077e6",
       "name": "project_releases",
       "service": "project",
       "type": "skill-md",
@@ -59,7 +59,7 @@
     },
     {
       "description": "Read project shot: Get a PNG of the project's live site.",
-      "digest": "sha256:8f479a28d8a498997fac88835aa2be9b1ec74fd64b22a3a4ec2dcc60ecb863c0",
+      "digest": "sha256:881d96540f07d7102517aef6fe2832f64b8bc04eaf875c892e2048de76df0bca",
       "name": "project_shot",
       "service": "project",
       "type": "skill-md",
@@ -67,7 +67,7 @@
     },
     {
       "description": "Read project sites: Returns the org's deployed sites at the pretty URLs they serve at., Returns one site — the same row ListSites carries, for one slug..",
-      "digest": "sha256:97bd2fff7ffe061d81cec39265e72394807ab67a4a949101da5929476c98666c",
+      "digest": "sha256:242807fbb57ddbebd365ae9fe69dec3ab21ff99b5527c5b24a36620093a42ed3",
       "name": "project_sites",
       "service": "project",
       "type": "skill-md",
@@ -75,7 +75,7 @@
     },
     {
       "description": "Read project tags: The site's browser tag set for the hosted tag — which pixels to inject, by publishable key.",
-      "digest": "sha256:56fccca5a5603c9dcaeb9e2ecf7de16e01834a9bf80d5400747eb44c0fca0081",
+      "digest": "sha256:24e7bf2875fd9cd8048d81d4087141872e151730cc6397dfb86f59a3c75d7436",
       "name": "project_tags",
       "service": "project",
       "type": "skill-md",

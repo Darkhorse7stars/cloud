@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read event economic: Returns, oldest first and paged, the payments the caller's org made or received in a year, with the ones a correction restates named and what either party disputes — for the org's admins..",
-      "digest": "sha256:c46b24c388b613400fc63f24b119e6703f2cd2e540738ff71d3c649f87eb3daf",
+      "digest": "sha256:52eaf0c205b607ed83dff3c877c921dee9a780c452dbc4c723e51ae97e0374c0",
       "name": "event_economic",
       "service": "event",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read event errors: Returns the caller org's most recently captured errors, newest first..",
-      "digest": "sha256:736e9fb79ff0421f1e01b85c0245b65096bef4d44c0113de70054aac80c8d907",
+      "digest": "sha256:647e454e2e19371996c5a4debeb76b0d9c9fd9ab2fe8244f078d35de59217564",
       "name": "event_errors",
       "service": "event",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read event health: Reports whether the event plane can take a write and the warehouse can answer a read..",
-      "digest": "sha256:a478019594247f466408e7859b60f65ffe31afd6b84bcca56625b5eda6c94ba2",
+      "digest": "sha256:a34bbc6844707f4f5286f2c17f2a76b0611a618c455b95e9fd69be7a66b6498a",
       "name": "event_health",
       "service": "event",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read event insights: Returns the caller org's most recent product events, newest first., Reports that the unified insights surface is serving..",
-      "digest": "sha256:04161488b3a4516a1c6d1f5da57676b0b45d3bdd359c41f3c0a1409c86aff469",
+      "digest": "sha256:e6cd175c4be44262c15d31adc303f79dc73509840c28fa28e417bbe9ae7a63e0",
       "name": "event_insights",
       "service": "event",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read event overview: Returns the caller org's analytics KPIs for one time window..",
-      "digest": "sha256:ed8bef909fc0d0e087691fe3ebef851d97e3dcf930e8466fd9c84280f1a6e843",
+      "digest": "sha256:6144a17e2ced85d307e76b6ebdeb8904dba9196101dd17228781e6de5ec2d9e2",
       "name": "event_overview",
       "service": "event",
       "type": "skill-md",
@@ -53,7 +53,7 @@
     },
     {
       "description": "Read event pixel: A site's default pixel — a page view from an image, for a page that runs no script.",
-      "digest": "sha256:fc4200969d118a2d2c53938d4e74db000028e75bf727d0dbef3d1b8dbac18e35",
+      "digest": "sha256:7ad9275a15f71374a6bc82a5add62c46852be5762d8bffd2e3501543061e37f4",
       "name": "event_pixel",
       "service": "event",
       "type": "skill-md",
@@ -61,7 +61,7 @@
     },
     {
       "description": "Read event tag js: The Hanzo event tag — the one-line install for a surface with no bundler.",
-      "digest": "sha256:0b5a3441b8c348e09e7faaca673b01b3b9be36b6d0e8cf409c765850d077616d",
+      "digest": "sha256:0a4515f3d7e10d8484139ab17d56c90ad8db121feaa377d795ba5557751defb9",
       "name": "event_tag-js",
       "service": "event",
       "type": "skill-md",
@@ -69,7 +69,7 @@
     },
     {
       "description": "Read event timeseries: Returns the caller org's LLM usage over time as an evenly-spaced series..",
-      "digest": "sha256:9a12c641afa31a11c99c16db2261f7f55f1582c6b4f0b7093a9866656a3aaeb9",
+      "digest": "sha256:374b542116077401e9cd94a81882f2fc891267c0f15f00640b55539dfb89d08d",
       "name": "event_timeseries",
       "service": "event",
       "type": "skill-md",
@@ -77,7 +77,7 @@
     },
     {
       "description": "Read event top: Returns the caller org's ranked lenses for one window, five of them at once..",
-      "digest": "sha256:101ef1d6aac419de8cd11bc1b926bf506353a631ef757828aa0d2087b2b8d4d9",
+      "digest": "sha256:32827ac86d2788a68a05d35f316fee3ba112f7d4de0e5036a1527d6efd4dc63b",
       "name": "event_top",
       "service": "event",
       "type": "skill-md",

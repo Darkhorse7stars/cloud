@@ -73,7 +73,7 @@ func newKeyIAM(t *testing.T) *keyIAM {
 		t.Fatal(err)
 	}
 	t.Setenv("IAM_SIGNING_KEYS", dir)
-	t.Setenv("IAM_ISSUER", "https://hanzo.id")
+	t.Setenv("IAM_ISSUER", "https://hanzo.ai")
 	t.Setenv("IAM_KEY_RESOLVE_APPS", "hanzo-console")
 
 	db, err := iamstore.Open("sqlite", t.TempDir()+"/iam.db", "")
@@ -104,7 +104,7 @@ func newKeyIAM(t *testing.T) *keyIAM {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		req := httptest.NewRequest(r.Method, r.URL.RequestURI(), r.Body)
 		req.Header = r.Header.Clone()
-		req.Host = "hanzo.id"
+		req.Host = "hanzo.ai"
 		res, err := app.Test(req, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadGateway)

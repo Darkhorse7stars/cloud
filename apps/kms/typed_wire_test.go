@@ -99,7 +99,7 @@ func broker(t *testing.T) *zip.App {
 		t.Fatalf("audit.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = chain.Close() })
-	if err := Use(app, cloud.Deps{KMS: c, IAMIssuer: "https://hanzo.id/", Audit: chain}); err != nil {
+	if err := Use(app, cloud.Deps{KMS: c, IAMIssuer: "https://hanzo.ai/", Audit: chain}); err != nil {
 		t.Fatalf("Use:  %v", err)
 	}
 	return app
@@ -737,9 +737,9 @@ func TestTypedAnswersAreByteIdenticalToTheMaps(t *testing.T) {
 			"error": "no in-process KMS client (secrets served out-of-process or disabled)"},
 			&kmsHealth{Error: "no in-process KMS client (secrets served out-of-process or disabled)",
 				Ready: false, Service: "kms", Status: "degraded"}},
-		{"config", map[string]any{"brand": "hanzo", "issuer": "https://hanzo.id",
+		{"config", map[string]any{"brand": "hanzo", "issuer": "https://hanzo.ai",
 			"apiBase": "/v1/kms", "loginPath": "/v1/kms/auth/login"},
-			&kmsConfig{APIBase: "/v1/kms", Brand: "hanzo", Issuer: "https://hanzo.id",
+			&kmsConfig{APIBase: "/v1/kms", Brand: "hanzo", Issuer: "https://hanzo.ai",
 				LoginPath: "/v1/kms/auth/login"}},
 		{"list", map[string]any{"secrets": []SecretMeta{{Name: "a", Path: "/p", Env: "prod", Scheme: "aes"}},
 			"total": 1, "names": []string{"a"}},

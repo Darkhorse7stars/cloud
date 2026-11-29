@@ -19,10 +19,10 @@ import (
 func TestConfigureNamesThisDeploymentsIAM(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CLOUD_DATA_DIR", dir)
-	t.Setenv("CLOUD_IAM_ISSUER", "https://hanzo.id")
+	t.Setenv("CLOUD_IAM_ISSUER", "https://hanzo.ai")
 	t.Setenv("IAM_AUDIENCE", "hanzo-cloud,hanzo-app")
 
-	path, err := write(dir, document(cloud.Document{Issuer: "https://hanzo.id", JWKSURI: "https://hanzo.id/v1/iam/.well-known/jwks"}, []byte("0123456789abcdef0123456789abcdef")))
+	path, err := write(dir, document(cloud.Document{Issuer: "https://hanzo.ai", JWKSURI: "https://hanzo.ai/v1/iam/.well-known/jwks"}, []byte("0123456789abcdef0123456789abcdef")))
 	if err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -71,13 +71,13 @@ func TestConfigureNamesThisDeploymentsIAM(t *testing.T) {
 	if p.Name != federation || p.Type != "oidc" {
 		t.Errorf("provider = %s/%s", p.Name, p.Type)
 	}
-	if p.Config.Issuer != "https://hanzo.id" {
+	if p.Config.Issuer != "https://hanzo.ai" {
 		t.Errorf("issuer = %q", p.Config.Issuer)
 	}
 	if len(p.Config.ClientIDs) != 2 || p.Config.ClientIDs[0] != "hanzo-cloud" || p.Config.ClientIDs[1] != "hanzo-app" {
 		t.Errorf("audience = %v; a provider that accepts any audience accepts a token minted for someone else", p.Config.ClientIDs)
 	}
-	if p.Config.JWKSUri != "https://hanzo.id/v1/iam/.well-known/jwks" {
+	if p.Config.JWKSUri != "https://hanzo.ai/v1/iam/.well-known/jwks" {
 		t.Errorf("jwks = %q", p.Config.JWKSUri)
 	}
 	if doc.Policy.DefaultEffect != "Deny" {

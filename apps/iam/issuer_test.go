@@ -21,7 +21,7 @@ import (
 )
 
 // Each brand issues as itself. `iss` is what a relying party pins, so one issuer
-// for every brand means hanzo.id looks perfect while every other brand's tokens
+// for every brand means hanzo.ai looks perfect while every other brand's tokens
 // are rejected by its own clients — which is how it shipped: a repoint passed
 // the gate that existed (the key set matched) and was still wrong.
 //
@@ -49,8 +49,8 @@ func TestDiscoveryIssuesAsTheBrandItWasAskedAs(t *testing.T) {
 	_ = db.Close()
 	mountSigningKey(t, "cert-hanzo")
 
-	t.Setenv("IAM_ISSUER", "https://hanzo.id")
-	t.Setenv("IAM_ISSUER_MAP", `{"hanzo.id":"https://hanzo.id","lux.id":"https://lux.id","zoolabs.id":"https://zoolabs.id"}`)
+	t.Setenv("IAM_ISSUER", "https://hanzo.ai")
+	t.Setenv("IAM_ISSUER_MAP", `{"hanzo.ai":"https://hanzo.ai","hanzo.id":"https://hanzo.ai","lux.id":"https://lux.id","zoolabs.id":"https://zoolabs.id"}`)
 	t.Setenv("initDataFile", filepath.Join(dir, "absent.json"))
 
 	app := zip.New(zip.Config{Logger: luxlog.New("test"), DisableStartupMessage: true})
@@ -60,7 +60,8 @@ func TestDiscoveryIssuesAsTheBrandItWasAskedAs(t *testing.T) {
 	}
 
 	for host, want := range map[string]string{
-		"hanzo.id":   "https://hanzo.id",
+		"hanzo.ai":   "https://hanzo.ai",
+		"hanzo.id":   "https://hanzo.ai",
 		"lux.id":     "https://lux.id",
 		"zoolabs.id": "https://zoolabs.id",
 	} {
@@ -129,12 +130,12 @@ func TestARefusedIssuerConfigAnswers503(t *testing.T) {
 		status                int
 	}{
 		{name: "malformed IAM_ISSUER_MAP", cert: "cert-issuer-refused", issuerMap: `{not json}`, status: http.StatusServiceUnavailable},
-		{name: "valid IAM_ISSUER_MAP", cert: "cert-issuer-pinned", issuerMap: `{"hanzo.id":"https://hanzo.id","lux.id":"https://lux.id"}`, status: http.StatusOK},
+		{name: "valid IAM_ISSUER_MAP", cert: "cert-issuer-pinned", issuerMap: `{"hanzo.ai":"https://hanzo.ai","lux.id":"https://lux.id"}`, status: http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := storeWithSigningCert(t, tc.cert)
 			mountSigningKey(t, tc.cert)
-			t.Setenv("IAM_ISSUER", "https://hanzo.id")
+			t.Setenv("IAM_ISSUER", "https://hanzo.ai")
 			t.Setenv("IAM_ISSUER_MAP", tc.issuerMap)
 			t.Setenv("initDataFile", filepath.Join(dir, "absent.json"))
 
@@ -153,7 +154,7 @@ func TestARefusedIssuerConfigAnswers503(t *testing.T) {
 				"/.well-known/openid-configuration",
 			} {
 				req := httptest.NewRequest(http.MethodGet, path, nil)
-				req.Host = "hanzo.id"
+				req.Host = "hanzo.ai"
 				resp, err := app.Test(req, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
 				if err != nil {
 					t.Fatalf("Test(%s): %v", path, err)

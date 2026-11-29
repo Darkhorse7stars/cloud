@@ -3,8 +3,8 @@
 // THE PROBLEM. Every /v1/deploy route is SuperAdmin-gated on principal.Super, which
 // SanitizeIdentity mints ONLY from a validated IAM principal whose org IS the
 // reserved admin org. The dashboard SPA is served at cd.hanzo.ai/ and calls this
-// plane same-origin — but the IAM session cookie is minted host-only on hanzo.id,
-// so a session established at hanzo.id or admin.hanzo.ai is never presented to
+// plane same-origin — but the IAM session cookie is minted host-only on hanzo.ai,
+// so a session established at hanzo.ai or admin.hanzo.ai is never presented to
 // cd.hanzo.ai. With no sign-in of its own the whole surface 403s and there is no
 // way in. This file IS the way in.
 //
@@ -111,7 +111,7 @@ const (
 // oauth is the sign-in configuration: where IAM is, who we are to it, and which
 // org grants SuperAdmin. Resolved once at build time.
 type oauth struct {
-	issuer       string // IAM origin, e.g. https://hanzo.id
+	issuer       string // IAM origin, e.g. https://hanzo.ai
 	clientID     string // IAM application client_id (organization == adminOrg)
 	clientSecret string // optional; empty ⟹ public client on PKCE alone
 	publicURL    string // REQUIRED public origin of this console; "" disables sign-in
@@ -128,7 +128,7 @@ type oauth struct {
 // (deps.IAMIssuer), and the verifier is built from that issuer, so a token this
 // flow accepts is by construction a token cloud accepts.
 func newOAuth(deps cloud.Deps) oauth {
-	issuer := strings.TrimRight(cmp.Or(deps.IAMIssuer, env.Or("IAM_ENDPOINT", ""), "https://hanzo.id"), "/")
+	issuer := strings.TrimRight(cmp.Or(deps.IAMIssuer, env.Or("IAM_ENDPOINT", ""), "https://hanzo.ai"), "/")
 	return oauth{
 		issuer:       issuer,
 		clientID:     env.Or("DEPLOY_IAM_CLIENT_ID", defaultClientID),
@@ -502,7 +502,7 @@ func sessionMaxAge(expiry time.Time) int {
 //
 // HttpOnly: page JS never touches the session token. Secure: it never rides plain
 // HTTP. Lax (not Strict): the sign-in lands here via a top-level redirect FROM
-// hanzo.id, and Strict would withhold the cookie on that first cross-site
+// hanzo.ai, and Strict would withhold the cookie on that first cross-site
 // navigation, so the user would arrive still signed out. Lax is the correct
 // setting for an OAuth round trip and still withholds the cookie from cross-site
 // subrequests. No Domain attribute: the cookie stays host-only to this console and

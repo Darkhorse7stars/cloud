@@ -81,9 +81,9 @@ func TestLocalPart(t *testing.T) {
 
 func TestOAuthBase(t *testing.T) {
 	cases := []struct{ in, want string }{
-		{"https://hanzo.id", "https://hanzo.id/v1/iam"},
-		{"https://hanzo.id/", "https://hanzo.id/v1/iam"},
-		{"", "https://hanzo.id/v1/iam"},
+		{"https://hanzo.ai", "https://hanzo.ai/v1/iam"},
+		{"https://hanzo.ai/", "https://hanzo.ai/v1/iam"},
+		{"", "https://hanzo.ai/v1/iam"},
 		{"http://localhost:8080", "http://localhost:8080/v1/iam"},
 	}
 	for _, c := range cases {

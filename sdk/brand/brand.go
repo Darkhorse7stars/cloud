@@ -124,7 +124,7 @@ type Info struct {
 }
 
 // brands is the brand→IAM registry. Keys are the canonical brand IDs accepted
-// by CLOUD_BRAND. Per HIP-0111 §Brands: hanzo→hanzo.id, lux→lux.id,
+// by CLOUD_BRAND. Per HIP-0111 §Brands: hanzo→hanzo.ai, lux→lux.id,
 // zoo→zoolabs.id (zoo.id does not resolve; the live IAM stamps iss=zoolabs.id
 // — verified against /.well-known/openid-configuration), pars→pars.id,
 // bootnode→id.bootno.de.
@@ -270,8 +270,8 @@ func Trusts(issuer, iss string) bool {
 
 // Issuer is the ONE resolution of "which IAM signs my token": a pinned value if
 // there is one, else the brand's own. It trims, because an OIDC issuer is compared
-// as a literal string — a pinned "https://hanzo.id/" and a derived
-// "https://hanzo.id" are two different issuers to a validator, and the one that
+// as a literal string — a pinned "https://hanzo.ai/" and a derived
+// "https://hanzo.ai" are two different issuers to a validator, and the one that
 // trims and the one that does not were both being used.
 //
 // It lives HERE, in the leaf, because its two callers cannot share anything
@@ -369,7 +369,7 @@ func Agent(host string) (Info, bool) {
 }
 
 // Claimed is Agent widened to the first-party sites a brand lists (Sites):
-// hanzo.bot and hanzo.id are Hanzo's as surely as hanzo.ai is, though no request
+// hanzo.bot and hanzo.team are Hanzo's as surely as hanzo.ai is, though no request
 // on them is answered as the brand's API. It decides only where the agent
 // discovery documents answer — OAuth metadata and the MCP card (openapi/agent.go,
 // apps/sites agentDocs) — so a scanner reading any of a brand's hosts learns how
@@ -458,7 +458,7 @@ func IssuerByHost() map[string]string {
 }
 
 // IdentityHosts returns every host a person signs in ON for a registered brand:
-// its issuer's own host, the id. and iam. hosts of its primary domain — hanzo.id,
+// its issuer's own host, the id. and iam. hosts of its primary domain — hanzo.ai,
 // id.hanzo.ai, iam.hanzo.ai, lux.id, id.lux.network, and so on — and the hosts
 // its SignIn names, each exact (hanzo.ai, whose /login is Hanzo's sign-in page).
 //

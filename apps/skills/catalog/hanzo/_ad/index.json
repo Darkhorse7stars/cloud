@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read ad campaigns: Returns the caller org's ad campaigns, most recently updated first, optionally narrowed to one lifecycle status., Returns one of the caller org's campaigns..",
-      "digest": "sha256:f1f98af8bdd3bdfa3345b7cc329ca5cf379a618a5821b46a6e2ebe5202e6c141",
+      "digest": "sha256:3ccf7054bd840aea2caa118bac596bd2ace8aa7e28bd6c8b9049a7830efdfa55",
       "name": "ad_campaigns",
       "service": "ad",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read ad summary: Rolls the caller org's ad campaigns up into four numbers: how many campaigns exist, how many are active, and the summed budget and spend across all of them..",
-      "digest": "sha256:54d8b09ffa86a3473d7bf0eb2847b390974405b463d913ca8b8ecda48bdc1be2",
+      "digest": "sha256:32a6d0b66aa0cccb03b5dac92b423cd494577b42b0998cb75d2f7a67233ab52d",
       "name": "ad_summary",
       "service": "ad",
       "type": "skill-md",

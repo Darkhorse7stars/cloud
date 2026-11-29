@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read library library: Lists what you made and what members of your organization shared with you, newest first., Reads one item with fresh signed URLs..",
-      "digest": "sha256:83f2b92afb6655ccb66eb0568496334936eaf03466f7ba9c8e72c268cc70eae5",
+      "digest": "sha256:fd46dd09294b4a068517e4ab3d3935400c96ce55ad113857cffa8646b3397691",
       "name": "library_library",
       "service": "library",
       "type": "skill-md",
@@ -26,7 +26,7 @@
     },
     {
       "description": "Read library unowned: ListUnowned reads, for a SuperAdmin alone, the organization's items that record no owner..",
-      "digest": "sha256:88bd202b5686132f89a73bfe9ea19104d5e5ff90754779cba48b832d61bdcf9e",
+      "digest": "sha256:ba8a58612bb2b6f2ff7aa3dbc63435b6d461b6c45ceb1055948a8deff212970e",
       "name": "library_unowned",
       "service": "library",
       "type": "skill-md",

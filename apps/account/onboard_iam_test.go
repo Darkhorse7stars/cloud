@@ -111,7 +111,7 @@ func TestOnboard_RefusedOwnerLeavesNothingInIAM(t *testing.T) {
 }
 
 const (
-	hanzoIssuer   = "https://hanzo.id"
+	hanzoIssuer   = "https://hanzo.ai"
 	consoleSecret = "console-test-secret"
 	acmeSecret    = "acme-test-secret"
 	acmeRedirect  = "https://acme.test/callback"
@@ -218,7 +218,7 @@ func hanzoID(t *testing.T) *realIAM {
 
 func (id *realIAM) call(t *testing.T, req *http.Request) *http.Response {
 	t.Helper()
-	req.Host = "hanzo.id"
+	req.Host = "hanzo.ai"
 	// A real IAM hashes a password and writes its store on signup and sign-in, which
 	// a busy test runner does not finish inside the router's one-second test default.
 	res, err := id.app.Test(req, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})

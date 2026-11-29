@@ -277,7 +277,7 @@ func HTTPM2MOn(baseURL, tokenURL, clientID, clientSecret string, defaultModel Mo
 		ClientID:     clientID,
 		ClientSecret: clientSecret,
 		TokenURL:     tokenURL,
-		// hanzo.id expects the credentials in the form body, not Basic
+		// hanzo.ai expects the credentials in the form body, not Basic
 		// auth — matches the proven client_credentials call.
 		AuthStyle: oauth2.AuthStyleInParams,
 	}

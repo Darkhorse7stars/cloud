@@ -26,25 +26,25 @@ func TestAIM2MTokenURL(t *testing.T) {
 			override: "http://iam.internal:1234/custom/token",
 			iamURL:   "http://iam.hanzo.svc",
 			// even a public issuer present must not be chosen
-			iamIssuer: "https://hanzo.id",
+			iamIssuer: "https://hanzo.ai",
 			want:      "http://iam.internal:1234/custom/token",
 		},
 		{
 			name:      "in-cluster IAM_URL preferred over public issuer",
 			iamURL:    "http://iam.hanzo.svc",
-			iamIssuer: "https://hanzo.id",
+			iamIssuer: "https://hanzo.ai",
 			want:      "http://iam.hanzo.svc" + tokenPath,
 		},
 		{
 			name:      "trailing slash on IAM_URL is trimmed",
 			iamURL:    "http://iam.hanzo.svc/",
-			iamIssuer: "https://hanzo.id",
+			iamIssuer: "https://hanzo.ai",
 			want:      "http://iam.hanzo.svc" + tokenPath,
 		},
 		{
 			name:      "falls back to public issuer only when no in-cluster URL",
-			iamIssuer: "https://hanzo.id",
-			want:      "https://hanzo.id" + tokenPath,
+			iamIssuer: "https://hanzo.ai",
+			want:      "https://hanzo.ai" + tokenPath,
 		},
 		{
 			name: "empty when no identity is resolvable (keeps M2M branch off)",

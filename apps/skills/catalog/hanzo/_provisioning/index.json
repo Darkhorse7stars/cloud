@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read provisioning datastore: Lists the caller org's Hanzo Datastore warehouses., Returns one Hanzo Datastore warehouse's metadata..",
-      "digest": "sha256:62b55b184fd4eabcaa953fb3c4d402bbe26e5d710dc7fa8e441a447d58bdbc3f",
+      "digest": "sha256:6bc3960de81b25d2d35d9c92b9fd02fe07a72805855b5b53cb62447e8cb132b1",
       "name": "provisioning_datastore",
       "service": "provisioning",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read provisioning docdb: Lists the caller org's Hanzo DocDB document databases., Returns one Hanzo DocDB database's metadata..",
-      "digest": "sha256:b9a21ec7b283ec71c4bc001fee7e8e5e26cd3fc911e74bb159bea69aa1b5d798",
+      "digest": "sha256:087c30f028909c80207ed9b6eff1a27b5a0baed312637fbc601f4375a2239318",
       "name": "provisioning_docdb",
       "service": "provisioning",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read provisioning kv: Lists the caller org's Hanzo KV stores., Returns one Hanzo KV store's metadata..",
-      "digest": "sha256:2ed7f9475375161889e505902ec6e074478df7804bf9e6f36b67a731d0bac888",
+      "digest": "sha256:e5158dc8e96d2e3ecc68dc5f8ef0f353dafcaab2e31c427bbe3da32d50132c7a",
       "name": "provisioning_kv",
       "service": "provisioning",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read provisioning s3: Lists the caller org's object-storage buckets., Returns one bucket's metadata..",
-      "digest": "sha256:acdaf33d131146bcff4e1195792af7cdde75f4f9421f1205fc330f29adc96827",
+      "digest": "sha256:11ee2861aab26aeccc9fce34162258f07df736304cd34b2de90f083f3e9ac6d0",
       "name": "provisioning_s3",
       "service": "provisioning",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read provisioning search: Lists the caller org's search indexes., Returns one search index's metadata..",
-      "digest": "sha256:8ca0534d1a578af60011a798b4475089859db2193a5958bcac2bd512290ad763",
+      "digest": "sha256:2692493ef580262dbd046b86efaeda2884b107edb7459748ead61f99243634f1",
       "name": "provisioning_search",
       "service": "provisioning",
       "type": "skill-md",
@@ -53,7 +53,7 @@
     },
     {
       "description": "Read provisioning sql: Lists the caller org's Hanzo SQL databases., Returns one Hanzo SQL database's metadata..",
-      "digest": "sha256:90526189527e551fdd6ad978dfcb03e04f69a2dcfc4c8487d0ee1597801f0861",
+      "digest": "sha256:f2d5d4bc716bc02e91da72bb9e1a24efe46d9d4b475598ae3aa16a76eb4a5ca1",
       "name": "provisioning_sql",
       "service": "provisioning",
       "type": "skill-md",
@@ -61,7 +61,7 @@
     },
     {
       "description": "Read provisioning vector: Lists the caller org's vector collections., Returns one vector collection's metadata..",
-      "digest": "sha256:b6a5f8e9a00f51fe91e860640ae4c82fea6bfdaed4d30a8e31f5fc0369a48c15",
+      "digest": "sha256:9820e05dd993f76005827842918552e8a0b61cb36d0efb651274c7552ce7e10e",
       "name": "provisioning_vector",
       "service": "provisioning",
       "type": "skill-md",

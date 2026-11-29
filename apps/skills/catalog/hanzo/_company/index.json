@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read company company: Returns the caller org's formation and the stages reachable from it, or 404 when the org has not begun one..",
-      "digest": "sha256:5edab371c9df83b8f34ea1ca1b8f34ec6f1f46e18e7a3b24ac37af38d70068e2",
+      "digest": "sha256:b7d07b11c546be6c4f62ad29cd4f6f1c0cfc9472ce48c088550455419fac791a",
       "name": "company_company",
       "service": "company",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read company register: Returns the platform's whole formation register, newest activity first — every org's formation, not the caller's., Counts the platform's formations by stage — the register's shape in one read, so a queue that is growing is visible as a number rather than in",
-      "digest": "sha256:8a50ec10a2c6395d2611e4f317ac16320f1ab49194a6e91933abc3ffb0e8aeaf",
+      "digest": "sha256:538bb98f22d95e805cb63169b78f2793f2db1289fb501d02f3c33005a5bee99c",
       "name": "company_register",
       "service": "company",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read company review: Reports the founders whose KYC is not yet settled, oldest formation first, so the queue drains in the order founders have been waiting..",
-      "digest": "sha256:2c48db15fbb99f0bc55dc299a90f201853abe2472bee8bb2daadfc98786cfddb",
+      "digest": "sha256:1f5b98db8ff13aab2f7bef6499236411a65427f2833e64876db8702cd52c9fd9",
       "name": "company_review",
       "service": "company",
       "type": "skill-md",

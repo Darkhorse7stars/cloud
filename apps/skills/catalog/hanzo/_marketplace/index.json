@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read marketplace jobs: Lists the jobs the caller's org is a party to, newest first: as buyer, the work it hired — with the quotes it has not paid and the jobs being funded, each with the attempt that made it, so a hire whose answer was lost is found here — and as seller, the work",
-      "digest": "sha256:453b259e769a2b4dacdbd549eea6b9dd04d839d1d38dd0b88b4d62716002eb03",
+      "digest": "sha256:11e96f6e4bc592350f562b03764c0dbfc88636c991923de0cb0a398f41f61c97",
       "name": "marketplace_jobs",
       "service": "marketplace",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read marketplace listings: Returns the listings the caller's own org has published — what this org is offering, not what it can buy — optionally of one kind..",
-      "digest": "sha256:a2481048dd2fbaf3eebca20aff7e3df9225d7afecb1c1d36dae11f6d5d8adef2",
+      "digest": "sha256:443b356583ceb7273cdeda38e2f7873bfef027a545cc5af7f80e14d2be2a776d",
       "name": "marketplace_listings",
       "service": "marketplace",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read marketplace marketplace: Lists every tool and agent the caller can reach in their own org and project, enriched with any public listing's title, category and price, and with installed=true on the ones already activated for that scope..",
-      "digest": "sha256:7a611684426ae7f09a16088afb2ecbec0ae9fbe96849735933c869a512fa2c2c",
+      "digest": "sha256:d842787872adef9c8cb5fc91ec9662d3171333d753ed62b006a65d506d4d890f",
       "name": "marketplace_marketplace",
       "service": "marketplace",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read marketplace seller: Answers where the caller's org stands as a seller, in one read: its founders' identity verification (KYC) and legal entity (KYB), its tax form and whether it is certified and valid, its own sanctions screening — only what an org may see about itself — the",
-      "digest": "sha256:ff319583e03dac33275f69890cc7ef9780867426aecb8c13d278c3d794c2e36d",
+      "digest": "sha256:edd24f704c1eeb88b49019ee8ee8162ee0d9ea434a5137ba19fc77099e148959",
       "name": "marketplace_seller",
       "service": "marketplace",
       "type": "skill-md",

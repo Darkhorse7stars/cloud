@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read tax filings: Lists the caller org's IRS return exports and where each stands, without their files., Reads one IRS return export WITH its files, rebuilt from the sealed forms and proven identical to what was exported..",
-      "digest": "sha256:82931561ad26a96f6ba959809b997b2f836e8f6478472104088d811e1b542ee3",
+      "digest": "sha256:b521ec2fe75192a74a63886c5d2d9344afeb7696fd34ac8be758a8d5e1000b04",
       "name": "tax_filings",
       "service": "tax",
       "type": "skill-md",
@@ -24,7 +24,7 @@
     },
     {
       "description": "Read tax forms: Lists the 1099s the caller org prepared as payer, oldest first, voided and superseded ones included — a return that was furnished stays on the record., Reads one 1099 the caller org prepared as payer, every box and both parties, TINs masked., Download a 1099 the o",
-      "digest": "sha256:9990fa2ff292dc0fd7ee16b6ab3807c37011c1ec753431ad68b797cf432ea684",
+      "digest": "sha256:9fdf95c39c411d3e3cadec9bee812166db9c83fd32844f2369e52492f3d2a278",
       "name": "tax_forms",
       "service": "tax",
       "type": "skill-md",
@@ -32,7 +32,7 @@
     },
     {
       "description": "Read tax inbox: Lists the Copy B statements furnished to the caller org — every 1099 a payer on Hanzo delivered to it electronically, corrected ones beside the ones they supersede., Reads one Copy B furnished to the caller org., Download a Copy B furnished to the org, as a PDF.",
-      "digest": "sha256:3709ef596e5c976bb04700c4b8d0b8b4103e602680ed19d4e40f016255e19372",
+      "digest": "sha256:896662217e1db3584a67cf00fdbb91c3e1b380892cd1f2c85edd56febd28494f",
       "name": "tax_inbox",
       "service": "tax",
       "type": "skill-md",
@@ -40,7 +40,7 @@
     },
     {
       "description": "Read tax payments: Returns the caller org's tax year as a PAYER: every payment it made to another org in that calendar year, on any rail, as the event plane records it, each classified — reportable or not, in which 1099 box, and the rule that decided it, with its source — and eac",
-      "digest": "sha256:d5608a9e0ecc0cf269c26d495a2fea71060cc698d11d52545d8a0e0e5c51bcd6",
+      "digest": "sha256:17c385f57143c2ecaec50b4f2f71e39ad5daed194da86b9e8ca1a24fea001c9e",
       "name": "tax_payments",
       "service": "tax",
       "type": "skill-md",
@@ -48,7 +48,7 @@
     },
     {
       "description": "Read tax profile: Returns the caller org's own tax profile — every line of its Form W-9, W-8BEN or W-8BEN-E, every number masked to its last four characters, where the certification stands, whether a W-8 is valid and when it expires, and whether the org consents to receive its 10",
-      "digest": "sha256:1eb157864a2cd7aed8f50ca686fe6416ba5aa9bc278b4b041c0b59c8a34b2f20",
+      "digest": "sha256:f9c745ee481aae22243848adc40faca0095b1e796bb126078a79fcc7a8a868e8",
       "name": "tax_profile",
       "service": "tax",
       "type": "skill-md",
@@ -56,7 +56,7 @@
     },
     {
       "description": "Read tax w9: Lists the caller org's W-9 relationships on both sides: the W-9s it asked its payees for, with where each stands, and the requests other orgs made for its own W-9., Reads one W-9 relationship from the caller's side., Reads a payee's TIN in full — and, for a payee on ",
-      "digest": "sha256:75c2829c782d33867ac93ae8ebe8f3066f50f4f660e2ce6c4e03db3e253f308c",
+      "digest": "sha256:dcc514907f0d283f1f03b624b5e0edb641d32f1bd83a13db55a9129dfcd6f665",
       "name": "tax_w9",
       "service": "tax",
       "type": "skill-md",

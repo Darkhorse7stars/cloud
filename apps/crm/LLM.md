@@ -177,7 +177,7 @@ template's TEXT fields filled by `fieldMeta.label` (Investor, Name, Title, Purch
 Date of Safe, Address, Email; the company's terms are never sent). Cloud calls eSign AS
 ITSELF: its own IAM client_credentials token (`IAM_CLIENT_ID`/`IAM_CLIENT_SECRET`, the pair
 KMS syncs), minted for eSign's application `<brand>-sign` (`cloud.MachineFor`, RFC 8707
-`resource`); eSign verifies it against hanzo.id's JWKS and maps `hanzo-cloud` to the team
+`resource`); eSign verifies it against hanzo.ai's JWKS and maps `hanzo-cloud` to the team
 that holds the template (its `IAM_APP_TEAMS`). No template id or no identity is the switch
 off: the form is filed and the receipt says
 `sent: false`. The form records `data.esign` `{documentId, envelopeId, url}`.

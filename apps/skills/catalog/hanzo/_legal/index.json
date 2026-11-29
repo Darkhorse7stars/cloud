@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read legal documents: Returns the org's generated documents, newest first, WITHOUT their rendered content — fetch one document to read its body., Returns one of the org's documents WITH its rendered body..",
-      "digest": "sha256:ead7dc0249072fc90bb2816940ebcd711f0efd9ebb3091683da7fe308bac440d",
+      "digest": "sha256:f7b8964bca75d476a13322c648761dfe62206230508bf3d93c29e1eb5f98c2be",
       "name": "legal_documents",
       "service": "legal",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read legal filings: Returns the org's filing records, newest first — which documents were filed where, through which provider, and what the filing's honest status is..",
-      "digest": "sha256:4db4e31adf1b60cb2e265bd23992e2ba8429af09ce92df3be7188e7158acf9d7",
+      "digest": "sha256:d6e20ab555a2ea1b1a84a7738fc2bb9fbc652d07ded5f4fd095ea00c19ee067b",
       "name": "legal_filings",
       "service": "legal",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read legal health: Reports that the legal subsystem is serving and how many built-in templates its catalog carries..",
-      "digest": "sha256:5e1c1f2488fc59a68095ddb28abf1830c8d6fde58d90eafb86574eea9e13051e",
+      "digest": "sha256:6adc2ab80fc2e6c9374bbb87d3a0c7acc5e7c6bb60ca7cf3283fa639c331dd10",
       "name": "legal_health",
       "service": "legal",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read legal templates: Returns the org's effective template catalog: every built-in template, with any the org has overridden replaced by its own latest version., Returns one template resolved for the caller's org — the org's own override if it has saved one, else the built-in — w",
-      "digest": "sha256:eda3e071a80455f5b7d6f27d9bbe0414ab2810a50458009c0dcdf1ad30dadad0",
+      "digest": "sha256:375963c5f22270f4727b858eb3ecaf9b8a548ff47d92f77ec02b2cc5e1fb73cd",
       "name": "legal_templates",
       "service": "legal",
       "type": "skill-md",

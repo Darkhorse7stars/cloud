@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read dns health: Check the DNS control plane.",
-      "digest": "sha256:53eaae9e0a47eaf701ec84c7618ea94677eaa0e34180d95fdf9906ae512da2aa",
+      "digest": "sha256:1155c646e2974ca7aa7da18c3de44ecb732c2b6d54a97f00d5eb614c21114ead",
       "name": "dns_health",
       "service": "dns",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read dns zones: List your org's DNS zones, Read one DNS zone, List a zone's DNS records.",
-      "digest": "sha256:a1eaeb6b143a0f90754981189566297667cc06a9796e41f163a463fd142e68e0",
+      "digest": "sha256:f5c3482d6bf626cd377d6aa01335f9fce81bc87adfd9f1968e27677239ec400f",
       "name": "dns_zones",
       "service": "dns",
       "type": "skill-md",

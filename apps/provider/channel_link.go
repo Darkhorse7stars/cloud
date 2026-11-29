@@ -16,14 +16,14 @@ import (
 	"github.com/zap-proto/zip"
 )
 
-// channel_link.go is the SHARED hanzo.id OIDC leg of the account-link flow, reused
+// channel_link.go is the SHARED hanzo.ai OIDC leg of the account-link flow, reused
 // by every non-Slack chat adapter (Discord/Teams/Telegram). Each adapter supplies
 // its own PLATFORM-IDENTIFY leg (Discord OAuth `identify`, Teams AAD, Telegram
 // Login Widget) that proves WHICH platform user is linking; this file is the
-// second leg they all share — authenticate the Hanzo account at hanzo.id, mint a
+// second leg they all share — authenticate the Hanzo account at hanzo.ai, mint a
 // refresh token, resolve the subject — so the OIDC round trip is written ONCE.
 //
-// ONE confidential hanzo.id client ("hanzo-chat") backs all of them
+// ONE confidential hanzo.ai client ("hanzo-chat") backs all of them
 // (BRIDGE_LINK_IAM_CLIENT_ID/SECRET) with each platform's link-callback registered
 // as a redirect URI. (Slack keeps its own SLACK_LINK_IAM_* client for continuity;
 // converging it onto this helper is a follow-up.)
@@ -37,7 +37,7 @@ var channelHTTP = &http.Client{Timeout: 15 * time.Second}
 //
 // A __Host- cookie is host-bound (Secure + no Domain + Path=/), so a sibling
 // *.hanzo.ai origin cannot plant/fixate a same-named cookie. SameSite=Lax so it
-// survives the top-level GET redirect back from the platform / hanzo.id. Every
+// survives the top-level GET redirect back from the platform / hanzo.ai. Every
 // account-link flow (Discord/Teams/Telegram + Slack, once converged) uses these.
 
 func setLinkCookie(c *zip.Ctx, name, val string) {
@@ -76,12 +76,12 @@ type channelTokenSet struct {
 	IDToken string
 }
 
-// oidcBase resolves the hanzo.id OIDC surface: {IAM_ENDPOINT}/v1/iam (default
-// https://hanzo.id). Shared with the Slack link (same IAM host).
+// oidcBase resolves the hanzo.ai OIDC surface: {IAM_ENDPOINT}/v1/iam (default
+// https://hanzo.ai). Shared with the Slack link (same IAM host).
 func oidcBase() string {
 	ep := env.Or("IAM_ENDPOINT", "")
 	if ep == "" {
-		ep = "https://hanzo.id"
+		ep = "https://hanzo.ai"
 	}
 	return strings.TrimRight(ep, "/") + "/v1/iam"
 }
@@ -91,10 +91,10 @@ func linkIAMClientSecret() string {
 	return env.Or("BRIDGE_LINK_IAM_CLIENT_SECRET", "")
 }
 
-// oidcConfigured reports whether the shared hanzo.id confidential client is present.
+// oidcConfigured reports whether the shared hanzo.ai confidential client is present.
 func oidcConfigured() bool { return linkIAMClientID() != "" && linkIAMClientSecret() != "" }
 
-// oidcAuthorizeURL builds the hanzo.id authorize redirect for a link flow. state
+// oidcAuthorizeURL builds the hanzo.ai authorize redirect for a link flow. state
 // ties the OIDC leg to the browser (the adapter's leg checks state == its cookie).
 func oidcAuthorizeURL(redirectURI, state string) string {
 	q := url.Values{

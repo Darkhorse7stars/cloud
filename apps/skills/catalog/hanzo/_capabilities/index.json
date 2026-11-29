@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read capabilities capabilities: Answers the org's capabilities by name, each with its state, its latest and installed versions, and what the installed one did live., Answers one capability: its versions with their evaluations, newest first, and what its installed version did live",
-      "digest": "sha256:0c6c1fd380d5396c814b5622292f5d19f92306870a17bcef7eae6de215c2d453",
+      "digest": "sha256:382ec2626b474a2f92f3343331382704aaab8891d283c009b9ddec2dd5152e08",
       "name": "capabilities_capabilities",
       "service": "capabilities",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read capabilities capture: Answers whether the org's Kai decisions keep their states for its capabilities to learn from..",
-      "digest": "sha256:7dda6de1a2eb3fc09d51847ada9d38b7f90ce5c6255d094922e94cc5f851fe83",
+      "digest": "sha256:aae6047bcf9f94236a4ea37572b69ed8e78ae0b5810f1071d197c195bb70e44e",
       "name": "capabilities_capture",
       "service": "capabilities",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read capabilities corrections: Answers every correction of the org's decisions, newest first, each captured (it can teach) or missing (its decision was made with capture off), and the questions they ask, each counted: what a capability is made from..",
-      "digest": "sha256:839e4927d525fa64e87707a7c11bc05ed90c76b905ce354da430f8066bec7f02",
+      "digest": "sha256:14f20c0af0394ab9366e72b20735bf6ef220eb316e943307c2a45d9d4bbbaffb",
       "name": "capabilities_corrections",
       "service": "capabilities",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read capabilities weights: Answers a capability's .tar weights (base64) and shared representation metadata for its installed or newest passing version, so the org can export or open-source its trained adapter..",
-      "digest": "sha256:7780c9cf2287b00bd6e17412af9dcf6fb821b2306093577b27df9fe3fa944ba5",
+      "digest": "sha256:7982e380fff56b73ed9a8fea2711bac037015e725d26d2a4ab36d59fdbde035e",
       "name": "capabilities_weights",
       "service": "capabilities",
       "type": "skill-md",

@@ -17,11 +17,11 @@ import (
 // IAMBaseURL resolves the IAM base URL a SERVER-SIDE caller inside the cluster
 // should use — the split-horizon policy, stated once.
 //
-// The public issuer host (e.g. https://hanzo.id) is fronted by Cloudflare, which
+// The public issuer host (e.g. https://hanzo.ai) is fronted by Cloudflare, which
 // 403s a server-side loopback POST with edge error 1006 — so an in-cluster
 // exchange against the public issuer fails and whatever depended on it (the KMS
 // login broker, AI M2M minting, per-tenant identity provisioning) silently stays
-// down. Measured: an in-cluster POST to https://hanzo.id/... answers 403,
+// down. Measured: an in-cluster POST to https://hanzo.ai/... answers 403,
 // http://iam.hanzo.svc/... 200.
 //
 // Precedence: the in-cluster IAM service base (IAM_URL — already wired for
@@ -58,7 +58,7 @@ func BaseURL(publicIssuer string) string {
 // failure is now unreachable rather than merely unlikely.
 func IssuerFor(pinned, brandID string) string { return brand.Issuer(pinned, brandID) }
 
-// IAMIssuer is the PUBLIC identity host this deployment presents (hanzo.id for
+// IAMIssuer is the PUBLIC identity host this deployment presents (hanzo.ai for
 // the Hanzo brand, lux.id for Lux, ...). One name for one fact: the issuer
 // stamped into a token and the issuer a validator checks are the same string, so
 // they are read in one place.

@@ -131,7 +131,7 @@ func mountApp(t *testing.T) *zip.App {
 	t.Helper()
 	app := zip.New(zip.Config{Logger: luxlog.New("iamtest"), DisableStartupMessage: true})
 	t.Setenv("CLOUD_DATA_DIR", dataDirWithStore(t))
-	t.Setenv("IAM_ISSUER", "https://hanzo.id")
+	t.Setenv("IAM_ISSUER", "https://hanzo.ai")
 	if err := Use(app, cloud.Deps{}); err != nil {
 		t.Fatalf("Use:  %v", err)
 	}

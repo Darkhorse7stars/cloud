@@ -69,11 +69,11 @@ type Config struct {
 
 	// IAMIssuer is the public identity host of this deployment, which the IAM base URL
 	// and sign-in links derive from. It does NOT decide whose tokens are trusted: that
-	// is Discovery. It should equal the `iss` IAM actually stamps: hanzo.id for hanzo, and each brand's own .id
+	// is Discovery. It should equal the `iss` IAM actually stamps: hanzo.ai for hanzo, and each brand's own .id
 	// otherwise (sdk/brand/brand.go is the registry and the reasoning).
 	//
 	// Not iam.hanzo.ai. That host answers discovery and reports
-	// issuer=https://hanzo.id — it is a routing alias rather than an issuer, so
+	// issuer=https://hanzo.ai — it is a routing alias rather than an issuer, so
 	// pinning it here fails the issuer check on every real token and anonymizes
 	// every principal. Left unset, issuerFor derives it from the brand, which is
 	// the path to prefer.
@@ -194,7 +194,7 @@ type Config struct {
 	CORSOrigins []string
 
 	// IdentityHosts are the hosts a person signs in ON — the identity origins:
-	// hanzo.id, lux.id, zoolabs.id, pars.id, osage.id, the id. and iam. hosts. An
+	// hanzo.ai, lux.id, zoolabs.id, pars.id, osage.id, the id. and iam. hosts. An
 	// IAM route that sets the session or spends it answers a credentialed
 	// cross-origin request only from a page on one of these (middleware_edge.go).
 	// Every other origin CORSOrigins admits is an app, and an app sends people to

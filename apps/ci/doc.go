@@ -8,7 +8,7 @@
 //
 // It sits beside the CD half rather than behind a prefix of its own. /v1/deploy
 // already sits behind the gateway's IAM identity; this surface answered a valid
-// hanzo.id bearer with a bare 401, because it sat behind a gate that reads an
+// hanzo.ai bearer with a bare 401, because it sat behind a gate that reads an
 // X-Org-Id header instead. Mounting it here is what makes one identity read the
 // whole plane — and, since the CLI's command groups are generated from the
 // document this binary emits, what gives `hanzo ci` its verbs.

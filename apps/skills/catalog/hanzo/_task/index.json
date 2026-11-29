@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read task board: Returns a board's issues — work items with their column, priority, assignee, labels and schedule..",
-      "digest": "sha256:f97f70e187922be65e43dd1d5b9b85b32c3a5dd8b5a52b596e1b7f4c9c849e36",
+      "digest": "sha256:1eb57c4ad9be1cc6fd2a26ef8f46744c63e9a55dfda6f1c1b7b74200a1acb3ba",
       "name": "task_board",
       "service": "task",
       "type": "skill-md",
@@ -25,7 +25,7 @@
     },
     {
       "description": "Read task channels: Summarises one channel's work..",
-      "digest": "sha256:f612a2538c84f081b383abc00fc1c40fe471d37ab80eb085e57bcafb3e66ee43",
+      "digest": "sha256:c96674897d71a533e48429468131adaf68f395f6d98e38e6b812fbb229cdb4ae",
       "name": "task_channels",
       "service": "task",
       "type": "skill-md",
@@ -33,7 +33,7 @@
     },
     {
       "description": "Read task issues: Answers across every project in the org..",
-      "digest": "sha256:b8a5280fb10e4e5ab001febefdb2e4ee5a58f1c416d8cb39337037be191e8196",
+      "digest": "sha256:59a302db88907f810d3725c2b3d478414ac503621df393d8d63a9829e6dd4b90",
       "name": "task_issues",
       "service": "task",
       "type": "skill-md",
@@ -44,7 +44,7 @@
     },
     {
       "description": "Read task projects: Returns the boards of your org — the places your work actually is., Returns one board of your org by its key — the repository name., Returns a board's issues — work items with their column, priority, assignee, labels and schedule..",
-      "digest": "sha256:edc41f1f4298d9f950dc8ae291a5ebf9c09fa0c2b44bc20694177238ab97f8dd",
+      "digest": "sha256:1835f7e4e55a8991e815e35d9605c5398c1a989724b96c4f8185c4c843af66b5",
       "name": "task_projects",
       "service": "task",
       "type": "skill-md",

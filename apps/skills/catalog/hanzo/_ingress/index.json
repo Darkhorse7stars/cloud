@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read ingress middlewares: Returns every edge transform the caller's org has configured, ordered by id., Returns one of the caller org's edge transforms by id..",
-      "digest": "sha256:585ccc8a0c9c533c6661c4cee00e9d42db429ae0d94b44c2ac96cfdad0835aa9",
+      "digest": "sha256:9d19814a52bef0f90da3f4c2b64aaf8bfd8eb61463ee5e0288715d06adc90efd",
       "name": "ingress_middlewares",
       "service": "ingress",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read ingress routes: Returns every routing rule the caller's org has configured, ordered by id., Returns one of the caller org's routing rules by id..",
-      "digest": "sha256:44e09ce4bfa2d29f19ead8b0b592ce85dfa88b89da9e2487dca682dbf9bb11e8",
+      "digest": "sha256:64eb1e391b8137e3e97af4451194d843d091aba144d5fb0d464abe6e83e93d1e",
       "name": "ingress_routes",
       "service": "ingress",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read ingress services: Returns every backend pool the caller's org has configured, ordered by id., Returns one of the caller org's backend pools by id..",
-      "digest": "sha256:c9da5f2044308b877635b2978d61037811a76ff74d6cafa43894d544e5829f05",
+      "digest": "sha256:737501d5015fe4b3328430f9648a0f53d4dd5eafb58e1aa62eb298e0231fa973",
       "name": "ingress_services",
       "service": "ingress",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read ingress status: Reports the ingress edge's live posture: the role this instance runs in (app or edge), whether its listeners are bound and on which addresses, the ACME posture (staging flag and certificate cache directory), how many hosts the compiled route table currently s",
-      "digest": "sha256:25ddab9f65b4b9e01d43848ea722d3518d6b9fb34966a45486297ed7ccae72db",
+      "digest": "sha256:030ec179967b35701f1aa509a118bc57a90ce7c2cceb09cd921f47ca7c1568a8",
       "name": "ingress_status",
       "service": "ingress",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read ingress tls: Returns the caller org's ACME intent together with the edge-wide TLS facts it lands in: which role this instance runs in, whether its listeners are bound, every host the ACME HostPolicy will issue a certificate for (the union across ALL orgs of TLS-marked routes",
-      "digest": "sha256:bb424c21d3634b97804a587ea274aa74e60f52603c21ab6fe8b79343b063e943",
+      "digest": "sha256:cfe93fd506a2eb9a5d2d1d29a0e67a4827beece840d1475d9a24e22e8b3d8e5c",
       "name": "ingress_tls",
       "service": "ingress",
       "type": "skill-md",

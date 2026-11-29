@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read mq health: Reports whether the message plane behind this surface answers..",
-      "digest": "sha256:4a13d5058b71f5aa09d9bc68f94403707f89ca937ae5e9509c92db0426b2560b",
+      "digest": "sha256:67ec3b503dcf671b2cc5bf8c4abc73e3c07514af65bcc2f0be7e0a315699abcb",
       "name": "mq_health",
       "service": "mq",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read mq info: Returns the broker's identity and the org's stream count..",
-      "digest": "sha256:cfd3244edb98281db74ebdf5bd6f48750c47d640413bed4891b1f93d7d0dd0ce",
+      "digest": "sha256:a701c7fd60517176d7f3d25266a116a748d8a40ab44ce551d6e692966ce6e1e0",
       "name": "mq_info",
       "service": "mq",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read mq stream: Returns the org's streams, name-ordered, with their live state., Returns one stream's configuration and live state., Reads stored messages without a consumer: by sequence, by newest on a subject, or walking a subject forward from a sequence..",
-      "digest": "sha256:6f3a10945ba3da0b452a30326815c0f72182cc612fc9b26644d9e8fe13fd4ba4",
+      "digest": "sha256:da3f508c8435381370192adf586e379f49e54e398ebd3389a60b27ca595b8172",
       "name": "mq_stream",
       "service": "mq",
       "type": "skill-md",

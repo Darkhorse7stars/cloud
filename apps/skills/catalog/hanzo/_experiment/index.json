@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read experiment assign: Is the variant one subject is bucketed into, and the payload that variant carries..",
-      "digest": "sha256:49894f6899c2e0dd2a0fe8738dcf47c2bf9901a1ab29af275eab9773b6d93b8d",
+      "digest": "sha256:aedd904982a7665f934032235fa9e1147c0919102af312039b4eb9639bb26bfd",
       "name": "experiment_assign",
       "service": "experiment",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read experiment experiment: Is every experiment in the caller's org, with its variants, status and decision, ordered by project then id., Is one experiment's definition and lifecycle: variants, weights, control arm, status and winner..",
-      "digest": "sha256:65badd5e64270501f262329c2e3ea582509acb36d36779517783aba77d3c9002",
+      "digest": "sha256:b0411a798d9d0b9e3dd053fcc06e7b3e2f7547b840cf2fdbacf54e1b5135adcd",
       "name": "experiment_experiment",
       "service": "experiment",
       "type": "skill-md",
@@ -33,7 +33,7 @@
     },
     {
       "description": "Read experiment health: Is whether the experiments subsystem is mounted and serving in this process..",
-      "digest": "sha256:52a3fd2ef95884840f24b733d22b14ed98e6d913c16d8a1bc1f99b6c27ef6e92",
+      "digest": "sha256:9d8e296526ef546659df5be6d03357118c22c1c57d96dec5646f607bdfc11de8",
       "name": "experiment_health",
       "service": "experiment",
       "type": "skill-md",

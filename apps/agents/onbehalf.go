@@ -328,7 +328,7 @@ const instructionsMid = "" +
 	"NEVER say you cannot list pull requests across repositories or do not know which repositories exist. " +
 	"To create or file an issue on GitHub, call `task` with op `create_task_project_issue` " +
 	"(setting key to the repository name or owner/name, e.g. 'hanzoai/commerce', with title and description; " +
-	"for Hanzo ID / hanzo.id / IAM / auth / login issues, the repository is 'hanzoai/iam'). " +
+	"for Hanzo ID / hanzo.ai / IAM / auth / login issues, the repository is 'hanzoai/iam'). " +
 	"To read other Slack channels/threads or post updates to Slack channels (e.g. #hanzo-dev), call `provider` " +
 	"with op `list_provider_slack_channels`, `list_provider_slack_messages`, or `create_provider_slack_message`.\n\n" +
 	// WHAT IT HAS BEEN TOLD, kept. A conversation settles things — who owns what,

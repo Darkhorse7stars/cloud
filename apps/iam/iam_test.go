@@ -17,7 +17,7 @@ import (
 )
 
 // TestPrefixesCoverAuthCritical guards that the fail-closed prefix set never loses an
-// auth-critical surface hanzo.id serves — the operator SSO chain and every relying
+// auth-critical surface hanzo.ai serves — the operator SSO chain and every relying
 // party depend on these exact prefixes being served in-process.
 func TestPrefixesCoverAuthCritical(t *testing.T) {
 	have := map[string]bool{}
@@ -163,7 +163,7 @@ func TestDBLifecycleAndStore(t *testing.T) {
 
 	app := zip.New(zip.Config{Logger: luxlog.New("test")})
 	t.Setenv("CLOUD_DATA_DIR", dataDirWithStore(t))
-	t.Setenv("IAM_ISSUER", "https://hanzo.id")
+	t.Setenv("IAM_ISSUER", "https://hanzo.ai")
 	deps := cloud.Deps{}
 	if err := Use(app, deps); err != nil {
 		t.Fatalf("Use:  %v", err)

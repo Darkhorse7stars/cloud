@@ -46,7 +46,7 @@ const Socket = "/tmp/hanzo-dev/zap.sock"
 //
 // $2 is the issuer of the token the person signed in with. Dev checks every bearer on
 // its stream itself, against ONE issuer (HANZO_DEV_IAM_ISSUER, defaulting to its
-// brand's hanzo.ai), and a person signed in at hanzo.id holds a token naming that one:
+// brand's hanzo.ai), and a person signed in via a sibling AlsoIssuers origin holds a token naming that one:
 // the cell refused every such stream with an empty 401 (#907). A cell already running
 // keeps the issuer it started with; ending the session starts the next one afresh.
 const start = `mkdir -p /tmp/hanzo-dev

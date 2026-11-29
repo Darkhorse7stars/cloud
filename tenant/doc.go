@@ -2,7 +2,7 @@
 // is the only way to obtain one.
 //
 // THE KEY IS `<brand>/<org>`, NOT `<org>`. An org name is unique within an
-// issuer and not across issuers: `acme` on hanzo.id and `acme` on zoo.ngo are
+// issuer and not across issuers: `acme` on hanzo.ai and `acme` on zoo.ngo are
 // two unrelated businesses. Keyed on the bare org they become one — one set of
 // rows, one dataset, one model, and one derived-key salt — so one brand's
 // subjects would silently collide with the other's. The engine states the same

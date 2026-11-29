@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read entitlement entitlement: Reports which console apps the CALLER's org may open, and the plan slug that decides it..",
-      "digest": "sha256:c08717a51c0d2c7c3ffe1978cb6ee5973fe46bd5966254543d88a6b3c4752760",
+      "digest": "sha256:5b864de8c79c2cd1d6248659f71a2c0d68a32689ceca3170dba7f3daa760eb44",
       "name": "entitlement_entitlement",
       "service": "entitlement",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read entitlement orgs: Lists the products an org has ENABLED — its own intent, which the console's paid-product sidebar reads to decide what to show..",
-      "digest": "sha256:971198a998a9de89d61f0be7d691672566e683d920ce69f3906a7b63a6619177",
+      "digest": "sha256:3d910766d27de4e57f5dc45c9b10b0ab9fea8d289d7728925683b1f7049e273a",
       "name": "entitlement_orgs",
       "service": "entitlement",
       "type": "skill-md",

@@ -33,7 +33,7 @@ func TestAuthorizationContract(t *testing.T) {
 			dir := storeWithSigningCert(t, "cert-contract")
 			mountSigningKey(t, "cert-contract")
 			t.Setenv("initDataFile", filepath.Join(dir, "absent.json"))
-			t.Setenv("IAM_ISSUER", "https://hanzo.id")
+			t.Setenv("IAM_ISSUER", "https://hanzo.ai")
 			return dir
 		},
 	})

@@ -19,11 +19,11 @@ import (
 // telegram_link.go is Telegram's per-user account link: a transplant-safe browser
 // flow whose PLATFORM-IDENTIFY leg is the Telegram Login Widget (Telegram
 // cryptographically signs the auth data with the bot token, so we KNOW the real
-// Telegram user), followed by the shared hanzo.id OIDC leg (channel_link.go):
+// Telegram user), followed by the shared hanzo.ai OIDC leg (channel_link.go):
 //
 //	GET /v1/provider/telegram/link           leg1: set __Host init+link cookies, render the Login Widget
 //	GET /v1/provider/telegram/link/auth       leg2: widget callback; verify the signed auth, bind (chat,tgUser)
-//	GET /v1/provider/telegram/link/callback   leg3: hanzo.id OIDC callback; bind Telegram↔Hanzo, seal refresh
+//	GET /v1/provider/telegram/link/callback   leg3: hanzo.ai OIDC callback; bind Telegram↔Hanzo, seal refresh
 //
 // The bound Telegram user is NEVER a URL param — it comes ONLY from the
 // widget-signed auth data (leg2), exactly as Slack takes it from the Slack sign-in.
@@ -40,7 +40,7 @@ const (
 )
 
 // telegramLinkConfigured reports whether the full per-user link can run: the bot
-// (token+username, for the widget) plus the shared hanzo.id confidential client.
+// (token+username, for the widget) plus the shared hanzo.ai confidential client.
 func telegramLinkConfigured() bool {
 	return telegramConfigured() && telegramBotUsername() != "" && oidcConfigured()
 }
@@ -146,7 +146,7 @@ func telegramLinkAuth(s *cloud.Service[state], c *zip.Ctx) error {
 	return redirect(c, oidcAuthorizeURL(telegramLinkCallbackURI(s), oidcVal))
 }
 
-// ── leg 3: hanzo.id OIDC callback (bind Telegram↔Hanzo) ─────────────────────
+// ── leg 3: hanzo.ai OIDC callback (bind Telegram↔Hanzo) ─────────────────────
 
 func telegramLinkCallback(s *cloud.Service[state], c *zip.Ctx) error {
 	channelReady()

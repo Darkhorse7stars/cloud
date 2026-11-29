@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read blueprint blueprint: Returns every deployable blueprint with its service count and estimated monthly compute cost..",
-      "digest": "sha256:75f919c5b35c309231b5015bb86d1c76d4748d3537c9aeee4d84c232e5183143",
+      "digest": "sha256:250c3992c5c3a32b384b392e9f88974b30f5e713fbbe46c373e911cc5d74c46a",
       "name": "blueprint_blueprint",
       "service": "blueprint",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read blueprint health: Reports blueprint liveness and echoes the compute rate card in force..",
-      "digest": "sha256:1e0944e9711266b41efb40e416b02b2bb7a9ce9bd7c21eb53fb645d36147bd6e",
+      "digest": "sha256:23d52aae42f2c0e1e759bf1bc213660be4d0a4a57adee72b628e29ffdb088319",
       "name": "blueprint_health",
       "service": "blueprint",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read blueprint sbom: A blueprint's bill of images and what running it costs.",
-      "digest": "sha256:c142a8c2197bfc4cfb6da4b5a41a03b7a9ecf7f2927fab5c235c907291c70374",
+      "digest": "sha256:fcf3f5820c6d6cd5fcb7eb6e38b253d35024727e7ef60101660960158791f6f8",
       "name": "blueprint_sbom",
       "service": "blueprint",
       "type": "skill-md",

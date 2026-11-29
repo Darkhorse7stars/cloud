@@ -124,7 +124,7 @@ func TestCallerIssuerAndTokenValidatorIssuer(t *testing.T) {
 		t.Fatal(err)
 	}
 	jwks := jwksServer(t, &key.PublicKey)
-	const issuer = "https://hanzo.id"
+	const issuer = "https://hanzo.ai"
 	tv := NewTokenValidator(issuer+WellKnown, fakeClient(issuer, jwks.URL))
 
 	jwtTok := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{

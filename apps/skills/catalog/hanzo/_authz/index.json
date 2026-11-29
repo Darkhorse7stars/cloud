@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read authz health: Liveness of the policy engine.",
-      "digest": "sha256:ff63f59340cc4807b58c8ca31e59d7acc74cf4450d304563ca7c8fabe346a69b",
+      "digest": "sha256:e9b02c2b195b50763ba6e02039b199fe3578193ca49de2b58f118c4ea9b1e2ce",
       "name": "authz_health",
       "service": "authz",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read authz readyz: Readiness of the policy engine.",
-      "digest": "sha256:93a96258e1923d6bfc02deab3b8d99509ecd3e7f405a751f0791521c822e52b5",
+      "digest": "sha256:48be73a84a072311614017fb4ea96b99202c029415ba776e9fc9671522ef7cc8",
       "name": "authz_readyz",
       "service": "authz",
       "type": "skill-md",

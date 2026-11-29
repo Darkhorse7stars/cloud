@@ -60,7 +60,7 @@ LIST with `{"names":[…]}` (cloud's is a superset), so one decode reads either.
   currently accepts 17 (`GATEWAY_ALLOWED_AUDIENCES`). **Must add 61**;
   `CLOUD_JWT_AUDIENCES` = the 78-entry union (shipped in universe
   `infra/k8s/operator/crs/cloud.yaml` + `cloud-reader.yaml`). Issuer needs NO change
-  (cloud BrandIssuers already trusts `https://hanzo.id`).
+  (cloud BrandIssuers already trusts `https://hanzo.ai`).
 - **Cloud `/v1/kms` is LIVE + ready**: `/v1/kms/health` = 200 `{"ready":true}`;
   no-principal read = 403; garbage-bearer read = 403 (JWT-validates, fails closed).
 - **G5 (boot cycle) — SAFE**: cloud's embedded-KMS master key is a DIRECT k8s Secret

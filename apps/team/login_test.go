@@ -1,6 +1,6 @@
 package team
 
-// Tests for the way in to hanzo.team: hanzo.id and nothing else. They lock the
+// Tests for the way in to hanzo.team: hanzo.ai and nothing else. They lock the
 // two halves of that — the login page advertises exactly one entry point, and the
 // password RPC that used to bypass it is refused.
 
@@ -18,13 +18,13 @@ import (
 const testPassword = "hunter2-Sup3rSecret!"
 
 // TestCredentialVerbsAreRefused proves hanzo.team establishes no session from a
-// credential it handled itself. hanzo.id is the only way in.
+// credential it handled itself. hanzo.ai is the only way in.
 //
 // The load-bearing assertion is the TRIPWIRE, not the reply shape. Two earlier
 // versions of this test were both forgeable:
 //
 //  1. Asserting "no token came back" passed with passwordLogin restored
-//     verbatim, because mountTeam resolves iamEndpoint to PRODUCTION hanzo.id,
+//     verbatim, because mountTeam resolves iamEndpoint to PRODUCTION hanzo.ai,
 //     which refused the invented credentials with a real 401 carrying no token.
 //     It could not tell "handler deleted" from "handler refused THESE
 //     credentials", and it POSTed credentials to production on every run.
@@ -136,7 +136,7 @@ func TestUnknownMethodDoesNotEchoUnbounded(t *testing.T) {
 // provider_hint param; an explicit query value passes through, plain openid
 // carries none.
 //
-// It does NOT assert federation, because there is none: hanzo.id's
+// It does NOT assert federation, because there is none: hanzo.ai's
 // /v1/iam/oauth/authorize strips provider_hint before its login app sees it, so
 // /auth/google lands on the same SSO page as /auth/openid (see providerHint —
 // the Location is byte-identical with and without the param). This test is the
@@ -178,8 +178,8 @@ func TestAuthStartProviderHint(t *testing.T) {
 //
 // The page renders exactly what this returns (ProvidersOnlyForm -> Providers.svelte
 // iterates it), so every extra entry here is a second, competing way in that also
-// duplicates knowledge IAM already owns. Which identities hanzo.id accepts is
-// answered on hanzo.id, where the identity check and the training-data consent
+// duplicates knowledge IAM already owns. Which identities hanzo.ai accepts is
+// answered on hanzo.ai, where the identity check and the training-data consent
 // gate the first session. A named provider re-appearing in this list is the
 // regression this test exists to catch.
 func TestProvidersSurface(t *testing.T) {
@@ -200,10 +200,10 @@ func TestProvidersSurface(t *testing.T) {
 		t.Fatalf("providers[0] = %+v, want %+v", ps[0], want[0])
 	}
 	// Named-IdP buttons are the specific thing that must not come back: they put
-	// the provider choice on hanzo.team instead of on hanzo.id.
+	// the provider choice on hanzo.team instead of on hanzo.ai.
 	for _, p := range ps {
 		if p.Name == "google" || p.Name == "github" {
-			t.Fatalf("provider %q is advertised again — the choice belongs on hanzo.id", p.Name)
+			t.Fatalf("provider %q is advertised again — the choice belongs on hanzo.ai", p.Name)
 		}
 	}
 }

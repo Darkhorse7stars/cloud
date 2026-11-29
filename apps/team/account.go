@@ -7,7 +7,7 @@ package team
 // `spaces`/`members` collections become the raw-SQLite accountStore, and the
 // core.RequestEvent handlers become *zip.Ctx handlers. The IAM OAuth bridge
 // (authStart/authCallback/exchangeCode/userinfo/oauthBase) is kept as-is over
-// net/http — it is an external hop to hanzo.id.
+// net/http — it is an external hop to hanzo.ai.
 
 import (
 	"cmp"
@@ -170,7 +170,7 @@ type SpaceInfo struct {
 type ProviderInfo struct {
 	// Name is the provider id, and it is the value that goes back in the URL to
 	// start a login: GET /v1/team/account/auth/{provider}. This deployment
-	// surfaces exactly one, "openid" — the hanzo.id provider.
+	// surfaces exactly one, "openid" — the hanzo.ai provider.
 	Name string `json:"name"`
 	// DisplayName is the human label for the sign-in button; this deployment
 	// sends "Hanzo". Omitted from the body when empty.
@@ -211,7 +211,7 @@ func statusUnauthorized(msg string) Status {
 
 // signInAtIssuer is the refusal every credential verb answers with. One string,
 // so the endpoint's answer is a single fact a test can pin.
-const signInAtIssuer = "sign in at hanzo.id"
+const signInAtIssuer = "sign in at hanzo.ai"
 
 // trunc bounds a caller-supplied string before it rides back in an error. The RPC
 // body is only capped by GATEWAY_BODY_LIMIT (16MB), so echoing a method name
@@ -269,7 +269,7 @@ func init() {
 			"status code reads every failure here as a success.\n\n"+
 			"NO CREDENTIAL IS EVER HANDLED HERE. login, signUp, the OTP verbs, password change "+
 			"and reset, join and the guest-token exchange each answer Unauthorized with \"sign "+
-			"in at hanzo.id\" — a stated policy, not an unknown method, so the refusal "+
+			"in at hanzo.ai\" — a stated policy, not an unknown method, so the refusal "+
 			"is a fact a test can pin. Sessions come from the OAuth pair under /account/auth.\n\n"+
 			"Auth is the team session token: Authorization: Bearer, else the HttpOnly "+
 			"account-token cookie. The tenant is that token's SIGNED org claim, never a header, "+
@@ -278,8 +278,8 @@ func init() {
 			"space, and a slug that resolves in two of the caller's orgs answers Ambiguous "+
 			"rather than picking one.")
 	spec.Describe("/v1/team/account/auth/:provider", http.MethodGet,
-		"Start a sign-in at hanzo.id",
-		"STARTS the OAuth hop: answers 302 to hanzo.id's authorize endpoint and sets the "+
+		"Start a sign-in at hanzo.ai",
+		"STARTS the OAuth hop: answers 302 to hanzo.ai's authorize endpoint and sets the "+
 			"short-lived HttpOnly state cookie that binds the flow to this browser. NO TOKEN "+
 			"COMES BACK FROM THIS CALL — the session is minted by the callback below, and a "+
 			"client that expects JSON here gets a redirect with no body.\n\n"+
@@ -289,12 +289,12 @@ func init() {
 			"trip needs no second channel, and it lives ten minutes — the whole budget for the "+
 			"hop.\n\n"+
 			"The provider segment only picks a hint: the redirect_uri is ALWAYS the canonical "+
-			"openid callback, the one IAM has registered. Measured end to end, hanzo.id strips "+
+			"openid callback, the one IAM has registered. Measured end to end, hanzo.ai strips "+
 			"that hint today, so /auth/google and /auth/openid land on the same Hanzo sign-in "+
 			"page — the federation shortcut is an upstream fix, not a second endpoint here.")
 	spec.Describe("/v1/team/account/auth/:provider/callback", http.MethodGet,
 		"Complete a sign-in and hand the browser its session",
-		"COMPLETES the OAuth hop: hanzo.id redirects the browser here with ?code and ?state, "+
+		"COMPLETES the OAuth hop: hanzo.ai redirects the browser here with ?code and ?state, "+
 			"and the answer is another 302 — back to the client's login route carrying the "+
 			"freshly minted team session token in the query. Never JSON, and never a token in "+
 			"this response's own body.\n\n"+
@@ -380,7 +380,7 @@ func (g *api) register(app cloud.Router, guard guardFn) {
 type providerList []ProviderInfo
 
 // ListProviders returns the identity providers this deployment starts a login
-// with. It is always exactly one — hanzo.id. Which identities that provider accepts
+// with. It is always exactly one — hanzo.ai. Which identities that provider accepts
 // (Google, GitHub, passkey, password) is IAM's question, answered on IAM's own
 // page next to the identity check and the training-data consent that must
 // precede a first session; listing them here would be a second place holding
@@ -433,7 +433,7 @@ func (g *api) authStart(c *zip.Ctx) error {
 // "openid" — the plain Hanzo SSO — carries none.
 //
 // MEASURED: the hint is currently a NO-OP end to end, and the gap is upstream.
-// hanzo.id's login app does honour it, but the endpoint authStart calls strips
+// hanzo.ai's login app does honour it, but the endpoint authStart calls strips
 // it first:
 //
 //	GET /v1/iam/oauth/authorize?...&provider_hint=provider-google
@@ -1420,7 +1420,7 @@ func (g *api) setSessionCookie(c *zip.Ctx, name, value string, maxAge int) {
 func oauthBase(endpoint string) string {
 	endpoint = strings.TrimRight(endpoint, "/")
 	if endpoint == "" {
-		endpoint = "https://hanzo.id"
+		endpoint = "https://hanzo.ai"
 	}
 	return endpoint + "/v1/iam"
 }

@@ -15,8 +15,8 @@ import (
 // two different issuers: a token stamped by one fails validation against the other.
 func TestOneIssuerRuleForBothHosts(t *testing.T) {
 	for _, tc := range []struct{ pinned, id, want string }{
-		{"https://hanzo.id/", "hanzo", "https://hanzo.id"},    // the trailing slash is the bug
-		{"  https://hanzo.id  ", "hanzo", "https://hanzo.id"}, // and so is the whitespace
+		{"https://hanzo.ai/", "hanzo", "https://hanzo.ai"},    // the trailing slash is the bug
+		{"  https://hanzo.ai  ", "hanzo", "https://hanzo.ai"}, // and so is the whitespace
 		{"https://iam.example/", "lux", "https://iam.example"},
 		{"", "hanzo", IssuerFor("hanzo")}, // unpinned falls to the brand's own
 		{"   ", "lux", IssuerFor("lux")},  // blank is unpinned, not a pin of ""

@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read security findings: Is the org's findings — rule, severity, path, line, masked preview and fingerprint — newest first, across scans or within one., Returns a single finding: which rule fired, where (path and line), the masked preview and the SHA-256 fingerprint of the secret ",
-      "digest": "sha256:ff79e4553132f754bd6fea0fde1e588fe51ea44f7dbf6020c9533a0b803cf0e7",
+      "digest": "sha256:ffe9dbd32bacbce2a73a642ebe9bddf5c68472049eea119da154cc23e7ff4d84",
       "name": "security_findings",
       "service": "security",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read security health: Reports that the scanning subsystem is serving and how many secret-detection rules the engine holds..",
-      "digest": "sha256:7002f5d30a9415e56e3a2da630f0300a099ae02e55c9b1c39ed37675c96e2f3b",
+      "digest": "sha256:0273d90b440120c8cdd4ea58b86b6ee3c108263b9c16ab188e520ce5bf37a623",
       "name": "security_health",
       "service": "security",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read security rules: Is the secret-detection catalog the engine scans with..",
-      "digest": "sha256:d3b5091a14f2d81c0caaa25689e8d3f6d3cf51eec6df50faa97262d29aa1b35d",
+      "digest": "sha256:d293d2790203610fb752181ae3b2f239f67c5889fdca356d4dd7b1947a4b238a",
       "name": "security_rules",
       "service": "security",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read security scans: Is the org's scan history, newest first, each as the same summary the submission answered — files read, findings fired, tally by severity., Returns one scan together with every finding on it, so the detail view is one round-trip rather than a list call per sc",
-      "digest": "sha256:a7ff392117a444c85e29f58fb72fb12e3afb6409cf806ff42517a76fe6bd8c12",
+      "digest": "sha256:797cefcde5d2a237e7b6435626a54f2842edb915c401ffab8e6291edf64282c2",
       "name": "security_scans",
       "service": "security",
       "type": "skill-md",

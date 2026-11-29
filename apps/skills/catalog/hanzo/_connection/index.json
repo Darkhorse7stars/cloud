@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read connection connection: Lists the caller's OWN connectors across every provider — the set `hanzo connector ls` prints..",
-      "digest": "sha256:3b7fa98d7336ca3c44e410d1d9f0f5ad435709aca05b72988452d39063eadac8",
+      "digest": "sha256:eca1b9c90305ca2104c814dba72f7f318e51ef03a10d921e3dd2ef3d4dc6b5e7",
       "name": "connection_connection",
       "service": "connection",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read connection providers: Lists the USER-plane provider cards..",
-      "digest": "sha256:b945103fb8cd297622b2ea3a74f41bd89f5e3eda6cd72003f3b112dbe28188eb",
+      "digest": "sha256:9f86afb349b35bb7988bc8c3531473ca1ccb104fbd651c16a9b22585c3fb76c7",
       "name": "connection_providers",
       "service": "connection",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read connection token: Hands the custodied access token to its owner — the ONE place custody exits..",
-      "digest": "sha256:cf11afc0a6f707da8b599b70c001a715b2968fc0ddaa7db3fde95151a789e673",
+      "digest": "sha256:5d898cff368eaa9a03202381c3cdb3fb9ae591ebd1cd55b787496fe0beecd21c",
       "name": "connection_token",
       "service": "connection",
       "type": "skill-md",

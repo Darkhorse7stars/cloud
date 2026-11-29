@@ -21,7 +21,7 @@ import (
 func (s *Source) iamToken(ctx context.Context, kms Secrets, domain, mode string) (string, time.Duration, bool, error) {
 	issuer := strings.TrimRight(strings.TrimSpace(os.Getenv("HANZO_IAM_ISSUER")), "/")
 	if issuer == "" {
-		issuer = "https://hanzo.id"
+		issuer = "https://hanzo.ai"
 	}
 	if _, err := New(issuer, "validation"); err != nil {
 		return "", 0, false, fmt.Errorf("forge: invalid IAM issuer")

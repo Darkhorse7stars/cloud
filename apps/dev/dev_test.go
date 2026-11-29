@@ -361,7 +361,7 @@ func TestResumingAParkedCellRestartsTheDevServer(t *testing.T) {
 	}
 	app := mount(t)
 
-	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"iss":"https://hanzo.id","sub":"u_alice"}`))
+	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"iss":"https://hanzo.ai","sub":"u_alice"}`))
 	bearer := "Bearer eyJhbGciOiJSUzI1NiJ9." + claims + ".c2lnbmF0dXJl"
 	headers := map[string]string{"Authorization": bearer}
 
@@ -402,8 +402,8 @@ func TestResumingAParkedCellRestartsTheDevServer(t *testing.T) {
 		t.Fatalf("hanzo-dev serve starts = %d, want 2 (initial create + resume)", len(starts))
 	}
 	last := starts[1]
-	if len(last) != 7 || !strings.Contains(last[2], "HANZO_DEV_ZAP_SOCKET="+Socket) || last[4] != "hanzo/alice" || last[5] != "https://hanzo.id" {
-		t.Fatalf("resume started Dev with %q; want socket %s, principal hanzo/alice, issuer https://hanzo.id", last, Socket)
+	if len(last) != 7 || !strings.Contains(last[2], "HANZO_DEV_ZAP_SOCKET="+Socket) || last[4] != "hanzo/alice" || last[5] != "https://hanzo.ai" {
+		t.Fatalf("resume started Dev with %q; want socket %s, principal hanzo/alice, issuer https://hanzo.ai", last, Socket)
 	}
 
 	// If hanzo-dev fails to start on resume, return 503 rather than a dead ZAP URL.

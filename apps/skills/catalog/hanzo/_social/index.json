@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read social accounts: Returns the org's connected accounts — each one's id, network, handle, status and timestamps, most-recently-updated first., Returns one of the org's connected accounts by id — its network, handle, status and timestamps — or 404..",
-      "digest": "sha256:a1a88a02da18952139a5ea03019df61cc561160d38fbc567e3e29802d285cc8f",
+      "digest": "sha256:68a41fb1502bce2af5492b9598fa664340c6ea5005fc7a93312be4e9c2c32c4e",
       "name": "social_accounts",
       "service": "social",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read social credentials: Lists the apps this org has sealed..",
-      "digest": "sha256:7f3c77041624d4ad2c59dbeed96a5badbe9d71f65986572469c1d90f57cc1e1a",
+      "digest": "sha256:42ed4b34afbcb5340df6f453adba43045834461bf7704a4e708adba32912acee",
       "name": "social_credentials",
       "service": "social",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read social posts: Returns the org's posts — content, channel, status, scheduled time, media and timestamps — most-recently-updated first., Returns one of the org's posts by id, with its current status, scheduled time, media and — once it has published — the account and external ",
-      "digest": "sha256:4ebe19e7f70e3ba8492433e2918173df5ecb003d91b9d71fab09d2428c9517d6",
+      "digest": "sha256:d43976c85027dd5d52f317be595088d69385a2127b201ad6e12195b5292428b7",
       "name": "social_posts",
       "service": "social",
       "type": "skill-md",
@@ -40,7 +40,7 @@
     },
     {
       "description": "Read social providers: Reports each supported network's publish-readiness: whether this deployment holds the OAuth application credentials for it and, when it does not, exactly which environment variables are missing..",
-      "digest": "sha256:6e6e3cc18e0d28ce3fb900e163d11849459a714cd01b82c7ea6c33663e48742a",
+      "digest": "sha256:b997442e07ab3fb1663147c84c7e5c050be3e9903ff04aa00b51bbe48c28e150",
       "name": "social_providers",
       "service": "social",
       "type": "skill-md",
@@ -48,7 +48,7 @@
     },
     {
       "description": "Read social summary: Returns four counts for the caller's org: total posts, how many are scheduled, how many have published, and how many accounts are connected..",
-      "digest": "sha256:65bb87363e759e2990771fff8693aab4ce4a16363c1024ac7d2556fe2bf7eaff",
+      "digest": "sha256:fcb198433374240b26cec615f9d29c1d27809c6971d7389ed63ee28424b9e6c7",
       "name": "social_summary",
       "service": "social",
       "type": "skill-md",

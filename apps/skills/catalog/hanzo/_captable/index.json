@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read captable classes: Returns the caller org's share classes, in creation order..",
-      "digest": "sha256:99da759f73404cfbff98d9b8677b3b0eca1abc56e32e78e4d74b86c99ac174be",
+      "digest": "sha256:d927add686aa03dd3182409a98b1d23a2f5e4a08d5d7eefcc794bfdd1ffc1d01",
       "name": "captable_classes",
       "service": "captable",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read captable company: Returns the caller org's cap-table company record..",
-      "digest": "sha256:e626bf3cbffc982f1ad41a6f657d7c8e27ef955bc989ff86701c0b7cc927b872",
+      "digest": "sha256:9b8e71b26e3c638be662ee098c7beafebd1f9ad01fd316ffc68140809393b585",
       "name": "captable_company",
       "service": "captable",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read captable convertibles: Returns the caller org's convertible notes, newest first..",
-      "digest": "sha256:7a4e84e9e6a791f06679a9dfa8929b343ec5f2fa32dc7dbe1dfaeeeee605fad2",
+      "digest": "sha256:43469cbbd7dc0ed2b7e0f3f64160edfc87f7ad01f3dadc011c741e2a4498f267",
       "name": "captable_convertibles",
       "service": "captable",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read captable investments: Returns the caller org's investments, newest first..",
-      "digest": "sha256:dca88d19bab61187311ad2d7f0d9e1f5da827bc058a71d1e161e18c51bae068d",
+      "digest": "sha256:3e9c58b57993f5beedcdaa8cb88e197d5fcf6391f896017add9542be8ee676d2",
       "name": "captable_investments",
       "service": "captable",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read captable options: Returns the caller org's option grants, newest first..",
-      "digest": "sha256:ff3be55e78b7ed2747c7316892a28d1d514bc5d6d49df1cb259c0e04d5d9745a",
+      "digest": "sha256:177bf49aa6d8964ff32dde0edd89a06c02b3ad794b1c9e43206e83440c378619",
       "name": "captable_options",
       "service": "captable",
       "type": "skill-md",
@@ -53,7 +53,7 @@
     },
     {
       "description": "Read captable plans: Returns the caller org's equity plans, newest first..",
-      "digest": "sha256:c831d726123f098900e0c19479c58f74c831b12787a42ca4b16b7be919d5963b",
+      "digest": "sha256:3b5774501da9a01c97e06fe1294ed6902fb619ecee885073c39d9e838278698f",
       "name": "captable_plans",
       "service": "captable",
       "type": "skill-md",
@@ -61,7 +61,7 @@
     },
     {
       "description": "Read captable rounds: Returns the caller org's fundraising rounds, newest first., Returns one of the caller org's fundraising rounds together with every investment written into it, oldest first..",
-      "digest": "sha256:a9cd5dbf642387404712739ed22336b89b0da3cc12284b0a98212160093cbf4a",
+      "digest": "sha256:7839fbe210ccd31469e7bdd51e92cee04f581863e3bae05c825935f35d32b89b",
       "name": "captable_rounds",
       "service": "captable",
       "type": "skill-md",
@@ -69,7 +69,7 @@
     },
     {
       "description": "Read captable safes: Returns the caller org's SAFEs, newest first..",
-      "digest": "sha256:f8c7a03cbcfa0baf6dcea8ca785b3efc52b2799d43a951643eb8b9cefd1e32d8",
+      "digest": "sha256:a8d99876b87826540961a7a8a7735aac97d8e86ec74134db6c276310797a0a63",
       "name": "captable_safes",
       "service": "captable",
       "type": "skill-md",
@@ -77,7 +77,7 @@
     },
     {
       "description": "Read captable shares: Returns the caller org's share certificates, newest first..",
-      "digest": "sha256:6c66a173bfcd6d414d9f2ca8d9f25b4d297e83b4da26ecdb469ebbcb48d205c1",
+      "digest": "sha256:e2d14793da4e060c0ec7787d249b97d6f4e4a199b9fe51dd4193ee7c0f529360",
       "name": "captable_shares",
       "service": "captable",
       "type": "skill-md",
@@ -85,7 +85,7 @@
     },
     {
       "description": "Read captable stakeholders: Returns the caller org's stakeholders, newest first..",
-      "digest": "sha256:8b597a31720e8f5b34a3e59d0b5ad34e77a500f54c22533c06935011cfbccd90",
+      "digest": "sha256:ac51dc14db7a2a8100419483ce607e48b674acaf5344fbc9f0caacc4de45c168",
       "name": "captable_stakeholders",
       "service": "captable",
       "type": "skill-md",
@@ -93,7 +93,7 @@
     },
     {
       "description": "Read captable summary: Computes the caller org's cap table..",
-      "digest": "sha256:f4e38d425faf72e93c9301499f9e77f1ee93cf52310f959871db3f00aec7cd9f",
+      "digest": "sha256:a4686e1c8717057542cab42c6abd5a8d6ba0a0933b45cf5014bbe75a40d1a528",
       "name": "captable_summary",
       "service": "captable",
       "type": "skill-md",

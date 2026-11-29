@@ -18,11 +18,11 @@ import (
 // teams_link.go is Teams' per-user account link: the PLATFORM-IDENTIFY leg is an
 // Azure AD `openid` sign-in in the workspace's tenant (AAD proves which user, via
 // the id_token `oid` — the SAME id the inbound activity carries as
-// from.aadObjectId), then the shared hanzo.id OIDC leg (channel_link.go):
+// from.aadObjectId), then the shared hanzo.ai OIDC leg (channel_link.go):
 //
 //	GET /v1/provider/teams/link           leg1: set __Host init cookie, redirect to AAD sign-in
 //	GET /v1/provider/teams/link/aad        leg2: AAD callback; verify oid+tid, bind (tenant,oid)
-//	GET /v1/provider/teams/link/callback    leg3: hanzo.id OIDC callback; bind Teams↔Hanzo, seal refresh
+//	GET /v1/provider/teams/link/callback    leg3: hanzo.ai OIDC callback; bind Teams↔Hanzo, seal refresh
 //
 // The bound AAD user comes ONLY from the AAD-signed id_token (leg2), and the leg
 // re-checks the token's tenant (tid) equals the chat's tenant — a forwarded link can
@@ -141,7 +141,7 @@ func teamsLinkAAD(s *cloud.Service[state], c *zip.Ctx) error {
 	return redirect(c, oidcAuthorizeURL(teamsLinkCallbackURI(s), oidcVal))
 }
 
-// ── leg 3: hanzo.id OIDC callback (bind Teams↔Hanzo) ────────────────────────
+// ── leg 3: hanzo.ai OIDC callback (bind Teams↔Hanzo) ────────────────────────
 
 func teamsLinkCallback(s *cloud.Service[state], c *zip.Ctx) error {
 	channelReady()

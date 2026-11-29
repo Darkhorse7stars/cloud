@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read code ask: Answers a question about the caller org's code with a CITED answer: retrieval packs grounding context, then the synthesizer writes the answer over exactly those spans, which come back alongside it..",
-      "digest": "sha256:631e100a2cd1f0151d5421d7ad4ff43e053307f522a0d741707c2fa96864867c",
+      "digest": "sha256:2ce713ad2e0adab52f87f272987123608c9cbcde5f8527ee2eef381561c1771c",
       "name": "code_ask",
       "service": "code",
       "type": "skill-md",
@@ -24,7 +24,7 @@
     },
     {
       "description": "Read code file: Returns the INDEXED content of one file — read_file over the chunks the search tiers hold, for pulling up code an agent just found..",
-      "digest": "sha256:5def9ca6865cb6b34b1bfff3318207347a2cc9326ad7309dcf7f643193946a19",
+      "digest": "sha256:bc4db43afb05c2653df2e31dbff0c79a1043e17fdcbfe1de09c2278a86c78d15",
       "name": "code_file",
       "service": "code",
       "type": "skill-md",
@@ -32,7 +32,7 @@
     },
     {
       "description": "Read code search: Finds code in the caller org's index across three orthogonal retrieval tiers fused by reciprocal-rank fusion: lexical (FTS5 trigram over code-tokenized text), symbolic (real definition and reference edges), and semantic (embedding cosine over AST-boundary chunks",
-      "digest": "sha256:a0cd2def9de9561e4253537cf122b40917e02a94a6eab13e79bbf5089dbb6bc0",
+      "digest": "sha256:ae5c118dcfb39ccea372c5a95fc945314289297fd32dd500d465f0ac208298e0",
       "name": "code_search",
       "service": "code",
       "type": "skill-md",
@@ -43,7 +43,7 @@
     },
     {
       "description": "Read code tree: Returns one repository's file structure with a per-file symbol count — get_repo_structure over the org's own index, with no git checkout involved..",
-      "digest": "sha256:2c4eb48e8651752555568bb9384b0d874241f69d4e6831cb7f9a9865ceb1536d",
+      "digest": "sha256:d18929567344400c38cf317b0820bf477e70f5ab29ed81c1122d5f95193e5733",
       "name": "code_tree",
       "service": "code",
       "type": "skill-md",

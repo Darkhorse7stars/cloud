@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read author author: Returns the caller's author-program dashboard: enrolment status, linked forge login, verified repositories and owner-wide claims, recorded deploys, accrued / pending / paid royalty, and the payout history..",
-      "digest": "sha256:2225075e64a4515e4f9f105f32843441355977903ad4ffe9b9a84d005a8bc7c5",
+      "digest": "sha256:a4b2492854146dcea1db00f2df8f909aadac9bddbd0225b22c6bb3ef479f7e09",
       "name": "author_author",
       "service": "author",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read author basis: Returns the AUDIT TRAIL behind the caller's own royalty: every ledger row with the spend it was computed from, the share applied at the time, the platform's matching half, whether each row satisfies the formula, and the attribution edges that already existed wh",
-      "digest": "sha256:6da0afd8c2c1ce1a17aa94fa20a6e465692048720cbdd8cb55ca17d9415b80dd",
+      "digest": "sha256:0e68575aa58e881ea971da5d95b7e274ab804741d93454171b8cab12831d8eb4",
       "name": "author_basis",
       "service": "author",
       "type": "skill-md",

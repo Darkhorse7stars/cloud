@@ -115,8 +115,8 @@ func mountLifecycleIAM(t *testing.T) *zip.App {
 	}
 
 	t.Setenv("IAM_SIGNING_KEYS", keyDir)
-	t.Setenv("IAM_ISSUER", "https://hanzo.id")
-	t.Setenv("IAM_ISSUER_MAP", `{"hanzo.id":"https://hanzo.id"}`)
+	t.Setenv("IAM_ISSUER", "https://hanzo.ai")
+	t.Setenv("IAM_ISSUER_MAP", `{"hanzo.ai":"https://hanzo.ai"}`)
 	t.Setenv("initDataFile", filepath.Join(dir, "absent.json"))
 	t.Setenv("CLOUD_DATA_DIR", dir)
 
@@ -175,7 +175,7 @@ func TestFullCommercialLifecycleReleaseGate(t *testing.T) {
 			rdr = strings.NewReader(body)
 		}
 		req := httptest.NewRequest(method, target, rdr)
-		req.Host = "hanzo.id"
+		req.Host = "hanzo.ai"
 		req.Header.Set("Origin", "https://pay.hanzo.ai")
 		if contentType != "" {
 			req.Header.Set("Content-Type", contentType)

@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read tel calls: Lists the calls this org has placed or received, newest first..",
-      "digest": "sha256:af63d8d1464e42431afb6ba236c0be28c22e90586812d667a579cb883c76da55",
+      "digest": "sha256:ed4fef94c76f3b3fa7c106a928f04672e4a90da7936b8c58be408630fb6e8873",
       "name": "tel_calls",
       "service": "tel",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read tel messages: Lists the messages this org has sent or received, newest first..",
-      "digest": "sha256:dc1bbe6117c999f854287d2472078dd15776678718c83a3f8aa7e7485a94d5ae",
+      "digest": "sha256:9c3acf79a5fd8ad7d60323fb4485c4741395290b6aee681fb74e354c34d112c5",
       "name": "tel_messages",
       "service": "tel",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read tel numbers: Lists the phone numbers this org HOLDS — the ones it has bought and not released., Asks the carrier what is available to buy..",
-      "digest": "sha256:119a494514d46f142bc10088a45491895602af621ad6792a56a797374bd99dc1",
+      "digest": "sha256:1a1e3019014207c728e01f06b142781f9d322d056c68e5d38a86c6db8cd909d0",
       "name": "tel_numbers",
       "service": "tel",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read tel summary: Counts what this org holds on the telephony plane: its numbers, its calls and its messages..",
-      "digest": "sha256:657615a5b0dcc3d419e0451523a3ace21e797fc69a0b15fca7c4477d1f49c9fa",
+      "digest": "sha256:a2a8c6a2cda8e580bac50334f8bd0b7d327d4932508ba92336d8a8c1a73718f1",
       "name": "tel_summary",
       "service": "tel",
       "type": "skill-md",

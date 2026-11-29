@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read machines accounts: Returns the signed-in person's own provider accounts with the route class each may run under: the keys they sealed into KMS, and the logins their linked sources report..",
-      "digest": "sha256:36599073ad15a06e725881223225afed748ef1c5e1295e2ca430b06913671d6e",
+      "digest": "sha256:05e897504d984eb9d3a0e033d52551b2faf457b5b6635a745f1dd016d781dedd",
       "name": "machines_accounts",
       "service": "machines",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read machines machines: Returns EVERY machine available to the caller in one unified view: the signed-in person's linked desktops/devices (HIP-1350) PLUS the org's cloud compute instances, GPU nodes, and BYO fleet workers., Returns one machine by id: checks the caller's linked ma",
-      "digest": "sha256:1a56599ed7f21b4512177e6445c26996d1d5573b0eea1d8bc7233aab652c834d",
+      "digest": "sha256:10be862f8489531e0f8a8e2f34b1304591450a96a88921feae75badc1305515c",
       "name": "machines_machines",
       "service": "machines",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read machines usage: Totals the signed-in person's own reported usage by source, provider, model, day or user between two days, with their latest snapshot per source and provider..",
-      "digest": "sha256:1ff4cdd3735da5796ec3a84bfe2a0d105d95bcd9766789ef83a573c973256b89",
+      "digest": "sha256:9ecd57d44d7bc88a4ac110fd3795f2ca17d6724b95580788ea6dd3e650257679",
       "name": "machines_usage",
       "service": "machines",
       "type": "skill-md",

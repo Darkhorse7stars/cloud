@@ -76,7 +76,7 @@ func verifySlackSignature(signingSecret, signature, timestamp, rawBody string, n
 const slackLinkSep = ":"
 
 // signSlackLink binds the Slack-VERIFIED (team,user) into a signed, single-use
-// link state, so the hanzo.id OIDC leg proves it originated from a server-minted
+// link state, so the hanzo.ai OIDC leg proves it originated from a server-minted
 // prompt gated by a verified Slack sign-in — a forged (team,user) cannot smuggle in.
 func signSlackLink(key []byte, teamID, slackUserID string, now int64) (string, error) {
 	return signSubject(key, teamID+slackLinkSep+slackUserID, now)

@@ -40,7 +40,7 @@ import (
 // gatewayClient is the IAM client the deployed gateway validates tokens for.
 const gatewayClient = "hanzo-bot"
 
-// tokenFor stands for a hanzo.id token a person signed in to org obtained through
+// tokenFor stands for a hanzo.ai token a person signed in to org obtained through
 // client, which IAM stamps as its `aud`. Not an API key, so cloud relays it.
 func tokenFor(client, org string) string { return "eyJ." + client + "." + org }
 

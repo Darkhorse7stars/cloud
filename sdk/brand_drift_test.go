@@ -44,11 +44,11 @@ var originRE = regexp.MustCompile(`https://([A-Za-z0-9.-]+)`)
 // identityHost reports whether a host is an IDENTITY host — one that answers
 // OIDC — as opposed to an API or marketing host that happens to be ours.
 //
-// Every issuer in the estate is either a `.id` name (hanzo.id, lux.id,
+// Every `.id` / `id.` issuer in the estate is either a `.id` name (lux.id,
 // zoolabs.id, pars.id) or an `id.` subdomain (id.bootno.de). That is the shape
 // the rule keys on, so a NEW misspelling is caught by the shape rather than by
 // an allowlist Somebody must remember to extend. Measured across every shipped
-// artifact, the rule selects exactly the four issuer-shaped hosts present and
+// artifact, the rule selects the `.id` / `id.` issuer-shaped hosts present and
 // nothing else — no API host, no CDN, no XML namespace.
 func identityHost(h string) bool {
 	return strings.HasSuffix(h, ".id") || strings.HasPrefix(h, "id.")

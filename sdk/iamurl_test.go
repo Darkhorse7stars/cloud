@@ -60,11 +60,11 @@ func TestIAMAddressHasOneReader(t *testing.T) {
 // with only a public issuer resolves a real address while naming no external IAM.
 func TestIAMExternalIsNotTheSameQuestionAsTheAddress(t *testing.T) {
 	t.Setenv("IAM_URL", "")
-	t.Setenv("CLOUD_IAM_ISSUER", "https://hanzo.id")
+	t.Setenv("CLOUD_IAM_ISSUER", "https://hanzo.ai")
 	if iam.External() {
 		t.Error("no IAM_URL, yet IAMExternal() says an external IAM is named")
 	}
-	if got := iam.Base(); got != "https://hanzo.id" {
+	if got := iam.Base(); got != "https://hanzo.ai" {
 		t.Errorf("IAMBase() = %q, want the public issuer as the last resort", got)
 	}
 	t.Setenv("IAM_URL", "http://iam.hanzo.svc/")

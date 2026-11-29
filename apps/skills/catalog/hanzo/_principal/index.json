@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read principal agents: Attests which principal one of the caller's agents answers to: the org, the chain of agents that spawned it, and the same signed with the platform's key as a JWS (EdDSA) a verifier checks offline against GET /v1/principal/keys..",
-      "digest": "sha256:864cf6b85abf18923377fea34d3341775af5d581bf889369c58f1b108ae3c3e3",
+      "digest": "sha256:2117450d19d49392b77e1c748c3067c5dcef446b3aea7172ed550b5601ae9920",
       "name": "principal_agents",
       "service": "principal",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read principal clearance: Lists the caller org's clearances, newest first, 200 at most; a payee narrows them., Reads one of the caller org's clearances, as it was decided..",
-      "digest": "sha256:91137030603be4ee3a3b691b7e926f77603a206f8983d093a5a018bb186ee65f",
+      "digest": "sha256:9e6ed618c08e34c6e7da50c32d21a1db5d45d6aec0e005dbc3140cc149fead2c",
       "name": "principal_clearance",
       "service": "principal",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read principal principal: Returns the caller's org as an economic principal, composed from the apps that own each fact: its legal entity and founders' identity verification (company), the W-9 or W-8 it certified (tax), its wallets (wallet), the agents that answer to it — spawned ",
-      "digest": "sha256:c35af569969cfc0864a0a97a65c6594f12e8659bce2409e93a21d5a840b3ed46",
+      "digest": "sha256:04f178a38905cd8ff620d12429f4bf41e60f9e62e393242333cc6cd189a2f595",
       "name": "principal_principal",
       "service": "principal",
       "type": "skill-md",

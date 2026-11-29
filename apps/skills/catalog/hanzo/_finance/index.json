@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read finance accounts: Returns the org's chart of accounts — the seeded fixed chart every posting key in the ledger refers to..",
-      "digest": "sha256:a9897c0ae713ca64755c25c39e55fb46d84c3594fd9f2f497db47149e9e06020",
+      "digest": "sha256:2eba72d310c7d0379585bb14311be1f726cbdfc66fc9a1d58566f9a49af26f0b",
       "name": "finance_accounts",
       "service": "finance",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read finance bank: Returns the org's normalized bank transactions, newest first — every row the import and connector paths have ingested, with its amount in exact cents, its direction, and whether it has been matched to a voucher yet., Returns the org's unmatched bank inflows and",
-      "digest": "sha256:4515b788e12a3b7e89ae4c4f850caeb40159b0150e47538c262de75e39fbbe02",
+      "digest": "sha256:171ee545d32d48f1335c7047e34b84a9412dc01aaf7962a566f821f91ba76d6c",
       "name": "finance_bank",
       "service": "finance",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read finance export: Returns the complete financial package for the caller's org over (from, to]: the trial balance, the P&L, the balance sheet, and the GL detail behind them — the four statements a tax preparer or an investor asks for, assembled from the one ledger in a single r",
-      "digest": "sha256:40b5626b49f71bed389843d2ba6bd18169731f069cd9217971ae12aeb77ec951",
+      "digest": "sha256:e8dae808117eba91053a5897509436304418e471da9bdcbcd807f13acec91a5c",
       "name": "finance_export",
       "service": "finance",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read finance gl: Returns the org's most recent GL Entry rows, newest first..",
-      "digest": "sha256:633c04c31d94074c191e131faa5ccdf77f3fd54239850087f566dd9562633b26",
+      "digest": "sha256:1c50954bfabeee6d6ea28fe2199ec97ba0558a7f8477fd83439be5055bc85eb0",
       "name": "finance_gl",
       "service": "finance",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read finance inbox: Returns the org's open document queue — everything uploaded but not yet booked, newest first, each with its extracted summary and the confidence the scanner resolved its category at..",
-      "digest": "sha256:a43bc2d4720a9bbb5f92fcf38e48d133c00b60138d1557a8e098e4df84a53526",
+      "digest": "sha256:b19f4df29dbf23ed40cb364de67c9d04fd4a80d5932d29cb463f468ef4fed1e0",
       "name": "finance_inbox",
       "service": "finance",
       "type": "skill-md",
@@ -56,7 +56,7 @@
     },
     {
       "description": "Read finance metrics: Returns the org's deterministic SaaS-metrics snapshot over an optional (from, to] window — MRR, ARR, revenue, COGS, burn, gross margin, net income, cash, deferred revenue, monthly burn and runway — as raw int64-cent figures AND the same figures already forma",
-      "digest": "sha256:ace7583ffe8618a2816ba699dff085e1189b1e70e611426e49976bf18bdf0232",
+      "digest": "sha256:1e0b659a47d25c5b1ac6401d097abeb2b3e387e072e91e343cd51758f74de6f0",
       "name": "finance_metrics",
       "service": "finance",
       "type": "skill-md",
@@ -67,7 +67,7 @@
     },
     {
       "description": "Read finance pnl: Returns the org's accrual-basis Profit & Loss over an optional (from, to] window of RFC3339 posting times: recognized revenue, matched cost, and the net..",
-      "digest": "sha256:c834e26b88a361b53abff383bca3389481233406345bf492ac8fcbe50a8712a5",
+      "digest": "sha256:112f2905c36f4dfac3f3ef283142c83e96a786d5bf6c0c5532841edeca77a129",
       "name": "finance_pnl",
       "service": "finance",
       "type": "skill-md",
@@ -78,7 +78,7 @@
     },
     {
       "description": "Read finance position: Returns the org's Balance Sheet as of `to` (empty = all time), with the Assets == Liabilities + Equity equation proof..",
-      "digest": "sha256:843aa9e2558116aa7aa25d096386baabcf392b3ef068c330e6fb2f9730eb4f8b",
+      "digest": "sha256:386707cd542cbd93bc8349d60e91fb08bcaca3c1fae0e002818673cf83f61fe7",
       "name": "finance_position",
       "service": "finance",
       "type": "skill-md",
@@ -89,7 +89,7 @@
     },
     {
       "description": "Read finance questions: Returns the clarifying questions the caller's own recent GL raises — the unusual postings a founder should look at (outliers, reversals, round-offs, uncosted revenue, an overdrawn wallet), sharpest first..",
-      "digest": "sha256:476d4b3e11b4e00ed8af8a4f65dff42fc04e6aa3e389ee8e24362a7fe9c04170",
+      "digest": "sha256:79c60fdea5c1f5fe43516a8f37865056d7d35f1ad2084927147b3248612fe30c",
       "name": "finance_questions",
       "service": "finance",
       "type": "skill-md",
@@ -97,7 +97,7 @@
     },
     {
       "description": "Read finance rules: Returns the org's auto-categorization rules, highest priority first..",
-      "digest": "sha256:20db02f43a2d28b0664bfaabec22ab41c80c9109133be7793a52d33c4921eafc",
+      "digest": "sha256:9f77a1fca025c4fb7f6b9807bd207745a3edb8ad7b8bc8f8d1d3a6e9a40a41f2",
       "name": "finance_rules",
       "service": "finance",
       "type": "skill-md",
@@ -105,7 +105,7 @@
     },
     {
       "description": "Read finance transactions: Returns the org's booked ledger as a single-line register, newest first: one row per voucher, with its date, description, vendor, category, source and amount in exact cents..",
-      "digest": "sha256:06ef141487816f1a4da4e69808a926be8d4800f12f1f6f8ed8f267566c6e4186",
+      "digest": "sha256:fcf77fb80a6837b35a4699109724fef0815bd1f84351d8d667b2bbfb8c7e40d0",
       "name": "finance_transactions",
       "service": "finance",
       "type": "skill-md",
@@ -113,7 +113,7 @@
     },
     {
       "description": "Read finance trial: Returns the org's trial balance over an optional [from, to] window of RFC3339 posting times, including the opening/closing columns and the TotalDebit == TotalCredit proof that the books balance..",
-      "digest": "sha256:4d112bdd64a6aae5d6caf263c3afffd492f16fe1048877d8733efcc17015b17b",
+      "digest": "sha256:d8b1df199677e12064b592bc3fe2e340b063e9c86fa1040c64966be4ab7c4a91",
       "name": "finance_trial",
       "service": "finance",
       "type": "skill-md",
@@ -121,7 +121,7 @@
     },
     {
       "description": "Read finance vendors: Returns the org's vendor book: each canonical vendor, the alias spellings a receipt may print it under, and the expense account new bills from it default to..",
-      "digest": "sha256:6afbf071ed3cc1c82162139e722643ac035feb7595fcefb7e9551f63db4a0eb7",
+      "digest": "sha256:2c73aafa501d080163deb78751e8c1e3f8dfa582e442402d7db439e45cbc21b0",
       "name": "finance_vendors",
       "service": "finance",
       "type": "skill-md",

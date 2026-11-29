@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read sandbox fs: Read a file, or list a directory.",
-      "digest": "sha256:908f5378def158fe2d74fed113ae8081aae00841ae556fc185bbbcf76f80a2d4",
+      "digest": "sha256:71263cda85f3d9eb6b2364449a943439b2ab5d78ca932cd4c2bac18265efa988",
       "name": "sandbox_fs",
       "service": "sandbox",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read sandbox ports: Lists the TCP ports something listens on in a sandbox the caller holds, each with the preview host that serves it — what the sandbox's Browser can open..",
-      "digest": "sha256:3074e4497f523931ecb2423c83b82877d11e289c1839511eac8507f3d9702f8e",
+      "digest": "sha256:71c47a470c2cf9435716d834a545d20ba04f8f4365d65c4e680c8b6e344dc2d3",
       "name": "sandbox_ports",
       "service": "sandbox",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read sandbox preview: A preview's own request.",
-      "digest": "sha256:3f7fccec1c53810fb7915880bf118ad44573db5179cd34e01965caae052efe4e",
+      "digest": "sha256:c5dbe65fc23dcfff74674e0bf19c5727ae91a01966a3551f57a7f02fd739a91c",
       "name": "sandbox_preview",
       "service": "sandbox",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read sandbox quota: Answers the caller's sandbox quota: the account it belongs to — the org, or a person in the signup org — how many of that account's paid sandboxes are running, and how many may run at once (-1 for no bound)..",
-      "digest": "sha256:b0b30929939625e49d55b2653cb1905ea44cb5d2d5b1ecf55e8e8373e8b44b01",
+      "digest": "sha256:cc0d64e42f4dcdde6ac90e8b6b2bf5e54cc060cd42a8c37784eac53b204f413a",
       "name": "sandbox_quota",
       "service": "sandbox",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read sandbox sandbox: Lists the sandboxes the caller holds, newest first., Returns one sandbox: its class, project, image, the runtime it was given, its status and when its lease ends..",
-      "digest": "sha256:3200153b3c0e55fbb77e0e277bf29b8bfa984335b17886ffa7136a79981464b2",
+      "digest": "sha256:e62d0c6eb1c17f89a5477bb4f33b1651c04c6e7d019c22e70a37e7cabf7bd7b4",
       "name": "sandbox_sandbox",
       "service": "sandbox",
       "type": "skill-md",
@@ -56,7 +56,7 @@
     },
     {
       "description": "Read sandbox screen: The screen, as a page, The screen, as a socket.",
-      "digest": "sha256:9ba2476bc2dfc17946a4afbffaedc3d86164cd6c8e81cbaafdd91fcfea5861de",
+      "digest": "sha256:5a15870e6da28ba3b9424aaf2f7566619f7a243bad291ebca23acf1ae7529d9f",
       "name": "sandbox_screen",
       "service": "sandbox",
       "type": "skill-md",
@@ -64,7 +64,7 @@
     },
     {
       "description": "Read sandbox terminal: The terminal, as a page, The terminal, as a socket.",
-      "digest": "sha256:4c967f8c243a97c960785ae824301c54fd49fd767ccedad2e86689602b306294",
+      "digest": "sha256:dc420c732300996cffc5e15a08f645278f69fbd7dd2fcc345184c5e4a9473ae5",
       "name": "sandbox_terminal",
       "service": "sandbox",
       "type": "skill-md",

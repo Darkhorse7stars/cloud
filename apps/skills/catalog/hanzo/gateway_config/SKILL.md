@@ -10,7 +10,7 @@ Read-only Hanzo capability derived from the `gateway` OpenAPI product. Base URL 
 
 ## Authentication
 
-Bearer JWT issued by Hanzo IAM (OIDC issuer `https://hanzo.id`). Send it as `Authorization: Bearer <token>`. The same token authenticates every Hanzo service; a `hk-…` API key minted on `https://hanzo.id` is also accepted.
+Bearer JWT issued by Hanzo IAM (OIDC issuer `https://hanzo.ai`). Send it as `Authorization: Bearer <token>`. The same token authenticates every Hanzo service; a `hk-…` API key minted on `https://hanzo.ai` is also accepted.
 
 ## Endpoints
 

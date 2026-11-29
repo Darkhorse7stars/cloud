@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read validator challenge: Issues the single-use nonce and the exact message a wallet must sign to claim a validator slot..",
-      "digest": "sha256:48433d3c30d89809e6fb18dbbc3f5a688d7cd6690cb2440bf57574325c08fd1b",
+      "digest": "sha256:83de6dfb1686d54fc227351528aad65de2041949ef014ec61cd26559aeee7024",
       "name": "validator_challenge",
       "service": "validator",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read validator validator: Returns the validator slots the caller's org has claimed., Returns one claimed validator slot, scoped to the caller's org..",
-      "digest": "sha256:eefc8c95e66756f07b7e271b5b574a993d50271d14c8cad3fb11642da93e22e4",
+      "digest": "sha256:c87a42636386221f528f9632f77b66b91c77739744543925b6f4bd4f17349b9a",
       "name": "validator_validator",
       "service": "validator",
       "type": "skill-md",

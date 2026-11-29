@@ -53,8 +53,8 @@ func issuerHost(id string) string {
 }
 
 // rebrand rewrites Hanzo host and name tokens in spec-derived prose to the target
-// brand. The prose is lifted by zipdoc from Go comments, which name hanzo.ai and
-// hanzo.id because that is where the code was written; copied verbatim onto a Lux
+// brand. The prose is lifted by zipdoc from Go comments, which name api.hanzo.ai and
+// hanzo.ai because that is where the code was written; copied verbatim onto a Lux
 // or Zoo surface it is a white-label LEAK. Longest host first, so api.hanzo.ai is
 // consumed before the bare hanzo.ai. A no-op for hanzo.
 func rebrand(text, id string) string {
@@ -64,7 +64,6 @@ func rebrand(text, id string) string {
 	b := brand.For(id)
 	for _, sub := range [][2]string{
 		{"api.hanzo.ai", "api." + b.Domain},
-		{"hanzo.id", issuerHost(id)},
 		{"hanzo.ai", b.Domain},
 		{"Hanzo", brand.Display(id)},
 	} {

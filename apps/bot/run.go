@@ -58,7 +58,7 @@ type Runtime interface {
 }
 
 // Caller is who a call to the runtime is made for: the validated org, and the
-// person's own hanzo.id token, relayed unchanged (cloud.CallerBearer).
+// person's own hanzo.ai token, relayed unchanged (cloud.CallerBearer).
 //
 // The runtime decides the org from that token. It admits its shared gateway token
 // and gives it no org at all, because nodes that run customer code hold that token
@@ -282,7 +282,7 @@ func caller(ctx context.Context) (Caller, error) {
 	}
 	if bearer == "" {
 		return Caller{}, zip.Errorf(http.StatusForbidden,
-			"bots: sign in with hanzo.id to list or stop bot runs; an API key cannot be passed on to the bot runtime")
+			"bots: sign in with hanzo.ai to list or stop bot runs; an API key cannot be passed on to the bot runtime")
 	}
 	return Caller{Org: org, Bearer: bearer}, nil
 }

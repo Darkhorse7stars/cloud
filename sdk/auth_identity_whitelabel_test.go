@@ -40,7 +40,7 @@ func TestValidate_FailSecureOnEmptyTrustSet(t *testing.T) {
 // covers every configured brand (one source of truth).
 func TestBrandIssuers(t *testing.T) {
 	got := brand.Issuers()
-	for _, want := range []string{"https://hanzo.id", "https://lux.id", "https://zoolabs.id", "https://pars.id", "https://id.bootno.de"} {
+	for _, want := range []string{"https://hanzo.ai", "https://hanzo.id", "https://lux.id", "https://zoolabs.id", "https://pars.id", "https://id.bootno.de"} {
 		found := slices.Contains(got, want)
 		if !found {
 			t.Errorf("BrandIssuers()=%v missing %q", got, want)

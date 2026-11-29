@@ -90,7 +90,7 @@ var canons = []canon{{
 	// skipped the trim. So the row matches the combination, not the read.
 	owns: []string{"sdk/brand/brand.go", "sdk/iam/url.go"},
 	cost: "the second spelling did not trim, and an OIDC issuer is compared as a literal " +
-		"string — a pinned \"https://hanzo.id/\" and a derived \"https://hanzo.id\" are two " +
+		"string — a pinned \"https://hanzo.ai/\" and a derived \"https://hanzo.ai\" are two " +
 		"issuers, so a token stamped by one fails validation against the other",
 }, {
 	fact:  "whether a change was asked for by the caller",

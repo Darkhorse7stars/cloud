@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read git activity: Answers the estate's last 365 days: distinct commits, merges, active repositories and contributors, for the whole estate, each group and each org, a commit count per day, the newest public commits, and one page of public repositories..",
-      "digest": "sha256:abfbaaedf3ecac51c09e782d52431f865145e38e939b2c8a2a48e99d2aaa46a9",
+      "digest": "sha256:85f2fe849d4a3a673ac23066698fb8639e96316edb9a1abcd459f82a11a876a3",
       "name": "git_activity",
       "service": "git",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read git git: Returns the repositories on the forge (git.hanzo.ai) the caller can read, in every forge namespace their org owns or in the one named, most recently updated first..",
-      "digest": "sha256:f9a17a105e15ea3dd0d15d14539a31e7363435677c922673717832f1d3f333fc",
+      "digest": "sha256:32bbb0cc46b38cadc00c1a525637660decd77ef212bde9ebece197493af91b1c",
       "name": "git_git",
       "service": "git",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read git info: Advertise a repository's refs to a git client, Advertise a repository's refs to a git client.",
-      "digest": "sha256:3ad5bf4a7ef548e2d78b32c1d1ba6bf0b5ee7483302cd3bf843cfd034808653e",
+      "digest": "sha256:c734664fef4f13b9e0bd1711b01040cca8949406e62ec3fa9013df53b6dd98d2",
       "name": "git_info",
       "service": "git",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read git keys: Reads the keys the caller may see: their own, or every key of the org for an org admin..",
-      "digest": "sha256:9842881d0ae736a6c0d2f5f48590167ab7b72d94474d7a3bbd9104ca20aebb25",
+      "digest": "sha256:8d4c8811c88a0ced920e4bf06c4fb98b3d25f715ae733de72b23ff6bd609fbb6",
       "name": "git_keys",
       "service": "git",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read git pools: Returns the capacity this org has declared and how many daemons have entered each pool..",
-      "digest": "sha256:3c8aa2910c4bf372e7c33ff41092dde613c61a9006c7a0e5fef88ed0bd813c31",
+      "digest": "sha256:cbc1ee87a626439c01a868025480a3f0e76849446a7bdcade5b7841b79ba0096",
       "name": "git_pools",
       "service": "git",
       "type": "skill-md",
@@ -53,7 +53,7 @@
     },
     {
       "description": "Read git repos: Returns the repos in the caller's scope, most recently updated first., Returns one repo with its live ref state: every branch name and the resolved HEAD commit., Returns one file's bytes at one revision..",
-      "digest": "sha256:2b0a88da7afadf3f38af70b476ef80ac438ac6ecc07ca619802c50af26683d79",
+      "digest": "sha256:25835e91826052d74c352d943cd641881d109b49c3295f0f1838560925bd0e4e",
       "name": "git_repos",
       "service": "git",
       "type": "skill-md",
@@ -64,7 +64,7 @@
     },
     {
       "description": "Read git runners: Returns the runners that can run the caller's work, each with when it was last heard from, and the health of every pool..",
-      "digest": "sha256:f74034d65b830dcc30ccbe65aa25af47dd6c3fc36fc5ca4f7b04b935b94bf952",
+      "digest": "sha256:e348e377b56f9e37bbf8f861740c30838fe51bfd7dc0a86bab5b437bfea1baee",
       "name": "git_runners",
       "service": "git",
       "type": "skill-md",
@@ -72,7 +72,7 @@
     },
     {
       "description": "Read git runs: Returns this org's runs, newest first., Returns one run with its jobs and their steps., Returns what a run's jobs wrote: one job's log, named by its id or its name, or by default the log of every job that failed, with the lines in each that say what failed picked o",
-      "digest": "sha256:e3a3718c1b80b3b893fc00e886d0145ac0604f81c57b90f296a3b8be15bfab86",
+      "digest": "sha256:fea5678df0ea59f95d15a75902450a804b1a19c2ba4512988a248c9d4b6a121e",
       "name": "git_runs",
       "service": "git",
       "type": "skill-md",
@@ -83,7 +83,7 @@
     },
     {
       "description": "Read git usage: Returns per-repo and total storage bytes for the caller's org — the queryable, per-tenant number commerce and o11y meter on..",
-      "digest": "sha256:2a8aa04e2e361e9c8363626073e27982add9257b75c508e9d1b9d124b078494d",
+      "digest": "sha256:32d302181754c57929139dd4616d57849231fdff2bc082258bacb1102bb91d6d",
       "name": "git_usage",
       "service": "git",
       "type": "skill-md",
@@ -91,7 +91,7 @@
     },
     {
       "description": "Read git workflows: Reports the workflows a repository declares at a ref and which declared pool would execute each job — the answer to \"would a push here run, and where\"..",
-      "digest": "sha256:1db44a29fbcc249d12d6f56bf8ffd9548199e3c1d7d714ce1beda18eb4d65ffa",
+      "digest": "sha256:4d39a389b03927b308f0f91c166c8cb3128d6ad4739e084754de43c1130e711f",
       "name": "git_workflows",
       "service": "git",
       "type": "skill-md",

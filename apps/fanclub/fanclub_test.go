@@ -203,7 +203,7 @@ func TestTenantIsolationRoleAuthAndTasksDispatch(t *testing.T) {
 	s := &service{
 		deps: Deps{
 			Log:       luxlog.New("test"),
-			IAMIssuer: "https://hanzo.id",
+			IAMIssuer: "https://hanzo.ai",
 			Store:     store,
 			EnqueueTask: func(_ context.Context, org, kind string, _ json.RawMessage) (string, error) {
 				id := fmt.Sprintf("task-%s-%s-%d", org, kind, len(enqueued)+1)

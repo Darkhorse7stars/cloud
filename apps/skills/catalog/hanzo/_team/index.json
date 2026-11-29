@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -12,8 +12,8 @@
   "skill_count": 12,
   "skills": [
     {
-      "description": "Read team account: Start a sign-in at hanzo.id, Complete a sign-in and hand the browser its session, Returns the identity providers this deployment starts a login with..",
-      "digest": "sha256:7836d62c9ba3fa811561a0a85e6376dbffcd04a60a121adc96720a971226ff63",
+      "description": "Read team account: Start a sign-in at hanzo.ai, Complete a sign-in and hand the browser its session, Returns the identity providers this deployment starts a login with..",
+      "digest": "sha256:fb19b0faaf9b3d4f458eb3e7c99c459b2a99ef6626727f8d5e52d3b26e1d7f52",
       "name": "team_account",
       "service": "team",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read team billing: Returns the plan and seat counts for the caller's OWN org, resolved from the VERIFIED team session token — never a client header., Open the wallet page, Load an asset of the wallet page.",
-      "digest": "sha256:86eb2e69762c07deee83e1de4a9d2156bf0e8210fa64c81ff4c4df51e39a2432",
+      "digest": "sha256:d9176c506e83d6033fc0a999661be218109aec39a18f84c43437ecc7663f33c5",
       "name": "team_billing",
       "service": "team",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read team channels: Returns the channels the caller may see, with the kind and work facet each carries., Returns the people and agents in one channel, as the roster describes them., Returns the tail of one channel's conversation, oldest first, each message with its reactions, fil",
-      "digest": "sha256:bc92c963a8f5a8cd58dbd60376b6f244fe090ef28af16f0c3a7fe11b31754b64",
+      "digest": "sha256:ae96aab34e089de40f3cfe4aa53ee61368ba3c3e4b619112b156881db43680a5",
       "name": "team_channels",
       "service": "team",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read team collaborator: Open the live collaborative-editing socket.",
-      "digest": "sha256:f0566dc87e4f8ae2d03c1515a8840d4ab3e33aeb3187fc189ee464372c4ece42",
+      "digest": "sha256:2a781c2b92a3349d1fd2c5f0d36db765c4924138da23df8ae0f5a03ef6396062",
       "name": "team_collaborator",
       "service": "team",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read team docs: Returns the documents of a space the caller may see, with the teamspaces they are grouped in., Returns one document the caller may see., Returns the comments on a document, oldest first — the same message shape a channel's conversation answers..",
-      "digest": "sha256:77c891edb86faeb9a99dc5f48cc0115cf69532abbcaf59e2566eabee1e22de1d",
+      "digest": "sha256:c54cc07c2fbef8def14e18d32e0fa353931fc5f784af313e552eab333ccd9f99",
       "name": "team_docs",
       "service": "team",
       "type": "skill-md",
@@ -57,7 +57,7 @@
     },
     {
       "description": "Read team events: Stream live changes to what the caller may see, as Server-Sent Events.",
-      "digest": "sha256:cc75d25e28fc98004516760496f95c9b386df0510cae01d64960b2264b4f4ead",
+      "digest": "sha256:c719020a88adc9a8b2ed8cfcdf11d77db977c1d1afcca5028c61a618c6c585d9",
       "name": "team_events",
       "service": "team",
       "type": "skill-md",
@@ -65,7 +65,7 @@
     },
     {
       "description": "Read team files: Download a space file.",
-      "digest": "sha256:750f186077f99c718a276e6703050137fbfe1a6c8e459f6368b83c708ab55b18",
+      "digest": "sha256:fd31bb7a476d6716850517fbedf5361a766f6257538555e621cb9d5e9f42528f",
       "name": "team_files",
       "service": "team",
       "type": "skill-md",
@@ -73,7 +73,7 @@
     },
     {
       "description": "Read team inbox: Returns the caller's notifications, newest first, each with the channel or document it is about and the message that caused it..",
-      "digest": "sha256:ca9494192d0ed77c13a9ccaa82657a10419487f788dcd3c306097915b0aa2b48",
+      "digest": "sha256:5a0f9ba57e4e63422e75f35dec1ee4293a3b2d0ca216624b75d29d83f2c87747",
       "name": "team_inbox",
       "service": "team",
       "type": "skill-md",
@@ -84,7 +84,7 @@
     },
     {
       "description": "Read team members: Returns the people and agents in a space, with the name, avatar, role and presence a client draws them with..",
-      "digest": "sha256:134646481fb67a0217284fe86cdee0d904c601354a2fa92cbb9e33793b23cf47",
+      "digest": "sha256:b3881ead1a91f72ead0aa795de8c8334160bff330c0d946c8d326d0a2e4d3425",
       "name": "team_members",
       "service": "team",
       "type": "skill-md",
@@ -96,7 +96,7 @@
     },
     {
       "description": "Read team messages: Returns a message's thread, oldest first, each reply with its reactions and files..",
-      "digest": "sha256:2263c94d848dca6cd24a9f057bd267145460a2130eb552c511c87097abee0d93",
+      "digest": "sha256:b5ee1e0246a9e4a445c9c47e838c92e77d7debdd60abe3c9a7cfc5e02108f9a6",
       "name": "team_messages",
       "service": "team",
       "type": "skill-md",
@@ -104,7 +104,7 @@
     },
     {
       "description": "Read team public: Lists the channels orgs have published, across every org..",
-      "digest": "sha256:5b1c323f32f2819e0910e62f6a9f53a14a6358715ef2ee562758327b250e61d1",
+      "digest": "sha256:dda2d72993657f70bd63d8437e7a32a3e6e013a46e6af96f72e68320704f06e8",
       "name": "team_public",
       "service": "team",
       "type": "skill-md",
@@ -112,7 +112,7 @@
     },
     {
       "description": "Read team transactor: Returns the transactor's live sessions for the space the caller's credential names — the endpoint the front's space switcher and server panel poll on the transactor base., Open the space data-plane socket.",
-      "digest": "sha256:e4fc96e74f6b447fc0dbac95b62bf9b87146c1f8d9c8f0a25ecd8b031ad6439a",
+      "digest": "sha256:93d3c4d91713744eb253f635f05779dfc993b0ba54e812b6cef0bb410f3f583a",
       "name": "team_transactor",
       "service": "team",
       "type": "skill-md",

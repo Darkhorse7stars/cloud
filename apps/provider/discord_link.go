@@ -16,11 +16,11 @@ import (
 
 // discord_link.go is Discord's per-user account link: the PLATFORM-IDENTIFY leg is
 // Discord OAuth2 `identify` (Discord proves which Discord user is linking), then the
-// shared hanzo.id OIDC leg (channel_link.go):
+// shared hanzo.ai OIDC leg (channel_link.go):
 //
 //	GET /v1/provider/discord/link           leg1: set __Host init cookie, redirect to Discord identify
 //	GET /v1/provider/discord/link/discord    leg2: Discord callback; verify user, bind (guild,discordUser)
-//	GET /v1/provider/discord/link/callback    leg3: hanzo.id OIDC callback; bind Discord↔Hanzo, seal refresh
+//	GET /v1/provider/discord/link/callback    leg3: hanzo.ai OIDC callback; bind Discord↔Hanzo, seal refresh
 //
 // The bound Discord user comes ONLY from the identify exchange (Discord-verified),
 // never a URL param — a forwarded link can only bind the clicker's own account.
@@ -131,7 +131,7 @@ func discordLinkDiscord(s *cloud.Service[state], c *zip.Ctx) error {
 	return redirect(c, oidcAuthorizeURL(discordLinkCallbackURI(s), oidcVal))
 }
 
-// ── leg 3: hanzo.id OIDC callback (bind Discord↔Hanzo) ──────────────────────
+// ── leg 3: hanzo.ai OIDC callback (bind Discord↔Hanzo) ──────────────────────
 
 func discordLinkCallback(s *cloud.Service[state], c *zip.Ctx) error {
 	channelReady()

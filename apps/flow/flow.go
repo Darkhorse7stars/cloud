@@ -698,8 +698,8 @@ func isTransientStatus(status int) bool {
 // sendOnce issues one upstream request to flow. When the caller carries a
 // validated Hanzo IAM JWT bearer, it relays Authorization: Bearer so flow
 // executes as the signed-in caller; if upstream refuses the relayed bearer
-// with 401/403 (e.g. sibling Hanzo IAM issuer mismatch like hanzo.id vs
-// hanzo.ai) and FLOW_API_KEY is configured, it falls back once to x-api-key
+// with 401/403 (e.g. sibling AlsoIssuers mismatch against upstream's configured
+// hanzo.ai issuer) and FLOW_API_KEY is configured, it falls back once to x-api-key
 // while preserving strict org isolation through the caller's validated org
 // project (folder_id).
 func sendOnce(ctx context.Context, method, path string, encoded []byte, to time.Duration) (int, []byte, error) {

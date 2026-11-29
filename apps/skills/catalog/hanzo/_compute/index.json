@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read compute clusters: Returns the caller org's clusters from both sources: the managed clusters projected from Visor's node pools, and the BYO clusters attached to the caller's project..",
-      "digest": "sha256:29864797456764e903809816dadaffa2c7ad71686a58c42aa3b435ac4cbec6d8",
+      "digest": "sha256:c46835c813d838ed4d6933694c72ffd6f513194cd3723866eb29db70ca3c751e",
       "name": "compute_clusters",
       "service": "compute",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read compute fleet: Returns every compute unit the caller's org has, from every source, each carrying its latest utilization: agent run-targets, the BYO machines that dialed in, attached BYO clusters and Visor-provisioned machines., Returns the caller org's gpu-jobs render queue,",
-      "digest": "sha256:ea117fd27a749110a21af2c259bc180a49775bae942ba1414c72e1436411d896",
+      "digest": "sha256:5366ab045e4c44c7e8a56ac062e32d96f04a1192c4ada4e4d5ebb1a897ec1cd4",
       "name": "compute_fleet",
       "service": "compute",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read compute gpus: Returns one row per physical accelerator the caller's org has, derived from its real GPU machines (the size slug says how many cards a node holds) and from the accelerators BYO workers report through nvidia-smi., Is an HONEST empty surface: Visor exposes no GPU",
-      "digest": "sha256:0a594e0aed0bf71ab3b81e8a09e7c4a38724ba2b9ea2e66f4d514f7e8f9d0ff0",
+      "digest": "sha256:5eaf87fe7116a3f4cde8d1f8cac43e6890ba17a23198357fc5b021071e24a2a7",
       "name": "compute_gpus",
       "service": "compute",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read compute k8s: Lists the org's DOKS clusters (Visor, house account) folded with the org's BYO clusters — ONE fleet cluster view under the unified k8s noun., Returns one cluster's detail: node pools + worker nodes., Returns every DOKS worker node in the org's clusters as a mach",
-      "digest": "sha256:ba3eac8a34736a009a7ca15d5d61a28135d4318a1c8a45c2d43c4c892416e1e3",
+      "digest": "sha256:9ea3afb657e09d65a74ef48b2b7e45cb2ba856c670b2f67d1608dfb52fbea85d",
       "name": "compute_k8s",
       "service": "compute",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read compute machines: Returns every machine the caller's org has — Visor's registry, the live DigitalOcean droplets and the DOKS worker nodes (deduped into one union), plus the BYO machines that dialed in via `hanzo link` (provider \"byo\")., Returns every agent↔machine binding in",
-      "digest": "sha256:f02c9261738a1b47e0c61e35812599ab30b1ce4879c816fd1afadd889306a3fc",
+      "digest": "sha256:60c861f97bbc4fa71f944080e27d14aa72a82f0809df2181a16354f52d52ad55",
       "name": "compute_machines",
       "service": "compute",
       "type": "skill-md",
@@ -53,7 +53,7 @@
     },
     {
       "description": "Read compute regions: Lists the regions a machine can be launched in..",
-      "digest": "sha256:75168d19a846af131f6a26e1eaaa3c8d40e806537d8e13bbd169f7a2313d5d00",
+      "digest": "sha256:29cf3079dbe3b62c7c82df132496f1a508bc244751b18a564559494b4c0332e2",
       "name": "compute_regions",
       "service": "compute",
       "type": "skill-md",
@@ -61,7 +61,7 @@
     },
     {
       "description": "Read compute sizes: Lists the machine sizes available to launch, with their specifications..",
-      "digest": "sha256:d2027ac8626e51ac241094032b3a26668f49dd1f6f73e0c967699d7bfb2f19c2",
+      "digest": "sha256:57092be2ef85a7afdca7d561419de74c686f925fb7542508ee43e55aa3ce72ad",
       "name": "compute_sizes",
       "service": "compute",
       "type": "skill-md",

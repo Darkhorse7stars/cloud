@@ -6271,8 +6271,8 @@
       "url": "/.well-known/agent-skills/taxonomy_taxonomy/SKILL.md"
     },
     {
-      "description": "Read team account: Start a sign-in at zoolabs.id, Complete a sign-in and hand the browser its session, Returns the identity providers this deployment starts a login with..",
-      "digest": "sha256:912d97c02713c7587ca196f0db4103dcd8d24c6fd31440aebc260495d70a7db6",
+      "description": "Read team account: Start a sign-in at zoo.ngo, Complete a sign-in and hand the browser its session, Returns the identity providers this deployment starts a login with..",
+      "digest": "sha256:79e9e40b16a274bcd21c558e1530e9d8ce7e08fd775a119720beed89acbae96f",
       "name": "team_account",
       "service": "team",
       "type": "skill-md",

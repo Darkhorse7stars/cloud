@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read iam account: Returns the signed-in person's own account and the organization they belong to — what a console reads to draw the account menu..",
-      "digest": "sha256:61aa9050905270798e8f85ae245458eecdc9e697cc090ba333d788cd50d087d6",
+      "digest": "sha256:ad07dc04bb25d15abe4a50d8c13fd8c31c7847cb8005deb6d990276d8cd81a34",
       "name": "iam_account",
       "service": "iam",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read iam accounts: Returns the people signed in on this browser, the most recent sign-in first — what the sign-in page lists when an application asks the person to choose an account..",
-      "digest": "sha256:777ba8cfda06d1d4156ba9f78599f69d98f4072e2032c1d6904704f4d595ba89",
+      "digest": "sha256:d81ba9ce5c5060437357efebd66cd7659aeab150e3a12d838bbd88a51861e362",
       "name": "iam_accounts",
       "service": "iam",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read iam applications: Returns the applications in one organization, newest first — each product or site your people sign in to, with the sign-in methods and redirect URIs it allows., Returns one application: its sign-in methods, its allowed redirect URIs and the client credentia",
-      "digest": "sha256:dd82de882029481956d3aed3c4060f9df87de417590643166292cdf6b403503a",
+      "digest": "sha256:0ddebabc4193b7adf4e81fa12ede14038392fc52241c8d6aa9238ceb6b3409b4",
       "name": "iam_applications",
       "service": "iam",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read iam audit logs: Returns your organization's audit trail, newest first — who did what, when, and from where., Returns one audit entry in full: the action, the person or key behind it, and the request it came in on..",
-      "digest": "sha256:59f5861ce79fd96d1a741e5618aa7f5ad0d4b2839ad048999cc410d04c116d48",
+      "digest": "sha256:492363eaf8c94c569131efd1e8650bf6f4dde60cd1f901ab58e5912ae01bd294",
       "name": "iam_audit-logs",
       "service": "iam",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read iam auth: Returns everything a login screen needs to draw itself for one application: its branding, and each sign-in method it offers with the provider details that method needs., Returns the sign-in methods one application actually has switched on, so a login screen can ren",
-      "digest": "sha256:4161c0aa5bacc66b4f8ebd0d844a4ac4b0a5a4f23d1c52830bd4fa78b86cec7f",
+      "digest": "sha256:f010eb8e121a1e88a48249f48a60a2bdb07ad1d975245b4ae1ed1ad82cef43bd",
       "name": "iam_auth",
       "service": "iam",
       "type": "skill-md",
@@ -53,7 +53,7 @@
     },
     {
       "description": "Read iam certs: Returns your organization's signing certificates, newest first — the keys the tokens your applications verify are signed with., Returns one signing certificate — its algorithm, its validity window and its public half..",
-      "digest": "sha256:bf00bb8e3c91f5530d2d7d83630bbc6768b0855b2300bcf2d3ffe982de96ab16",
+      "digest": "sha256:36ccb6676ab9da68be8a67104c24f55ec76cdecefdf9e6c1731363bcdd50f072",
       "name": "iam_certs",
       "service": "iam",
       "type": "skill-md",
@@ -61,7 +61,7 @@
     },
     {
       "description": "Read iam consent: Returns the calling person's own privacy and communication choices..",
-      "digest": "sha256:cddc597e74d1106f3215aa7cda430a812aa451eb8a17e14c02e29fe8af9af83d",
+      "digest": "sha256:273c2f443db00cb176e5472f84ed5fc43594a238c5bb90f4ce58e013da3b7fbb",
       "name": "iam_consent",
       "service": "iam",
       "type": "skill-md",
@@ -69,7 +69,7 @@
     },
     {
       "description": "Read iam invitations: Returns your organization's invitations, newest first — who has been asked to join, on what terms, and how many seats each invitation still has left., Returns one invitation: who it is for, what it grants on acceptance, and when it expires..",
-      "digest": "sha256:2531285cfefc091177a84775a99da0ffda0cc9b0c2b82e9493b3ac08d543e6cf",
+      "digest": "sha256:b7a0c52c79d4eacccce0e82aa1b415df8707b77af66ce478298834e37e3f6b1f",
       "name": "iam_invitations",
       "service": "iam",
       "type": "skill-md",
@@ -77,7 +77,7 @@
     },
     {
       "description": "Read iam keys: Returns the API keys of an organization that you may see, newest first — what each is called, what it may reach, its publishable half, and when it was last used., Resolve a PUBLISHABLE key to the organization that owns it, Resolve a SECRET key to the principal it a",
-      "digest": "sha256:f61f3f008cb56b8317cb6d9b5ef5f0aea73f3b9b0d966a5c17aa0a69b1f3807d",
+      "digest": "sha256:c859d5da96ece7a38e2d0d632ba355d9559a3ecdd74f714bc41ea33c2f895805",
       "name": "iam_keys",
       "service": "iam",
       "type": "skill-md",
@@ -85,7 +85,7 @@
     },
     {
       "description": "Read iam link: Continues a link in the browser of the person it is for: the browser opens the address POST /v1/iam/link answered, as a top-level navigation, signed in here as that person, and is sent on to the provider..",
-      "digest": "sha256:854aa140210bbfb22cb62adaf63d2e5020b756d260aad5fcac50ebf60bbaf192",
+      "digest": "sha256:408c5de33260f1f2d6dcaf14627001f3c35fd429259b7cff60c33ab59b0881c6",
       "name": "iam_link",
       "service": "iam",
       "type": "skill-md",
@@ -93,7 +93,7 @@
     },
     {
       "description": "Read iam linked accounts: Returns the sign-in identities linked to the calling person's account — every provider they can currently sign in with..",
-      "digest": "sha256:2eafc22c717a0e362f80b6355abd75fe603ae9a4cd2f9e3860e4a7528ebb9b82",
+      "digest": "sha256:fa427f2dc35e59f7f3c93db7fd5eae926489f417818f937eabbec827c7c27632",
       "name": "iam_linked-accounts",
       "service": "iam",
       "type": "skill-md",
@@ -101,7 +101,7 @@
     },
     {
       "description": "Read iam memberships: Answers either question about who belongs where: which organizations one person can act in, or who can act in one organization..",
-      "digest": "sha256:75a40cf2ceb0df54171f53edd459d021c2987a25c5d939e50637d956005dd042",
+      "digest": "sha256:d751c64a12de8c847e5c14fdee877d2b650df878282923346aca1d45d37a8128",
       "name": "iam_memberships",
       "service": "iam",
       "type": "skill-md",
@@ -109,7 +109,7 @@
     },
     {
       "description": "Read iam oauth: Starts a sign-in — the address you send a browser to, and the beginning of every OAuth and OpenID Connect flow., Completes the round-trip: it resolves and burns the single-use transaction (checking expiry + browser binding), exchanges and verifies the IdP response",
-      "digest": "sha256:615cd2fd860748a1487c82dc347298ea1ea8afd8bd98b94f83408fa48ad1b11a",
+      "digest": "sha256:5cb42413031bdfbe83e4a60c32735c457ebd0de8f9cf5229e5d322ab9a18cfd7",
       "name": "iam_oauth",
       "service": "iam",
       "type": "skill-md",
@@ -117,7 +117,7 @@
     },
     {
       "description": "Read iam organizations: Returns the organizations you can act in, the ones you belong to first and the rest after, newest first, narrowed by an optional query against the name or the display name., Returns what holds a deleted organization's name: when it was deleted and who foun",
-      "digest": "sha256:74955f936b8aaf504fbb6825779c0638d2920dfd6c75e4b21f357ac1a8b000c6",
+      "digest": "sha256:948b495db686e50c0e100daedcadfb25b23ac232ba1ade07aacc5a2b06d92bfc",
       "name": "iam_organizations",
       "service": "iam",
       "type": "skill-md",
@@ -125,7 +125,7 @@
     },
     {
       "description": "Read iam permissions: Returns the permissions in one organization, newest first — each one a grant saying which people or roles may do what, and to which resources., Returns one permission: who it grants to, what it allows, and the resources it covers..",
-      "digest": "sha256:25d481a69637a1fadb0cb30a9169d90e3b0bc186e27f328380ec21b58c9833b3",
+      "digest": "sha256:b23c181505421480396b092c4212b71e463786dcf8f9a264142e3720e8e0e8ee",
       "name": "iam_permissions",
       "service": "iam",
       "type": "skill-md",
@@ -133,7 +133,7 @@
     },
     {
       "description": "Read iam projects: Returns your organization's projects, newest first — the scope people pick between when their work is separated by product or client rather than by team., Returns one project: what it is called and how it is set up..",
-      "digest": "sha256:933ad53bbda9a5a09f1550a759fb3d9e1b9c6a01a3f8adf6298ca6401642f872",
+      "digest": "sha256:a88caafd01ce5cc8954b5997a6f9cb33bc91e7901df1e6652c553d26627fc5d9",
       "name": "iam_projects",
       "service": "iam",
       "type": "skill-md",
@@ -141,7 +141,7 @@
     },
     {
       "description": "Read iam providers: Returns your organization's providers, newest first — the identity providers your people sign in with, and the senders and connectors your applications go through., Returns one provider: what it connects to and how it is configured..",
-      "digest": "sha256:651a7f111f40ea6a0ab24fb8b5820fcc2d1e852ef10ab9923be429442be3ff27",
+      "digest": "sha256:dfc68db7a0ae60ad05fcf2529768368431ddd79d8f7076602ca56e62f95e3e1a",
       "name": "iam_providers",
       "service": "iam",
       "type": "skill-md",
@@ -149,7 +149,7 @@
     },
     {
       "description": "Read iam registry: Publishes the public key your registry uses to verify the tokens issued above — the one URL to configure so the registry trusts logins without holding any secret of its own., Signs a container client in to your registry..",
-      "digest": "sha256:1a3e241072ed8a116f908a7995c80b06c92c5500f9ae2a3e463834dd3766bda2",
+      "digest": "sha256:f0cb759a3bfc41f38b2195937db7808d113463f17f38d3396a1c8c3feb9aeab7",
       "name": "iam_registry",
       "service": "iam",
       "type": "skill-md",
@@ -157,7 +157,7 @@
     },
     {
       "description": "Read iam roles: Returns your organization's roles, newest first — each a named group of people that permissions are granted to., Returns one role: who is in it, and the roles it includes..",
-      "digest": "sha256:11b590008c4df2c0154488be87d0d6edac6f08b08755cee213c8b6d48af2e45d",
+      "digest": "sha256:88d6e7135af28af26278e84c6f49d880beaadc78396077535febb97292a780c8",
       "name": "iam_roles",
       "service": "iam",
       "type": "skill-md",
@@ -165,7 +165,7 @@
     },
     {
       "description": "Read iam scim: Returns the kinds of record this directory provisions and the address of each, so your identity provider discovers them rather than having them configured by hand., Returns one provisionable record kind in full., Returns the attribute definitions this directory und",
-      "digest": "sha256:ef532027f4a9a94e03db02974af90b5f3b31c26ca8220a579ed6f61c28803a6a",
+      "digest": "sha256:87038000e2d334d0eba5d3ae8b614a451dc35c190236b3deca5f8bf6162dcc00",
       "name": "iam_scim",
       "service": "iam",
       "type": "skill-md",
@@ -173,7 +173,7 @@
     },
     {
       "description": "Read iam service accounts: Returns your organization's service accounts — what each is called and when it was created..",
-      "digest": "sha256:ca7dde10aafc4cfa34fe54a335474a97962d8c64cc11bd9fbc8ae2d5accb6979",
+      "digest": "sha256:4a41089e4897abd994402843b54d677165741665ebad0846b32f2d0e98b30d43",
       "name": "iam_service-accounts",
       "service": "iam",
       "type": "skill-md",
@@ -181,7 +181,7 @@
     },
     {
       "description": "Read iam sessions: Returns who is currently signed in to an organization, newest first, and can be narrowed to one person or one application., Returns one person's session in one application — when it began and which browsers or devices are still carrying it..",
-      "digest": "sha256:0d5552880055f282c147d21d1b3c114febf9584e9f4fc0f92ff0ace57f705849",
+      "digest": "sha256:38ae4774be1c20f995fac98e5cab231e9d700951c4713ae30733a4f5c1c3f6c5",
       "name": "iam_sessions",
       "service": "iam",
       "type": "skill-md",
@@ -189,7 +189,7 @@
     },
     {
       "description": "Read iam teams: Returns your organization's teams, newest first — each a named set of people that roles and permissions are granted to., Returns one team: who is in it..",
-      "digest": "sha256:39928681d285d6b7f1d390cb6036ef1a6ab5e8f9a2e4a40b566c0bca366e72b8",
+      "digest": "sha256:2bd1b14c7c61f7bd2f98aceff927057a1beae5eb0a9d5ba3bc70e28b9b98eae9",
       "name": "iam_teams",
       "service": "iam",
       "type": "skill-md",
@@ -197,7 +197,7 @@
     },
     {
       "description": "Read iam tokens: Returns the access tokens issued in your organization, newest first, and can be narrowed to one organization., Returns one access token: who and what it was issued to, and when it expires..",
-      "digest": "sha256:1b2e9a5dc3edabcd3c8172877e62ee686495348dfa2d0864da5a91c1f70193f7",
+      "digest": "sha256:84e93291bfb412f57b55f89879a601e944c2f4a8de3ead580714b1e045632092",
       "name": "iam_tokens",
       "service": "iam",
       "type": "skill-md",
@@ -205,7 +205,7 @@
     },
     {
       "description": "Read iam users: Returns a page of the people in an organization, with the total so you can page through the rest., Returns one person in your organization, addressed by their username or by their email address..",
-      "digest": "sha256:99fe4e46a50701f99c3232d107ce0a738f9829633a0f247d40623299ac8309b2",
+      "digest": "sha256:97f12d54cdd8f2b6716ebd5c1285f024c4a83693e497147dab7db8eddf9765fc",
       "name": "iam_users",
       "service": "iam",
       "type": "skill-md",
@@ -213,7 +213,7 @@
     },
     {
       "description": "Read iam web3: Starts a wallet sign-in: it returns a one-time challenge for the wallet to sign..",
-      "digest": "sha256:9006ef0d5fa04bf1a91e63bd8c49e687f35c4a5385e36f8297a33eda37a172a5",
+      "digest": "sha256:b6efa7260d324d3378770eabdbc74f3743d8df86f31c6eecd8b87eec274f52fd",
       "name": "iam_web3",
       "service": "iam",
       "type": "skill-md",
@@ -221,7 +221,7 @@
     },
     {
       "description": "Read iam webauthn: Starts a passkey sign-in: it returns the challenge the person's authenticator signs., Starts enrolling a passkey for the signed-in person: it returns the options their browser hands to the authenticator..",
-      "digest": "sha256:c9b3a6be6f4acc589338601f811448914fb9577d45bd278c7757ed7f59e01cd5",
+      "digest": "sha256:0c813c3ae46947a575cc1b9974435a5a34bae7168bbb48574124d9546fff7206",
       "name": "iam_webauthn",
       "service": "iam",
       "type": "skill-md",
@@ -229,7 +229,7 @@
     },
     {
       "description": "Read iam webauthn credentials: Returns the passkeys and security keys registered to one person, newest first — which device each lives on and when it was registered., Returns one passkey or security key: whose it is, what device it lives on, and when it was registered..",
-      "digest": "sha256:2be7cba441d590a7ae7f128a3b7c4610d7ce316b0e285ce72f0b5f6ff1659394",
+      "digest": "sha256:e38d30ba0678e9a32d55870deb7b42c28edd2f91f886f2c2ada20bd0afc77617",
       "name": "iam_webauthn-credentials",
       "service": "iam",
       "type": "skill-md",
@@ -237,7 +237,7 @@
     },
     {
       "description": "Read iam well known: Publishes the public keys that verify the tokens issued here — the one URL you point a service at so it can check a token itself, offline, without calling back and without holding any secret of ours., Returns the OpenID Connect discovery document — the one UR",
-      "digest": "sha256:2bfbbb3940bd958130bcc72ad4e05b6765063d5de783a7abfaf77721f9ae0d23",
+      "digest": "sha256:93478dfa9014be83ac7621cd9ee61ac467202cce0da45c57776c44e6ba3ccd47",
       "name": "iam_well-known",
       "service": "iam",
       "type": "skill-md",
@@ -245,7 +245,7 @@
     },
     {
       "description": "Read iam whoami: Tells you who the current caller is — the lightweight check a page makes on load to decide whether to render signed-in or signed-out..",
-      "digest": "sha256:1edd58fafd7db8f340b069cdd1e788ffd91d3e43cef67675b0f34e30a322feaf",
+      "digest": "sha256:4e9c8e09d799b02f52f7be51dcbba7533c70988caa645f4763cc3549322a70de",
       "name": "iam_whoami",
       "service": "iam",
       "type": "skill-md",
@@ -253,7 +253,7 @@
     },
     {
       "description": "Read iam workspaces: Returns your organization's workspaces, newest first — the scope a team works in, alongside projects rather than instead of them., Returns one workspace: what it is called and how it is set up..",
-      "digest": "sha256:b6463f0f0fbdcd050f9264d00133ed61614b9788250924dd393ee92d491c3449",
+      "digest": "sha256:b149335506b0a9421aaa84dd7eb6901130176cfcd98a5ff0eff6069ac8cc2510",
       "name": "iam_workspaces",
       "service": "iam",
       "type": "skill-md",

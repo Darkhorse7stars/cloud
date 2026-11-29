@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read guide actions: Returns the caller org's Business AI action ledger, most recent first: every \"do it for me\" tool call, the arguments it ran with, its result and whether it succeeded..",
-      "digest": "sha256:0766be860d822abd5a3d9d2381ba8e97ad86818882a69437b95bf50012b3362d",
+      "digest": "sha256:5fc3bd01a3559dcedadcd94ec08bce49b4202c02f2cf98e813432a5f967015f8",
       "name": "guide_actions",
       "service": "guide",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read guide analytics: Returns the caller org's funnel from the analytics lens plus the GTM recommendations derived from it..",
-      "digest": "sha256:6b735496b037d9e29b422fc4bb1491fe7412f32772ed2d55e84e9ffcdc778546",
+      "digest": "sha256:c6b594219d50e649be2a729c2e3b4780e341f614038cbe0988114f13d4fd54e7",
       "name": "guide_analytics",
       "service": "guide",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read guide curriculum: Returns the journey the caller's org is actually running, and whether it comes from the org's OWN override (custom) or from the platform default — the brand blueprint, else the embedded fixture..",
-      "digest": "sha256:48599b7b0a6b7ad490231894fca27912d0b28ae09d9c6f0eec6369565eea608f",
+      "digest": "sha256:8c0cf422072024ed479afe20e715915bb7f1d71307cf7d74bb1a5769ff29baef",
       "name": "guide_curriculum",
       "service": "guide",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read guide guide: Returns the caller org's launch journey: the active curriculum's version and title, every step with its state, whether it is available, what blocks it and whether the Business AI can run it, the done/total/percent progress with the next step to take, and the org",
-      "digest": "sha256:af405c215f4c4881e7960ec3d916bf9693443b9d3ff7778691f14ca8edd304f7",
+      "digest": "sha256:435d80d011cc70fe98a553159b7d55cce102e56f98af40191226e25d00c3acb4",
       "name": "guide_guide",
       "service": "guide",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read guide portfolio: Returns the studio's portfolio operations rollup: stage, status, checklist progress, decisions waiting on people, latest evidence, failed runs, and spend for every venture operated by the studio organization..",
-      "digest": "sha256:6d35d501ef7c8bd06d4cbe4b97ed8252f34bb707e165b9cc9238769dca314b22",
+      "digest": "sha256:0d549baba50a9c4cc0edfe186fa9176ab0537572c85c4ecc1d18cc0a3b293880",
       "name": "guide_portfolio",
       "service": "guide",
       "type": "skill-md",
@@ -53,7 +53,7 @@
     },
     {
       "description": "Read guide profile: Returns the caller org's OBSERVED growth profile — the signal set, the classified growth stage, and the org's own key metrics..",
-      "digest": "sha256:d129c078d936da0a2a57921052d03e295a026ff2fbc0110997995ac3088728e0",
+      "digest": "sha256:bedcdb9bc0497017eee70e040d677e540a6d7777387be32abd721fd4690a1ba2",
       "name": "guide_profile",
       "service": "guide",
       "type": "skill-md",
@@ -61,7 +61,7 @@
     },
     {
       "description": "Read guide strategies: Returns the ENABLED tactics corpus for the caller's org: the tactics library narrowed by the explicit category/workload filters AND by the org's OBSERVED growth stage and capability signals (a tactic's tags are preconditions, so it surfaces only once the or",
-      "digest": "sha256:b5881ba3ef70be3aee59ff641ccc878a4009b6c2d905f1e7be0d9ca52ab8610f",
+      "digest": "sha256:04b458971d94dabe22c0bc01b38205288716269c6915cb1159f73b2f950ae29b",
       "name": "guide_strategies",
       "service": "guide",
       "type": "skill-md",
@@ -72,7 +72,7 @@
     },
     {
       "description": "Read guide suggest: Returns the caller org's next-best quests: the available, non-terminal steps of its journey ranked by how much downstream work each unblocks, each with the grounded reason it is a good next move and whether the Business AI can run it, plus the org's funnel and",
-      "digest": "sha256:e7515154ab81271e89c54f46d260cb5a13694c14afb1476df37b987e9d79e0c0",
+      "digest": "sha256:bcac5d352d62ef5e86d54fab8c4c40be6be915cb4df026ed68df4fb1b40510c8",
       "name": "guide_suggest",
       "service": "guide",
       "type": "skill-md",
@@ -83,7 +83,7 @@
     },
     {
       "description": "Read guide ventures: Returns every venture in the caller studio organization's portfolio that the caller is authorized to access, with its live checklist progress and shared studio templates., Returns one venture from the caller studio's portfolio by slug, including its setup che",
-      "digest": "sha256:ec666665bc6b28cbc9291e908e2b0e9bfa07e2df0b2a94e95c98e3e657d855e4",
+      "digest": "sha256:f274c1d27b9bb2f640da3d26d12805359744acc821308de1d2aecf40ec823956",
       "name": "guide_ventures",
       "service": "guide",
       "type": "skill-md",

@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read content board: Aggregates the caller org's marketing content across every publishable content type into ONE queue board — the cross-type read the framework's per-DocType list cannot give..",
-      "digest": "sha256:d3202aa8576a3a20c5eec97777d3cd29a088f802f8bd1ff48395fbff6bdfefa0",
+      "digest": "sha256:11a0c6061b0afb0a48fe09c3b017a5d11397a23dc045f18c45eaf79894785bea",
       "name": "content_board",
       "service": "content",
       "type": "skill-md",
@@ -26,7 +26,7 @@
     },
     {
       "description": "Read content channels: Lists the distribution channels the caller's org has connected — the social integrations a publish can target..",
-      "digest": "sha256:def9713c937bcabb551cfad8b58383a473cd7ab0b7fa18640743a2cb0b6b9104",
+      "digest": "sha256:8fbc6891aefe4d669a9cdf6728bf3f104a9131c1155a18981ab99a778eed79de",
       "name": "content_channels",
       "service": "content",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read content lifecycle: Returns the ONE marketing-content state machine: the ordered lifecycle states, which state a fresh document starts in, which one is publicly live, and the legal successors of every state..",
-      "digest": "sha256:5abb537679b505c84d9a8b80a07e97e299f9b7f132b081457bfe6f6cdcc81af5",
+      "digest": "sha256:3cbe041556a16df0837213f894a180db2baa5cceaf0f1cd98fa911d44492cdf1",
       "name": "content_lifecycle",
       "service": "content",
       "type": "skill-md",

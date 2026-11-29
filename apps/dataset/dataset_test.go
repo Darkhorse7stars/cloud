@@ -1271,7 +1271,7 @@ func TestLineageRefusesReproducibleWhenTheSourceHasMovedAtAll(t *testing.T) {
 // One cloud binary serves every brand's API host and TRUSTS every brand's
 // issuer, so a validly-signed token minted by lux.id arrives at a deployment
 // whose own brand is hanzo. Minting `hanzo/<org>` for it puts two unrelated
-// businesses — `acme` on hanzo.id and `acme` on lux.id — in one key space, one
+// businesses — `acme` on hanzo.ai and `acme` on lux.id — in one key space, one
 // set of rows and one dataset. The brand half is the deployment's; WHICH BRAND
 // VOUCHED is a second, server-observed fact, and when the two disagree there is
 // no key that is honest to mint.

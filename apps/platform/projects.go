@@ -1,5 +1,5 @@
 // projects.go — the project LIFECYCLE port. Projects are owned by Hanzo IAM
-// (hanzo.id), the ONE source of truth for the org-scoped (owner,name) project
+// (hanzo.ai), the ONE source of truth for the org-scoped (owner,name) project
 // resource. Platform REFERENCES that store; it never persists a project row of
 // its own. Applications still live under a project (the platform_apps.project_id
 // column is the project NAME), but create/list/get/delete/exists of the bare

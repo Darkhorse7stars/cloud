@@ -64,7 +64,7 @@ func Main() {
 	// (cloud.LoadConfig), so the host re-publishes each non-empty one as its
 	// CLOUD_* variable before it spawns anything, and the children inherit it
 	// through os.Environ(). A flag the host silently DROPPED would be a silent
-	// misconfig — a lux deployment left validating tokens against hanzo.id.
+	// misconfig — a lux deployment left validating tokens against hanzo.ai.
 	brand := flag.String("brand", "", "white-label brand → CLOUD_BRAND")
 	domain := flag.String("domain", "", "primary public domain → CLOUD_DOMAIN")
 	dataDir := flag.String("data-dir", "", "on-disk data root → CLOUD_DATA_DIR")

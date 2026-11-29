@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read space drives: Lists a space's drives., Lists one folder level of a drive., Mints a URL the caller downloads the file from DIRECTLY..",
-      "digest": "sha256:27a7c94ba667f5825115562bd02e61882af5d3f139f81cec6d01997ae2dca6f4",
+      "digest": "sha256:ac27449724c460d4c0ccbff2aba6bd7e24b590c10d594bb9552a23c059884b13",
       "name": "space_drives",
       "service": "space",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read space health: Reports whether this deployment can serve spaces, drives and files..",
-      "digest": "sha256:f49d6993c4ade8aee2f6f887a37fccd85391a271dfe05a17e97a80da27380f1e",
+      "digest": "sha256:dac93bcbf505c2dfd01a82b402f10d719dc315ef8fe5ad7a8f1c2a8af7d670f4",
       "name": "space_health",
       "service": "space",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read space spaces: Lists the caller org's own spaces..",
-      "digest": "sha256:f8e76d45f1c855f4cdfbf38ef43fe31cafac1dced6be0ea27a6fbdd3cec09fd2",
+      "digest": "sha256:9f5fbce16236de4ee4b5d35cae0acab96ea8bade8dbc4156ad75333454b91c37",
       "name": "space_spaces",
       "service": "space",
       "type": "skill-md",

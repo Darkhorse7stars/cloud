@@ -1150,7 +1150,7 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	// Slack adapter (slack_events.go / slack_link.go), every route raw on purpose.
 	// The two webhooks speak Slack's own protocol: the HMAC covers the RAW bytes,
 	// which an op handed the decoded In could not re-verify. The three link legs
-	// drive a browser — a 302 to the Slack / hanzo.id sign-in, then a short HTML
+	// drive a browser — a 302 to the Slack / hanzo.ai sign-in, then a short HTML
 	// confirmation page — and never answer JSON.
 	// The Marketplace / "Add to Slack" entry point. A literal, so it is matched
 	// before the /:provider wildcards below, and Terminal like its siblings: it

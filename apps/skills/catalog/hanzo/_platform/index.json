@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read platform apps: Answers what this organisation has declared, joined with what the delivery plane has done about it., Answers ONE declaration — what git says this app is, before the delivery plane has had any say in it., Answers ONE app's reconciliation alone — the poll a depl",
-      "digest": "sha256:a17e830da984057927f96e2e3b595c2eb22f58414949c8dd2aa1a431b8eab223",
+      "digest": "sha256:e54b01beecd4742416580cbccc639a1dc88c20b11b273e8ae8fcf6d70ecb1338",
       "name": "platform_apps",
       "service": "platform",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read platform builds: Returns real build records for your org..",
-      "digest": "sha256:aed01411b5c2f0219cb66351435fd11a08fbbe66ad6d04b8c9b8214e4be12cac",
+      "digest": "sha256:19a80d2095ef6599206feb915dc28a3054426dabe461d770efe6537b8e2f8adf",
       "name": "platform_builds",
       "service": "platform",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read platform cd: Answers every Application the delivery plane holds..",
-      "digest": "sha256:aae55d1b005c916a96556132384d0d1e512497459f1ebd14661a49d07f88a050",
+      "digest": "sha256:e986c7e8e2dc120d13262b7f12d953cee2d866ce6e5506717e7e90171c67fa69",
       "name": "platform_cd",
       "service": "platform",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read platform environments: Returns your deploy targets, and what is running on each..",
-      "digest": "sha256:9e25a81e8acb8f3db766f78c38b777a587024789b910f39516c2562bf10b7354",
+      "digest": "sha256:5b32225180c3de9b12aa311365498f2c0cfef6685079dc9c2a6bb5a6ccf4e5d5",
       "name": "platform_environments",
       "service": "platform",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read platform fleet: Returns the platform's own service tier, and where it has drifted., Returns one platform service, resolved to production by default..",
-      "digest": "sha256:bf4ce85a564d229115fe511a17db15296a1f0626d66bdef7304f2f5c33da1a61",
+      "digest": "sha256:acc2ab75a5c9678625afc211f2d0a533247f39b05a880e4b06d25123628b44c5",
       "name": "platform_fleet",
       "service": "platform",
       "type": "skill-md",
@@ -53,7 +53,7 @@
     },
     {
       "description": "Read platform health: Reports whether this control plane can actually deploy anything..",
-      "digest": "sha256:9e6d9c4cd7d987ede6420352f506fbb08f1d71176c6e322303101cccb36d644e",
+      "digest": "sha256:02d83150e630c94491270bf78658be9b9d9424614e66ab1b8a3b6c31cc2b8d13",
       "name": "platform_health",
       "service": "platform",
       "type": "skill-md",
@@ -61,7 +61,7 @@
     },
     {
       "description": "Read platform pipelines: Returns one build-and-deploy pipeline per app, with its latest run..",
-      "digest": "sha256:ddae2104e6468268dbcfa69efa293e6bbbd0b440343fd214a14925c515a1ba24",
+      "digest": "sha256:3ff1c994e9f8719b30607ea9618acf812365fd22ef7cbfc4be8d2299c1d4dc93",
       "name": "platform_pipelines",
       "service": "platform",
       "type": "skill-md",
@@ -69,7 +69,7 @@
     },
     {
       "description": "Read platform projects: Answers every project the caller may see, with how its apps stand., Answers one project and every app in it., Returns the applications in one project, with what the cluster says about them..",
-      "digest": "sha256:a9a6e139d2e839533dc7bcbc2acf75907e77824ff81ff4fa39d00d6bd8f12831",
+      "digest": "sha256:3fbcd0cf2d8e9e4dc87f62b36b35b5b046b08613518396b651f4d4c6c55708f4",
       "name": "platform_projects",
       "service": "platform",
       "type": "skill-md",
@@ -77,7 +77,7 @@
     },
     {
       "description": "Read platform releases: Returns the versions that actually reached the cluster..",
-      "digest": "sha256:030d2d676edbad86c3efb14f31d9e4f14e7ed35a9951b051fbfc3d012f331d9e",
+      "digest": "sha256:0fbc2fa7830230bf5f3c0eb1f6d2e92c93288dbcf5739ca2ec186d3398de5f33",
       "name": "platform_releases",
       "service": "platform",
       "type": "skill-md",

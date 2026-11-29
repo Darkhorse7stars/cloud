@@ -1,7 +1,7 @@
 ---
 name: team_account
 version: "8.0.0"
-description: "Read team account: Start a sign-in at zoolabs.id, Complete a sign-in and hand the browser its session, Returns the identity providers this deployment starts a login with.."
+description: "Read team account: Start a sign-in at zoo.ngo, Complete a sign-in and hand the browser its session, Returns the identity providers this deployment starts a login with.."
 ---
 
 # Zoo · TEAM · account
@@ -14,7 +14,7 @@ Bearer JWT issued by Zoo IAM (OIDC issuer `https://zoolabs.id`). Send it as `Aut
 
 ## Endpoints
 
-- `GET https://api.zoo.ngo/v1/team/account/auth/{provider}` — Start a sign-in at zoolabs.id
+- `GET https://api.zoo.ngo/v1/team/account/auth/{provider}` — Start a sign-in at zoo.ngo
 - `GET https://api.zoo.ngo/v1/team/account/auth/{provider}/callback` — Complete a sign-in and hand the browser its session
 - `GET https://api.zoo.ngo/v1/team/account/providers` — Returns the identity providers this deployment starts a login with.
 

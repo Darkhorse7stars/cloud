@@ -1,7 +1,7 @@
 ---
 name: team_account
 version: "8.0.0"
-description: "Read team account: Start a sign-in at lux.id, Complete a sign-in and hand the browser its session, Returns the identity providers this deployment starts a login with.."
+description: "Read team account: Start a sign-in at lux.network, Complete a sign-in and hand the browser its session, Returns the identity providers this deployment starts a login with.."
 ---
 
 # Lux · TEAM · account
@@ -14,7 +14,7 @@ Bearer JWT issued by Lux IAM (OIDC issuer `https://lux.id`). Send it as `Authori
 
 ## Endpoints
 
-- `GET https://api.lux.network/v1/team/account/auth/{provider}` — Start a sign-in at lux.id
+- `GET https://api.lux.network/v1/team/account/auth/{provider}` — Start a sign-in at lux.network
 - `GET https://api.lux.network/v1/team/account/auth/{provider}/callback` — Complete a sign-in and hand the browser its session
 - `GET https://api.lux.network/v1/team/account/providers` — Returns the identity providers this deployment starts a login with.
 

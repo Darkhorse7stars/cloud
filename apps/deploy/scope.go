@@ -14,7 +14,7 @@
 // principal.Validated gate. There is NO third slug rule — resolveScope keys the
 // SAME (org → tenant-<org>) boundary the PaaS writes into.
 //
-// Projects are owned by Hanzo IAM (hanzo.id), the ONE source of truth for the
+// Projects are owned by Hanzo IAM (hanzo.ai), the ONE source of truth for the
 // org-scoped (Owner,Name) Project resource. This plane REFLECTS them read-only via
 // the clean iam's in-process project store (github.com/hanzoai/iam/pkg/store over
 // the embedded IAM's orm.DB, no HTTP hop) — mirroring apps/platform/projects.go —

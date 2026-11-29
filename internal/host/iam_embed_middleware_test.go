@@ -22,7 +22,7 @@ import (
 // asserts:
 //
 //   - unauth login/authorize/token/jwks reach the handler (2xx), never 402/503 —
-//     hanzo.id's login + the operator SSO M2M mint (/v1/iam/oauth/token) must not
+//     hanzo.ai's login + the operator SSO M2M mint (/v1/iam/oauth/token) must not
 //     be balance-gated;
 //   - a forged X-User-IsAdmin: true from the client is STRIPPED before the IAM
 //     handler sees it (no admin escalation via a raw header);

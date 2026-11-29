@@ -25,7 +25,7 @@
 // Isolation: the org is the gateway-minted X-Org-Id (HIP-0026) resolved via
 // principal.Org, NEVER a request field, and it is what cloud sends the executor,
 // which keys every run under tenants/{org}/. Beside it rides the person's own
-// hanzo.id token, which is what the executor decides the org by: it gives its
+// hanzo.ai token, which is what the executor decides the org by: it gives its
 // shared service token no org. An API key, which the executor cannot validate, is
 // refused here before the executor is asked (run.go, caller). A caller cannot name
 // another tenant's org, so it cannot read or stop another tenant's runs; a foreign

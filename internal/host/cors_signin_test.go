@@ -29,7 +29,7 @@ var liveAllowlist = []string{
 // liveIssuerMap is the production IAM_ISSUER_MAP (hanzoai/universe
 // charts/app/values/hanzo/cloud.yaml), so the identity set under test is the one
 // Config derives in production.
-const liveIssuerMap = `{"auth.hanzo.ai":"https://hanzo.id","hanzo.id":"https://hanzo.id","iam.hanzo.ai":"https://hanzo.id","id.adnexus.dev":"https://id.adnexus.dev","id.bootno.de":"https://id.bootno.de","id.lux.network":"https://lux.id","id.pars.network":"https://pars.id","id.zoo.network":"https://zoolabs.id","lux.id":"https://lux.id","osage.id":"https://osage.id","pars.id":"https://pars.id","www.osage.id":"https://osage.id","www.zoolabs.id":"https://zoolabs.id","zoolabs.id":"https://zoolabs.id"}`
+const liveIssuerMap = `{"auth.hanzo.ai":"https://hanzo.ai","hanzo.id":"https://hanzo.ai","iam.hanzo.ai":"https://hanzo.ai","id.adnexus.dev":"https://id.adnexus.dev","id.bootno.de":"https://id.bootno.de","id.lux.network":"https://lux.id","id.pars.network":"https://pars.id","id.zoo.network":"https://zoolabs.id","lux.id":"https://lux.id","osage.id":"https://osage.id","pars.id":"https://pars.id","www.osage.id":"https://osage.id","www.zoolabs.id":"https://zoolabs.id","zoolabs.id":"https://zoolabs.id"}`
 
 // appOrigins are pages the allowlist admits that are NOT identity origins.
 // safe.lux.network is same-site with id.lux.network and console.hanzo.ai with

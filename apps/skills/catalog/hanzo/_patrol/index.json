@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read patrol camera: Lists the cameras a caller may OPEN., Mints a short-lived way in to one camera., Redeems a minted ticket for what opens the camera..",
-      "digest": "sha256:4e6a4bb8453025d7d48a18f5c392a22938ac8409fd21e1960be253a9385f1065",
+      "digest": "sha256:1f2662fa369c0335606759246fb8d6f15cc6ac61e5af53ae74d8915e3a86d856",
       "name": "patrol_camera",
       "service": "patrol",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read patrol event: Lists the feed, newest first..",
-      "digest": "sha256:e3e8b51bc55e646f7c7a72a8a519d4c108cc45a4b040d8248331d922463d6d0c",
+      "digest": "sha256:38fd64e066f96c4cdd6e5bbe62aa9d1a71cc1a919bb03d7635ff46fa16127f72",
       "name": "patrol_event",
       "service": "patrol",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read patrol feed: Watch the live feed.",
-      "digest": "sha256:79f706ccd654a00c5f30088c50c8a5b12751a326d9805378891173e121338dc4",
+      "digest": "sha256:3c8e6bd94245027d933f2e9a44a5e1517eedc7157f44dff482a5e5ac8120319e",
       "name": "patrol_feed",
       "service": "patrol",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read patrol incident: Lists responses., Returns one response whole: the incident, every act performed on it, and the SLA clocks those acts settled..",
-      "digest": "sha256:8aadc90d6aa921d9597837c27f0b9adcebda95438a25a0bbac7773ed7932058e",
+      "digest": "sha256:efe5ff3ff94bc529b1bd514b1760caf1fdd8c82f3e42b3a5850751cc5c5e0042",
       "name": "patrol_incident",
       "service": "patrol",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read patrol key: Lists the key register., Returns one key set from the register..",
-      "digest": "sha256:3b57cf331f8bba3f8ba50d8cc6b3b76909228ef882cbaa451f0838f8e6046489",
+      "digest": "sha256:11ac8702d8bc7617a5012438f8c8b403b7b940762ec36bd96d0ec089e6481d43",
       "name": "patrol_key",
       "service": "patrol",
       "type": "skill-md",
@@ -53,7 +53,7 @@
     },
     {
       "description": "Read patrol note: Lists internal remarks..",
-      "digest": "sha256:01f0a4b9d4fced01bc105c6c2641f248aaf354f6eb31a2d2f51bb43a90b5ebbd",
+      "digest": "sha256:7a393dbf6ca37cce259dc675e39ab45a4aae17ce83926f82922caa32d07f5994",
       "name": "patrol_note",
       "service": "patrol",
       "type": "skill-md",
@@ -61,7 +61,7 @@
     },
     {
       "description": "Read patrol report: Download a filed report.",
-      "digest": "sha256:5ae7ccc7c1d292bac73e570ca055e0c595e61c0f375bb89a83a4c47bfd4b492d",
+      "digest": "sha256:18948f8f38c0216c0843256e3057666483b7d9969769f1b9e049282ca369e316",
       "name": "patrol_report",
       "service": "patrol",
       "type": "skill-md",
@@ -69,7 +69,7 @@
     },
     {
       "description": "Read patrol site: Lists the estate., Returns one site whole: the register row plus the panel's zones and the standing hazards, which ride inside the document..",
-      "digest": "sha256:f7ad61410f12fca6fc6f857fe159c77e7fb0fc7731327c7a42558726fe0c9f24",
+      "digest": "sha256:7faf0c08f19e64b138297eca5e89fde03dd7de107b7878ba04c30ceaaf473ce6",
       "name": "patrol_site",
       "service": "patrol",
       "type": "skill-md",
@@ -77,7 +77,7 @@
     },
     {
       "description": "Read patrol snapshot: Returns the whole picture in one read: sites, units with their position trails, today's tours and checkpoints, the key register, the recent feed and the open incident..",
-      "digest": "sha256:4bed784ec0cb86ec3f72da3eb681847dc9a4fa79a423ebb35a66c9bf9ec9f0ed",
+      "digest": "sha256:f5c1b9efa02bbcf16513f662f8a29722a0c7868936e07fa2790908fc5111ab72",
       "name": "patrol_snapshot",
       "service": "patrol",
       "type": "skill-md",
@@ -85,7 +85,7 @@
     },
     {
       "description": "Read patrol tenant: Returns one org's public face — brand, company, operations, features and terminology..",
-      "digest": "sha256:f02047101e9ef6e522a9ebd1ee87fd2a475e65f40d13b9cbb61617b5424eb467",
+      "digest": "sha256:9bca6ed64ba67ce38445998e119fcf1f9a03899a0ac7b6208b657c8001e16771",
       "name": "patrol_tenant",
       "service": "patrol",
       "type": "skill-md",
@@ -93,7 +93,7 @@
     },
     {
       "description": "Read patrol tour: Lists patrol rounds with their checkpoints — the proof-of-presence record..",
-      "digest": "sha256:32fe1b06b1353eaf60a1c4948a9fbcf95a95e53b295c112e06000f53773ffef5",
+      "digest": "sha256:2cdadbc1bdc34c4f75a402ca393c59d906a0e4d10a2c49471475ff22b8c971fc",
       "name": "patrol_tour",
       "service": "patrol",
       "type": "skill-md",
@@ -101,7 +101,7 @@
     },
     {
       "description": "Read patrol unit: Lists the fleet with each unit's position trail, which is what the map draws., Answers which units can reach a site soonest..",
-      "digest": "sha256:d8dd612c4f75ea574fdeb5ef141789055b588947870ea2bcf046286b889f1cba",
+      "digest": "sha256:4d4683da189c9e07712d950625f281de549745213689ee09f0053c33789c39b5",
       "name": "patrol_unit",
       "service": "patrol",
       "type": "skill-md",

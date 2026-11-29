@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read form forms: Lists the caller org's forms, newest first, a page at a time; search keeps the forms whose title holds it and tag the ones carrying it., Reads one form of the caller's org, by its id or its slug., Exports a form's responses as JSON or CSV, a page of up to 5000 at",
-      "digest": "sha256:3649870d6be6603f9a3d715e293b49b09f6ccfd957ebddbd35c9ff84ca23031c",
+      "digest": "sha256:c5778306802210eec91f25d9173358b7ca47251d3bbccf803be673b8de75be99",
       "name": "form_forms",
       "service": "form",
       "type": "skill-md",
@@ -33,7 +33,7 @@
     },
     {
       "description": "Read form themes: Lists the caller org's themes by name., Reads one theme of the caller's org..",
-      "digest": "sha256:dff97661cc737f7c074c990c9002d2dd4d0a1367a1c191318db573cab8b8ecd4",
+      "digest": "sha256:027d9ff0f987744db09c94584429fdaf44db3c475d7f87865d7f5ed31eef9ec6",
       "name": "form_themes",
       "service": "form",
       "type": "skill-md",

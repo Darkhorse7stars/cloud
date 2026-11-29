@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read trust controls: Lists every control your organization publishes, with the counts., Reads one control by id..",
-      "digest": "sha256:1f074701043c5750ea269d5795a82131e7ef6aac8d56da519b68014fdfa56843",
+      "digest": "sha256:23817433d3588885da83bb8cbf8fb27f8f526f381d9344b64ab1b0017f7e232d",
       "name": "trust_controls",
       "service": "trust",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read trust coverage: Reads coverage: per framework, how many clauses have an automated control behind them, how many are partial, and how many have none — each carrying the unit it is counted in, because \"12 of 20\" is not a fact until you know what the 20 are., Reads one framewor",
-      "digest": "sha256:8c6353a2cc66882974f727e8dbff573e044c2a37298a0cdeefe67036b31bc437",
+      "digest": "sha256:05e370285c03cfa9991bdaf098d42bfe53b9257df0b5689e49e133f4691867ad",
       "name": "trust_coverage",
       "service": "trust",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read trust documents: Lists your organization's documents..",
-      "digest": "sha256:d60c1ec9e2c9758d05e1d21aa7362d849ec7b9e4bf352f571e111d5303c89c20",
+      "digest": "sha256:8d6d3b5c10437f7d7e8623b9daf6a050eabf48fa64b4289f40fc264e5ba3175f",
       "name": "trust_documents",
       "service": "trust",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read trust evidence: Reads the audit rows that stand behind one control, over a window..",
-      "digest": "sha256:e036882ed8b58a9f006e81d5671ce6c83538442cb271cce55a2ac5b220d69ea1",
+      "digest": "sha256:47c7ccd5f8dcb76381283d1c22720e03a65f885cf968e3f9475bfd689d2a5bd1",
       "name": "trust_evidence",
       "service": "trust",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read trust faq: Lists your knowledge base — the questions a reviewer asks, answered once..",
-      "digest": "sha256:71f2a1de7fd911894e5dda52f36dab344b46623ab987cf6bf7f1760f8870f601",
+      "digest": "sha256:e6e0f2ac1fda19a336f4ac6ce299960b9d31ef77eb3eee503e0a73be6a4b99b6",
       "name": "trust_faq",
       "service": "trust",
       "type": "skill-md",
@@ -53,7 +53,7 @@
     },
     {
       "description": "Read trust frameworks: Lists the frameworks coverage is computed against, and how many clauses each publishes..",
-      "digest": "sha256:e486f64314175bb3c22c8f1397109ed8838e43c6e73b73cdd3ae450cfbe54fcc",
+      "digest": "sha256:86fef9d14c1dcf97e90491285fe64a3aa6eec56724067916a339525c7ad70599",
       "name": "trust_frameworks",
       "service": "trust",
       "type": "skill-md",
@@ -61,7 +61,7 @@
     },
     {
       "description": "Read trust policies: Lists your organization's published policies..",
-      "digest": "sha256:9d6cc8107d28054760c819ea4cb76d7ba20a3e2efb93b03b88bd06ba7be8804f",
+      "digest": "sha256:9c208d48429baa62b10073eacf223ffe87ea87013bfcc881a25e52c7132681dc",
       "name": "trust_policies",
       "service": "trust",
       "type": "skill-md",
@@ -69,7 +69,7 @@
     },
     {
       "description": "Read trust profile: Reads your organization's trust-centre profile — the name, tagline and summary a visitor sees, whether the centre is published, and where to send somebody who wants a gated document..",
-      "digest": "sha256:8fcf18876d33432361ea71a4f6695af3e1a76e76ee67afb6a5c03837db9cb310",
+      "digest": "sha256:f51c31d6d95b5fd7c0432060cbae9a8e2085685bcc359ece63f3ea4c3a43f1f9",
       "name": "trust_profile",
       "service": "trust",
       "type": "skill-md",
@@ -85,7 +85,7 @@
     },
     {
       "description": "Read trust risk: Reads your risk profile — the label and value pairs describing what your organization handles and how..",
-      "digest": "sha256:f0211c33471c28a3b2fc4cd40bec692b6f2484bd9c78b10d04a11e1f4729d680",
+      "digest": "sha256:caafd1b14a59ee3d0b00296706c0eb5dc431b691cf26260a64dfe09aa442b7a8",
       "name": "trust_risk",
       "service": "trust",
       "type": "skill-md",
@@ -93,7 +93,7 @@
     },
     {
       "description": "Read trust subprocessors: Lists the third parties your organization sends data to, each naming what it is for..",
-      "digest": "sha256:d097ea95159d73cb74c3197302570747a0dd89ceca596fb59eb8cd8b0f748b80",
+      "digest": "sha256:36b024259bc87fac5a84532ee587f008c6f63c1d03404b22874e5b548f81c8cd",
       "name": "trust_subprocessors",
       "service": "trust",
       "type": "skill-md",
@@ -101,7 +101,7 @@
     },
     {
       "description": "Read trust trust: Reads YOUR organization's whole trust centre, including the addresses of your own gated documents..",
-      "digest": "sha256:b097277b276862e975817625c8492f03ba13636538d932920a6b19587b98ec7d",
+      "digest": "sha256:bc5aa12caa035f1e766c45c81cf39f52a29731c4da1bee13e13e6b5f7f0cc47e",
       "name": "trust_trust",
       "service": "trust",
       "type": "skill-md",
@@ -109,7 +109,7 @@
     },
     {
       "description": "Read trust updates: Lists your trust-centre updates, newest as you ordered them..",
-      "digest": "sha256:f1c9872b50a69dc908be29dc70a241374ec9ada026a497914435e51e6366c214",
+      "digest": "sha256:1a389e0432e7d8d58adf7d75dd71e81982131e44c89141d738603cd666f964d2",
       "name": "trust_updates",
       "service": "trust",
       "type": "skill-md",

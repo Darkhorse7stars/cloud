@@ -11,7 +11,7 @@ per-app billing, no shared API key, and no second way to do any of it.
   Browser (a surface)
     │  1. OIDC Authorization Code + PKCE, PUBLIC client (no client secret)
     ▼
-  IAM  (hanzo.id / lux.id / zoolabs.id / pars.id …)
+  IAM  (hanzo.ai / lux.id / zoolabs.id / pars.id …)
     │  2. issues user tokens. owner claim = the user's org (the tenant).
     ▼
   Surface backend / SPA

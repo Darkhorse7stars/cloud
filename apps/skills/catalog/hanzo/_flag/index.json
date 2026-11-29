@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read flag activity: Returns the caller's flag change log newest-first: every create, update and delete, with the actor and the time..",
-      "digest": "sha256:237951a91a2897ba8adc77b166e43dc938df9e8322b68df8d23f512c35fedfb6",
+      "digest": "sha256:3c46ee317102d9269ef05957bb20f7317cfe2db9c777cc86d3f00a81b98e2f11",
       "name": "flag_activity",
       "service": "flag",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read flag defs: Returns every flag definition in the caller's (org, project) store, by key, with its version and who last changed it., Returns one flag definition by key, or 404 when the caller's store has none under that key..",
-      "digest": "sha256:0227aee73db226300b9b29daed49071f207d0a9bff2d1f625767a467ddf5fd6e",
+      "digest": "sha256:9c748ddb430c20bce086696f083582b02866b86cee9e12a754ce9dfdbd3a2a4c",
       "name": "flag_defs",
       "service": "flag",
       "type": "skill-md",
@@ -32,7 +32,7 @@
     },
     {
       "description": "Read flag health: Reports that the flag engine is serving..",
-      "digest": "sha256:d7c13bddb0a904864d17050918241c7f8bee247a11b6f3a9db2b5bb11b2b0567",
+      "digest": "sha256:dfb57d81a1bdfc9b354720795da4ff5a77a4005a2f452649ae52563ba0e43ec8",
       "name": "flag_health",
       "service": "flag",
       "type": "skill-md",
@@ -40,7 +40,7 @@
     },
     {
       "description": "Read flag optin: Answers the signed-in caller's opt-in to public betas: whether they opted in, whether the org they act in blocked it, and which betas are public..",
-      "digest": "sha256:fd00959a1e00da4514de209309fcfd2cd4ef2acd1cd8a8ad83089319244003d6",
+      "digest": "sha256:793337292e505ff33d0db8d594e9f082d5161211647634e6d36ecee25fdc811b",
       "name": "flag_optin",
       "service": "flag",
       "type": "skill-md",
@@ -48,7 +48,7 @@
     },
     {
       "description": "Read flag platform: Answers the platform switches that are decided per caller — `beta`, whether the caller sees what is not yet generally available — as they apply to the signed-in caller: its validated org and user, never anything the request states..",
-      "digest": "sha256:d1a13faf31913431dd35b2817128c0c1bd6d99a9f58899fdd84a3e01b09a3a97",
+      "digest": "sha256:70ab02d258a43887fb4bf9942f3e153b5f24f32517db08d36da430ec090644ff",
       "name": "flag_platform",
       "service": "flag",
       "type": "skill-md",

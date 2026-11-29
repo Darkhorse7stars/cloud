@@ -176,7 +176,7 @@ func call(t *testing.T, app *zip.App, method, path, org string) (int, []byte) {
 	return ask(t, app, method, path, org, token)
 }
 
-// tokenOf stands for the hanzo.id token of a person signed in to org. It is not an
+// tokenOf stands for the hanzo.ai token of a person signed in to org. It is not an
 // API key (scrub.Prefixes), so cloud.CallerBearer relays it.
 func tokenOf(org string) string { return "eyJ.person." + org }
 

@@ -93,7 +93,7 @@ func verifySubject(key []byte, state string, now int64) (subject, nonce string, 
 // KV; within this process when there is none). It backs every platform's per-user
 // link single-use guarantee (channelSeen for the generalized adapters,
 // slackUsedStates for Slack). The platform's own single-use OAuth `code` and
-// hanzo.id's single-use OIDC `code` stay the primary guarantee, with the state's
+// hanzo.ai's single-use OIDC `code` stay the primary guarantee, with the state's
 // HMAC, browser-bound cookie and short TTL; this is the guarantee cloud keeps for
 // its own states.
 type seenSet struct {

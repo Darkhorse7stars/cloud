@@ -1834,7 +1834,7 @@ func (o ops) hardeningPosture(ctx context.Context, in *engagementFilter) (*harde
 
 	checks := []hardeningCheckView{
 		{
-			ID: "chk_iam", Control: "Hanzo IAM (hanzo.id) JWT & Tenant Isolation", Status: "pass",
+			ID: "chk_iam", Control: "Hanzo IAM (hanzo.ai) JWT & Tenant Isolation", Status: "pass",
 			Detail: fmt.Sprintf("Every /v1/cyber operation authenticated via Hanzo IAM and scoped to org %q.", org),
 		},
 		{

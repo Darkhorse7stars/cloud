@@ -59,7 +59,7 @@ func TestIdentityRefusesAStoreItCannotSignFor(t *testing.T) {
 				t.Setenv("IAM_SIGNING_KEYS", t.TempDir())
 			}
 			t.Setenv("initDataFile", filepath.Join(dir, "absent.json"))
-			t.Setenv("IAM_ISSUER", "https://hanzo.id")
+			t.Setenv("IAM_ISSUER", "https://hanzo.ai")
 
 			app := zip.New(zip.Config{Logger: luxlog.New("test"), DisableStartupMessage: true})
 			t.Setenv("CLOUD_DATA_DIR", dir)

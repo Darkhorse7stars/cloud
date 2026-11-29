@@ -17,7 +17,7 @@ import (
 // API's name and where it is documented.
 func TestProtectedResourceNamesTheIssuer(t *testing.T) {
 	app := zip.New(zip.Config{DisableStartupMessage: true})
-	openapi.UseAgent(app, nil, nil, "https://hanzo.id", "hanzo")
+	openapi.UseAgent(app, nil, nil, "https://hanzo.ai", "hanzo")
 
 	for p, resource := range map[string]string{
 		manifest.ResourceMetadataPath: "http://cloud",
@@ -37,7 +37,7 @@ func TestProtectedResourceNamesTheIssuer(t *testing.T) {
 		if meta.Resource != resource {
 			t.Errorf("GET %s: resource = %q, want %q: a client checks it against the URL it called", p, meta.Resource, resource)
 		}
-		if len(meta.Servers) != 1 || meta.Servers[0] != "https://hanzo.id" {
+		if len(meta.Servers) != 1 || meta.Servers[0] != "https://hanzo.ai" {
 			t.Errorf("authorization_servers = %v, want the issuer", meta.Servers)
 		}
 		if len(meta.Methods) != 1 || meta.Methods[0] != "header" {

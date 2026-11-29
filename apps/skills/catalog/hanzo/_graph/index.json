@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read graph graph: Lists the assertions recorded, every version, oldest first..",
-      "digest": "sha256:5b40f36a97cc3f75d8bc8785c834d4e9b087e2d9d1f5701a99acae1451513c39",
+      "digest": "sha256:26cf27a6f40790f261fd42fab46fbdbc6033d5f76b4ec9bdb5ca86d52ddad4d8",
       "name": "graph_graph",
       "service": "graph",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read graph graphql: Read the graph's GraphQL schema..",
-      "digest": "sha256:1526f6763e74be14ac3f54ef1e30ac3f20224280eb9cea752898f73ab77f8f6b",
+      "digest": "sha256:12072d0756d3378c660ddf3fd4e34dce2266d0c52b15e1d453f0700c354adccb",
       "name": "graph_graphql",
       "service": "graph",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read graph ontology: Lists the entity classes, predicates, classifier features and kinship scorecard columns of the personal knowledge graph ontology..",
-      "digest": "sha256:ecd61ac3979ce6acdc1e7c7e4337690649d7e6383f06e062c3f884302351cb86",
+      "digest": "sha256:4a740b43bc0ee7bb9a2f9fac4457ff8fca5c8370e4086878d5b5797b463aeb49",
       "name": "graph_ontology",
       "service": "graph",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read graph search: Finds assertions by their words, where read finds them by their keys, best match first..",
-      "digest": "sha256:9a456060ed7e598d4823cc0f36ef2690e89dc5dcbccfd77ed095832f0aae82af",
+      "digest": "sha256:7ba039551719ad1ba6252c154b8769ded9c4252cbed29703542c86bad5bc1a1b",
       "name": "graph_search",
       "service": "graph",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read graph vocabulary: Lists the relations in use, the schema declared for them and the rule that settles a conflict..",
-      "digest": "sha256:a312389c2e9d7ccea8bcbeb06abe16c02cecdc564a1d4a8f6e43da8581eb8a46",
+      "digest": "sha256:d9ff244080e2801d96aaf29ef9d7b58de1d3753afe0c514efcd65fd5b8d112a3",
       "name": "graph_vocabulary",
       "service": "graph",
       "type": "skill-md",

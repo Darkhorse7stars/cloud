@@ -165,7 +165,7 @@ func signIn(t *testing.T, pod *zip.App) string {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/v1/iam/login", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Host = "hanzo.id"
+	req.Host = "hanzo.ai"
 	resp, err := pod.Test(req, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatalf("login: %v", err)
@@ -189,7 +189,7 @@ func account(t *testing.T, pod *zip.App, cookie string) (owner, name string) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/v1/iam/account", nil)
 	req.Header.Set("Cookie", cookie)
-	req.Host = "hanzo.id"
+	req.Host = "hanzo.ai"
 	resp, err := pod.Test(req, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatalf("account: %v", err)

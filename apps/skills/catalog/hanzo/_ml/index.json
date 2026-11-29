@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read ml health: Whether model serving can actually work right now.",
-      "digest": "sha256:1d8122a14707c8962880bc3c6c1e8c52e3ecba5135344f6d08f94dcdae872500",
+      "digest": "sha256:0f67428d8a9e77ade0d62a3dd44a7e021d9d387fca5b6bbaa6f1441ecc9d5d15",
       "name": "ml_health",
       "service": "ml",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read ml models: Lists the inference models deployed in the caller's org., Returns one deployed inference model..",
-      "digest": "sha256:03a66cc6a57d35d9dfcb0c14fc0e1607f16baf2fef2ac86a5722dcacb36401c9",
+      "digest": "sha256:931edde0251b462ec8b7fd523450da9aa5430b8fc7c508304dca3b6d4cc7f55d",
       "name": "ml_models",
       "service": "ml",
       "type": "skill-md",

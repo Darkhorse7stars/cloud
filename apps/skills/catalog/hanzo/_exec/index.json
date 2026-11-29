@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read exec download: Download a file from a session.",
-      "digest": "sha256:f05ac5659b2c2ce4d25fa8d7f2d5bf8c705edfe06541458a9e6adeba16c0f67f",
+      "digest": "sha256:01ba3772ecdab42454b88ca6f624c60dd090ecef3e8ccb58cecf9276486edd68",
       "name": "exec_download",
       "service": "exec",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read exec files: Lists the files in an execution session..",
-      "digest": "sha256:5f6ea9362b7003fd97b044439ca0e12c81d7bbd541edc684dc1066e438ac2f82",
+      "digest": "sha256:efdede8f50a335d3339633e374a6e2bd95ce8fed0696714b50e6ee220e437ddb",
       "name": "exec_files",
       "service": "exec",
       "type": "skill-md",

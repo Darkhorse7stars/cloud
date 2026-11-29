@@ -59,7 +59,7 @@ func TestAnUndeliverableSignInLinkIsSaid(t *testing.T) {
 	recordTurns(t)
 	prevIdentify, prevAsk := identify, ask
 	identify = func(context.Context, string, string, *client.ChatIdentityIn) (*client.ChatIdentityOut, error) {
-		return &client.ChatIdentityOut{Say: "connect: https://hanzo.id/link?nonce=only-for-you", Ephemeral: true}, nil
+		return &client.ChatIdentityOut{Say: "connect: https://hanzo.ai/link?nonce=only-for-you", Ephemeral: true}, nil
 	}
 	ask = func(context.Context, string, string, *client.ChatSendIn) (*client.ChatSendOut, error) {
 		return nil, errors.New("no private reply on this transport")

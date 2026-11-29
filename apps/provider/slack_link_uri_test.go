@@ -7,7 +7,7 @@ import (
 	"github.com/hanzoai/cloud/manifest"
 )
 
-// The hanzo.id leg of the Slack link redirects to the address the hanzo-slack
+// The hanzo.ai leg of the Slack link redirects to the address the hanzo-slack
 // client registers, and the edge routes that address onto the callback this
 // package serves. IAM refuses any other spelling with "invalid redirect_uri",
 // which strands the person after the Slack sign-in with no link made.

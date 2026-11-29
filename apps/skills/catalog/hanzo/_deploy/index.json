@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read deploy account: Compatibility answer the console UI asks before enabling its buttons.",
-      "digest": "sha256:8e103d72aa05915b211ab61cb7fb6c3e4a297d9510b5ccfb0b1c03b305adeca3",
+      "digest": "sha256:c31716d7674c685e1838712d2e646f89a3d36960c10e1782199cd793403cc019",
       "name": "deploy_account",
       "service": "deploy",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read deploy applications: Returns the fleet as an argocd ApplicationList: one projected Application per operator App CR, carrying the image tag the CR DECLARES, the tag actually RUNNING in the cluster's Deployment, the reconciled health, and the sync verdict those two produce (de",
-      "digest": "sha256:ac3527fa8e91e55c91a3cc96d16a976e4e8f57b4f22ced8cd36519cb67bc00c7",
+      "digest": "sha256:fd331d882c0d0162e714897be98cd34313ceaae878cb88afe7387778e96a8cbd",
       "name": "deploy_applications",
       "service": "deploy",
       "type": "skill-md",
@@ -32,7 +32,7 @@
     },
     {
       "description": "Read deploy clusters: Returns the argocd ClusterList of the destinations the caller's applications reconcile into: one entry per distinct destination server, carrying the count of applications reconciling into it..",
-      "digest": "sha256:6cfa522bba9bb177932b94a55fa18e456649d78be68c906d4f63ba714d214bbd",
+      "digest": "sha256:658f884d5a3fde81bd63c7a8c3f2e083734214f79bdd43a856f834a21b1e46c8",
       "name": "deploy_clusters",
       "service": "deploy",
       "type": "skill-md",
@@ -40,7 +40,7 @@
     },
     {
       "description": "Read deploy health: Reports whether this deployment can observe the delivery plane..",
-      "digest": "sha256:4fb6dd4ef37a63aa5c1418291baeb5a8e6d3574e3eee33efb34d0f77fd73658b",
+      "digest": "sha256:7c27bdd13b6186b7c083fb24e73fd47cdaac53a108d33b60a92719c95a279cb7",
       "name": "deploy_health",
       "service": "deploy",
       "type": "skill-md",
@@ -48,7 +48,7 @@
     },
     {
       "description": "Read deploy live: Answers, for each service, what it is running and whether that is what universe says it should run..",
-      "digest": "sha256:74200d0ff6fdc8c2e232f58d275d56cdcd9e384aae65951fa98e39994968afbc",
+      "digest": "sha256:30fcbc20d49de888ab227aab6690f696dd76fabd0c3f77a587f0c1e19a591066",
       "name": "deploy_live",
       "service": "deploy",
       "type": "skill-md",
@@ -56,7 +56,7 @@
     },
     {
       "description": "Read deploy login: Start the sign-in round trip for this console.",
-      "digest": "sha256:24ed6f3fa634b18d413e2e74a52bcc6fb8e45952bf39f4491801ad836db149fd",
+      "digest": "sha256:488db4955cc90b13a70c160d8dd2938b64014a7ba5ef64c5512860ea05a968e6",
       "name": "deploy_login",
       "service": "deploy",
       "type": "skill-md",
@@ -64,7 +64,7 @@
     },
     {
       "description": "Read deploy projects: Returns the argocd AppProjectList this console groups and filters applications by..",
-      "digest": "sha256:62223935c9fe093c25c3883057ebc03d0bb216e4228381f4f8974859ab320a0b",
+      "digest": "sha256:6e9951d57aa44fd4164fec0799ec9e118d134c9f0a38da6210e017d979585e4f",
       "name": "deploy_projects",
       "service": "deploy",
       "type": "skill-md",
@@ -72,7 +72,7 @@
     },
     {
       "description": "Read deploy release: Answers why a service is, or is not, live: for the newest versions claimed in its source repository, the commit each names, whether the pipeline's runs on it passed and which jobs failed with the lines that say why, whether an image of it was smoked, whether ",
-      "digest": "sha256:d24a94a4efea35ecd79815c733d41846d0f173cd2856aa4519e1fe5c1b26e872",
+      "digest": "sha256:4263ddd1d85b767cc9736ac9568b52aa123f10db092f41adf1c20a2bc47de791",
       "name": "deploy_release",
       "service": "deploy",
       "type": "skill-md",
@@ -80,7 +80,7 @@
     },
     {
       "description": "Read deploy session: Answers \"is this browser signed in, and if not where does it sign in?\" — the dashboard SPA's bootstrap question, and the only route on this plane that answers for an anonymous caller..",
-      "digest": "sha256:76e7c4e567c325ca6f9cabe3c73369476f44e590a6d3b3dccd5c5a8f92c58819",
+      "digest": "sha256:a24fb0abe5f416048ba9ffc84ab71a13e318fb4104f9b766328789e1b718a727",
       "name": "deploy_session",
       "service": "deploy",
       "type": "skill-md",
@@ -88,7 +88,7 @@
     },
     {
       "description": "Read deploy stream: Live application fleet updates as Server-Sent Events, Live resource tree for one application, as Server-Sent Events.",
-      "digest": "sha256:9d962e2ffe1a1f5c65a5c91d3aee8fb886fc747f6df95683971d90aec37885f5",
+      "digest": "sha256:22d45d845f206f58c06b6c8832a6daeb91b9a64f28e59fafb622ebab0e61049e",
       "name": "deploy_stream",
       "service": "deploy",
       "type": "skill-md",

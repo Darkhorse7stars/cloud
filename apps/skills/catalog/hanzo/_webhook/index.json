@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read webhook deliveries: Returns one endpoint's per-attempt delivery log, newest first — the record of what was sent, what the subscriber answered, and how long it took..",
-      "digest": "sha256:b7e308081660b0bc7c180274eca3968bee416672085b74e1c7b2eae489381af0",
+      "digest": "sha256:44cc8b2506964b0b5b2ffa0e9732d42cdc47acedfb57af22640c25f5e297ba5e",
       "name": "webhook_deliveries",
       "service": "webhook",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read webhook webhook: Returns every webhook endpoint the caller's org has registered, newest first, each with its 7-day delivery and failure counts., Returns one of the caller org's webhook endpoints with its 7-day delivery and failure counts, signing secret redacted..",
-      "digest": "sha256:df4287dfc71e7a84fe5a4804fe338ba7a6b05e018c4536cd0f55a15faf909677",
+      "digest": "sha256:f69c4e7254e3e587dc4f27ef30f5af79aa7c4b7f465628137492f99cb4139650",
       "name": "webhook_webhook",
       "service": "webhook",
       "type": "skill-md",

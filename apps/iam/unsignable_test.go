@@ -80,7 +80,7 @@ func TestAnOrgsApplicationNamesTheCertItCannotSignWith(t *testing.T) {
 	}
 	mountSigningKey(t, "cert-unsignable-platform", "portal-test-cert")
 
-	t.Setenv("IAM_ISSUER", "https://hanzo.id")
+	t.Setenv("IAM_ISSUER", "https://hanzo.ai")
 	t.Setenv("initDataFile", filepath.Join(dir, "absent.json"))
 	app := zip.New(zip.Config{Logger: luxlog.New("test"), DisableStartupMessage: true})
 	t.Setenv("CLOUD_DATA_DIR", dir)
@@ -93,7 +93,7 @@ func TestAnOrgsApplicationNamesTheCertItCannotSignWith(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/v1/iam/oauth/token", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Host = "hanzo.id"
+	req.Host = "hanzo.ai"
 	resp, err := app.Test(req, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatalf("Test: %v", err)

@@ -30,7 +30,7 @@ const (
 	// address; in-cluster deployments point it at the service so the exchange
 	// does not leave the cluster to come back.
 	iamVar     = "HANZO_IAM_URL"
-	iamHost    = "https://hanzo.id"
+	iamHost    = "https://hanzo.ai"
 	tokenRoute = "/v1/iam/oauth/token"
 
 	// kmsVar is where the values live. The default is the in-cluster KMS.

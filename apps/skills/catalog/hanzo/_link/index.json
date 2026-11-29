@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read link devices: Shows one machine: its accounts, usage and live sessions..",
-      "digest": "sha256:9b5e8afa861284e29007a504aa2bc8ddb6fa9a0e1693163e6b719c6531804b0c",
+      "digest": "sha256:58205fe9560f1ac6486f05591a74d5f65f1aa252f0aa52cf94791c3a2fb8914c",
       "name": "link_devices",
       "service": "link",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read link link: Lists your linked accounts and the devices they sit on., Reads one linked account..",
-      "digest": "sha256:d9521bd8586161408dc301be4ee844b9e725e653e2a5226766e4b454abad1e6d",
+      "digest": "sha256:4b21def5600bfd351bef7b5e6bae172b2f9218c8184609209029ef4412454c79",
       "name": "link_link",
       "service": "link",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read link route: Gets the failover order across your linked accounts..",
-      "digest": "sha256:179e62d2b862bd04b597e4837dbd8314b81a73a031b993da9f82ea3ecbab76d6",
+      "digest": "sha256:329ce66a3dfe4ddff0e8e37e9e1cd0e7b26341a946d8cee438da92e017314283",
       "name": "link_route",
       "service": "link",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read link usage: Shows one provider account's own usage dashboard., Breaks down what the gateway routed through each of your accounts., Shows plan consumption and Hanzo spend side by side..",
-      "digest": "sha256:dba53f9bb40f3f6c77a22a8278bab7b3e477f0ad8e2329a6b30cc595b4de28bb",
+      "digest": "sha256:5db21ca5a065511a8f56c740af8394b0ff761e1394b414361f84ad2f06d9be26",
       "name": "link_usage",
       "service": "link",
       "type": "skill-md",

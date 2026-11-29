@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read worlds beliefs: Reads an entity's local belief without sharing model artifacts..",
-      "digest": "sha256:187c189b0fa2f77fdb2ad2ada30175816a89f337ab45fdec66661f2f55abe7de",
+      "digest": "sha256:8c59c7d32f882c8df9326cd4aeed241f5649c0fce76c47c7c502311d12e8fd61",
       "name": "worlds_beliefs",
       "service": "worlds",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read worlds models: Lists alpha aliases only after the private runtime confirms readiness..",
-      "digest": "sha256:11c714f642c8c3820279343f9adc4f06382cb6265336b818f3c21e3c53e67cf4",
+      "digest": "sha256:046cdac92c48be58780a711ab9b9ffbb208028eb0f29e558c6516755a32947c0",
       "name": "worlds_models",
       "service": "worlds",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read worlds worlds: Reads a world in the authenticated tenant and project..",
-      "digest": "sha256:c4d6c5d14bd58d6d9cdf3f3ffea101b785d97991d8f3dc11cf06941a905f6561",
+      "digest": "sha256:ee2b964e261b5bc840a395d74af47a28ad9ffbad83141afb90ea765e835d77bb",
       "name": "worlds_worlds",
       "service": "worlds",
       "type": "skill-md",

@@ -123,7 +123,7 @@ func baseCfg(t *testing.T, masterKey string) *cloud.Config {
 	return &cloud.Config{
 		Brand:           "hanzo",
 		Domain:          "api.hanzo.ai",
-		IAMIssuer:       "https://hanzo.id",
+		IAMIssuer:       "https://hanzo.ai",
 		DataDir:         t.TempDir(),
 		Enable:          []string{"kms"},
 		KMSMasterKeyRef: masterKey,
@@ -213,7 +213,7 @@ func TestSecretNotStoredInPlaintext(t *testing.T) {
 		dir := t.TempDir()
 		t.Setenv("CLOUD_DATA_DIR", dir)
 		cfg := &cloud.Config{
-			Brand: "hanzo", Domain: "api.hanzo.ai", IAMIssuer: "https://hanzo.id",
+			Brand: "hanzo", Domain: "api.hanzo.ai", IAMIssuer: "https://hanzo.ai",
 			DataDir: dir, Enable: []string{"kms"}, KMSMasterKeyRef: masterKeyB64(t),
 		}
 		_, deps := newApp(t, cfg)

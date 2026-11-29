@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read email email: Reads a page of the org's ledger, newest first: every message sent through POST /v1/email, and every message SES or SendGrid told of by its events, sent from anywhere on the org's account., Reads one message of the org's ledger, sent through this API or told of ",
-      "digest": "sha256:947f4d4425d05b02ef7c6652f8d5dfda54694d0cd0fefaaeff902e83fe20f743",
+      "digest": "sha256:3c4a0ba7292fe7a3a8e05d7df4f8d151f455e771fb5b166592a1092fb5d494cb",
       "name": "email_email",
       "service": "email",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read email sendgrid: Reports the org's SendGrid configuration: whether it holds the credentials a send needs, the account's credits as SendGrid answers them, what the org's ledger counted sent by SendGrid in the last 24 hours, and the DNS records of the sending domain..",
-      "digest": "sha256:641feab53d62251d7af2d13caa975c5be6fdaff3a6b64f8e5583e7d87f83eb01",
+      "digest": "sha256:20dabaf140d6c02d3aa9bec40dde981ba3760fc0f6c48fa68321cdcdbf374d6c",
       "name": "email_sendgrid",
       "service": "email",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read email ses: Reports the org's Amazon SES configuration: whether it holds the credentials a send needs, the account's limits as SES answers them (sandbox, sending enabled, 24-hour quota, rate, sent in the last 24 hours), what the org's ledger counted sent by SES in the last 24",
-      "digest": "sha256:4cc10c3c9205014f4ca8f41435f6c64c055dc17b6cde95bacb7ae8cc206106b7",
+      "digest": "sha256:e4962e54704e2ccdb710a24c1369de84ef33a70e6295624e5f26441ae7458bcb",
       "name": "email_ses",
       "service": "email",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read email stats: Counts the org's mail over a range: sent, delivered, opened, clicked, bounced, complained and unsubscribed, each a count of messages, in all, by provider, by campaign and by day or hour (UTC)..",
-      "digest": "sha256:bc3b80f8e4af9089c28eefc65a4f421634a457f52305080f01af85392fe529f0",
+      "digest": "sha256:b08121e1c9376ba807c676c33264c6e47356c184a0fca50a7a56449c62a8e757",
       "name": "email_stats",
       "service": "email",
       "type": "skill-md",

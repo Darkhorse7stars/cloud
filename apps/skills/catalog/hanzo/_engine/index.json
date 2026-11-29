@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read engine model: Read one model's load state on the serving runtime.",
-      "digest": "sha256:abe2377cb2f8ead22c9a1ea75af97159d87ffd30c95197023c2c82574bf9bcc8",
+      "digest": "sha256:602076053156fdf8240ed0b6790b5588bd1fbe74e9116fc28088d8fe52dd2f53",
       "name": "engine_model",
       "service": "engine",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read engine models: List the models the serving runtime holds, with each one's load state.",
-      "digest": "sha256:dcc5ab0e18419cbc684ac7f96ee18ccd08eeb2e2319a521064264d1267cecb8a",
+      "digest": "sha256:5db7ee2d230c329d0a9e2f0de50e4123b93b399bcd227c3e36c232631002d6f5",
       "name": "engine_models",
       "service": "engine",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read engine status: Whether the serving runtime is reachable, and which build it runs.",
-      "digest": "sha256:317f68e894d1da79853f24089d8aa661842cc99e4bff38abd42fceff32db393f",
+      "digest": "sha256:ac62588203b177258c011e9c0ac3803dd6137ea9b9201757b528f1b1e572a913",
       "name": "engine_status",
       "service": "engine",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read engine system: The serving host's own inventory: devices, memory and build capabilities.",
-      "digest": "sha256:b6418946490b0b1bc1cd0e34c45308bce76429a9157118ba96fd0c343c389719",
+      "digest": "sha256:b926795b063b357471cd9537c38d35cda59c596cb8985c9276168f4c06cf51a9",
       "name": "engine_system",
       "service": "engine",
       "type": "skill-md",

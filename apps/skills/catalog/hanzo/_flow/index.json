@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read flow runs: Reads one workflow's recorded runs: every component build with its result, keyed by component..",
-      "digest": "sha256:0ebe8c2610fb108378998d34a547b0309544ab781b3cc41ffd2a932933765c8b",
+      "digest": "sha256:a19129967ed00de4f74bd7e8a560a364150ec548a38c360ed3c0a7c9e91c5c32",
       "name": "flow_runs",
       "service": "flow",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read flow status: Reports whether the flow service is reachable and which version it runs..",
-      "digest": "sha256:80b47c538883da97d7bc1e71bff9fbdd5fbccfdf1e36ae76ccd6986482ec25e3",
+      "digest": "sha256:f276abd74ada0a4c25f2bfcd5ce68972686714d8fde21cf9abeec1d902c1d9b7",
       "name": "flow_status",
       "service": "flow",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read flow workflows: Lists the caller's workflows, paged., Reads one of the caller's workflows — the full record, graph included..",
-      "digest": "sha256:3644cd86a5677cc5c892001b5f278c66b8bd81f07aa4a0704451ed280ee4f0f6",
+      "digest": "sha256:0db8f7093cf207e2c5126bcbf698112321d6db2bf07f0ec4c3a1d80e5a9a288c",
       "name": "flow_workflows",
       "service": "flow",
       "type": "skill-md",

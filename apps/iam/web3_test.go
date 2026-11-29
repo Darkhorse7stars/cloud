@@ -82,7 +82,7 @@ func setupWeb3IAMApp(t *testing.T) *zip.App {
 		"https://hanzo.ai/pay/callback",
 		"https://pay.hanzo.ai/callback",
 		"https://hanzo.app/auth/callback",
-		"https://hanzo.id/callback",
+		"https://hanzo.ai/callback",
 	}
 	oauthApp.ExpireInHours = 1
 	oauthApp.SetId("admin/hanzo-pay")
@@ -92,8 +92,8 @@ func setupWeb3IAMApp(t *testing.T) *zip.App {
 	_ = db.Close()
 
 	mountSigningKey(t, "cert-web3")
-	t.Setenv("IAM_ISSUER", "https://hanzo.id")
-	t.Setenv("IAM_ISSUER_MAP", `{"hanzo.id":"https://hanzo.id"}`)
+	t.Setenv("IAM_ISSUER", "https://hanzo.ai")
+	t.Setenv("IAM_ISSUER_MAP", `{"hanzo.ai":"https://hanzo.ai"}`)
 	t.Setenv("initDataFile", filepath.Join(dir, "absent.json"))
 	t.Setenv("CLOUD_DATA_DIR", dir)
 
@@ -112,7 +112,7 @@ func doIAMReq(t *testing.T, app *zip.App, method, target, body string, headers m
 		rdr = strings.NewReader(body)
 	}
 	req := httptest.NewRequest(method, target, rdr)
-	req.Host = "hanzo.id"
+	req.Host = "hanzo.ai"
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}

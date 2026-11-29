@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read metrics health: How many metric series this deployment holds for your org.",
-      "digest": "sha256:f59c1b6488b6269267735c84a54708c08966ce63b2166f0a104c97d3844be603",
+      "digest": "sha256:fff42a8bbdfc094b0f2991d5cb416118939caebac37632454a4c9496c6fa9eb0",
       "name": "metrics_health",
       "service": "metrics",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read metrics logs: How many log records this deployment holds for your org, Search your org's logs by label, time and substring.",
-      "digest": "sha256:9935b61954ab49103963d72ad62088bb3b28ad2be0fbab2205199779d885e260",
+      "digest": "sha256:dbe7f7956e41ca97202633343648d44f1f3db8ec4a8877746784ea4074f581e5",
       "name": "metrics_logs",
       "service": "metrics",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read metrics query: Read your org's series back over a time range.",
-      "digest": "sha256:7c9f9e75527e81425c40bda98760939f607abf54268bf6e9ef290ac816539ad2",
+      "digest": "sha256:99fc8c2866efe584f92b611cf5f8f25282794cb314b0801c1c770d8e1407231e",
       "name": "metrics_query",
       "service": "metrics",
       "type": "skill-md",
@@ -40,7 +40,7 @@
     },
     {
       "description": "Read metrics traces: How many spans this deployment holds for your org, Recent spans for your org over a time range, Every span of one trace — the waterfall.",
-      "digest": "sha256:315abf0cd527c9a77758cfcf54ea73414a418c9570d0524d7429d67dce9ef070",
+      "digest": "sha256:ba1f9b4d7fa052da5f1d35fc763fb9fd5543b784587815e64dcedd5ef9e9249e",
       "name": "metrics_traces",
       "service": "metrics",
       "type": "skill-md",

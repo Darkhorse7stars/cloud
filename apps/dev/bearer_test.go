@@ -35,7 +35,7 @@ func (b *bearers) all() []string {
 
 // jwt is a bearer the identity boundary would have validated: a JWT, not an API key.
 func jwt(sub string) string {
-	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"iss":"https://hanzo.id","sub":"` + sub + `"}`))
+	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"iss":"https://hanzo.ai","sub":"` + sub + `"}`))
 	return "eyJhbGciOiJSUzI1NiJ9." + claims + ".c2lnbmF0dXJl"
 }
 
@@ -112,7 +112,7 @@ func TestAnUpgradedSessionsCellIsLeasedWithTheStreamsBearer(t *testing.T) {
 	if err := rt.loop.New("hanzo", "sub-1", "w_up"); err != nil {
 		t.Fatal(err)
 	}
-	valid := accepts{"good": {Owner: "hanzo", Subject: "sub-1", Username: "alice", Issuer: "https://hanzo.id"}}
+	valid := accepts{"good": {Owner: "hanzo", Subject: "sub-1", Username: "alice", Issuer: "https://hanzo.ai"}}
 	out := &frames{}
 	b := &bridge{id: "w_up", sess: &quic.Session{}, valid: valid, push: out.push}
 	if resp, err := b.dispatch(request(1, "subscribeServerConfig", "good")); resp != nil || err != nil {

@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read prompt catalog: Returns the read-only starter prompt library shipped with the binary — reference content every tenant sees the same, NOT the caller's own prompts and never mixed into them..",
-      "digest": "sha256:e3be90a55a2c0a2bf9c1842ea706f2cae5f13b3132c8e4bfd29e2f969efd7e69",
+      "digest": "sha256:4933e82ef5ad899d7d29e3d6e1eaf5c3b20ce31bf01a2f9c51eba8b3967c26a9",
       "name": "prompt_catalog",
       "service": "prompt",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read prompt metrics: Returns real per-prompt statistics for the caller's org: how many versions each prompt has, which one is current, and when it was created and last changed..",
-      "digest": "sha256:fe1b4c1134a88c7d0142116cd55eea50a451955e832ec74a7563db2142871490",
+      "digest": "sha256:eaa021ed67227df385b6c9cb1744f4aab435dbd6ad6c0fa8daa12491c364adbf",
       "name": "prompt_metrics",
       "service": "prompt",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read prompt prompt: Returns the caller org's prompt library as one row per prompt: its name, type, every version number it has, its taxonomy and when it last changed., Returns one of the caller org's prompts: its CURRENT template text plus the metadata of every version it has had",
-      "digest": "sha256:25b9caaefeb1636ac6e536470e8fe4869c8a3fb7fd170bf436eaaa0b5277e3b6",
+      "digest": "sha256:e05597909fc97ad63a5862617f6f6f31c8db660ad8817c962d4a249c7f3285f5",
       "name": "prompt_prompt",
       "service": "prompt",
       "type": "skill-md",

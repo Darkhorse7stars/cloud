@@ -12,8 +12,8 @@
   "skill_count": 12,
   "skills": [
     {
-      "description": "Read team account: Start a sign-in at lux.id, Complete a sign-in and hand the browser its session, Returns the identity providers this deployment starts a login with..",
-      "digest": "sha256:47f3579a95a03402b0a0ce2535220130a98a93cc9cb03c62321644bd56f9219c",
+      "description": "Read team account: Start a sign-in at lux.network, Complete a sign-in and hand the browser its session, Returns the identity providers this deployment starts a login with..",
+      "digest": "sha256:b5741d3c282e46e3864483b9910f941ce121475f50ab39b9b5a28d3ee0e2e911",
       "name": "team_account",
       "service": "team",
       "type": "skill-md",

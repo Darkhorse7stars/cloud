@@ -134,7 +134,7 @@ func TestBoundaryTrustsWhatDiscoveryNames(t *testing.T) {
 		t.Fatalf("a token from the discovered issuer: %v", err)
 	}
 	// The same key under another issuer is refused: the issuer is the provider's, not a label.
-	if _, err := b.validate(mint(t, key, "k1", "https://hanzo.id")); err == nil {
+	if _, err := b.validate(mint(t, key, "k1", "https://hanzo.ai")); err == nil {
 		t.Error("a token from another issuer was accepted")
 	}
 	if _, err := b.validate(mint(t, key, "k1", "")); err == nil {

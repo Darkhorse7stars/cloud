@@ -39,7 +39,7 @@ Verified, not assumed:
   (`apps/integrations/integrations.go:817`), HMAC-verified
   (`apps/integrations/slack_verify.go:45`, 5-minute replay window), deduped on
   `trigger_id`, org resolved by `OrgForExternalID("slack", team)`, and a
-  per-user Slack↔hanzo.id link in `apps/integrations/slack_link.go`. Today
+  per-user Slack↔hanzo.ai link in `apps/integrations/slack_link.go`. Today
   `slackSlashTurn` (`apps/integrations/slack_events.go:265`) hands every slash
   body to the agent brain.
 - **The CLI already derives from the document.**

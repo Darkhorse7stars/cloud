@@ -58,7 +58,7 @@ func newCloudApp(t *testing.T) (*zip.App, string, cloud.Deps) {
 	t.Setenv("CLOUD_KMS_MASTER_KEY_REF", key)
 	t.Setenv("CLOUD_DATA_DIR", dir)
 	cfg := &cloud.Config{
-		Brand: "hanzo", Domain: "api.hanzo.ai", IAMIssuer: "https://hanzo.id",
+		Brand: "hanzo", Domain: "api.hanzo.ai", IAMIssuer: "https://hanzo.ai",
 		DataDir: dir, Enable: []string{"kms"}, KMSMasterKeyRef: key,
 	}
 	grants := filepath.Join(dir, "grants.yaml")

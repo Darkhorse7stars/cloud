@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read ai account: Account.",
-      "digest": "sha256:7b8c5064b10155de76613b93455c26eb07b9ae9af50458f9ceef587bfeb40291",
+      "digest": "sha256:8a9ecd6bd968c49347706df500efb3fd1b76cd117c1cb793cd6824b5282fcf7f",
       "name": "ai_account",
       "service": "ai",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read ai activities: List activities.",
-      "digest": "sha256:882d8b6f8aea1093227ed0f7a492787a0ecdc807677ce53258a7e1fda5205b76",
+      "digest": "sha256:caeb13305006ff614bb4d6d10a2c224739e15601765ad4e5ea76b9abef4548cf",
       "name": "ai_activities",
       "service": "ai",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read ai answer: Answer.",
-      "digest": "sha256:947b608a5ad67b176df762d0861f2a6de641c63350a6bf7e869252344c34b60b",
+      "digest": "sha256:904c64df54d8e83b39d7e1043a8d74b26a726b5781951147a2384ba9ce1cd5cd",
       "name": "ai_answer",
       "service": "ai",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read ai articles: List articles, List articles across tenants, Retrieve a article.",
-      "digest": "sha256:d0f02e5c6e864d994fc3796531aae66a559577605907d8d6ef418c606e9ccaa4",
+      "digest": "sha256:1f82d786b287bed47be789bcb744ac4d679ae2899f8dd6e3f6e64af4e3b13a77",
       "name": "ai_articles",
       "service": "ai",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read ai assets: List assets, Retrieve a asset.",
-      "digest": "sha256:9699379770cfe83f0f576659d19592d57b080f59df496a7b21e6c8effeeb2e90",
+      "digest": "sha256:432e9855c37dce838e826e74ebf1276a9d9e1a1737bddb6d401c0a9a877966fe",
       "name": "ai_assets",
       "service": "ai",
       "type": "skill-md",
@@ -53,7 +53,7 @@
     },
     {
       "description": "Read ai chats: List chats, List chats across tenants, Retrieve a chat.",
-      "digest": "sha256:f1b74d361f4cec22b993fc7e12e96d800450c9766ef7e030be209c19d9ce58e6",
+      "digest": "sha256:5f338cbe5d8d259841146cdebe2f396740005dbfdd685fd41a65f18d02749578",
       "name": "ai_chats",
       "service": "ai",
       "type": "skill-md",
@@ -61,7 +61,7 @@
     },
     {
       "description": "Read ai connections: Lists the org's connectable AI accounts and whether each is currently connected., Begins an OAuth connection for the caller's org: it binds the org into a signed state and sends the caller to the provider's authorize URL., Completes OAuth: the org is recovere",
-      "digest": "sha256:a6567b3d1969a41572cbc9de5d8c20c3543be8604a1a8aab7874510c64e3beeb",
+      "digest": "sha256:ae57dff55207765ef117b8e8ba4406068f8528da3ea828c67fe27c22775c928b",
       "name": "ai_connections",
       "service": "ai",
       "type": "skill-md",
@@ -69,7 +69,7 @@
     },
     {
       "description": "Read ai dashboards: Dashboards Agents, Dashboards Vm.",
-      "digest": "sha256:3f3129bd3deb7dbb8a4c781de0f538d961d617b74f69cccbd8474142eaa94390",
+      "digest": "sha256:1091b8ce8bbe996c9e057ef73522b7eba8e36b3e44f12ee8704cabac6a6c19a1",
       "name": "ai_dashboards",
       "service": "ai",
       "type": "skill-md",
@@ -77,7 +77,7 @@
     },
     {
       "description": "Read ai deployments: List deployments, Retrieve a application.",
-      "digest": "sha256:9a738b52c30836e35df06f0490ecf968b444f7dc5ada39562b8bbd603e58ca60",
+      "digest": "sha256:63eecbd213482651029366eac5c34404f14842fc356e86ca1df37a3775a48db6",
       "name": "ai_deployments",
       "service": "ai",
       "type": "skill-md",
@@ -85,7 +85,7 @@
     },
     {
       "description": "Read ai files: List files, Active (file), List files across tenants.",
-      "digest": "sha256:4f3c8b944fa4704323c4f28849e4383af083b188e78d9f03d65335657621f282",
+      "digest": "sha256:bf9f3e474b30e224c2b782ae2adcde591ae118da1d5a058afa2ca00d0d6900fb",
       "name": "ai_files",
       "service": "ai",
       "type": "skill-md",
@@ -93,7 +93,7 @@
     },
     {
       "description": "Read ai finetune: Proxies a HuggingFace dataset search (dataset picker)., Proxies a HuggingFace model search (base-model picker)., Returns a repo's detail (files, gated/private state)..",
-      "digest": "sha256:06b8bf2eb7cdfa9a5214d5d8f9c6f6680f972c91ed3eb274311e124150eef518",
+      "digest": "sha256:627a77c6c9dbf096913d56ffdc240e0bc7531cbb18aab26077d382bed55041b7",
       "name": "ai_finetune",
       "service": "ai",
       "type": "skill-md",
@@ -101,7 +101,7 @@
     },
     {
       "description": "Read ai forms: List forms, Data (form), List forms across tenants.",
-      "digest": "sha256:9430dd1dc9e0bc99d1c80a6956c33bdf79d5d9ee6c8330c55843d8ec6219d00a",
+      "digest": "sha256:3abceb56191ca91802ce800df44d4ab7da1329b354d9ada04256cb18cbeacdfa",
       "name": "ai_forms",
       "service": "ai",
       "type": "skill-md",
@@ -109,7 +109,7 @@
     },
     {
       "description": "Read ai graphs: List graphs, List graphs across tenants, Retrieve a graph.",
-      "digest": "sha256:f8e8eb83bc537974161872875e8980f15e519bbbc7875d2cd7b33c4585381241",
+      "digest": "sha256:b91bbf94383928a6f66f5a4145c78f4822fa95d5eca49c51aad7782d5f414dc9",
       "name": "ai_graphs",
       "service": "ai",
       "type": "skill-md",
@@ -117,7 +117,7 @@
     },
     {
       "description": "Read ai k8s status: K8s Status.",
-      "digest": "sha256:af05b27fe3bee366a54d6c030bcae6f83aadaecc883fbc497f2ef33e7971f70e",
+      "digest": "sha256:f88c55e157955c34dfceb13f110db886fdf1e97ea30abcdb8794af6435fe3b69",
       "name": "ai_k8s-status",
       "service": "ai",
       "type": "skill-md",
@@ -125,7 +125,7 @@
     },
     {
       "description": "Read ai limits: Reads the caller's plan usage: for each class of model the plan includes, the share used of the billing period and of its short window, who pays for the next request, and whether the caller is in limited mode and why; the share used of the session and the day; and",
-      "digest": "sha256:f3477c26e4bde7903c9f4d690b9d4c4e4cbd7008f918376c6b3163851115129d",
+      "digest": "sha256:3837e2aed772b1681a384be93f0e63ca816dd1e4f678593c772636f1d71868c4",
       "name": "ai_limits",
       "service": "ai",
       "type": "skill-md",
@@ -133,7 +133,7 @@
     },
     {
       "description": "Read ai mcp: Searches the model catalog — the one GET /v1/models lists, every OpenRouter model among it as last synced — by text, class, family, capability or free, and answers each match with its class, family, whether it is free, its list price (per token and per million; varia",
-      "digest": "sha256:fc90ef57465977212ff47c4aea5e25d73d48cb2f1194ce53fa5588a084d23f6c",
+      "digest": "sha256:68d37a8a69a1aeb1ba7a6d9da2d7c7073518ea16ac0513afa58d83ff518c4904",
       "name": "ai_mcp",
       "service": "ai",
       "type": "skill-md",
@@ -141,7 +141,7 @@
     },
     {
       "description": "Read ai memory: List the authenticated user's stored facts, List the authenticated user's memories, newest first, Recall recent/relevant memories for context injection; with q it.",
-      "digest": "sha256:69f671dfaf3fd894d3d2024e89720d4f537a30c689e7db723b8e069de063015d",
+      "digest": "sha256:dbfbbc313dffd02335f5fcfbbb04644123a828492ca3bc006636f2d9ddff73df",
       "name": "ai_memory",
       "service": "ai",
       "type": "skill-md",
@@ -149,7 +149,7 @@
     },
     {
       "description": "Read ai messages: List messages, Retrieve a message, Answer (message).",
-      "digest": "sha256:b06092a0c4ce50341bf6b76effa47955b62c3e7a34bafbc88b1d452e3617b1e1",
+      "digest": "sha256:7f280a98e576dec0a39b2316de3428e6c775ce0c2a40d33b4a4e64230754a657",
       "name": "ai_messages",
       "service": "ai",
       "type": "skill-md",
@@ -157,7 +157,7 @@
     },
     {
       "description": "Read ai nodes: List nodes, Retrieve a node, Tunnel (node).",
-      "digest": "sha256:6a05ef9da9949e71188e080bdab3a3816f094e41bee64a10ab6b9a18a7e56d13",
+      "digest": "sha256:7d1dfe2b5603381780650b847991ac7cd90d3e6ea3b29db2e527902da681a752",
       "name": "ai_nodes",
       "service": "ai",
       "type": "skill-md",
@@ -165,7 +165,7 @@
     },
     {
       "description": "Read ai org: The HTTP transport binding for the RESTful router-config nouns (/v1/ai/router/{policy,defaults,ledger,rewards,artifact-meta} and /v1/ai/org/settings[/list])., The HTTP transport binding for the RESTful router-config nouns (/v1/ai/router/{policy,defaults,ledger,reward",
-      "digest": "sha256:73d3c77f0ee4f79c4e7cb77dcaf8b84ac367e22233de05631e2f7e8c21bfdb50",
+      "digest": "sha256:5b525305348686842a801f1c15a1bba9e9c81c94ecb4974baf2bf59b7aa79fbf",
       "name": "ai_org",
       "service": "ai",
       "type": "skill-md",
@@ -173,7 +173,7 @@
     },
     {
       "description": "Read ai prometheus: Prometheus.",
-      "digest": "sha256:1110017926dc76e0349609106d61ad64db12a43b68bec60fa3b77ac0cb3e5d8f",
+      "digest": "sha256:8623d8b92347260f8daf1dd1b6e3d686f447ed74e29876b1206e246f309ef9d2",
       "name": "ai_prometheus",
       "service": "ai",
       "type": "skill-md",
@@ -181,7 +181,7 @@
     },
     {
       "description": "Read ai providers: List providers, List providers across tenants, Retrieve a provider.",
-      "digest": "sha256:400ae09ba2cb941629c4886adc76d87bc760532e8e94104704bd3722de73a971",
+      "digest": "sha256:9da0d76a728e92fb5747d7be3a7f109f14f04fa81c27f92b2b8ea9f297f8eebc",
       "name": "ai_providers",
       "service": "ai",
       "type": "skill-md",
@@ -189,7 +189,7 @@
     },
     {
       "description": "Read ai rag: Return every stored chunk of one file_id (full document context)..",
-      "digest": "sha256:7563819dbb0683b752fe644e79f5e549f6f655c5a1c910321b67e88411c2bed3",
+      "digest": "sha256:02fee9adaaaed596ba7af20b924bafe0dc65e9bfccc5fced2d2377d076ae252a",
       "name": "ai_rag",
       "service": "ai",
       "type": "skill-md",
@@ -197,7 +197,7 @@
     },
     {
       "description": "Read ai records: List records, Query (record), Query Second (record).",
-      "digest": "sha256:76bc6942a60c458e631d41be2bd65208f8a83c5679f16ea3102d95f20a0bb4e6",
+      "digest": "sha256:9a1513ad9a1c164f463af4c216a318190f83fecedbd888001c88dbeee7d308ef",
       "name": "ai_records",
       "service": "ai",
       "type": "skill-md",
@@ -205,7 +205,7 @@
     },
     {
       "description": "Read ai remote connections: List remote-connections, Retrieve a connection.",
-      "digest": "sha256:14994af3aedc1cbf74af1ffadc393c32503b41e9a606c7c628462041fd654272",
+      "digest": "sha256:6681d7aa5013cc590ceb29979eb3d4fdbb25109b6b9bea5f2a994fbf31b7943a",
       "name": "ai_remote-connections",
       "service": "ai",
       "type": "skill-md",
@@ -213,7 +213,7 @@
     },
     {
       "description": "Read ai router: The HTTP transport binding for the RESTful router-config nouns (/v1/ai/router/{policy,defaults,ledger,rewards,artifact-meta} and /v1/ai/org/settings[/list])., Lists the Zen and Enso routing catalogs: what each serves, its accounts and model health, and its version",
-      "digest": "sha256:81c1248acfe59e9d22624bb406c25d9419ddc63e3be52f1f88017b67a693ef61",
+      "digest": "sha256:747bc97d1bf063d945453f44092a5c0cfb6defa95416f89127082cb13d8cbf47",
       "name": "ai_router",
       "service": "ai",
       "type": "skill-md",
@@ -221,7 +221,7 @@
     },
     {
       "description": "Read ai routes: List routes, Retrieve a model-route.",
-      "digest": "sha256:0cc05443423a7934164faa2d69d9dffef60548db3f9252849d138568f5b1f369",
+      "digest": "sha256:f83efa01c3cd6e72d8569024f2d8d098e21de7e2b9aae4237d23b2976f2deb99",
       "name": "ai_routes",
       "service": "ai",
       "type": "skill-md",
@@ -229,7 +229,7 @@
     },
     {
       "description": "Read ai scales: List scales, List scales across tenants, Public (scale).",
-      "digest": "sha256:eb2a9047c8e31c79c2b65cb2881f14697e619fed69871a7f8a40c29f37de7d75",
+      "digest": "sha256:ae5bb59c1d4d91acc3b91d873ca2e7cf3fdcdcf66d7c95995d9759cd6f4d08c9",
       "name": "ai_scales",
       "service": "ai",
       "type": "skill-md",
@@ -237,7 +237,7 @@
     },
     {
       "description": "Read ai scans: List scans, Retrieve a scan.",
-      "digest": "sha256:2a4a84b482a2a6d4f3fa0fd17e98b1272a517f95ee8a5f3a482cd48319d9dcc5",
+      "digest": "sha256:90e6a2ff2ac801086ea732339b4a5e4465037dc739d0303f0781a8365b74057e",
       "name": "ai_scans",
       "service": "ai",
       "type": "skill-md",
@@ -245,7 +245,7 @@
     },
     {
       "description": "Read ai signin sessions: List signin-sessions, Duplicated (session), Retrieve a session.",
-      "digest": "sha256:9e1dad8fc06170ac6484aa71d363c01a77f96e5ba2134982fee6895fefe1b28d",
+      "digest": "sha256:944271fdddbef6ac61baf5c3186b024611ac24f8f81dcac1d7fcd04c7c2c971f",
       "name": "ai_signin-sessions",
       "service": "ai",
       "type": "skill-md",
@@ -253,7 +253,7 @@
     },
     {
       "description": "Read ai stores: List stores, List stores across tenants, Names (store).",
-      "digest": "sha256:1911ad8f45a9a1f14766e6b5b1b1b6ac8d6d439166859503688dbd35fff92136",
+      "digest": "sha256:6e5dbf412aa83f6caa6d8f4f0ddfc312398d7ceb04daeadcff69806e5b664114",
       "name": "ai_stores",
       "service": "ai",
       "type": "skill-md",
@@ -261,7 +261,7 @@
     },
     {
       "description": "Read ai system: System.",
-      "digest": "sha256:0c36ee88278daef7988260e3ed0d2a05b1240813198fdc5147ab6ee1aafab2cc",
+      "digest": "sha256:f12294496eb7048fcdcbb67b22e059957d7c47e84baf8a9c1dea6550c777f8cc",
       "name": "ai_system",
       "service": "ai",
       "type": "skill-md",
@@ -269,7 +269,7 @@
     },
     {
       "description": "Read ai tasks: List tasks, List tasks across tenants, Retrieve a task.",
-      "digest": "sha256:6c14237192a0c3a3d5d511cd7be57519b09f619c948c4a07401bfb94e456f1cf",
+      "digest": "sha256:a182c0f30b9c22ae00a0cf3005ced3e5f6cd1c680baa050cbc9cd5cf35d611ca",
       "name": "ai_tasks",
       "service": "ai",
       "type": "skill-md",
@@ -277,7 +277,7 @@
     },
     {
       "description": "Read ai templates: List templates, Retrieve a template.",
-      "digest": "sha256:c6c2acaab408fb5b587977dc61692450fddb52cdce86e46ef39d848fbb0bbad7",
+      "digest": "sha256:3e39dec479b024dbe2a7fb62c3e92cb2947f160906292606e67c729ada8f5172",
       "name": "ai_templates",
       "service": "ai",
       "type": "skill-md",
@@ -285,7 +285,7 @@
     },
     {
       "description": "Read ai traffic: Returns the PUBLIC live request-geo aggregate for the world.hanzo.ai \"Hanzo mode\" globe: WHERE requests to api.hanzo.ai are coming from, as country/region points with per-service-class counts, plus headline throughput rates..",
-      "digest": "sha256:fddd09d8fe003061acc3434ae099a3825ef6f024cd2af38c0820b4d6a31185bb",
+      "digest": "sha256:8e47ab05a48a4bb48f3ecdd9a798f233b2106ead2c688137ef1e3a0797179c2c",
       "name": "ai_traffic",
       "service": "ai",
       "type": "skill-md",
@@ -293,7 +293,7 @@
     },
     {
       "description": "Read ai training contribution: Training Contribution.",
-      "digest": "sha256:aa4ed83acdc1b7cade81f99462dc237d825df2669f33a7f18a0c7e542a5c42e2",
+      "digest": "sha256:8be41fe82edc9d99faaa6de97a6831dfcc3bea9e202cca78ea0a20bdab70d0b1",
       "name": "ai_training-contribution",
       "service": "ai",
       "type": "skill-md",
@@ -301,7 +301,7 @@
     },
     {
       "description": "Read ai usages: List usages, By User (usage), Cloud (usage).",
-      "digest": "sha256:1363c621b994bb54cd04b7de63242322a849213f1f8289685d6aebb1c883d410",
+      "digest": "sha256:42095e14312ec7ad605f343170d8dd15f37326a97e103687d6bcc71846d7e7b2",
       "name": "ai_usages",
       "service": "ai",
       "type": "skill-md",
@@ -309,7 +309,7 @@
     },
     {
       "description": "Read ai vectors: List vectors, List vectors across tenants, Retrieve a vector.",
-      "digest": "sha256:111f39e831f7c506710ed4474a67eddedc83fc4a52c1266489b1f68cd5c5ab1e",
+      "digest": "sha256:dc7a6c731fa0db220285fbf37cf1db6a64df112793da24df80f492a153dfb519",
       "name": "ai_vectors",
       "service": "ai",
       "type": "skill-md",
@@ -317,7 +317,7 @@
     },
     {
       "description": "Read ai version: Version.",
-      "digest": "sha256:ce54e1a3efe2cb89ec01c1604daaa99d967c75d1001bb8769287f8834294e5f6",
+      "digest": "sha256:27ff5e562661b4a8a3abbeb2c033d485fb2008d3cfeee29f1e5a75656a8c5b16",
       "name": "ai_version",
       "service": "ai",
       "type": "skill-md",
@@ -325,7 +325,7 @@
     },
     {
       "description": "Read ai videos: List videos, List videos across tenants, Retrieve a video.",
-      "digest": "sha256:610195e413412d71f9833d2e1b8a70c3f3ce16d149718fe46e6edcd8f44cf8a5",
+      "digest": "sha256:93f1adbc206e1c73893d8d65817eeb8dc8455839f8b6c16762571230be6040cb",
       "name": "ai_videos",
       "service": "ai",
       "type": "skill-md",
@@ -333,7 +333,7 @@
     },
     {
       "description": "Read ai workflows: List workflows, List workflows across tenants, Retrieve a workflow.",
-      "digest": "sha256:6014bc4c5f7fbc763c035dee938abed74321a67b22ab35686e1ff2d257e027cf",
+      "digest": "sha256:869f450cbc550e972ac154ca08a311892dda6b185a08cc16bd602aedceaaea84",
       "name": "ai_workflows",
       "service": "ai",
       "type": "skill-md",

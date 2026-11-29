@@ -3,7 +3,7 @@ package iam
 // web3.go hardens the Web3 challenge/verify HTTP surface in front of github.com/hanzoai/iam:
 //   - Accepts RFC 6749 snake_case and query-string OAuth2/PKCE parameters (client_id,
 //     redirect_uri, state, scope, nonce, code_challenge, code_challenge_method,
-//     response_type=code) alongside camelCase JSON fields across hanzo.id, hanzo.ai/pay,
+//     response_type=code) alongside camelCase JSON fields across hanzo.ai, hanzo.ai/pay,
 //     pay.hanzo.ai, and hanzo.app, preserving checkout query parameters on redirect_uri.
 //   - Normalizes chain names ("EVM" -> "evm", "Solana" -> "solana") and canonicalizes any
 //     legacy mixed-case EVM schema.Wallet rows before SQL lookup so repeat wallet sign-ins

@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read research actions: Answers the org's actions, newest first, each in its latest state with its hash..",
-      "digest": "sha256:bed782287a78f7fc5c73db083fff9b6822f0e73ec86cfcb56c3bc82c9c71886a",
+      "digest": "sha256:b66ff9c8d122c6d96c9bf68f7622697e6641953c83d4fb811a3912e145aee531",
       "name": "research_actions",
       "service": "research",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read research artifacts: Returns the caller org's research-diary feed newest-first — the snapshots and reports tied to its runs, as metadata and content addresses; the bytes themselves are fetched by hash., Fetch one recorded artifact's bytes by its content hash..",
-      "digest": "sha256:5e5bbd8ee97fefd49a5f50d8e2403f95aea4f1faa97a385101eeaf610027f4e4",
+      "digest": "sha256:421b652bc3bcf7fd8abdfcf4d7f9933c4963e4a80e8f032795538d8059ec3345",
       "name": "research_artifacts",
       "service": "research",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read research benchmarks: Returns the caller org's benchmark definitions — what each task is, which dataset it draws on under which licence, the splits it declares and the metric its authors score it by..",
-      "digest": "sha256:7efcdb350168153e673de1c9993b8334765494933606a828e988f76243c24689",
+      "digest": "sha256:e01dfcf19f556a0ff506d473af99dfec4fcb9dc3824139cac6e2b81540d357fa",
       "name": "research_benchmarks",
       "service": "research",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read research candidates: Returns the org's canonical EvolutionCandidates, newest sequence number first., Computes the multi-objective non-dominated Pareto frontier over active EvolutionCandidates with zero safety violations (HIP-1401 §4.1), maximizing verified_success and robust",
-      "digest": "sha256:18f4a4ab0fd37a65f9fc9ab67c7900e14f6a0d4f3ec80396f385c654cde3355e",
+      "digest": "sha256:a0b375dbfa9039d21ce32b84f2524b4df611b725e11978e5dba2dfc7747b83ae",
       "name": "research_candidates",
       "service": "research",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read research claims: Returns the org's canonical ResearchClaims newest-first..",
-      "digest": "sha256:b9d0ced9c1dd0f083076ef2f4d9c60c8702ef206360d8bf9fb33494cef9a0587",
+      "digest": "sha256:d29d488adb0e5b32f3de774ae87110d42cb5e4ed01da2fc9152a8be9d84cbe70",
       "name": "research_claims",
       "service": "research",
       "type": "skill-md",
@@ -53,7 +53,7 @@
     },
     {
       "description": "Read research commitments: Answers the org's commitments, newest first..",
-      "digest": "sha256:66378f76798dc7cd7c2d3dc305e0deb7516a5592e3018d2d16e1bc15b84a27e1",
+      "digest": "sha256:2712259ebdbf09f4db2e760dcb8a25f08e76bb800bb0b079e2be4e0e632baff4",
       "name": "research_commitments",
       "service": "research",
       "type": "skill-md",
@@ -61,7 +61,7 @@
     },
     {
       "description": "Read research compare: Reads two runs side by side and states FIRST the reasons they may not be compared — a different benchmark, a different split, different dataset bytes, or either run not established as complete..",
-      "digest": "sha256:63ae4b1fa49a641501544dd725c19f5c0b1723d6ea8366a21501395e64515299",
+      "digest": "sha256:f00ea64aca3dfd6515f4ed0d11b2efbf3a8aedd6826692a402f2fe1f4916e261",
       "name": "research_compare",
       "service": "research",
       "type": "skill-md",
@@ -72,7 +72,7 @@
     },
     {
       "description": "Read research decisions: Answers every version of the org's decisions, newest first, each with its ordinal and the version it supersedes..",
-      "digest": "sha256:7f32416ea732d1a8b35de410567c08ab0bd851a2c245da7f4536a17f7813de79",
+      "digest": "sha256:655a86b239a42fdf37d7ae130fa27a7070584d3b2295903a7a65f48388f70b6a",
       "name": "research_decisions",
       "service": "research",
       "type": "skill-md",
@@ -80,7 +80,7 @@
     },
     {
       "description": "Read research evaluations: Answers the org's evaluations, newest first, the latest filing of each Evaluation Run..",
-      "digest": "sha256:bcc93402d6a49bc0e5203c41f1f518edd14f1af86a2039ec568a1515b3d120cf",
+      "digest": "sha256:28a8c2cff222f15773b19e424e04823c248826bcf7b72391d9058a95f5f15772",
       "name": "research_evaluations",
       "service": "research",
       "type": "skill-md",
@@ -88,7 +88,7 @@
     },
     {
       "description": "Read research evidence: Answers one uri's versions, newest first (?uri=), or every uri's newest version, without content., Answers the decisions and evaluations whose depends names a uri (?hash= narrows to those that read that version), each with the hash it read and stale: true ",
-      "digest": "sha256:d59d522c3f4c2ddf23928748f7481595ca57e0932ffc69888424d782f2d3e397",
+      "digest": "sha256:ab0440dd711cf7f5d2ea6c768cd7e6033c451c71818684907ebf3691ff5a081f",
       "name": "research_evidence",
       "service": "research",
       "type": "skill-md",
@@ -99,7 +99,7 @@
     },
     {
       "description": "Read research experiments: Returns the caller org's CANONICAL experiments — the deterministic deduped view over the versioned history., Returns every retained version of an experiment stable id (`?id=<stable_id>`), ordered ascending by server `seq` so anyone can audit that a `pla",
-      "digest": "sha256:7d38fc8fe4517d61d419c3fb153ed2cbfd1d2410174c2bdac75e5e83939768aa",
+      "digest": "sha256:578b31292a21a0fcce29c990c4624e20921ab8661ea43f70f8bae778ceef26b5",
       "name": "research_experiments",
       "service": "research",
       "type": "skill-md",
@@ -110,7 +110,7 @@
     },
     {
       "description": "Read research hypotheses: Returns the org's pre-registered HypothesisRecords newest-first, each carrying its server-assigned sequence number so confirmatory run ordering is auditable..",
-      "digest": "sha256:0f716512674a7c28e4fb06835c5563f56c1ee49826612ea9036167e3fb6b3a76",
+      "digest": "sha256:25306fcac4e8ddda7421aff54d2da6c0338f3f47689f2969cf096716f73f57d2",
       "name": "research_hypotheses",
       "service": "research",
       "type": "skill-md",
@@ -118,7 +118,7 @@
     },
     {
       "description": "Read research papers: Returns the caller org's papers and the runs each cites..",
-      "digest": "sha256:f19bf39ff99470f5718ac9922f394c9809fad58de93dc25dec25a507012dc0e0",
+      "digest": "sha256:213e165337c6a515bd9ce989e2512a69cc398842c45504265b38d10e042aba8c",
       "name": "research_papers",
       "service": "research",
       "type": "skill-md",
@@ -129,7 +129,7 @@
     },
     {
       "description": "Read research projects: Returns every research project in the caller's org with its real totals — canonical and retained side by side — which is the ops board's \"every project + real totals\" view..",
-      "digest": "sha256:96fff8f7003b78f7389be6595671fb1395860b9f41c1a03a041307203456e204",
+      "digest": "sha256:1bf6a7195d6eb1609b9266ea9057b7c430eb54f36b2040a52159079974c23be6",
       "name": "research_projects",
       "service": "research",
       "type": "skill-md",
@@ -137,7 +137,7 @@
     },
     {
       "description": "Read research regressions: Returns the org's canonical HIP-1404 RegressionRecords newest-first..",
-      "digest": "sha256:74abb65693c5e6f6cf0d282f26e00e5baae7bf1e8c15d945000d80f83d9cbf42",
+      "digest": "sha256:8be1a6a04384ee5dbf2e92bc4c2ffd75ad829ccfa92b0db92c58ec743acabb41",
       "name": "research_regressions",
       "service": "research",
       "type": "skill-md",
@@ -145,7 +145,7 @@
     },
     {
       "description": "Read research runs: Returns the caller org's recorded executions with their derived completion..",
-      "digest": "sha256:cd18be7f90d772a4a58d694d9d12ea4808e1b36b06aa23be2c1d245aa54a90be",
+      "digest": "sha256:7ae1aa0bee6793ea495abcbf6270f8026d891978342f36654af0163294172a1c",
       "name": "research_runs",
       "service": "research",
       "type": "skill-md",
@@ -156,7 +156,7 @@
     },
     {
       "description": "Read research standard: Returns the HIP-1400 component conformance manifest for the research, evolution, evidence, and XP plane..",
-      "digest": "sha256:feca65da9d01ab310fa6bf1e12adb4548dcb2e62d09628df479be6e2172affa7",
+      "digest": "sha256:d2cd5abe4a56ca4f78cc4ccd4e88cb869554d6a77275a996b49b00133ac3338b",
       "name": "research_standard",
       "service": "research",
       "type": "skill-md",
@@ -164,7 +164,7 @@
     },
     {
       "description": "Read research studies: Returns the caller org's studies — the question each set of runs was run to answer and what it found..",
-      "digest": "sha256:251d3e7f0c775102918ad989af286514a3624383a36f7f0ff845ef0ed2f0d697",
+      "digest": "sha256:3afdaa10a9a8b064750a8d8df714a75a79501657eef0a8b01ae2a4727a87be50",
       "name": "research_studies",
       "service": "research",
       "type": "skill-md",
@@ -176,7 +176,7 @@
     },
     {
       "description": "Read research totals: Returns the caller org's headline aggregate plus a per-kind breakdown — the observatory's poll target..",
-      "digest": "sha256:4f4586b137d05bf3903ce30c80cff8492dff2a4557df0f8f17ea938bc751c8ec",
+      "digest": "sha256:804dbad63938772e443fee485e94540a5cdd3cde42dfa7c275c82e8b1af0822f",
       "name": "research_totals",
       "service": "research",
       "type": "skill-md",
@@ -184,7 +184,7 @@
     },
     {
       "description": "Read research xp: GetResearchXP computes the deterministic, non-transferable Hanzo XP read projection (HIP-1402) from canonical qualified EvolutionCandidates and independently replicated confirmatory ResearchClaims..",
-      "digest": "sha256:5a4b232ed29fea6951871bd1031d3a4166fc2cbbd3bd46d69fc22514974a6661",
+      "digest": "sha256:37523124b643a178fb6a1e8863033f17dd87e6cbef969f728a505ff2376aa0cb",
       "name": "research_xp",
       "service": "research",
       "type": "skill-md",

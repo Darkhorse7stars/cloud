@@ -438,7 +438,7 @@ var Apps = []App{
 	// The CI half of the delivery plane, beside /v1/deploy and /v1/git. It
 	// answers head ─build─▶ built ─pin─▶ declared ─reconcile─▶ running, a line
 	// that spans all three, so it belongs on the same host and the same identity
-	// rather than behind a gate of its own — where a valid hanzo.id bearer got a
+	// rather than behind a gate of its own — where a valid hanzo.ai bearer got a
 	// bare 401. The surface itself stays in hanzo.ai/ci, which is deployed
 	// standalone too; apps/ci mounts it rather than forking it.
 	{Name: "ci", Prefixes: []string{"/v1/ci"}},

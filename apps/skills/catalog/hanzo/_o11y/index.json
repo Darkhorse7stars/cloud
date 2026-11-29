@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read o11y alerts: Returns the org's current alerts., Reports whether the alert path's heartbeat is still arriving: the dead-man's switch for paging., Replay the alert records this process took.",
-      "digest": "sha256:b6104a209081b078d5f8ef404841ba5505762df1face0696012f128f13f6b358",
+      "digest": "sha256:66b024876cbb37e1558b50d2d80b90fa261ac3d63434166a2b1374acaf8744ed",
       "name": "o11y_alerts",
       "service": "o11y",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read o11y autocomplete: Lists the attributes usable as an aggregate target for the given telemetry and operator — what a filter builder offers after the aggregation is chosen., Lists the attribute keys available for filtering the given telemetry, each with its data type and wheth",
-      "digest": "sha256:f6531e96767f3bfcfc5220ca6e35fa7ed2a631af09e986f586f04303170be9da",
+      "digest": "sha256:1dcd450cddfff8c3e09d35ea045cca3f6831177c878676adbbdde495a17b67c9",
       "name": "o11y_autocomplete",
       "service": "o11y",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read o11y channels: Lists the org's notification channels., Returns one notification channel, by id..",
-      "digest": "sha256:fd6ddca76b6501dba5ee201981cc262009e18b3d77e03f100f51066483d407b0",
+      "digest": "sha256:68fd589ed7ea312d840883abc29a48f176c3cb3219c5fc5fd4db2d46fb1c6286",
       "name": "o11y_channels",
       "service": "o11y",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read o11y cloud integrations: Lists the cloud-integration accounts connected for the given provider., Returns one connected account for the given provider, by id., Lists the services metadata for one connected account of the given provider, by account id..",
-      "digest": "sha256:acfaac728252f5c13fd954211e36230001b3b2119914908ffed0a6b2229e12de",
+      "digest": "sha256:dc1b23ffd81d486562cc193294da1c2148d935ed8348f8e8615a219c55febe3c",
       "name": "o11y_cloud-integrations",
       "service": "o11y",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read o11y clusters: Lists the metric attribute keys Kubernetes clusters report, for building cluster filters., Lists the values one cluster attribute key has taken, for building cluster filters..",
-      "digest": "sha256:9bd2bb65ac44d52c9184ffb311ed96d0354498a65869cd8f7517bdc7a06f67cb",
+      "digest": "sha256:c30a6336fd9720dc00ed9ac2c887e6e161158f9570368115789ff4683154b686",
       "name": "o11y_clusters",
       "service": "o11y",
       "type": "skill-md",
@@ -53,7 +53,7 @@
     },
     {
       "description": "Read o11y daemonsets: Lists the metric attribute keys Kubernetes daemonsets report, for building daemonset filters., Lists the values one daemonset attribute key has taken, for building daemonset filters..",
-      "digest": "sha256:3d692ce962b2a9449970d32afc51c192f8267024c24f7afeb3cee7c7d77ba162",
+      "digest": "sha256:ca2c9dd4ee43224e6cdca5af8079f29e865019eee35113dd3f237c6958a299a9",
       "name": "o11y_daemonsets",
       "service": "o11y",
       "type": "skill-md",
@@ -61,7 +61,7 @@
     },
     {
       "description": "Read o11y dashboard views: Returns every saved view in the calling user's org..",
-      "digest": "sha256:276f8278eaebb3bbace8e321f470d08d683cd30ac8accc91a5ac1a752e1c4baf",
+      "digest": "sha256:167d590e5930506e8e40d8a6f6b99e6462fe5e1299b9afd31422f009813c55b3",
       "name": "o11y_dashboard-views",
       "service": "o11y",
       "type": "skill-md",
@@ -69,7 +69,7 @@
     },
     {
       "description": "Read o11y dashboards: Returns a page of v2-shape dashboards for the org., Returns a v2-shape dashboard., Returns the public-sharing config for a dashboard..",
-      "digest": "sha256:31dd7e1c4e7e30588d326caf8e4420e9af5c541e7a7226a1f1a0e13dcecd22cf",
+      "digest": "sha256:2292d717a2a316957838b3b53423d4b58dc666ba0ab47e3cdbf50fbd75349409",
       "name": "o11y_dashboards",
       "service": "o11y",
       "type": "skill-md",
@@ -77,7 +77,7 @@
     },
     {
       "description": "Read o11y deployments: Lists the metric attribute keys Kubernetes deployments report, for building deployment filters., Lists the values one deployment attribute key has taken, for building deployment filters..",
-      "digest": "sha256:41f45d50646ff5017e16c7c6210dac157c76023100e74b365c5cd6a2a84cbeb5",
+      "digest": "sha256:7a521c8da3684e6184b64ff502fef96323cac2b03acd03425fa2ef5f8b2e49cd",
       "name": "o11y_deployments",
       "service": "o11y",
       "type": "skill-md",
@@ -85,7 +85,7 @@
     },
     {
       "description": "Read o11y disks: Lists the storage disks the datastore reports, with their names and types..",
-      "digest": "sha256:003abbdb294523b888dc0ea9d1f676cb86756dbe5f009b43bf1800356cad56dc",
+      "digest": "sha256:39c52812efb7da1a3de61414a31538d1ca2e7637f13a9c68c44d7ca1438109e0",
       "name": "o11y_disks",
       "service": "o11y",
       "type": "skill-md",
@@ -93,7 +93,7 @@
     },
     {
       "description": "Read o11y downtime schedules: Lists all planned maintenance windows, optionally narrowed to the active ones or the recurring ones., Returns one planned maintenance window, by id..",
-      "digest": "sha256:0c8525e9971d8f5038c8d509e73abd576b7ac01164f4ea927759a9925c7c84f1",
+      "digest": "sha256:99c7ee249d2a551688aa9ef27a405961a86d342f4d9cbff354bde61fa099ea7f",
       "name": "o11y_downtime-schedules",
       "service": "o11y",
       "type": "skill-md",
@@ -101,7 +101,7 @@
     },
     {
       "description": "Read o11y errorfromerrorid: Returns one exception instance and the span it happened on, by its error id within a group at a timestamp..",
-      "digest": "sha256:a76323e4725ff5557bc8486f8715839cc9a8917d22a6f40ad02f1db7b7aa48b4",
+      "digest": "sha256:5247d3db6d8c5f03b1126d90830ceb621a507a5403cbaf4469d1dc234fa36ec4",
       "name": "o11y_errorfromerrorid",
       "service": "o11y",
       "type": "skill-md",
@@ -109,7 +109,7 @@
     },
     {
       "description": "Read o11y errorfromgroupid: Returns the representative exception instance of a group at a timestamp, and the span it happened on..",
-      "digest": "sha256:c6dbdb82d6fdb239d64342958e73c41346bc7e72f0e7ab2f5a6c68c9098206bb",
+      "digest": "sha256:1d460d5764f87a5d0f944354a4d3b5d627510b57bc4a12be6c703fabea1d152f",
       "name": "o11y_errorfromgroupid",
       "service": "o11y",
       "type": "skill-md",
@@ -117,7 +117,7 @@
     },
     {
       "description": "Read o11y errortracking: Lists the caller's org's grouped error issues (by fingerprint) with status, level, counts and first/last-seen., Returns one grouped issue with its latest occurrence sample..",
-      "digest": "sha256:65f40602d2358330bd362da577b503f71a0c081088f797009d7ade4e5092e73f",
+      "digest": "sha256:882cabbc801de65c387e60eda71c5eaf63797d82c61471e8894e05fe7f1e97fd",
       "name": "o11y_errortracking",
       "service": "o11y",
       "type": "skill-md",
@@ -125,7 +125,7 @@
     },
     {
       "description": "Read o11y explorer: Lists the caller's org's saved explorer views, optionally narrowed to one source page, name or category., Returns one saved explorer view by id..",
-      "digest": "sha256:2fd6104e3cb4327dbe5a43a0d0a5253ea42a6753dae73d7811038cce7489e92f",
+      "digest": "sha256:35d4d150c9ccecca4cee357243ed774e93c4de310bcd956b64a7bb540179c872",
       "name": "o11y_explorer",
       "service": "o11y",
       "type": "skill-md",
@@ -133,7 +133,7 @@
     },
     {
       "description": "Read o11y features: Returns the supported feature flags and their resolved values for the caller's org..",
-      "digest": "sha256:6f649077c5b0e2a67324d1a089d99711cd331ce67dc4db4bfad6fd7c5dd42a76",
+      "digest": "sha256:1549f07fb91ae44afd16baa1fec8b7a8e3b35346b56a9130e71264c8a17a49ed",
       "name": "o11y_features",
       "service": "o11y",
       "type": "skill-md",
@@ -141,7 +141,7 @@
     },
     {
       "description": "Read o11y fields: Returns the telemetry field keys matching the selector — the signal's fields grouped by name, and whether the catalog is complete., Returns the values one telemetry field has taken — string, bool, number and related values — and whether the value list is complet",
-      "digest": "sha256:644504266105abc773d08e1bbcfc7bbb168647593668ea1f8791f09bf246617d",
+      "digest": "sha256:4bde92114703023a06c634aff0a6dd330e0b96c68c0ea524e353278c723c5556",
       "name": "o11y_fields",
       "service": "o11y",
       "type": "skill-md",
@@ -149,7 +149,7 @@
     },
     {
       "description": "Read o11y filter suggestions: Suggests attribute keys and example filter queries for the query builder, seeded by what the org's own telemetry carries..",
-      "digest": "sha256:b5364e30359547a6a9d9839d7d8761973fd33b02e42774938c724949444f9abf",
+      "digest": "sha256:381b6e9ad8a0da200d5357da722f06cec0b8126ba9f9d590a319fba86abb1eae",
       "name": "o11y_filter-suggestions",
       "service": "o11y",
       "type": "skill-md",
@@ -157,7 +157,7 @@
     },
     {
       "description": "Read o11y gateway: Lists the workspace's ingestion keys, paginated., Lists the workspace's ingestion keys whose name matches the search, paginated..",
-      "digest": "sha256:4dfbb3c97768ec1bd43c6d90a080e72236a23cf3613d822af32bb00bdf4e255a",
+      "digest": "sha256:7501bea06ab881bbcd3bbb2645bacf577614796c940ddc577504cb82cdfa5c8b",
       "name": "o11y_gateway",
       "service": "o11y",
       "type": "skill-md",
@@ -165,7 +165,7 @@
     },
     {
       "description": "Read o11y global: Returns the deployment's global configuration: its public endpoints and which identity providers are enabled..",
-      "digest": "sha256:7240d0d597eb4882396d23d75c2e89eeab0eb3e30b7876166e46791f8d9e49fe",
+      "digest": "sha256:938ea4a6cf318109ff6551acdfa60f549037d901dd80ef1ed081d5c81118a370",
       "name": "o11y_global",
       "service": "o11y",
       "type": "skill-md",
@@ -173,7 +173,7 @@
     },
     {
       "description": "Read o11y health: Reports service health..",
-      "digest": "sha256:2a47b8da6406bf53b4bd2ca46c5ff44cf006b53d3bf3622d98701d05da82a13d",
+      "digest": "sha256:9d5b39b5805060b51c3102bc211f108b4b892f069af1e9e4f75a8f5ad904327b",
       "name": "o11y_health",
       "service": "o11y",
       "type": "skill-md",
@@ -181,7 +181,7 @@
     },
     {
       "description": "Read o11y healthz: Health of the observability runtime's services.",
-      "digest": "sha256:79840a0aa028aee1360d8468ed389a1dc52d1e031b87d80558da38d28fac238a",
+      "digest": "sha256:4763d28efa8197cc7ba154c75520e4730f75402d94583ee40d75203558f1eef9",
       "name": "o11y_healthz",
       "service": "o11y",
       "type": "skill-md",
@@ -189,7 +189,7 @@
     },
     {
       "description": "Read o11y hosts: Lists the metric attribute keys hosts report, for building host filters — each with its data type and whether it is a materialized column., Lists the values one host attribute key has taken, for building host filters — string, number and bool values in their own ",
-      "digest": "sha256:07434ebce3346d2e5cd8918c8b3e5872609d5ad0534f07b854a2544cd74550dc",
+      "digest": "sha256:db9f944e129407a451128607c73d603e333aad80e45b1b9c986f8df42e262808",
       "name": "o11y_hosts",
       "service": "o11y",
       "type": "skill-md",
@@ -197,7 +197,7 @@
     },
     {
       "description": "Read o11y infra monitoring: Reports whether the metrics and attributes an infra-monitoring section needs are being received — for each collector receiver or processor involved, what is present and what is missing, with a user-facing message and a docs link per missing piece..",
-      "digest": "sha256:22a35320a64a1c4cedfb988f84969b405ce7b8064e0d50b848ce85efef023ea0",
+      "digest": "sha256:09771d20bd0cd29f9b3b285779470f2d8d5aa3ef6058c3c30d6ae26b4922cfd7",
       "name": "o11y_infra-monitoring",
       "service": "o11y",
       "type": "skill-md",
@@ -205,7 +205,7 @@
     },
     {
       "description": "Read o11y infra onboarding: Reports how far Kubernetes infra onboarding has progressed: which metric families have arrived and, per pod, which required metadata labels are present..",
-      "digest": "sha256:f73daed309455ed971c71b3dbd3a6ee09b59e17668ae7206aae86e3b72e327c0",
+      "digest": "sha256:dc3f000bf904efb5dde96824e1bdc6f065f034566553d000b6b364088d03f42e",
       "name": "o11y_infra-onboarding",
       "service": "o11y",
       "type": "skill-md",
@@ -213,7 +213,7 @@
     },
     {
       "description": "Read o11y integrations: Lists the available integrations and whether each is installed in the caller's org, optionally narrowed to installed or not-installed., Returns one integration's full detail — its overview, configuration steps, collected data and assets — together with its",
-      "digest": "sha256:8ae28f459b0c9edd228585a9c67a2993315ad184c74b26fa8a77b807e0c7d032",
+      "digest": "sha256:65fa5d8e0958f1077c1396d22b00d564f84070b1bdf72498b6417a93ed71c09a",
       "name": "o11y_integrations",
       "service": "o11y",
       "type": "skill-md",
@@ -221,7 +221,7 @@
     },
     {
       "description": "Read o11y jobs: Lists the metric attribute keys Kubernetes jobs report, for building job filters., Lists the values one job attribute key has taken, for building job filters..",
-      "digest": "sha256:6c61b8e225116fb8631ffe4daf8e47f03ba0e5da0d1bcc6331bcbe6821f26684",
+      "digest": "sha256:41f79c66b6873a53a3ec50805d420d40e45357be0d80e3eaaf6408accc773096",
       "name": "o11y_jobs",
       "service": "o11y",
       "type": "skill-md",
@@ -229,7 +229,7 @@
     },
     {
       "description": "Read o11y licenses: Lists the org's licenses., Activates the enterprise license..",
-      "digest": "sha256:674905138b512b019ce04e041ebccf9589b9bc838456023aac75e6de09ded997",
+      "digest": "sha256:88ae64c1b4fe92154404b03cc2a3c153648fcb7ecc77dc31687db414618d4ea2",
       "name": "o11y_licenses",
       "service": "o11y",
       "type": "skill-md",
@@ -237,7 +237,7 @@
     },
     {
       "description": "Read o11y livez: Liveness of the observability process.",
-      "digest": "sha256:e2afee4286cf97f69ab57b455119748a0dfc1f04e50884b0aeb7233bade33607",
+      "digest": "sha256:46b4d800a996e6c001fc5e2bfc33236c1d5a7a61312871929496f882f52fffd2",
       "name": "o11y_livez",
       "service": "o11y",
       "type": "skill-md",
@@ -245,7 +245,7 @@
     },
     {
       "description": "Read o11y llm: Lists human annotations on traces and observations, optionally scoped to one review queue., Lists gen_ai spans as LLM observations — each an LLM call with its model, token counts, cost and latency projected from gen_ai.* attributes, newest first, over the query win",
-      "digest": "sha256:6e5ea78fc0ceac61e976c8eeb8c99424ad69fee5169dd8ec15051f1710da4ecb",
+      "digest": "sha256:245392458587ec8a477f837218157f571063becdc697ec5d57d843790423ab78",
       "name": "o11y_llm",
       "service": "o11y",
       "type": "skill-md",
@@ -253,7 +253,7 @@
     },
     {
       "description": "Read o11y llm pricing rules: Returns the LLM pricing rules for the caller's org, with pagination and an optional search and override filter., Returns a single LLM pricing rule by id..",
-      "digest": "sha256:06ec9a1d68e1740f2e0fb9f598672b233c5397b6df5a6b2673ae296516e8548a",
+      "digest": "sha256:b38de9e69dfa81933944ddd8c26f8f6a631cf2f847406a1f9b73f05306f9be6f",
       "name": "o11y_llm-pricing-rules",
       "service": "o11y",
       "type": "skill-md",
@@ -261,7 +261,7 @@
     },
     {
       "description": "Read o11y login: Report why an observability sign-in did not complete.",
-      "digest": "sha256:4132fb7625e6779af065606e24d0551dbd66300faad6a1106b1f18fa3809fd38",
+      "digest": "sha256:b7f66acf1fd515ad5401bc2f85b3470f1c07de0e565a658a7925b87b80c9130e",
       "name": "o11y_login",
       "service": "o11y",
       "type": "skill-md",
@@ -269,7 +269,7 @@
     },
     {
       "description": "Read o11y logs: Returns the most recent log records in the query window, newest first — each record an open object carrying its nanosecond timestamp and whatever fields the record was ingested with., Returns the logs aggregate buckets for the query window., Returns the log field ",
-      "digest": "sha256:f2b56307cf0b82705f482d4f836ba59b1b7aab9ed52d83c88576cc97fce9e562",
+      "digest": "sha256:0cea1a3309b4cdf69b34b920bb588070fbb542146e457628c20a5b97305a8a58",
       "name": "o11y_logs",
       "service": "o11y",
       "type": "skill-md",
@@ -277,7 +277,7 @@
     },
     {
       "description": "Read o11y metric: Serves the OLDER /metric/metric_metadata route..",
-      "digest": "sha256:b18b09afd0c8166df03b33e150fbcf5ae7aa8df7b6aa1f09ed7303e13458f4b2",
+      "digest": "sha256:bc300fe38d31d1a4bee0a7f543234cb4632f04611c79cc6557ce60e18e73b5f1",
       "name": "o11y_metric",
       "service": "o11y",
       "type": "skill-md",
@@ -285,7 +285,7 @@
     },
     {
       "description": "Read o11y metric reduction rules: Lists the org's metric volume-control (label reduction) rules, pageable and sortable by name, volume or recency., Returns total ingested vs retained series and samples and the estimated monthly savings across all volume-control rules., Returns in",
-      "digest": "sha256:c6ca732e8fb32a4227ef4b53dac934602d835a4bdbf5e3f13c81396d29d8ad3b",
+      "digest": "sha256:1d96370092da3933f49e103488c22834b9b4085a7990ffb5954d93350f4d5654",
       "name": "o11y_metric-reduction-rules",
       "service": "o11y",
       "type": "skill-md",
@@ -293,7 +293,7 @@
     },
     {
       "description": "Read o11y metrics: Lists the distinct metric names seen in a time range, each with its description, type, unit, temporality and monotonicity., Lists the alert rules that reference a metric., Returns one metric's attribute keys, each with its unique values and their count..",
-      "digest": "sha256:cdf5fca49c38deb1e6ea8acfae61e6a3dccda938cae3f2c35154513cf4ae5e32",
+      "digest": "sha256:39c7c0f0375f3d9629a39c977e65be24c68b9d846569d1bcf86c75fd1a57bc9c",
       "name": "o11y_metrics",
       "service": "o11y",
       "type": "skill-md",
@@ -301,7 +301,7 @@
     },
     {
       "description": "Read o11y namespaces: Lists the metric attribute keys Kubernetes namespaces report, for building namespace filters., Lists the values one namespace attribute key has taken, for building namespace filters..",
-      "digest": "sha256:4e0cc729ced0d1ba4d96a45e65d91761a5503dbd05808e9a8ab8d32b2d2d2cd7",
+      "digest": "sha256:df86daad9d19f4f7b2027b0ba6f29874332ae2bd842d76ffcf700e35f9f7a486",
       "name": "o11y_namespaces",
       "service": "o11y",
       "type": "skill-md",
@@ -309,7 +309,7 @@
     },
     {
       "description": "Read o11y nextpreverrorids: Returns the ids of the exception instances immediately after and before a given one within its group — the paging cursor the error detail view walks..",
-      "digest": "sha256:ed2808e597b5f6459e43e499fe2092f4f730aff00a3bd6376182bc78564ba035",
+      "digest": "sha256:1ae424c81129036ad4448e6d8889188560498009adc85b634e66cbe945ef2f41",
       "name": "o11y_nextpreverrorids",
       "service": "o11y",
       "type": "skill-md",
@@ -317,7 +317,7 @@
     },
     {
       "description": "Read o11y nodes: Lists the metric attribute keys Kubernetes nodes report, for building node filters., Lists the values one node attribute key has taken, for building node filters..",
-      "digest": "sha256:547bb080de49a5543c4fc9919dcc76c1553cfe30faabd4938b71613f47ec0d2b",
+      "digest": "sha256:9808eb2f51941f9115fb19cbdefe841e31a2efaab7d77df93fa2b8de5c2dc30d",
       "name": "o11y_nodes",
       "service": "o11y",
       "type": "skill-md",
@@ -325,7 +325,7 @@
     },
     {
       "description": "Read o11y org: Lists every org-scoped preference, each with its current and default value., Returns one org-scoped preference, by name..",
-      "digest": "sha256:1108513dbc18e75670b060202e0a96566b60d1e46e75cd0f08ead8f38ad5a615",
+      "digest": "sha256:d73cdde3385240a739b0be5f70ccce9a38f55f44ac981a16f9496711c88ce6cd",
       "name": "o11y_org",
       "service": "o11y",
       "type": "skill-md",
@@ -333,7 +333,7 @@
     },
     {
       "description": "Read o11y orgs: Returns the caller's own organization., Returns the org's quick filters for every signal — the attribute shortlists its explorers offer as one-click filters., Returns the org's quick filters for one signal — traces, logs, metrics, exceptions or api_monitoring..",
-      "digest": "sha256:2a93549bd06562cfaf09c95952b32d37cdd86ce1e8544a4f4075f2266e4dfef8",
+      "digest": "sha256:b22cb2d7e15c0274a3c8aa59edb675fb1ba297b83e16e62555ee85ef1f77d655",
       "name": "o11y_orgs",
       "service": "o11y",
       "type": "skill-md",
@@ -341,7 +341,7 @@
     },
     {
       "description": "Read o11y pods: Lists the metric attribute keys Kubernetes pods report, for building pod filters., Lists the values one pod attribute key has taken, for building pod filters..",
-      "digest": "sha256:01e378864d690751cac9c10cff8bb8b13a721ce51df70753b3f63092045ec486",
+      "digest": "sha256:22c094ea3e8ff1f91980e87f661fb6bc5a2c5fd90115815935408ae3a41cc11a",
       "name": "o11y_pods",
       "service": "o11y",
       "type": "skill-md",
@@ -349,7 +349,7 @@
     },
     {
       "description": "Read o11y processes: Lists the metric attribute keys processes report, for building process filters., Lists the values one process attribute key has taken, for building process filters..",
-      "digest": "sha256:c771fa754b66244efeb1e81332c2831d5e69c0bffebdf0225282c791896e1cec",
+      "digest": "sha256:f4b449330c3da5d1fe25cfa0bc2456a0e599d9c134e443e93b3ddc3e1b25783d",
       "name": "o11y_processes",
       "service": "o11y",
       "type": "skill-md",
@@ -357,7 +357,7 @@
     },
     {
       "description": "Read o11y product: Returns one product's RED series — request rate, errors, p50 and p95 latency — for the caller's org, plus that org's LLM usage rollup over the same window..",
-      "digest": "sha256:a9a699d72059c94a6522786139034e306c55adcf833d66e311e4eb970220be86",
+      "digest": "sha256:ad796ea3161aa8249b67d18a8a64a25fe1e769c9ad3080dd645973ec422ca204",
       "name": "o11y_product",
       "service": "o11y",
       "type": "skill-md",
@@ -365,7 +365,7 @@
     },
     {
       "description": "Read o11y public: Returns the sanitized dashboard data for public access — the read a shared dashboard's public page makes., Returns the query-range result for one widget of a public dashboard..",
-      "digest": "sha256:bdf177df13bc487752a6489af51c0b0edebae71f955d62195791b438e7195bc0",
+      "digest": "sha256:3f4d704b8b9105e6f9c2493f7697699857601155c684e2feb95551326dd60632",
       "name": "o11y_public",
       "service": "o11y",
       "type": "skill-md",
@@ -373,7 +373,7 @@
     },
     {
       "description": "Read o11y pvcs: Lists the metric attribute keys persistent volume claims report, for building volume filters., Lists the values one persistent-volume-claim attribute key has taken, for building volume filters..",
-      "digest": "sha256:0e06bcfc33ff5d5ae0fc0f6ccee0115d24c449e4fdd659bf91e8db73c7cddf53",
+      "digest": "sha256:2411170c2632093ab7aecd65482d1090207876c057cc622b0a4c86d6043d5fdd",
       "name": "o11y_pvcs",
       "service": "o11y",
       "type": "skill-md",
@@ -381,7 +381,7 @@
     },
     {
       "description": "Read o11y query: Evaluates one instant PromQL query against the org's metrics and returns the result at a single point in time..",
-      "digest": "sha256:b737839b61a8ded56251d097bdb33e0b83db7aa4c452af1fada541b78a02c594",
+      "digest": "sha256:5a6ff6cc90dc8ac12a9621cef770c7b0ddad07659e03133efbc57e6b707966dd",
       "name": "o11y_query",
       "service": "o11y",
       "type": "skill-md",
@@ -389,7 +389,7 @@
     },
     {
       "description": "Read o11y query progress: Watch one running query's progress.",
-      "digest": "sha256:d9206493bbab9c21e2146ef7e99ec3043dd83e284bfd5a875808b714b97081be",
+      "digest": "sha256:43f92846dbaad225cb3a1b90b4cf6df43e32bd27c9bd17cb25dec7a80bc4302c",
       "name": "o11y_query-progress",
       "service": "o11y",
       "type": "skill-md",
@@ -397,7 +397,7 @@
     },
     {
       "description": "Read o11y query range: Runs a Prometheus-style range query over metrics — the legacy read that predates the v5 querier — and returns the matrix, vector or scalar the query resolved to..",
-      "digest": "sha256:16fb01e18397f0112d36fcc68b070976eb06555ac993a5d64927f066748c2cc4",
+      "digest": "sha256:d09a0081f99b700bd5c8a308cce7219d6cd1feb975b395c106841b7524d083c5",
       "name": "o11y_query-range",
       "service": "o11y",
       "type": "skill-md",
@@ -405,7 +405,7 @@
     },
     {
       "description": "Read o11y readyz: Readiness of the observability runtime to serve.",
-      "digest": "sha256:8030440b7369711cc3f34c031d868097442264f45fca788c11f94a00a1a48afa",
+      "digest": "sha256:de514118397bb3907af1907360046c0c711bdaa5f690a6a74889733b07b837c5",
       "name": "o11y_readyz",
       "service": "o11y",
       "type": "skill-md",
@@ -413,7 +413,7 @@
     },
     {
       "description": "Read o11y reviews: Returns a page of the caller org's human-review queues, newest first, narrowed to the caller's project., Returns one review queue with its pending and completed counts and its first page of items., Returns a page of one review queue's items, newest first, optio",
-      "digest": "sha256:87425c25d7c0d2478c847376c632a801dc66526abc311c1e8b1c2e4b21cdf04a",
+      "digest": "sha256:c63c9f80cbfa6981e2d9382f7909fd4f1892af6f3e0cff71d224f414f1ef6295",
       "name": "o11y_reviews",
       "service": "o11y",
       "type": "skill-md",
@@ -421,7 +421,7 @@
     },
     {
       "description": "Read o11y roles: Lists every role in the caller's org — the managed ones the platform seeds and the custom ones its admins created., Returns one role with the transaction groups it grants..",
-      "digest": "sha256:c4efcf9e9cb1e07c72d6b170b083361af5957be072abb775aace82ee2a809f31",
+      "digest": "sha256:746421f39af16a137fb0ba9640eaac8c1d0802f905a0a18cb5ffdddc9afd9806",
       "name": "o11y_roles",
       "service": "o11y",
       "type": "skill-md",
@@ -429,7 +429,7 @@
     },
     {
       "description": "Read o11y route policies: Lists the org's route policies., Returns one route policy, by id..",
-      "digest": "sha256:5fce6c94e7199855de0ebd91c67c967cf82319bea73860f4f86d860fb28e144a",
+      "digest": "sha256:6de00c6ae870cf9fd6d52de8daaf009d006f9e04060302a692de4dba3c771889",
       "name": "o11y_route-policies",
       "service": "o11y",
       "type": "skill-md",
@@ -437,7 +437,7 @@
     },
     {
       "description": "Read o11y rules: Lists all alert rules with their current evaluation state., Returns one alert rule with its evaluation state, by id., Returns the distinct label keys present in a rule's history entries over the selected range, for building history filters..",
-      "digest": "sha256:4116982487b0e56c2559e1d4f2e5a9cf819c3cc35a2421959bfb1eee509908b4",
+      "digest": "sha256:6cab64da5ae21889318be20b31ab0d8300e76ba49312e39042c2043f36d020f6",
       "name": "o11y_rules",
       "service": "o11y",
       "type": "skill-md",
@@ -445,7 +445,7 @@
     },
     {
       "description": "Read o11y sentinel: Returns one captured error event of a project, by its id., Lists the caller's org's grouped error issues, optionally narrowed to one project and one time window, and filtered by status, level, environment, service, a free-text query and a sort., Returns one gr",
-      "digest": "sha256:b5e584545b85a31994afa4c2ac3d70411a1b3901ef811e6d0a94a25ef32a9366",
+      "digest": "sha256:763fe6274ac80cf57ba13f9aad2e97a93b4cd3aabdb82532fa280fba242fe652",
       "name": "o11y_sentinel",
       "service": "o11y",
       "type": "skill-md",
@@ -453,7 +453,7 @@
     },
     {
       "description": "Read o11y service accounts: Lists the caller's org's service accounts., Returns the calling service account itself, with the roles it holds — the self-inspection read for a key-authenticated caller., Returns one service account with the roles it holds..",
-      "digest": "sha256:9de118d1468cdf2989006abe67f8f9796411c2d25a870174b7cf3f7660e05935",
+      "digest": "sha256:2c0d8fb3e8aabd4abdd9e10459129b4bef42dc4191e2be21be4fde040136cf08",
       "name": "o11y_service-accounts",
       "service": "o11y",
       "type": "skill-md",
@@ -461,7 +461,7 @@
     },
     {
       "description": "Read o11y services: Lists the name of every service the trace store holds, with no window applied — the complete catalog, for pickers and autocomplete..",
-      "digest": "sha256:e8457216a1fbbe20f89ef211fa9c75bd5d6f77e20c60e470936b1a1d5ac6806b",
+      "digest": "sha256:7c96e6c0b82ec1527b25da67ddc7cb0656faf70eaaa8c486e9779e8afe4bfdd4",
       "name": "o11y_services",
       "service": "o11y",
       "type": "skill-md",
@@ -469,7 +469,7 @@
     },
     {
       "description": "Read o11y sessions: List the caller org's LLM sessions.",
-      "digest": "sha256:c159c2ffdeea71a86f6b88f0a6537759808db76ee041eab216e631e3b8e8c991",
+      "digest": "sha256:ad7985bf8e5d76d4b12856052d2c1ddedf654645314441a6a7f6d8647aed9d36",
       "name": "o11y_sessions",
       "service": "o11y",
       "type": "skill-md",
@@ -477,7 +477,7 @@
     },
     {
       "description": "Read o11y settings: Returns apdex settings for the named services., Returns the org's current retention policy: default TTL, custom per-label rules, and cold-storage settings where configured..",
-      "digest": "sha256:3582b4ea67aaa557b0ef8794dd33949671575884711605f73e574853ec2974c8",
+      "digest": "sha256:260ae1c22d72d0668f3b5b3d9a952c11f371582b5f61aa0bd1b457f927cea171",
       "name": "o11y_settings",
       "service": "o11y",
       "type": "skill-md",
@@ -485,7 +485,7 @@
     },
     {
       "description": "Read o11y span mapper groups: Lists the caller's org's mapping groups, optionally only the enabled ones., Lists the mappers belonging to one group, in the order they are applied..",
-      "digest": "sha256:e0567beb3781a6f3bad8e1a28080a28e59550c55bec9590e47b4bb33e5625fd7",
+      "digest": "sha256:c21753ab5cf36d9825795b69fec78f9032225c08fe762fdb49b03617525af804",
       "name": "o11y_span-mapper-groups",
       "service": "o11y",
       "type": "skill-md",
@@ -493,7 +493,7 @@
     },
     {
       "description": "Read o11y statefulsets: Lists the metric attribute keys Kubernetes statefulsets report, for building statefulset filters., Lists the values one statefulset attribute key has taken, for building statefulset filters..",
-      "digest": "sha256:43212c6a4004cb8ce0e78d151db1047359c017abcc6db11ca4781cffd8a1a6f7",
+      "digest": "sha256:b4866cc45c906296ed49e98852c97875228de71492e7f779419b0f0796224373",
       "name": "o11y_statefulsets",
       "service": "o11y",
       "type": "skill-md",
@@ -501,7 +501,7 @@
     },
     {
       "description": "Read o11y stats: Returns the collected usage statistics for the caller's org, as the stats reporter aggregates them — a map whose keys are the reporter's own counter names..",
-      "digest": "sha256:d68b00f84ee0904cefe7aa915d668164c9eec224f84560b42865fc1947043b15",
+      "digest": "sha256:ceb1001eed8fa79b4f831d734241985a0ff88cf0daabddae685e335ad6f7dcba",
       "name": "o11y_stats",
       "service": "o11y",
       "type": "skill-md",
@@ -509,7 +509,7 @@
     },
     {
       "description": "Read o11y status: Reports whether a product's service is live: an in-cluster health probe with its measured latency, fused with the per-replica up inventory..",
-      "digest": "sha256:5e5c34541917af6b04abff4b0205fdae625f10b0f8f21fe02b14c039c6f1b780",
+      "digest": "sha256:6e2b6ccec2a4808a1df4dfc6ed70b983d6289727ca5c66a7901f1b0914645fe9",
       "name": "o11y_status",
       "service": "o11y",
       "type": "skill-md",
@@ -517,7 +517,7 @@
     },
     {
       "description": "Read o11y summary: Reports whether the platform is up..",
-      "digest": "sha256:dbce9c3d9c56bc3ce6e7620c66bd476bf802e898c36d4291a82f527453e4b731",
+      "digest": "sha256:ecfc00a45d448a311d0a02e166ab6fce3f704a0b10e4aec3e366c8c1e4a1a44f",
       "name": "o11y_summary",
       "service": "o11y",
       "type": "skill-md",
@@ -525,7 +525,7 @@
     },
     {
       "description": "Read o11y trace funnels: Lists the caller's org's funnels, each with its steps and who last touched it., Returns one funnel with its steps..",
-      "digest": "sha256:763df6f455dbb98cf48f885eaac2e1a42d1b6772ea274e11b18f8123c9c17cb1",
+      "digest": "sha256:d8e3be296d381b6d3528b473fb5c632dbd9906d9af478fc032fced9d901cd8a9",
       "name": "o11y_trace-funnels",
       "service": "o11y",
       "type": "skill-md",
@@ -533,7 +533,7 @@
     },
     {
       "description": "Read o11y traces: Lists the caller org's recent traces — one row per trace with its span count and wall-clock duration, most recently active first., Returns the trace field catalog: the span fields already selected as indexed columns, and the interesting ones seen in the data tha",
-      "digest": "sha256:4195c43ac3f9850fb59b876af5e073039ae9658fe8f8a67aa1be7572e3c12520",
+      "digest": "sha256:6bd62097d194588f0262954a5c82a9f2bfa42b854ed50faf9f08d25e9cf8e48e",
       "name": "o11y_traces",
       "service": "o11y",
       "type": "skill-md",
@@ -541,7 +541,7 @@
     },
     {
       "description": "Read o11y usage: Returns ingestion usage counts bucketed over the requested window, optionally narrowed to one service..",
-      "digest": "sha256:43e83103370a3f5b477b91cfb07bf40b2ccb261db4d3e046381c432877ac1446",
+      "digest": "sha256:2fa37e86fb566fc2fd68f5869bc86fe437ee77c31ebc685512a049f866d9c3be",
       "name": "o11y_usage",
       "service": "o11y",
       "type": "skill-md",
@@ -549,7 +549,7 @@
     },
     {
       "description": "Read o11y user: Lists every preference of the calling user, each with its current and default value., Returns one preference of the calling user, by name..",
-      "digest": "sha256:66b740fb7714cf891fef2a0bd0e273c0de7636ad03261e13d834ea3cfe8c7434",
+      "digest": "sha256:c1da27df6550d93c11fef6f411ed3e318c5aaf411f67733b8081ad2e3eb6c933",
       "name": "o11y_user",
       "service": "o11y",
       "type": "skill-md",
@@ -557,7 +557,7 @@
     },
     {
       "description": "Read o11y users: Returns the calling user together with every role they hold., Is dashboardListV2 personalized for the calling user: each dashboard carries the caller's pinned state, and pinned dashboards float to the top of the requested ordering..",
-      "digest": "sha256:90241cede4f3fe14dab04812151f890f54b711970e8bd2e141ec1609772eaf65",
+      "digest": "sha256:d6783d1fa95ccebb2e9e2694bd03168225d018de12c005c3f75094be9d7e20ab",
       "name": "o11y_users",
       "service": "o11y",
       "type": "skill-md",
@@ -565,7 +565,7 @@
     },
     {
       "description": "Read o11y version: Reports the running build: its version, whether an enterprise edition is present (\"N\" in this build), and whether first-user setup has completed..",
-      "digest": "sha256:1109beb33fb5b9e8f6ad5a9fb4e3d9492ab5fe299bb48609d382d1bb43be6cdb",
+      "digest": "sha256:5c43635483d16b5c47423146ffab393e78711afbf62ade45538fcc982c22e97e",
       "name": "o11y_version",
       "service": "o11y",
       "type": "skill-md",
@@ -573,7 +573,7 @@
     },
     {
       "description": "Read o11y zeus: Returns the deployment's host info from Zeus..",
-      "digest": "sha256:cc5947f74e491790522017ef97ce57a14a2f5f109523ac53cbf9b17ba595471d",
+      "digest": "sha256:4311886daf323be3b707d19e34ca47c1449ccb04e786787dbaa7e1cd928351e5",
       "name": "o11y_zeus",
       "service": "o11y",
       "type": "skill-md",

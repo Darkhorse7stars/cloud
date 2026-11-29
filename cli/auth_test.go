@@ -120,7 +120,7 @@ func TestLoginTokenPasteAndPlatformToken(t *testing.T) {
 func TestWhoamiCommand(t *testing.T) {
 	sandbox(t)
 	creds := credsFromToken(&tokenResp{AccessToken: makeJWT(map[string]any{
-		"email": "z@hanzo.ai", "name": "z", "owner": "hanzo", "sub": "u-1", "iss": "https://hanzo.id",
+		"email": "z@hanzo.ai", "name": "z", "owner": "hanzo", "sub": "u-1", "iss": "https://hanzo.ai",
 	})})
 	if err := creds.Save(); err != nil {
 		t.Fatal(err)
@@ -129,7 +129,7 @@ func TestWhoamiCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("whoami: %v", err)
 	}
-	for _, want := range []string{"z@hanzo.ai", "hanzo", "u-1", "https://hanzo.id"} {
+	for _, want := range []string{"z@hanzo.ai", "hanzo", "u-1", "https://hanzo.ai"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("whoami missing %q in %q", want, out)
 		}

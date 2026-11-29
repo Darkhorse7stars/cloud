@@ -115,7 +115,7 @@ type kmsToken struct {
 // brokerIAMToken performs the client_credentials exchange at IAM and returns the
 // access token + its lifetime, or an HTTP status to surface on failure. A 4xx from
 // IAM (bad/unknown credential) maps to 401; a 5xx or transport failure maps to 502
-// (upstream). hanzo.id expects the credential in the form body, matching
+// (upstream). hanzo.ai expects the credential in the form body, matching
 // cloud's own proven client_credentials call (sdk/infer/http.go AuthStyleInParams).
 func brokerIAMToken(s *cloud.Service[state], ctx context.Context, clientID, clientSecret string) (token string, expiresIn int64, status int) {
 	form := url.Values{

@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read domain availability: Checks exact names rather than searching for them, and answers the same quote shape search does — purchasable, premium, first-term and renewal price in cents..",
-      "digest": "sha256:77f29e537143135a733c0476e95b41f648b41951c359bf5e1f7b4f8ca6b7ca8b",
+      "digest": "sha256:c048e0061f72219a3243744c19df0485ea97e5e7dad7b176d9ae9d03848c78b6",
       "name": "domain_availability",
       "service": "domain",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read domain domains: Is the domains your org has bought here, newest registration first, each carrying the name, when it was registered, when it expires, what the org paid, the registrar order id and the nameservers it points at..",
-      "digest": "sha256:58d997804548171bcc2e5dfaaa1deb186d889817fa5ac4f9de87e96698084476",
+      "digest": "sha256:17b868a9dca408fc4dbc288680a4051b7ce32feac259ef444472abd485c6a9e9",
       "name": "domain_domains",
       "service": "domain",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read domain health: Reports registrar reachability honestly: ok only when the wholesale credentials are present AND name.com accepted them on a live call made while you waited..",
-      "digest": "sha256:83de123938d36ff75ddb666c28b767b1e82eb43243b49138229f23fee9d171b7",
+      "digest": "sha256:8b69393373a55e106c96043ae26e73606414df11adcf9df2d14f74becd56044a",
       "name": "domain_health",
       "service": "domain",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read domain search: Finds names built from the keyword q, plus the registrar's alternate-TLD suggestions, and answers a quote for each: the name, whether it is purchasable, whether it is premium, the first-term and renewal price in cents, and the TLD..",
-      "digest": "sha256:9f2bd1c7a6503e79b09dd72a4a0d1d305098d3257e3f124e772977f61d5e4adc",
+      "digest": "sha256:70ce66add7e9b0d38fcab9c7599eb6764737584d90791ce69ec7825b6b00ce92",
       "name": "domain_search",
       "service": "domain",
       "type": "skill-md",

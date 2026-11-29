@@ -489,7 +489,7 @@ func TestSlackLinkCallbackNoCookieRejected(t *testing.T) {
 // TestSlackLinkLeg2Continuity proves the F1 gate is not over-strict: the LEGITIMATE
 // browser (init cookie == state subject) is allowed through — it exchanges the
 // Slack code, sets the __Host- link cookie bound to the Slack-verified (team,user),
-// and redirects into hanzo.id OIDC. Uses the connected team TACME.
+// and redirects into hanzo.ai OIDC. Uses the connected team TACME.
 func TestSlackLinkLeg2Continuity(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		slackLinkConfiguredEnv(t)
@@ -521,7 +521,7 @@ func TestSlackLinkLeg2Continuity(t *testing.T) {
 		}
 		loc := resp.Header.Get("Location")
 		if !strings.Contains(loc, "/v1/iam/oauth/authorize") {
-			t.Fatalf("leg2 must redirect to hanzo.id OIDC, got %q", loc)
+			t.Fatalf("leg2 must redirect to hanzo.ai OIDC, got %q", loc)
 		}
 		linkVal, ok := cookieValue(resp, slackLinkCookie)
 		if !ok || linkVal == "" {

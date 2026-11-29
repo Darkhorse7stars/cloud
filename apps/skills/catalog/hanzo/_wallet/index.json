@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read wallet accounts: Returns the caller org's wallet accounts, newest first..",
-      "digest": "sha256:44a30ec398c9c4983730e3cb70dd9caccbf81e8ac97433955fc9a0b0cf13e6b8",
+      "digest": "sha256:fcdea5769a6f88d0079fdf300bd48ec358d1316f41010827cfee87b9cd787e4e",
       "name": "wallet_accounts",
       "service": "wallet",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read wallet wallet: Returns the caller org's wallets, newest first, optionally NARROWED within the org by project, agent or account., Returns one of the caller org's wallets: its scope, custody kind, tier, chain and on-chain address..",
-      "digest": "sha256:8068d2332277cd0d5e21f8733200a75b1fe88c16ef8de382c09b26a04fe8bb16",
+      "digest": "sha256:f9906253523dbde7b10fd465b83182586a5603d7a73315e70a69f127b8543fe9",
       "name": "wallet_wallet",
       "service": "wallet",
       "type": "skill-md",

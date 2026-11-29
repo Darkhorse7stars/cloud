@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read provider callback: OAuth return for any connector.",
-      "digest": "sha256:e3ffcb39cf05071509b70b0d756b6c45abee3a3c6bdfebf96f7f1b42ff207abe",
+      "digest": "sha256:f9a49ab1aec6081ebedfdeaaa8469ba32cbba53e56d631533afe0c104ad766de",
       "name": "provider_callback",
       "service": "provider",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read provider discord: Begin linking a Hanzo account from Discord, Complete the Discord account link, Discord sign-in return leg.",
-      "digest": "sha256:04c0d1a6c5b08103f778d02d9b6bd91b70bf7e50846f6c87758736095717f16f",
+      "digest": "sha256:13e01a913029cc2f01aba78cbefb91aa544a7eb7a855f50db8e4d594385a99d1",
       "name": "provider_discord",
       "service": "provider",
       "type": "skill-md",
@@ -29,7 +29,7 @@
     },
     {
       "description": "Read provider github: Lists the GitHub accounts the caller may see the App installed on, each confirmed against the App's own list, plus where to add another., Lists the GitHub repositories the caller may work on, most recently pushed first, searched and paged on the server., Lis",
-      "digest": "sha256:19c32ef7d825d2270c2928dfbef8c62708708da554e8cb0bdcce5f47ba63be79",
+      "digest": "sha256:b305e3439f2b0dd5db6cd2f231ad134a4aa587f2c8e852237d40d158dfe12eca",
       "name": "provider_github",
       "service": "provider",
       "type": "skill-md",
@@ -37,7 +37,7 @@
     },
     {
       "description": "Read provider gitlab: Lists the projects the org's GitLab connection can reach — membership projects, most recently active first..",
-      "digest": "sha256:f5c05ee75b6600692350dfde0be4f5379a58e8c31d71ba39d36e49ed32abbead",
+      "digest": "sha256:dba74bf89f9d8f378f4e9aa45aa1b6b1755fbfcaaa82319675eae069e1a43cbb",
       "name": "provider_gitlab",
       "service": "provider",
       "type": "skill-md",
@@ -45,7 +45,7 @@
     },
     {
       "description": "Read provider google: Reports whether the caller has connected their own Google account in the org they act in, and as whom., Is where Google returns the person..",
-      "digest": "sha256:4fefdf623bd6c0e1380530dff74d8ff0621a20512b2762a8fc82d6122377d439",
+      "digest": "sha256:fea52831352d3163b6ab75e992389393155903f1290c7c2347f1328e1c36f3e6",
       "name": "provider_google",
       "service": "provider",
       "type": "skill-md",
@@ -53,7 +53,7 @@
     },
     {
       "description": "Read provider logo: Serves a connector's logo from the catalog..",
-      "digest": "sha256:5002bbf652635319aab4ef818cc7ef32225f17a367dfb738f06e5a63d08dc2fc",
+      "digest": "sha256:adfbea488400f0f122324eb4009d381d421c1ebbc81fe7148a4325e15ddf8300",
       "name": "provider_logo",
       "service": "provider",
       "type": "skill-md",
@@ -61,7 +61,7 @@
     },
     {
       "description": "Read provider provider: Returns every registered integration provider together with THIS org's connection status for it — the catalog the console's Integrations page renders., Returns ONE provider with this org's connection status — the same view list carries, for a single id..",
-      "digest": "sha256:c84b19f93779d57cce5429b7c45c99e9ffcc559a40e4209f098e2fd36a06b1d6",
+      "digest": "sha256:f769d301b888433f0dcabf94782f7a24d212ab82718aa1f026d2580acc474d3e",
       "name": "provider_provider",
       "service": "provider",
       "type": "skill-md",
@@ -69,7 +69,7 @@
     },
     {
       "description": "Read provider slack: Lists Slack conversations for the caller's connected workspace., Read one Slack file's bytes., Install the Hanzo app into a Slack workspace.",
-      "digest": "sha256:c20a11ed1f9668b4b253ed172f5d89718ba1337c855a603306276fd1f0c07af1",
+      "digest": "sha256:3a7b785336610ab86d936ce1413093cf6c42c503ef4f56df24fc27ca37eff996",
       "name": "provider_slack",
       "service": "provider",
       "type": "skill-md",
@@ -77,7 +77,7 @@
     },
     {
       "description": "Read provider teams: Begin linking a Hanzo account from Teams, Microsoft sign-in return leg, Complete the Teams account link.",
-      "digest": "sha256:9b288c48854b3a1c81b5b3fe56f729cec04059ecca859653d4fb2edf6d7ebd70",
+      "digest": "sha256:bb5015a53bea6e660af6e49301d6e399e1d64ece3ecb4c3d41068010c13f3e30",
       "name": "provider_teams",
       "service": "provider",
       "type": "skill-md",
@@ -85,7 +85,7 @@
     },
     {
       "description": "Read provider telegram: Begin linking a Hanzo account from Telegram, Telegram Login Widget return leg, Complete the Telegram account link.",
-      "digest": "sha256:0c11f0f99e1d26305fa2c04efb7cb8aecb719aee2c9366a532969bc7509449ed",
+      "digest": "sha256:ef0ad590ed7464a548976bccd436237212c8981d53bdedfe919a3c3e18991536",
       "name": "provider_telegram",
       "service": "provider",
       "type": "skill-md",
@@ -93,7 +93,7 @@
     },
     {
       "description": "Read provider twitter: Completes an X consent that arrived on the twitter spelling of the callback..",
-      "digest": "sha256:cd6103259c49c0dbc06240edfc8a570ea87fc2eb0e2bf9a05e78ed9792954d92",
+      "digest": "sha256:335b1dd8f1178d86ce676b0e01be497d3089a23202cb081931dbd746b3936e3c",
       "name": "provider_twitter",
       "service": "provider",
       "type": "skill-md",
@@ -101,7 +101,7 @@
     },
     {
       "description": "Read provider whatsapp: Reads the invite link of a group this org's number owns., WhatsApp Cloud API subscription challenge.",
-      "digest": "sha256:ae4590841d32bb219ebef9b892f007385938a196575adc46cf31dc09f94ae19e",
+      "digest": "sha256:e774b6f4b8fc158b2596cb304428d0764947ca97c386c2ad04369d716da80173",
       "name": "provider_whatsapp",
       "service": "provider",
       "type": "skill-md",

@@ -227,7 +227,7 @@ func (c *idClaims) username() string {
 // trusted SET) + audience + expiry are always enforced.
 //
 // The issuer is a SET so ONE cloud binary validates every white-label brand's
-// tokens (hanzo iss=hanzo.id AND lux iss=lux.id, ...). Signature verification is
+// tokens (hanzo iss=hanzo.ai AND lux iss=lux.id, ...). Signature verification is
 // unaffected: the in-cluster IAM serves EVERY brand's signing cert in one JWKS
 // (cert-hanzo/cert-lux/cert-zoo/...), keyed by the token kid, so a single
 // jwksURL verifies all brands. Only the issuer-string comparison had to widen.
@@ -307,10 +307,9 @@ func newBoundary(urls []string, client *http.Client, ttl time.Duration) (*Bounda
 }
 
 // verify checks raw against the provider whose issuer it claims, including
-// sibling issuers registered in brand.AlsoIssuers (e.g. https://hanzo.id while
-// https://hanzo.ai is canonical, verified against the brand's same JWKS). A
-// claim no provider here owns is refused before any key is read; a provider
-// that has never published a document fails closed.
+// sibling issuers registered in brand.AlsoIssuers (verified against the brand's
+// same JWKS). A claim no provider here owns is refused before any key is read;
+// a provider that has never published a document fails closed.
 func (v *Boundary) verify(raw string) (*authz.Claims, error) {
 	iss := claimedIssuer(raw)
 	if iss == "" {

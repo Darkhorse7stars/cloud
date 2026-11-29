@@ -120,7 +120,7 @@ func newAppBehind(t *testing.T, endpoint, public string, front func(*zip.App)) *
 	cfg := &cloud.Config{
 		Brand:     "hanzo",
 		Domain:    "api.hanzo.ai",
-		IAMIssuer: "https://hanzo.id",
+		IAMIssuer: "https://hanzo.ai",
 		DataDir:   t.TempDir(),
 		// Enable both subsystems under test. (Empty Enable = all-on, but naming
 		// them keeps the harness explicit and fast.)

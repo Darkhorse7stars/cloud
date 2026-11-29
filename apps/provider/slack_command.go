@@ -53,7 +53,7 @@ import (
 // what happened to every body before this file existed.
 //
 // AUTH is the LINKED PERSON's, never a service identity. The refresh token
-// slack_link sealed in KMS mints a short-lived hanzo.id access token, and the
+// slack_link sealed in KMS mints a short-lived hanzo.ai access token, and the
 // call goes through the edge, so the command meets the same authorizer a
 // REST client would. An unlinked user gets the prompt the channel already writes
 // ([channelIdentity]); a spent one is told to link again rather than to wait. The
@@ -449,7 +449,7 @@ func relink(s *cloud.Service[state], in Inbound) string {
 	return "Your Hanzo account link has expired. Connect it again: " + u
 }
 
-// userBearer mints a short-lived hanzo.id access token for a linked user from the
+// userBearer mints a short-lived hanzo.ai access token for a linked user from the
 // refresh token the link flow sealed in KMS — the credential that flow exists to
 // establish, spent here for the first time.
 //

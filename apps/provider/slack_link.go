@@ -25,7 +25,7 @@ import (
 //
 //	GET /v1/provider/slack/link           leg1: set __Host- init cookie + redirect to Slack sign-in
 //	GET /v1/provider/slack/link/slack     leg2: Slack sign-in callback; require init-cookie==state BEFORE exchange
-//	GET /v1/provider/slack/link/callback  leg3: hanzo.id OIDC callback; bind Slack↔Hanzo, seal refresh in KMS
+//	GET /v1/provider/slack/link/callback  leg3: hanzo.ai OIDC callback; bind Slack↔Hanzo, seal refresh in KMS
 //
 // TRANSPLANT DEFENSE. The binding identity is NEVER a URL/state param. Leg1 mints
 // a random nonce carried BOTH in an httpOnly __Host- init cookie AND the
@@ -43,13 +43,13 @@ const (
 	// slackInitCookie ties leg1→leg2 in ONE browser: its random value is ALSO the
 	// subject of the slack-signin state, and leg2 requires cookie==subject.
 	slackInitCookie = "__Host-hanzo_slack_init"
-	// slackLinkCookie carries the SLACK-VERIFIED (team,user) across the hanzo.id
+	// slackLinkCookie carries the SLACK-VERIFIED (team,user) across the hanzo.ai
 	// OIDC leg. The binding is read from THIS cookie, never a URL/state param.
 	slackLinkCookie = "__Host-hanzo_slack_link"
 )
 
 // setSlackCookie writes a browser-bound, httpOnly __Host- cookie. SameSite=Lax so
-// it survives the top-level GET redirect back from Slack / hanzo.id; Secure +
+// it survives the top-level GET redirect back from Slack / hanzo.ai; Secure +
 // no Domain + Path=/ satisfy the __Host- prefix (net/http Cookie.Valid enforces
 // this, else fiber drops the cookie).
 func setSlackCookie(s *cloud.Service[state], c *zip.Ctx, name, val string) {
@@ -164,15 +164,15 @@ func slackLinkSlack(s *cloud.Service[state], c *zip.Ctx) error {
 		return zip.Errorf(http.StatusInternalServerError, "link state: %v", err)
 	}
 	// The init cookie has done its job; the link cookie now carries the
-	// Slack-verified (team,user) across the hanzo.id leg.
+	// Slack-verified (team,user) across the hanzo.ai leg.
 	clearSlackCookie(s, c, slackInitCookie)
 	setSlackCookie(s, c, slackLinkCookie, cookieVal)
-	// hanzo.id authorize state == the cookie value (ties this OIDC leg to THIS
+	// hanzo.ai authorize state == the cookie value (ties this OIDC leg to THIS
 	// browser; leg3 requires state == cookie).
 	return redirect(c, slackOIDCAuthorizeURL(s, cookieVal))
 }
 
-// ── leg 3: hanzo.id OIDC callback (bind Slack↔Hanzo) ────────────────────────
+// ── leg 3: hanzo.ai OIDC callback (bind Slack↔Hanzo) ────────────────────────
 
 // slackLinkedHTML is the terse success page shown after a user links their account.
 const slackLinkedHTML = `<!doctype html><meta charset="utf-8"><title>Hanzo connected</title>` +
@@ -349,7 +349,7 @@ func slackExchangeUser(ctx context.Context, creds OAuthConfig, redirectURI, code
 	return r.Team.ID, r.AuthedUser.ID, nil
 }
 
-// ── hanzo.id OIDC (per-user link, confidential client hanzo-slack) ──────────
+// ── hanzo.ai OIDC (per-user link, confidential client hanzo-slack) ──────────
 
 // slackTokenSet is the subset of the IAM token response the link flow consumes. A
 // refresh token is REQUIRED (offline_access) so an access token can be minted
@@ -360,7 +360,7 @@ type slackTokenSet struct {
 	IDToken string
 }
 
-// slackOIDCAuthorizeURL builds the hanzo.id authorize redirect for the link flow.
+// slackOIDCAuthorizeURL builds the hanzo.ai authorize redirect for the link flow.
 func slackOIDCAuthorizeURL(s *cloud.Service[state], state string) string {
 	q := url.Values{
 		"client_id":     {slackIAMClientID()},
@@ -390,7 +390,7 @@ func slackOIDCExchange(s *cloud.Service[state], ctx context.Context, code string
 // The two need opposite advice and only one is worth waiting for, so they cannot
 // share an error. Telling someone to try again shortly for a credential that is
 // never coming back is a loop with no exit; telling someone to re-link because a
-// pod could not reach hanzo.id for a second is a lie that costs them a browser
+// pod could not reach hanzo.ai for a second is a lie that costs them a browser
 // round trip. A 4xx or an OAuth `error` is the grant; anything else is the trip.
 var errLinkRejected = errors.New("slack: the linked Hanzo account was refused")
 
@@ -469,7 +469,7 @@ func slackOIDCIdentity(s *cloud.Service[state], ctx context.Context, access stri
 // ── config (env, read at call time) ─────────────────────────────────────────
 
 // slackLinkConfigured reports whether the full per-user link (Slack sign-in +
-// hanzo.id OIDC via the dedicated hanzo-slack client) can run.
+// hanzo.ai OIDC via the dedicated hanzo-slack client) can run.
 func slackLinkConfigured(s *cloud.Service[state]) bool {
 	c := slackCreds() // SLACK_CLIENT_ID / SLACK_CLIENT_SECRET
 	return c.ClientID != "" && c.ClientSecret != "" &&
@@ -481,7 +481,7 @@ func slackIAMClientSecret() string {
 	return env.Or("SLACK_LINK_IAM_CLIENT_SECRET", "")
 }
 
-// slackLinkCallbackURI is the hanzo.id OIDC redirect (leg3), spelled as the
+// slackLinkCallbackURI is the hanzo.ai OIDC redirect (leg3), spelled as the
 // hanzo-slack client registers it. IAM compares a redirect URI byte for byte, and
 // the registration names the integrations prefix — an address this edge still
 // serves, rewritten onto the provider route (manifest.retired). One env override

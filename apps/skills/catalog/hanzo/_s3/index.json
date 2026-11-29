@@ -3,7 +3,7 @@
   "base_url": "https://api.hanzo.ai",
   "brand": "hanzo",
   "generated_by": "plugin/gen-skills",
-  "issuer": "https://hanzo.id",
+  "issuer": "https://hanzo.ai",
   "mcp": {
     "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
     "method": "POST",
@@ -13,7 +13,7 @@
   "skills": [
     {
       "description": "Read s3 buckets: Lists the caller org's own buckets., Read one object's bytes, Lists one folder level of a bucket..",
-      "digest": "sha256:0dedd8f09533158b677d184ac83e2e0bc09b2400e9a8c537472c845511f9d6ec",
+      "digest": "sha256:5ea6e4c63976796fa82858ac67fc60ac03e63403f8d91fe26f3b33f9ddee68e1",
       "name": "s3_buckets",
       "service": "s3",
       "type": "skill-md",
@@ -21,7 +21,7 @@
     },
     {
       "description": "Read s3 health: Reports whether this deployment can serve object storage..",
-      "digest": "sha256:c99f1359cdc2c6d10083abb162f6e2acad0764ea3b68281440399fb1f30fc971",
+      "digest": "sha256:6bd38afb18deae8927003f272f846e2591600665c34bb394475f8ee27f60f0de",
       "name": "s3_health",
       "service": "s3",
       "type": "skill-md",
