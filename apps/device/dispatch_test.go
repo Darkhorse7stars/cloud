@@ -1,4 +1,4 @@
-package source
+package device
 
 import (
 	"crypto/ed25519"

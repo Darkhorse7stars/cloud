@@ -32,7 +32,9 @@ var pkgOf = map[string]string{
 	"sandboxes": "sandbox",
 	"evals":     "eval",
 	"plugins":   "plugin",
-	"sources":   "source",
+	"devices":   "device",
+	"machines":  "device",
+	"sources":   "device",
 }
 
 // notApps are the plugin/ directories that are tools, not fleet subsystems: the

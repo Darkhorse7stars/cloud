@@ -1,4 +1,4 @@
-package source
+package device
 
 import (
 	"context"
@@ -53,7 +53,7 @@ type service = cloud.Service[state]
 var mounted *service
 
 func newService(deps cloud.Deps) *service {
-	b := cloud.NewBase(deps, "source")
+	b := cloud.NewBase(deps, "device")
 	return &service{Base: b, State: state{
 		stores:  cloud.NewOrgStore[*Store](b, "sources", openStore),
 		audit:   deps.Audit,
@@ -63,30 +63,30 @@ func newService(deps cloud.Deps) *service {
 	}}
 }
 
-// Use mounts /v1/sources (backward-compatible alias for linked sources).
-func Use(app cloud.Router, deps cloud.Deps) error {
+// UseSources mounts /v1/sources (deprecated alias for linked devices).
+func UseSources(app cloud.Router, deps cloud.Deps) error {
 	if app == nil {
-		return errors.New("source.Use:  nil app")
+		return errors.New("device.UseSources: nil app")
 	}
 	if cloud.DataDir() == "" {
-		return errors.New("source.Use:  empty DataDir")
+		return errors.New("device.UseSources: empty DataDir")
 	}
 	s := newService(deps)
 	mounted = s
 	sourceRoutes(app, s)
 	exposeOwns()
-	s.Base.Log.Info("source mounted", "prefixes", []string{"/v1/sources"})
+	s.Base.Log.Info("sources mounted", "prefixes", []string{"/v1/sources"})
 	return nil
 }
 
 // UseMachines mounts /v1/machines (canonical unified surface: linked personal
-// machines + cloud compute VMs/GPUs).
+// devices + cloud compute VMs/GPUs).
 func UseMachines(app cloud.Router, deps cloud.Deps) error {
 	if app == nil {
-		return errors.New("source.UseMachines:  nil app")
+		return errors.New("device.UseMachines: nil app")
 	}
 	if cloud.DataDir() == "" {
-		return errors.New("source.UseMachines:  empty DataDir")
+		return errors.New("device.UseMachines: empty DataDir")
 	}
 	s := newService(deps)
 	mounted = s

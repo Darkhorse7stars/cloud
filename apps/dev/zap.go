@@ -142,7 +142,7 @@ func (b *bridge) dispatch(env []byte) ([]byte, error) {
 	if strings.HasPrefix(b.id, wasmPrefix) {
 		return b.wasm(call, env)
 	}
-	if strings.HasPrefix(b.id, sourcePrefix) {
+	if isLinkedDeviceID(b.id) {
 		return b.source(call, env)
 	}
 	if b.cell == nil {

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Hanzo Cloud API",
-    "description": "Package source is the registry of a person's linked Hanzo Dev sources (HIP-1350, slice 1): link, list, read, revoke and heartbeat, served at /v1/sources and as the ZAP service source.v1 from the same typed ops.",
+    "description": "Package device is the registry of a person's linked Hanzo devices (desktops, phones, tablets, browser extensions, and CLIs): link, list, read, revoke, heartbeat, dispatch, and usage, served at /v1/devices (and unified with org cloud compute at /v1/machines).",
     "version": "v1"
   },
   "servers": [

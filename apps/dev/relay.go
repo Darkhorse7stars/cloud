@@ -24,6 +24,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,8 +35,15 @@ import (
 	"github.com/zap-proto/zip"
 )
 
-// sourcePrefix marks a linked source's id (apps/source), so the stream knows who answers it.
-const sourcePrefix = "src_"
+// devicePrefix and sourcePrefix mark a linked device's id (apps/device), so the stream knows who answers it.
+const (
+	devicePrefix = "dev_"
+	sourcePrefix = "src_"
+)
+
+func isLinkedDeviceID(id string) bool {
+	return strings.HasPrefix(id, devicePrefix) || strings.HasPrefix(id, sourcePrefix)
+}
 
 // Methods of the desktop's session, above every Dev frame method.
 const (

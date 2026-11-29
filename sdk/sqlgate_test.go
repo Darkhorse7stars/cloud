@@ -128,7 +128,7 @@ var portedDirs = []string{
 	"apps/security",
 	"apps/settings",
 	"apps/social",
-	"apps/source",
+	"apps/device",
 	"apps/sync",
 	"apps/task",
 	"apps/tax",

@@ -546,12 +546,12 @@ var Apps = []App{
 	// Linked personal devices: /v1/devices tracks every desktop, phone, tablet,
 	// browser extension, and CLI linked to a person (cleanly separated from cloud
 	// compute and provider accounts).
-	{Name: "devices", Pkg: "source", Prefixes: []string{"/v1/devices"}},
+	{Name: "devices", Pkg: "device", Prefixes: []string{"/v1/devices"}},
 	// Unified machines (HIP-1350): /v1/machines combines linked personal machines
 	// (desktops/workstations) and cloud compute VMs/GPUs under one canonical surface.
-	{Name: "machines", Pkg: "source", Prefixes: []string{"/v1/machines"}},
+	{Name: "machines", Pkg: "device", Prefixes: []string{"/v1/machines"}},
 	// Backward-compatible linked sources alias: /v1/sources.
-	{Name: "sources", Pkg: "source", Prefixes: []string{"/v1/sources"}},
+	{Name: "sources", Pkg: "device", Prefixes: []string{"/v1/sources"}},
 	// Eager because every emailed or texted sign-in code is sent through it, and IAM
 	// wakes it only while it boots: started on first use, the first send after a
 	// roll answered 503 "could not send code" until the child had cold-started.

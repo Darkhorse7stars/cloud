@@ -74,13 +74,10 @@ var unextracted = []string{
 	"patent",
 	"code", "coding", "company", "compliance", "content",
 	"crawl", "crm", "dataset", "graph",
-	// source is the registry of a person's linked desktops and browsers (HIP-1350):
-	// link, revoke, heartbeat, and the ZAP service source.v1. No hanzoai/source
-	// exists to mount; the store is a per-org table of device keys and provider
-	// state, so the decision it owes is likelier the second branch: cloud's own
-	// machinery for routing a web session to a person's machine, not a product
-	// with a daemon of its own.
-	"source",
+	// device is the registry of a person's linked devices (desktops, phones,
+	// tablets, browsers, CLIs) at /v1/devices and /v1/machines. No hanzoai/device
+	// exists to mount; the store is a per-org table of device keys and state.
+	"device",
 	"destination", "domain",
 	// email verifies an address with the engine hanzoai/email-verifier forks and
 	// sends through an org's own SES or SendGrid account. No hanzoai/email exists

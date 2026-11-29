@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/hanzoai/cloud/apps/source"
+	"github.com/hanzoai/cloud/apps/device"
 	_ "github.com/hanzoai/cloud/internal/driver"
 	_ "github.com/hanzoai/cloud/internal/host"
 	"github.com/hanzoai/cloud/sdk"
@@ -16,8 +16,8 @@ func main() {
 	if err := cloud.Listen([]cloud.Plugin{{
 		Name:     "devices",
 		Price:    cloud.Free,
-		Use:      source.UseDevices,
-		Shutdown: source.Shutdown,
+		Use:      device.Use,
+		Shutdown: device.Shutdown,
 	}}, []string{"devices"}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

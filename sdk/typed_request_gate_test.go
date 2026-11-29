@@ -30,7 +30,7 @@ import (
 // One is a URL-borne value on a BODY-carrying route, which zip cannot name on an
 // In without also accepting it in the body — a wire that route has never had.
 var allowedRequestUses = map[string]string{
-	"apps/source/usage.go": "an identity gate reading more than the org — only an org admin acting in their own " +
+	"apps/device/usage.go": "an identity gate reading more than the org — only an org admin acting in their own " +
 		"home org (principal.IsOrgAdmin and principal.Owner) may read per-person usage totals, and a SuperAdmin " +
 		"acting in another org is not one; both are the validated identity's, never a value the op could take on its In.",
 	"apps/patent/record.go": "author — §115 asks which natural person conceived, and only the verified " +

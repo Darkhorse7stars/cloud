@@ -205,9 +205,9 @@ interface sources {
 # 11 op(s) here. What follows is what this schema does not carry.
 #
 # opaque (6) — crosses, arrives without its name:
-#   AccountList.Accounts  source.Account (list element)
-#   Source.Providers  source.SourceProvider (list element)
-#   SourceBeat.Providers  source.SourceProvider (list element)
-#   SourceList.Sources  source.Source (list element)
-#   UsageView.Rows  source.UsageRow (list element)
-#   UsageView.Snapshots  source.ProviderUsage (list element)
+#   AccountList.Accounts  device.Account (list element)
+#   Source.Providers  device.SourceProvider (list element)
+#   SourceBeat.Providers  device.SourceProvider (list element)
+#   SourceList.Sources  device.Source (list element)
+#   UsageView.Rows  device.UsageRow (list element)
+#   UsageView.Snapshots  device.ProviderUsage (list element)

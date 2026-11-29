@@ -1,6 +1,7 @@
-// Package source is the registry of a person's linked Hanzo Dev sources
-// (HIP-1350, slice 1): link, list, read, revoke and heartbeat, served at
-// /v1/sources and as the ZAP service source.v1 from the same typed ops.
+// Package device is the registry of a person's linked Hanzo devices
+// (desktops, phones, tablets, browser extensions, and CLIs): link, list, read,
+// revoke, heartbeat, dispatch, and usage, served at /v1/devices (and unified
+// with org cloud compute at /v1/machines).
 //
 // A source is one installed Dev app linked to one IAM user. Identity is the
 // validated token alone — the org and the person never come from a body — and a
@@ -20,4 +21,4 @@
 // Provider accounts, at /v1/sources/accounts: a person's API key is sealed into KMS
 // and the row holds only the path, a label and a fingerprint; a login is derived from
 // a source's heartbeat and is read-only. policy.go is the route class of each.
-package source
+package device

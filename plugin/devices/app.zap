@@ -157,8 +157,8 @@ interface devices {
 # 8 op(s) here. What follows is what this schema does not carry.
 #
 # opaque (5) — crosses, arrives without its name:
-#   Device.Providers  source.SourceProvider (list element)
-#   DeviceList.Devices  source.Device (list element)
-#   SourceBeat.Providers  source.SourceProvider (list element)
-#   UsageView.Rows  source.UsageRow (list element)
-#   UsageView.Snapshots  source.ProviderUsage (list element)
+#   Device.Providers  device.SourceProvider (list element)
+#   DeviceList.Devices  device.Device (list element)
+#   SourceBeat.Providers  device.SourceProvider (list element)
+#   UsageView.Rows  device.UsageRow (list element)
+#   UsageView.Snapshots  device.ProviderUsage (list element)

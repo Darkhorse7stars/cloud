@@ -412,7 +412,7 @@ func end(ctx context.Context, in *endSessionIn) (*struct{}, error) {
 	if strings.HasPrefix(id, wasmPrefix) {
 		return &struct{}{}, endWasm(ctx, id)
 	}
-	if strings.HasPrefix(id, sourcePrefix) {
+	if isLinkedDeviceID(id) {
 		lease := strings.TrimSpace(in.Lease)
 		if lease == "" {
 			return &struct{}{}, nil

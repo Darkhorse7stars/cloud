@@ -1,6 +1,6 @@
 // Copyright © 2026 Hanzo AI. MIT License.
 
-package source
+package device
 
 import (
 	"context"
@@ -117,15 +117,15 @@ type DeviceRevoked struct {
 	Revoked bool `json:"revoked"`
 }
 
-// UseDevices mounts /v1/devices — the canonical registry of a person's linked
+// Use mounts /v1/devices — the canonical registry of a person's linked
 // devices (desktops, phones, tablets, browser extensions, and CLIs), separated
 // cleanly from org cloud compute (/v1/machines) and provider accounts.
-func UseDevices(app cloud.Router, deps cloud.Deps) error {
+func Use(app cloud.Router, deps cloud.Deps) error {
 	if app == nil {
-		return errors.New("source.UseDevices: nil app")
+		return errors.New("device.Use: nil app")
 	}
 	if cloud.DataDir() == "" {
-		return errors.New("source.UseDevices: empty DataDir")
+		return errors.New("device.Use: empty DataDir")
 	}
 	s := newService(deps)
 	mounted = s
@@ -133,6 +133,11 @@ func UseDevices(app cloud.Router, deps cloud.Deps) error {
 	exposeOwns()
 	s.Base.Log.Info("devices mounted", "prefixes", []string{"/v1/devices"})
 	return nil
+}
+
+// UseDevices is an alias for Use.
+func UseDevices(app cloud.Router, deps cloud.Deps) error {
+	return Use(app, deps)
 }
 
 func deviceRoutes(app cloud.Router, s *service) {

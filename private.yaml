@@ -197882,9 +197882,10 @@ tags:
 - description: Package destinations is your events forwarded to the ad and analytics
     tools you use.
   name: destination
-- description: 'Package source is the registry of a person''s linked Hanzo Dev sources
-    (HIP-1350, slice 1): link, list, read, revoke and heartbeat, served at /v1/sources
-    and as the ZAP service source.v1 from the same typed ops.'
+- description: 'Package device is the registry of a person''s linked Hanzo devices
+    (desktops, phones, tablets, browser extensions, and CLIs): link, list, read, revoke,
+    heartbeat, dispatch, and usage, served at /v1/devices (and unified with org cloud
+    compute at /v1/machines).'
   name: devices
 - description: 'Package dns is your DNS records: the zones and records behind every
     name you point at Hanzo.'
@@ -197997,9 +197998,10 @@ tags:
     types, hover, outline and diagnostics — over a repository AND its resolved dependencies,
     with no toolchain on the caller's machine.
   name: lsp
-- description: 'Package source is the registry of a person''s linked Hanzo Dev sources
-    (HIP-1350, slice 1): link, list, read, revoke and heartbeat, served at /v1/sources
-    and as the ZAP service source.v1 from the same typed ops.'
+- description: 'Package device is the registry of a person''s linked Hanzo devices
+    (desktops, phones, tablets, browser extensions, and CLIs): link, list, read, revoke,
+    heartbeat, dispatch, and usage, served at /v1/devices (and unified with org cloud
+    compute at /v1/machines).'
   name: machines
 - description: Package market is what trades on each chain, and how far the read of
     it got.
@@ -198119,9 +198121,10 @@ tags:
 - description: Package social is posting to every social account you own, now or on
     a schedule.
   name: social
-- description: 'Package source is the registry of a person''s linked Hanzo Dev sources
-    (HIP-1350, slice 1): link, list, read, revoke and heartbeat, served at /v1/sources
-    and as the ZAP service source.v1 from the same typed ops.'
+- description: 'Package device is the registry of a person''s linked Hanzo devices
+    (desktops, phones, tablets, browser extensions, and CLIs): link, list, read, revoke,
+    heartbeat, dispatch, and usage, served at /v1/devices (and unified with org cloud
+    compute at /v1/machines).'
   name: sources
 - description: 'Package space is where work lives: drives, folders and the files in
     them.'

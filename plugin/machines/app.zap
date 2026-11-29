@@ -220,10 +220,10 @@ interface machines {
 # 11 op(s) here. What follows is what this schema does not carry.
 #
 # opaque (7) — crosses, arrives without its name:
-#   AccountList.Accounts  source.Account (list element)
-#   Machine.Providers  source.SourceProvider (list element)
-#   MachineList.Machines  source.Machine (list element)
-#   MachineList.Sources  source.Source (list element)
-#   SourceBeat.Providers  source.SourceProvider (list element)
-#   UsageView.Rows  source.UsageRow (list element)
-#   UsageView.Snapshots  source.ProviderUsage (list element)
+#   AccountList.Accounts  device.Account (list element)
+#   Machine.Providers  device.SourceProvider (list element)
+#   MachineList.Machines  device.Machine (list element)
+#   MachineList.Sources  device.Source (list element)
+#   SourceBeat.Providers  device.SourceProvider (list element)
+#   UsageView.Rows  device.UsageRow (list element)
+#   UsageView.Snapshots  device.ProviderUsage (list element)
