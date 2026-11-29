@@ -111,6 +111,25 @@ struct githubClaimOut {
     Already list<text> @8
 }
 
+struct githubCreateRepoOut {
+    FullName      text @0
+    HTMLURL       text @8
+    CloneURL      text @16
+    DefaultBranch text @24
+    Private       bool @32
+    Existing      bool @33
+    Linked        bool @34
+}
+
+struct githubCreateRepoReq {
+    Name          text @0
+    Description   text @8
+    Private       bool @16
+    Org           text @24
+    LinkRepo      text @32
+    LinkRepoCamel text @40
+}
+
 struct githubForkOut {
     FullName      text @0
     HTMLURL       text @8
@@ -122,6 +141,7 @@ struct githubForkOut {
 struct githubForkReq {
     Repo text @0
     Org  text @8
+    Name text @16
 }
 
 struct githubImportIn {
@@ -181,6 +201,133 @@ struct githubPagesView {
     BuildType     text  @40
     HTTPSEnforced bool  @48
     Source        bytes @56
+}
+
+struct githubPull {
+    Number       i64  @0
+    Repo         text @8
+    Title        text @16
+    State        text @24
+    Draft        bool @32
+    URL          text @40
+    Head         text @48
+    HeadRepo     text @56
+    Base         text @64
+    HeadSHA      text @72
+    Author       text @80
+    AuthorAvatar text @88
+    Body         text @96
+    CreatedAt    text @104
+    UpdatedAt    text @112
+    MergedAt     text @120
+}
+
+struct githubPullCommentIn {
+    Owner  text @0
+    Repo   text @8
+    Number i64  @16
+    Body   text @24
+}
+
+struct githubPullCommentOut {
+    ID        i64  @0
+    URL       text @8
+    Body      text @16
+    Author    text @24
+    CreatedAt text @32
+}
+
+struct githubPullCreateIn {
+    Owner text @0
+    Repo  text @8
+    Title text @16
+    Head  text @24
+    Base  text @32
+    Body  text @40
+    Draft bool @48
+}
+
+struct githubPullDetailOut {
+    Number         i64         @0
+    Repo           text        @8
+    Title          text        @16
+    State          text        @24
+    Draft          bool        @32
+    URL            text        @40
+    Head           text        @48
+    HeadRepo       text        @56
+    Base           text        @64
+    HeadSHA        text        @72
+    Author         text        @80
+    AuthorAvatar   text        @88
+    Body           text        @96
+    CreatedAt      text        @104
+    UpdatedAt      text        @112
+    MergedAt       text        @120
+    Mergeable      list<bool>  @128
+    MergeableState text        @136
+    Additions      i64         @144
+    Deletions      i64         @152
+    ChangedFiles   i64         @160
+    Commits        i64         @168
+    Comments       i64         @176
+    Files          list<text>  @184
+    Checks         list<bytes> @192
+}
+
+struct githubPullMergeIn {
+    Owner   text @0
+    Repo    text @8
+    Number  i64  @16
+    Method  text @24
+    SHA     text @32
+    Title   text @40
+    Message text @48
+}
+
+struct githubPullMergeOut {
+    Merged  bool @0
+    SHA     text @8
+    Message text @16
+    Number  i64  @24
+    Repo    text @32
+    URL     text @40
+    Method  text @48
+}
+
+struct githubPullUpdateIn {
+    Owner  text       @0
+    Repo   text       @8
+    Number i64        @16
+    Title  text       @24
+    Body   list<text> @32
+    State  text       @40
+    Base   text       @48
+}
+
+struct githubPullsIn {
+    Repo  text @0
+    State text @8
+    Limit i64  @16
+}
+
+struct githubPullsOut {
+    Pulls     list<bytes> @0
+    Connected bool        @8
+    Total     i64         @16
+}
+
+struct githubRepoPullIn {
+    Owner  text @0
+    Repo   text @8
+    Number i64  @16
+}
+
+struct githubRepoPullsIn {
+    Owner text @0
+    Repo  text @8
+    State text @16
+    Limit i64  @24
 }
 
 struct githubRepoRef {
@@ -520,17 +667,31 @@ interface provider {
     # answer for accounts already bound, which is precisely the accounts that were
     # never the question.
     get_provider_github_installations() returns (rep: githubInstallationsOut)
+    # Lists pull requests across the caller's connected GitHub
+    # repositories (up to the 20 most-recently-pushed repositories), or narrowed to
+    # one repository via `repo=owner/name`. When the caller has no connected GitHub
+    # account or org installation, answers 200 with connected:false and an empty list.
+    get_provider_github_pulls(req: githubPullsIn) returns (rep: githubPullsOut)
     # Lists the GitHub repositories the caller may work on, most
     # recently pushed first, searched and paged on the server.
     # A person who connected their own GitHub sees what their token reaches in this
     # App's installations. An org admin who has not sees every repository in the
-    # installations their org holds. Anyone else gets an empty page with
-    # connected:false, which is the console's cue to ask them to connect.
+    # installations their org holds (with connected:true whenever the org holds an
+    # active installation, even with zero repositories). Anyone else gets an empty
+    # page with connected:false, which is the console's cue to ask them to connect.
     get_provider_github_repos(req: githubReposIn) returns (rep: githubReposOut)
     # Lists a repository's branches, the default first, with prefix
     # search. The repository must be one the caller may see — the same set
     # GET /v1/provider/github/repos lists — or it is 404.
     get_provider_github_repos_by_owner_by_repo_branches(req: githubBranchesIn) returns (rep: githubBranchesOut)
+    # Lists pull requests on one connected GitHub repository, most
+    # recently updated first. The repository must be in the caller's connected set
+    # or this answers 404.
+    get_provider_github_repos_by_owner_by_repo_pulls(req: githubRepoPullsIn) returns (rep: githubPullsOut)
+    # Reads one pull request on a connected GitHub repository,
+    # including its changed files, commit statuses, check runs and mergeability.
+    # The repository must be in the caller's connected set or this answers 404.
+    get_provider_github_repos_by_owner_by_repo_pulls_by_number(req: githubRepoPullIn) returns (rep: githubPullDetailOut)
     # Returns the repo's Pages status, live URL, custom domain and build
     # source. The repo is resolved against the org installation's GRANTED set, so a
     # caller can never address a repo the App was not granted; 404 when the repo has no
@@ -558,6 +719,11 @@ interface provider {
     # Org admin, for the same reason creating one is: the link admits anyone who
     # holds it.
     get_provider_whatsapp_groups(req: whatsappInviteIn) returns (rep: whatsappGroupOut)
+    # Edits an existing pull request (title, body, state or base
+    # branch) on a connected GitHub repository through the org's Hanzo Platform GitHub
+    # App installation (requiring org admin or SuperAdmin) or through the caller's
+    # connected personal GitHub account.
+    patch_provider_github_repos_by_owner_by_repo_pulls_by_number(req: githubPullUpdateIn) returns (rep: githubPull)
     # Forces a token rotation for a connected connector, ahead of the
     # automatic rotation a token read would do inside the expiry window. Only
     # providers that declare a Refresh support it.
@@ -623,7 +789,9 @@ interface provider {
     # Claiming an account another org holds ADDS this org's row and leaves theirs
     # standing, so no org loses an integration it is using.
     post_provider_github_claim(req: githubClaimIn) returns (rep: githubClaimOut)
-    # Forks a granted repository.
+    # Forks either an owner-qualified repository ("owner/repo", using the
+    # caller's connected personal GitHub OAuth token or a matching installation grant)
+    # or a bare repository name granted to the org's installation.
     # GitHub's fork is ASYNCHRONOUS: it answers 202 with the target repo and
     # populates it in the background, and it answers the same 202 when the fork
     # already exists. So this reports what GitHub said rather than waiting — a call
@@ -637,6 +805,31 @@ interface provider {
     # counts directly; idempotent by ExtRef, so a re-run continues where a truncated
     # pass left off and never duplicates.
     post_provider_github_issues_backfill(req: githubBackfillIn) returns (rep: githubBackfillResult)
+    # Creates a repository on GitHub under the caller's connected
+    # personal GitHub account (when org is omitted) or under a GitHub organization
+    # (when org is set).
+    # Creating under a personal account uses the caller's connected GitHub user OAuth
+    # token (/v1/provider/github/user/connect). Creating under a GitHub organization
+    # prefers the caller's connected GitHub user token and falls back to the org's
+    # bound GitHub App installation token when that installation is an Organization.
+    # If a repository with the same name already exists on the target account (422),
+    # the existing repository is fetched and returned idempotently with existing:true.
+    # When link_repo is set, the repository's clone URL is also registered as an
+    # outbound mirror target on that Hanzo Git repository.
+    post_provider_github_repos(req: githubCreateRepoReq) returns (rep: githubCreateRepoOut)
+    # Opens a new pull request on a connected GitHub repository
+    # through the org's Hanzo Platform GitHub App installation (requiring org admin
+    # or SuperAdmin) or through the caller's connected personal GitHub account.
+    post_provider_github_repos_by_owner_by_repo_pulls(req: githubPullCreateIn) returns (rep: githubPull)
+    # Posts a conversation comment on a pull request on a
+    # connected GitHub repository through the org's Hanzo Platform GitHub App
+    # installation (requiring org admin or SuperAdmin) or through the caller's
+    # connected personal GitHub account.
+    post_provider_github_repos_by_owner_by_repo_pulls_by_number_comments(req: githubPullCommentIn) returns (rep: githubPullCommentOut)
+    # Merges one pull request on a connected GitHub repository
+    # through the org's Hanzo Platform GitHub App installation (requiring org admin
+    # or SuperAdmin) or through the caller's connected personal GitHub account.
+    post_provider_github_repos_by_owner_by_repo_pulls_by_number_merge(req: githubPullMergeIn) returns (rep: githubPullMergeOut)
     # Creates the repo's Pages site and answers 201 Created with it.
     # With buildType "workflow" the site builds via GitHub Actions; otherwise it builds
     # from a branch source, defaulting to the repo's own default branch when none is
@@ -745,14 +938,14 @@ interface provider {
 }
 
 # ---------------------------------------------------------------------
-# 48 op(s) here. What follows is what this schema does not carry.
+# 56 op(s) here. What follows is what this schema does not carry.
 #
 # blocked (3) — the op is absent; the field has no wire form:
 #   post_provider_by_provider_connect  connectIn.Fields  map[string]string  (map)
 #   post_provider_by_provider_run  runIn.Input  map[string]interface {}  (map)
 #   post_provider_by_provider_run  runOut.Output  interface {}  (any)
 #
-# opaque (22) — crosses, arrives without its name:
+# opaque (24) — crosses, arrives without its name:
 #   connectionsOut.Connections  provider.connectionView (list element)
 #   credentialIn.OAuth  provider.oauthBundleIn
 #   credentialOut.Connection  provider.connectionView
@@ -760,6 +953,8 @@ interface provider {
 #   githubBranchesOut.Branches  provider.githubBranch (list element)
 #   githubInstallationsOut.Installations  provider.githubInstallationView (list element)
 #   githubPagesView.Source  provider.githubPagesSource
+#   githubPullDetailOut.Checks  provider.githubPullCheck (list element)
+#   githubPullsOut.Pulls  provider.githubPull (list element)
 #   githubReposOut.Repos  provider.githubRepoItem (list element)
 #   githubSearchOut.Repos  provider.githubSearchHit (list element)
 #   gitlabProjectsOut.Projects  provider.gitlabProjectView (list element)

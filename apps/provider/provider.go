@@ -1251,6 +1251,16 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	// Three segments after /repos, so it never meets the one-segment :repo
 	// routes below, and its literal tail tells it from .../pages/builds.
 	g.Get("/github/repos/:owner/:repo/branches", o.githubBranches)
+	// Bi-directional pull request surface across the caller's connected GitHub
+	// repositories (github_pulls.go). Registered before /:provider wildcards and
+	// before the one-segment :repo/pages routes.
+	g.Get("/github/pulls", o.githubPulls)
+	g.Get("/github/repos/:owner/:repo/pulls", o.githubRepoPulls)
+	g.Post("/github/repos/:owner/:repo/pulls", o.githubRepoPullCreate, zip.WithStatus(http.StatusCreated))
+	g.Get("/github/repos/:owner/:repo/pulls/:number", o.githubRepoPull)
+	g.Patch("/github/repos/:owner/:repo/pulls/:number", o.githubRepoPullUpdate)
+	g.Post("/github/repos/:owner/:repo/pulls/:number/merge", o.githubRepoPullMerge)
+	g.Post("/github/repos/:owner/:repo/pulls/:number/comments", o.githubRepoPullComment, zip.WithStatus(http.StatusCreated))
 	g.Get("/github/repos/:repo/pages", o.githubPagesGet)
 	g.Post("/github/repos/:repo/pages", o.githubPagesEnable)
 	g.Put("/github/repos/:repo/pages", o.githubPagesUpdate)

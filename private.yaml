@@ -66764,6 +66764,62 @@ components:
             type: string
           type: array
       type: object
+    provider.githubCreateRepoOut:
+      properties:
+        clone_url:
+          description: CloneURL is the repository's https git remote.
+          type: string
+        default_branch:
+          description: DefaultBranch is the repository's default branch (for example
+            "main").
+          type: string
+        existing:
+          description: |-
+            Existing reports that a repository with this name already existed on the
+            target account and was returned idempotently rather than newly created.
+          type: boolean
+        full_name:
+          description: FullName is the repository's "owner/repo" on GitHub.
+          type: string
+        html_url:
+          description: HTMLURL is the repository's page on github.com.
+          type: string
+        linked:
+          description: |-
+            Linked reports whether the repository's clone URL was registered as an
+            outbound mirror target on the requested Hanzo Git repository.
+          type: boolean
+        private:
+          description: Private is GitHub's visibility flag for the repository.
+          type: boolean
+      type: object
+    provider.githubCreateRepoReq:
+      properties:
+        description:
+          description: Description is an optional short description shown on GitHub.
+          type: string
+        link_repo:
+          description: |-
+            LinkRepo is an optional Hanzo Git repository name in the caller's org;
+            when set, the new GitHub repository's clone URL is registered as an
+            outbound mirror target on that Hanzo Git repository so commits sync immediately.
+          type: string
+        linkRepo:
+          description: LinkRepoCamel is an optional camelCase alias for link_repo.
+          type: string
+        name:
+          description: Name is the repository name to create on GitHub. Required.
+          type: string
+        org:
+          description: |-
+            Org is the GitHub organization login to create the repository under.
+            Omit to create under the caller's connected personal GitHub account.
+          type: string
+        private:
+          description: Private creates a private repository when true; defaults to
+            false (public).
+          type: boolean
+      type: object
     provider.githubForkOut:
       properties:
         clone_url:
@@ -66791,14 +66847,19 @@ components:
       type: object
     provider.githubForkReq:
       properties:
+        name:
+          description: Name is an optional target repository name for the new fork.
+          type: string
         org:
           description: |-
-            Org is the GitHub account to fork INTO; empty forks to the installation's
-            own account, which is the common case.
+            Org is the GitHub account to fork INTO; empty forks to the authenticated
+            account (the connected user's personal account or the installation's own).
           type: string
         repo:
-          description: Repo is a repository the org's installation was GRANTED, by
-            name.
+          description: |-
+            Repo is either a bare repository name granted to the org's installation
+            ("widgets") or an owner-qualified repository ("owner/repo") forked with
+            the caller's connected GitHub account (falling back to an installation grant).
           type: string
       type: object
     provider.githubImportIn:
@@ -67002,6 +67063,328 @@ components:
           description: URL is the live site (GitHub's html_url).
           type: string
       type: object
+    provider.githubPull:
+      properties:
+        author:
+          description: Author is the GitHub login of the user who opened the pull
+            request.
+          type: string
+        authorAvatar:
+          description: AuthorAvatar is the avatar URL of the pull request author.
+          type: string
+        base:
+          description: Base is the base branch ref name.
+          type: string
+        body:
+          description: Body is the pull request's Markdown description.
+          type: string
+        createdAt:
+          description: CreatedAt is when the pull request was opened (RFC 3339 UTC).
+          type: string
+        draft:
+          description: Draft is whether the pull request is still a draft.
+          type: boolean
+        head:
+          description: Head is the head branch ref name.
+          type: string
+        headRepo:
+          description: HeadRepo is the head repository's "owner/name" full name (empty
+            if a deleted fork).
+          type: string
+        headSha:
+          description: HeadSHA is the commit SHA the head branch currently points
+            at.
+          type: string
+        mergedAt:
+          description: MergedAt is when the pull request was merged (RFC 3339 UTC),
+            empty when unmerged.
+          type: string
+        number:
+          description: Number is the pull request's repository-local number.
+          format: int64
+          type: integer
+        repo:
+          description: Repo is the repository's "owner/name" full name.
+          type: string
+        state:
+          description: State is "open", "merged" or "closed".
+          type: string
+        title:
+          description: Title is the pull request's title.
+          type: string
+        updatedAt:
+          description: UpdatedAt is when the pull request was last updated (RFC 3339
+            UTC).
+          type: string
+        url:
+          description: URL is the pull request's GitHub web URL.
+          type: string
+      type: object
+    provider.githubPullCheck:
+      properties:
+        name:
+          description: Name is the status context or check run name.
+          type: string
+        state:
+          description: State is "success", "pending" or "failure".
+          type: string
+      type: object
+    provider.githubPullCommentIn:
+      properties:
+        body:
+          description: Body is the Markdown comment text to post (required).
+          type: string
+        number:
+          description: Number is the pull request number within the repository.
+          format: int64
+          type: integer
+        owner:
+          description: Owner is the GitHub account that holds the repository.
+          type: string
+        repo:
+          description: Repo is the repository's name within that account.
+          type: string
+      type: object
+    provider.githubPullCommentOut:
+      properties:
+        author:
+          description: Author is the GitHub login that authored the comment.
+          type: string
+        body:
+          description: Body is the comment text recorded by GitHub.
+          type: string
+        createdAt:
+          description: CreatedAt is when the comment was created (RFC 3339 UTC).
+          type: string
+        id:
+          description: ID is GitHub's numeric identifier for the created comment.
+          format: int64
+          type: integer
+        url:
+          description: URL is the comment's GitHub web URL.
+          type: string
+      type: object
+    provider.githubPullCreateIn:
+      properties:
+        base:
+          description: Base is the target branch to merge into, e.g. "main" (required).
+          type: string
+        body:
+          description: Body is the pull request's Markdown description (optional).
+          type: string
+        draft:
+          description: Draft opens the pull request as a draft when true.
+          type: boolean
+        head:
+          description: Head is the branch containing the changes, e.g. "feat/pulls"
+            or "fork:branch" (required).
+          type: string
+        owner:
+          description: Owner is the GitHub account that holds the repository.
+          type: string
+        repo:
+          description: Repo is the repository's name within that account.
+          type: string
+        title:
+          description: Title is the pull request title (required).
+          type: string
+      type: object
+    provider.githubPullDetailOut:
+      properties:
+        additions:
+          description: Additions is the total added lines across changed files.
+          format: int64
+          type: integer
+        author:
+          description: Author is the GitHub login of the user who opened the pull
+            request.
+          type: string
+        authorAvatar:
+          description: AuthorAvatar is the avatar URL of the pull request author.
+          type: string
+        base:
+          description: Base is the base branch ref name.
+          type: string
+        body:
+          description: Body is the pull request's Markdown description.
+          type: string
+        changedFiles:
+          description: ChangedFiles is the number of files modified by the pull request.
+          format: int64
+          type: integer
+        checks:
+          description: Checks is every commit status and check run reported on the
+            head commit. Never null.
+          items:
+            $ref: '#/components/schemas/provider.githubPullCheck'
+          type: array
+        comments:
+          description: Comments is the number of conversation comments on the pull
+            request.
+          format: int64
+          type: integer
+        commits:
+          description: Commits is the number of commits in the pull request.
+          format: int64
+          type: integer
+        createdAt:
+          description: CreatedAt is when the pull request was opened (RFC 3339 UTC).
+          type: string
+        deletions:
+          description: Deletions is the total deleted lines across changed files.
+          format: int64
+          type: integer
+        draft:
+          description: Draft is whether the pull request is still a draft.
+          type: boolean
+        files:
+          description: Files is the list of changed file paths (renames include both
+            old and new paths). Never null.
+          items:
+            type: string
+          type: array
+        head:
+          description: Head is the head branch ref name.
+          type: string
+        headRepo:
+          description: HeadRepo is the head repository's "owner/name" full name (empty
+            if a deleted fork).
+          type: string
+        headSha:
+          description: HeadSHA is the commit SHA the head branch currently points
+            at.
+          type: string
+        mergeable:
+          description: Mergeable is GitHub's mergeability verdict; null while GitHub
+            is still computing it.
+          type: boolean
+        mergeableState:
+          description: MergeableState is GitHub's detailed mergeability state ("clean",
+            "dirty", "blocked", "draft", "unstable", "unknown").
+          type: string
+        mergedAt:
+          description: MergedAt is when the pull request was merged (RFC 3339 UTC),
+            empty when unmerged.
+          type: string
+        number:
+          description: Number is the pull request's repository-local number.
+          format: int64
+          type: integer
+        repo:
+          description: Repo is the repository's "owner/name" full name.
+          type: string
+        state:
+          description: State is "open", "merged" or "closed".
+          type: string
+        title:
+          description: Title is the pull request's title.
+          type: string
+        updatedAt:
+          description: UpdatedAt is when the pull request was last updated (RFC 3339
+            UTC).
+          type: string
+        url:
+          description: URL is the pull request's GitHub web URL.
+          type: string
+      type: object
+    provider.githubPullMergeIn:
+      properties:
+        message:
+          description: Message optionally overrides the merge commit body.
+          type: string
+        method:
+          description: 'Method is the merge strategy: "" (repository default), "merge",
+            "squash" or "rebase".'
+          type: string
+        number:
+          description: Number is the pull request number within the repository.
+          format: int64
+          type: integer
+        owner:
+          description: Owner is the GitHub account that holds the repository.
+          type: string
+        repo:
+          description: Repo is the repository's name within that account.
+          type: string
+        sha:
+          description: SHA optionally requires the head commit SHA to match before
+            GitHub merges.
+          type: string
+        title:
+          description: Title optionally overrides the merge commit title.
+          type: string
+      type: object
+    provider.githubPullMergeOut:
+      properties:
+        merged:
+          description: Merged is true when GitHub merged the pull request.
+          type: boolean
+        message:
+          description: Message is GitHub's merge confirmation message.
+          type: string
+        method:
+          description: Method is the merge method requested (or empty for repository
+            default).
+          type: string
+        number:
+          description: Number is the pull request number that was merged.
+          format: int64
+          type: integer
+        repo:
+          description: Repo is the repository's "owner/name" full name.
+          type: string
+        sha:
+          description: SHA is the commit SHA of the resulting merge commit.
+          type: string
+        url:
+          description: URL is the pull request's GitHub web URL.
+          type: string
+      type: object
+    provider.githubPullUpdateIn:
+      properties:
+        base:
+          description: Base retargets the pull request onto another base branch when
+            non-empty.
+          type: string
+        body:
+          description: Body updates the pull request description when present.
+          type: string
+        number:
+          description: Number is the pull request number within the repository.
+          format: int64
+          type: integer
+        owner:
+          description: Owner is the GitHub account that holds the repository.
+          type: string
+        repo:
+          description: Repo is the repository's name within that account.
+          type: string
+        state:
+          description: State transitions the pull request between "open" and "closed"
+            when non-empty.
+          type: string
+        title:
+          description: Title updates the pull request title when non-empty.
+          type: string
+      type: object
+    provider.githubPullsOut:
+      properties:
+        connected:
+          description: |-
+            Connected is true when the caller has a connected personal GitHub account
+            or an org admin's organization holds an active GitHub App installation.
+          type: boolean
+        pulls:
+          description: Pulls is the matching pull requests, most recently updated
+            first. Never null.
+          items:
+            $ref: '#/components/schemas/provider.githubPull'
+          type: array
+        total:
+          description: Total is how many pull requests matched before applying limit.
+          format: int64
+          type: integer
+      type: object
     provider.githubRepoItem:
       properties:
         codebase:
@@ -67043,9 +67426,10 @@ components:
       properties:
         connected:
           description: |-
-            Connected is whether this answer is the caller's OWN GitHub. False with
-            repositories is an org admin seeing the org's installations; false with none
-            is the cue to connect.
+            Connected is true when the caller has connected their own GitHub account
+            OR when an org admin's organization holds at least one active connected
+            GitHub App installation (even if that installation currently has zero
+            repositories). False is the console's cue to ask the caller to connect.
           type: boolean
         next:
           description: Next is the cursor for the page after this one; empty on the
@@ -175901,7 +176285,9 @@ paths:
   /v1/provider/github/fork:
     post:
       description: |-
-        Forks a granted repository.
+        Forks either an owner-qualified repository ("owner/repo", using the
+        caller's connected personal GitHub OAuth token or a matching installation grant)
+        or a bare repository name granted to the org's installation.
 
         GitHub's fork is ASYNCHRONOUS: it answers 202 with the target repo and
         populates it in the background, and it answers the same 202 when the fork
@@ -175913,7 +176299,8 @@ paths:
         content:
           application/json:
             example:
-              repo: widgets
+              name: my-cloud
+              repo: hanzoai/cloud
             schema:
               $ref: '#/components/schemas/provider.githubForkReq'
         required: true
@@ -175922,11 +176309,11 @@ paths:
           content:
             application/json:
               example:
-                clone_url: https://github.com/acme/widgets.git
+                clone_url: https://github.com/acme/my-cloud.git
                 default_branch: main
                 existing: false
-                full_name: acme/widgets
-                html_url: https://github.com/acme/widgets
+                full_name: acme/my-cloud
+                html_url: https://github.com/acme/my-cloud
               schema:
                 $ref: '#/components/schemas/provider.githubForkOut'
           description: ok
@@ -175936,7 +176323,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/problem-details'
           description: refused
-      summary: Forks a granted repository.
+      summary: Forks either an owner-qualified repository ("owner/repo", using the
+        caller's connected personal GitHub OAuth token or a matching installation
+        grant) or a bare repository name granted to the org's installation.
       tags:
       - provider
       x-app: provider
@@ -176042,6 +176431,81 @@ paths:
       x-app: provider
       x-public: true
       x-tool: true
+  /v1/provider/github/pulls:
+    get:
+      description: |-
+        Lists pull requests across the caller's connected GitHub
+        repositories (up to the 20 most-recently-pushed repositories), or narrowed to
+        one repository via `repo=owner/name`. When the caller has no connected GitHub
+        account or org installation, answers 200 with connected:false and an empty list.
+      operationId: get_provider_github_pulls
+      parameters:
+      - description: |-
+          Repo narrows the list to one connected repository ("owner/name"). When
+          empty, lists across up to the 20 most-recently-pushed connected repositories.
+        in: query
+        name: repo
+        required: false
+        schema:
+          type: string
+      - description: 'State filters pull requests by GitHub state: "open" (default),
+          "closed" or "all".'
+        example: open
+        in: query
+        name: state
+        required: false
+        schema:
+          type: string
+      - description: 'Limit caps how many pull requests are returned: 1 to 100, default
+          30.'
+        example: 30
+        in: query
+        name: limit
+        required: false
+        schema:
+          format: int64
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                connected: true
+                pulls:
+                - author: zeekay
+                  authorAvatar: https://avatars.githubusercontent.com/u/1
+                  base: main
+                  body: ""
+                  createdAt: "2026-11-28T18:00:00Z"
+                  draft: false
+                  head: feat/pulls
+                  headRepo: hanzoai/cloud
+                  headSha: 9f2c1e7a
+                  mergedAt: ""
+                  number: 42
+                  repo: hanzoai/cloud
+                  state: open
+                  title: Add pull request endpoints
+                  updatedAt: "2026-11-28T18:30:00Z"
+                  url: https://github.com/hanzoai/cloud/pull/42
+                total: 1
+              schema:
+                $ref: '#/components/schemas/provider.githubPullsOut'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Lists pull requests across the caller's connected GitHub repositories
+        (up to the 20 most-recently-pushed repositories), or narrowed to one repository
+        via `repo=owner/name`.
+      tags:
+      - provider
+      x-app: provider
+      x-public: true
+      x-tool: true
   /v1/provider/github/repos:
     get:
       description: |-
@@ -176050,8 +176514,9 @@ paths:
 
         A person who connected their own GitHub sees what their token reaches in this
         App's installations. An org admin who has not sees every repository in the
-        installations their org holds. Anyone else gets an empty page with
-        connected:false, which is the console's cue to ask them to connect.
+        installations their org holds (with connected:true whenever the org holds an
+        active installation, even with zero repositories). Anyone else gets an empty
+        page with connected:false, which is the console's cue to ask them to connect.
       operationId: get_provider_github_repos
       parameters:
       - description: Q keeps repositories whose owner/name contains it, case-insensitively.
@@ -176111,6 +176576,61 @@ paths:
           description: refused
       summary: Lists the GitHub repositories the caller may work on, most recently
         pushed first, searched and paged on the server.
+      tags:
+      - provider
+      x-app: provider
+      x-public: true
+      x-tool: true
+    post:
+      description: |-
+        Creates a repository on GitHub under the caller's connected
+        personal GitHub account (when org is omitted) or under a GitHub organization
+        (when org is set).
+
+        Creating under a personal account uses the caller's connected GitHub user OAuth
+        token (/v1/provider/github/user/connect). Creating under a GitHub organization
+        prefers the caller's connected GitHub user token and falls back to the org's
+        bound GitHub App installation token when that installation is an Organization.
+        If a repository with the same name already exists on the target account (422),
+        the existing repository is fetched and returned idempotently with existing:true.
+        When link_repo is set, the repository's clone URL is also registered as an
+        outbound mirror target on that Hanzo Git repository.
+      operationId: post_provider_github_repos
+      requestBody:
+        content:
+          application/json:
+            example:
+              description: Starter app
+              link_repo: my-app
+              name: my-app
+              private: false
+            schema:
+              $ref: '#/components/schemas/provider.githubCreateRepoReq'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              example:
+                clone_url: https://github.com/octocat/my-app.git
+                default_branch: main
+                existing: false
+                full_name: octocat/my-app
+                html_url: https://github.com/octocat/my-app
+                linked: true
+                private: false
+              schema:
+                $ref: '#/components/schemas/provider.githubCreateRepoOut'
+          description: created
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Creates a repository on GitHub under the caller's connected personal
+        GitHub account (when org is omitted) or under a GitHub organization (when
+        org is set).
       tags:
       - provider
       x-app: provider
@@ -176182,6 +176702,459 @@ paths:
                 $ref: '#/components/schemas/problem-details'
           description: refused
       summary: Lists a repository's branches, the default first, with prefix search.
+      tags:
+      - provider
+      x-app: provider
+      x-public: true
+      x-tool: true
+  /v1/provider/github/repos/{owner}/{repo}/pulls:
+    get:
+      description: |-
+        Lists pull requests on one connected GitHub repository, most
+        recently updated first. The repository must be in the caller's connected set
+        or this answers 404.
+      operationId: get_provider_github_repos_by_owner_by_repo_pulls
+      parameters:
+      - description: Owner is the GitHub account that holds the repository.
+        example: hanzoai
+        in: path
+        name: owner
+        required: true
+        schema:
+          type: string
+      - description: Repo is the repository's name within that account.
+        example: cloud
+        in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - description: 'State filters pull requests by GitHub state: "open" (default),
+          "closed" or "all".'
+        example: open
+        in: query
+        name: state
+        required: false
+        schema:
+          type: string
+      - description: 'Limit caps how many pull requests are returned: 1 to 100, default
+          30.'
+        example: 30
+        in: query
+        name: limit
+        required: false
+        schema:
+          format: int64
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                connected: true
+                pulls:
+                - author: zeekay
+                  authorAvatar: https://avatars.githubusercontent.com/u/1
+                  base: main
+                  body: ""
+                  createdAt: "2026-11-28T18:00:00Z"
+                  draft: false
+                  head: feat/pulls
+                  headRepo: hanzoai/cloud
+                  headSha: 9f2c1e7a
+                  mergedAt: ""
+                  number: 42
+                  repo: hanzoai/cloud
+                  state: open
+                  title: Add pull request endpoints
+                  updatedAt: "2026-11-28T18:30:00Z"
+                  url: https://github.com/hanzoai/cloud/pull/42
+                total: 1
+              schema:
+                $ref: '#/components/schemas/provider.githubPullsOut'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Lists pull requests on one connected GitHub repository, most recently
+        updated first.
+      tags:
+      - provider
+      x-app: provider
+      x-public: true
+      x-tool: true
+    post:
+      description: |-
+        Opens a new pull request on a connected GitHub repository
+        through the org's Hanzo Platform GitHub App installation (requiring org admin
+        or SuperAdmin) or through the caller's connected personal GitHub account.
+      operationId: post_provider_github_repos_by_owner_by_repo_pulls
+      parameters:
+      - description: Owner is the GitHub account that holds the repository.
+        example: hanzoai
+        in: path
+        name: owner
+        required: true
+        schema:
+          type: string
+      - description: Repo is the repository's name within that account.
+        example: cloud
+        in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            example:
+              base: main
+              body: Implements PR read and write endpoints.
+              draft: false
+              head: feat/pulls
+              owner: hanzoai
+              repo: cloud
+              title: Add pull request endpoints
+            schema:
+              $ref: '#/components/schemas/provider.githubPullCreateIn'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              example:
+                author: hanzo-platform[bot]
+                authorAvatar: ""
+                base: main
+                body: Implements PR read and write endpoints.
+                createdAt: "2026-11-28T18:00:00Z"
+                draft: false
+                head: feat/pulls
+                headRepo: hanzoai/cloud
+                headSha: 9f2c1e7a
+                mergedAt: ""
+                number: 42
+                repo: hanzoai/cloud
+                state: open
+                title: Add pull request endpoints
+                updatedAt: "2026-11-28T18:00:00Z"
+                url: https://github.com/hanzoai/cloud/pull/42
+              schema:
+                $ref: '#/components/schemas/provider.githubPull'
+          description: created
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Opens a new pull request on a connected GitHub repository through the
+        org's Hanzo Platform GitHub App installation (requiring org admin or SuperAdmin)
+        or through the caller's connected personal GitHub account.
+      tags:
+      - provider
+      x-app: provider
+      x-public: true
+      x-tool: true
+  /v1/provider/github/repos/{owner}/{repo}/pulls/{number}:
+    get:
+      description: |-
+        Reads one pull request on a connected GitHub repository,
+        including its changed files, commit statuses, check runs and mergeability.
+        The repository must be in the caller's connected set or this answers 404.
+      operationId: get_provider_github_repos_by_owner_by_repo_pulls_by_number
+      parameters:
+      - description: Owner is the GitHub account that holds the repository.
+        example: hanzoai
+        in: path
+        name: owner
+        required: true
+        schema:
+          type: string
+      - description: Repo is the repository's name within that account.
+        example: cloud
+        in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - description: Number is the pull request number within the repository.
+        example: 42
+        in: path
+        name: number
+        required: true
+        schema:
+          format: int64
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                additions: 120
+                author: zeekay
+                authorAvatar: https://avatars.githubusercontent.com/u/1
+                base: main
+                body: ""
+                changedFiles: 2
+                checks:
+                - name: unit
+                  state: success
+                comments: 0
+                commits: 1
+                createdAt: "2026-11-28T18:00:00Z"
+                deletions: 4
+                draft: false
+                files:
+                - apps/provider/github_pulls.go
+                head: feat/pulls
+                headRepo: hanzoai/cloud
+                headSha: 9f2c1e7a
+                mergeable: true
+                mergeableState: clean
+                mergedAt: ""
+                number: 42
+                repo: hanzoai/cloud
+                state: open
+                title: Add pull request endpoints
+                updatedAt: "2026-11-28T18:30:00Z"
+                url: https://github.com/hanzoai/cloud/pull/42
+              schema:
+                $ref: '#/components/schemas/provider.githubPullDetailOut'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Reads one pull request on a connected GitHub repository, including
+        its changed files, commit statuses, check runs and mergeability.
+      tags:
+      - provider
+      x-app: provider
+      x-public: true
+      x-tool: true
+    patch:
+      description: |-
+        Edits an existing pull request (title, body, state or base
+        branch) on a connected GitHub repository through the org's Hanzo Platform GitHub
+        App installation (requiring org admin or SuperAdmin) or through the caller's
+        connected personal GitHub account.
+      operationId: patch_provider_github_repos_by_owner_by_repo_pulls_by_number
+      parameters:
+      - description: Owner is the GitHub account that holds the repository.
+        example: hanzoai
+        in: path
+        name: owner
+        required: true
+        schema:
+          type: string
+      - description: Repo is the repository's name within that account.
+        example: cloud
+        in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - description: Number is the pull request number within the repository.
+        example: 42
+        in: path
+        name: number
+        required: true
+        schema:
+          format: int64
+          type: integer
+      requestBody:
+        content:
+          application/json:
+            example:
+              number: 42
+              owner: hanzoai
+              repo: cloud
+              state: open
+              title: Refine pull request endpoints
+            schema:
+              $ref: '#/components/schemas/provider.githubPullUpdateIn'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                author: zeekay
+                authorAvatar: ""
+                base: main
+                body: ""
+                createdAt: "2026-11-28T18:00:00Z"
+                draft: false
+                head: feat/pulls
+                headRepo: hanzoai/cloud
+                headSha: 9f2c1e7a
+                mergedAt: ""
+                number: 42
+                repo: hanzoai/cloud
+                state: open
+                title: Refine pull request endpoints
+                updatedAt: "2026-11-28T18:35:00Z"
+                url: https://github.com/hanzoai/cloud/pull/42
+              schema:
+                $ref: '#/components/schemas/provider.githubPull'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Edits an existing pull request (title, body, state or base branch)
+        on a connected GitHub repository through the org's Hanzo Platform GitHub App
+        installation (requiring org admin or SuperAdmin) or through the caller's connected
+        personal GitHub account.
+      tags:
+      - provider
+      x-app: provider
+      x-public: true
+      x-tool: true
+  /v1/provider/github/repos/{owner}/{repo}/pulls/{number}/comments:
+    post:
+      description: |-
+        Posts a conversation comment on a pull request on a
+        connected GitHub repository through the org's Hanzo Platform GitHub App
+        installation (requiring org admin or SuperAdmin) or through the caller's
+        connected personal GitHub account.
+      operationId: post_provider_github_repos_by_owner_by_repo_pulls_by_number_comments
+      parameters:
+      - description: Owner is the GitHub account that holds the repository.
+        example: hanzoai
+        in: path
+        name: owner
+        required: true
+        schema:
+          type: string
+      - description: Repo is the repository's name within that account.
+        example: cloud
+        in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - description: Number is the pull request number within the repository.
+        example: 42
+        in: path
+        name: number
+        required: true
+        schema:
+          format: int64
+          type: integer
+      requestBody:
+        content:
+          application/json:
+            example:
+              body: LGTM, merging now.
+              number: 42
+              owner: hanzoai
+              repo: cloud
+            schema:
+              $ref: '#/components/schemas/provider.githubPullCommentIn'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              example:
+                author: hanzo-platform[bot]
+                body: LGTM, merging now.
+                createdAt: "2026-11-28T18:40:00Z"
+                id: 987654321
+                url: https://github.com/hanzoai/cloud/pull/42#issuecomment-987654321
+              schema:
+                $ref: '#/components/schemas/provider.githubPullCommentOut'
+          description: created
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Posts a conversation comment on a pull request on a connected GitHub
+        repository through the org's Hanzo Platform GitHub App installation (requiring
+        org admin or SuperAdmin) or through the caller's connected personal GitHub
+        account.
+      tags:
+      - provider
+      x-app: provider
+      x-public: true
+      x-tool: true
+  /v1/provider/github/repos/{owner}/{repo}/pulls/{number}/merge:
+    post:
+      description: |-
+        Merges one pull request on a connected GitHub repository
+        through the org's Hanzo Platform GitHub App installation (requiring org admin
+        or SuperAdmin) or through the caller's connected personal GitHub account.
+      operationId: post_provider_github_repos_by_owner_by_repo_pulls_by_number_merge
+      parameters:
+      - description: Owner is the GitHub account that holds the repository.
+        example: hanzoai
+        in: path
+        name: owner
+        required: true
+        schema:
+          type: string
+      - description: Repo is the repository's name within that account.
+        example: cloud
+        in: path
+        name: repo
+        required: true
+        schema:
+          type: string
+      - description: Number is the pull request number within the repository.
+        example: 42
+        in: path
+        name: number
+        required: true
+        schema:
+          format: int64
+          type: integer
+      requestBody:
+        content:
+          application/json:
+            example:
+              method: squash
+              number: 42
+              owner: hanzoai
+              repo: cloud
+              sha: 9f2c1e7a
+            schema:
+              $ref: '#/components/schemas/provider.githubPullMergeIn'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                merged: true
+                message: Pull Request successfully merged
+                method: squash
+                number: 42
+                repo: hanzoai/cloud
+                sha: a1b2c3d4
+                url: https://github.com/hanzoai/cloud/pull/42
+              schema:
+                $ref: '#/components/schemas/provider.githubPullMergeOut'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Merges one pull request on a connected GitHub repository through the
+        org's Hanzo Platform GitHub App installation (requiring org admin or SuperAdmin)
+        or through the caller's connected personal GitHub account.
       tags:
       - provider
       x-app: provider

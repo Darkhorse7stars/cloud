@@ -184,8 +184,12 @@ type githubPullEvent struct {
 	Pull   struct {
 		gatePull
 		Body    string `json:"body"`
+		State   string `json:"state"`
 		HTMLURL string `json:"html_url"`
 		Merged  bool   `json:"merged"`
+		User    *struct {
+			Login string `json:"login"`
+		} `json:"user"`
 	} `json:"pull_request"`
 	Repository struct {
 		Name     string `json:"name"`
@@ -225,7 +229,7 @@ func handleGitHubPullEvent(s *cloud.Service[state], c *zip.Ctx, body []byte) err
 	if err := json.Unmarshal(body, &ev); err != nil {
 		return zip.ErrBadRequest("invalid pull request payload")
 	}
-	if ev.Action != "opened" && ev.Action != "reopened" && ev.Action != "synchronize" && ev.Action != "closed" {
+	if ev.Action != "opened" && ev.Action != "edited" && ev.Action != "reopened" && ev.Action != "synchronize" && ev.Action != "closed" {
 		return c.JSON(http.StatusOK, map[string]any{"ignored": "pull request " + ev.Action})
 	}
 	if ev.Installation.ID == 0 || ev.Repository.FullName == "" {
@@ -234,6 +238,36 @@ func handleGitHubPullEvent(s *cloud.Service[state], c *zip.Ctx, body []byte) err
 	org, ok := OrgForExternalID("github", strconv.FormatInt(ev.Installation.ID, 10))
 	if !ok {
 		return c.JSON(http.StatusOK, map[string]any{"ignored": "unknown installation"})
+	}
+	// Best-effort mirror the pull request into the org's native task store
+	// (Kind:"pr", Source:"git") so PRs stay bi-directionally tracked alongside issues.
+	if ev.Pull.Number > 0 {
+		prState := strings.ToLower(strings.TrimSpace(ev.Pull.State))
+		if ev.Action == "closed" || ev.Pull.Merged {
+			prState = "closed"
+		} else if prState == "" {
+			prState = "open"
+		}
+		author := ""
+		if ev.Pull.User != nil {
+			author = ev.Pull.User.Login
+		}
+		if author == "" {
+			author = ev.Sender.Login
+		}
+		mctx, mcancel := context.WithTimeout(context.Background(), threadBudget)
+		mirrorGitHubPull(mctx, s, org, ev.Repository.Name, ev.Repository.FullName, githubPull{
+			Number: ev.Pull.Number,
+			Repo:   ev.Repository.FullName,
+			Title:  ev.Pull.Title,
+			Body:   ev.Pull.Body,
+			State:  prState,
+			Author: author,
+		})
+		mcancel()
+	}
+	if ev.Action == "edited" {
+		return c.JSON(http.StatusOK, map[string]any{"mirrored": ev.Pull.Number > 0, "action": ev.Action})
 	}
 	// Whoever opened it, the App included: an agent's pull request is judged like a
 	// person's, and a status written here opens no pull request event.
