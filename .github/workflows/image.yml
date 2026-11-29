@@ -40,7 +40,7 @@ jobs:
           GIT_SSH_COMMAND: "false"
           GOENV: "off"
           GOWORK: "off"
-          GOPROXY: https://proxy.golang.org
+          GOPROXY: https://proxy.golang.org,direct
           GOSUMDB: sum.golang.org
           GOFLAGS: -mod=readonly
           CGO_ENABLED: "0"
@@ -53,7 +53,7 @@ jobs:
         env:
           GOENV: "off"
           GOWORK: "off"
-          GOPROXY: https://proxy.golang.org
+          GOPROXY: https://proxy.golang.org,direct
           GOSUMDB: sum.golang.org
           CLOUD_KMS_MASTER_KEY_REF: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
           CONSOLE_CSRF_KEY: "ZGV2LWNzcmYta2V5LWZvci10ZXN0cy1vbmx5LTAwMDA="
@@ -89,7 +89,7 @@ jobs:
           GIT_SSH_COMMAND: "false"
           GOENV: "off"
           GOWORK: "off"
-          GOPROXY: https://proxy.golang.org
+          GOPROXY: https://proxy.golang.org,direct
           GOSUMDB: sum.golang.org
           GOFLAGS: -mod=readonly
           CGO_ENABLED: "0"

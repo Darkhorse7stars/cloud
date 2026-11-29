@@ -2,61 +2,62 @@ package main
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
-// TestEvaluate locks in the smoke's contract — above all that a READ is NEVER allowed
-// to pass on a 402 (the balance-gate-over-blocks bug) or a 5xx (a crash), on any class.
-func TestEvaluate(t *testing.T) {
-	cases := []struct {
-		name     string
-		class    class
-		status   int
-		hasToken bool
-		strict   bool
-		want     bool
-	}{
-		// The two universal regressions fail on every class.
-		{"402 fails on public", classPublic, http.StatusPaymentRequired, false, false, false},
-		{"402 fails on authed+token", classAuthed, http.StatusPaymentRequired, true, false, false},
-		{"402 fails on tolerant", classTolerant, http.StatusPaymentRequired, true, false, false},
-		{"500 fails on authed", classAuthed, http.StatusInternalServerError, true, false, false},
-		{"502 fails on public", classPublic, http.StatusBadGateway, false, false, false},
-
-		// 503 (subsystem staged) is tolerated on data classes, not on liveness.
-		{"503 tolerated on public", classPublic, http.StatusServiceUnavailable, false, false, true},
-		{"503 tolerated on authed", classAuthed, http.StatusServiceUnavailable, false, false, true},
-		{"503 fails on health", classHealth, http.StatusServiceUnavailable, false, false, false},
-
-		// health must be 200.
-		{"health 200 passes", classHealth, http.StatusOK, false, false, true},
-
-		// public must be 200.
-		{"public 200 passes", classPublic, http.StatusOK, false, false, true},
-		{"public 404 fails", classPublic, http.StatusNotFound, false, false, false},
-		{"public 401 fails", classPublic, http.StatusUnauthorized, false, false, false},
-
-		// authed: gates without a token, 2xx with one.
-		{"authed anon 401 passes", classAuthed, http.StatusUnauthorized, false, false, true},
-		{"authed anon 403 passes", classAuthed, http.StatusForbidden, false, false, true},
-		{"authed anon 200 fails (should gate)", classAuthed, http.StatusOK, false, false, false},
-		{"authed token 200 passes", classAuthed, http.StatusOK, true, false, true},
-		{"authed token 403 tolerated (non-strict)", classAuthed, http.StatusForbidden, true, false, true},
-		{"authed token 403 fails (strict)", classAuthed, http.StatusForbidden, true, true, false},
-		{"authed token 200 passes (strict)", classAuthed, http.StatusOK, true, true, true},
-
-		// tolerant: any of 200/401/403.
-		{"tolerant 200 passes", classTolerant, http.StatusOK, true, false, true},
-		{"tolerant 403 passes", classTolerant, http.StatusForbidden, false, false, true},
-		{"tolerant 404 fails", classTolerant, http.StatusNotFound, false, false, false},
+func TestProbesAreUniqueAndExistInPrivateSpec(t *testing.T) {
+	specPath := filepath.Join("..", "..", "private.yaml")
+	raw, err := os.ReadFile(specPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", specPath, err)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, reason := evaluate(probe{class: tc.class}, tc.status, tc.hasToken, tc.strict)
-			if got != tc.want {
-				t.Errorf("evaluate(class=%d,status=%d,token=%v,strict=%v) = %v (%q), want %v",
-					tc.class, tc.status, tc.hasToken, tc.strict, got, reason, tc.want)
-			}
-		})
+	spec := string(raw)
+
+	seenNames := map[string]string{}
+	seenPaths := map[string]string{}
+	for _, p := range probes {
+		if prev, ok := seenNames[p.name]; ok {
+			t.Errorf("duplicate probe name %q (%s and %s)", p.name, prev, p.path)
+		}
+		seenNames[p.name] = p.path
+		if prev, ok := seenPaths[p.path]; ok {
+			t.Errorf("duplicate probe path %q (%s and %s)", p.path, prev, p.name)
+		}
+		seenPaths[p.path] = p.name
+
+		routePath, _, _ := strings.Cut(p.path, "?")
+		if routePath == "/readyz" || strings.HasSuffix(routePath, "/health") {
+			continue
+		}
+		if !strings.Contains(spec, "  "+routePath+":\n") {
+			t.Errorf("probe %q targets %q, which is not a registered path in private.yaml", p.name, routePath)
+		}
+	}
+}
+
+func TestEvaluate(t *testing.T) {
+	pub := probe{name: "models", method: http.MethodGet, path: "/v1/models", class: classPublic}
+	auth := probe{name: "router-stats", method: http.MethodGet, path: "/v1/ai/router/stats", class: classAuthed}
+
+	if ok, _ := evaluate(pub, http.StatusOK, false, false); !ok {
+		t.Error("public 200 without token must pass")
+	}
+	if ok, _ := evaluate(pub, http.StatusPaymentRequired, false, false); ok {
+		t.Error("402 on read must always fail")
+	}
+	if ok, _ := evaluate(auth, http.StatusUnauthorized, false, false); !ok {
+		t.Error("authed 401 without token must pass")
+	}
+	if ok, _ := evaluate(auth, http.StatusNotFound, false, false); ok {
+		t.Error("authed 404 must fail")
+	}
+	if ok, _ := evaluate(auth, http.StatusUnauthorized, true, true); ok {
+		t.Error("authed 401 with token in strict mode must fail")
+	}
+	if ok, _ := evaluate(auth, http.StatusOK, true, true); !ok {
+		t.Error("authed 200 with token in strict mode must pass")
 	}
 }

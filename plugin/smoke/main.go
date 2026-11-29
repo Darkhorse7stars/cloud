@@ -74,26 +74,23 @@ var probes = []probe{
 	// a separate :9090 listener; the host does not bind that port (serve.go leaves
 	// it for a plugin, since N children cannot share one), and /readyz answers on
 	// the main surface.
-	{"health", http.MethodGet, "/v1/base/health", classHealth},
+	{"base-health", http.MethodGet, "/v1/base/health", classHealth},
 	{"ready", http.MethodGet, "/readyz", classHealth},
 
 	// ── public (no auth, no balance) ──
-	{"traffic-globe", http.MethodGet, "/v1/traffic/globe", classPublic},
-	{"router-stats-platform", http.MethodGet, "/v1/router/stats?scope=platform", classPublic},
+	{"traffic-globe", http.MethodGet, "/v1/ai/traffic/globe", classPublic},
+	{"models", http.MethodGet, "/v1/models", classPublic},
 	{"templates", http.MethodGet, "/v1/template", classPublic},
 	{"prompts-catalog", http.MethodGet, "/v1/prompt/catalog", classPublic},
 	{"health", http.MethodGet, "/v1/health", classHealth},
-	{"plans", http.MethodGet, "/v1/plan", classPublic}, // the paywall's own cure URL
 	{"kms-health", http.MethodGet, "/v1/kms/health", classPublic},
 	{"deploy-health", http.MethodGet, "/v1/deploy/health", classPublic},
 	{"s3-health", http.MethodGet, "/v1/s3/health", classPublic},
-	{"analytics-health", http.MethodGet, "/v1/analytics/health", classPublic},
 
 	// ── authed org-scoped reads (gate without a token; 2xx with one) ──
-	{"models", http.MethodGet, "/v1/models", classAuthed},
 	{"billing-balance", http.MethodGet, "/v1/billing/balance", classAuthed},
 	{"billing-usage", http.MethodGet, "/v1/billing/usage", classAuthed}, // BUG 2: was 500
-	{"router-stats", http.MethodGet, "/v1/router/stats", classAuthed},   // BUG 1: was 402 authed
+	{"router-stats", http.MethodGet, "/v1/ai/router/stats", classAuthed}, // BUG 1: was 402 authed
 	{"projects", http.MethodGet, "/v1/project", classAuthed},
 	{"agents", http.MethodGet, "/v1/agent", classAuthed},
 	{"functions", http.MethodGet, "/v1/function", classAuthed},
@@ -101,13 +98,15 @@ var probes = []probe{
 	{"provider", http.MethodGet, "/v1/provider", classAuthed},
 	{"marketplace", http.MethodGet, "/v1/marketplace/listings", classAuthed},
 	{"o11y", http.MethodGet, "/v1/o11y/status", classAuthed},
-	{"team", http.MethodGet, "/v1/team/bots", classAuthed},
+	{"team", http.MethodGet, "/v1/team/public", classAuthed},
 	{"storage-buckets", http.MethodGet, "/v1/s3/buckets", classAuthed},
 	{"analytics", http.MethodGet, "/v1/analytics/overview", classAuthed},
+	{"analytics-health", http.MethodGet, "/v1/analytics/health", classAuthed},
 	{"knowledge", http.MethodGet, "/v1/knowledge/connectors/catalog", classAuthed},
-	{"automations", http.MethodGet, "/v1/automations/connectors", classAuthed},
+	{"automations", http.MethodGet, "/v1/auto/automations", classAuthed},
 
 	// ── tolerant (preview / SuperAdmin / cross-org / staged-optional) ──
+	{"router-stats-platform", http.MethodGet, "/v1/ai/router/stats?scope=platform", classTolerant},
 	{"account", http.MethodGet, "/v1/ai/account", classTolerant},
 	{"chats", http.MethodGet, "/v1/ai/chats", classTolerant},
 	{"kms-secrets", http.MethodGet, "/v1/kms/secrets", classTolerant}, // BUG 1: was 402

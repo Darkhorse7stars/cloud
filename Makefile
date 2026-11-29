@@ -1,9 +1,13 @@
 # Hanzo Cloud (OSS) — light host + per-app ZAP plugin fleet (HIP-0106).
 #
 # Local cluster & coding lifecycle follows the canonical Hanzo CLI §6 contract:
+#   make local               -> hanzo up --local (fast local OCI build + load; APP=<name> rebuilds one app)
 #   make up / down           -> hanzo up / hanzo down
 #   make start / stop        -> start / stop this repo's Cloud workload (keeps shared runtime warm)
-#   make start-vm / stop-vm  -> hanzo start / hanzo stop  (local microVM + k3s runtime)
+#   make start-vm / stop-vm  -> hanzo start / hanzo stop  (checkpoints & resumes runtime disk)
+#   make reset-vm            -> hanzo reset (discards saved runtime disk checkpoint)
+#   make doctor              -> hanzo doctor --offline
+#   make smoke               -> smoke probe against SMOKE_BASE_URL (default: http://127.0.0.1:36930)
 #   make dev / debug         -> hanzo dev / hanzo dev --debug
 #   make logs                -> project-scoped Cloud workload logs
 #   make clean               -> remove build artifacts only
@@ -15,7 +19,22 @@ export GOWORK   := off
 
 DOCKER_IMAGE    ?= ghcr.io/hanzoai/cloud-oss
 DOCKER_TAG      ?= main
-HANZO           ?= hanzo
+
+# Prefer a `hanzo` binary that supports `up --local` when HANZO is not explicitly set:
+# checks PATH first, then ~/.local/bin and sibling/standard hanzoai/cli builds.
+ifeq ($(origin HANZO),undefined)
+HANZO := $(shell \
+  for c in "$$(command -v hanzo 2>/dev/null)" \
+           "$(HOME)/.local/bin/hanzo" \
+           "$(CURDIR)/../cli/target/release/hanzo" \
+           "$(CURDIR)/../cli-local/target/release/hanzo" \
+           "$(HOME)/work/hanzo/cli/target/release/hanzo" \
+           "$(HOME)/work/hanzoai/cli/target/release/hanzo"; do \
+    [ -n "$$c" ] && [ -x "$$c" ] && "$$c" up --help 2>/dev/null | grep -q -e '--local' && { printf '%s' "$$c"; exit 0; }; \
+  done; \
+  printf 'hanzo')
+endif
+HANZO ?= hanzo
 HANZO_CLOUD_IMAGE ?= ghcr.io/hanzoai/cloud-oss:main
 
 LDFLAGS         ?= -s -w
@@ -50,7 +69,7 @@ LOGS_WAIT       ?= 15s
 
 include mk/fleet.mk
 
-.PHONY: help build cloud ship apps plugin generate hanzo up down start stop start-vm stop-vm down-vm restart status dev debug boot dev-stop smoke logs zipdoc-check closure closure-check test test-fast vet lint tidy docker docker-push compose hooks clean
+.PHONY: help build cloud ship apps plugin generate hanzo vm-host vm-host-install up down start stop start-vm stop-vm down-vm reset-vm restart status local local-image doctor dev debug boot dev-stop smoke logs zipdoc-check closure closure-check test test-fast vet lint tidy docker docker-push compose hooks clean
 
 help: ## Show available targets.
 	@awk 'BEGIN{FS=":.*##";printf "\nUsage: make <target>\n\nTargets:\n"} /^[a-zA-Z0-9_-]+:.*##/{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -87,23 +106,32 @@ hanzo: ## Build the client-only control CLI into ./bin/hanzo.
 	@mkdir -p bin
 	CGO_ENABLED=$(CGO_ENABLED) $(GO) build -ldflags="$(LDFLAGS) -X main.version=$(VERSION)" -o bin/$@ ./cmd/$@
 
-# ── Canonical §6 Local Lifecycle & Dev Targets ─────────────────────────────────
+# ── Canonical §6 Local Lifecycle & Fast Inner-Loop DX Targets ──────────────────
 
-up: ## Bring up the local Hanzo Cloud stack (hanzo up).
-	@$(HANZO) up
+vm-host: ## Check what hanzo-vm needs from this host (KVM; cloud-hypervisor on Linux x86-64).
+	@./scripts/vm-host.sh check
+
+vm-host-install: ## Install the pinned, checksum-verified cloud-hypervisor into ~/.local/bin.
+	@./scripts/vm-host.sh install
+
+up: ## Bring up the local Hanzo Cloud stack (hanzo up --cloud <image>).
+	@$(HANZO) up --cloud "$(HANZO_CLOUD_IMAGE)"
 
 down: ## Tear down local workloads while keeping the shared k3s runtime warm (hanzo down).
 	@$(HANZO) down
 
-start-vm: ## Start the local Hanzo microVM + k3s runtime without deploying workloads (hanzo start).
+start-vm: vm-host ## Start the local Hanzo microVM + k3s runtime without deploying workloads (hanzo start).
 	@$(HANZO) start
 
-stop-vm: ## Gracefully shut down the local Hanzo microVM + k3s runtime (hanzo stop).
+stop-vm: ## Gracefully checkpoint and shut down the local Hanzo microVM + k3s runtime (hanzo stop).
 	@$(HANZO) stop
 
 down-vm: stop-vm ## Alias for stop-vm.
 
-start: ## Start this repo's Cloud workload on the local runtime (defaults to ghcr.io/hanzoai/cloud-oss:main).
+reset-vm: ## Stop the local Hanzo runtime and discard its saved state checkpoint (keeps base image).
+	@$(HANZO) reset
+
+start: vm-host ## Start this repo's Cloud workload on the local runtime (defaults to ghcr.io/hanzoai/cloud-oss:main).
 	@set -eu; \
 	  img="$(HANZO_CLOUD_IMAGE)"; \
 	  case "$$img" in \
@@ -114,11 +142,10 @@ start: ## Start this repo's Cloud workload on the local runtime (defaults to ghc
 	  exec $(HANZO) up --no-ui --cloud "$$img"
 
 stop: ## Stop this repo's Cloud workload without killing the shared k3s runtime or sibling services.
-	@kc="$(HOME)/.kube/hanzo.yaml"; \
-	if [ -f "$$kc" ]; then \
-	  KUBECONFIG="$$kc" $(HANZO) k8s delete deployment/cloud service/cloud -n hanzo --ignore-not-found; \
+	@if [ -f "$(HOME)/.kube/hanzo.yaml" ]; then \
+	  KUBECONFIG="$(HOME)/.kube/hanzo.yaml" $(HANZO) k8s delete deployment/cloud service/cloud -n hanzo --ignore-not-found >/dev/null 2>&1 || $(HANZO) down; \
 	else \
-	  echo "Local kubeconfig not initialized; nothing to stop."; \
+	  $(HANZO) down; \
 	fi
 
 restart: ## Restart this repo's Cloud workload on the shared runtime.
@@ -133,6 +160,83 @@ dev: ## Launch Hanzo Dev coding session in this repository (hanzo dev).
 
 debug: ## Launch Hanzo Dev coding session with debug logging enabled (hanzo dev --debug).
 	@$(HANZO) dev --debug
+
+# Fast local OCI build & containerd load (`make local` / `make local APP=<name>`).
+LOCAL_ARCH          ?= $(shell $(GO) env GOHOSTARCH)
+LOCAL_DIR           := bin/local
+LOCAL_BIN           := $(LOCAL_DIR)/linux-$(LOCAL_ARCH)
+LOCAL_IMAGE         := $(LOCAL_DIR)/image
+LOCAL_RUNTIME       := $(LOCAL_DIR)/runtime-$(LOCAL_ARCH).oci.tar
+LOCAL_RUNTIME_STAMP := $(LOCAL_DIR)/.runtime-$(LOCAL_ARCH).stamp
+LOCAL_TREE_STAMP    := $(LOCAL_DIR)/.tree-$(LOCAL_ARCH).stamp
+LOCAL_PACK          := $(LOCAL_DIR)/pack
+LOCAL_NAME          ?= hanzo.local/hanzoai/cloud
+LOCAL_ALPINE_BASE   ?= docker.io/library/alpine:3.22@sha256:14358309a308569c32bdc37e2e0e9694be33a9d99e68afb0f5ff33cc1f695dce
+LOCAL_VERSION       ?= v0.0.0-local.g$(shell git rev-parse --short=12 HEAD 2>/dev/null)$(shell git diff --quiet HEAD 2>/dev/null || echo .dirty)
+LOCAL_GO             = GOOS=linux GOARCH=$(LOCAL_ARCH) CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -tags "$(TAGS)"
+
+# Keyed by the content hash of ONLY the runtime rootfs stages in Dockerfile, so
+# branch switches or edits to Go build stages never trigger a network rebuild.
+$(LOCAL_RUNTIME_STAMP): Dockerfile
+	@mkdir -p $(LOCAL_DIR)
+	@set -eu; \
+	  want="$$( { printf '%s\n' "$(LOCAL_ALPINE_BASE)"; awk '/^FROM .* AS rootfs$$/{p=1} p{print} /^COPY --link --from=shimmed/{exit}' Dockerfile; } | openssl dgst -sha256 | awk '{print $$NF}')-$(LOCAL_ARCH)"; \
+	  if [ "$$want" != "$$(cat $@ 2>/dev/null || true)" ] || [ ! -s "$(LOCAL_RUNTIME)" ]; then \
+	    echo ">> the runtime image (the Dockerfile's runtime target, once per runtime rootfs)"; \
+	    rm -f $(LOCAL_RUNTIME).tmp; \
+	    $(HANZO) build --target runtime --platform linux/$(LOCAL_ARCH) --build-arg ALPINE_BASE="$(LOCAL_ALPINE_BASE)" --memory 2048 --disk-size 8192 -o $(LOCAL_RUNTIME).tmp . || { rm -f $(LOCAL_RUNTIME).tmp; exit 1; }; \
+	    mv $(LOCAL_RUNTIME).tmp $(LOCAL_RUNTIME); \
+	  fi; \
+	  printf '%s\n' "$$want" > $@
+
+$(LOCAL_RUNTIME): $(LOCAL_RUNTIME_STAMP)
+	@test -s $@ || { rm -f $(LOCAL_RUNTIME_STAMP); $(MAKE) --no-print-directory $(LOCAL_RUNTIME_STAMP); }
+
+$(LOCAL_PACK): cmd/pack/main.go cmd/pack/layout.go go.mod
+	@mkdir -p $(LOCAL_DIR)
+	@CGO_ENABLED=0 $(GO) build -trimpath -ldflags="-s -w" -o $@ ./cmd/pack
+
+local-image: $(LOCAL_RUNTIME) $(LOCAL_PACK) ## Build THIS checkout as a zstd OCI image layout in bin/local/image (APP=<name> rebuilds one app after initial build).
+	@mkdir -p $(LOCAL_BIN)
+	@set -eu; \
+	  if [ -n "$(APP)" ] && [ -f "$(LOCAL_BIN)/.fleet" ]; then \
+	    echo "$(APPS)" | tr ' ' '\n' | grep -qx "$(APP)" || { echo "no app named $(APP) — check 'make plugin'" >&2; exit 1; }; \
+	    rm -f $(LOCAL_TREE_STAMP); \
+	    echo ">> fast local build: cloud + $(APP)"; \
+	    $(LOCAL_GO) -ldflags="$(LDFLAGS) -X github.com/hanzoai/cloud/sdk/env.version=$(LOCAL_VERSION) -X github.com/hanzoai/cloud/sdk/env.revision=$(REVISION)" -o $(LOCAL_BIN)/cloud ./cmd/cloud; \
+	    $(LOCAL_GO) -ldflags="$(LDFLAGS)" -o $(LOCAL_BIN)/ ./plugin/$(APP); \
+	    ref="$$($(LOCAL_PACK) -base $(LOCAL_RUNTIME) -bin $(LOCAL_BIN) -out $(LOCAL_IMAGE) -name $(LOCAL_NAME) -version $(LOCAL_VERSION) -revision $(REVISION))"; \
+	    printf '%s\n' "$$ref" > $(LOCAL_IMAGE)/.ref; \
+	    printf '%s\n' "$$ref"; \
+	    exit 0; \
+	  fi; \
+	  sig="$$( { \
+	    git rev-parse HEAD 2>/dev/null || echo no-git; \
+	    printf 'ver=%s rev=%s tags=%s ld=%s\n' "$(LOCAL_VERSION)" "$(REVISION)" "$(TAGS)" "$(LDFLAGS)"; \
+	    openssl dgst -sha256 $(LOCAL_PACK) $(LOCAL_RUNTIME_STAMP) 2>/dev/null || true; \
+	    git diff HEAD --binary 2>/dev/null | openssl dgst -sha256; \
+	    git ls-files --others --exclude-standard 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do [ -f "$$f" ] && openssl dgst -sha256 "$$f"; done; \
+	  } | openssl dgst -sha256 | awk '{print $$NF}' )"; \
+	  if [ -z "$(APP)" ] && [ "$$sig" = "$$(cat $(LOCAL_TREE_STAMP) 2>/dev/null || true)" ] && [ -f "$(LOCAL_BIN)/.fleet" ] && [ -f "$(LOCAL_IMAGE)/index.json" ]; then \
+	    cat $(LOCAL_IMAGE)/.ref 2>/dev/null || true; \
+	    exit 0; \
+	  fi; \
+	  $(LOCAL_GO) -ldflags="$(LDFLAGS) -X github.com/hanzoai/cloud/sdk/env.version=$(LOCAL_VERSION) -X github.com/hanzoai/cloud/sdk/env.revision=$(REVISION)" -o $(LOCAL_BIN)/cloud ./cmd/cloud; \
+	  $(LOCAL_GO) -ldflags="$(LDFLAGS)" -o $(LOCAL_BIN)/ ./cmd/kmsfetch ./plugin/smoke $(addprefix ./plugin/,$(APPS)); \
+	  touch $(LOCAL_BIN)/.fleet; \
+	  ref="$$($(LOCAL_PACK) -base $(LOCAL_RUNTIME) -bin $(LOCAL_BIN) -out $(LOCAL_IMAGE) -name $(LOCAL_NAME) -version $(LOCAL_VERSION) -revision $(REVISION))"; \
+	  printf '%s\n' "$$ref" > $(LOCAL_IMAGE)/.ref; \
+	  printf '%s\n' "$$sig" > $(LOCAL_TREE_STAMP); \
+	  printf '%s\n' "$$ref"
+
+local: ## Build THIS checkout and run it in the local runtime (hanzo up --local; APP=<name> fast single-app rebuild).
+	@$(HANZO) up --help 2>/dev/null | grep -q -e '--local' || { \
+	  echo "$(HANZO) has no \`up --local\`: it is older than the release that loads a local image." >&2; \
+	  echo "Upgrade it (hanzo upgrade), or point HANZO at a build of hanzoai/cli that has it." >&2; exit 1; }
+	@APP="$(APP)" $(HANZO) up --local --no-ui
+
+doctor: ## Inspect what the local runtime was given, what Cloud was told, and whether they agree (hanzo doctor).
+	@$(HANZO) doctor --offline
 
 BOOT_APPS       ?= base kms iam o11y audit
 BOOT_LISTEN     ?= 127.0.0.1:8080
@@ -190,7 +294,7 @@ dev-stop: ## Stop a local loopback instance started with `make boot`.
 	  fi
 
 logs: ## Stream project-scoped logs for the local Cloud workload (never uses ambient kubeconfig).
-	@test -f "$(HOME)/.kube/hanzo.yaml" || { echo "Local kubeconfig missing; run make start or make up" >&2; exit 1; }
+	@test -f "$(HOME)/.kube/hanzo.yaml" || { echo "Local kubeconfig missing; run make start or make local" >&2; exit 1; }
 	@set -eu; \
 	  kc="$(HOME)/.kube/hanzo.yaml"; \
 	  waiting_reason=$$(KUBECONFIG="$$kc" $(HANZO) k8s get pods -n hanzo -l app=cloud \
@@ -205,8 +309,14 @@ logs: ## Stream project-scoped logs for the local Cloud workload (never uses amb
 
 # ── Verification, OpenAPI & Image Targets ──────────────────────────────────────
 
-smoke: ## Run the mount-time smoke prober.
-	$(GO) run ./plugin/smoke
+SMOKE_BASE_URL ?= http://127.0.0.1:36930
+
+smoke: ## Build and run the smoke prober against SMOKE_BASE_URL (default: http://127.0.0.1:36930).
+	@if [ "$$(uname -s)" = "Linux" ] && [ -x "$(LOCAL_BIN)/smoke" ] && [ ! "plugin/smoke/main.go" -nt "$(LOCAL_BIN)/smoke" ]; then \
+	  SMOKE_BASE_URL="$(SMOKE_BASE_URL)" "$(LOCAL_BIN)/smoke"; \
+	else \
+	  SMOKE_BASE_URL="$(SMOKE_BASE_URL)" $(GO) run ./plugin/smoke; \
+	fi
 
 zipdoc-check: ## Verify lifted handler doc comments match source.
 	@sh mk/zipdoc.sh check
@@ -230,7 +340,7 @@ vet: ## Run go vet across the OSS module.
 lint: vet ## Alias for vet.
 
 tidy: ## Run go mod tidy + verify against public Go proxy.
-	GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org $(GO) mod tidy
+	GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org $(GO) mod tidy
 	$(GO) mod verify
 
 docker: ## Build the local OSS Cloud image (ghcr.io/hanzoai/cloud-oss:main).

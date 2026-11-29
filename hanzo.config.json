@@ -1,0 +1,7 @@
+{
+  "name": "cloud",
+  "local": {
+    "build": "make local-image",
+    "image": "bin/local/image"
+  }
+}

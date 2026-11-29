@@ -13,38 +13,43 @@ the whole dependency, and every default address is on this machine.
 
 > **Full local / air-gapped stack:** Pair this server with [`hanzoai/engine`](https://github.com/hanzoai/engine) (`:1234`, local open-weight LLM serving + offline `/ui` chat) and optional [`hanzoai/iam`](https://github.com/hanzoai/iam) (`:8000`, OIDC / JWKS). Step-by-step instructions and air-gapped bundle staging live in the **[Self-Hosting & Air-Gapped Guide](https://docs.hanzo.ai/docs/self-hosting)**.
 
-## Canonical §6 Lifecycle Commands
+## Canonical §6 Lifecycle & Fast Local DX
 
-Lifecycle and local cluster management follows the canonical Hanzo CLI contract:
+Lifecycle and local cluster management follows the canonical Hanzo CLI contract (see [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for diagnostics and measured inner-loop timings):
 
 | Target | Command | Behavior |
 |---|---|---|
-| `make up` | `hanzo up` | Bring up local Hanzo Cloud stack |
-| `make down` | `hanzo down` | Tear down local workload while keeping shared k3s runtime warm |
+| `make local` | `hanzo up --local --no-ui` | Build this checkout as a zstd OCI layout (`cmd/pack`), load into local runtime, and run (~2.4s no-op when tree is clean) |
+| `make local APP=<name>` | `APP=<name> hanzo up --local --no-ui` | Fast single-app inner loop: recompile only `cloud` + `<name>`, repack, and roll out (~3.5s build) |
+| `make doctor` | `hanzo doctor --offline` | Verify local runtime resources, loaded image, RBAC, volume claim, and bus store |
+| `make smoke` | `./plugin/smoke` | Run the 32-probe functional smoke matrix against `SMOKE_BASE_URL` (default `http://127.0.0.1:36930`) |
+| `make up` | `hanzo up --cloud <image>` | Bring up local Hanzo Cloud stack from published image |
+| `make down` | `hanzo down` | Tear down local workload while keeping shared k3s runtime warm (~13s `down && up`) |
 | `make start` | `hanzo up --no-ui --cloud <image>` | Start this repo's Cloud workload on shared runtime |
-| `make stop` | `kubectl delete ...` | Stop Cloud workload without stopping runtime |
+| `make stop` | `hanzo k8s delete ...` | Stop Cloud workload without stopping runtime |
 | `make start-vm` | `hanzo start` | Start local microVM / k3s runtime |
-| `make stop-vm` | `hanzo stop` | Gracefully shut down local microVM / k3s runtime |
+| `make stop-vm` | `hanzo stop` | Checkpoint runtime disk and shut down local microVM / k3s runtime |
+| `make reset-vm` | `hanzo reset` | Stop runtime and discard saved disk checkpoint (returns to empty disk) |
 | `make dev` | `hanzo dev` | Launch Hanzo Dev coding session |
 | `make debug` | `hanzo dev --debug` | Launch Hanzo Dev session with debug logging |
-| `make logs` | `kubectl logs ...` | Stream Cloud workload logs |
+| `make logs` | `hanzo k8s logs ...` | Stream Cloud workload logs |
 | `make clean` | `rm -rf bin dist .compose` | Remove build artifacts only (preserves local data/runtime state) |
 
-## Run locally
+## Run locally (host loopback: `make boot`)
 
 Requires Go 1.27.1 and `openssl`.
 
 ```bash
 git clone https://github.com/hanzoai/cloud && cd cloud
-make dev
+make boot
 ```
 
-This builds `./cloud`, writes a random key to `.dev/master.key` (mode 0600,
+This builds `./bin/cloud` and core plugins, writes a random key to `.dev/master.key` (mode 0600,
 gitignored) the first time, and serves <http://127.0.0.1:8080> with its data in
-`.dev/data`. The console is embedded.
+`.dev/data` (`make dev-stop` stops it).
 
 Stores are encrypted at rest with SQLCipher via the pure-Go SQLite backend.
-`Makefile` defaults to `CGO_ENABLED=0` so `make dev` works out of the box with
+`Makefile` defaults to `CGO_ENABLED=0` so `make boot` works out of the box with
 no external C dependencies. Keep `.dev/master.key`: the stores open only with
 the key that created them. `CLOUD_DEV_UNENCRYPTED=1` runs without a key and
 says so on every boot.
