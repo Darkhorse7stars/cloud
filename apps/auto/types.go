@@ -176,6 +176,9 @@ type FlowRun struct {
 	Posts string `json:"-"`
 	// Outputs are the Library items the run made, a JSON list of ids.
 	Outputs string `json:"-"`
+	// Mode is the execution mode the agent run used: "plan" (read-only) or
+	// "build"; empty for a run that started no Dev run.
+	Mode string `json:"-"`
 }
 
 // ── Connector catalog (catalog wire schema) ──────────────────

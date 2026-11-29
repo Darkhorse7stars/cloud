@@ -98,7 +98,22 @@ func installed() *Pieces {
 func withPieces() {
 	pieces.Lock()
 	defer pieces.Unlock()
-	if pieces.set == nil || pieces.merged {
+	if pieces.set == nil {
+		// A process with no piece catalog still runs the Go-native api_key
+		// connectors: attach their actions once before returning.
+		if !pieces.merged {
+			pieces.merged = true
+			tools := map[string]bool{}
+			for id, p := range registry {
+				for name := range p.Actions {
+					tools[id+"_"+name] = true
+				}
+			}
+			attachKeyActions(tools)
+		}
+		return
+	}
+	if pieces.merged {
 		return
 	}
 	pieces.merged = true
@@ -124,7 +139,11 @@ func withPieces() {
 			}
 		}
 		registry[pc.ID] = p
+		for name := range p.Actions {
+			tools[pc.ID+"_"+name] = true
+		}
 	}
+	attachKeyActions(tools)
 }
 
 // pieceProvider builds the connector a piece declares.
@@ -839,8 +858,15 @@ func opNames(p *Provider, triggers bool) []opView {
 			out = append(out, opView{Name: op.Name, DisplayName: op.DisplayName})
 		}
 	case p.Piece != nil:
+		seen := map[string]bool{}
 		for _, op := range p.Piece.Actions {
+			seen[op.Name] = true
 			out = append(out, opView{Name: op.Name, DisplayName: op.DisplayName})
+		}
+		for _, a := range p.Actions {
+			if !seen[a.Name] {
+				out = append(out, opView{Name: a.Name, DisplayName: a.DisplayName})
+			}
 		}
 	case triggers:
 		for _, t := range p.Triggers {
@@ -903,8 +929,17 @@ func opDetail(p *Provider, triggers bool) []opView {
 		if triggers {
 			ops = p.Piece.Triggers
 		}
+		seen := map[string]bool{}
 		for _, op := range ops {
+			seen[op.Name] = true
 			out = append(out, opView{Name: op.Name, DisplayName: op.DisplayName, Description: op.Description, Props: pieceProps(op.Props)})
+		}
+		if !triggers {
+			for _, a := range p.Actions {
+				if !seen[a.Name] {
+					out = append(out, opView{Name: a.Name, DisplayName: a.DisplayName, Description: a.Description, Props: a.Props})
+				}
+			}
 		}
 	case triggers:
 		for _, t := range p.Triggers {

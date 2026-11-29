@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -19,7 +21,7 @@ import (
 )
 
 // post.go — the post step: an automation publishes what its agent wrote to the
-// social accounts its org connected (apps/provider: x, linkedin, facebook).
+// social accounts its org connected (apps/provider: x, linkedin, facebook, instagram).
 //
 // THE AGENT WRITES, THIS STEP PUBLISHES. The agent step's answer is the post; an
 // automation that acts on its own posts it at once. One that asks first ends its
@@ -42,27 +44,40 @@ const (
 	deliverWithin = 5 * time.Minute
 )
 
-// outlet is one place an automation can post text: its name and the longest
-// post it takes. The post is made by the provider app, which keeps the org's
-// token (apps/provider social_post.go).
+// outlet is one place an automation can post: its name, the longest caption it
+// takes, and whether it requires public media. The post is made by the provider
+// app, which keeps the org's token (apps/provider social_post.go).
 type outlet struct {
 	name string
-	// limit is the longest post the platform takes, as it counts (weight).
+	// limit is the longest post/caption the platform takes, as it counts (weight).
 	limit int
+	// needsMedia is true when the platform requires one or more public photo/video
+	// URLs: Instagram has no text-only posts.
+	needsMedia bool
 }
 
-// targets are where an automation posts, by the name its record uses. Instagram
-// and TikTok are not among them: neither takes a text post (an image or a video
-// is required), and the page says so beside them.
+// maxMedia is Instagram's carousel cap (matching apps/provider post_instagram.go).
+const maxMedia = 10
+
+var (
+	postVideoURL = regexp.MustCompile(`(?i)\.(mp4|mov|m4v|webm|mkv|avi|mpe?g|3gp)$`)
+	postImageURL = regexp.MustCompile(`(?i)\.(jpe?g|png|gif|webp|avif|heic|heif|bmp|tiff?)$`)
+	postHTTPURL  = regexp.MustCompile(`https?://[^\s<>"'()\[\]]+`)
+	postMDImage  = regexp.MustCompile(`!\[[^\]]*\]\(([^)\s]+)\)`)
+	postMediaTag = regexp.MustCompile(`(?i)^\s*(?:media|image|photo|video)\s*:\s*`)
+)
+
+// targets are where an automation posts, by the name its record uses.
 var targets = map[string]outlet{
-	"x":        {name: "X", limit: 280},
-	"linkedin": {name: "LinkedIn", limit: 3000},
-	"facebook": {name: "Facebook", limit: 63206},
+	"x":         {name: "X", limit: 280},
+	"linkedin":  {name: "LinkedIn", limit: 3000},
+	"facebook":  {name: "Facebook", limit: 63206},
+	"instagram": {name: "Instagram", limit: 2200, needsMedia: true},
 }
 
 // PostResult is where one post went: its link, or why it did not go.
 type PostResult struct {
-	// To is the account's platform: x, linkedin or facebook.
+	// To is the account's platform: x, linkedin, facebook or instagram.
 	To string `json:"to"`
 	// URL opens the post; absent when it did not go.
 	URL string `json:"url,omitempty"`
@@ -74,8 +89,8 @@ type PostResult struct {
 // never reassigns them.
 var (
 	// sendPost asks the provider app, which keeps the org's token, to make one post.
-	sendPost = func(ctx context.Context, org, to, text string) (*client.SocialPostOut, error) {
-		return providerpeer.IntegrationsPost(cloud.For(ctx, org), &client.SocialPostIn{To: to, Text: text})
+	sendPost = func(ctx context.Context, org string, in *client.SocialPostIn) (*client.SocialPostOut, error) {
+		return providerpeer.IntegrationsPost(cloud.For(ctx, org), in)
 	}
 	// adminOf reports whether a person administers org (IAM's answer): only an
 	// admin's automation posts to the organization's accounts.
@@ -110,7 +125,7 @@ func postTargets(to []string) ([]string, error) {
 	for _, t := range to {
 		t = strings.ToLower(strings.TrimSpace(t))
 		if _, ok := targets[t]; !ok {
-			return nil, fmt.Errorf("an automation posts text to x, linkedin or facebook, not %q", t)
+			return nil, fmt.Errorf("an automation posts to x, linkedin, facebook or instagram, not %q", t)
 		}
 		if !slices.Contains(out, t) {
 			out = append(out, t)
@@ -120,16 +135,100 @@ func postTargets(to []string) ([]string, error) {
 	return out, nil
 }
 
+// isMediaURL reports whether raw is a public http/https URL whose path names a
+// photo or video, matching apps/provider social_media.go splitMedia.
+func isMediaURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return false
+	}
+	return postImageURL.MatchString(u.Path) || postVideoURL.MatchString(u.Path)
+}
+
+// extractPostMedia pulls public photo/video URLs out of an agent's post text
+// (markdown images, Media:/Image:/Photo:/Video: lines, or bare URLs) and
+// returns the cleaned caption plus deduplicated media URLs, in order.
+func extractPostMedia(text string) (caption string, media []string) {
+	seen := map[string]bool{}
+	add := func(raw string) bool {
+		raw = strings.TrimRight(strings.TrimSpace(raw), ".,;:!?")
+		if !isMediaURL(raw) {
+			return false
+		}
+		if !seen[raw] {
+			seen[raw] = true
+			media = append(media, raw)
+		}
+		return true
+	}
+
+	var kept []string
+	for _, line := range strings.Split(text, "\n") {
+		orig := line
+		lineMedia := false
+		cleaned := postMDImage.ReplaceAllStringFunc(line, func(m string) string {
+			sub := postMDImage.FindStringSubmatch(m)
+			if len(sub) == 2 && add(sub[1]) {
+				lineMedia = true
+				return ""
+			}
+			return m
+		})
+		for _, raw := range postHTTPURL.FindAllString(cleaned, -1) {
+			if add(raw) {
+				lineMedia = true
+			}
+		}
+		// Drop lines that carried only a media tag/URL so a bare address does
+		// not clutter the Instagram caption.
+		trimmed := strings.TrimSpace(cleaned)
+		if lineMedia {
+			stripped := postMediaTag.ReplaceAllString(trimmed, "")
+			stripped = postHTTPURL.ReplaceAllStringFunc(stripped, func(raw string) string {
+				if isMediaURL(strings.TrimRight(raw, ".,;:!?")) {
+					return ""
+				}
+				return raw
+			})
+			stripped = strings.TrimSpace(strings.Trim(stripped, "-•*,;:|"))
+			if stripped == "" {
+				continue
+			}
+			kept = append(kept, strings.TrimSpace(cleaned))
+			continue
+		}
+		kept = append(kept, orig)
+	}
+	caption = strings.TrimSpace(strings.Join(kept, "\n"))
+	if caption == "" {
+		caption = strings.TrimSpace(text)
+	}
+	return caption, media
+}
+
 // publish posts text to one target as org, through the provider app, and
 // answers where it went or why it did not.
 func publish(ctx context.Context, org, to, text string) PostResult {
 	t := targets[to]
 	out := PostResult{To: to}
-	if n := weight(to, text); n > t.limit {
+	in := &client.SocialPostIn{To: to, Text: text}
+	if t.needsMedia {
+		caption, media := extractPostMedia(text)
+		if len(media) == 0 {
+			out.Error = fmt.Sprintf("%s needs a public photo or video URL (e.g. .jpg, .png, .mp4): it has no text posts", t.name)
+			return out
+		}
+		if len(media) > maxMedia {
+			out.Error = fmt.Sprintf("%s takes at most %d photos or videos in a post", t.name, maxMedia)
+			return out
+		}
+		in.Text, in.Media = caption, media
+	}
+	if n := weight(to, in.Text); n > t.limit {
 		out.Error = fmt.Sprintf("the post is %d characters and %s takes %d", n, t.name, t.limit)
 		return out
 	}
-	got, err := sendPost(ctx, org, to, text)
+	got, err := sendPost(ctx, org, in)
 	switch {
 	case err != nil:
 		out.Error = t.name + " could not be reached: " + err.Error()

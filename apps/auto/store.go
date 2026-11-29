@@ -177,6 +177,8 @@ CREATE INDEX IF NOT EXISTS ix_auto_ticks_at ON automations_ticks(org, flow, at);
 		{"automations_runs", "posts", "TEXT NOT NULL DEFAULT ''"},
 		// The Library items a run made, as a JSON list of ids (agent.go keep).
 		{"automations_runs", "outputs", "TEXT NOT NULL DEFAULT '[]'"},
+		// The execution mode an agent run used: "plan" or "build" (agent.go).
+		{"automations_runs", "mode", "TEXT NOT NULL DEFAULT ''"},
 		// The order a version and a run were written in (see addSeq).
 		{"automations_flow_versions", "seq", "BIGINT NOT NULL DEFAULT 0"},
 		{"automations_runs", "seq", "BIGINT NOT NULL DEFAULT 0"},
@@ -599,20 +601,20 @@ func (s *Store) AddVersion(ctx context.Context, v FlowVersion) (FlowVersion, err
 
 // ── FlowRun ─────────────────────────────────────────────────────────────────
 
-const runCols = `id,org,flow_id,flow_version_id,workflow_id,status,start_time,finish_time,created,updated,session,summary,person,email,actor,draft,posts,outputs`
+const runCols = `id,org,flow_id,flow_version_id,workflow_id,status,start_time,finish_time,created,updated,session,summary,person,email,actor,draft,posts,outputs,mode`
 
 // nextRunSeq is the seq a run is written with: one past the highest (see addSeq).
 const nextRunSeq = `(SELECT COALESCE(MAX(seq), 0) + 1 FROM automations_runs)`
 
 // checkRun refuses a run whose text PostgreSQL could not hold.
 func checkRun(r FlowRun) error {
-	return dialect.Text(r.ID, r.Org, r.FlowID, r.FlowVersionID, r.WorkflowID, string(r.Status), r.Session, r.Summary, r.Person, r.Email, r.Actor, r.Draft, r.Posts, r.Outputs)
+	return dialect.Text(r.ID, r.Org, r.FlowID, r.FlowVersionID, r.WorkflowID, string(r.Status), r.Session, r.Summary, r.Person, r.Email, r.Actor, r.Draft, r.Posts, r.Outputs, r.Mode)
 }
 
 func scanRun(sc interface{ Scan(...any) error }) (FlowRun, error) {
 	var r FlowRun
 	err := sc.Scan(&r.ID, &r.Org, &r.FlowID, &r.FlowVersionID, &r.WorkflowID,
-		&r.Status, &r.StartTime, &r.FinishTime, &r.Created, &r.Updated, &r.Session, &r.Summary, &r.Person, &r.Email, &r.Actor, &r.Draft, &r.Posts, &r.Outputs)
+		&r.Status, &r.StartTime, &r.FinishTime, &r.Created, &r.Updated, &r.Session, &r.Summary, &r.Person, &r.Email, &r.Actor, &r.Draft, &r.Posts, &r.Outputs, &r.Mode)
 	return r, err
 }
 
@@ -670,9 +672,9 @@ func (s *Store) CreateRun(ctx context.Context, r FlowRun) (FlowRun, error) {
 		return FlowRun{}, fmt.Errorf("insert run: %w", err)
 	}
 	if _, err := s.db.ExecContext(ctx,
-		`INSERT INTO automations_runs (`+runCols+`,seq) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,`+nextRunSeq+`)`,
+		`INSERT INTO automations_runs (`+runCols+`,seq) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,`+nextRunSeq+`)`,
 		r.ID, r.Org, r.FlowID, r.FlowVersionID, r.WorkflowID, r.Status,
-		r.StartTime, r.FinishTime, r.Created, r.Updated, r.Session, r.Summary, r.Person, r.Email, r.Actor, r.Draft, r.Posts, cmp.Or(r.Outputs, "[]")); err != nil {
+		r.StartTime, r.FinishTime, r.Created, r.Updated, r.Session, r.Summary, r.Person, r.Email, r.Actor, r.Draft, r.Posts, cmp.Or(r.Outputs, "[]"), r.Mode); err != nil {
 		return FlowRun{}, fmt.Errorf("insert run: %w", err)
 	}
 	return r, nil
@@ -687,9 +689,9 @@ func (s *Store) CreateRunIfAbsent(ctx context.Context, r FlowRun) (bool, error) 
 		return false, fmt.Errorf("insert run if absent: %w", err)
 	}
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO automations_runs (`+runCols+`,seq) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,`+nextRunSeq+`) ON CONFLICT(id) DO NOTHING`,
+		`INSERT INTO automations_runs (`+runCols+`,seq) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,`+nextRunSeq+`) ON CONFLICT(id) DO NOTHING`,
 		r.ID, r.Org, r.FlowID, r.FlowVersionID, r.WorkflowID, r.Status,
-		r.StartTime, r.FinishTime, r.Created, r.Updated, r.Session, r.Summary, r.Person, r.Email, r.Actor, r.Draft, r.Posts, cmp.Or(r.Outputs, "[]"))
+		r.StartTime, r.FinishTime, r.Created, r.Updated, r.Session, r.Summary, r.Person, r.Email, r.Actor, r.Draft, r.Posts, cmp.Or(r.Outputs, "[]"), r.Mode)
 	if err != nil {
 		return false, fmt.Errorf("insert run if absent: %w", err)
 	}
@@ -734,15 +736,28 @@ func (s *Store) CreateRunExclusive(ctx context.Context, r FlowRun, stale int64) 
 		return FlowRun{}, false, fmt.Errorf("read live runs: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO automations_runs (`+runCols+`,seq) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,`+nextRunSeq+`)`,
+		`INSERT INTO automations_runs (`+runCols+`,seq) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,`+nextRunSeq+`)`,
 		r.ID, r.Org, r.FlowID, r.FlowVersionID, r.WorkflowID, r.Status,
-		r.StartTime, r.FinishTime, r.Created, r.Updated, r.Session, r.Summary, r.Person, r.Email, r.Actor, r.Draft, r.Posts, cmp.Or(r.Outputs, "[]")); err != nil {
+		r.StartTime, r.FinishTime, r.Created, r.Updated, r.Session, r.Summary, r.Person, r.Email, r.Actor, r.Draft, r.Posts, cmp.Or(r.Outputs, "[]"), r.Mode); err != nil {
 		return FlowRun{}, false, fmt.Errorf("insert run: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return FlowRun{}, false, fmt.Errorf("commit: %w", err)
 	}
 	return r, true, nil
+}
+
+// SetRunMode records the execution mode ("plan" or "build") used for run id.
+func (s *Store) SetRunMode(ctx context.Context, org, id, mode string) error {
+	if err := dialect.Text(mode); err != nil {
+		return fmt.Errorf("set run mode: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE automations_runs SET mode=$1,updated=$2 WHERE org=$3 AND id=$4`,
+		mode, time.Now().UnixMilli(), org, id); err != nil {
+		return fmt.Errorf("set run mode: %w", err)
+	}
+	return nil
 }
 
 // SetRunSession records the Dev run an agent step started for run id.

@@ -97,6 +97,7 @@ func constOrigin(envKey, def string) func(VerifyInput) (string, error) {
 // ever carries the credential value (the query-placement key rides the URL, so
 // transport errors are returned unwrapped — never with the *url.Error).
 func keyVerify(sp keySpec) func(context.Context, VerifyInput) (*ExchangeResult, error) {
+	registerKeySpec(sp)
 	return func(ctx context.Context, in VerifyInput) (*ExchangeResult, error) {
 		key := strings.TrimSpace(in.Token)
 		if key == "" {

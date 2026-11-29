@@ -249,7 +249,7 @@ ORDER BY r.updated DESC LIMIT $5`, org, since, sub, sub, limit)
 		r := &p.FlowRun
 		if err := rows.Scan(&r.ID, &r.Org, &r.FlowID, &r.FlowVersionID, &r.WorkflowID, &r.Status, &r.StartTime,
 			&r.FinishTime, &r.Created, &r.Updated, &r.Session, &r.Summary, &r.Person, &r.Email, &r.Actor, &r.Draft,
-			&r.Posts, &r.Outputs, &auto); err != nil {
+			&r.Posts, &r.Outputs, &r.Mode, &auto); err != nil {
 			return nil, err
 		}
 		p.automation = auto == 1

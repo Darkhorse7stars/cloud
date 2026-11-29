@@ -69,7 +69,19 @@ const (
 	PermissionAsk  = "ask"
 	// modePlan is the Dev run mode ask runs in: read-only, answering with a plan.
 	modePlan = "plan"
+	// modeBuild is the Dev run mode auto runs in: it executes changes.
+	modeBuild = "build"
 )
+
+// modeForPermissions is the honest execution mode a run with these permissions
+// asks the Dev app for. It is recorded on the run so a plan is never reported as
+// work that was done, whatever the run's outcome says.
+func modeForPermissions(perm string) string {
+	if perm == PermissionAuto {
+		return modeBuild
+	}
+	return modePlan
+}
 
 // The Dev runtime, as values so a test stands a fake in for it. Production never
 // reassigns them.
@@ -117,6 +129,8 @@ type AgentStarted struct {
 	Skipped string `json:"skipped,omitempty"`
 	// Plan says the Dev run started in plan mode: it can change nothing.
 	Plan bool `json:"plan,omitempty"`
+	// Mode is the execution mode used: plan or build.
+	Mode string `json:"mode,omitempty"`
 }
 
 // errUnvouched ends a run whose person IAM could not answer for: skipped, not
@@ -157,6 +171,9 @@ type AgentFinish struct {
 	Name    string `json:"name,omitempty"`
 	// Plan is the Dev run's mode (AgentStarted.Plan): its summary says so.
 	Plan bool `json:"plan,omitempty"`
+	// Mode is the execution mode used: plan or build, kept on the run even when
+	// the Dev run never started.
+	Mode string `json:"mode,omitempty"`
 	// Stop ends the Dev run, which is still going: the step gave up on it.
 	Stop bool `json:"stop,omitempty"`
 }
@@ -195,6 +212,7 @@ func runAgent(ctx workflow.Context, in FlowRunInput, runID string, step FlowStep
 		Owner: in.Owner, FlowID: in.FlowID, RunID: runID, Input: input,
 	}).Get(startCtx, &started); err != nil {
 		finishAgent(ctx, AgentFinish{Owner: in.Owner, FlowID: in.FlowID, RunID: runID,
+			Mode:    modeForPermissions(strInput(input, "permissions")),
 			Outcome: client.TurnFailed, Error: err.Error(), Notify: boolInput(input, "notify"), Name: strInput(input, "name")})
 		return map[string]any{"outcome": client.TurnFailed, "error": err.Error()}, err
 	}
@@ -242,10 +260,15 @@ func runAgent(ctx workflow.Context, in FlowRunInput, runID string, step FlowStep
 
 	summary := finishAgent(ctx, AgentFinish{
 		Owner: in.Owner, FlowID: in.FlowID, RunID: runID, Session: started.Session, Plan: started.Plan,
+		Mode:    cmp.Or(started.Mode, modeForPermissions(strInput(input, "permissions"))),
 		Outcome: seen.Outcome, Answer: seen.Answer, Error: seen.Error, Stop: seen.stop,
 		Notify: boolInput(input, "notify"), Name: strInput(input, "name"),
 	})
 	out := map[string]any{"session": started.Session, "outcome": seen.Outcome, "summary": summary, "answer": seen.Answer}
+	if mode := cmp.Or(started.Mode, modeForPermissions(strInput(input, "permissions"))); mode != "" {
+		out["mode"] = mode
+		out["planOnly"] = mode == modePlan
+	}
 	if seen.Outcome != client.TurnCompleted {
 		return out, errors.New(summary)
 	}
@@ -278,7 +301,15 @@ func StartAgentActivity(ctx context.Context, in AgentStart) (AgentStarted, error
 		return AgentStarted{}, ErrNotMounted
 	}
 	if run, err := s.State.store.GetRun(ctx, in.Owner, in.RunID); err == nil && run.Session != "" {
-		return AgentStarted{Session: run.Session, Plan: storedPlan(ctx, s, in)}, nil
+		plan := storedPlan(ctx, s, in)
+		mode := run.Mode
+		if mode == "" {
+			mode = modeBuild
+			if plan {
+				mode = modePlan
+			}
+		}
+		return AgentStarted{Session: run.Session, Plan: plan, Mode: mode}, nil
 	}
 	// What runs is what the automation says NOW, read in one transaction with the
 	// person who said it — never the step a schedule was armed with, which an edit
@@ -329,6 +360,14 @@ func StartAgentActivity(ctx context.Context, in AgentStart) (AgentStarted, error
 		return turnOff(ctx, s, in, "Refused: the person this automation runs as is no longer a member of this organization. It was turned off."), nil
 	}
 	task := agentTask(d.trigger().NextAction.Settings.Input)
+	mode := modeBuild
+	if task.Mode == modePlan {
+		mode = modePlan
+	}
+	if err := s.State.store.SetRunMode(ctx, in.Owner, in.RunID, mode); err != nil {
+		// The mode is metadata, not the work: losing it never loses the run.
+		s.Log.Warn("auto: the run's mode was not recorded", "org", in.Owner, "run", in.RunID, "mode", mode, "err", err)
+	}
 	// The Dev run is the person's, in the org, exactly as if they had started it:
 	// the agent app reads both off the caller and never off the request.
 	as := zip.WithCaller(cloud.For(ctx, in.Owner), zip.Caller{Org: in.Owner, User: sub})
@@ -344,7 +383,7 @@ func StartAgentActivity(ctx context.Context, in AgentStart) (AgentStarted, error
 		// The run exists; losing its link loses the transcript, not the work.
 		s.Log.Warn("auto: the Dev run's session was not recorded", "org", in.Owner, "run", in.RunID, "session", started.SessionID, "err", err)
 	}
-	return AgentStarted{Session: started.SessionID, Plan: task.Mode == modePlan}, nil
+	return AgentStarted{Session: started.SessionID, Plan: task.Mode == modePlan, Mode: mode}, nil
 }
 
 // AwaitAgentActivity follows a session for up to awaitSlice: it reads the turn
@@ -397,6 +436,13 @@ func FinishAgentActivity(ctx context.Context, in AgentFinish) (string, error) {
 	run, err := s.State.store.GetRun(ctx, in.Owner, in.RunID)
 	if err != nil {
 		return "", err
+	}
+	// A run whose start failed never recorded a mode; the step's own permission
+	// choice is the honest answer for it.
+	if mode := cmp.Or(in.Mode, run.Mode); mode != "" && run.Mode == "" {
+		if err := s.State.store.SetRunMode(ctx, in.Owner, in.RunID, mode); err != nil {
+			s.Log.Warn("auto: the run's mode was not recorded", "org", in.Owner, "run", in.RunID, "mode", mode, "err", err)
+		}
 	}
 	if in.Stop {
 		halt(ctx, s, run)
@@ -608,6 +654,8 @@ func agentTask(in map[string]any) client.CodingStartIn {
 		Dir:      strInput(in, "dir"),
 		Project:  strInput(in, "project"),
 		Model:    strInput(in, "model"),
+		ReadOnly: boolInput(in, "readOnly"),
+		Sandbox:  strInput(in, "sandbox"),
 		// What the Dev app's New run asks for in the sandbox: a screen, so the run
 		// can use a browser and its Desktop tab has something to show.
 		Desktop: true,
@@ -627,11 +675,15 @@ func agentTask(in map[string]any) client.CodingStartIn {
 	if to := strsInput(in, "postTo"); len(to) > 0 {
 		names := make([]string, 0, len(to))
 		limit := 0
+		needsMedia := false
 		for _, t := range to {
 			o := targets[t]
 			names = append(names, o.name)
 			if limit == 0 || o.limit < limit {
 				limit = o.limit
+			}
+			if o.needsMedia {
+				needsMedia = true
 			}
 		}
 		then := "published as you write it"
@@ -640,6 +692,9 @@ func agentTask(in map[string]any) client.CodingStartIn {
 		}
 		terms += fmt.Sprintf(" Your final answer is a social post, %s to %s: reply with only the text of the post, "+
 			"ready to publish, in at most %d characters, with no preamble, quotes or notes.", then, strings.Join(names, ", "), limit)
+		if needsMedia {
+			terms += " Include at least one public https:// photo or video URL (up to 10) for Instagram."
+		}
 	}
 	prompt := terms + "\n\n"
 	if name := strInput(in, "name"); name != "" {

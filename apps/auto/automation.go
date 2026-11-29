@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -58,6 +59,9 @@ const (
 	// sourceDev is the product an automation is made in when it says none: the
 	// Dev app's Scheduled tasks, where automations were first made.
 	sourceDev = "dev"
+	// maxAutomationDir bounds the optional working directory, matching
+	// apps/agents folders.go maxFolder.
+	maxAutomationDir = 4096
 )
 
 // projectRE and modelRE are the shapes a project slug and a model id take: what
@@ -110,16 +114,26 @@ type Automation struct {
 	Updated string `json:"updated"`
 	// Dir is the folder on that machine the run works in, inside one its owner
 	// granted. Null when the machine may choose its own folder.
-	Dir *string `json:"dir,omitempty"` // last: keep the ZAP ordinals of older fields
+	Dir *string `json:"dir,omitempty"`
+	// ReadOnly restricts a routed coding run to read-only operations on the
+	// granted folder: no commit, push or pull request.
+	ReadOnly bool `json:"readOnly,omitempty"`
+	// Sandbox selects the execution sandbox policy: read-only, workspace-write
+	// or danger-full-access. Empty leaves the harness default.
+	Sandbox string `json:"sandbox,omitempty"` // last: keep the ZAP ordinals of older fields
 }
 
 // LastRun is an automation's most recent run, in brief.
 type LastRun struct {
 	ID string `json:"id"`
 	// Status is succeeded, failed, running or queued.
-	Status  string `json:"status"`
-	At      string `json:"at"`
-	Summary string `json:"summary"`
+	Status string `json:"status"`
+	// Mode is the execution mode the run used: plan or build.
+	Mode string `json:"mode,omitempty"`
+	// PlanOnly is true when the run only proposed changes and executed none.
+	PlanOnly bool   `json:"planOnly,omitempty"`
+	At       string `json:"at"`
+	Summary  string `json:"summary"`
 }
 
 // AutomationRun is one run of an automation.
@@ -130,6 +144,10 @@ type AutomationRun struct {
 	// previous run still going, or refused for a run whose person is no longer a
 	// member of the org.
 	Status string `json:"status"`
+	// Mode is the execution mode the run used: plan or build.
+	Mode string `json:"mode,omitempty"`
+	// PlanOnly is true when the run only proposed changes and executed none.
+	PlanOnly bool `json:"planOnly,omitempty"`
 	// At is when it started and Finished when it ended (null while it runs), RFC
 	// 3339 UTC.
 	At       string  `json:"at"`
@@ -237,7 +255,12 @@ type automationIn struct {
 	// one of the folders its owner granted. Absent lets the machine choose. It
 	// needs Target; the coding run checks the grant again and refuses 403
 	// `folder_not_granted` for a folder outside every grant.
-	Dir *string `json:"dir"` // last: keep the ZAP ordinals of older fields
+	Dir *string `json:"dir"`
+	// ReadOnly restricts the coding run to read-only operations on the workspace.
+	ReadOnly bool `json:"readOnly,omitempty"`
+	// Sandbox selects the execution sandbox policy: read-only, workspace-write or
+	// danger-full-access.
+	Sandbox string `json:"sandbox,omitempty"` // last: keep the ZAP ordinals of older fields
 }
 
 type automationPatch struct {
@@ -258,7 +281,11 @@ type automationPatch struct {
 	// Enabled arms or disarms its schedule.
 	Enabled *bool `json:"enabled"`
 	// Dir replaces the granted folder on the target; null clears it.
-	Dir *string `json:"dir"` // last: keep the ZAP ordinals of older fields
+	Dir *string `json:"dir"`
+	// ReadOnly toggles read-only workspace mode; null clears it to false.
+	ReadOnly *bool `json:"readOnly"`
+	// Sandbox replaces the execution sandbox policy; null or "" clears it.
+	Sandbox *string `json:"sandbox"` // last: keep the ZAP ordinals of older fields
 }
 
 // definition is what an automation is, apart from its record: everything its
@@ -267,6 +294,8 @@ type definition struct {
 	Event                                           *OutcomeTrigger
 	Target                                          string
 	Dir                                             string // granted folder on Target; empty lets the machine choose
+	ReadOnly                                        bool
+	Sandbox                                         string
 	Name, Instructions, Project, Model, Permissions string
 	Schedule                                        Schedule
 	Notify                                          bool
@@ -277,6 +306,26 @@ type definition struct {
 	Source string
 	// draft is a flow with no step yet (draftOf).
 	draft bool
+}
+
+// cleanAutomationDir normalizes an optional working directory with the same
+// rules as apps/agents folders.go cleanFolder: absolute, bounded, no control
+// characters and no `..` segment.
+func cleanAutomationDir(raw string) (string, error) {
+	switch {
+	case len(raw) > maxAutomationDir:
+		return "", fmt.Errorf("dir is longer than %d bytes", maxAutomationDir)
+	case !strings.HasPrefix(raw, "/"):
+		return "", fmt.Errorf("dir must be an absolute path")
+	case strings.ContainsFunc(raw, func(r rune) bool { return r < 0x20 || r == 0x7f }):
+		return "", fmt.Errorf("dir must not contain control characters")
+	}
+	for _, seg := range strings.Split(raw, "/") {
+		if seg == ".." {
+			return "", fmt.Errorf("dir must not contain `..`")
+		}
+	}
+	return path.Clean(raw), nil
 }
 
 // check validates a definition at the boundary: 400 for a field that cannot be
@@ -331,8 +380,21 @@ func (d *definition) check() error {
 	if len(d.Target) > 256 || strings.ContainsFunc(d.Target, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
 		return invalid("target must be a registered target id")
 	}
-	if d.Dir != "" && d.Target == "" {
-		return invalid("dir needs a target")
+	if d.Dir != "" {
+		clean, err := cleanAutomationDir(d.Dir)
+		if err != nil {
+			return invalid(err.Error())
+		}
+		if d.Target == "" {
+			return invalid("dir needs a target")
+		}
+		d.Dir = clean
+	}
+	d.Sandbox = strings.ToLower(strings.TrimSpace(d.Sandbox))
+	switch d.Sandbox {
+	case "", "read-only", "workspace-write", "danger-full-access":
+	default:
+		return invalid("sandbox must be read-only, workspace-write or danger-full-access")
 	}
 	return nil
 }
@@ -378,6 +440,12 @@ func (d definition) trigger() *FlowTrigger {
 	}
 	if d.Dir != "" {
 		step["dir"] = d.Dir
+	}
+	if d.ReadOnly {
+		step["readOnly"] = true
+	}
+	if d.Sandbox != "" {
+		step["sandbox"] = d.Sandbox
 	}
 	if d.Project != "" {
 		step["project"] = d.Project
@@ -433,9 +501,11 @@ func definitionOf(v *FlowVersion) (definition, bool) {
 	}
 	in := a.Settings.Input
 	d := definition{
-		Target: strInput(in, "target"),
-		Dir:    strInput(in, "dir"),
-		Name:   v.DisplayName, Instructions: strInput(in, "instructions"),
+		Target:   strInput(in, "target"),
+		Dir:      strInput(in, "dir"),
+		ReadOnly: boolInput(in, "readOnly"),
+		Sandbox:  strInput(in, "sandbox"),
+		Name:     v.DisplayName, Instructions: strInput(in, "instructions"),
 		Project: strInput(in, "project"), Model: strInput(in, "model"),
 		Permissions: cmp.Or(strInput(in, "permissions"), PermissionAsk),
 		Schedule:    s, Notify: boolInput(in, "notify"), PostTo: strsInput(in, "postTo"),
@@ -489,6 +559,7 @@ func isAutomation(v *FlowVersion) bool {
 func present(f Flow, d definition, last *FlowRun, now time.Time) Automation {
 	a := Automation{
 		Event: d.Event, Target: orNull(d.Target), Dir: orNull(d.Dir),
+		ReadOnly: d.ReadOnly, Sandbox: d.Sandbox,
 		ID: f.ID, Name: d.Name, Instructions: d.Instructions,
 		Project: orNull(d.Project), Model: orNull(d.Model),
 		Schedule: d.Schedule, Permissions: d.Permissions, Notify: d.Notify, PostTo: nonNil(d.PostTo),
@@ -502,14 +573,22 @@ func present(f Flow, d definition, last *FlowRun, now time.Time) Automation {
 		}
 	}
 	if last != nil {
-		a.Last = &LastRun{ID: last.ID, Status: wireStatus(last.Status), At: stamp(last.StartTime), Summary: last.Summary}
+		a.Last = &LastRun{
+			ID: last.ID, Status: wireStatus(last.Status),
+			Mode: last.Mode, PlanOnly: last.Mode == modePlan,
+			At: stamp(last.StartTime), Summary: last.Summary,
+		}
 	}
 	return a
 }
 
 // presentRun is one run as the page reads it.
 func presentRun(r FlowRun) AutomationRun {
-	out := AutomationRun{ID: r.ID, Status: wireStatus(r.Status), At: stamp(r.StartTime), Summary: r.Summary, Draft: r.Draft, Posts: []PostResult{}, Outputs: []string{}}
+	out := AutomationRun{
+		ID: r.ID, Status: wireStatus(r.Status),
+		Mode: r.Mode, PlanOnly: r.Mode == modePlan,
+		At: stamp(r.StartTime), Summary: r.Summary, Draft: r.Draft, Posts: []PostResult{}, Outputs: []string{},
+	}
 	_ = json.Unmarshal([]byte(r.Posts), &out.Posts)
 	_ = json.Unmarshal([]byte(cmp.Or(r.Outputs, "[]")), &out.Outputs)
 	if terminal(r.Status) && r.FinishTime > 0 {
@@ -793,6 +872,7 @@ func (o ops) createAutomation(ctx context.Context, in *automationIn) (*Automatio
 	if in.Dir != nil {
 		d.Dir = *in.Dir
 	}
+	d.ReadOnly, d.Sandbox = in.ReadOnly, in.Sandbox
 	if in.Project != nil {
 		d.Project = *in.Project
 	}
@@ -912,6 +992,12 @@ func (o ops) updateAutomation(ctx context.Context, in *automationPatch) (*Automa
 	set(&d.Model, in.Model, "model")
 	set(&d.Target, in.Target, "target")
 	set(&d.Dir, in.Dir, "dir")
+	set(&d.Sandbox, in.Sandbox, "sandbox")
+	if in.ReadOnly != nil {
+		d.ReadOnly, defines = *in.ReadOnly, true
+	} else if sent["readOnly"] {
+		d.ReadOnly, defines = false, true
+	}
 	set(&d.Permissions, in.Permissions, "permissions")
 	if in.Schedule != nil {
 		d.Schedule, defines = *in.Schedule, true

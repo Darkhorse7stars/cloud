@@ -31,16 +31,22 @@ func (p *platforms) count(name string) int {
 func standIn(t *testing.T, connected ...string) *platforms {
 	t.Helper()
 	p := &platforms{posted: map[string][]string{}}
-	links := map[string]string{"x": "https://x.com/i/status/190001", "linkedin": "https://www.linkedin.com/feed/update/urn:li:share:42", "facebook": "https://www.facebook.com/pg1_9"}
+	links := map[string]string{
+		"x":         "https://x.com/i/status/190001",
+		"linkedin":  "https://www.linkedin.com/feed/update/urn:li:share:42",
+		"facebook":  "https://www.facebook.com/pg1_9",
+		"instagram": "https://www.instagram.com/p/CD123/",
+	}
 	os, oa := sendPost, adminOf
 	adminOf = func(_ context.Context, org, sub string) (bool, error) {
 		return org == "acme" && (strings.HasPrefix(sub, "u-") || strings.HasPrefix(sub, "admin")), nil
 	}
-	sendPost = func(_ context.Context, org, to, text string) (*client.SocialPostOut, error) {
+	sendPost = func(_ context.Context, org string, in *client.SocialPostIn) (*client.SocialPostOut, error) {
+		to := in.To
 		for _, c := range connected {
 			if c == to && org == "acme" {
 				p.mu.Lock()
-				p.posted[to] = append(p.posted[to], text)
+				p.posted[to] = append(p.posted[to], in.Text)
 				p.mu.Unlock()
 				return &client.SocialPostOut{URL: links[to]}, nil
 			}
@@ -51,18 +57,25 @@ func standIn(t *testing.T, connected ...string) *platforms {
 	return p
 }
 
-// A post longer than its platform takes is not sent, and only x, linkedin and
-// facebook take a text post.
+// A post longer than its platform takes is not sent; x/linkedin/facebook/
+// instagram are accepted targets, unknown ones refused, and Instagram needs
+// media in the post.
 func TestATargetTakesWhatItCan(t *testing.T) {
-	p := standIn(t, "x")
+	p := standIn(t, "x", "instagram")
 	if got := publish(context.Background(), "acme", "x", strings.Repeat("a", 281)); !strings.Contains(got.Error, "281 characters and X takes 280") || p.count("x") != 0 {
 		t.Fatalf("a long post to X = %+v", got)
 	}
-	if _, err := postTargets([]string{"instagram"}); err == nil {
-		t.Fatal("instagram was taken as a text post target")
+	if _, err := postTargets([]string{"tiktok"}); err == nil {
+		t.Fatal("tiktok was accepted as a post target")
 	}
-	if got, err := postTargets([]string{"X", "linkedin", "x"}); err != nil || strings.Join(got, ",") != "linkedin,x" {
+	if got, err := postTargets([]string{"X", "linkedin", "instagram", "x"}); err != nil || strings.Join(got, ",") != "instagram,linkedin,x" {
 		t.Fatalf("targets = %v %v", got, err)
+	}
+	if got := publish(context.Background(), "acme", "instagram", "text only caption"); got.Error == "" || p.count("instagram") != 0 {
+		t.Fatalf("instagram text-only post should require media, got = %+v", got)
+	}
+	if got := publish(context.Background(), "acme", "instagram", "Carbon splitter\nhttps://carbondistrict.ie/img/splitter.jpg"); got.Error != "" || got.URL == "" || p.count("instagram") != 1 {
+		t.Fatalf("instagram post with image URL failed: %+v", got)
 	}
 }
 
@@ -244,7 +257,7 @@ func TestAReviewedPostSaysWhomItIsFor(t *testing.T) {
 			mu.Unlock()
 			return c.Org == "acme" && c.User == "admin-ann", nil
 		}
-		sendPost = func(ctx context.Context, org, to, text string) (*client.SocialPostOut, error) {
+		sendPost = func(ctx context.Context, org string, in *client.SocialPostIn) (*client.SocialPostOut, error) {
 			c := zip.CallerOf(cloud.For(ctx, org))
 			mu.Lock()
 			posted = append(posted, c)

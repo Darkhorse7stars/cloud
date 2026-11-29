@@ -32,8 +32,11 @@ func TestPlaneProviderRun_KnownConnectorWithNoProgramIsNotUnknown(t *testing.T) 
 	ctx := zip.WithCaller(context.Background(), zip.Caller{Org: "acme", User: "acme/worker"})
 	mountScript(t)
 
-	_, err := planeProviderRun(ctx, &client.ProviderRunIn{Provider: "shopify", Action: "x"})
-	if err == nil || !strings.Contains(err.Error(), "shopify is a known connector but has no action that runs here yet") || strings.Contains(err.Error(), "unknown provider") {
+	// Shopify now runs here through its native api_key action runner, so use a
+	// connector the provider registry knows but neither a vendored program nor
+	// a native runner serves.
+	_, err := planeProviderRun(ctx, &client.ProviderRunIn{Provider: "github", Action: "x"})
+	if err == nil || !strings.Contains(err.Error(), "github is a known connector but has no action that runs here yet") || strings.Contains(err.Error(), "unknown provider") {
 		t.Fatalf("known connector: want the known-connector refusal, got %v", err)
 	}
 	var he *zip.HTTPError
