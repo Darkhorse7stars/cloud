@@ -18,7 +18,7 @@ ARG REVISION=unknown
 ENV GOTOOLCHAIN=auto \
     GOENV=off \
     GOWORK=off \
-    GOPROXY=https://proxy.golang.org,direct \
+    GOPROXY=https://proxy.golang.org \
     GOSUMDB=sum.golang.org \
     GOFLAGS=-mod=readonly \
     CGO_ENABLED=0

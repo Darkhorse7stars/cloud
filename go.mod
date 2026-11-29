@@ -490,10 +490,10 @@ require (
 	github.com/luxfi/crypto/ipa v1.2.4 // indirect
 	github.com/luxfi/database v1.21.5 // indirect
 	github.com/luxfi/dkg v0.5.0 // indirect
-	github.com/luxfi/filesystem v0.0.1 // indirect
+	github.com/luxfi/filesystem v0.1.1 // indirect
 	github.com/luxfi/lattice/v7 v7.1.7 // indirect
 	github.com/luxfi/lens v0.2.1 // indirect
-	github.com/luxfi/magnetar v1.2.3 // indirect
+	github.com/luxfi/magnetar v1.4.1 // indirect
 	github.com/luxfi/math v1.5.1 // indirect
 	github.com/luxfi/math/big v0.1.0 // indirect
 	github.com/luxfi/mdns v0.2.1 // indirect

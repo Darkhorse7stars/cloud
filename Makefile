@@ -340,7 +340,7 @@ vet: ## Run go vet across the OSS module.
 lint: vet ## Alias for vet.
 
 tidy: ## Run go mod tidy + verify against public Go proxy.
-	GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org $(GO) mod tidy
+	GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org $(GO) mod tidy
 	$(GO) mod verify
 
 docker: ## Build the local OSS Cloud image (ghcr.io/hanzoai/cloud-oss:main).
