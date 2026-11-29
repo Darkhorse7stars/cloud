@@ -133,6 +133,7 @@ func Owns(ctx context.Context, org, subject, id string) error {
 //go:generate go run github.com/zap-proto/zip/cmd/zipdoc
 
 func routes(app cloud.Router, s *service) {
+	deviceRoutes(app, s)
 	machineRoutes(app, s)
 	sourceRoutes(app, s)
 }
@@ -480,8 +481,8 @@ func (o ops) link(ctx context.Context, in *SourceLink) (*SourceLinked, error) {
 	if err != nil {
 		return nil, err
 	}
-	if in.Kind != "desktop" && in.Kind != "browser" {
-		return nil, zip.ErrBadRequest("kind must be desktop or browser")
+	if !isValidDeviceKind(in.Kind) {
+		return nil, zip.ErrBadRequest("kind must be desktop, mobile, tablet, browser, or cli")
 	}
 	for _, f := range []struct {
 		n, v string

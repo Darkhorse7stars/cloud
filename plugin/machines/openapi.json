@@ -588,6 +588,27 @@
         "x-public": true,
         "x-tool": true
       }
+    },
+    "/v1/machines/{id}/usage": {
+      "post": {
+        "operationId": "post_machines_by_id_usage",
+        "summary": "usage is the raw handler: the signature covers the exact body bytes and rides in a header, neither of which a typed op can see.",
+        "description": "usage is the raw handler: the signature covers the exact body bytes and rides in\na header, neither of which a typed op can see.",
+        "tags": [
+          "machines"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-public": true
+      }
     }
   },
   "components": {

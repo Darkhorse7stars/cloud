@@ -187,6 +187,7 @@ var SQLStores = map[string]string{
 	"tasks-library":      "library",
 	"tasks-link":         "link",
 	"tasks-lsp":          "lsp",
+	"tasks-devices":      "devices",
 	"tasks-machines":     "machines",
 	"tasks-market":       "market",
 	"tasks-marketplace":  "marketplace",

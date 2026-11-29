@@ -25422,6 +25422,355 @@ components:
           format: int64
           type: integer
       type: object
+    devices.Device:
+      properties:
+        arch:
+          description: Arch is the CPU architecture (`arm64`, `amd64`, etc.).
+          type: string
+        id:
+          description: |-
+            ID is the device's identifier (`dev_...` for devices linked on /v1/devices,
+            or `src_...` for previously linked installs).
+          type: string
+        kind:
+          description: 'Kind classifies the device: `desktop`, `mobile`, `tablet`,
+            `browser`, or `cli`.'
+          type: string
+        last_seen:
+          description: LastSeen is the last accepted heartbeat, RFC 3339 UTC. Absent
+            before the first beat.
+          type: string
+        linked_at:
+          description: LinkedAt is when the device was linked, RFC 3339 UTC.
+          type: string
+        name:
+          description: Name is the human-readable label for this device (e.g. "MacBook
+            Pro", "iPhone Z").
+          type: string
+        os:
+          description: OS is the operating system (`darwin`, `ios`, `android`, `linux`,
+            `windows`).
+          type: string
+        providers:
+          description: Providers is the optional provider state reported by the device
+            (state only, never secrets).
+          items:
+            $ref: '#/components/schemas/devices.SourceProvider'
+          type: array
+        routable:
+          description: Routable is true when the device is online and advertises an
+            https/wss ZAP endpoint.
+          type: boolean
+        state:
+          description: 'State is availability: `online` (heartbeat within 90s), `offline`,
+            or `revoked`.'
+          type: string
+        version:
+          description: Version is the Hanzo app or CLI version as of the last link
+            or heartbeat.
+          type: string
+        zap:
+          description: Zap is the device's reachable ZAP endpoint, when routable over
+            Hanzo ZAP.
+          type: string
+      type: object
+    devices.DeviceLink:
+      properties:
+        arch:
+          description: Arch is the CPU architecture, for example `arm64` or `amd64`.
+            Required.
+          type: string
+        key:
+          description: Key is the device's own ed25519 public key, 32 bytes as unpadded
+            base64url. Required.
+          type: string
+        kind:
+          description: Kind is `desktop`, `mobile`, `tablet`, `browser`, or `cli`.
+            Fixed once linked.
+          type: string
+        name:
+          description: Name is the label to show for this device, up to 128 characters.
+            Required.
+          type: string
+        os:
+          description: OS is the operating system, for example `darwin`, `ios`, `android`,
+            `linux`, `windows`. Required.
+          type: string
+        version:
+          description: Version is the Hanzo app or CLI version. Required.
+          type: string
+        zap:
+          description: Zap is the device's reachable ZAP endpoint (https or wss URL,
+            up to 512 chars). Optional.
+          type: string
+      type: object
+    devices.DeviceLinked:
+      properties:
+        id:
+          description: ID is the device's identifier. Relinking the same device key
+            returns the same id.
+          type: string
+        interval:
+          description: Interval is the heartbeat period in seconds.
+          format: int64
+          type: integer
+        level:
+          description: Level is the reporting level (`metadata`).
+          type: string
+      type: object
+    devices.DeviceList:
+      properties:
+        devices:
+          description: Devices is every active linked device of the caller, newest
+            heartbeat first.
+          items:
+            $ref: '#/components/schemas/devices.Device'
+          type: array
+        online:
+          description: Online is how many devices in Devices are currently online.
+          format: int64
+          type: integer
+        total:
+          description: Total is the total number of devices in Devices.
+          format: int64
+          type: integer
+      type: object
+    devices.DeviceRevoked:
+      properties:
+        id:
+          description: ID is the device that was revoked.
+          type: string
+        revoked:
+          description: Revoked is true.
+          type: boolean
+      type: object
+    devices.Incident:
+      properties:
+        impact:
+          type: string
+        name:
+          type: string
+        url:
+          type: string
+      type: object
+    devices.ProviderStatus:
+      properties:
+        checkedAt:
+          type: string
+        description:
+          type: string
+        incidents:
+          items:
+            $ref: '#/components/schemas/devices.Incident'
+          type: array
+        indicator:
+          type: string
+      type: object
+    devices.ProviderUsage:
+      properties:
+        account:
+          type: string
+        credits:
+          $ref: '#/components/schemas/devices.UsageCredits'
+        error:
+          type: string
+        fetchedAt:
+          type: string
+        plan:
+          type: string
+        provider:
+          type: string
+        source:
+          type: string
+        sourceId:
+          type: string
+        status:
+          $ref: '#/components/schemas/devices.ProviderStatus'
+        windows:
+          items:
+            $ref: '#/components/schemas/devices.UsageWindow'
+          type: array
+      type: object
+    devices.SourceBeat:
+      properties:
+        at:
+          description: |-
+            At is when the source made the beat, RFC 3339. It must be within five
+            minutes of the server clock and newer than the last accepted beat.
+          type: string
+        busy:
+          description: Busy is how many runs the source is executing.
+          format: int64
+          type: integer
+        id:
+          description: ID is the source, from the path.
+          type: string
+        providers:
+          description: |-
+            Providers is the state of each provider instance on the source, replacing
+            the last set. State only; at most 32.
+          items:
+            $ref: '#/components/schemas/devices.SourceProvider'
+          type: array
+        sig:
+          description: |-
+            Sig is the ed25519 signature by the device key over the beat, unpadded base64url.
+            The signed message is `hanzo-source-heartbeat/1`, then one line each (LF
+            terminated) for id, at, version, zap, busy, and per provider in order
+            `provider,instance,kind,state,plan,shared` (shared as `true` or `false`).
+          type: string
+        version:
+          description: Version is the Dev app version now.
+          type: string
+        zap:
+          description: Zap is the source's reachable ZAP endpoint now. Empty clears
+            it.
+          type: string
+      type: object
+    devices.SourceBeatReply:
+      properties:
+        interval:
+          description: Interval is the heartbeat period in seconds.
+          format: int64
+          type: integer
+        level:
+          description: Level is the usage level the person chose.
+          type: string
+        revoked:
+          description: 'Revoked is false: a revoked source is answered 410 instead.'
+          type: boolean
+      type: object
+    devices.SourceDispatch:
+      properties:
+        id:
+          description: ID is the source, from the path.
+          type: string
+        instance:
+          description: Instance is the login's instance id on the source, for example
+            `claude-1`.
+          type: string
+        provider:
+          description: Provider is the provider the login is for, for example `claude`.
+          type: string
+      type: object
+    devices.SourceProvider:
+      properties:
+        instance:
+          description: Instance names this login or key on the source, for example
+            `claude-1`.
+          type: string
+        kind:
+          description: Kind is `login` (a subscription session that stays on the source)
+            or `key`.
+          type: string
+        plan:
+          description: Plan is the plan label the provider reports, for example `max`.
+            May be empty.
+          type: string
+        provider:
+          description: Provider is the provider's catalog name, for example `claude`.
+          type: string
+        shared:
+          description: |-
+            Shared is the person's local choice to offer this login to their other surfaces
+            (default off). It is reported, never decided here.
+          type: boolean
+        state:
+          description: State is `ready`, `needs_login` or `limited`.
+          type: string
+      type: object
+    devices.SourceReleased:
+      properties:
+        lease:
+          description: Lease is the lease that was released.
+          type: string
+        released:
+          description: Released is true.
+          type: boolean
+      type: object
+    devices.SourceRoute:
+      properties:
+        expires:
+          description: Expires is when the lease lapses by itself, RFC 3339 UTC. 15
+            minutes from the grant.
+          type: string
+        instance:
+          description: Instance is the login instance granted.
+          type: string
+        lease:
+          description: Lease is the hold on the instance for one run; release it when
+            the run ends.
+          type: string
+        provider:
+          description: Provider is the provider granted.
+          type: string
+        zap:
+          description: Zap is the source's ZAP endpoint, used exactly as given by
+            the machine runtime.
+          type: string
+      type: object
+    devices.UsageCredits:
+      properties:
+        balance:
+          format: double
+          type: number
+        currency:
+          type: string
+        limit:
+          format: double
+          type: number
+        spent:
+          format: double
+          type: number
+      type: object
+    devices.UsageRow:
+      properties:
+        cacheTokens:
+          format: int64
+          type: integer
+        costUsd:
+          format: double
+          type: number
+        inputTokens:
+          format: int64
+          type: integer
+        key:
+          description: Key is the source id, provider, model, day (YYYY-MM-DD) or
+            user subject the row groups by.
+          type: string
+        outputTokens:
+          format: int64
+          type: integer
+      type: object
+    devices.UsageView:
+      properties:
+        rows:
+          description: Rows are the totals per key.
+          items:
+            $ref: '#/components/schemas/devices.UsageRow'
+          type: array
+        snapshots:
+          description: Snapshots are the caller's own latest snapshot per source and
+            provider.
+          items:
+            $ref: '#/components/schemas/devices.ProviderUsage'
+          type: array
+      type: object
+    devices.UsageWindow:
+      properties:
+        kind:
+          type: string
+        label:
+          type: string
+        resetsAt:
+          type: string
+        usedPercent:
+          format: double
+          type: number
+        windowMinutes:
+          format: double
+          type: number
+      type: object
     domain.Contacts:
       properties:
         admin:
@@ -125606,6 +125955,375 @@ paths:
       x-app: sandbox
       x-public: true
       x-tool: true
+  /v1/devices:
+    get:
+      description: |-
+        Returns all active linked personal devices belonging to the
+        signed-in person (desktops, phones, tablets, browsers, and CLIs), newest
+        heartbeat first. Does not include cloud compute VMs or provider API keys.
+      operationId: get_devices
+      parameters:
+      - in: query
+        name: kind
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: state
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/devices.DeviceList'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Returns all active linked personal devices belonging to the signed-in
+        person (desktops, phones, tablets, browsers, and CLIs), newest heartbeat first.
+      tags:
+      - devices
+      x-app: devices
+      x-public: true
+      x-tool: true
+    post:
+      description: |-
+        Links a personal device (desktop, mobile, tablet, browser, or cli)
+        to the signed-in person, or refreshes the device that already holds the same
+        ed25519 device key and answers with its existing id.
+      operationId: post_devices
+      requestBody:
+        content:
+          application/json:
+            example:
+              arch: arm64
+              key: dGhpcyBpcyBhIDMyIGJ5dGUgZGV2aWNlIGtleSEhISE
+              kind: mobile
+              name: iPhone Z
+              os: ios
+              version: 1.2.0
+            schema:
+              $ref: '#/components/schemas/devices.DeviceLink'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/devices.DeviceLinked'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Links a personal device (desktop, mobile, tablet, browser, or cli)
+        to the signed-in person, or refreshes the device that already holds the same
+        ed25519 device key and answers with its existing id.
+      tags:
+      - devices
+      x-app: devices
+      x-public: true
+      x-tool: true
+  /v1/devices/{id}:
+    delete:
+      description: |-
+        Unlinks one of the signed-in person's own devices and drops its
+        active routing state so nothing dispatches to it.
+      operationId: delete_devices_by_id
+      parameters:
+      - description: ID is the device identifier, from the path.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/devices.DeviceRevoked'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Unlinks one of the signed-in person's own devices and drops its active
+        routing state so nothing dispatches to it.
+      tags:
+      - devices
+      x-app: devices
+      x-public: true
+      x-tool: true
+    get:
+      description: |-
+        Returns one of the signed-in person's own linked devices, including
+        a revoked one whose state reads `revoked`. Another person's id and an unknown
+        id answer the same 404.
+      operationId: get_devices_by_id
+      parameters:
+      - description: ID is the device identifier, from the path.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/devices.Device'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Returns one of the signed-in person's own linked devices, including
+        a revoked one whose state reads `revoked`.
+      tags:
+      - devices
+      x-app: devices
+      x-public: true
+      x-tool: true
+  /v1/devices/{id}/dispatch:
+    post:
+      description: |-
+        Looks up where a session may run on one of the caller's own linked
+        desktops and takes the lease for it; it is the lookup the /v1/dev execution field
+        calls, and frames then flow from the browser to the desktop, not through cloud. It
+        grants only when the caller owns the source (another person's is 404, with no
+        admin or SuperAdmin path), the source is not revoked, is a desktop with a ZAP
+        endpoint and a heartbeat in the last 90 seconds, the login instance is `ready`
+        and shared, the provider's classes include `desktop`, and no live lease holds the
+        instance (one run per login at a time, 15 minutes). Every grant and refusal is
+        audited. A refusal carries `code`: revoked (410), class (403), no_endpoint,
+        offline, not_ready, not_shared, busy (409).
+      operationId: post_devices_by_id_dispatch
+      parameters:
+      - description: ID is the source, from the path.
+        example: src_0123456789abcdef0123456789abcdef
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            example:
+              id: src_0123456789abcdef0123456789abcdef
+              instance: claude-1
+              provider: claude
+            schema:
+              $ref: '#/components/schemas/devices.SourceDispatch'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/devices.SourceRoute'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Looks up where a session may run on one of the caller's own linked
+        desktops and takes the lease for it; it is the lookup the /v1/dev execution
+        field calls, and frames then flow from the browser to the desktop, not through
+        cloud.
+      tags:
+      - devices
+      x-app: devices
+      x-public: true
+      x-tool: true
+  /v1/devices/{id}/dispatch/{lease}:
+    delete:
+      description: |-
+        Ends a run's hold on a login instance, so the next run can start
+        before the lease lapses. Only the person who holds the lease can release it; any
+        other lease or source is 404.
+      operationId: delete_devices_by_id_dispatch_by_lease
+      parameters:
+      - description: ID is the source, from the path.
+        example: src_0123456789abcdef0123456789abcdef
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - description: Lease is the lease to release, from the path.
+        example: lse_0123456789abcdef0123456789abcdef
+        in: path
+        name: lease
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/devices.SourceReleased'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Ends a run's hold on a login instance, so the next run can start before
+        the lease lapses.
+      tags:
+      - devices
+      x-app: devices
+      x-public: true
+      x-tool: true
+  /v1/devices/{id}/heartbeat:
+    post:
+      description: |-
+        Records that a source is alive and what its providers can do, and
+        answers the interval and usage level. The beat is signed by the source's device
+        key, so a stolen token alone cannot impersonate it: a bad or missing signature is
+        401. A revoked source is answered 410 and should forget the link. A source is
+        online for 90 seconds after a beat; beats closer than 10 seconds are refused 429.
+        Providers are state only and carry no token, email or key material.
+      operationId: post_devices_by_id_heartbeat
+      parameters:
+      - description: ID is the source, from the path.
+        example: src_0123456789abcdef0123456789abcdef
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            example:
+              at: "2026-11-20T10:00:00Z"
+              busy: 0
+              id: src_0123456789abcdef0123456789abcdef
+              providers:
+              - instance: claude-1
+                kind: login
+                plan: max
+                provider: claude
+                state: ready
+              sig: c2lnbmF0dXJl
+              version: 1.8.4
+              zap: ""
+            schema:
+              $ref: '#/components/schemas/devices.SourceBeat'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/devices.SourceBeatReply'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Records that a source is alive and what its providers can do, and answers
+        the interval and usage level.
+      tags:
+      - devices
+      x-app: devices
+      x-public: true
+      x-tool: true
+  /v1/devices/{id}/usage:
+    post:
+      description: |-
+        usage is the raw handler: the signature covers the exact body bytes and rides in
+        a header, neither of which a typed op can see.
+      operationId: post_devices_by_id_usage
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      summary: 'usage is the raw handler: the signature covers the exact body bytes
+        and rides in a header, neither of which a typed op can see.'
+      tags:
+      - devices
+      x-app: devices
+      x-public: true
+  /v1/devices/usage:
+    get:
+      description: |-
+        Totals the signed-in person's own reported usage by source,
+        provider, model, day or user between two days, with their latest snapshot per
+        source and provider. An org admin asking by=user gets every person's totals in
+        the org (key is the person's subject) and nothing else of theirs: no source,
+        snapshot, plan or label of another person is readable, and a SuperAdmin has no
+        extra read. For anyone else by=user is their own single row.
+      operationId: get_devices_usage
+      parameters:
+      - description: 'By groups the rows: `source`, `provider`, `model`, `day` or
+          `user`.'
+        example: provider
+        in: query
+        name: by
+        required: false
+        schema:
+          type: string
+      - description: From is the first day included, YYYY-MM-DD. Optional.
+        example: "2026-11-01"
+        in: query
+        name: from
+        required: false
+        schema:
+          type: string
+      - description: To is the last day included, YYYY-MM-DD. Optional.
+        example: "2026-11-30"
+        in: query
+        name: to
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/devices.UsageView'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Totals the signed-in person's own reported usage by source, provider,
+        model, day or user between two days, with their latest snapshot per source
+        and provider.
+      tags:
+      - devices
+      x-app: devices
+      x-public: true
+      x-tool: true
   /v1/dns/health:
     get:
       description: |-
@@ -149506,6 +150224,24 @@ paths:
       x-app: machines
       x-public: true
       x-tool: true
+  /v1/machines/{id}/usage:
+    post:
+      description: |-
+        usage is the raw handler: the signature covers the exact body bytes and rides in
+        a header, neither of which a typed op can see.
+      operationId: post_machines_by_id_usage
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      summary: 'usage is the raw handler: the signature covers the exact body bytes
+        and rides in a header, neither of which a typed op can see.'
+      tags:
+      - machines
+      x-app: machines
+      x-public: true
   /v1/machines/accounts:
     get:
       description: |-
@@ -197146,6 +197882,10 @@ tags:
 - description: Package destinations is your events forwarded to the ad and analytics
     tools you use.
   name: destination
+- description: 'Package source is the registry of a person''s linked Hanzo Dev sources
+    (HIP-1350, slice 1): link, list, read, revoke and heartbeat, served at /v1/sources
+    and as the ZAP service source.v1 from the same typed ops.'
+  name: devices
 - description: 'Package dns is your DNS records: the zones and records behind every
     name you point at Hanzo.'
   name: dns

@@ -543,6 +543,10 @@ var Apps = []App{
 	// lease a coding run takes.
 	{Name: "settings", Prefixes: []string{"/v1/settings"}, Turn: true},
 	{Name: "pref", Prefixes: []string{"/v1/pref"}},
+	// Linked personal devices: /v1/devices tracks every desktop, phone, tablet,
+	// browser extension, and CLI linked to a person (cleanly separated from cloud
+	// compute and provider accounts).
+	{Name: "devices", Pkg: "source", Prefixes: []string{"/v1/devices"}},
 	// Unified machines (HIP-1350): /v1/machines combines linked personal machines
 	// (desktops/workstations) and cloud compute VMs/GPUs under one canonical surface.
 	{Name: "machines", Pkg: "source", Prefixes: []string{"/v1/machines"}},

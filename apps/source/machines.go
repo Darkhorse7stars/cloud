@@ -210,7 +210,7 @@ func (o ops) listMachines(ctx context.Context, in *MachineQuery) (*MachineList, 
 	}
 
 	// Best-effort fold of cloud compute + BYO fleet machines from apps/compute.
-	if o.s.State.compute != nil && filter != "desktop" && filter != "browser" && filter != "linked" && filter != "local" {
+	if o.s.State.compute != nil && !isValidDeviceKind(filter) && filter != "linked" && filter != "local" {
 		if cms, err := o.s.State.compute(ctx, org, subject); err != nil {
 			o.s.Log.Debug("machines: compute plane unavailable; returning linked machines only", "org", org, "err", err)
 		} else {

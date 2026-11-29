@@ -1,5 +1,5 @@
 {
-  "operations": 832,
+  "operations": 834,
   "products": {
     "account": 2,
     "ad": 1,
@@ -24,6 +24,7 @@
     "dataroom": 7,
     "deploy": 5,
     "destination": 1,
+    "devices": 1,
     "dns": 12,
     "email": 2,
     "event": 5,
@@ -38,6 +39,7 @@
     "knowledge": 1,
     "leaderboard": 2,
     "legal": 1,
+    "machines": 1,
     "meet": 2,
     "metrics": 11,
     "ml": 3,

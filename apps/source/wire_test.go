@@ -168,7 +168,7 @@ func TestLinkRefusals(t *testing.T) {
 			{"no principal", "", d.link("x"), 401},
 			{"machine token", "app:acme/ci", d.link("x"), 403},
 			{"no kind", "alice", bad(func(m map[string]any) { delete(m, "kind") }), 400},
-			{"unknown kind", "alice", bad(func(m map[string]any) { m["kind"] = "tablet" }), 400},
+			{"unknown kind", "alice", bad(func(m map[string]any) { m["kind"] = "toaster" }), 400},
 			{"no name", "alice", bad(func(m map[string]any) { m["name"] = " " }), 400},
 			{"short key", "alice", bad(func(m map[string]any) { m["key"] = "AAAA" }), 400},
 			{"http zap", "alice", bad(func(m map[string]any) { m["zap"] = "http://x" }), 400},
@@ -354,6 +354,8 @@ func TestRevokeThenGone(t *testing.T) {
 // untypedByDesign is the closed list of routes that are not typed ops, each with
 // the wire fact that keeps it raw.
 var untypedByDesign = map[string]string{
+	"POST /v1/devices/{id}/usage": "the signature covers the exact body bytes and rides in the " +
+		"x-hanzo-sig header, neither of which a typed op can see.",
 	"POST /v1/machines/{id}/usage": "the signature covers the exact body bytes and rides in the " +
 		"x-hanzo-sig header, neither of which a typed op can see.",
 	"POST /v1/sources/{id}/usage": "the signature covers the exact body bytes and rides in the " +
@@ -383,7 +385,7 @@ func TestEveryRouteIsTypedOrNamed(t *testing.T) {
 			}
 		}
 	}
-	if served != 24 {
-		t.Errorf("served %d operations, want 24", served)
+	if served != 33 {
+		t.Errorf("served %d operations, want 33", served)
 	}
 }

@@ -9,6 +9,24 @@ import (
 )
 
 func init() {
+	zip.Describe("github.com/hanzoai/cloud/apps/source DELETE /v1/devices/:id", zip.Doc{
+		Description: "Unlinks one of the signed-in person's own devices and drops its\nactive routing state so nothing dispatches to it.",
+		Fields: map[string]string{
+			"DeviceRef.id":          "ID is the device identifier, from the path.",
+			"DeviceRevoked.id":      "ID is the device that was revoked.",
+			"DeviceRevoked.revoked": "Revoked is true.",
+		},
+	})
+	zip.Describe("github.com/hanzoai/cloud/apps/source DELETE /v1/devices/:id/dispatch/:lease", zip.Doc{
+		Description: "Ends a run's hold on a login instance, so the next run can start\nbefore the lease lapses. Only the person who holds the lease can release it; any\nother lease or source is 404.",
+		Fields: map[string]string{
+			"SourceLease.id":          "ID is the source, from the path.",
+			"SourceLease.lease":       "Lease is the lease to release, from the path.",
+			"SourceReleased.lease":    "Lease is the lease that was released.",
+			"SourceReleased.released": "Released is true.",
+		},
+		Example: json.RawMessage(`{"id":"src_0123456789abcdef0123456789abcdef","lease":"lse_0123456789abcdef0123456789abcdef"}`),
+	})
 	zip.Describe("github.com/hanzoai/cloud/apps/source DELETE /v1/machines/:id", zip.Doc{
 		Description: "Unlinks one of the signed-in person's own sources and drops its\nprovider state, so nothing routes through it. The act is audited. The source's\nnext heartbeat answers 410 and it forgets the link. Revoking twice is the same\nanswer as once.",
 		Fields: map[string]string{
@@ -64,6 +82,68 @@ func init() {
 			"AccountRef.id":          "ID is the account, from the path.",
 		},
 		Example: json.RawMessage(`{"id":"acct_0123456789abcdef0123456789abcdef"}`),
+	})
+	zip.Describe("github.com/hanzoai/cloud/apps/source GET /v1/devices", zip.Doc{
+		Description: "Returns all active linked personal devices belonging to the\nsigned-in person (desktops, phones, tablets, browsers, and CLIs), newest\nheartbeat first. Does not include cloud compute VMs or provider API keys.",
+		Fields: map[string]string{
+			"Device.arch":             "Arch is the CPU architecture (`arm64`, `amd64`, etc.).",
+			"Device.id":               "ID is the device's identifier (`dev_...` for devices linked on /v1/devices,\nor `src_...` for previously linked installs).",
+			"Device.kind":             "Kind classifies the device: `desktop`, `mobile`, `tablet`, `browser`, or `cli`.",
+			"Device.last_seen":        "LastSeen is the last accepted heartbeat, RFC 3339 UTC. Absent before the first beat.",
+			"Device.linked_at":        "LinkedAt is when the device was linked, RFC 3339 UTC.",
+			"Device.name":             "Name is the human-readable label for this device (e.g. \"MacBook Pro\", \"iPhone Z\").",
+			"Device.os":               "OS is the operating system (`darwin`, `ios`, `android`, `linux`, `windows`).",
+			"Device.providers":        "Providers is the optional provider state reported by the device (state only, never secrets).",
+			"Device.routable":         "Routable is true when the device is online and advertises an https/wss ZAP endpoint.",
+			"Device.state":            "State is availability: `online` (heartbeat within 90s), `offline`, or `revoked`.",
+			"Device.version":          "Version is the Hanzo app or CLI version as of the last link or heartbeat.",
+			"Device.zap":              "Zap is the device's reachable ZAP endpoint, when routable over Hanzo ZAP.",
+			"DeviceList.devices":      "Devices is every active linked device of the caller, newest heartbeat first.",
+			"DeviceList.online":       "Online is how many devices in Devices are currently online.",
+			"DeviceList.total":        "Total is the total number of devices in Devices.",
+			"SourceProvider.instance": "Instance names this login or key on the source, for example `claude-1`.",
+			"SourceProvider.kind":     "Kind is `login` (a subscription session that stays on the source) or `key`.",
+			"SourceProvider.plan":     "Plan is the plan label the provider reports, for example `max`. May be empty.",
+			"SourceProvider.provider": "Provider is the provider's catalog name, for example `claude`.",
+			"SourceProvider.shared":   "Shared is the person's local choice to offer this login to their other surfaces\n(default off). It is reported, never decided here.",
+			"SourceProvider.state":    "State is `ready`, `needs_login` or `limited`.",
+		},
+	})
+	zip.Describe("github.com/hanzoai/cloud/apps/source GET /v1/devices/:id", zip.Doc{
+		Description: "Returns one of the signed-in person's own linked devices, including\na revoked one whose state reads `revoked`. Another person's id and an unknown\nid answer the same 404.",
+		Fields: map[string]string{
+			"Device.arch":             "Arch is the CPU architecture (`arm64`, `amd64`, etc.).",
+			"Device.id":               "ID is the device's identifier (`dev_...` for devices linked on /v1/devices,\nor `src_...` for previously linked installs).",
+			"Device.kind":             "Kind classifies the device: `desktop`, `mobile`, `tablet`, `browser`, or `cli`.",
+			"Device.last_seen":        "LastSeen is the last accepted heartbeat, RFC 3339 UTC. Absent before the first beat.",
+			"Device.linked_at":        "LinkedAt is when the device was linked, RFC 3339 UTC.",
+			"Device.name":             "Name is the human-readable label for this device (e.g. \"MacBook Pro\", \"iPhone Z\").",
+			"Device.os":               "OS is the operating system (`darwin`, `ios`, `android`, `linux`, `windows`).",
+			"Device.providers":        "Providers is the optional provider state reported by the device (state only, never secrets).",
+			"Device.routable":         "Routable is true when the device is online and advertises an https/wss ZAP endpoint.",
+			"Device.state":            "State is availability: `online` (heartbeat within 90s), `offline`, or `revoked`.",
+			"Device.version":          "Version is the Hanzo app or CLI version as of the last link or heartbeat.",
+			"Device.zap":              "Zap is the device's reachable ZAP endpoint, when routable over Hanzo ZAP.",
+			"DeviceRef.id":            "ID is the device identifier, from the path.",
+			"SourceProvider.instance": "Instance names this login or key on the source, for example `claude-1`.",
+			"SourceProvider.kind":     "Kind is `login` (a subscription session that stays on the source) or `key`.",
+			"SourceProvider.plan":     "Plan is the plan label the provider reports, for example `max`. May be empty.",
+			"SourceProvider.provider": "Provider is the provider's catalog name, for example `claude`.",
+			"SourceProvider.shared":   "Shared is the person's local choice to offer this login to their other surfaces\n(default off). It is reported, never decided here.",
+			"SourceProvider.state":    "State is `ready`, `needs_login` or `limited`.",
+		},
+	})
+	zip.Describe("github.com/hanzoai/cloud/apps/source GET /v1/devices/usage", zip.Doc{
+		Description: "Totals the signed-in person's own reported usage by source,\nprovider, model, day or user between two days, with their latest snapshot per\nsource and provider. An org admin asking by=user gets every person's totals in\nthe org (key is the person's subject) and nothing else of theirs: no source,\nsnapshot, plan or label of another person is readable, and a SuperAdmin has no\nextra read. For anyone else by=user is their own single row.",
+		Fields: map[string]string{
+			"UsageQuery.by":       "By groups the rows: `source`, `provider`, `model`, `day` or `user`.",
+			"UsageQuery.from":     "From is the first day included, YYYY-MM-DD. Optional.",
+			"UsageQuery.to":       "To is the last day included, YYYY-MM-DD. Optional.",
+			"UsageRow.key":        "Key is the source id, provider, model, day (YYYY-MM-DD) or user subject the row groups by.",
+			"UsageView.rows":      "Rows are the totals per key.",
+			"UsageView.snapshots": "Snapshots are the caller's own latest snapshot per source and provider.",
+		},
+		Example: json.RawMessage(`{"by":"provider","from":"2026-11-01","to":"2026-11-30"}`),
 	})
 	zip.Describe("github.com/hanzoai/cloud/apps/source GET /v1/machines", zip.Doc{
 		Description: "Returns EVERY machine available to the caller in one unified view:\nthe signed-in person's linked desktops/devices (HIP-1350) PLUS the org's cloud\ncompute instances, GPU nodes, and BYO fleet workers.",
@@ -273,6 +353,61 @@ func init() {
 			"SourceLeaseIn.lease":   "the lease id returned by SourcesDispatch",
 			"SourceLeaseIn.subject": "the person's IAM subject",
 		},
+	})
+	zip.Describe("github.com/hanzoai/cloud/apps/source POST /v1/devices", zip.Doc{
+		Description: "Links a personal device (desktop, mobile, tablet, browser, or cli)\nto the signed-in person, or refreshes the device that already holds the same\ned25519 device key and answers with its existing id.",
+		Fields: map[string]string{
+			"DeviceLink.arch":       "Arch is the CPU architecture, for example `arm64` or `amd64`. Required.",
+			"DeviceLink.key":        "Key is the device's own ed25519 public key, 32 bytes as unpadded base64url. Required.",
+			"DeviceLink.kind":       "Kind is `desktop`, `mobile`, `tablet`, `browser`, or `cli`. Fixed once linked.",
+			"DeviceLink.name":       "Name is the label to show for this device, up to 128 characters. Required.",
+			"DeviceLink.os":         "OS is the operating system, for example `darwin`, `ios`, `android`, `linux`, `windows`. Required.",
+			"DeviceLink.version":    "Version is the Hanzo app or CLI version. Required.",
+			"DeviceLink.zap":        "Zap is the device's reachable ZAP endpoint (https or wss URL, up to 512 chars). Optional.",
+			"DeviceLinked.id":       "ID is the device's identifier. Relinking the same device key returns the same id.",
+			"DeviceLinked.interval": "Interval is the heartbeat period in seconds.",
+			"DeviceLinked.level":    "Level is the reporting level (`metadata`).",
+		},
+		Example: json.RawMessage(`{"kind":"mobile","name":"iPhone Z","os":"ios","arch":"arm64","version":"1.2.0","key":"dGhpcyBpcyBhIDMyIGJ5dGUgZGV2aWNlIGtleSEhISE"}`),
+	})
+	zip.Describe("github.com/hanzoai/cloud/apps/source POST /v1/devices/:id/dispatch", zip.Doc{
+		Description: "Looks up where a session may run on one of the caller's own linked\ndesktops and takes the lease for it; it is the lookup the /v1/dev execution field\ncalls, and frames then flow from the browser to the desktop, not through cloud. It\ngrants only when the caller owns the source (another person's is 404, with no\nadmin or SuperAdmin path), the source is not revoked, is a desktop with a ZAP\nendpoint and a heartbeat in the last 90 seconds, the login instance is `ready`\nand shared, the provider's classes include `desktop`, and no live lease holds the\ninstance (one run per login at a time, 15 minutes). Every grant and refusal is\naudited. A refusal carries `code`: revoked (410), class (403), no_endpoint,\noffline, not_ready, not_shared, busy (409).",
+		Fields: map[string]string{
+			"SourceDispatch.id":       "ID is the source, from the path.",
+			"SourceDispatch.instance": "Instance is the login's instance id on the source, for example `claude-1`.",
+			"SourceDispatch.provider": "Provider is the provider the login is for, for example `claude`.",
+			"SourceRoute.expires":     "Expires is when the lease lapses by itself, RFC 3339 UTC. 15 minutes from the grant.",
+			"SourceRoute.instance":    "Instance is the login instance granted.",
+			"SourceRoute.lease":       "Lease is the hold on the instance for one run; release it when the run ends.",
+			"SourceRoute.provider":    "Provider is the provider granted.",
+			"SourceRoute.zap":         "Zap is the source's ZAP endpoint, used exactly as given by the machine runtime.",
+		},
+		Example: json.RawMessage(`{"id":"src_0123456789abcdef0123456789abcdef","provider":"claude","instance":"claude-1"}`),
+	})
+	zip.Describe("github.com/hanzoai/cloud/apps/source POST /v1/devices/:id/heartbeat", zip.Doc{
+		Description: "Records that a source is alive and what its providers can do, and\nanswers the interval and usage level. The beat is signed by the source's device\nkey, so a stolen token alone cannot impersonate it: a bad or missing signature is\n401. A revoked source is answered 410 and should forget the link. A source is\nonline for 90 seconds after a beat; beats closer than 10 seconds are refused 429.\nProviders are state only and carry no token, email or key material.",
+		Fields: map[string]string{
+			"SourceBeat.at":            "At is when the source made the beat, RFC 3339. It must be within five\nminutes of the server clock and newer than the last accepted beat.",
+			"SourceBeat.busy":          "Busy is how many runs the source is executing.",
+			"SourceBeat.id":            "ID is the source, from the path.",
+			"SourceBeat.providers":     "Providers is the state of each provider instance on the source, replacing\nthe last set. State only; at most 32.",
+			"SourceBeat.sig":           "Sig is the ed25519 signature by the device key over the beat, unpadded base64url.\nThe signed message is `hanzo-source-heartbeat/1`, then one line each (LF\nterminated) for id, at, version, zap, busy, and per provider in order\n`provider,instance,kind,state,plan,shared` (shared as `true` or `false`).",
+			"SourceBeat.version":       "Version is the Dev app version now.",
+			"SourceBeat.zap":           "Zap is the source's reachable ZAP endpoint now. Empty clears it.",
+			"SourceBeatReply.interval": "Interval is the heartbeat period in seconds.",
+			"SourceBeatReply.level":    "Level is the usage level the person chose.",
+			"SourceBeatReply.revoked":  "Revoked is false: a revoked source is answered 410 instead.",
+			"SourceProvider.instance":  "Instance names this login or key on the source, for example `claude-1`.",
+			"SourceProvider.kind":      "Kind is `login` (a subscription session that stays on the source) or `key`.",
+			"SourceProvider.plan":      "Plan is the plan label the provider reports, for example `max`. May be empty.",
+			"SourceProvider.provider":  "Provider is the provider's catalog name, for example `claude`.",
+			"SourceProvider.shared":    "Shared is the person's local choice to offer this login to their other surfaces\n(default off). It is reported, never decided here.",
+			"SourceProvider.state":     "State is `ready`, `needs_login` or `limited`.",
+		},
+		Example: json.RawMessage(`{"id":"src_0123456789abcdef0123456789abcdef","at":"2026-11-20T10:00:00Z","version":"1.8.4","zap":"","providers":[{"provider":"claude","instance":"claude-1","kind":"login","state":"ready","plan":"max"}],"busy":0,"sig":"c2lnbmF0dXJl"}`),
+	})
+	zip.Describe("github.com/hanzoai/cloud/apps/source POST /v1/devices/:id/usage", zip.Doc{
+		Description: "usage is the raw handler: the signature covers the exact body bytes and rides in\na header, neither of which a typed op can see.",
 	})
 	zip.Describe("github.com/hanzoai/cloud/apps/source POST /v1/machines", zip.Doc{
 		Description: "Links this install to the signed-in person, or refreshes the install that\nalready holds the same device key and answers with its existing id. The person\nand org come from the validated token and never from the body; a machine token\nis refused. A person holds at most 25 active sources and may link 10 new ones\nan hour.",
