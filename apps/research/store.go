@@ -1731,6 +1731,7 @@ type runRecord struct {
 	DatasetDigest string    `json:"dataset_digest"`
 	StoreDigest   string    `json:"store_digest"`
 	FactsDigest   string    `json:"facts_digest"`
+	Candidate     string    `json:"candidate,omitempty"`
 	Commit        string    `json:"commit"`
 	Questions     *int      `json:"questions"`
 	Answered      *int      `json:"answered"`
@@ -1742,6 +1743,10 @@ type runRecord struct {
 	Visibility    string    `json:"visibility"`
 	Trainable     bool      `json:"trainable"`
 	Publishable   bool      `json:"publishable"`
+	// FiledBy and FiledAs are the validated caller who recorded this version, as
+	// a candidate's are (candidate.go); neither is part of the run's identity.
+	FiledBy string   `json:"filed_by,omitempty"`
+	FiledAs []string `json:"filed_as,omitempty"`
 }
 
 func (r runRecord) stable() string { return r.Project + "\x00" + r.ID }
@@ -1807,12 +1812,17 @@ func hashBench(b ResearchBenchmark) string {
 // in is therefore a CORRECTION that supersedes, not a duplicate that is dropped,
 // which is the path a run first published from a checkpoint is fixed by.
 func hashRun(r Run) string {
-	return hashJoin(revisionOf(r.Revision), r.Benchmark, r.Split, r.System, r.Version,
+	fields := []string{revisionOf(r.Revision), r.Benchmark, r.Split, r.System, r.Version,
 		strconv.Itoa(boolInt(r.Baseline)), r.Study, r.Embedder, r.Reader,
 		itoa(r.K), ftoa(r.Temperature), itoa(r.MaxTokens),
 		r.Prompt, r.PromptDigest, r.DatasetDigest, r.StoreDigest, r.FactsDigest, r.Commit,
 		itoa(r.Questions), itoa(r.Answered), r.When, r.Ended, r.By,
-		marshal(r.Measures), r.Notes)
+		marshal(r.Measures), r.Notes}
+	// A run that names no candidate keeps the identity it had before runs could.
+	if r.Candidate != "" {
+		fields = append(fields, r.Candidate)
+	}
+	return hashJoin(fields...)
 }
 
 func hashStudy(s Study) string {
@@ -1860,6 +1870,11 @@ func (s *store) putBenchmarks(ctx context.Context, project string, in []Research
 // FORCED private/withheld — recording a run grants nothing, exactly as ingesting
 // an experiment does not.
 func (s *store) putRuns(ctx context.Context, project string, in []Run) (int, error) {
+	return s.putRunsBy(ctx, project, in, "", nil)
+}
+
+// putRunsBy is putRuns recording the validated caller who filed each version.
+func (s *store) putRunsBy(ctx context.Context, project string, in []Run, by string, as []string) (int, error) {
 	recs := make([]runRecord, len(in))
 	for i, r := range in {
 		recs[i] = runRecord{
@@ -1868,10 +1883,11 @@ func (s *store) putRuns(ctx context.Context, project string, in []Run) (int, err
 			Baseline: r.Baseline, Study: r.Study, Embedder: r.Embedder, Reader: r.Reader,
 			K: r.K, Temperature: r.Temperature, MaxTokens: r.MaxTokens,
 			Prompt: r.Prompt, PromptDigest: r.PromptDigest, DatasetDigest: r.DatasetDigest,
-			StoreDigest: r.StoreDigest, FactsDigest: r.FactsDigest, Commit: r.Commit,
+			StoreDigest: r.StoreDigest, FactsDigest: r.FactsDigest, Candidate: r.Candidate, Commit: r.Commit,
 			Questions: r.Questions, Answered: r.Answered, When: r.When, Ended: r.Ended, By: r.By,
 			Measures: r.Measures, Notes: r.Notes,
 			Visibility: "private", Trainable: false, Publishable: false,
+			FiledBy: by, FiledAs: as,
 		}
 	}
 	return tally(putAll(ctx, s, kindRun, recs, func(r *runRecord, seq int64) { r.Seq = seq }))
@@ -2010,7 +2026,7 @@ func (r runRecord) toRun() Run {
 		Embedder: r.Embedder, Reader: r.Reader, K: r.K, Temperature: r.Temperature,
 		MaxTokens: r.MaxTokens, Prompt: r.Prompt, PromptDigest: r.PromptDigest,
 		DatasetDigest: r.DatasetDigest, StoreDigest: r.StoreDigest, FactsDigest: r.FactsDigest,
-		Commit: r.Commit, Questions: r.Questions, Answered: r.Answered,
+		Candidate: r.Candidate, Commit: r.Commit, Questions: r.Questions, Answered: r.Answered,
 		When: r.When, Ended: r.Ended, By: r.By,
 		Completion: completionOf(r.Questions, r.Answered, r.Ended),
 		Measures:   r.Measures, Notes: r.Notes,

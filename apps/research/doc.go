@@ -56,6 +56,25 @@
 // and the decision thread (decision.go): the evidence under /v1/research/evidence,
 // and the DDT decisions, evaluations, actions and commitments that rest on it.
 //
+// Promotion (promotion.go): a qualified EvolutionCandidate goes live only when an
+// org admin signed in as themselves, independent of whoever filed it, promotes the
+// content_hash they read, past the regression gate (gate.go) over every run that
+// names the candidate; a rollback restores the candidate it
+// superseded on the same surface, and both append a content-addressed receipt.
+//
+// Known limits, not closed here. A run counts toward a candidate only when its
+// filer records the candidate's candidate_id on it; nothing can make a filer do
+// so, so a run that names no candidate is invisible to the gate. A promotion
+// receipt is content-addressed and unsigned (promotion.go). And an
+// application is not linked to the person who controls it: an org admin who
+// files a candidate through an application they operate, then promotes it, is
+// not seen as its filer. Closing that needs IAM to record an application's
+// controller.
+//
+//	POST /v1/research/candidates/:id/promote   an org admin promotes the state read
+//	POST /v1/research/candidates/:id/rollback  an org admin rolls a promotion back
+//	GET  /v1/research/promotions               the receipts, newest first
+//
 // A run is its own record (record.go): the task it measured against, the system
 // under test, every knob and digest needed to run it again, the commit it was
 // frozen at, the numbers with their intervals — and questions/answered/ended,

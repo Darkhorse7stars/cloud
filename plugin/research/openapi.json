@@ -630,11 +630,69 @@
         "x-tool": true
       }
     },
+    "/v1/research/candidates/{id}/promote": {
+      "post": {
+        "operationId": "post_research_candidates_by_id_promote",
+        "summary": "Promotes a qualified candidate to what its surface runs.",
+        "description": "Promotes a qualified candidate to what its surface\nruns. Only an org admin signed in as themselves may, never the candidate's\nproposer or a contributor, and only for the state they read (hash, the\ncandidate's content_hash). The study reviews of the runs its evidence_refs\nname must all be improved under the study's current ImprovementPolicy. The\ncandidate promoted on the same surface is retired and becomes the rollback\ntarget. A receipt is appended.",
+        "tags": [
+          "research"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "ID is the candidate's sha256:... candidate_id from the URL path.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "hash": "3f2a9c0e5b7d1f4a6c8e0b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/research.candidateActIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/research.EvolutionCandidate"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
     "/v1/research/candidates/{id}/qualify": {
       "post": {
         "operationId": "post_research_candidates_by_id_qualify",
-        "summary": "Records independent holdout qualification (and optional promotion) for an EvolutionCandidate (HIP-1401 §5).",
-        "description": "Records independent holdout qualification (and\noptional promotion) for an EvolutionCandidate (HIP-1401 §5). The qualifier\nprincipal MUST be distinct from the proposer and contributors, safety MUST\nequal 1.0 (zero violations), and a rollback target is pinned automatically.",
+        "summary": "Records independent holdout qualification for an EvolutionCandidate of the caller's project (HIP-1401 §5).",
+        "description": "Records independent holdout qualification for an\nEvolutionCandidate of the caller's project (HIP-1401 §5). The qualifier MUST\nshare no identity with whoever filed it, its proposer or contributors, safety\nMUST equal 1.0 (zero violations), and parent_ids[0] is pinned as\nrollback_target. A promoted candidate is not qualified again.",
         "tags": [
           "research"
         ],
@@ -688,8 +746,8 @@
     "/v1/research/candidates/{id}/retract": {
       "post": {
         "operationId": "post_research_candidates_by_id_retract",
-        "summary": "Files CounterEvidence retracting a previously proposed or qualified EvolutionCandidate and reversing any derived XP (HIP-1401 §5.2 \u0026 HIP-1402 §3).",
-        "description": "Files CounterEvidence retracting a previously\nproposed or qualified EvolutionCandidate and reversing any derived XP\n(HIP-1401 §5.2 \u0026 HIP-1402 §3).",
+        "summary": "Files CounterEvidence retracting a proposed or qualified EvolutionCandidate of the caller's project, reversing any derived XP (HIP-1401 §5.2 \u0026 HIP-1402 §3).",
+        "description": "Files CounterEvidence retracting a proposed or\nqualified EvolutionCandidate of the caller's project, reversing any derived\nXP (HIP-1401 §5.2 \u0026 HIP-1402 §3). Only its filer or an org admin signed in as\nthemselves may, and the retraction is attested by its caller. A promoted\ncandidate is rolled back first.",
         "tags": [
           "research"
         ],
@@ -709,6 +767,64 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/research.retractIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/research.EvolutionCandidate"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/research/candidates/{id}/rollback": {
+      "post": {
+        "operationId": "post_research_candidates_by_id_rollback",
+        "summary": "Rolls a promoted candidate back: it is retired, and its rollback_target is promoted again when that is a retired, qualified candidate of the project.",
+        "description": "Rolls a promoted candidate back: it is retired, and\nits rollback_target is promoted again when that is a retired, qualified\ncandidate of the project. Only an org admin signed in as themselves may, for\nthe state they read. A receipt is appended.",
+        "tags": [
+          "research"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "ID is the candidate's sha256:... candidate_id from the URL path.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "hash": "3f2a9c0e5b7d1f4a6c8e0b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/research.candidateActIn"
               }
             }
           },
@@ -2191,6 +2307,60 @@
         "x-tool": true
       }
     },
+    "/v1/research/promotions": {
+      "get": {
+        "operationId": "get_research_promotions",
+        "summary": "Lists the org's promotion and rollback receipts, newest first.",
+        "description": "Lists the org's promotion and rollback receipts, newest\nfirst.",
+        "tags": [
+          "research"
+        ],
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "description": "Project narrows to one project; empty reads every project in the org.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "candidate",
+            "in": "query",
+            "required": false,
+            "description": "Candidate narrows to the receipts of one candidate_id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/research.promotionsOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
     "/v1/research/regressions": {
       "get": {
         "operationId": "get_research_regressions",
@@ -3385,6 +3555,10 @@
             "description": "CandidateID is the sha256:\u003chex\u003e digest of the canonical candidate payload\n(excluding signature, attestations, and mutable lifecycle fields).",
             "type": "string"
           },
+          "content_hash": {
+            "description": "ContentHash is the hash of this state of the candidate; a promotion or a\nrollback names the state it acts on by it.",
+            "type": "string"
+          },
           "contributors": {
             "description": "Contributors holds fractional attribution shares summing to 1.0 for XP projection.",
             "items": {
@@ -3410,6 +3584,10 @@
           "evolution_fitness": {
             "$ref": "#/components/schemas/research.EvolutionFitness",
             "description": "EvolutionFitness holds optional Level 2 meta-evolutionary yield and lift metrics."
+          },
+          "filed_by": {
+            "description": "FiledBy is the validated caller who filed the candidate.",
+            "type": "string"
           },
           "gate_ref": {
             "description": "GateRef names the evaluation benchmark or conformance suite version gating\nthis candidate.",
@@ -4167,6 +4345,66 @@
         },
         "type": "object"
       },
+      "research.PromotionReceipt": {
+        "properties": {
+          "act": {
+            "description": "Act is promote or rollback.",
+            "type": "string"
+          },
+          "approver": {
+            "description": "Approver is the person who acted: their IAM user.",
+            "type": "string"
+          },
+          "at": {
+            "description": "At is when, RFC 3339 UTC.",
+            "type": "string"
+          },
+          "candidate_id": {
+            "description": "CandidateID is the candidate acted on.",
+            "type": "string"
+          },
+          "content_hash": {
+            "description": "ContentHash is the candidate state the approver read and approved.",
+            "type": "string"
+          },
+          "digest": {
+            "description": "Digest is sha256:\u003chex\u003e of this receipt's RFC 8785 canonical JSON without\nthe digest member.",
+            "type": "string"
+          },
+          "evidence": {
+            "description": "Evidence is the review evidence a promotion rested on; empty for a rollback.",
+            "items": {
+              "$ref": "#/components/schemas/research.ReceiptEvidence"
+            },
+            "type": "array"
+          },
+          "mutation_surface": {
+            "description": "MutationSurface is the surface the candidate changes.",
+            "type": "string"
+          },
+          "project": {
+            "description": "Project is the project the candidate belongs to.",
+            "type": "string"
+          },
+          "restored": {
+            "description": "Restored is the candidate a rollback promoted again.",
+            "type": "string"
+          },
+          "restored_hash": {
+            "description": "RestoredHash is the content_hash of the restored candidate's new state.",
+            "type": "string"
+          },
+          "superseded": {
+            "description": "Superseded is the candidate a promotion retired from its surface.",
+            "type": "string"
+          },
+          "unrestored": {
+            "description": "Unrestored says why a rollback promoted nothing again.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "research.Readiness": {
         "properties": {
           "decisionClassPolicyId": {
@@ -4175,6 +4413,43 @@
           },
           "verdict": {
             "description": "Verdict is the join of the sealed package's gate verdicts: allow, ask or\ndeny. Empty when no gate rules.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "research.ReceiptEvidence": {
+        "properties": {
+          "baseline_filed_by": {
+            "description": "BaselineFiledBy is who recorded the baseline run's version the review read.",
+            "type": "string"
+          },
+          "baseline_hash": {
+            "description": "BaselineHash pins the baseline run the review compared against.",
+            "type": "string"
+          },
+          "review": {
+            "description": "Review is the review action's id (improvement/\u003cidentity\u003e).",
+            "type": "string"
+          },
+          "review_hash": {
+            "description": "ReviewHash is the content hash of the review action's state that was read.",
+            "type": "string"
+          },
+          "run_filed_by": {
+            "description": "RunFiledBy is who recorded the candidate run's version the review read.",
+            "type": "string"
+          },
+          "run_hash": {
+            "description": "RunHash pins the candidate run, as the candidate's evidence_refs name it.",
+            "type": "string"
+          },
+          "study": {
+            "description": "Study is the study whose ImprovementPolicy filed the review.",
+            "type": "string"
+          },
+          "verdict": {
+            "description": "Verdict is the review's status: improved, regressed, inconclusive or blocked.",
             "type": "string"
           }
         },
@@ -4587,6 +4862,10 @@
           },
           "by": {
             "description": "By names who ran it: the person, the job, the fleet. Empty means the\nrecord does not say.",
+            "type": "string"
+          },
+          "candidate": {
+            "description": "Candidate is the candidate_id (sha256:\u003chex\u003e) of the EvolutionCandidate\nthis run evaluated, when it evaluated one. It is what binds a run to a\ncandidate: promotion is gated on the reviews of every run naming the\ncandidate, never on runs the candidate chose to cite.",
             "type": "string"
           },
           "canonical": {
@@ -5091,6 +5370,19 @@
         },
         "type": "object"
       },
+      "research.candidateActIn": {
+        "properties": {
+          "hash": {
+            "description": "Hash is the content_hash of the candidate state the person read and acts on.",
+            "type": "string"
+          },
+          "id": {
+            "description": "ID is the candidate's sha256:... candidate_id from the URL path.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "research.candidatesOut": {
         "properties": {
           "data": {
@@ -5373,6 +5665,23 @@
         },
         "type": "object"
       },
+      "research.promotionsOut": {
+        "properties": {
+          "data": {
+            "description": "Data are the receipts, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/research.PromotionReceipt"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "Total is len(data).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "research.qualifyCandidateIn": {
         "properties": {
           "evidence_refs": {
@@ -5395,12 +5704,8 @@
             "description": "ProductFitness is the verified Level 1 fitness vector measured by the qualifier."
           },
           "promote": {
-            "description": "Promote transitions the candidate directly to promoted when true; otherwise\nstatus becomes qualified.",
+            "description": "Promote is refused when true: qualification is evidence, and promotion is\na person's act (POST /v1/research/candidates/{id}/promote).",
             "type": "boolean"
-          },
-          "rollback_target": {
-            "description": "RollbackTarget names the pinned parent candidate_id or baseline artifact\ndigest to roll back to if post-promotion monitoring regresses; defaults to parent_ids[0].",
-            "type": "string"
           },
           "signature": {
             "description": "Signature is the qualifier's optional cryptographic signature over candidate_id.",

@@ -101,7 +101,9 @@ struct EvolutionCandidate {
     QualifiedAt      text        @152
     RollbackTarget   text        @160
     RetractedBy      text        @168
-    Seq              i64         @176
+    FiledBy          text        @176
+    ContentHash      text        @184
+    Seq              i64         @192
 }
 
 struct GrantRequest {
@@ -274,6 +276,11 @@ struct benchmarksOut {
     Total i64         @8
 }
 
+struct candidateActIn {
+    ID   text @0
+    Hash text @8
+}
+
 struct candidatesIn {
     Project         text @0
     ID              text @8
@@ -424,14 +431,23 @@ struct projectsOut {
     Total i64         @8
 }
 
+struct promotionsIn {
+    Project   text @0
+    Candidate text @8
+}
+
+struct promotionsOut {
+    Data  list<bytes> @0
+    Total i64         @8
+}
+
 struct qualifyCandidateIn {
     ID               text       @0
     EvidenceRefs     list<text> @8
     ProductFitness   bytes      @16
     EvolutionFitness bytes      @24
     Promote          bool       @32
-    RollbackTarget   text       @40
-    Signature        text       @48
+    Signature        text       @40
 }
 
 struct recordBatch {
@@ -623,6 +639,9 @@ interface research {
     # real totals — canonical and retained side by side — which is the ops board's
     # "every project + real totals" view.
     get_research_projects() returns (rep: projectsOut)
+    # Lists the org's promotion and rollback receipts, newest
+    # first.
+    get_research_promotions(req: promotionsIn) returns (rep: promotionsOut)
     # Returns the org's canonical HIP-1404 RegressionRecords
     # newest-first.
     get_research_regressions(req: regressionsIn) returns (rep: regressionsOut)
@@ -705,15 +724,31 @@ interface research {
     # gates) are deterministically rejected 422. Every new candidate enters as
     # proposed and requires independent qualification to earn XP or promote.
     post_research_candidates(req: EvolutionCandidate) returns (rep: EvolutionCandidate)
-    # Records independent holdout qualification (and
-    # optional promotion) for an EvolutionCandidate (HIP-1401 §5). The qualifier
-    # principal MUST be distinct from the proposer and contributors, safety MUST
-    # equal 1.0 (zero violations), and a rollback target is pinned automatically.
+    # Promotes a qualified candidate to what its surface
+    # runs. Only an org admin signed in as themselves may, never the candidate's
+    # proposer or a contributor, and only for the state they read (hash, the
+    # candidate's content_hash). The study reviews of the runs its evidence_refs
+    # name must all be improved under the study's current ImprovementPolicy. The
+    # candidate promoted on the same surface is retired and becomes the rollback
+    # target. A receipt is appended.
+    post_research_candidates_by_id_promote(req: candidateActIn) returns (rep: EvolutionCandidate)
+    # Records independent holdout qualification for an
+    # EvolutionCandidate of the caller's project (HIP-1401 §5). The qualifier MUST
+    # share no identity with whoever filed it, its proposer or contributors, safety
+    # MUST equal 1.0 (zero violations), and parent_ids[0] is pinned as
+    # rollback_target. A promoted candidate is not qualified again.
     post_research_candidates_by_id_qualify(req: qualifyCandidateIn) returns (rep: EvolutionCandidate)
-    # Files CounterEvidence retracting a previously
-    # proposed or qualified EvolutionCandidate and reversing any derived XP
-    # (HIP-1401 §5.2 & HIP-1402 §3).
+    # Files CounterEvidence retracting a proposed or
+    # qualified EvolutionCandidate of the caller's project, reversing any derived
+    # XP (HIP-1401 §5.2 & HIP-1402 §3). Only its filer or an org admin signed in as
+    # themselves may, and the retraction is attested by its caller. A promoted
+    # candidate is rolled back first.
     post_research_candidates_by_id_retract(req: retractIn) returns (rep: EvolutionCandidate)
+    # Rolls a promoted candidate back: it is retired, and
+    # its rollback_target is promoted again when that is a retired, qualified
+    # candidate of the project. Only an org admin signed in as themselves may, for
+    # the state they read. A receipt is appended.
+    post_research_candidates_by_id_rollback(req: candidateActIn) returns (rep: EvolutionCandidate)
     # Records a scientific claim backed by a completed Run
     # (HIP-1403 §1.2 & §3). A confirmatory claim MUST reference an existing
     # HypothesisRecord whose sequence number strictly precedes the supporting Run's
@@ -832,12 +867,12 @@ interface research {
 }
 
 # ---------------------------------------------------------------------
-# 46 op(s) here. What follows is what this schema does not carry.
+# 49 op(s) here. What follows is what this schema does not carry.
 #
 # blocked (1) — the op is absent; the field has no wire form:
 #   get_research_xp  xpOut.Balances  []research.XPBalance  (no wire form)
 #
-# opaque (49) — crosses, arrives without its name:
+# opaque (50) — crosses, arrives without its name:
 #   Comparison.A  research.Run
 #   Comparison.B  research.Run
 #   Comparison.Config  research.Difference (list element)
@@ -881,6 +916,7 @@ interface research {
 #   paperBatch.Papers  research.Paper (list element)
 #   papersOut.Data  research.Paper (list element)
 #   projectsOut.Data  research.ProjectSummary (list element)
+#   promotionsOut.Data  research.PromotionReceipt (list element)
 #   qualifyCandidateIn.EvolutionFitness  research.EvolutionFitness
 #   qualifyCandidateIn.ProductFitness  research.ProductFitness
 #   regressionsOut.Data  research.RegressionRecord (list element)

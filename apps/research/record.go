@@ -274,6 +274,11 @@ type Run struct {
 	// FactsDigest is the sha256 of the extracted-fact layer the run retrieved
 	// over, for runs that have one.
 	FactsDigest string `json:"facts_digest"`
+	// Candidate is the candidate_id (sha256:<hex>) of the EvolutionCandidate
+	// this run evaluated, when it evaluated one. It is what binds a run to a
+	// candidate: promotion is gated on the reviews of every run naming the
+	// candidate, never on runs the candidate chose to cite.
+	Candidate string `json:"candidate,omitempty"`
 	// Commit is the commit the harness was frozen at. Together with the
 	// digests above and the knobs beside them it is what "re-runnable from its
 	// own record" means.
@@ -545,6 +550,7 @@ func (r Run) setup() []Difference {
 		{Field: "dataset_digest", A: r.DatasetDigest},
 		{Field: "store_digest", A: r.StoreDigest},
 		{Field: "facts_digest", A: r.FactsDigest},
+		{Field: "candidate", A: r.Candidate},
 		{Field: "commit", A: r.Commit},
 		{Field: "baseline", A: strconv.FormatBool(r.Baseline)},
 	}
@@ -816,8 +822,11 @@ func (o ops) postRuns(ctx context.Context, in *runBatch) (*recordBatch, error) {
 		if r.ID == "" || r.Benchmark == "" {
 			return nil, zip.Errorf(http.StatusUnprocessableEntity, "run needs an id and a benchmark")
 		}
+		if r.Candidate != "" && !isArtifact(r.Candidate) {
+			return nil, zip.Errorf(http.StatusUnprocessableEntity, "run candidate is the candidate_id it evaluated, sha256:<64 lowercase hex>")
+		}
 	}
-	added, err := st.putRuns(ctx, proj, in.Runs)
+	added, err := st.putRunsBy(ctx, proj, in.Runs, by(ctx), callerIdentities(ctx))
 	if err != nil {
 		o.s.Log.Error("research run write failed", "org", org, "err", err)
 		return nil, zip.Errorf(http.StatusInternalServerError, "research run write failed")

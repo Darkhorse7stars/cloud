@@ -70756,6 +70756,11 @@ components:
             CandidateID is the sha256:<hex> digest of the canonical candidate payload
             (excluding signature, attestations, and mutable lifecycle fields).
           type: string
+        content_hash:
+          description: |-
+            ContentHash is the hash of this state of the candidate; a promotion or a
+            rollback names the state it acts on by it.
+          type: string
         contributors:
           description: Contributors holds fractional attribution shares summing to
             1.0 for XP projection.
@@ -70781,6 +70786,9 @@ components:
           $ref: '#/components/schemas/research.EvolutionFitness'
           description: EvolutionFitness holds optional Level 2 meta-evolutionary yield
             and lift metrics.
+        filed_by:
+          description: FiledBy is the validated caller who filed the candidate.
+          type: string
         gate_ref:
           description: |-
             GateRef names the evaluation benchmark or conformance suite version gating
@@ -71603,6 +71611,54 @@ components:
             has evidence under, sorted by this.
           type: string
       type: object
+    research.PromotionReceipt:
+      properties:
+        act:
+          description: Act is promote or rollback.
+          type: string
+        approver:
+          description: 'Approver is the person who acted: their IAM user.'
+          type: string
+        at:
+          description: At is when, RFC 3339 UTC.
+          type: string
+        candidate_id:
+          description: CandidateID is the candidate acted on.
+          type: string
+        content_hash:
+          description: ContentHash is the candidate state the approver read and approved.
+          type: string
+        digest:
+          description: |-
+            Digest is sha256:<hex> of this receipt's RFC 8785 canonical JSON without
+            the digest member.
+          type: string
+        evidence:
+          description: Evidence is the review evidence a promotion rested on; empty
+            for a rollback.
+          items:
+            $ref: '#/components/schemas/research.ReceiptEvidence'
+          type: array
+        mutation_surface:
+          description: MutationSurface is the surface the candidate changes.
+          type: string
+        project:
+          description: Project is the project the candidate belongs to.
+          type: string
+        restored:
+          description: Restored is the candidate a rollback promoted again.
+          type: string
+        restored_hash:
+          description: RestoredHash is the content_hash of the restored candidate's
+            new state.
+          type: string
+        superseded:
+          description: Superseded is the candidate a promotion retired from its surface.
+          type: string
+        unrestored:
+          description: Unrestored says why a rollback promoted nothing again.
+          type: string
+      type: object
     research.Readiness:
       properties:
         decisionClassPolicyId:
@@ -71614,6 +71670,38 @@ components:
           description: |-
             Verdict is the join of the sealed package's gate verdicts: allow, ask or
             deny. Empty when no gate rules.
+          type: string
+      type: object
+    research.ReceiptEvidence:
+      properties:
+        baseline_filed_by:
+          description: BaselineFiledBy is who recorded the baseline run's version
+            the review read.
+          type: string
+        baseline_hash:
+          description: BaselineHash pins the baseline run the review compared against.
+          type: string
+        review:
+          description: Review is the review action's id (improvement/<identity>).
+          type: string
+        review_hash:
+          description: ReviewHash is the content hash of the review action's state
+            that was read.
+          type: string
+        run_filed_by:
+          description: RunFiledBy is who recorded the candidate run's version the
+            review read.
+          type: string
+        run_hash:
+          description: RunHash pins the candidate run, as the candidate's evidence_refs
+            name it.
+          type: string
+        study:
+          description: Study is the study whose ImprovementPolicy filed the review.
+          type: string
+        verdict:
+          description: 'Verdict is the review''s status: improved, regressed, inconclusive
+            or blocked.'
           type: string
       type: object
     research.Recommendation:
@@ -72080,6 +72168,13 @@ components:
           description: |-
             By names who ran it: the person, the job, the fleet. Empty means the
             record does not say.
+          type: string
+        candidate:
+          description: |-
+            Candidate is the candidate_id (sha256:<hex>) of the EvolutionCandidate
+            this run evaluated, when it evaluated one. It is what binds a run to a
+            candidate: promotion is gated on the reviews of every run naming the
+            candidate, never on runs the candidate chose to cite.
           type: string
         canonical:
           description: |-
@@ -72605,6 +72700,17 @@ components:
           format: int64
           type: integer
       type: object
+    research.candidateActIn:
+      properties:
+        hash:
+          description: Hash is the content_hash of the candidate state the person
+            read and acts on.
+          type: string
+        id:
+          description: ID is the candidate's sha256:... candidate_id from the URL
+            path.
+          type: string
+      type: object
     research.candidatesOut:
       properties:
         data:
@@ -72829,6 +72935,18 @@ components:
           format: int64
           type: integer
       type: object
+    research.promotionsOut:
+      properties:
+        data:
+          description: Data are the receipts, newest first.
+          items:
+            $ref: '#/components/schemas/research.PromotionReceipt'
+          type: array
+        total:
+          description: Total is len(data).
+          format: int64
+          type: integer
+      type: object
     research.qualifyCandidateIn:
       properties:
         evidence_refs:
@@ -72851,14 +72969,9 @@ components:
             by the qualifier.
         promote:
           description: |-
-            Promote transitions the candidate directly to promoted when true; otherwise
-            status becomes qualified.
+            Promote is refused when true: qualification is evidence, and promotion is
+            a person's act (POST /v1/research/candidates/{id}/promote).
           type: boolean
-        rollback_target:
-          description: |-
-            RollbackTarget names the pinned parent candidate_id or baseline artifact
-            digest to roll back to if post-promotion monitoring regresses; defaults to parent_ids[0].
-          type: string
         signature:
           description: Signature is the qualifier's optional cryptographic signature
             over candidate_id.
@@ -181817,13 +181930,59 @@ paths:
       x-app: research
       x-public: true
       x-tool: true
+  /v1/research/candidates/{id}/promote:
+    post:
+      description: |-
+        Promotes a qualified candidate to what its surface
+        runs. Only an org admin signed in as themselves may, never the candidate's
+        proposer or a contributor, and only for the state they read (hash, the
+        candidate's content_hash). The study reviews of the runs its evidence_refs
+        name must all be improved under the study's current ImprovementPolicy. The
+        candidate promoted on the same surface is retired and becomes the rollback
+        target. A receipt is appended.
+      operationId: post_research_candidates_by_id_promote
+      parameters:
+      - description: ID is the candidate's sha256:... candidate_id from the URL path.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            example:
+              hash: 3f2a9c0e5b7d1f4a6c8e0b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a
+            schema:
+              $ref: '#/components/schemas/research.candidateActIn'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/research.EvolutionCandidate'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Promotes a qualified candidate to what its surface runs.
+      tags:
+      - research
+      x-app: research
+      x-public: true
+      x-tool: true
   /v1/research/candidates/{id}/qualify:
     post:
       description: |-
-        Records independent holdout qualification (and
-        optional promotion) for an EvolutionCandidate (HIP-1401 §5). The qualifier
-        principal MUST be distinct from the proposer and contributors, safety MUST
-        equal 1.0 (zero violations), and a rollback target is pinned automatically.
+        Records independent holdout qualification for an
+        EvolutionCandidate of the caller's project (HIP-1401 §5). The qualifier MUST
+        share no identity with whoever filed it, its proposer or contributors, safety
+        MUST equal 1.0 (zero violations), and parent_ids[0] is pinned as
+        rollback_target. A promoted candidate is not qualified again.
       operationId: post_research_candidates_by_id_qualify
       parameters:
       - description: ID is the target candidate's sha256:... candidate_id from the
@@ -181852,8 +182011,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/problem-details'
           description: refused
-      summary: Records independent holdout qualification (and optional promotion)
-        for an EvolutionCandidate (HIP-1401 §5).
+      summary: Records independent holdout qualification for an EvolutionCandidate
+        of the caller's project (HIP-1401 §5).
       tags:
       - research
       x-app: research
@@ -181862,9 +182021,11 @@ paths:
   /v1/research/candidates/{id}/retract:
     post:
       description: |-
-        Files CounterEvidence retracting a previously
-        proposed or qualified EvolutionCandidate and reversing any derived XP
-        (HIP-1401 §5.2 & HIP-1402 §3).
+        Files CounterEvidence retracting a proposed or
+        qualified EvolutionCandidate of the caller's project, reversing any derived
+        XP (HIP-1401 §5.2 & HIP-1402 §3). Only its filer or an org admin signed in as
+        themselves may, and the retraction is attested by its caller. A promoted
+        candidate is rolled back first.
       operationId: post_research_candidates_by_id_retract
       parameters:
       - description: ID is the target claim or candidate sha256:... identifier from
@@ -181893,9 +182054,52 @@ paths:
               schema:
                 $ref: '#/components/schemas/problem-details'
           description: refused
-      summary: Files CounterEvidence retracting a previously proposed or qualified
-        EvolutionCandidate and reversing any derived XP (HIP-1401 §5.2 & HIP-1402
+      summary: Files CounterEvidence retracting a proposed or qualified EvolutionCandidate
+        of the caller's project, reversing any derived XP (HIP-1401 §5.2 & HIP-1402
         §3).
+      tags:
+      - research
+      x-app: research
+      x-public: true
+      x-tool: true
+  /v1/research/candidates/{id}/rollback:
+    post:
+      description: |-
+        Rolls a promoted candidate back: it is retired, and
+        its rollback_target is promoted again when that is a retired, qualified
+        candidate of the project. Only an org admin signed in as themselves may, for
+        the state they read. A receipt is appended.
+      operationId: post_research_candidates_by_id_rollback
+      parameters:
+      - description: ID is the candidate's sha256:... candidate_id from the URL path.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            example:
+              hash: 3f2a9c0e5b7d1f4a6c8e0b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a
+            schema:
+              $ref: '#/components/schemas/research.candidateActIn'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/research.EvolutionCandidate'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: 'Rolls a promoted candidate back: it is retired, and its rollback_target
+        is promoted again when that is a retired, qualified candidate of the project.'
       tags:
       - research
       x-app: research
@@ -183130,6 +183334,45 @@ paths:
       summary: Returns every research project in the caller's org with its real totals
         — canonical and retained side by side — which is the ops board's "every project
         + real totals" view.
+      tags:
+      - research
+      x-app: research
+      x-public: true
+      x-tool: true
+  /v1/research/promotions:
+    get:
+      description: |-
+        Lists the org's promotion and rollback receipts, newest
+        first.
+      operationId: get_research_promotions
+      parameters:
+      - description: Project narrows to one project; empty reads every project in
+          the org.
+        in: query
+        name: project
+        required: false
+        schema:
+          type: string
+      - description: Candidate narrows to the receipts of one candidate_id.
+        in: query
+        name: candidate
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/research.promotionsOut'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Lists the org's promotion and rollback receipts, newest first.
       tags:
       - research
       x-app: research

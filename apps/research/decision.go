@@ -2133,6 +2133,9 @@ func (o ops) postAction(ctx context.Context, in *Action) (*Action, error) {
 	if rec.ActionID == "" {
 		return nil, zip.Errorf(http.StatusUnprocessableEntity, "action needs its id")
 	}
+	if strings.HasPrefix(rec.ActionID, reviewPrefix) {
+		return nil, zip.ErrForbidden("action ids under " + reviewPrefix + " are the improvement reviews research files itself")
+	}
 	if err := rec.sealed(); err != nil {
 		return nil, zip.Errorf(http.StatusUnprocessableEntity, "action is not JSON: %v", err)
 	}

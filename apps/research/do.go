@@ -1105,6 +1105,11 @@ type EvolutionCandidate struct {
 	RollbackTarget string `json:"rollback_target,omitempty"`
 	// RetractedBy holds the CounterEvidence digest when status is retracted.
 	RetractedBy string `json:"retracted_by,omitempty"`
+	// FiledBy is the validated caller who filed the candidate.
+	FiledBy string `json:"filed_by,omitempty"`
+	// ContentHash is the hash of this state of the candidate; a promotion or a
+	// rollback names the state it acts on by it.
+	ContentHash string `json:"content_hash"`
 	// Seq is the store's monotone append sequence number for this version.
 	Seq int64 `json:"seq"`
 }
@@ -1133,6 +1138,8 @@ type candidateRecord struct {
 	QualifiedAt      string                 `json:"qualified_at,omitempty"`
 	RollbackTarget   string                 `json:"rollback_target,omitempty"`
 	RetractedBy      string                 `json:"retracted_by,omitempty"`
+	FiledBy          string                 `json:"filed_by,omitempty"`
+	FiledAs          []string               `json:"filed_as,omitempty"`
 	Seq              int64                  `json:"seq"`
 }
 
@@ -1214,6 +1221,8 @@ func (r candidateRecord) wire() EvolutionCandidate {
 		QualifiedAt:      r.QualifiedAt,
 		RollbackTarget:   r.RollbackTarget,
 		RetractedBy:      r.RetractedBy,
+		ContentHash:      r.ContentHash,
+		FiledBy:          r.FiledBy,
 		Seq:              r.Seq,
 	}
 }
@@ -1256,6 +1265,9 @@ func (o ops) postCandidate(ctx context.Context, in *EvolutionCandidate) (*Evolut
 	}
 	proj := project(ctx)
 	actor := actorPrincipal(ctx)
+	if err := ownProposer(ctx, in.Proposer); err != nil {
+		return nil, err
+	}
 	proposer := normalizePrincipal(in.Proposer, actor)
 	contribs, err := normalizeContributors(in.Contributors, proposer)
 	if err != nil {
@@ -1279,8 +1291,8 @@ func (o ops) postCandidate(ctx context.Context, in *EvolutionCandidate) (*Evolut
 	artDigest := strings.TrimSpace(in.ArtifactDigest)
 	diffRef := strings.TrimSpace(in.DiffRef)
 	gateRef := strings.TrimSpace(in.GateRef)
-	if !strings.HasPrefix(artDigest, "sha256:") || len(strings.TrimPrefix(artDigest, "sha256:")) < 6 {
-		return nil, zip.Errorf(http.StatusUnprocessableEntity, "artifact_digest must be a content-addressed sha256:<hex> digest")
+	if !isArtifact(artDigest) {
+		return nil, zip.Errorf(http.StatusUnprocessableEntity, "artifact_digest must be a content-addressed sha256:<64 lowercase hex> digest")
 	}
 	if diffRef == "" || gateRef == "" {
 		return nil, zip.Errorf(http.StatusUnprocessableEntity, "candidate requires diff_ref and gate_ref")
@@ -1306,6 +1318,8 @@ func (o ops) postCandidate(ctx context.Context, in *EvolutionCandidate) (*Evolut
 		ProductFitness:   in.ProductFitness,
 		EvolutionFitness: in.EvolutionFitness,
 		Status:           "proposed",
+		FiledBy:          actor,
+		FiledAs:          callerIdentities(ctx),
 	}
 	cid, err := hashCandidateID(rec)
 	if err != nil {
@@ -1332,11 +1346,9 @@ func (o ops) postCandidate(ctx context.Context, in *EvolutionCandidate) (*Evolut
 				return zip.ErrNotFound("parent candidate " + strconv.Quote(pid) + " not found in project")
 			}
 		}
-		if cur, exists, err := candidateInTx(ctx, tx, proj, cid); err != nil {
-			return err
-		} else if exists {
+		if cur, exists, err := candidateInTx(ctx, tx, proj, cid); err != nil || (exists && cur.Project == proj) {
 			saved = cur
-			return nil
+			return err
 		}
 		if err := rec.seal(); err != nil {
 			return err
@@ -1417,175 +1429,6 @@ func (o ops) getCandidateFrontier(ctx context.Context, in *candidatesIn) (*candi
 	}
 	frontier := paretoFrontier(pool)
 	return &candidatesOut{Data: frontier, Total: len(frontier)}, nil
-}
-
-// qualifyCandidateIn submits an independent qualification or promotion verdict
-// for an EvolutionCandidate (HIP-1401 §5).
-type qualifyCandidateIn struct {
-	// ID is the target candidate's sha256:... candidate_id from the URL path.
-	ID string `json:"id" path:"id"`
-	// EvidenceRefs lists the holdout Evidence or Run digests establishing fitness.
-	EvidenceRefs []string `json:"evidence_refs"`
-	// ProductFitness is the verified Level 1 fitness vector measured by the qualifier.
-	ProductFitness *ProductFitness `json:"product_fitness"`
-	// EvolutionFitness is the optional Level 2 meta-evolutionary fitness vector.
-	EvolutionFitness *EvolutionFitness `json:"evolution_fitness,omitempty"`
-	// Promote transitions the candidate directly to promoted when true; otherwise
-	// status becomes qualified.
-	Promote bool `json:"promote"`
-	// RollbackTarget names the pinned parent candidate_id or baseline artifact
-	// digest to roll back to if post-promotion monitoring regresses; defaults to parent_ids[0].
-	RollbackTarget string `json:"rollback_target,omitempty"`
-	// Signature is the qualifier's optional cryptographic signature over candidate_id.
-	Signature string `json:"signature,omitempty"`
-}
-
-// QualifyEvolutionCandidate records independent holdout qualification (and
-// optional promotion) for an EvolutionCandidate (HIP-1401 §5). The qualifier
-// principal MUST be distinct from the proposer and contributors, safety MUST
-// equal 1.0 (zero violations), and a rollback target is pinned automatically.
-func (o ops) qualifyCandidate(ctx context.Context, in *qualifyCandidateIn) (*EvolutionCandidate, error) {
-	st, org, err := o.orgStore(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if err := holdable(in); err != nil {
-		return nil, err
-	}
-	proj := project(ctx)
-	qualifier := actorPrincipal(ctx)
-	if qualifier == "" {
-		return nil, zip.ErrForbidden("qualification requires an authenticated qualifier principal")
-	}
-	cid := strings.TrimSpace(in.ID)
-	evs := cleanStrings(in.EvidenceRefs)
-	if cid == "" || len(evs) == 0 {
-		return nil, zip.Errorf(http.StatusUnprocessableEntity, "qualification requires candidate id and at least one evidence_ref")
-	}
-	if err := validateProductFitness(in.ProductFitness); err != nil {
-		return nil, zip.Errorf(http.StatusUnprocessableEntity, "%s", err.Error())
-	}
-
-	var updated candidateRecord
-	err = o.inTx(ctx, st, org, "candidate qualification", func(tx orm.DB) error {
-		cur, ok, err := candidateInTx(ctx, tx, proj, cid)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return zip.ErrNotFound("no candidate " + strconv.Quote(cid))
-		}
-		if cur.Status == "retracted" {
-			return zip.ErrConflict("candidate " + strconv.Quote(cid) + " has been retracted")
-		}
-		if samePrincipal(qualifier, cur.Proposer) || hasContributor(cur.Contributors, qualifier) {
-			return zip.ErrForbidden("independent qualification requires a principal distinct from the candidate proposer and contributors (HIP-1401 §5.1)")
-		}
-
-		pf := in.ProductFitness
-		if pf == nil {
-			pf = cur.ProductFitness
-		}
-		if pf == nil {
-			return zip.Errorf(http.StatusUnprocessableEntity, "qualification requires product_fitness metrics")
-		}
-		if pf.Safety < 1.0 {
-			return zip.Errorf(http.StatusUnprocessableEntity, "qualification refused: safety is %.4f, must be 1.0 (zero policy/sandbox violations)", pf.Safety)
-		}
-
-		rollback := strings.TrimSpace(in.RollbackTarget)
-		if rollback == "" {
-			rollback = cur.ParentIDs[0]
-		}
-		role := "qualifier"
-		status := "qualified"
-		if in.Promote {
-			role = "promoter"
-			status = "promoted"
-		}
-		t := now()
-		next := cur
-		next.ProductFitness = pf
-		if in.EvolutionFitness != nil {
-			next.EvolutionFitness = in.EvolutionFitness
-		}
-		next.EvidenceRefs = mergeStrings(cur.EvidenceRefs, evs)
-		next.Status = status
-		next.WasQualified = true
-		next.QualifiedBy = canonicalDID(qualifier)
-		next.QualifiedAt = t
-		next.RollbackTarget = rollback
-		next.Attestations = append(slices.Clone(cur.Attestations), CandidateAttestation{
-			Verifier:    canonicalDID(qualifier),
-			Role:        role,
-			EvidenceRef: evs[0],
-			Signature:   strings.TrimSpace(in.Signature),
-			AttestedAt:  t,
-		})
-		if err := next.seal(); err != nil {
-			return err
-		}
-		if _, err := appendTx(ctx, tx, kindCandidate, []candidateRecord{next}, func(r *candidateRecord, seq int64) { r.Seq = seq }); err != nil {
-			return err
-		}
-		return tx.Get(ctx, tx.NewKey(kindCandidate, next.key(), 0, nil), &updated)
-	})
-	if err != nil {
-		return nil, err
-	}
-	if e := o.shipDurable(org); e != nil {
-		return nil, e
-	}
-	out := updated.wire()
-	return &out, nil
-}
-
-// RetractEvolutionCandidate files CounterEvidence retracting a previously
-// proposed or qualified EvolutionCandidate and reversing any derived XP
-// (HIP-1401 §5.2 & HIP-1402 §3).
-func (o ops) retractCandidate(ctx context.Context, in *retractIn) (*EvolutionCandidate, error) {
-	st, org, err := o.orgStore(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if err := holdable(in); err != nil {
-		return nil, err
-	}
-	proj := project(ctx)
-	cid := strings.TrimSpace(in.ID)
-	evRef := strings.TrimSpace(in.EvidenceRef)
-	if cid == "" || evRef == "" || strings.TrimSpace(in.Summary) == "" {
-		return nil, zip.Errorf(http.StatusUnprocessableEntity, "retraction requires id, evidence_ref, and summary")
-	}
-
-	var updated candidateRecord
-	err = o.inTx(ctx, st, org, "candidate retraction", func(tx orm.DB) error {
-		cur, ok, err := candidateInTx(ctx, tx, proj, cid)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return zip.ErrNotFound("no candidate " + strconv.Quote(cid))
-		}
-		next := cur
-		next.Status = "retracted"
-		next.RetractedBy = evRef
-		if err := next.seal(); err != nil {
-			return err
-		}
-		if _, err := appendTx(ctx, tx, kindCandidate, []candidateRecord{next}, func(r *candidateRecord, seq int64) { r.Seq = seq }); err != nil {
-			return err
-		}
-		return tx.Get(ctx, tx.NewKey(kindCandidate, next.key(), 0, nil), &updated)
-	})
-	if err != nil {
-		return nil, err
-	}
-	if e := o.shipDurable(org); e != nil {
-		return nil, e
-	}
-	out := updated.wire()
-	return &out, nil
 }
 
 // ── HIP-1402: Hanzo XP Deterministic Read Projection ──────────────────────────

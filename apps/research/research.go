@@ -443,6 +443,7 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	// candidates + Pareto frontier, HIP-1402 deterministic XP projection,
 	// HIP-1403 pre-registered hypotheses + replicated claims, HIP-1404 regressions.
 	doRoutes(app, o)
+	promotionRoutes(app, o)
 	// UNTYPED, and it has to be: this route streams the artifact's raw BYTES with the
 	// artifact's own Content-Type (image/png for a snapshot, application/octet-stream
 	// otherwise). A typed op answers application/json from a Go value — it has no

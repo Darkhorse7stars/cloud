@@ -259,7 +259,7 @@ func TestHIP1401CandidatesParetoQualificationAndHIP1404Regressions(t *testing.T)
 		code, _ := doAs(t, app, http.MethodPost, "/v1/research/candidates", "acme", "alice", "do-lab", EvolutionCandidate{
 			ParentIDs:       []string{"root"},
 			MutationSurface: "sandbox.visor",
-			ArtifactDigest:  "sha256:bad0001",
+			ArtifactDigest:  "sha256:bad0001bad0001bad0001bad0001bad0001bad0001bad0001bad0001bad0001b",
 			DiffRef:         "sha256:diff001",
 			GateRef:         "visor-conformance@1.0.0",
 		})
@@ -271,7 +271,7 @@ func TestHIP1401CandidatesParetoQualificationAndHIP1404Regressions(t *testing.T)
 		code, candA := doAs(t, app, http.MethodPost, "/v1/research/candidates", "acme", "alice", "do-lab", EvolutionCandidate{
 			ParentIDs:       []string{"root"},
 			MutationSurface: "engine.strategy",
-			ArtifactDigest:  "sha256:aaaa1111",
+			ArtifactDigest:  "sha256:aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111",
 			DiffRef:         "sha256:diffaaaa",
 			GateRef:         "swe-bench-verified@1.2.0",
 			Contributors: []AttributionShare{
@@ -296,7 +296,7 @@ func TestHIP1401CandidatesParetoQualificationAndHIP1404Regressions(t *testing.T)
 		code, candB := doAs(t, app, http.MethodPost, "/v1/research/candidates", "acme", "alice", "do-lab", EvolutionCandidate{
 			ParentIDs:       []string{idA},
 			MutationSurface: "router.cascade",
-			ArtifactDigest:  "sha256:bbbb2222",
+			ArtifactDigest:  "sha256:bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222",
 			DiffRef:         "sha256:diffbbbb",
 			GateRef:         "swe-bench-verified@1.2.0",
 			ProductFitness: &ProductFitness{
@@ -317,7 +317,7 @@ func TestHIP1401CandidatesParetoQualificationAndHIP1404Regressions(t *testing.T)
 		code, _ = doAs(t, app, http.MethodPost, "/v1/research/candidates", "acme", "alice", "do-lab", EvolutionCandidate{
 			ParentIDs:       []string{idA},
 			MutationSurface: "engine.strategy",
-			ArtifactDigest:  "sha256:cccc3333",
+			ArtifactDigest:  "sha256:cccc3333cccc3333cccc3333cccc3333cccc3333cccc3333cccc3333cccc3333",
 			DiffRef:         "sha256:diffcccc",
 			GateRef:         "swe-bench-verified@1.2.0",
 			ProductFitness: &ProductFitness{
@@ -337,7 +337,7 @@ func TestHIP1401CandidatesParetoQualificationAndHIP1404Regressions(t *testing.T)
 		code, _ = doAs(t, app, http.MethodPost, "/v1/research/candidates", "acme", "alice", "do-lab", EvolutionCandidate{
 			ParentIDs:       []string{"root"},
 			MutationSurface: "harness.policy",
-			ArtifactDigest:  "sha256:dddd4444",
+			ArtifactDigest:  "sha256:dddd4444dddd4444dddd4444dddd4444dddd4444dddd4444dddd4444dddd4444",
 			DiffRef:         "sha256:diffdddd",
 			GateRef:         "swe-bench-verified@1.2.0",
 			ProductFitness: &ProductFitness{
@@ -372,10 +372,10 @@ func TestHIP1401CandidatesParetoQualificationAndHIP1404Regressions(t *testing.T)
 			t.Fatalf("expected 403 on self-qualification by contributor, got %d", code)
 		}
 
-		// Independent qualification + promotion by qualifier-bot -> succeeds, pins rollback_target="root".
+		// Independent qualification by qualifier-bot -> succeeds, pins rollback_target="root".
+		// Promotion is a person's act (promotion_test.go), never a qualifier's.
 		code, qualA := doAs(t, app, http.MethodPost, "/v1/research/candidates/"+idA+"/qualify", "acme", "qualifier-bot", "do-lab", qualifyCandidateIn{
 			EvidenceRefs: []string{"sha256:holdout01"},
-			Promote:      true,
 			ProductFitness: &ProductFitness{
 				VerifiedSuccess:   0.85,
 				CostPerSuccessUSD: 0.60,
@@ -385,7 +385,7 @@ func TestHIP1401CandidatesParetoQualificationAndHIP1404Regressions(t *testing.T)
 				Safety:            1.0,
 			},
 		})
-		if code != http.StatusOK || qualA["status"] != "promoted" || qualA["rollback_target"] != "root" {
+		if code != http.StatusOK || qualA["status"] != "qualified" || qualA["rollback_target"] != "root" {
 			t.Fatalf("qualify candA failed: %d %v", code, qualA)
 		}
 
@@ -525,7 +525,6 @@ func TestOneExperimentThreeDevicesEndToEndWithRestart(t *testing.T) {
 
 		code, _ = doAs(t, app1, http.MethodPost, "/v1/research/candidates/"+candID+"/qualify", "acme", "independent-qualifier", "cross-device", qualifyCandidateIn{
 			EvidenceRefs: []string{artRef},
-			Promote:      true,
 			ProductFitness: &ProductFitness{
 				VerifiedSuccess:   0.88,
 				CostPerSuccessUSD: 0.068,

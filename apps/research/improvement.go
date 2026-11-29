@@ -48,7 +48,7 @@ func (o ops) deliverImprovementEvents(ctx context.Context, st *store, org string
 		return err
 	}
 	for _, rec := range recs {
-		if rec.By != "research.improvement" || rec.Status != draft {
+		if rec.By != reviewer || rec.Status != draft {
 			continue
 		}
 		key := st.db.NewKey(kindMeta, "delivered:"+rec.ContentHash, 0, nil)
@@ -235,6 +235,20 @@ func reviewImprovement(study Study, a, b Run) ImprovementReview {
 	return r
 }
 
+// reviewer is who files every improvement review, and the only writer of the
+// reviewPrefix action namespace: postAction refuses a caller's draft there.
+const (
+	reviewer     = "research.improvement"
+	reviewPrefix = "improvement/"
+)
+
+// reviewID is the action id of a review: a function of the exact policy and the
+// exact evidence, so the same inputs always name the same action and changed
+// evidence never inherits an earlier one.
+func reviewID(study Study, r ImprovementReview) string {
+	return reviewPrefix + hashJoin(study.Project, study.ID, r.Baseline, r.Candidate, marshal(study.Improvement), r.BaselineHash, r.CandidateHash)
+}
+
 // reviewImprovements runs before ship-before-ack. A crash or retry recomputes the
 // same action identity from the exact policy and evidence, so it appends nothing
 // twice and cannot carry an old authorization onto changed evidence.
@@ -265,13 +279,13 @@ func (o ops) reviewImprovements(ctx context.Context, st *store, org, project str
 				continue
 			}
 			review := reviewImprovement(study, baseline, run)
-			identity := hashJoin(study.Project, study.ID, baseline.ID, run.ID, marshal(study.Improvement), review.BaselineHash, review.CandidateHash)
+			id := reviewID(study, review)
 			act, _ := json.Marshal(map[string]any{
-				"id": "improvement/" + identity, "status": draft, "verdict": review.Status,
+				"id": id, "status": draft, "verdict": review.Status,
 				"rule": "research.improvement.v1", "description": fmt.Sprintf("%s: %s versus %s is %s; reproduce and review before proposing a shared change", study.Improvement.Target, run.ID, baseline.ID, review.Status),
 				"review": review,
 			})
-			rec := actionRecord{ActionID: "improvement/" + identity, Action: act, Status: draft, Time: now(), By: "research.improvement"}
+			rec := actionRecord{ActionID: id, Action: act, Status: draft, Time: now(), By: reviewer}
 			if err := rec.sealed(); err != nil {
 				return err
 			}
