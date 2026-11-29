@@ -48,6 +48,17 @@ struct BookResponse {
     Posted bool @8
 }
 
+struct Contribution {
+    Ref               text        @0
+    Revenue           bytes       @8
+    Refunds           bytes       @16
+    COGS              bytes       @24
+    OtherCosts        bytes       @32
+    ContributionCents i64         @40
+    Attribution       bytes       @48
+    Vouchers          list<bytes> @56
+}
+
 struct FinancialPackage {
     Org          text        @0
     From         text        @8
@@ -124,6 +135,11 @@ struct bankLimitIn {
     Limit   i64  @8
 }
 
+struct contributionIn {
+    Sandbox text @0
+    Ref     text @8
+}
+
 struct exportIn {
     Sandbox text @0
     From    text @8
@@ -194,6 +210,16 @@ interface finance {
     # questions — the queue a human answers so an unexplained deposit is never guessed into
     # revenue.
     get_finance_bank_unreconciled(req: ledgerIn) returns (rep: unreconciledOut)
+    # Returns what one reference earned and cost in the caller's own books:
+    # revenue, refunds, cloud cost and any other cost actually posted under it, summed in
+    # whole cents from the vouchers already in the ledger, each component naming the
+    # vouchers it came from. It posts nothing. Shipping, payment fees, supplier cost and ad
+    # spend are not in it because the commerce ledger carries none; attribution is
+    # "unknown" because no consented attribution input exists. An unknown reference is 404.
+    # It gives NO figure (409) when the ledger holds commerce vouchers that carry no reference
+    # (posted before references were kept; `incomplete_references`) and when the reference
+    # names more than one act, such as a usage row and a payment row (`ambiguous_ref`).
+    get_finance_contribution(req: contributionIn) returns (rep: Contribution)
     # Returns the complete financial package for the caller's org over
     # (from, to]: the trial balance, the P&L, the balance sheet, and the GL detail behind
     # them — the four statements a tax preparer or an investor asks for, assembled from the
@@ -292,14 +318,20 @@ interface finance {
 }
 
 # ---------------------------------------------------------------------
-# 20 op(s) here. What follows is what this schema does not carry.
+# 21 op(s) here. What follows is what this schema does not carry.
 #
-# opaque (20) — crosses, arrives without its name:
+# opaque (26) — crosses, arrives without its name:
 #   AskResponse.Figures  books.Figure (list element)
 #   BalanceSheet.Assets  books.BalanceLine (list element)
 #   BalanceSheet.Equity  books.BalanceLine (list element)
 #   BalanceSheet.Liabilities  books.BalanceLine (list element)
 #   BookRequest.Voucher  books.Voucher
+#   Contribution.Attribution  books.Attribution
+#   Contribution.COGS  books.Component
+#   Contribution.OtherCosts  books.Component
+#   Contribution.Refunds  books.Component
+#   Contribution.Revenue  books.Component
+#   Contribution.Vouchers  books.VoucherRef (list element)
 #   FinancialPackage.BalanceSheet  books.BalanceSheet
 #   FinancialPackage.GL  books.GLRow (list element)
 #   FinancialPackage.PnL  books.PnL

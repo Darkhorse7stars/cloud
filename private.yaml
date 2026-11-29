@@ -2985,6 +2985,8 @@ components:
           type: array
         postingAt:
           type: string
+        ref:
+          type: string
         sourceId:
           type: string
         sourceKind:
@@ -29653,6 +29655,14 @@ components:
             type: string
           type: array
       type: object
+    finance.Attribution:
+      properties:
+        confidence:
+          description: |-
+            Confidence is "unknown" unless a consented attribution input exists. None does
+            today, so it is always "unknown"; no channel or source is ever guessed.
+          type: string
+      type: object
     finance.BalanceLine:
       properties:
         account:
@@ -29864,6 +29874,54 @@ components:
         scanId:
           description: ScanID echoes the scan that was booked.
           type: string
+      type: object
+    finance.Component:
+      properties:
+        cents:
+          description: Cents is the component in whole cents, in its natural sign.
+          format: int64
+          type: integer
+        vouchers:
+          description: Vouchers are the vouchers whose legs make up Cents.
+          items:
+            $ref: '#/components/schemas/finance.VoucherRef'
+          type: array
+      type: object
+    finance.Contribution:
+      properties:
+        attribution:
+          $ref: '#/components/schemas/finance.Attribution'
+          description: Attribution is the marketing attribution of the reference;
+            see Attribution.
+        cogs:
+          $ref: '#/components/schemas/finance.Component'
+          description: COGS is the matched cloud/GPU cost, net of reversals.
+        contributionCents:
+          description: ContributionCents is revenue − refunds − cogs − otherCosts,
+            in whole cents.
+          format: int64
+          type: integer
+        otherCosts:
+          $ref: '#/components/schemas/finance.Component'
+          description: OtherCosts is every other expense actually posted under the
+            reference.
+        ref:
+          description: Ref is the reference read, with any refund/return/reverse spelling
+            removed.
+          type: string
+        refunds:
+          $ref: '#/components/schemas/finance.Component'
+          description: Refunds is income de-recognized under it, as a positive magnitude.
+        revenue:
+          $ref: '#/components/schemas/finance.Component'
+          description: Revenue is income recognized under the reference.
+        vouchers:
+          description: |-
+            Vouchers is every voucher carrying the reference, ascending, including those
+            (a wallet top-up) that move no income or cost.
+          items:
+            $ref: '#/components/schemas/finance.VoucherRef'
+          type: array
       type: object
     finance.Extracted:
       properties:
@@ -30457,6 +30515,14 @@ components:
             PostingAt is the RFC3339 instant the event posts at — the time every statement
             window filters on.
           type: string
+        ref:
+          description: |-
+            Ref is the REFERENCE the source event carries — for a commerce entry, the ledger
+            row's own Ref (the idempotency key of the act it records, or "reverse:<entry id>",
+            "refund:<ref>", "return:<ref>" for the act that undoes one). It is what a
+            per-reference contribution read (contribution.go) groups vouchers by. Empty when
+            the source carries none; it never takes part in the idempotency key.
+          type: string
         sourceId:
           description: |-
             SourceID is the source event's own id within that namespace. Together with
@@ -30465,6 +30531,20 @@ components:
         sourceKind:
           description: SourceKind is the idempotency namespace naming what booked
             this, e.g. "scan".
+          type: string
+      type: object
+    finance.VoucherRef:
+      properties:
+        id:
+          description: ID is the voucher's id in this org's ledger.
+          format: int64
+          type: integer
+        sourceId:
+          description: SourceID is the source event's id within that kind.
+          type: string
+        sourceKind:
+          description: 'SourceKind is what booked it: commerce_txn, or cogs_accrual
+            for matched cost.'
           type: string
       type: object
     finance.inboxOut:
@@ -131660,6 +131740,58 @@ paths:
       summary: Returns the org's unmatched bank inflows and their open clarifying
         questions — the queue a human answers so an unexplained deposit is never guessed
         into revenue.
+      tags:
+      - finance
+      x-app: finance
+      x-public: true
+      x-tool: true
+  /v1/finance/contribution:
+    get:
+      description: |-
+        Returns what one reference earned and cost in the caller's own books:
+        revenue, refunds, cloud cost and any other cost actually posted under it, summed in
+        whole cents from the vouchers already in the ledger, each component naming the
+        vouchers it came from. It posts nothing. Shipping, payment fees, supplier cost and ad
+        spend are not in it because the commerce ledger carries none; attribution is
+        "unknown" because no consented attribution input exists. An unknown reference is 404.
+        It gives NO figure (409) when the ledger holds commerce vouchers that carry no reference
+        (posted before references were kept; `incomplete_references`) and when the reference
+        names more than one act, such as a usage row and a payment row (`ambiguous_ref`).
+      operationId: get_finance_contribution
+      parameters:
+      - description: Sandbox reads the org's SANDBOX ledger when it is exactly "true".
+        in: query
+        name: sandbox
+        required: false
+        schema:
+          type: string
+      - description: |-
+          Ref is the reference of the act: the commerce ledger entry's ref, as commerce states it
+          (never an entry id). A refund, return or reversal spelling of it reads the same act,
+          and a payment's retry suffix (#n) is read as its attempt.
+        example: ord-1
+        in: query
+        name: ref
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/finance.Contribution'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: 'Returns what one reference earned and cost in the caller''s own books:
+        revenue, refunds, cloud cost and any other cost actually posted under it,
+        summed in whole cents from the vouchers already in the ledger, each component
+        naming the vouchers it came from.'
       tags:
       - finance
       x-app: finance

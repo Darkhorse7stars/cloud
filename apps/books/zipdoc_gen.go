@@ -62,6 +62,28 @@ func init() {
 		},
 		Example: json.RawMessage(`{"sandbox":"false"}`),
 	})
+	zip.Describe("github.com/hanzoai/cloud/apps/books GET /v1/finance/contribution", zip.Doc{
+		Description: "Returns what one reference earned and cost in the caller's own books:\nrevenue, refunds, cloud cost and any other cost actually posted under it, summed in\nwhole cents from the vouchers already in the ledger, each component naming the\nvouchers it came from. It posts nothing. Shipping, payment fees, supplier cost and ad\nspend are not in it because the commerce ledger carries none; attribution is\n\"unknown\" because no consented attribution input exists. An unknown reference is 404.\nIt gives NO figure (409) when the ledger holds commerce vouchers that carry no reference\n(posted before references were kept; `incomplete_references`) and when the reference\nnames more than one act, such as a usage row and a payment row (`ambiguous_ref`).",
+		Fields: map[string]string{
+			"Attribution.confidence":         "Confidence is \"unknown\" unless a consented attribution input exists. None does\ntoday, so it is always \"unknown\"; no channel or source is ever guessed.",
+			"Component.cents":                "Cents is the component in whole cents, in its natural sign.",
+			"Component.vouchers":             "Vouchers are the vouchers whose legs make up Cents.",
+			"Contribution.attribution":       "Attribution is the marketing attribution of the reference; see Attribution.",
+			"Contribution.cogs":              "COGS is the matched cloud/GPU cost, net of reversals.",
+			"Contribution.contributionCents": "ContributionCents is revenue − refunds − cogs − otherCosts, in whole cents.",
+			"Contribution.otherCosts":        "OtherCosts is every other expense actually posted under the reference.",
+			"Contribution.ref":               "Ref is the reference read, with any refund/return/reverse spelling removed.",
+			"Contribution.refunds":           "Refunds is income de-recognized under it, as a positive magnitude.",
+			"Contribution.revenue":           "Revenue is income recognized under the reference.",
+			"Contribution.vouchers":          "Vouchers is every voucher carrying the reference, ascending, including those\n(a wallet top-up) that move no income or cost.",
+			"VoucherRef.id":                  "ID is the voucher's id in this org's ledger.",
+			"VoucherRef.sourceId":            "SourceID is the source event's id within that kind.",
+			"VoucherRef.sourceKind":          "SourceKind is what booked it: commerce_txn, or cogs_accrual for matched cost.",
+			"contributionIn.ref":             "Ref is the reference of the act: the commerce ledger entry's ref, as commerce states it\n(never an entry id). A refund, return or reversal spelling of it reads the same act,\nand a payment's retry suffix (#n) is read as its attempt.",
+			"contributionIn.sandbox":         "Sandbox reads the org's SANDBOX ledger when it is exactly \"true\".",
+		},
+		Example: json.RawMessage(`{"ref":"ord-1"}`),
+	})
 	zip.Describe("github.com/hanzoai/cloud/apps/books GET /v1/finance/export", zip.Doc{
 		Description: "Returns the complete financial package for the caller's org over\n(from, to]: the trial balance, the P&L, the balance sheet, and the GL detail behind\nthem — the four statements a tax preparer or an investor asks for, assembled from the\none ledger in a single read so they cannot disagree with each other.",
 		Fields: map[string]string{
@@ -383,6 +405,7 @@ func init() {
 			"Voucher.description":  "Description is the human line for the event, e.g. the vendor a bill came from.",
 			"Voucher.legs":         "Legs are the sides of the posting. They must balance: Σdebit == Σcredit, give or\ntake the 2¢ round-off allowance.",
 			"Voucher.postingAt":    "PostingAt is the RFC3339 instant the event posts at — the time every statement\nwindow filters on.",
+			"Voucher.ref":          "Ref is the REFERENCE the source event carries — for a commerce entry, the ledger\nrow's own Ref (the idempotency key of the act it records, or \"reverse:<entry id>\",\n\"refund:<ref>\", \"return:<ref>\" for the act that undoes one). It is what a\nper-reference contribution read (contribution.go) groups vouchers by. Empty when\nthe source carries none; it never takes part in the idempotency key.",
 			"Voucher.sourceId":     "SourceID is the source event's own id within that namespace. Together with\nSourceKind it is the key that makes a repeat posting a no-op.",
 			"Voucher.sourceKind":   "SourceKind is the idempotency namespace naming what booked this, e.g. \"scan\".",
 		},

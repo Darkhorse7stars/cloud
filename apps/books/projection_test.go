@@ -46,7 +46,7 @@ type booksOp struct {
 	cmd          string // the generated CLI command, under service "books"
 }
 
-// typedBooksOps is every /v1/finance route declared as a typed op — the 20 that project.
+// typedBooksOps is every /v1/finance route declared as a typed op — the 21 that project.
 var typedBooksOps = []booksOp{
 	{http.MethodGet, "/v1/finance/accounts", "get_finance_accounts", "accounts-list"},
 	{http.MethodGet, "/v1/finance/gl", "get_finance_gl", "gl-get"},
@@ -54,6 +54,7 @@ var typedBooksOps = []booksOp{
 	{http.MethodGet, "/v1/finance/pnl", "get_finance_pnl", "pnl-get"},
 	{http.MethodGet, "/v1/finance/position", "get_finance_position", "position-get"},
 	{http.MethodGet, "/v1/finance/export", "get_finance_export", "export-get"},
+	{http.MethodGet, "/v1/finance/contribution", "get_finance_contribution", "contribution-get"},
 	{http.MethodGet, "/v1/finance/questions", "get_finance_questions", "questions-list"},
 	{http.MethodGet, "/v1/finance/metrics", "get_finance_metrics", "metrics-list"},
 	{http.MethodGet, "/v1/finance/inbox", "get_finance_inbox", "inbox-get"},
@@ -228,8 +229,8 @@ func TestTheUntypedBooksRoutesAreLiveButProjectNothing(t *testing.T) {
 		}
 
 		// Exhaustive and mutually exclusive: every /v1/finance route is in exactly one ledger.
-		if n := len(typedBooksOps) + len(untypedBooksRoutes); n != 23 {
-			t.Errorf("the two ledgers cover %d routes, the /v1/finance surface has 23 — a route was added without being declared in either", n)
+		if n := len(typedBooksOps) + len(untypedBooksRoutes); n != 24 {
+			t.Errorf("the two ledgers cover %d routes, the /v1/finance surface has 24 — a route was added without being declared in either", n)
 		}
 	})
 }

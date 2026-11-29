@@ -1,6 +1,6 @@
 {
-  "paths": 2151,
-  "operations": 2949,
+  "paths": 2152,
+  "operations": 2950,
   "products": {
     "account": 11,
     "ad": 7,
@@ -50,7 +50,7 @@
     "exec": 4,
     "experiment": 7,
     "explorer": 2,
-    "finance": 23,
+    "finance": 24,
     "flag": 12,
     "flow": 8,
     "form": 29,

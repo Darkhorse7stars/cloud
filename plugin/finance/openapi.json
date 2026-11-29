@@ -289,6 +289,61 @@
         "x-tool": true
       }
     },
+    "/v1/finance/contribution": {
+      "get": {
+        "operationId": "get_finance_contribution",
+        "summary": "Returns what one reference earned and cost in the caller's own books: revenue, refunds, cloud cost and any other cost actually posted under it, summed in whole cents from the vouchers already in the ledger, each component naming the vouchers it came from.",
+        "description": "Returns what one reference earned and cost in the caller's own books:\nrevenue, refunds, cloud cost and any other cost actually posted under it, summed in\nwhole cents from the vouchers already in the ledger, each component naming the\nvouchers it came from. It posts nothing. Shipping, payment fees, supplier cost and ad\nspend are not in it because the commerce ledger carries none; attribution is\n\"unknown\" because no consented attribution input exists. An unknown reference is 404.\nIt gives NO figure (409) when the ledger holds commerce vouchers that carry no reference\n(posted before references were kept; `incomplete_references`) and when the reference\nnames more than one act, such as a usage row and a payment row (`ambiguous_ref`).",
+        "tags": [
+          "finance"
+        ],
+        "parameters": [
+          {
+            "name": "sandbox",
+            "in": "query",
+            "required": false,
+            "description": "Sandbox reads the org's SANDBOX ledger when it is exactly \"true\".",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "query",
+            "required": false,
+            "description": "Ref is the reference of the act: the commerce ledger entry's ref, as commerce states it\n(never an entry id). A refund, return or reversal spelling of it reads the same act,\nand a payment's retry suffix (#n) is read as its attempt.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "ord-1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/finance.Contribution"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
     "/v1/finance/export": {
       "get": {
         "operationId": "get_finance_export",
@@ -1396,6 +1451,9 @@
           "postingAt": {
             "type": "string"
           },
+          "ref": {
+            "type": "string"
+          },
           "sourceId": {
             "type": "string"
           },
@@ -1468,6 +1526,15 @@
               "type": "string"
             },
             "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "finance.Attribution": {
+        "properties": {
+          "confidence": {
+            "description": "Confidence is \"unknown\" unless a consented attribution input exists. None does\ntoday, so it is always \"unknown\"; no channel or source is ever guessed.",
+            "type": "string"
           }
         },
         "type": "object"
@@ -1675,6 +1742,64 @@
           "scanId": {
             "description": "ScanID echoes the scan that was booked.",
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "finance.Component": {
+        "properties": {
+          "cents": {
+            "description": "Cents is the component in whole cents, in its natural sign.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "vouchers": {
+            "description": "Vouchers are the vouchers whose legs make up Cents.",
+            "items": {
+              "$ref": "#/components/schemas/finance.VoucherRef"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "finance.Contribution": {
+        "properties": {
+          "attribution": {
+            "$ref": "#/components/schemas/finance.Attribution",
+            "description": "Attribution is the marketing attribution of the reference; see Attribution."
+          },
+          "cogs": {
+            "$ref": "#/components/schemas/finance.Component",
+            "description": "COGS is the matched cloud/GPU cost, net of reversals."
+          },
+          "contributionCents": {
+            "description": "ContributionCents is revenue − refunds − cogs − otherCosts, in whole cents.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "otherCosts": {
+            "$ref": "#/components/schemas/finance.Component",
+            "description": "OtherCosts is every other expense actually posted under the reference."
+          },
+          "ref": {
+            "description": "Ref is the reference read, with any refund/return/reverse spelling removed.",
+            "type": "string"
+          },
+          "refunds": {
+            "$ref": "#/components/schemas/finance.Component",
+            "description": "Refunds is income de-recognized under it, as a positive magnitude."
+          },
+          "revenue": {
+            "$ref": "#/components/schemas/finance.Component",
+            "description": "Revenue is income recognized under the reference."
+          },
+          "vouchers": {
+            "description": "Vouchers is every voucher carrying the reference, ascending, including those\n(a wallet top-up) that move no income or cost.",
+            "items": {
+              "$ref": "#/components/schemas/finance.VoucherRef"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -2261,12 +2386,34 @@
             "description": "PostingAt is the RFC3339 instant the event posts at — the time every statement\nwindow filters on.",
             "type": "string"
           },
+          "ref": {
+            "description": "Ref is the REFERENCE the source event carries — for a commerce entry, the ledger\nrow's own Ref (the idempotency key of the act it records, or \"reverse:\u003centry id\u003e\",\n\"refund:\u003cref\u003e\", \"return:\u003cref\u003e\" for the act that undoes one). It is what a\nper-reference contribution read (contribution.go) groups vouchers by. Empty when\nthe source carries none; it never takes part in the idempotency key.",
+            "type": "string"
+          },
           "sourceId": {
             "description": "SourceID is the source event's own id within that namespace. Together with\nSourceKind it is the key that makes a repeat posting a no-op.",
             "type": "string"
           },
           "sourceKind": {
             "description": "SourceKind is the idempotency namespace naming what booked this, e.g. \"scan\".",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "finance.VoucherRef": {
+        "properties": {
+          "id": {
+            "description": "ID is the voucher's id in this org's ledger.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "sourceId": {
+            "description": "SourceID is the source event's id within that kind.",
+            "type": "string"
+          },
+          "sourceKind": {
+            "description": "SourceKind is what booked it: commerce_txn, or cogs_accrual for matched cost.",
             "type": "string"
           }
         },

@@ -43,6 +43,16 @@ type Voucher struct {
 	// PostingAt is the RFC3339 instant the event posts at — the time every statement
 	// window filters on.
 	PostingAt string `json:"postingAt"`
+	// Ref is the REFERENCE the source event carries — for a commerce entry, the ledger
+	// row's own Ref (the idempotency key of the act it records, or "reverse:<entry id>",
+	// "refund:<ref>", "return:<ref>" for the act that undoes one). It is what a
+	// per-reference contribution read (contribution.go) groups vouchers by. Empty when
+	// the source carries none; it never takes part in the idempotency key.
+	Ref string `json:"ref,omitempty"`
+	// Owner is the commerce ledger kind the event was written under (deposit, usage,
+	// payment). A ref is unique per (kind, wallet), so it is what lets the contribution
+	// read see that one ref names two acts. Never on the wire.
+	Owner string `json:"-"`
 	// Description is the human line for the event, e.g. the vendor a bill came from.
 	Description string `json:"description"`
 	// Legs are the sides of the posting. They must balance: Σdebit == Σcredit, give or

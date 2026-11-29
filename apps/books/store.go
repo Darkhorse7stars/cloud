@@ -147,6 +147,23 @@ CREATE TABLE IF NOT EXISTS payment_ledger_entry (
   source_kind TEXT NOT NULL,
   source_id   TEXT NOT NULL
 );
+-- voucher_ref is the reference a commerce voucher's source entry carried. It lives beside
+-- the voucher rather than on it so a books.db from before references needs no ALTER;
+-- PRIMARY KEY (source_kind, source_id) makes linking idempotent. A voucher WITH a row is
+-- known; one without is from before references were kept and cannot be placed in any
+-- group (contribution.go refuses to answer over it). ref is the raw value; base is the
+-- group key (the ref with its refund:/return: spelling and #<attempt> suffix removed,
+-- empty for a reversal or an entry with no ref); target_id is the entry a reverse:<id>
+-- undoes; owner is the ledger kind. Plain text like source_id: identifiers, not memos.
+CREATE TABLE IF NOT EXISTS voucher_ref (
+  source_kind TEXT NOT NULL,
+  source_id   TEXT NOT NULL,
+  ref         TEXT NOT NULL DEFAULT '',
+  base        TEXT NOT NULL ` + d.Bytewise() + ` DEFAULT '',
+  target_id   TEXT NOT NULL ` + d.Bytewise() + ` DEFAULT '',
+  owner       TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (source_kind, source_id)
+);
 CREATE TABLE IF NOT EXISTS cursor (
   id      BIGINT PRIMARY KEY CHECK (id = 1),
   last_at TEXT NOT NULL DEFAULT '',
@@ -274,6 +291,43 @@ CREATE TABLE IF NOT EXISTS scan_identity (
   PRIMARY KEY (vendor, total_cents, issued_at)
 );`
 	if _, err := tx.ExecContext(ctx, ddl); err != nil {
+		return fmt.Errorf("books migrate: %w", err)
+	}
+	return s.migrateVoucherRef(ctx, tx)
+}
+
+// migrateVoucherRef brings a voucher_ref made with its first, three-column shape (ref only)
+// to the current one, by the repo's convention: HasColumn, then ALTER TABLE ADD COLUMN. The
+// rows of the old shape cannot be placed in a group (no base, target or owner, and the owner
+// decides how a ref is read), so they are dropped: those vouchers read as unlinked, which
+// the contribution read reports as incomplete, and the next delivery links them properly.
+// The indexes come after the columns they name.
+func (s *store) migrateVoucherRef(ctx context.Context, tx *sql.Tx) error {
+	old := false
+	for _, add := range []struct{ column, def string }{
+		{"base", "TEXT NOT NULL DEFAULT ''"},
+		{"target_id", "TEXT NOT NULL DEFAULT ''"},
+		{"owner", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		has, err := s.d.HasColumn(ctx, tx, "voucher_ref", add.column)
+		if err != nil {
+			return fmt.Errorf("books migrate: %w", err)
+		}
+		if has {
+			continue
+		}
+		old = true
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE voucher_ref ADD COLUMN `+add.column+` `+add.def); err != nil {
+			return fmt.Errorf("books migrate: %w", err)
+		}
+	}
+	if old {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM voucher_ref`); err != nil {
+			return fmt.Errorf("books migrate: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS voucher_ref_base ON voucher_ref(base);
+CREATE INDEX IF NOT EXISTS voucher_ref_target ON voucher_ref(target_id);`); err != nil {
 		return fmt.Errorf("books migrate: %w", err)
 	}
 	return nil

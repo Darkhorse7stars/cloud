@@ -13,7 +13,9 @@ package books
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/zap-proto/zip"
 )
@@ -246,3 +248,56 @@ func (o booksOps) metrics(ctx context.Context, in *periodIn) (*MetricsResponse, 
 // used to set moved to the group (noStore, typed.go), because a typed op has no response
 // to set one on and money must never be cached on either path.
 func booksJSON(c *zip.Ctx, v any) error { return c.JSON(http.StatusOK, v) }
+
+// contributionIn names the reference to read the contribution of.
+type contributionIn struct {
+	// Sandbox reads the org's SANDBOX ledger when it is exactly "true".
+	Sandbox string `json:"sandbox"`
+	// Ref is the reference of the act: the commerce ledger entry's ref, as commerce states it
+	// (never an entry id). A refund, return or reversal spelling of it reads the same act,
+	// and a payment's retry suffix (#n) is read as its attempt.
+	Ref string `json:"ref"`
+}
+
+// Contribution returns what one reference earned and cost in the caller's own books:
+// revenue, refunds, cloud cost and any other cost actually posted under it, summed in
+// whole cents from the vouchers already in the ledger, each component naming the
+// vouchers it came from. It posts nothing. Shipping, payment fees, supplier cost and ad
+// spend are not in it because the commerce ledger carries none; attribution is
+// "unknown" because no consented attribution input exists. An unknown reference is 404.
+// It gives NO figure (409) when the ledger holds commerce vouchers that carry no reference
+// (posted before references were kept; `incomplete_references`) and when the reference
+// names more than one act, such as a usage row and a payment row (`ambiguous_ref`).
+//
+// Example: {"ref": "ord-1"}
+func (o booksOps) contribution(ctx context.Context, in *contributionIn) (*Contribution, error) {
+	st, err := o.ledger(ctx, in.Sandbox, "view books")
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(in.Ref) == "" {
+		return nil, zip.ErrBadRequest("ref is required")
+	}
+	c, err := contributionOf(ctx, st, in.Ref)
+	var inc *incompleteError
+	var amb *ambiguousError
+	switch {
+	case errors.Is(err, errNoReference):
+		return nil, zip.ErrNotFound("no voucher carries that reference")
+	case errors.As(err, &inc):
+		e := zip.ErrConflict("some commerce vouchers carry no reference, so no figure can be given; they were posted before references were kept")
+		e.Code = "incomplete_references"
+		return nil, e.With(map[string]any{"unlinked": inc.Unlinked, "oldest": inc.Oldest})
+	case errors.As(err, &amb):
+		e := zip.ErrConflict("the reference names more than one act (several kinds or wallets); they are not added together")
+		e.Code = "ambiguous_ref"
+		return nil, e.With(map[string]any{"owners": amb.Owners})
+	case errors.Is(err, errTooLarge):
+		e := zip.ErrUnprocessable("the reference group is too large to read")
+		e.Code = "reference_group_too_large"
+		return nil, e
+	case err != nil:
+		return nil, zip.Errorf(http.StatusInternalServerError, "books contribution failed")
+	}
+	return &c, nil
+}

@@ -41,6 +41,11 @@ type commerceTxn struct {
 	CreatedAt string       `json:"createdAt"`
 }
 
+// ref is the ledger row's own reference, the one field that ties an entry to the act it
+// records. The commerce ledger carries NO order or invoice id of its own (a row is id,
+// kind, ref, memo, amount, time), so this is the only real link there is.
+func (t commerceTxn) ref() string { return strings.TrimSpace(t.Tags) }
+
 // txnSource is the measurement client to commerce: per-org transactions, live or sandbox.
 // Production is commerceReader (the S2S read); tests inject a fake. It is the ONLY client
 // to the posting source — there is no second money reader.
@@ -126,6 +131,8 @@ func ruleFor(t commerceTxn) (Voucher, bool) {
 		SourceKind:  "commerce_txn",
 		SourceID:    t.ID,
 		PostingAt:   t.CreatedAt,
+		Ref:         t.ref(),
+		Owner:       string(t.Kind),
 		Description: cmp.Or(strings.TrimSpace(t.Notes), strings.TrimSpace(t.Tags), string(t.Kind)),
 	}
 	switch k {
@@ -185,6 +192,8 @@ func cogsVoucher(t commerceTxn, cents int64) (Voucher, bool) {
 		SourceKind:  "cogs_accrual",
 		SourceID:    t.ID,
 		PostingAt:   t.CreatedAt,
+		Ref:         t.ref(),
+		Owner:       string(t.Kind),
 		Description: "cloud/GPU COGS accrual",
 		Legs:        entry(t.Amount < 0, CloudCOGS, AccruedInfra, cents),
 	}, true
@@ -203,6 +212,13 @@ func isGrant(t commerceTxn) bool {
 // the cursor to the newest transaction time seen. src supplies the rows; st is the org's
 // store for this ledger. Returns how many NEW vouchers were posted.
 func ingestOrg(ctx context.Context, src txnSource, cost costSource, st *store, org string, sandbox bool) (int, error) {
+	return ingestOrgWith(ctx, src, cost, st, org, sandbox, nil)
+}
+
+// ingestOrgWith is ingestOrg with a say for the one thing that never fails a delivery: a
+// reference link that could not be written. warn (nil to ignore) is told, so the 409 the
+// contribution read then answers has a readable cause in the log.
+func ingestOrgWith(ctx context.Context, src txnSource, cost costSource, st *store, org string, sandbox bool, warn func(error)) (int, error) {
 	txns, err := src.transactions(ctx, org, sandbox)
 	if err != nil {
 		return 0, err
@@ -215,6 +231,9 @@ func ingestOrg(ctx context.Context, src txnSource, cost costSource, st *store, o
 	sort.SliceStable(txns, func(i, j int) bool { return txns[i].CreatedAt < txns[j].CreatedAt })
 
 	posted := 0
+	// seen is every voucher this delivery maps, posted now or before: linked together at
+	// the end, in one transaction, after posting and never as part of it.
+	var seen []Voucher
 	newCur := cur
 	for _, t := range txns {
 		// COGS accrual runs OUTSIDE the revenue cursor, over EVERY usage row in the window.
@@ -236,17 +255,21 @@ func ingestOrg(ctx context.Context, src txnSource, cost costSource, st *store, o
 					if didCOGS {
 						posted++
 					}
+					seen = append(seen, cv)
 				}
 			}
 		}
 		// Revenue posting: the cursor skip is an OPTIMIZATION (it caps re-scan); idempotency
 		// (source_kind, source_id) is the correctness boundary. Reprocess the boundary
 		// timestamp (>=) so an equal-timestamp row is never lost.
-		if cur.LastAt != "" && t.CreatedAt < cur.LastAt {
-			continue
-		}
 		v, ok := ruleFor(t)
 		if !ok {
+			continue
+		}
+		if cur.LastAt != "" && t.CreatedAt < cur.LastAt {
+			// Past the cursor, so not posted again — but a voucher booked before
+			// references were kept still gets its link, with the rest, below.
+			seen = append(seen, v)
 			continue
 		}
 		didPost, err := st.post(ctx, v, RoundOffAllowance)
@@ -256,6 +279,7 @@ func ingestOrg(ctx context.Context, src txnSource, cost costSource, st *store, o
 		if didPost {
 			posted++
 		}
+		seen = append(seen, v)
 		if t.CreatedAt > newCur.LastAt {
 			newCur = cursorState{LastAt: t.CreatedAt, LastID: t.ID}
 		}
@@ -264,6 +288,11 @@ func ingestOrg(ctx context.Context, src txnSource, cost costSource, st *store, o
 		if err := st.setCursor(ctx, newCur); err != nil {
 			return posted, err
 		}
+	}
+	// Best effort by design: posting is done and stands. An unlinked voucher is reported
+	// by the contribution read, and the next delivery links it.
+	if err := st.linkVouchers(ctx, seen); err != nil && warn != nil {
+		warn(err)
 	}
 	return posted, nil
 }

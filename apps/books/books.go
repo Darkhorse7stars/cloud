@@ -111,6 +111,7 @@ func routes(app cloud.Router, s *cloud.Service[*state]) {
 	g.Get("/pnl", o.profitAndLoss)
 	g.Get("/position", o.balanceSheet)
 	g.Get("/export", o.exportPackage)
+	g.Get("/contribution", o.contribution)
 	g.Get("/questions", o.listQuestions)
 	// The metrics read went typed the day its Out stopped embedding Metrics:
 	// MetricsResponse now spells the snapshot fields out flat (metrics.go), because
@@ -174,7 +175,10 @@ func (s *state) syncLedger(ctx context.Context, org string, sandbox bool) (int, 
 	if err != nil {
 		return 0, err
 	}
-	posted, err := ingestOrg(ctx, s.source, s.cost, st, org, sandbox)
+	posted, err := ingestOrgWith(ctx, s.source, s.cost, st, org, sandbox, func(err error) {
+		s.log.Warn("books reference link failed; contribution reads stay incomplete until the next delivery links them",
+			"org", org, "sandbox", sandbox, "err", err)
+	})
 	if err != nil {
 		return posted, err
 	}
