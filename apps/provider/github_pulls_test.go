@@ -17,8 +17,10 @@ import (
 	"github.com/zap-proto/zip"
 )
 
-// asSuper issues one request as a platform SuperAdmin (owner=="admin" / X-User-IsAdmin:true)
-// without X-User-IsOrgAdmin set, to verify SuperAdmin is admitted explicitly alongside orgAdmin.
+// asSuper issues one request as an un-assumed platform SuperAdmin
+// (owner=="admin" / X-User-IsAdmin:true) without X-User-IsOrgAdmin set, to
+// verify HIP-0527 §2: un-assumed SuperAdmins cannot read or mutate a tenant's
+// org-bound GitHub App pull requests without entering /v1/iam/assume.
 func asSuper(t *testing.T, app *zip.App, method, path, org, user string, body any) httpResult {
 	t.Helper()
 	var rd io.Reader
@@ -563,10 +565,24 @@ func TestGitHubRepoPullMergePermissionsAndErrors(t *testing.T) {
 	}
 	ph.mu.Unlock()
 
-	// 2. SuperAdmin (without X-User-IsOrgAdmin) is also admitted to org App merge.
-	r = asSuper(t, app, http.MethodPost, "/v1/provider/github/repos/hanzoai/cloud/pulls/42/merge", "acme", "super-u", map[string]any{"method": "rebase"})
+	// 2. Un-assumed SuperAdmin (without X-User-IsOrgAdmin) is REFUSED per HIP-0527 §2
+	//    on both reads and writes until entering an audited /v1/iam/assume session.
+	r = asSuper(t, app, http.MethodGet, "/v1/provider/github/pulls?state=open", "acme", "super-u", nil)
 	if r.Code != http.StatusOK {
-		t.Fatalf("superadmin merge want 200, got %d (%s)", r.Code, r.Body)
+		t.Fatalf("un-assumed superadmin list want 200 unconnected, got %d (%s)", r.Code, r.Body)
+	}
+	var superList githubPullsOut
+	_ = json.Unmarshal(r.Body, &superList)
+	if superList.Connected || len(superList.Pulls) != 0 {
+		t.Fatalf("un-assumed superadmin must not read tenant org pulls without /v1/iam/assume, got %+v", superList)
+	}
+	r = asSuper(t, app, http.MethodGet, "/v1/provider/github/repos/hanzoai/cloud/pulls", "acme", "super-u", nil)
+	if r.Code != http.StatusNotFound {
+		t.Fatalf("un-assumed superadmin repo pulls want 404, got %d (%s)", r.Code, r.Body)
+	}
+	r = asSuper(t, app, http.MethodPost, "/v1/provider/github/repos/hanzoai/cloud/pulls/42/merge", "acme", "super-u", map[string]any{"method": "rebase"})
+	if r.Code != http.StatusForbidden {
+		t.Fatalf("un-assumed superadmin merge want 403, got %d (%s)", r.Code, r.Body)
 	}
 
 	// 3. Non-admin (no personal GitHub) is refused 403.

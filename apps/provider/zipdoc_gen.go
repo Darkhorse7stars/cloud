@@ -513,7 +513,7 @@ func init() {
 		Description: "Answers Meta's subscription challenge.\n\nMeta sends a GET with a mode, the verify token we gave it, and a challenge to\necho. Answering the challenge without checking the token would let anyone\npoint their own app at this endpoint and have it confirm the subscription, so\nthe token is compared before the echo — and in constant time, because it is a\nsecret and a timing oracle on it is a way to learn it.",
 	})
 	zip.Describe("github.com/hanzoai/cloud/apps/provider PATCH /v1/provider/github/repos/:owner/:repo/pulls/:number", zip.Doc{
-		Description: "Edits an existing pull request (title, body, state or base\nbranch) on a connected GitHub repository through the org's Hanzo Platform GitHub\nApp installation (requiring org admin or SuperAdmin) or through the caller's\nconnected personal GitHub account.",
+		Description: "Edits an existing pull request (title, body, state or base\nbranch) on a connected GitHub repository through the org's Hanzo Platform GitHub\nApp installation (requiring org admin, including audited /v1/iam/assume support\nsessions) or through the caller's connected personal GitHub account.",
 		Fields: map[string]string{
 			"githubPull.author":         "Author is the GitHub login of the user who opened the pull request.",
 			"githubPull.authorAvatar":   "AuthorAvatar is the avatar URL of the pull request author.",
@@ -925,7 +925,7 @@ func init() {
 		Response: json.RawMessage(`{"full_name":"octocat/my-app","html_url":"https://github.com/octocat/my-app","clone_url":"https://github.com/octocat/my-app.git","default_branch":"main","private":false,"existing":false,"linked":true}`),
 	})
 	zip.Describe("github.com/hanzoai/cloud/apps/provider POST /v1/provider/github/repos/:owner/:repo/pulls", zip.Doc{
-		Description: "Opens a new pull request on a connected GitHub repository\nthrough the org's Hanzo Platform GitHub App installation (requiring org admin\nor SuperAdmin) or through the caller's connected personal GitHub account.",
+		Description: "Opens a new pull request on a connected GitHub repository\nthrough the org's Hanzo Platform GitHub App installation (requiring org admin,\nincluding audited /v1/iam/assume support sessions) or through the caller's\nconnected personal GitHub account.",
 		Fields: map[string]string{
 			"githubPull.author":        "Author is the GitHub login of the user who opened the pull request.",
 			"githubPull.authorAvatar":  "AuthorAvatar is the avatar URL of the pull request author.",
@@ -955,7 +955,7 @@ func init() {
 		Response: json.RawMessage(`{"number":42,"repo":"hanzoai/cloud","title":"Add pull request endpoints","state":"open","draft":false,"url":"https://github.com/hanzoai/cloud/pull/42","head":"feat/pulls","headRepo":"hanzoai/cloud","base":"main","headSha":"9f2c1e7a","author":"hanzo-platform[bot]","authorAvatar":"","body":"Implements PR read and write endpoints.","createdAt":"2026-11-28T18:00:00Z","updatedAt":"2026-11-28T18:00:00Z","mergedAt":""}`),
 	})
 	zip.Describe("github.com/hanzoai/cloud/apps/provider POST /v1/provider/github/repos/:owner/:repo/pulls/:number/comments", zip.Doc{
-		Description: "Posts a conversation comment on a pull request on a\nconnected GitHub repository through the org's Hanzo Platform GitHub App\ninstallation (requiring org admin or SuperAdmin) or through the caller's\nconnected personal GitHub account.",
+		Description: "Posts a conversation comment on a pull request on a\nconnected GitHub repository through the org's Hanzo Platform GitHub App\ninstallation (requiring org admin, including audited /v1/iam/assume support\nsessions) or through the caller's connected personal GitHub account.",
 		Fields: map[string]string{
 			"githubPullCommentIn.body":       "Body is the Markdown comment text to post (required).",
 			"githubPullCommentIn.number":     "Number is the pull request number within the repository.",
@@ -971,7 +971,7 @@ func init() {
 		Response: json.RawMessage(`{"id":987654321,"url":"https://github.com/hanzoai/cloud/pull/42#issuecomment-987654321","body":"LGTM, merging now.","author":"hanzo-platform[bot]","createdAt":"2026-11-28T18:40:00Z"}`),
 	})
 	zip.Describe("github.com/hanzoai/cloud/apps/provider POST /v1/provider/github/repos/:owner/:repo/pulls/:number/merge", zip.Doc{
-		Description: "Merges one pull request on a connected GitHub repository\nthrough the org's Hanzo Platform GitHub App installation (requiring org admin\nor SuperAdmin) or through the caller's connected personal GitHub account.",
+		Description: "Merges one pull request on a connected GitHub repository\nthrough the org's Hanzo Platform GitHub App installation (requiring org admin,\nincluding audited /v1/iam/assume support sessions) or through the caller's\nconnected personal GitHub account.",
 		Fields: map[string]string{
 			"githubPullMergeIn.message":  "Message optionally overrides the merge commit body.",
 			"githubPullMergeIn.method":   "Method is the merge strategy: \"\" (repository default), \"merge\", \"squash\" or \"rebase\".",

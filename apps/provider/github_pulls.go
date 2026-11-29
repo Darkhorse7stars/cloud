@@ -7,11 +7,11 @@ package provider
 // pull requests through the org's Hanzo Platform GitHub App (or the caller's
 // own connected GitHub account).
 //
-// Security follows github_branches.go: every repository is resolved against the
-// caller's own index (github_index.go), so a repository they cannot list is one
-// they cannot read or mutate. Writes on org-owned repositories require org
-// admin (or SuperAdmin) when acting through the org's GitHub App installation,
-// and record the Hanzo actor behind each write in the audit trail.
+// Security follows github_branches.go and HIP-0527 §2: every repository is
+// resolved against the caller's own index (github_index.go), so a repository
+// they cannot list is one they cannot read or mutate. Org-installation reads
+// and writes require org admin (including audited /v1/iam/assume support
+// sessions) and record the Hanzo actor behind each write in the audit trail.
 
 import (
 	"cmp"
@@ -530,6 +530,7 @@ func (o ops) listRepoPulls(ctx context.Context, org, owner, name, state string, 
 	if err != nil {
 		if personal && errors.Is(err, errGitHubRevoked) {
 			forgetPerson(ctx, o.s, org, factsOf(ctx).user)
+			return nil, zip.Errorf(http.StatusUnauthorized, "github: personal GitHub token expired or revoked")
 		}
 		if statusOf(err) == http.StatusNotFound {
 			return nil, zip.ErrNotFound("repository not found")
@@ -690,8 +691,9 @@ func (o ops) githubRepoPull(ctx context.Context, in *githubRepoPullIn) (*githubP
 }
 
 // githubRepoPullMerge merges one pull request on a connected GitHub repository
-// through the org's Hanzo Platform GitHub App installation (requiring org admin
-// or SuperAdmin) or through the caller's connected personal GitHub account.
+// through the org's Hanzo Platform GitHub App installation (requiring org admin,
+// including audited /v1/iam/assume support sessions) or through the caller's
+// connected personal GitHub account.
 //
 // Example: {"owner": "hanzoai", "repo": "cloud", "number": 42, "method": "squash", "sha": "9f2c1e7a"}
 // Response: {"merged":true,"sha":"a1b2c3d4","message":"Pull Request successfully merged","number":42,"repo":"hanzoai/cloud","url":"https://github.com/hanzoai/cloud/pull/42","method":"squash"}
@@ -762,8 +764,9 @@ func (o ops) githubRepoPullMerge(ctx context.Context, in *githubPullMergeIn) (*g
 }
 
 // githubRepoPullCreate opens a new pull request on a connected GitHub repository
-// through the org's Hanzo Platform GitHub App installation (requiring org admin
-// or SuperAdmin) or through the caller's connected personal GitHub account.
+// through the org's Hanzo Platform GitHub App installation (requiring org admin,
+// including audited /v1/iam/assume support sessions) or through the caller's
+// connected personal GitHub account.
 //
 // Example: {"owner": "hanzoai", "repo": "cloud", "title": "Add pull request endpoints", "head": "feat/pulls", "base": "main", "body": "Implements PR read and write endpoints.", "draft": false}
 // Response: {"number":42,"repo":"hanzoai/cloud","title":"Add pull request endpoints","state":"open","draft":false,"url":"https://github.com/hanzoai/cloud/pull/42","head":"feat/pulls","headRepo":"hanzoai/cloud","base":"main","headSha":"9f2c1e7a","author":"hanzo-platform[bot]","authorAvatar":"","body":"Implements PR read and write endpoints.","createdAt":"2026-11-28T18:00:00Z","updatedAt":"2026-11-28T18:00:00Z","mergedAt":""}
@@ -823,8 +826,8 @@ func (o ops) githubRepoPullCreate(ctx context.Context, in *githubPullCreateIn) (
 
 // githubRepoPullUpdate edits an existing pull request (title, body, state or base
 // branch) on a connected GitHub repository through the org's Hanzo Platform GitHub
-// App installation (requiring org admin or SuperAdmin) or through the caller's
-// connected personal GitHub account.
+// App installation (requiring org admin, including audited /v1/iam/assume support
+// sessions) or through the caller's connected personal GitHub account.
 //
 // Example: {"owner": "hanzoai", "repo": "cloud", "number": 42, "title": "Refine pull request endpoints", "state": "open"}
 // Response: {"number":42,"repo":"hanzoai/cloud","title":"Refine pull request endpoints","state":"open","draft":false,"url":"https://github.com/hanzoai/cloud/pull/42","head":"feat/pulls","headRepo":"hanzoai/cloud","base":"main","headSha":"9f2c1e7a","author":"zeekay","authorAvatar":"","body":"","createdAt":"2026-11-28T18:00:00Z","updatedAt":"2026-11-28T18:35:00Z","mergedAt":""}
@@ -892,8 +895,8 @@ func (o ops) githubRepoPullUpdate(ctx context.Context, in *githubPullUpdateIn) (
 
 // githubRepoPullComment posts a conversation comment on a pull request on a
 // connected GitHub repository through the org's Hanzo Platform GitHub App
-// installation (requiring org admin or SuperAdmin) or through the caller's
-// connected personal GitHub account.
+// installation (requiring org admin, including audited /v1/iam/assume support
+// sessions) or through the caller's connected personal GitHub account.
 //
 // Example: {"owner": "hanzoai", "repo": "cloud", "number": 42, "body": "LGTM, merging now."}
 // Response: {"id":987654321,"url":"https://github.com/hanzoai/cloud/pull/42#issuecomment-987654321","body":"LGTM, merging now.","author":"hanzo-platform[bot]","createdAt":"2026-11-28T18:40:00Z"}
@@ -1016,9 +1019,10 @@ func fetchRepoPulls(ctx context.Context, tok, fullName, state string, perPage in
 }
 
 // pullView resolves the caller's repository index using the same view as
-// githubRepos, additionally admitting SuperAdmin onto the org view.
+// githubRepos (HIP-0527 §2: an audited /v1/iam/assume SuperAdmin carries
+// orgAdmin(ctx) == true; an un-assumed SuperAdmin does not).
 func pullView(ctx context.Context, s *cloud.Service[state], org string) (*indexed, bool, error) {
-	return view(ctx, s, org, factsOf(ctx).user, orgAdmin(ctx) || superAdmin(ctx))
+	return view(ctx, s, org, factsOf(ctx).user, orgAdmin(ctx))
 }
 
 func lookupPullRepo(ctx context.Context, s *cloud.Service[state], org, owner, name string) (r githubRepo, found, personal bool, err error) {
@@ -1041,16 +1045,17 @@ func lookupPullRepo(ctx context.Context, s *cloud.Service[state], org, owner, na
 // When the caller has connected their personal GitHub account, the write runs
 // with their own token (GitHub enforces their repository permissions) against
 // their connected set (404 if ungranted). Otherwise, acting through the org's
-// Hanzo Platform GitHub App installation requires orgAdmin or SuperAdmin (403
-// before repo lookup so non-admins cannot probe org repo existence) and the
-// repository must belong to the org's connected set (404 if ungranted).
+// Hanzo Platform GitHub App installation requires orgAdmin (including audited
+// /v1/iam/assume support sessions per HIP-0527 §2; 403 before repo lookup so
+// non-admins cannot probe org repo existence) and the repository must belong to
+// the org's connected set (404 if ungranted).
 func (o ops) pullWriteTarget(ctx context.Context, org, owner, name, forbiddenMsg string) (githubRepo, string, bool, error) {
 	r, found, personal, err := lookupPullRepo(ctx, o.s, org, owner, name)
 	if err != nil {
 		return githubRepo{}, "", false, err
 	}
 	if !personal {
-		if !orgAdmin(ctx) && !superAdmin(ctx) {
+		if !orgAdmin(ctx) {
 			return githubRepo{}, "", false, zip.ErrForbidden(forbiddenMsg)
 		}
 		if !found {
