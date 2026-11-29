@@ -140,7 +140,6 @@ apps/compute manifest
 apps/compute samples
 apps/content apps/commerce/transport
 apps/content apps/framework
-apps/content apps/provider
 apps/content internal/driver
 apps/content internal/planetest
 apps/crawl internal/driver

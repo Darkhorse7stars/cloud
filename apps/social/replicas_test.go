@@ -63,7 +63,7 @@ func TestAStartingReplicaLeavesALivePublishAlone(t *testing.T) {
 		if _, ok, err := starting.ClaimForPublish(ctx, "o", "p", now+60); err != nil || ok {
 			t.Fatalf("the starting replica claimed a post being published: ok=%v err=%v", ok, err)
 		}
-		if err := publisher.MarkPublished(ctx, "o", "p", "a", "ext", "", now+61); err != nil {
+		if err := publisher.MarkSent(ctx, "o", "p", statusPublished, "a", "ext", "", now+61); err != nil {
 			t.Fatal(err)
 		}
 		if p, _ := starting.GetPost(ctx, "o", "p"); p.Status != statusPublished {

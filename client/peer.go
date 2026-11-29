@@ -7936,6 +7936,10 @@ type PlanePostCreateIn struct {
 	Status     string   `json:"status,omitempty"`
 	ScheduleAt int64    `json:"scheduleAt,omitempty"`
 	Media      []string `json:"media,omitempty"`
+	// IdempotencyKey makes the create safe to repeat: a second create with the
+	// same key in the same org returns the post the first one made and sends
+	// nothing. Each target of a fan-out is keyed apart (key, channel, account).
+	IdempotencyKey string `json:"idempotencyKey,omitempty"`
 }
 
 // PlanePostCreateOut returns the primary created post and, when a multi-channel
@@ -7943,6 +7947,9 @@ type PlanePostCreateIn struct {
 type PlanePostCreateOut struct {
 	PlanePost
 	Posts []PlanePost `json:"posts,omitempty"`
+	// Existing names the posts an earlier create with the same IdempotencyKey
+	// already made. They are returned as they stand and were not sent again.
+	Existing []string `json:"existing,omitempty"`
 }
 
 // PlanePostRef names one post by id.

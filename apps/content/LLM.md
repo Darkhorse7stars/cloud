@@ -18,8 +18,8 @@ owner), `project` field = brand/site sub-scope.
 | `hooks.go`     | before_save gate enforcing status-edge legality on EVERY write |
 | `content.go`   | Mount + `/v1/content/*` handlers + exported `Transition` |
 | `generate.go`  | `Generator` client (zen5 copy + studio assets) + `Generate` write path |
-| `publish.go`   | `Distributor` client (hanzoai/social) + `Publish` |
-| `channels.go`  | the REAL `Distributor` over hanzoai/social's Public API |
+| `publish.go`   | `Distributor` client + `Publish` |
+| `channels.go`  | the REAL `Distributor`: asks `apps/social` (the one publish lifecycle) over the plane |
 | `storefront.go`| `Storefront` client (Hanzo Commerce) + `StorefrontPublish`: a published catalog `Asset` → the storefront product image |
 
 ## Lifecycle (one state machine, one place)
@@ -75,35 +75,30 @@ content_generate → core.wait_for_approval → content_transition → content_p
 
 - `Generator`: zen5 copy via `deps.AI.ChatCompletion` (metered `b.Bill.Gate/MeterUsage`)
   + studio assets via the ComfyUI `POST /prompt` Qwen-Image-Edit-2511 graph.
-- `Distributor`: hanzoai/social Public API — `GET /public/v1/integrations` (channels),
-  `POST /public/v1/posts` (`type:now|schedule`), key custodied in KMS.
+- `Distributor`: `apps/social` over the plane — `social_channels_list` (channels) and
+  `social_post_create` (one post per channel, keyed `content/<doctype>/<name>|<channel>`,
+  `status: now|scheduled`). Content holds no social credential and sends nothing itself:
+  the post lives in social, once, and its state (`scheduled`, `submitted`, `published`,
+  `failed`, `rejected`) is social's record of the provider's answer. `external_ids` maps
+  channel → social's post id.
 
 Until wired, both are the fail-closed default: generate/publish/channels return 503,
 and a transition into distribution records `distribution:{"status":"not_configured"}`
-WITHOUT failing the status change. Never a 5xx from a foreseeable condition.
+WITHOUT failing the status change. Social not being part of the deployment is that same
+503. Never a 5xx from a foreseeable condition.
 
-### HARD GATE — must land BEFORE any brand connects a social key
+### The double-post window (closed)
 
-Red review left exactly ONE open item, on the `Distributor` key-connect path. It is a
-BLOCKING prerequisite for connecting the first real per-brand social key. Exposure
-TODAY is ZERO: no key ⇒ `Distributor` is `errNotConfigured` ⇒ no fan-out ⇒ the window
-below cannot open. It arms the instant a brand connects a KMS social key, so the fix
-MUST ship in that same change.
-
-- **The window:** `Publish` records `external_ids` (the per-channel skip-set) only AFTER
-  the whole fan-out completes (`publish.go`), and the per-item lease is a crash net, not
-  a fence — an expired-but-unreleased holder IS preempted (framework `acquireLock` steals
-  on `expires_at<=now`; pinned by `TestRedLease_ExpiredLiveHolderIsPreempted`). So if one
-  item's fan-out runs LONGER than `publishLeaseTTL` (5m), a contender steals the lease,
-  re-reads a still-empty skip-set, and re-posts the whole set → double-post. It takes a
-  brand with ~15+ slow channels each stalling to `distributeTimeout` (20s):
-  `(N+1)×20s > 5m ⇒ N ≳ 14`.
-- **Fix (one of, in priority order):** (1) lease heartbeat/renew — keep the holder's lease
-  alive while the fan-out is live so a live holder is never preempted (PREFERRED; turns the
-  lease into a real fence); (2) record `external_ids` INCREMENTALLY per channel so a stolen
-  lease sees the already-posted set and skips it; (3) bound the fan-out to strictly less
-  than `publishLeaseTTL`. Land one of these in the same change that connects the first
-  real social key — do not connect a key without it.
+Red review's last open item: `external_ids` is recorded only after the whole fan-out, and
+the per-item lease can be stolen from a live holder after `publishLeaseTTL` (pinned by
+`TestRedLease_ExpiredLiveHolderIsPreempted`), so a contender could re-read an empty
+skip-set and post the whole set again. That no longer double-posts: every post is keyed
+by (item, channel) in social, and a repeat of the same key returns the post that exists
+and sends nothing (`TestPublishRepeatWithEmptySkipSetDoesNotDoublePost`, and in social
+`TestLifecycle_DuplicateScheduleDoesNotDoublePost`). Content never re-sends a failed
+post on its own — social cannot always know whether a failed send reached the network —
+so a failed channel names social's post, and the retry is a deliberate publish in social
+(`TestPublishNeverResendsAFailedPost`).
 
 ## karma migration
 

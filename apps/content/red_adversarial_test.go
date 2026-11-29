@@ -13,6 +13,7 @@ package content
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,6 +27,7 @@ import (
 	"github.com/hanzoai/cloud/internal/planetest"
 	"github.com/hanzoai/cloud/sdk"
 	"github.com/hanzoai/cloud/sdk/meter"
+	"github.com/zap-proto/zip"
 )
 
 // ── counting commerce meter ───────────────────────────────────────────────────────
@@ -530,36 +532,18 @@ func TestRed_SocialUpstreamHostileNo5xx(t *testing.T) {
 	const org = "acme"
 	installMarketing(t, app, org)
 
-	// (a) integrations 500 → 503 (errUpstream), never a 5xx from a bug.
-	srv500 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "social down", http.StatusInternalServerError)
-	}))
-	t.Cleanup(srv500.Close)
-	mounted.State.dist = socialDistributor{
-		baseURL: srv500.URL, http: srv500.Client(),
-		apiKey: func(context.Context, string) (string, error) { return "k", nil },
-	}
+	// (a) social answers a 500 → 503 (errUpstream), never a 5xx from a bug.
+	mounted.State.dist = socialDistributor{social: brokenSocial{err: &zip.HTTPError{Status: http.StatusInternalServerError, Msg: "social down"}}}
 	if code, b := req(t, app, http.MethodGet, "/v1/content/channels", org, nil); code != http.StatusServiceUnavailable {
-		t.Fatalf("integrations 500 must be 503, got %d %s", code, b)
+		t.Fatalf("social 500 must be 503, got %d %s", code, b)
 	}
 
-	// (b) integrations garbage body → 503 (decode wrapped as errUpstream).
-	srvGarbage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/v1/channel") {
-			_, _ = w.Write([]byte(`{not-an-array`))
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	t.Cleanup(srvGarbage.Close)
-	mounted.State.dist = socialDistributor{
-		baseURL: srvGarbage.URL, http: srvGarbage.Client(),
-		apiKey: func(context.Context, string) (string, error) { return "k", nil },
-	}
+	// (b) social unreachable (a transport error) → 503 on publish.
+	mounted.State.dist = socialDistributor{social: brokenSocial{err: errors.New("dial unix: connection refused")}}
 	name := createSocialPost(t, app, org, map[string]any{"caption": "x", "channels": "x"})
 	if code, b := req(t, app, http.MethodPost, "/v1/content/publish", org,
 		map[string]any{"doctype": DocTypeSocialPost.String(), "name": name}); code != http.StatusServiceUnavailable {
-		t.Fatalf("garbage integrations must be 503, got %d %s", code, b)
+		t.Fatalf("unreachable social must be 503, got %d %s", code, b)
 	}
 
 	// (c) a per-channel post 500 → 200 with the channel honestly failed.
@@ -615,7 +599,7 @@ func TestRed_MergeCoexistence_GenerateThenPublish(t *testing.T) {
 	if len(stub.posts) == 0 {
 		t.Fatal("coexistence: the generated post never reached the distributor")
 	}
-	if got := stub.posts[0].Posts[0].Value[0].Content; !strings.Contains(got, "capsule is live") {
+	if got := stub.posts[0].Content; !strings.Contains(got, "capsule is live") {
 		t.Fatalf("coexistence: distributor did not carry the generated copy: %q", got)
 	}
 }
@@ -672,3 +656,15 @@ func TestRed_QueuedThenPublishedDoubleDistributes_BUG(t *testing.T) {
 	}
 	t.Logf("RED-1 FIXED: approved→queued→published distributed exactly once (posts=%d)", total)
 }
+
+// brokenSocial is a social plane whose every call fails the way askSocial reports it.
+type brokenSocial struct{ err error }
+
+func (b brokenSocial) Channels(context.Context, string) ([]client.PlaneChannel, error) {
+	return nil, socialErr(b.err)
+}
+
+func (b brokenSocial) Create(context.Context, string, *client.PlanePostCreateIn) (*client.PlanePostCreateOut, error) {
+	return nil, socialErr(b.err)
+}
+

@@ -18,7 +18,6 @@ import (
 	"github.com/hanzoai/cloud/sdk"
 	"github.com/hanzoai/cloud/sdk/mint"
 	"github.com/hanzoai/cloud/sdk/text"
-	"github.com/hanzoai/authz"
 	"github.com/zap-proto/zip"
 )
 
@@ -272,9 +271,10 @@ func planeChannelsConnect(ctx context.Context, in *client.PlaneChannelConnectIn)
 		}
 	}
 
-	// Secondary path for Hanzo org when OAuth app lives on post.hanzo.ai frontend.
-	if (org == "hanzo" || org == authz.AdminOrg) && mounted.KMS != nil && in.Credential == nil && unconfigured(cerr) {
-		if authURL, ferr := connectViaPostUI(ctx, prov, groupName, strings.TrimSpace(in.Return)); ferr == nil && authURL != "" {
+	// Secondary path for an org whose OAuth app lives on post.hanzo.ai: any org that
+	// sealed its own relay key.
+	if in.Credential == nil && unconfigured(cerr) {
+		if authURL, ferr := connectViaPostUI(ctx, org, prov, groupName, strings.TrimSpace(in.Return)); ferr == nil && authURL != "" {
 			return &client.PlaneChannelConnectOut{
 				AuthorizeURL: authURL,
 				Provider:     prov,
@@ -301,9 +301,9 @@ func unconfigured(err error) bool {
 	return errors.As(err, &he) && he.Status == http.StatusServiceUnavailable
 }
 
-func connectViaPostUI(ctx context.Context, provider, group, redirectURL string) (string, error) {
-	key, err := mounted.KMS.GetSecret(cloud.For(ctx, authz.AdminOrg), postizSecretRef(postizAPIKeySecretName))
-	if err != nil || len(key) == 0 {
+func connectViaPostUI(ctx context.Context, org, provider, group, redirectURL string) (string, error) {
+	key, err := relayKey(ctx, mounted.KMS, org)
+	if err != nil {
 		return "", err
 	}
 	q := url.Values{}
@@ -422,16 +422,16 @@ func planeChannelSetGroup(ctx context.Context, in *client.PlaneChannelSetGroupIn
 	if err != nil {
 		return nil, mapErr(err, "channel not found")
 	}
-	if strings.HasPrefix(saved.ExternalID, "postiz:") && mounted.KMS != nil && (org == "hanzo" || org == authz.AdminOrg) {
-		syncGroupToPostUI(ctx, strings.TrimPrefix(saved.ExternalID, "postiz:"), grp)
+	if strings.HasPrefix(saved.ExternalID, "postiz:") {
+		syncGroupToPostUI(ctx, org, strings.TrimPrefix(saved.ExternalID, "postiz:"), grp)
 	}
 	ch := toPlaneChannel(saved)
 	return &ch, nil
 }
 
-func syncGroupToPostUI(ctx context.Context, integrationID, groupName string) {
-	key, err := mounted.KMS.GetSecret(cloud.For(ctx, authz.AdminOrg), postizSecretRef(postizAPIKeySecretName))
-	if err != nil || len(key) == 0 {
+func syncGroupToPostUI(ctx context.Context, org, integrationID, groupName string) {
+	key, err := relayKey(ctx, mounted.KMS, org)
+	if err != nil {
 		return
 	}
 	payload, _ := json.Marshal(map[string]string{"name": groupName})
@@ -488,10 +488,10 @@ func planeChannelAnalytics(ctx context.Context, in *client.PlaneChannelAnalytics
 		days = d
 	}
 	metrics := []client.PlaneAnalyticsMetric{}
-	if strings.HasPrefix(acct.ExternalID, "postiz:") && mounted.KMS != nil && (org == "hanzo" || org == authz.AdminOrg) {
+	if strings.HasPrefix(acct.ExternalID, "postiz:") {
 		integrationID := strings.TrimPrefix(acct.ExternalID, "postiz:")
 		q := url.Values{"date": {strconv.Itoa(days)}}
-		if m := fetchPostUIAnalytics(ctx, []string{
+		if m := fetchPostUIAnalytics(ctx, org, []string{
 			postizURL("/v1/channel/"+integrationID+"/analytics", q),
 			postizURL("/v1/analytics/"+integrationID, q),
 		}); len(m) > 0 {
@@ -511,9 +511,9 @@ func planeChannelAnalytics(ctx context.Context, in *client.PlaneChannelAnalytics
 	}, nil
 }
 
-func fetchPostUIAnalytics(ctx context.Context, urls []string) []client.PlaneAnalyticsMetric {
-	key, err := mounted.KMS.GetSecret(cloud.For(ctx, authz.AdminOrg), postizSecretRef(postizAPIKeySecretName))
-	if err != nil || len(key) == 0 {
+func fetchPostUIAnalytics(ctx context.Context, org string, urls []string) []client.PlaneAnalyticsMetric {
+	key, err := relayKey(ctx, mounted.KMS, org)
+	if err != nil {
 		return nil
 	}
 	cl := &http.Client{Timeout: 15 * time.Second}
@@ -616,8 +616,13 @@ func planePostCreate(ctx context.Context, in *client.PlanePostCreateIn) (*client
 		return nil, err
 	}
 
+	key := strings.TrimSpace(in.IdempotencyKey)
+	if len(key) > maxField {
+		return nil, zip.ErrBadRequest("idempotencyKey is longer than 1024 characters")
+	}
 	now := time.Now().Unix()
 	created := make([]client.PlanePost, 0, len(targets))
+	var existing []string
 	for _, t := range targets {
 		p, perr := postFrom(mint.ID("post"), org, in.Content, t.channel, rawStatus, schedAt, in.Media)
 		if perr != nil {
@@ -626,9 +631,19 @@ func planePostCreate(ctx context.Context, in *client.PlanePostCreateIn) (*client
 		p.AccountID = t.accountID
 		p.ExternalGroup = t.group
 		p.CreatedAt, p.UpdatedAt = now, now
-		saved, cerr := mounted.State.store.CreatePost(ctx, p)
+		if key != "" {
+			// One key per target, so a fan-out repeated is each target's one post.
+			p.IdemKey = key + "|" + t.channel + "|" + t.accountID
+		}
+		saved, existed, cerr := mounted.State.store.CreatePostOnce(ctx, p)
 		if cerr != nil {
 			return nil, mapErr(cerr, "")
+		}
+		if existed {
+			// The same create again: return the post as it stands, send nothing.
+			existing = append(existing, saved.ID)
+			created = append(created, toPlanePost(saved))
+			continue
 		}
 		if saved.Status == statusScheduled && saved.ScheduleAt <= now {
 			if updated, pubErr := publishPost(ctx, mounted, org, saved.ID); pubErr == nil || errors.Is(pubErr, errProviderNotConfigured) {
@@ -638,7 +653,7 @@ func planePostCreate(ctx context.Context, in *client.PlanePostCreateIn) (*client
 		created = append(created, toPlanePost(saved))
 	}
 
-	res := &client.PlanePostCreateOut{PlanePost: created[0]}
+	res := &client.PlanePostCreateOut{PlanePost: created[0], Existing: existing}
 	if len(created) > 1 {
 		res.Posts = created
 	}
@@ -809,9 +824,9 @@ func planePostAnalytics(ctx context.Context, in *client.PlanePostRef) (*client.P
 	if postUIID == "" && strings.HasPrefix(p.ExternalID, "cm") {
 		postUIID = p.ExternalID
 	}
-	if postUIID != "" && mounted.KMS != nil && (org == "hanzo" || org == authz.AdminOrg) {
+	if postUIID != "" {
 		q := url.Values{"date": {"30"}}
-		if m := fetchPostUIAnalytics(ctx, []string{
+		if m := fetchPostUIAnalytics(ctx, org, []string{
 			postizURL("/v1/post/"+postUIID+"/analytics", q),
 			postizURL("/v1/analytics/post/"+postUIID, q),
 		}); len(m) > 0 {

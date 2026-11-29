@@ -37,7 +37,7 @@ type postItem struct {
 	Content string `json:"content"`
 	// Channel is the target social network identifier (for example "x", "linkedin", "bluesky").
 	Channel string `json:"channel"`
-	// Status is the post lifecycle state: draft, scheduled, published, failed, or mirrored.
+	// Status is the post lifecycle state: draft, scheduled, submitted, published, failed, rejected, or mirrored.
 	Status string `json:"status"`
 	// ScheduleAt is the scheduled publish time in unix seconds (0 when unscheduled or immediate).
 	ScheduleAt int64 `json:"scheduleAt"`
@@ -106,6 +106,8 @@ type postCreateIn struct {
 	ScheduleAt int64 `json:"scheduleAt,omitempty" url:"-"`
 	// Media attaches up to 10 image or video URLs to the post.
 	Media []string `json:"media,omitempty" url:"-"`
+	// IdempotencyKey makes the create safe to repeat: the same key again returns the posts the first call made and sends nothing.
+	IdempotencyKey string `json:"idempotencyKey,omitempty" url:"-"`
 }
 
 // postCreateOut returns the created post (and all fanout posts in Posts when targeting multiple channels).
@@ -138,6 +140,8 @@ type postCreateOut struct {
 	UpdatedAt int64 `json:"updatedAt"`
 	// Posts lists every created post row when a multi-channel or group fanout produced more than one post.
 	Posts []postItem `json:"posts,omitempty"`
+	// Existing names the posts an earlier create with the same idempotencyKey already made; they were not sent again.
+	Existing []string `json:"existing,omitempty"`
 }
 
 // postRef addresses one post by path id.
@@ -267,6 +271,8 @@ func (o postOps) create(ctx context.Context, in *postCreateIn) (*postCreateOut, 
 		Status:     in.Status,
 		ScheduleAt: in.ScheduleAt,
 		Media:      in.Media,
+
+		IdempotencyKey: in.IdempotencyKey,
 	})
 	if err != nil {
 		return nil, err
@@ -286,6 +292,7 @@ func (o postOps) create(ctx context.Context, in *postCreateIn) (*postCreateOut, 
 		ReleaseURL:    first.ReleaseURL,
 		CreatedAt:     first.CreatedAt,
 		UpdatedAt:     first.UpdatedAt,
+		Existing:      res.Existing,
 	}
 	if len(res.Posts) > 0 {
 		out.Posts = make([]postItem, 0, len(res.Posts))

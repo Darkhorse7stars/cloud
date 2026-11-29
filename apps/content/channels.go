@@ -1,122 +1,154 @@
 package content
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/hanzoai/cloud/sdk/env"
-
-	"github.com/hanzoai/cloud/apps/provider"
+	"github.com/hanzoai/cloud/client"
+	"github.com/hanzoai/cloud/sdk"
+	"github.com/zap-proto/zip"
 )
 
 // channels.go is the REAL Distributor: the edge that fans a published/queued content
-// item OUT to a brand's social channels via hanzoai/social's Public API. publish.go
-// owns the stable orchestration (read the CMS doc, ask the Distributor, record the
-// returned ids); this file owns the ONE place a social provider/API is touched.
+// item OUT to a brand's social channels. It sends nothing itself. Social
+// (apps/social) is the ONE publish and schedule lifecycle for every org: it owns the
+// connected accounts, the scheduler, the publish edge and the post's state. Content
+// asks it, in-process over the plane, exactly as any other surface does:
 //
-// The social Public API surface used (Authorization: <per-brand API key>, raw — the
-// social auth middleware reads the header value directly, no "Bearer" prefix):
+//	social_channels_list  → the org's connected channels
+//	social_post_create    → one post per target channel, with an idempotency key
 //
-//	GET  {social}/public/v1/provider   → [{id,name,identifier,disabled,...}]
-//	     a brand's connected channels; `identifier` is the provider (instagram/x/…),
-//	     `id` is the integration id a post must target.
-//	POST {social}/public/v1/posts  {type:"now"|"schedule", date, shortLink, tags:[],
-//	     posts:[{integration:{id}, value:[{content,image:[{id,path,alt}]}], settings:{}}]}
-//	     → [{postId, integration}]   (one entry per post; settings.__type is filled
-//	     server-side from the integration's provider).
+// A post therefore exists ONCE, in social, whichever surface made it, and its state
+// (scheduled, submitted, published, failed, rejected) is the provider's answer as
+// social recorded it — never inferred here from a call having returned.
 //
-// ONE POST per channel: the social API 400s the WHOLE batch if any one channel's
-// settings fail validation, so posting per-channel is what makes a partial fan-out
-// honest (channel A can succeed while channel B fails) instead of an all-or-nothing.
+// ONE POST per channel, keyed by (item, channel). The key is the idempotency guard
+// that does not depend on this process: a retry, a re-transition or a second
+// publisher whose lease was stolen mid fan-out asks social for the same keyed post
+// and gets the one that exists back, sent once.
 //
-// PER-BRAND CREDENTIALS. The social API key is per-org and lives ONLY in KMS, reached
-// through clients/integrations (provider.TokenFor). It is resolved at call time —
-// never held in this process's config, never in a manifest. Any reason the key cannot
-// be produced (integrations not mounted, org never connected social, KMS down) is the
-// honest fail-closed: errNotConfigured → 503 / distribution "not_configured", never a
-// crash, exactly the scaffold contract.
+// The org rides the call (cloud.For), so social scopes every read and write to the
+// validated tenant. No credential is held or fetched here: the org's account tokens
+// and relay key stay in KMS behind social.
 
-const (
-	// socialProvider is the clients/integrations registry slug under which a brand's
-	// hanzoai/social API key is custodied; socialKeyName is the KMS secret name.
-	socialProvider = "social"
-	socialKeyName  = "api_key"
+// distributeTimeout bounds a single call into social so a slow edge never wedges a
+// publish/transition.
+const distributeTimeout = 20 * time.Second
 
-	// socialURLEnv overrides the hanzoai/social base URL (self-hosted deployments);
-	// defaultSocialURL is the managed default. One deployment-wide value — the base
-	// URL is NOT per-org (the per-org part is the API key).
-	socialURLEnv     = "CLOUD_SOCIAL_URL"
-	defaultSocialURL = "https://post.hanzo.ai"
-
-	// distributeTimeout bounds a single social API call so a slow edge never wedges a
-	// publish/transition.
-	distributeTimeout = 20 * time.Second
-)
-
-// errUpstream is the honest "the social edge is temporarily unavailable" signal
-// (network error, or a non-2xx that is not an auth failure). It maps to 503 (Service
-// Unavailable — the dependency, not this service, is down) and, on a transition,
+// errUpstream is the honest "the social edge is temporarily unavailable" signal. It
+// maps to 503 (the dependency, not this service, is down) and, on a transition,
 // records distribution "failed" (retryable) — never a 5xx from a bug, never a wedge.
 var errUpstream = errors.New("content: distribution edge unavailable")
 
-// socialDistributor is the real Distributor over hanzoai/social's Public API. It opens
-// no store; the CMS state is the framework's. baseURL is deployment config; apiKey
-// resolves the per-brand key at call time (fail-closed); http bounds every call.
+// socialPlane is the two social operations content uses. The default asks the
+// social app over the plane; a test hands in its own.
+type socialPlane interface {
+	Channels(ctx context.Context, org string) ([]client.PlaneChannel, error)
+	Create(ctx context.Context, org string, in *client.PlanePostCreateIn) (*client.PlanePostCreateOut, error)
+}
+
+// askSocial reaches the social app over the plane, acting for org.
+type askSocial struct{}
+
+func (askSocial) Channels(ctx context.Context, org string) ([]client.PlaneChannel, error) {
+	ctx, cancel := context.WithTimeout(ctx, distributeTimeout)
+	defer cancel()
+	out, err := cloud.Ask[client.PlaneChannelFilter, client.PlaneChannels](
+		cloud.For(ctx, org), "social", client.SocialChannelsList, &client.PlaneChannelFilter{})
+	if err != nil {
+		return nil, socialErr(err)
+	}
+	if out == nil {
+		return nil, nil
+	}
+	return out.Data, nil
+}
+
+func (askSocial) Create(ctx context.Context, org string, in *client.PlanePostCreateIn) (*client.PlanePostCreateOut, error) {
+	ctx, cancel := context.WithTimeout(ctx, distributeTimeout)
+	defer cancel()
+	out, err := cloud.Ask[client.PlanePostCreateIn, client.PlanePostCreateOut](
+		cloud.For(ctx, org), "social", client.SocialPostCreate, in)
+	if err != nil {
+		return nil, socialErr(err)
+	}
+	if out == nil {
+		return nil, fmt.Errorf("%w: social answered no post", errUpstream)
+	}
+	return out, nil
+}
+
+// socialErr folds a plane failure into content's two honest signals: social is not
+// part of this deployment, or answered that it is not set up (errNotConfigured → 503
+// "not_configured"); anything else is the edge being unavailable (errUpstream → 503).
+// A 4xx is social refusing this request and is reported as such.
+func socialErr(err error) error {
+	if errors.Is(err, cloud.ErrNoPeer) {
+		return errNotConfigured
+	}
+	var he *zip.HTTPError
+	if errors.As(err, &he) {
+		switch {
+		case he.Status == http.StatusServiceUnavailable:
+			return fmt.Errorf("%w: %v", errNotConfigured, err)
+		case he.Status >= 400 && he.Status < 500:
+			return err
+		}
+	}
+	return fmt.Errorf("%w: %w", errUpstream, err)
+}
+
+// socialDistributor is the real Distributor over social. It opens no store; the CMS
+// state is the framework's and the post state is social's.
 type socialDistributor struct {
-	baseURL string
-	http    *http.Client
-	apiKey  func(ctx context.Context, org string) (string, error)
+	social socialPlane
 }
 
-// newDistributor builds the real hanzoai/social Distributor. Wired at Mount as the ONE
-// place the edge is selected. No secret is captured here — the per-brand key is fetched
-// from KMS (via clients/integrations) on every call.
+// newDistributor builds the real Distributor. Wired at Mount as the ONE place the
+// edge is selected.
 func newDistributor() Distributor {
-	return socialDistributor{
-		baseURL: socialBaseURL(),
-		http:    &http.Client{Timeout: distributeTimeout},
-		apiKey:  socialAPIKey,
-	}
+	return socialDistributor{social: askSocial{}}
 }
 
-// socialBaseURL resolves the hanzoai/social base URL from env, trimming a trailing
-// slash so path joins are clean.
-func socialBaseURL() string {
-	if v := env.Or(socialURLEnv, ""); v != "" {
-		return strings.TrimRight(v, "/")
-	}
-	return defaultSocialURL
+// socialIntegration is one connected channel as the Distributor resolves targets
+// against it: the id a post targets, the provider, and whether it may be targeted.
+type socialIntegration struct {
+	ID         string
+	Name       string
+	Identifier string
+	Disabled   bool
 }
 
-// socialAPIKey resolves a brand's hanzoai/social API key from KMS via clients/
-// provider. ANY reason it cannot be produced — the integrations plane is not
-// mounted, the org never connected social, or KMS is down — collapses to the ONE
-// honest fail-closed signal (errNotConfigured). Distribution then reports
-// "not_configured" without ever crashing.
-func socialAPIKey(ctx context.Context, org string) (string, error) {
-	tok, err := provider.TokenFor(ctx, org, socialProvider, socialKeyName)
-	if err != nil || len(bytes.TrimSpace(tok)) == 0 {
-		return "", errNotConfigured
-	}
-	return string(bytes.TrimSpace(tok)), nil
-}
-
-// Channels lists a brand's connected social channels. A brand that has not connected
-// social (no key) fails closed (errNotConfigured → 503); a connected brand with no
-// channels yet honestly returns an empty list (200), not an error.
-func (d socialDistributor) Channels(ctx context.Context, org string) ([]Channel, error) {
-	key, err := d.apiKey(ctx, org)
+// integrations reads the org's channels from social. A channel switched off, or not
+// connected, is listed but never targeted.
+func (d socialDistributor) integrations(ctx context.Context, org string) ([]socialIntegration, error) {
+	chans, err := d.social.Channels(ctx, org)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := d.listIntegrations(ctx, key)
+	out := make([]socialIntegration, 0, len(chans))
+	for _, c := range chans {
+		name := c.Name
+		if name == "" {
+			name = c.Handle
+		}
+		out = append(out, socialIntegration{
+			ID: c.ID, Name: name, Identifier: c.Provider,
+			Disabled: c.Disabled || c.Status != "connected",
+		})
+	}
+	return out, nil
+}
+
+// Channels lists a brand's connected social channels. Social not being part of this
+// deployment fails closed (errNotConfigured → 503); a brand with no channels yet
+// honestly returns an empty list (200), not an error.
+func (d socialDistributor) Channels(ctx context.Context, org string) ([]Channel, error) {
+	raw, err := d.integrations(ctx, org)
 	if err != nil {
 		return nil, err
 	}
@@ -127,49 +159,52 @@ func (d socialDistributor) Channels(ctx context.Context, org string) ([]Channel,
 	return out, nil
 }
 
-// Publish fans a content item OUT to its channels. It resolves the requested channel
-// tokens against the brand's connected integrations (by integration id OR provider
-// identifier; an empty request targets every connected, enabled channel), then posts
-// to each ONE at a time so a per-channel failure is reported honestly rather than
-// failing the whole fan-out. A brand with no social key, or connected but with zero
-// channels, fails closed as "not_configured".
+// Publish fans a content item OUT to its channels through social. It resolves the
+// requested channel tokens against the brand's connected channels (by id OR provider;
+// an empty request targets every connected, enabled channel), then asks social for ONE
+// keyed post per channel, so a per-channel failure is reported honestly rather than
+// failing the whole fan-out. A brand with no connected channel fails closed as
+// "not_configured".
 func (d socialDistributor) Publish(ctx context.Context, org string, req DistributeRequest) (DistributeResult, error) {
-	key, err := d.apiKey(ctx, org)
-	if err != nil {
-		return DistributeResult{}, err
-	}
-	connected, err := d.listIntegrations(ctx, key)
+	connected, err := d.integrations(ctx, org)
 	if err != nil {
 		return DistributeResult{}, err
 	}
 	if len(connected) == 0 {
-		return DistributeResult{}, errNotConfigured // brand connected social but has no channels
+		return DistributeResult{}, errNotConfigured // social is up but the brand has no channels
 	}
 
 	targets, unknown := resolveTargets(connected, req.Channels)
-	targets = skipDistributed(targets, req.Distributed) // idempotency: never re-post a channel
-	scheduled := strings.TrimSpace(req.ScheduleAt) != ""
+	targets = skipDistributed(targets, req.Distributed) // a channel on record is never asked again
+	when, scheduled, werr := scheduleTime(req.ScheduleAt)
 
 	results := make([]ChannelResult, 0, len(targets)+len(unknown))
 	external := make(map[string]string, len(targets))
 	for _, t := range targets {
-		id, perr := d.createPost(ctx, key, t, req, scheduled)
-		if perr != nil {
-			results = append(results, ChannelResult{
-				Channel: t.ID, Provider: t.Identifier, Status: "failed", Error: shortErr(perr),
-			})
+		if werr != nil {
+			results = append(results, ChannelResult{Channel: t.ID, Provider: t.Identifier, Status: "failed", Error: werr.Error()})
 			continue
 		}
-		status := "distributed"
-		if scheduled {
-			status = "scheduled"
+		post, perr := d.send(ctx, org, t, req, when, scheduled)
+		if errors.Is(perr, context.DeadlineExceeded) {
+			// Content stopped waiting; social did not. A claimed send runs to its
+			// answer there, so this is not a failure: nothing goes on record and the
+			// next publish reads the settled post back under the same key.
+			results = append(results, ChannelResult{Channel: t.ID, Provider: t.Identifier, Status: "publishing",
+				Error: "social is still sending this post; publish again to read its outcome"})
+			continue
 		}
-		results = append(results, ChannelResult{
-			Channel: t.ID, Provider: t.Identifier, Status: status, ExternalID: id,
-		})
-		external[t.ID] = id
+		if perr != nil {
+			results = append(results, ChannelResult{Channel: t.ID, Provider: t.Identifier, Status: "failed", Error: shortErr(perr)})
+			continue
+		}
+		r := channelResult(t, post)
+		if r.ExternalID != "" {
+			external[t.ID] = r.ExternalID
+		}
+		results = append(results, r)
 	}
-	// A requested channel that matches no connected integration is an honest per-channel
+	// A requested channel that matches no connected channel is an honest per-channel
 	// failure — the caller named something the brand has not connected.
 	for _, u := range unknown {
 		results = append(results, ChannelResult{Channel: u, Status: "failed", Error: "channel not connected"})
@@ -178,11 +213,87 @@ func (d socialDistributor) Publish(ctx context.Context, org string, req Distribu
 	return DistributeResult{Scheduled: scheduled, ExternalIDs: external, Channels: results}, nil
 }
 
-// skipDistributed drops any target whose integration id is already recorded as
-// distributed on the doc (req.Distributed). It is the edge half of the idempotency
-// guard: publish.go supplies the already-posted set, the edge (the only place that
-// resolves tokens → integration ids) enforces it. A channel that failed last time is
-// NOT in the set (only successes are recorded), so it stays retryable.
+// send asks social for the item's one post on channel t. A repeat of the same key
+// returns the post social already holds, as it stands. Content never sends a failed
+// post again on its own: social cannot always know whether a failed send reached the
+// network (a timeout, a relay 5xx after it queued the post), so the retry is social's
+// publish, made on purpose by whoever checked.
+func (d socialDistributor) send(ctx context.Context, org string, t socialIntegration, req DistributeRequest, when int64, scheduled bool) (client.PlanePost, error) {
+	in := &client.PlanePostCreateIn{
+		Content:   req.Content,
+		AccountID: t.ID,
+		Status:    "now",
+		Media:     mediaURLs(req.Media),
+	}
+	if scheduled {
+		in.Status, in.ScheduleAt = "scheduled", when
+	}
+	if req.Key != "" {
+		in.IdempotencyKey = req.Key + "|" + t.ID
+	}
+	out, err := d.social.Create(ctx, org, in)
+	if err != nil {
+		return client.PlanePost{}, err
+	}
+	return out.PlanePost, nil
+}
+
+// channelResult reads social's post into the channel's outcome. A post social has
+// settled for this channel — scheduled, submitted to the relay, or published — is on
+// record (ExternalID is social's post id, the one place its state lives). A post still
+// being sent is not, so the next publish reads its real state from social. A failed or
+// rejected post is not either, and the reason names social's post so it can be
+// checked and published (or edited) there.
+func channelResult(t socialIntegration, p client.PlanePost) ChannelResult {
+	r := ChannelResult{Channel: t.ID, Provider: t.Identifier, Error: p.Error}
+	switch p.Status {
+	case "published":
+		r.Status, r.ExternalID = "distributed", p.ID
+	case "submitted", "scheduled":
+		r.Status, r.ExternalID = p.Status, p.ID
+	case "publishing":
+		r.Status = "publishing"
+	default:
+		r.Status = "failed"
+		if p.Status == "rejected" {
+			r.Status = "rejected"
+		}
+		reason := r.Error
+		if reason == "" {
+			reason = "recorded as " + p.Status
+		}
+		r.Error = "social post " + p.ID + ": " + reason + " (check it, then publish or edit it in social)"
+	}
+	return r
+}
+
+// scheduleTime reads an ISO-8601 go-live. Empty is now.
+func scheduleTime(v string) (int64, bool, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, false, nil
+	}
+	t, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		return 0, true, fmt.Errorf("scheduleAt %q is not an RFC 3339 time", v)
+	}
+	return t.Unix(), true, nil
+}
+
+// mediaURLs is the media a social post carries: the URLs, in order.
+func mediaURLs(media []MediaRef) []string {
+	out := make([]string, 0, len(media))
+	for _, m := range media {
+		if u := strings.TrimSpace(m.URL); u != "" {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// skipDistributed drops any target whose channel id is already recorded on the doc
+// (req.Distributed). A channel that failed last time is NOT in the set (only posts
+// social holds are recorded), so it stays retryable.
 func skipDistributed(targets []socialIntegration, done map[string]bool) []socialIntegration {
 	if len(done) == 0 {
 		return targets
@@ -197,11 +308,11 @@ func skipDistributed(targets []socialIntegration, done map[string]bool) []social
 }
 
 // resolveTargets maps the requested channel tokens onto the brand's connected
-// provider. Matching is by exact integration id OR by provider identifier (which
-// targets EVERY connected account of that provider). An empty request targets ALL
-// connected, ENABLED channels. Disabled channels are never targeted. Tokens that match
-// nothing come back as `unknown`, so the caller reports them as honest per-channel
-// failures rather than silently dropping them.
+// channels. Matching is by exact channel id OR by provider identifier (which targets
+// EVERY connected account of that provider). An empty request targets ALL connected,
+// ENABLED channels. Disabled channels are never targeted. Tokens that match nothing
+// come back as `unknown`, so the caller reports them as honest per-channel failures
+// rather than silently dropping them.
 func resolveTargets(connected []socialIntegration, want []string) (targets []socialIntegration, unknown []string) {
 	enabled := make([]socialIntegration, 0, len(connected))
 	byID := make(map[string]socialIntegration, len(connected))
@@ -243,180 +354,8 @@ func resolveTargets(connected []socialIntegration, want []string) (targets []soc
 	return targets, unknown
 }
 
-// ── hanzoai/social Public API wire shapes + calls ───────────────────────────────
-
-// socialIntegration is one row of GET /public/v1/provider (only the fields the
-// Distributor needs: the id to target, the provider identifier, and enabled state).
-type socialIntegration struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Identifier string `json:"identifier"`
-	Disabled   bool   `json:"disabled"`
-}
-
-// listIntegrations calls GET /v1/channel for the brand. An auth failure
-// (bad/expired key) is fail-closed as not_configured; any other non-2xx or a transport
-// error is errUpstream (503 / retryable), never a 5xx from a bug.
-func (d socialDistributor) listIntegrations(ctx context.Context, key string) ([]socialIntegration, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.baseURL+"/v1/channel", nil)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", errUpstream, err)
-	}
-	req.Header.Set("Authorization", key)
-
-	resp, err := d.http.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", errUpstream, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, errNotConfigured // invalid/expired social key ⇒ not configured for this brand
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: integrations %d", errUpstream, resp.StatusCode)
-	}
-	var out []socialIntegration
-	if err := json.Unmarshal(body, &out); err != nil {
-		return nil, fmt.Errorf("%w: decode integrations: %v", errUpstream, err)
-	}
-	return out, nil
-}
-
-// socialCreatePost is the POST /public/v1/posts body (the fields the CreatePostDto
-// requires). tags is present-but-empty (the DTO demands an array); settings is left
-// empty — social fills settings.__type from the integration's provider server-side.
-type socialCreatePost struct {
-	Type      string           `json:"type"` // "now" | "schedule"
-	ShortLink bool             `json:"shortLink"`
-	Date      string           `json:"date"` // ISO-8601; required even for "now"
-	Tags      []any            `json:"tags"`
-	Posts     []socialPostItem `json:"posts"`
-}
-
-type socialPostItem struct {
-	Integration socialRef      `json:"integration"`
-	Value       []socialValue  `json:"value"`
-	Settings    map[string]any `json:"settings"`
-}
-
-type socialRef struct {
-	ID string `json:"id"`
-}
-
-type socialValue struct {
-	Content string        `json:"content"`
-	Image   []socialMedia `json:"image"`
-}
-
-type socialMedia struct {
-	ID   string `json:"id"`
-	Path string `json:"path"`
-	Alt  string `json:"alt,omitempty"`
-}
-
-// socialPostResult is one row of the POST /public/v1/posts response.
-type socialPostResult struct {
-	PostID      string `json:"postId"`
-	Integration string `json:"integration"`
-}
-
-// createPost posts ONE content item to ONE channel and returns its social post id.
-// type=now posts immediately (date is the current instant); type=schedule queues it
-// for req.ScheduleAt. The returned id is what publish.go records into external_ids for
-// reconciliation.
-func (d socialDistributor) createPost(ctx context.Context, key string, ch socialIntegration, req DistributeRequest, scheduled bool) (string, error) {
-	postType, date := "now", time.Now().UTC().Format(time.RFC3339)
-	if scheduled {
-		postType, date = "schedule", strings.TrimSpace(req.ScheduleAt)
-	}
-	payload := socialCreatePost{
-		Type:      postType,
-		ShortLink: false,
-		Date:      date,
-		Tags:      []any{},
-		Posts: []socialPostItem{{
-			Integration: socialRef{ID: ch.ID},
-			Value:       []socialValue{{Content: req.Content, Image: socialMediaFrom(req.Media)}},
-			Settings:    map[string]any{},
-		}},
-	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return "", fmt.Errorf("encode post: %v", err)
-	}
-
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, d.baseURL+"/v1/post", bytes.NewReader(raw))
-	if err != nil {
-		return "", err
-	}
-	hreq.Header.Set("Authorization", key)
-	hreq.Header.Set("Content-Type", "application/json")
-
-	resp, err := d.http.Do(hreq)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("social %d: %s", resp.StatusCode, socialErrMsg(body))
-	}
-	var out []socialPostResult
-	if err := json.Unmarshal(body, &out); err != nil {
-		return "", fmt.Errorf("decode post: %v", err)
-	}
-	for _, r := range out {
-		if strings.TrimSpace(r.PostID) != "" {
-			return r.PostID, nil
-		}
-	}
-	return "", fmt.Errorf("social returned no post id")
-}
-
-// socialMediaFrom maps the provider-agnostic media refs onto the social MediaDto
-// shape. The social DTO requires both an id and a path; for an externally-hosted asset
-// (a studio render URL) the URL is both — social validates the path and, when
-// RESTRICT_UPLOAD_DOMAINS is set, an unaccepted URL surfaces as an honest per-channel
-// 400 rather than a silent drop.
-func socialMediaFrom(media []MediaRef) []socialMedia {
-	out := make([]socialMedia, 0, len(media))
-	for _, m := range media {
-		u := strings.TrimSpace(m.URL)
-		if u == "" {
-			continue
-		}
-		out = append(out, socialMedia{ID: u, Path: u, Alt: m.Alt})
-	}
-	return out
-}
-
-// socialErrMsg pulls social's `{msg}` error field out of a non-2xx body for a short,
-// honest per-channel reason (falling back to a trimmed raw body).
-func socialErrMsg(body []byte) string {
-	var e struct {
-		Msg   string `json:"msg"`
-		Error string `json:"error"`
-	}
-	if json.Unmarshal(body, &e) == nil {
-		if e.Msg != "" {
-			return e.Msg
-		}
-		if e.Error != "" {
-			return e.Error
-		}
-	}
-	s := strings.TrimSpace(string(body))
-	if len(s) > 200 {
-		s = s[:200]
-	}
-	return s
-}
-
 // shortErr renders a per-channel failure reason for a ChannelResult — one trimmed
-// line, never a stack, never leaking the API key (which is only ever a header).
+// line, never a stack.
 func shortErr(err error) string {
 	s := strings.TrimSpace(err.Error())
 	if i := strings.IndexByte(s, '\n'); i >= 0 {

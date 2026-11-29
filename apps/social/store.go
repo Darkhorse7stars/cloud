@@ -27,6 +27,8 @@ import (
 var (
 	errNotFound = errors.New("social: not found")
 	errConflict = errors.New("social: already exists")
+	// errSent is an edit to a post that has already gone out (or is going out).
+	errSent = errors.New("social: post already sent")
 )
 
 // subsystem names the store: the system namespace's "social". The database and the sealer
@@ -184,6 +186,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS ix_social_events_dedup ON social_events(org, n
 		{"social_posts", "external_integration_id", "TEXT NOT NULL DEFAULT ''"},
 		{"social_posts", "external_group", "TEXT NOT NULL DEFAULT ''"},
 		{"social_posts", "release_url", "TEXT NOT NULL DEFAULT ''"},
+		{"social_posts", "idem_key", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := s.addColumn(ctx, tx, ac.table, ac.col, ac.def); err != nil {
 			return err
@@ -191,6 +194,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS ix_social_events_dedup ON social_events(org, n
 	}
 	if _, err := tx.ExecContext(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS ix_social_accounts_ref ON social_accounts(org, provider, external_id) WHERE external_id <> ''`); err != nil {
 		return fmt.Errorf("social migrate: account ref: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS ix_social_posts_idem ON social_posts(org, idem_key) WHERE idem_key <> ''`); err != nil {
+		return fmt.Errorf("social migrate: idempotency key: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `CREATE UNIQUE INDEX IF NOT EXISTS ix_social_posts_postiz ON social_posts(org, origin, external_id_postiz, external_integration_id) WHERE origin='postiz' AND external_id_postiz <> ''`); err != nil {
 		return fmt.Errorf("social migrate: postiz ref: %w", err)
@@ -750,10 +756,10 @@ type socialPost struct {
 	//
 	// Example: "x"
 	Channel string `json:"channel"`
-	// Status is the post's lifecycle state: draft, scheduled, published or failed.
-	// A fifth, transient publishing state exists while a publish attempt holds the
-	// claim; it is never settable from a request and a caller sees it only if it
-	// reads a post mid-attempt.
+	// Status is the post's lifecycle state: draft or scheduled (set by the caller),
+	// then submitted, published, failed or rejected (the provider's answer). A
+	// transient publishing state exists while a publish attempt holds the claim;
+	// it is never settable from a request.
 	Status string `json:"status"`
 	// ScheduleAt is when the post is due, as a unix timestamp in SECONDS. 0 means
 	// unscheduled. It is meaningful only while the status is scheduled — a
@@ -792,6 +798,13 @@ type socialPost struct {
 	ExternalGroup string `json:"externalGroup,omitempty"`
 	// ReleaseURL is the live URL Postiz returned for the published post.
 	ReleaseURL string `json:"releaseUrl,omitempty"`
+	// ProviderState is the relay's own word for a reported post (QUEUE, PUBLISHED,
+	// ERROR), carried from a report to the row it finishes. Never stored or sent.
+	ProviderState string `json:"-"`
+	// IdemKey is the caller's idempotency key for the create that made this post,
+	// unique per org: a repeat of that create returns this post and sends nothing.
+	// Empty for a post made without one. Never sent.
+	IdemKey string `json:"-"`
 	// CreatedAt is when the post was created, as a unix timestamp in seconds.
 	CreatedAt int64 `json:"createdAt"`
 	// UpdatedAt is when the post row last changed, as a unix timestamp in seconds.
@@ -850,6 +863,42 @@ func postText(p socialPost) error {
 		p.Origin, p.ExternalIDPostiz, p.ExternalIntegrationId, p.ExternalGroup, p.ReleaseURL)
 }
 
+// CreatePostOnce is CreatePost made safe to repeat: a post carrying an IdemKey the
+// org already used is not inserted again — the stored post comes back with
+// existed=true, untouched. The unique index on (org, idem_key) settles a race between
+// two creates: the loser's insert fails and it returns the winner's row.
+func (s *Store) CreatePostOnce(ctx context.Context, p socialPost) (socialPost, bool, error) {
+	if p.IdemKey == "" {
+		saved, err := s.CreatePost(ctx, p)
+		return saved, false, err
+	}
+	if prior, err := s.postByIdemKey(ctx, p.Org, p.IdemKey); err == nil {
+		return prior, true, nil
+	} else if !errors.Is(err, errNotFound) {
+		return socialPost{}, false, err
+	}
+	saved, err := s.CreatePost(ctx, p)
+	if err == nil {
+		return saved, false, nil
+	}
+	if prior, gerr := s.postByIdemKey(ctx, p.Org, p.IdemKey); gerr == nil {
+		return prior, true, nil
+	}
+	return socialPost{}, false, err
+}
+
+func (s *Store) postByIdemKey(ctx context.Context, org, key string) (socialPost, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT `+postCols+` FROM social_posts WHERE org=$1 AND idem_key=$2`, org, key)
+	p, err := scanPost(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return socialPost{}, errNotFound
+	}
+	if err != nil {
+		return socialPost{}, fmt.Errorf("get post by key: %w", err)
+	}
+	return p, nil
+}
+
 func (s *Store) CreatePost(ctx context.Context, p socialPost) (socialPost, error) {
 	if p.Origin == "" {
 		p.Origin = "native"
@@ -857,12 +906,15 @@ func (s *Store) CreatePost(ctx context.Context, p socialPost) (socialPost, error
 	if err := postText(p); err != nil {
 		return socialPost{}, err
 	}
+	if err := dialect.Text(p.IdemKey); err != nil {
+		return socialPost{}, err
+	}
 	if _, err := s.db.ExecContext(ctx,
-		`INSERT INTO social_posts (`+postCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+		`INSERT INTO social_posts (`+postCols+`,idem_key) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
 		p.ID, p.Org, p.Content, p.Channel, p.Status, p.ScheduleAt,
 		p.AccountID, p.ExternalID, p.Error, encodeMedia(p.Media),
 		p.Origin, p.ExternalIDPostiz, p.ExternalIntegrationId, p.ExternalGroup, p.ReleaseURL,
-		p.CreatedAt, p.UpdatedAt); err != nil {
+		p.CreatedAt, p.UpdatedAt, p.IdemKey); err != nil {
 		return socialPost{}, fmt.Errorf("insert post: %w", err)
 	}
 	if p.Media == nil {
@@ -916,13 +968,19 @@ func (s *Store) UpdatePost(ctx context.Context, p socialPost) (socialPost, error
 	if err := postText(p); err != nil {
 		return socialPost{}, err
 	}
+	// Only a post that has not gone out can be edited. One that was sent (submitted or
+	// published), is being sent, or is a mirror is fixed: putting it back on the
+	// schedule would send it a second time.
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE social_posts SET content=$1,channel=$2,status=$3,schedule_at=$4,media=$5,account_id=$6,updated_at=$7 WHERE org=$8 AND id=$9`,
+		`UPDATE social_posts SET content=$1,channel=$2,status=$3,schedule_at=$4,media=$5,account_id=$6,updated_at=$7 WHERE org=$8 AND id=$9 AND status IN ('draft','scheduled','failed','rejected')`,
 		p.Content, p.Channel, p.Status, p.ScheduleAt, encodeMedia(p.Media), p.AccountID, p.UpdatedAt, p.Org, p.ID)
 	if err != nil {
 		return socialPost{}, fmt.Errorf("update post: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
+		if _, gerr := s.GetPost(ctx, p.Org, p.ID); gerr == nil {
+			return socialPost{}, errSent
+		}
 		return socialPost{}, errNotFound
 	}
 	return s.GetPost(ctx, p.Org, p.ID)
@@ -988,6 +1046,12 @@ func (s *Store) UpsertMirrored(ctx context.Context, p socialPost) (socialPost, b
 	if err := postText(p); err != nil {
 		return socialPost{}, false, err
 	}
+	// A report about a post WE sent through the relay finishes that post (the UPDATE is
+	// guarded by the status read, so a retry that claimed it meanwhile is not overwritten): the relay's
+	// post id is the external id our row recorded. The post exists once.
+	if own, ok, err := s.finishSent(ctx, p); err != nil || ok {
+		return own, false, err
+	}
 	// Try insert first. If the unique postiz index blocks it, fall through to an
 	// in-place update of the existing row.
 	res, err := s.db.ExecContext(ctx,
@@ -1019,6 +1083,47 @@ func (s *Store) UpsertMirrored(ctx context.Context, p socialPost) (socialPost, b
 		p.Media = []string{}
 	}
 	return p, false, nil
+}
+
+// finishSent applies a relay report to the org's own post that the relay accepted
+// under the same post id. The relay's state decides: PUBLISHED → published (with the
+// live URL), ERROR → failed with the relay's word, anything else leaves it submitted.
+// ok is false when no post of ours carries that id.
+func (s *Store) finishSent(ctx context.Context, rep socialPost) (socialPost, bool, error) {
+	row := s.db.QueryRowContext(ctx,
+		`SELECT `+postCols+` FROM social_posts WHERE org=$1 AND origin='native' AND external_id=$2 AND status IN ('submitted','published','failed')`,
+		rep.Org, rep.ExternalIDPostiz)
+	own, err := scanPost(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return socialPost{}, false, nil
+	}
+	if err != nil {
+		return socialPost{}, false, fmt.Errorf("find sent post: %w", err)
+	}
+	status, reason := own.Status, own.Error
+	switch strings.ToUpper(strings.TrimSpace(rep.ProviderState)) {
+	case "PUBLISHED":
+		status, reason = statusPublished, ""
+	case "ERROR":
+		// Published is final: a late or stale ERROR never makes a live post retryable.
+		if own.Status != statusPublished {
+			status, reason = statusFailed, "post relay reported an error delivering this post"
+		}
+	}
+	release := own.ReleaseURL
+	if rep.ReleaseURL != "" {
+		release = rep.ReleaseURL
+	}
+	if err := dialect.Text(release, reason); err != nil {
+		return socialPost{}, false, err
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE social_posts SET status=$1,error=$2,release_url=$3,updated_at=$4 WHERE org=$5 AND id=$6 AND status=$7`,
+		status, reason, release, rep.UpdatedAt, own.Org, own.ID, own.Status); err != nil {
+		return socialPost{}, false, fmt.Errorf("finish sent post: %w", err)
+	}
+	own, err = s.GetPost(ctx, own.Org, own.ID)
+	return own, true, err
 }
 
 func (s *Store) DeletePost(ctx context.Context, org, id string) (bool, error) {
@@ -1063,30 +1168,38 @@ func (s *Store) ClaimForPublish(ctx context.Context, org, id string, now int64) 
 	return p, claimed > 0, nil
 }
 
-// MarkPublished records a successful publish: status→published, the first account it
-// went through, the provider's external post id, and the note: empty clears any prior
-// error, and otherwise names the accounts that did not take the post. Org-scoped.
-func (s *Store) MarkPublished(ctx context.Context, org, id, accountID, externalID, note string, now int64) error {
+// MarkSent records a send the provider answered: status→state (published, or
+// submitted when a relay accepted it and will report back), the first account it went
+// through, the provider's post id, and the note: empty clears any prior error, and
+// otherwise names the accounts that did not take the post. Org-scoped.
+func (s *Store) MarkSent(ctx context.Context, org, id, state, accountID, externalID, note string, now int64) error {
+	if state != statusPublished && state != statusSubmitted {
+		return fmt.Errorf("mark sent: %q is not a provider answer", state)
+	}
 	if err := dialect.Text(accountID, externalID, note); err != nil {
 		return err
 	}
 	if _, err := s.db.ExecContext(ctx,
-		`UPDATE social_posts SET status='published',account_id=$1,external_id=$2,error=$3,updated_at=$4 WHERE org=$5 AND id=$6`,
-		accountID, externalID, note, now, org, id); err != nil {
-		return fmt.Errorf("mark published: %w", err)
+		`UPDATE social_posts SET status=$1,account_id=$2,external_id=$3,error=$4,updated_at=$5 WHERE org=$6 AND id=$7`,
+		state, accountID, externalID, note, now, org, id); err != nil {
+		return fmt.Errorf("mark sent: %w", err)
 	}
 	return nil
 }
 
-// MarkFailed records a failed publish: status→failed with an honest reason (retryable
-// — a failed post can be claimed again). Org-scoped.
-func (s *Store) MarkFailed(ctx context.Context, org, id, reason string, now int64) error {
+// MarkFailed records an attempt that sent nothing, with an honest reason: failed
+// (retryable — a failed post can be claimed again) or rejected (the provider refused
+// this post; an edit puts it back to draft or scheduled). Org-scoped.
+func (s *Store) MarkFailed(ctx context.Context, org, id, status, reason string, now int64) error {
+	if status != statusFailed && status != statusRejected {
+		return fmt.Errorf("mark failed: %q is not a failure", status)
+	}
 	if err := dialect.Text(reason); err != nil {
 		return err
 	}
 	if _, err := s.db.ExecContext(ctx,
-		`UPDATE social_posts SET status='failed',error=$1,updated_at=$2 WHERE org=$3 AND id=$4`,
-		reason, now, org, id); err != nil {
+		`UPDATE social_posts SET status=$1,error=$2,updated_at=$3 WHERE org=$4 AND id=$5`,
+		status, reason, now, org, id); err != nil {
 		return fmt.Errorf("mark failed: %w", err)
 	}
 	return nil

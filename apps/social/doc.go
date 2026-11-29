@@ -9,22 +9,40 @@
 // Scheduling is not a third entity — it is a post with Status=="scheduled"
 // carrying a future ScheduleAt.
 //
-// This is the in-process fold of the standalone social pods onto the cloud
-// framework. apps/content still reaches the SAME upstream over HTTP
-// (channels.go → api.social.hanzo.ai), so social publishing has two paths today
-// and this one — which owns the accounts, the scheduler and the publish edge — is
-// the one. apps/marketing's content calendar is a third scheduled-post store; it
-// has no publisher wired and answers 501.
+// ONE PUBLISH AND SCHEDULE LIFECYCLE. This app is the only place a post is published or
+// scheduled, for every org, whatever surface made it: /v1/social/posts, /v1/post, the
+// social_post_* plane ops, and apps/content's distribution, which asks social over the
+// plane (social_post_create with an idempotency key) instead of calling a social API of
+// its own. A post exists once, here.
 //
-// The publish edge (publish.go) and the scheduler (scheduler.go) ARE folded: a post
-// fans out to its channel's connected accounts through the Publisher client, on an
-// explicit publish, on create (when scheduled for now-or-earlier), and on the scheduler
-// tick (scheduled → published when the time arrives). The provider push itself is the
-// swappable Publisher edge; its fail-closed default is honest — no Hanzo deployment
-// carries the provider OAuth-app credentials (providerCreds) the live orchestrator needs,
-// so a publish reports exactly which credentials are missing (503) and NEVER fakes
-// success. The per-account OAuth connect flow + native per-provider push are the honest
-// remaining gap (see the fold report + GET /v1/social/providers).
+//	draft → scheduled → (publishing) → submitted → published
+//	                                 ↘ failed (retryable) | rejected (edit to retry)
+//
+// A caller sets draft or scheduled, nothing else. submitted, published, failed and
+// rejected are the provider's answer: published when the network answered with the
+// live post, submitted when post.hanzo.ai accepted it for delivery (its later report,
+// by poller or webhook, moves the SAME row to published or failed), failed when nothing
+// went out (a missing, expired or refused credential included), rejected when the
+// provider refused this post. A 2xx that names no post is a failure, never published.
+//
+// Repeats are safe: a create carrying an idempotencyKey the org already used returns
+// that post and sends nothing; a post that has gone out cannot be edited back onto the
+// schedule; the publish claim (store.ClaimForPublish) lets one caller send a post.
+//
+// The publish edge (publish.go) is the same for every org. An account connected through
+// post.hanzo.ai (ExternalID "postiz:<integration>") is sent through the relay with the
+// org's OWN relay key, read from KMS at orgs/<org>/social/postiz/POSTIZ_API_KEY acting for
+// that org, so one org can never send through another's workspace. Any other account is
+// sent through the provider app with the token sealed for it. Nothing is configured by
+// org name; an org with no key or no deployment app gets an itemized 503, never a fake
+// success. A claimed attempt runs to its answer even if the caller gives up, so an
+// answer is never lost and a taken post never reset to retryable.
+//
+// Relay reports (poller, webhook) come from the admin workspace only, so today only
+// posts sent through that workspace move from submitted to published by report. An org
+// sending through its own workspace needs its own poller or webhook for that; until
+// then its relay posts stay honestly submitted. An account connected through the
+// provider app is answered published or failed at the send.
 //
 // Tenant isolation is enforced SERVER-SIDE on every request: the org is
 // principal.Org(c) — the value SanitizeIdentity minted from the VALIDATED bearer

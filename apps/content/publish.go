@@ -35,20 +35,13 @@ const (
 // ["published"]]]), so becoming `published` IS site-publish. This file handles only
 // the channel PUSH.
 //
-// Decomplected: Distributor is the edge (hanzoai/social, "the distribution edge; cloud
-// orchestrates"); Publish is the stable orchestration that reads the CMS document,
-// asks the Distributor to post, and records the returned channel post ids back onto the
-// document for reconciliation (queued → published). The real Distributor (wired at
-// Mount) calls the social Public API:
-//
-//	GET  {social}/public/v1/provider?group=<brand>   → a brand's channels
-//	POST {social}/public/v1/posts  {type:"now"|"schedule", date, posts:[{integration:{id},
-//	     value:[{content,image}], settings:{__type:<provider>}}]}   (Authorization: <org API key>)
-//
-// with the per-brand key custodied in KMS (via clients/integrations), never in a manifest.
-// The Distributor fails closed per call when a brand has no key, so a transition
-// into distribution records "not_configured" and NEVER fails the status change.
-
+// Decomplected: Distributor is the edge; Publish is the stable orchestration that reads
+// the CMS document, asks the Distributor to post, and records the returned post ids back
+// onto the document. The real Distributor (wired at Mount, channels.go) hands every post
+// to social (apps/social), the ONE publish and schedule lifecycle: one keyed post per
+// channel, whose state is the provider's answer as social records it. Social not being
+// part of the deployment fails closed per call, so a transition into distribution
+// records "not_configured" and NEVER fails the status change.
 // Channel is one connected distribution channel for a brand (a social integration).
 type Channel struct {
 	// ID is the social integration id a post targets. It is the exact value to put
@@ -84,6 +77,9 @@ type MediaRef struct {
 // external_ids). A Distributor MUST skip any target already in this set so a
 // re-transition or a retry can never post the same channel twice.
 type DistributeRequest struct {
+	// Key names the item ("content/<doctype>/<name>"). Each channel's post is keyed by
+	// it, so asking again for an item's channel returns the one post social holds.
+	Key         string
 	Content     string
 	Media       []MediaRef
 	Channels    []string
@@ -109,8 +105,8 @@ type DistributeResult struct {
 type ChannelResult struct {
 	Channel    string `json:"channel"`              // the social integration id targeted
 	Provider   string `json:"provider,omitempty"`   // "x" | "instagram" | ... when known
-	Status     string `json:"status"`               // "distributed" | "scheduled" | "failed"
-	ExternalID string `json:"externalId,omitempty"` // social post id, when it went out
+	Status     string `json:"status"`               // "distributed" (published) | "submitted" | "scheduled" | "publishing" (not yet settled, not on record) | "failed" | "rejected"
+	ExternalID string `json:"externalId,omitempty"` // social's post id, while social holds the post
 	Error      string `json:"error,omitempty"`      // short reason, when it failed
 }
 
@@ -145,8 +141,9 @@ type PublishInput struct {
 // breakdown (which channel went out, which did not, and why).
 type PublishResult struct {
 	// Status is the ONE headline, drawn from: "distributed" (something is on
-	// record and went out now), "scheduled" (same, handed to the channel's own
-	// scheduler for later), "failed" (nothing is on record — this fan-out missed
+	// record and a provider answered it published), "submitted" (on record, accepted
+	// for delivery, outcome to come from the provider), "scheduled" (on record in
+	// social's scheduler for later), "failed" (nothing is on record — this fan-out missed
 	// entirely and no earlier one landed), "in_progress" (another publisher holds
 	// the item, so this call posted NOTHING and the caller retries), and
 	// "not_configured" (no distribution edge is wired; a transition records it
@@ -245,6 +242,7 @@ func publishHeld(ctx context.Context, org string, in PublishInput) (PublishResul
 	req := distributeRequestFromDoc(doc.Data)
 	req.ScheduleAt = strings.TrimSpace(in.ScheduleAt)
 	req.Distributed = boolSet(existing)
+	req.Key = "content/" + in.DocType + "/" + in.Name
 
 	res, err := s.State.dist.Publish(ctx, org, req)
 	if err != nil {
@@ -287,12 +285,35 @@ func publishLeaseKey(doctype, name string) string {
 // per-channel failures are still itemised in Results. Only when NOTHING is on record —
 // this fan-out missed entirely and nothing was posted before — is it "failed". A caller
 // never has to guess: the headline plus the per-channel Results are always consistent.
+//
+// "distributed" claims a channel PUBLISHED. When this call's posts were only accepted for
+// delivery (the relay reports the outcome later), the headline is "submitted".
+//
+// Nothing on record while a channel is still being sent is in_progress, not failed:
+// social is finishing that send, and "failed" would invite posting it again by hand.
 func overallStatus(res DistributeResult, merged map[string]string) string {
 	if len(merged) == 0 {
+		for _, c := range res.Channels {
+			if c.Status == "publishing" {
+				return statusInProgress
+			}
+		}
 		return "failed"
 	}
 	if res.Scheduled {
 		return "scheduled"
+	}
+	published, submitted := false, false
+	for _, c := range res.Channels {
+		switch c.Status {
+		case "distributed":
+			published = true
+		case "submitted":
+			submitted = true
+		}
+	}
+	if submitted && !published {
+		return "submitted"
 	}
 	return "distributed"
 }

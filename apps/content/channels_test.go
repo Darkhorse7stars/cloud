@@ -5,72 +5,81 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/hanzoai/cloud/apps/framework"
+	"github.com/hanzoai/cloud/client"
 	"github.com/zap-proto/zip"
 )
 
 // channels_test.go proves the REAL Distributor (channels.go) end-to-end against an
-// httptest stub of hanzoai/social's Public API: the publish fan-out targets the right
-// channels, records external_ids for reconciliation, handles partial channel failure
-// honestly, distinguishes schedule vs now, fails closed when a brand has no key/channels,
-// carries the per-brand API key as the Authorization header (tenancy), and the channels
-// endpoint lists the brand's connected provider.
+// in-memory social: the publish fan-out targets the right channels, records social's
+// post ids for reconciliation, handles partial channel failure honestly, distinguishes
+// schedule vs now, fails closed when social is absent or the brand has no channels,
+// acts for the caller's org (tenancy), keys every post so a repeat never double-posts,
+// and the channels endpoint lists the brand's connected channels.
 
-// ── social Public API stub ──────────────────────────────────────────────────────
+// ── social stand-in ─────────────────────────────────────────────────────────────
 
-// socialStub is an in-memory hanzoai/social: GET /public/v1/provider lists the
-// configured channels; POST /public/v1/posts records the body and returns a post id,
-// failing (400) for any integration id in failFor. It records every Authorization
-// header so a test can assert per-brand credential propagation.
+// socialStub is an in-memory social plane with social's own rules: one post per
+// idempotency key (a repeat returns it, marked Existing), a channel in failFor answers
+// failed, a now-post answers published and a scheduled one scheduled. It records the
+// org of every call so a test can assert tenancy.
 type socialStub struct {
-	srv      *httptest.Server
 	mu       sync.Mutex
 	integs   []socialIntegration
-	failFor  map[string]bool    // integration id → return 400 (simulate a channel outage)
-	authSeen []string           // Authorization header on every call
-	posts    []socialCreatePost // captured create-post bodies
+	failFor  map[string]bool // channel id → social records the post failed
+	authSeen []string        // the org every call acted for
+	posts    []client.PlanePostCreateIn
+	byKey    map[string]*client.PlanePost
+	byID     map[string]*client.PlanePost
 	n        int
 }
 
 func newSocialStub(t *testing.T, integs []socialIntegration) *socialStub {
 	t.Helper()
-	s := &socialStub{integs: integs, failFor: map[string]bool{}}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/v1/channel", func(w http.ResponseWriter, r *http.Request) {
-		s.mu.Lock()
-		s.authSeen = append(s.authSeen, r.Header.Get("Authorization"))
-		s.mu.Unlock()
-		writeJSON(w, http.StatusOK, s.integs)
-	})
-	mux.HandleFunc("/v1/post", func(w http.ResponseWriter, r *http.Request) {
-		var body socialCreatePost
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"msg": "bad body"})
-			return
-		}
-		s.mu.Lock()
-		s.authSeen = append(s.authSeen, r.Header.Get("Authorization"))
-		s.posts = append(s.posts, body)
-		s.n++
-		id := body.Posts[0].Integration.ID
-		fail := s.failFor[id]
-		postID := "sp_" + id + "_" + itoa(s.n)
-		s.mu.Unlock()
-		if fail {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"msg": "provider rejected the post"})
-			return
-		}
-		writeJSON(w, http.StatusOK, []socialPostResult{{PostID: postID, Integration: id}})
-	})
-	s.srv = httptest.NewServer(mux)
-	t.Cleanup(s.srv.Close)
-	return s
+	return &socialStub{integs: integs, failFor: map[string]bool{}, byKey: map[string]*client.PlanePost{}, byID: map[string]*client.PlanePost{}}
 }
+
+func (s *socialStub) Channels(_ context.Context, org string) ([]client.PlaneChannel, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.authSeen = append(s.authSeen, "key-for-"+org)
+	out := make([]client.PlaneChannel, 0, len(s.integs))
+	for _, i := range s.integs {
+		out = append(out, client.PlaneChannel{ID: i.ID, Name: i.Name, Provider: i.Identifier, Status: "connected", Disabled: i.Disabled})
+	}
+	return out, nil
+}
+
+func (s *socialStub) Create(_ context.Context, org string, in *client.PlanePostCreateIn) (*client.PlanePostCreateOut, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.authSeen = append(s.authSeen, "key-for-"+org)
+	if p, ok := s.byKey[org+"\x00"+in.IdempotencyKey]; ok && in.IdempotencyKey != "" {
+		return &client.PlanePostCreateOut{PlanePost: *p, Existing: []string{p.ID}}, nil
+	}
+	s.posts = append(s.posts, *in)
+	s.n++
+	p := &client.PlanePost{ID: "sp_" + in.AccountID + "_" + itoa(s.n), Content: in.Content, AccountID: in.AccountID, Media: in.Media, ScheduleAt: in.ScheduleAt}
+	switch {
+	case s.failFor[in.AccountID]:
+		p.Status, p.Error = "failed", "provider rejected the post"
+	case in.Status == "scheduled":
+		p.Status = "scheduled"
+	default:
+		p.Status = "published"
+	}
+	if in.IdempotencyKey != "" {
+		s.byKey[org+"\x00"+in.IdempotencyKey] = p
+	}
+	s.byID[p.ID] = p
+	return &client.PlanePostCreateOut{PlanePost: *p}, nil
+}
+
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -99,11 +108,7 @@ func useStub(t *testing.T, stub *socialStub) {
 	if mounted == nil {
 		t.Fatal("content not mounted")
 	}
-	mounted.State.dist = socialDistributor{
-		baseURL: stub.srv.URL,
-		http:    stub.srv.Client(),
-		apiKey:  func(_ context.Context, org string) (string, error) { return "key-for-" + org, nil },
-	}
+	mounted.State.dist = socialDistributor{social: stub}
 }
 
 // createSocialPost creates a draft SocialPost through the framework surface and returns
@@ -232,14 +237,17 @@ func TestPublishFanOutRecordsExternalIDs(t *testing.T) {
 		t.Fatalf("stub should have received 2 posts, got %d", len(stub.posts))
 	}
 	p0 := stub.posts[0]
-	if p0.Type != "now" {
-		t.Fatalf("expected type now, got %q", p0.Type)
+	if p0.Status != "now" {
+		t.Fatalf("expected status now, got %q", p0.Status)
 	}
-	if got := p0.Posts[0].Value[0].Content; got != "spring launch is live" {
+	if got := p0.Content; got != "spring launch is live" {
 		t.Fatalf("caption not forwarded: %q", got)
 	}
-	if len(p0.Posts[0].Value[0].Image) != 1 || p0.Posts[0].Value[0].Image[0].Path != "https://cdn.test/orgs/acme/output/hero.png" {
-		t.Fatalf("media not forwarded: %+v", p0.Posts[0].Value[0].Image)
+	if len(p0.Media) != 1 || p0.Media[0] != "https://cdn.test/orgs/acme/output/hero.png" {
+		t.Fatalf("media not forwarded: %+v", p0.Media)
+	}
+	if p0.IdempotencyKey == "" {
+		t.Fatal("every post content asks for must carry its idempotency key")
 	}
 }
 
@@ -263,7 +271,8 @@ func TestPublishScheduleVsNow(t *testing.T) {
 	if pr.Status != "scheduled" {
 		t.Fatalf("expected scheduled, got %q: %s", pr.Status, b)
 	}
-	if len(stub.posts) != 1 || stub.posts[0].Type != "schedule" || stub.posts[0].Date != when {
+	wantAt, _ := time.Parse(time.RFC3339, when)
+	if len(stub.posts) != 1 || stub.posts[0].Status != "scheduled" || stub.posts[0].ScheduleAt != wantAt.Unix() {
 		t.Fatalf("schedule not forwarded: %+v", stub.posts)
 	}
 }
@@ -357,27 +366,21 @@ func TestPublishUnknownChannelIsHonest(t *testing.T) {
 
 // ── fail-closed (the scaffold contract) ──────────────────────────────────────────
 
-func TestPublishFailClosedNoKey(t *testing.T) {
+// The REAL plane client with no social app in the deployment: an honest 503, and
+// nothing is posted anywhere.
+func TestPublishFailClosedNoSocial(t *testing.T) {
 	app := mountContent(t)
 	const org = "acme"
 	installMarketing(t, app, org)
-	stub := newSocialStub(t, threeChannels)
-	// Distributor is real, but the brand has NO social key (never connected).
-	mounted.State.dist = socialDistributor{
-		baseURL: stub.srv.URL,
-		http:    stub.srv.Client(),
-		apiKey:  func(context.Context, string) (string, error) { return "", errNotConfigured },
-	}
+	mounted.State.dist = socialDistributor{social: askSocial{}}
 
-	name := createSocialPost(t, app, org, map[string]any{"caption": "no creds", "channels": "x"})
-	// Direct publish → honest 503, never a crash.
+	name := createSocialPost(t, app, org, map[string]any{"caption": "no social", "channels": "x"})
 	if code, b := req(t, app, http.MethodPost, "/v1/content/publish", org,
 		map[string]any{"doctype": DocTypeSocialPost.String(), "name": name}); code != http.StatusServiceUnavailable {
-		t.Fatalf("no key must be 503 not_configured, got %d %s", code, b)
+		t.Fatalf("no social must be 503, got %d %s", code, b)
 	}
-	// The stub was never touched (fail-closed BEFORE any post).
-	if len(stub.posts) != 0 {
-		t.Fatalf("nothing must be posted without a key: %d", len(stub.posts))
+	if got := docExternalIDs(t, org, name); len(got) != 0 {
+		t.Fatalf("nothing is on record without social: %v", got)
 	}
 }
 
@@ -451,9 +454,9 @@ func TestChannelsEndpointListsIntegrations(t *testing.T) {
 	}
 }
 
-// TestPublishCarriesPerBrandKey proves the brand's own API key is what reaches social
-// (the Authorization header), and org A's publish never rides org B's key — tenancy at
-// the credential boundary.
+// TestPublishCarriesPerBrandKey proves every call into social acts for the brand that
+// published (the stand-in records the org as "key-for-<org>"), and org A's publish never
+// rides org B's identity — tenancy at the social boundary.
 func TestPublishCarriesPerBrandKey(t *testing.T) {
 	app := mountContent(t)
 	stub := newSocialStub(t, threeChannels)
@@ -483,4 +486,112 @@ func TestPublishCarriesPerBrandKey(t *testing.T) {
 	if !sawAcme || !sawGlobex || leak {
 		t.Fatalf("per-brand key propagation wrong: %v", stub.authSeen)
 	}
+}
+
+// ── one lifecycle: the post lives in social, once ────────────────────────────────
+
+// The HARD GATE window: a second publisher whose skip-set is empty (a stolen lease, a
+// lost external_ids write) asks again for every channel. Social's idempotency key
+// answers with the post that exists, so the item is still posted ONCE per channel.
+func TestPublishRepeatWithEmptySkipSetDoesNotDoublePost(t *testing.T) {
+	app := mountContent(t)
+	const org = "acme"
+	installMarketing(t, app, org)
+	stub := newSocialStub(t, threeChannels)
+	useStub(t, stub)
+
+	name := createSocialPost(t, app, org, map[string]any{"caption": "once", "channels": "x,instagram"})
+	ctx := context.Background()
+	first, err := mounted.State.dist.Publish(ctx, org, DistributeRequest{Key: "content/SocialPost/" + name, Content: "once", Channels: []string{"x", "instagram"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Same item, skip-set lost: Distributed is empty.
+	second, err := mounted.State.dist.Publish(ctx, org, DistributeRequest{Key: "content/SocialPost/" + name, Content: "once", Channels: []string{"x", "instagram"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stub.posts) != 2 {
+		t.Fatalf("social received %d posts for 2 channels, want 2", len(stub.posts))
+	}
+	for ch, id := range first.ExternalIDs {
+		if second.ExternalIDs[ch] != id {
+			t.Fatalf("channel %s: second publish answered %q, want the same post %q", ch, second.ExternalIDs[ch], id)
+		}
+	}
+}
+
+// A post the relay only accepted is "submitted" — never reported as distributed.
+func TestPublishSubmittedIsNotDistributed(t *testing.T) {
+	res := DistributeResult{Channels: []ChannelResult{{Channel: "int_x", Status: "submitted", ExternalID: "post_1"}}}
+	if got := overallStatus(res, map[string]string{"int_x": "post_1"}); got != "submitted" {
+		t.Fatalf("headline = %q, want submitted", got)
+	}
+	if r := channelResult(socialIntegration{ID: "int_x"}, client.PlanePost{ID: "post_1", Status: "submitted"}); r.Status != "submitted" || r.ExternalID != "post_1" {
+		t.Fatalf("channel = %+v", r)
+	}
+	for _, st := range []string{"failed", "rejected", "draft"} {
+		if r := channelResult(socialIntegration{ID: "int_x"}, client.PlanePost{ID: "post_1", Status: st}); r.ExternalID != "" {
+			t.Fatalf("%s post was put on record: %+v", st, r)
+		}
+	}
+}
+
+// Content never sends a failed post again on its own: social may not know whether a
+// failed send reached the network (a timeout, a 5xx after queueing). The channel is
+// reported failed, naming social's post, and the retry is social's publish, made on
+// purpose (red review B2). A post still being sent is not put on record either, so
+// the next publish reads its real state (red review should-fix 6).
+func TestPublishNeverResendsAFailedPost(t *testing.T) {
+	app := mountContent(t)
+	const org = "acme"
+	installMarketing(t, app, org)
+	stub := newSocialStub(t, threeChannels)
+	stub.failFor["int_x"] = true
+	useStub(t, stub)
+
+	name := createSocialPost(t, app, org, map[string]any{"caption": "once", "channels": "x"})
+	body := map[string]any{"doctype": DocTypeSocialPost.String(), "name": name}
+	for i := 0; i < 2; i++ {
+		if code, b := req(t, app, http.MethodPost, "/v1/content/publish", org, body); code != http.StatusOK {
+			t.Fatalf("publish %d: %d %s", i, code, b)
+		}
+	}
+	if stub.n != 1 {
+		t.Fatalf("social was asked to send %d times, want 1", stub.n)
+	}
+	if r := channelResult(socialIntegration{ID: "int_x"}, client.PlanePost{ID: "post_1", Status: "publishing"}); r.ExternalID != "" {
+		t.Fatalf("a post mid-send was put on record: %+v", r)
+	}
+	if r := channelResult(socialIntegration{ID: "int_x"}, client.PlanePost{ID: "post_9", Status: "failed", Error: "boom"}); !strings.Contains(r.Error, "post_9") {
+		t.Fatalf("a failed channel must name social's post: %+v", r)
+	}
+}
+
+// Content stopping waiting is not a failure: social finishes the send. The channel
+// reads "publishing", nothing is put on record, and the headline is in_progress — so
+// nobody reads "failed" and posts it again by hand (red re-review should-fix 2).
+func TestPublishSlowSocialIsInProgressNotFailed(t *testing.T) {
+	d := socialDistributor{social: slowSocial{}}
+	res, err := d.Publish(context.Background(), "acme", DistributeRequest{Key: "content/SocialPost/a", Content: "hi", Channels: []string{"x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Channels) != 1 || res.Channels[0].Status != "publishing" || res.Channels[0].ExternalID != "" {
+		t.Fatalf("channels = %+v", res.Channels)
+	}
+	if got := overallStatus(res, map[string]string{}); got != statusInProgress {
+		t.Fatalf("headline = %q, want %q", got, statusInProgress)
+	}
+}
+
+// slowSocial lists one channel and never answers a create inside the deadline.
+type slowSocial struct{}
+
+func (slowSocial) Channels(context.Context, string) ([]client.PlaneChannel, error) {
+	return []client.PlaneChannel{{ID: "int_x", Provider: "x", Status: "connected"}}, nil
+}
+
+func (slowSocial) Create(context.Context, string, *client.PlanePostCreateIn) (*client.PlanePostCreateOut, error) {
+	return nil, socialErr(context.DeadlineExceeded)
 }

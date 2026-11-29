@@ -130,7 +130,7 @@ func init() {
 			"postItem.origin":                "Origin indicates whether the post was created natively (\"native\") or mirrored (\"postiz\").",
 			"postItem.releaseUrl":            "ReleaseURL is the public permalink of the published post on the social network when known.",
 			"postItem.scheduleAt":            "ScheduleAt is the scheduled publish time in unix seconds (0 when unscheduled or immediate).",
-			"postItem.status":                "Status is the post lifecycle state: draft, scheduled, published, failed, or mirrored.",
+			"postItem.status":                "Status is the post lifecycle state: draft, scheduled, submitted, published, failed, rejected, or mirrored.",
 			"postItem.updatedAt":             "UpdatedAt is when the post was last updated, in unix seconds.",
 			"postList.data":                  "Data holds the matching posts ordered newest-updated first.",
 			"postListFilter.accountId":       "AccountID keeps only posts targeting or published by one specific connected channel ID.",
@@ -157,7 +157,7 @@ func init() {
 			"postItem.origin":                "Origin indicates whether the post was created natively (\"native\") or mirrored (\"postiz\").",
 			"postItem.releaseUrl":            "ReleaseURL is the public permalink of the published post on the social network when known.",
 			"postItem.scheduleAt":            "ScheduleAt is the scheduled publish time in unix seconds (0 when unscheduled or immediate).",
-			"postItem.status":                "Status is the post lifecycle state: draft, scheduled, published, failed, or mirrored.",
+			"postItem.status":                "Status is the post lifecycle state: draft, scheduled, submitted, published, failed, rejected, or mirrored.",
 			"postItem.updatedAt":             "UpdatedAt is when the post was last updated, in unix seconds.",
 			"postRef.id":                     "ID is the post identifier from the URL path.",
 		},
@@ -251,7 +251,7 @@ func init() {
 			"socialPost.origin":                "Origin is who owns the post: \"native\" (a Hanzo user created it) or\n\"postiz\" (mirrored from Postiz via ingest/poller). Mirrored posts are\nread-only — clients may not create, update, publish or schedule them.",
 			"socialPost.releaseUrl":            "ReleaseURL is the live URL Postiz returned for the published post.",
 			"socialPost.scheduleAt":            "ScheduleAt is when the post is due, as a unix timestamp in SECONDS. 0 means\nunscheduled. It is meaningful only while the status is scheduled — a\nscheduled post whose time has arrived is published by the scheduler.",
-			"socialPost.status":                "Status is the post's lifecycle state: draft, scheduled, published or failed.\nA fifth, transient publishing state exists while a publish attempt holds the\nclaim; it is never settable from a request and a caller sees it only if it\nreads a post mid-attempt.",
+			"socialPost.status":                "Status is the post's lifecycle state: draft or scheduled (set by the caller),\nthen submitted, published, failed or rejected (the provider's answer). A\ntransient publishing state exists while a publish attempt holds the claim;\nit is never settable from a request.",
 			"socialPost.updatedAt":             "UpdatedAt is when the post row last changed, as a unix timestamp in seconds.\nThe listing is ordered by it, newest first.",
 			"socialPosts.data":                 "Data is the posts, most-recently-updated first, bounded by the limit.",
 		},
@@ -274,7 +274,7 @@ func init() {
 			"socialPost.origin":                "Origin is who owns the post: \"native\" (a Hanzo user created it) or\n\"postiz\" (mirrored from Postiz via ingest/poller). Mirrored posts are\nread-only — clients may not create, update, publish or schedule them.",
 			"socialPost.releaseUrl":            "ReleaseURL is the live URL Postiz returned for the published post.",
 			"socialPost.scheduleAt":            "ScheduleAt is when the post is due, as a unix timestamp in SECONDS. 0 means\nunscheduled. It is meaningful only while the status is scheduled — a\nscheduled post whose time has arrived is published by the scheduler.",
-			"socialPost.status":                "Status is the post's lifecycle state: draft, scheduled, published or failed.\nA fifth, transient publishing state exists while a publish attempt holds the\nclaim; it is never settable from a request and a caller sees it only if it\nreads a post mid-attempt.",
+			"socialPost.status":                "Status is the post's lifecycle state: draft or scheduled (set by the caller),\nthen submitted, published, failed or rejected (the provider's answer). A\ntransient publishing state exists while a publish attempt holds the claim;\nit is never settable from a request.",
 			"socialPost.updatedAt":             "UpdatedAt is when the post row last changed, as a unix timestamp in seconds.\nThe listing is ordered by it, newest first.",
 		},
 	})
@@ -311,7 +311,12 @@ func init() {
 	zip.Describe("github.com/hanzoai/cloud/apps/social POST /social/channels/providers", zip.Doc{})
 	zip.Describe("github.com/hanzoai/cloud/apps/social POST /social/channels/update", zip.Doc{})
 	zip.Describe("github.com/hanzoai/cloud/apps/social POST /social/posts/analytics", zip.Doc{})
-	zip.Describe("github.com/hanzoai/cloud/apps/social POST /social/posts/create", zip.Doc{})
+	zip.Describe("github.com/hanzoai/cloud/apps/social POST /social/posts/create", zip.Doc{
+		Fields: map[string]string{
+			"PlanePostCreateIn.idempotencyKey": "IdempotencyKey makes the create safe to repeat: a second create with the\nsame key in the same org returns the post the first one made and sends\nnothing. Each target of a fan-out is keyed apart (key, channel, account).",
+			"PlanePostCreateOut.existing":      "Existing names the posts an earlier create with the same IdempotencyKey\nalready made. They are returned as they stand and were not sent again.",
+		},
+	})
 	zip.Describe("github.com/hanzoai/cloud/apps/social POST /social/posts/delete", zip.Doc{})
 	zip.Describe("github.com/hanzoai/cloud/apps/social POST /social/posts/get", zip.Doc{})
 	zip.Describe("github.com/hanzoai/cloud/apps/social POST /social/posts/list", zip.Doc{})
@@ -375,6 +380,7 @@ func init() {
 			"postCreateIn.channels":          "Channels fans the post out across multiple social networks in one call (for example [\"x\", \"linkedin\", \"bluesky\"]).",
 			"postCreateIn.content":           "Content is the text body of the post (required, bounded at 8192 characters).",
 			"postCreateIn.group":             "Group fans the post out across all connected channels in the named employee or brand group (for example \"Antje Worring\" or \"Hanzo AI\").",
+			"postCreateIn.idempotencyKey":    "IdempotencyKey makes the create safe to repeat: the same key again returns the posts the first call made and sends nothing.",
 			"postCreateIn.media":             "Media attaches up to 10 image or video URLs to the post.",
 			"postCreateIn.scheduleAt":        "ScheduleAt is the unix timestamp in seconds when a scheduled post becomes due (0 or <= now publishes immediately when Status is \"scheduled\" or \"now\").",
 			"postCreateIn.status":            "Status sets the initial lifecycle: \"draft\", \"scheduled\", or \"now\" (alias for immediate publish). When omitted, defaults to \"scheduled\" if ScheduleAt > 0, else \"draft\".",
@@ -383,6 +389,7 @@ func init() {
 			"postCreateOut.content":          "Content is the stored post body text.",
 			"postCreateOut.createdAt":        "CreatedAt is when the post was created, in unix seconds.",
 			"postCreateOut.error":            "Error carries any publish refusal message when an immediate publish failed.",
+			"postCreateOut.existing":         "Existing names the posts an earlier create with the same idempotencyKey already made; they were not sent again.",
 			"postCreateOut.externalGroup":    "ExternalGroup carries the employee or brand group name when targeted by group.",
 			"postCreateOut.externalId":       "ExternalID is the upstream post ID or URL when published immediately.",
 			"postCreateOut.id":               "ID is the primary created post identifier.",
@@ -406,7 +413,7 @@ func init() {
 			"postItem.origin":                "Origin indicates whether the post was created natively (\"native\") or mirrored (\"postiz\").",
 			"postItem.releaseUrl":            "ReleaseURL is the public permalink of the published post on the social network when known.",
 			"postItem.scheduleAt":            "ScheduleAt is the scheduled publish time in unix seconds (0 when unscheduled or immediate).",
-			"postItem.status":                "Status is the post lifecycle state: draft, scheduled, published, failed, or mirrored.",
+			"postItem.status":                "Status is the post lifecycle state: draft, scheduled, submitted, published, failed, rejected, or mirrored.",
 			"postItem.updatedAt":             "UpdatedAt is when the post was last updated, in unix seconds.",
 		},
 	})
@@ -427,7 +434,7 @@ func init() {
 			"postItem.origin":                "Origin indicates whether the post was created natively (\"native\") or mirrored (\"postiz\").",
 			"postItem.releaseUrl":            "ReleaseURL is the public permalink of the published post on the social network when known.",
 			"postItem.scheduleAt":            "ScheduleAt is the scheduled publish time in unix seconds (0 when unscheduled or immediate).",
-			"postItem.status":                "Status is the post lifecycle state: draft, scheduled, published, failed, or mirrored.",
+			"postItem.status":                "Status is the post lifecycle state: draft, scheduled, submitted, published, failed, rejected, or mirrored.",
 			"postItem.updatedAt":             "UpdatedAt is when the post was last updated, in unix seconds.",
 			"postRef.id":                     "ID is the post identifier from the URL path.",
 		},
@@ -474,13 +481,14 @@ func init() {
 			"socialPost.origin":                "Origin is who owns the post: \"native\" (a Hanzo user created it) or\n\"postiz\" (mirrored from Postiz via ingest/poller). Mirrored posts are\nread-only — clients may not create, update, publish or schedule them.",
 			"socialPost.releaseUrl":            "ReleaseURL is the live URL Postiz returned for the published post.",
 			"socialPost.scheduleAt":            "ScheduleAt is when the post is due, as a unix timestamp in SECONDS. 0 means\nunscheduled. It is meaningful only while the status is scheduled — a\nscheduled post whose time has arrived is published by the scheduler.",
-			"socialPost.status":                "Status is the post's lifecycle state: draft, scheduled, published or failed.\nA fifth, transient publishing state exists while a publish attempt holds the\nclaim; it is never settable from a request and a caller sees it only if it\nreads a post mid-attempt.",
+			"socialPost.status":                "Status is the post's lifecycle state: draft or scheduled (set by the caller),\nthen submitted, published, failed or rejected (the provider's answer). A\ntransient publishing state exists while a publish attempt holds the claim;\nit is never settable from a request.",
 			"socialPost.updatedAt":             "UpdatedAt is when the post row last changed, as a unix timestamp in seconds.\nThe listing is ordered by it, newest first.",
 			"socialPostBody.channel":           "Channel is the network to publish to: x, facebook, instagram, linkedin,\ntiktok, youtube or threads. Omitted means x.\n\nExample: \"x\"",
 			"socialPostBody.content":           "Content is the post's text. Required — an empty body is a 400 — and bounded\nat 8192 characters, comfortably above every network's own limit.\n\nExample: \"Shipping today.\"",
+			"socialPostBody.idempotencyKey":    "IdempotencyKey makes the create safe to repeat: a second create with the same\nkey in this org returns the post the first one made and sends nothing.\n\nExample: \"campaign-42/x\"",
 			"socialPostBody.media":             "Media is the post's attached media as URLs, at most 10, each bounded at 1024\ncharacters. Blank entries are dropped. Omitting it CLEARS any stored media.",
 			"socialPostBody.scheduleAt":        "ScheduleAt is when to publish, as a unix timestamp in SECONDS. 0 means\nunscheduled. A negative value is clamped to 0. It only matters for a post\nwhose status is scheduled.",
-			"socialPostBody.status":            "Status is the post's lifecycle state: draft, scheduled, published or failed.\nOmitted means draft. The transient publishing claim is never settable here —\naccepting it from a request would let a caller wedge or replay the guard that\nstops two publishers double-posting the same row.",
+			"socialPostBody.status":            "Status is draft or scheduled. Omitted means draft. Every later state —\nsubmitted, published, failed, rejected — is the provider's answer and is never\nsettable here, and neither is the transient publishing claim that stops two\npublishers double-posting the same row.",
 		},
 	})
 	zip.Describe("github.com/hanzoai/cloud/apps/social POST /v1/social/posts/:id/publish", zip.Doc{
@@ -501,7 +509,7 @@ func init() {
 			"socialPost.origin":                "Origin is who owns the post: \"native\" (a Hanzo user created it) or\n\"postiz\" (mirrored from Postiz via ingest/poller). Mirrored posts are\nread-only — clients may not create, update, publish or schedule them.",
 			"socialPost.releaseUrl":            "ReleaseURL is the live URL Postiz returned for the published post.",
 			"socialPost.scheduleAt":            "ScheduleAt is when the post is due, as a unix timestamp in SECONDS. 0 means\nunscheduled. It is meaningful only while the status is scheduled — a\nscheduled post whose time has arrived is published by the scheduler.",
-			"socialPost.status":                "Status is the post's lifecycle state: draft, scheduled, published or failed.\nA fifth, transient publishing state exists while a publish attempt holds the\nclaim; it is never settable from a request and a caller sees it only if it\nreads a post mid-attempt.",
+			"socialPost.status":                "Status is the post's lifecycle state: draft or scheduled (set by the caller),\nthen submitted, published, failed or rejected (the provider's answer). A\ntransient publishing state exists while a publish attempt holds the claim;\nit is never settable from a request.",
 			"socialPost.updatedAt":             "UpdatedAt is when the post row last changed, as a unix timestamp in seconds.\nThe listing is ordered by it, newest first.",
 		},
 	})
@@ -568,7 +576,7 @@ func init() {
 			"postItem.origin":                "Origin indicates whether the post was created natively (\"native\") or mirrored (\"postiz\").",
 			"postItem.releaseUrl":            "ReleaseURL is the public permalink of the published post on the social network when known.",
 			"postItem.scheduleAt":            "ScheduleAt is the scheduled publish time in unix seconds (0 when unscheduled or immediate).",
-			"postItem.status":                "Status is the post lifecycle state: draft, scheduled, published, failed, or mirrored.",
+			"postItem.status":                "Status is the post lifecycle state: draft, scheduled, submitted, published, failed, rejected, or mirrored.",
 			"postItem.updatedAt":             "UpdatedAt is when the post was last updated, in unix seconds.",
 			"postUpdateIn.accountId":         "AccountID optionally pins the post to a specific connected channel ID.",
 			"postUpdateIn.channel":           "Channel is the target social network identifier (defaults to \"x\").",
@@ -631,13 +639,13 @@ func init() {
 			"socialPost.origin":                "Origin is who owns the post: \"native\" (a Hanzo user created it) or\n\"postiz\" (mirrored from Postiz via ingest/poller). Mirrored posts are\nread-only — clients may not create, update, publish or schedule them.",
 			"socialPost.releaseUrl":            "ReleaseURL is the live URL Postiz returned for the published post.",
 			"socialPost.scheduleAt":            "ScheduleAt is when the post is due, as a unix timestamp in SECONDS. 0 means\nunscheduled. It is meaningful only while the status is scheduled — a\nscheduled post whose time has arrived is published by the scheduler.",
-			"socialPost.status":                "Status is the post's lifecycle state: draft, scheduled, published or failed.\nA fifth, transient publishing state exists while a publish attempt holds the\nclaim; it is never settable from a request and a caller sees it only if it\nreads a post mid-attempt.",
+			"socialPost.status":                "Status is the post's lifecycle state: draft or scheduled (set by the caller),\nthen submitted, published, failed or rejected (the provider's answer). A\ntransient publishing state exists while a publish attempt holds the claim;\nit is never settable from a request.",
 			"socialPost.updatedAt":             "UpdatedAt is when the post row last changed, as a unix timestamp in seconds.\nThe listing is ordered by it, newest first.",
 			"socialPostWrite.channel":          "Channel is the network to publish to: x, facebook, instagram, linkedin,\ntiktok, youtube or threads. Omitted means x.\n\nExample: \"x\"",
 			"socialPostWrite.content":          "Content is the post's text. Required on every update, and bounded at 8192\ncharacters.\n\nExample: \"Shipping today.\"",
 			"socialPostWrite.media":            "Media is the post's attached media as URLs, at most 10. Omitting it CLEARS\nany stored media: this is a replacement, not a merge.",
 			"socialPostWrite.scheduleAt":       "ScheduleAt is when to publish, as a unix timestamp in SECONDS. 0 means\nunscheduled. Moving it into the past here does NOT publish the post — that is\nthe scheduler's to notice, or the publish operation's.",
-			"socialPostWrite.status":           "Status is the post's lifecycle state: draft, scheduled, published or failed.\nOmitting it RESETS the post to draft.",
+			"socialPostWrite.status":           "Status is draft or scheduled; omitting it RESETS the post to draft. A post\nthat has already been sent cannot be edited (409): back on the schedule it\nwould be sent a second time.",
 		},
 	})
 }

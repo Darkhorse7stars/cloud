@@ -24,15 +24,16 @@ const (
 	postizPollerIntervalEnv = "CLOUD_SOCIAL_POSTIZ_POLL_INTERVAL"
 	defaultPostizInterval   = 2 * time.Minute
 
-	// postizBase is the upstream Postiz API origin.
-	postizBase = "https://post.hanzo.ai"
-
 	// postizPage bounds one poller page so a large account never blocks a tick.
 	postizPage = 100
 
 	// pollerBatch bounds how many mirrored posts one tick writes.
 	pollerBatch = 200
 )
+
+// postizBase is the post relay's origin (post.hanzo.ai). A var only so a test can
+// point the one publish edge at a stand-in; nothing at run time changes it.
+var postizBase = "https://post.hanzo.ai"
 
 // postizPollerInterval resolves the poller cadence from env. "0"/"off"/"false"
 // disables; an unparseable value disables (fail-safe).
@@ -359,6 +360,7 @@ type postizPost struct {
 	ExternalGroup string `json:"externalGroup"`
 	ReleaseURL    string `json:"releaseUrl"`
 	AccountID     string `json:"accountId"`
+	State         string `json:"state"`
 }
 
 // postizIntegration is one channel/integration as post.hanzo.ai returns it.
@@ -406,6 +408,7 @@ func decodePolledPosts(body []byte) ([]postizPost, error) {
 			Content     string `json:"content"`
 			Group       string `json:"group"`
 			ReleaseURL  string `json:"releaseURL"`
+			State       string `json:"state"`
 			Integration struct {
 				ID                 string `json:"id"`
 				ProviderIdentifier string `json:"providerIdentifier"`
@@ -425,6 +428,7 @@ func decodePolledPosts(body []byte) ([]postizPost, error) {
 			ExternalGroup: p.Group,
 			ReleaseURL:    p.ReleaseURL,
 			AccountID:     p.Integration.ID,
+			State:         p.State,
 		})
 	}
 	return out, nil
@@ -480,6 +484,7 @@ func postizToPost(po *postizPost) socialPost {
 		ExternalGroup:         po.ExternalGroup,
 		ReleaseURL:            po.ReleaseURL,
 		AccountID:             po.AccountID,
+		ProviderState:         po.State,
 		CreatedAt:             time.Now().Unix(),
 		UpdatedAt:             time.Now().Unix(),
 	}

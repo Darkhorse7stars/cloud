@@ -30,17 +30,17 @@ type fakePublisher struct {
 
 type fakeCall struct{ org, acctID, postID string }
 
-func (f *fakePublisher) Publish(_ context.Context, org string, acct socialAccount, post socialPost) (string, error) {
+func (f *fakePublisher) Publish(_ context.Context, org string, acct socialAccount, post socialPost) (receipt, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, fakeCall{org, acct.ID, post.ID})
 	if err := f.refuse[acct.ID]; err != nil {
-		return "", err
+		return receipt{}, err
 	}
 	if f.err != nil {
-		return "", f.err
+		return receipt{}, f.err
 	}
-	return f.extID, nil
+	return receipt{ID: f.extID, State: statusPublished}, nil
 }
 
 func (f *fakePublisher) count() int { f.mu.Lock(); defer f.mu.Unlock(); return len(f.calls) }
@@ -444,7 +444,7 @@ func TestPublish_APartialPublishNamesTheAccountThatRefused(t *testing.T) {
 		if post.Status != statusPublished || post.AccountID != "acct_me" {
 			t.Fatalf("post = %+v", post)
 		}
-		if !strings.Contains(post.Error, "published to 1 of 2 accounts") || !strings.Contains(post.Error, "Acme: LinkedIn refused the post (403)") {
+		if !strings.Contains(post.Error, "sent to 1 of 2 accounts") || !strings.Contains(post.Error, "Acme: LinkedIn refused the post (403)") {
 			t.Fatalf("the note = %q", post.Error)
 		}
 		// Published is final: a retry does not post the same words to the account that took it.

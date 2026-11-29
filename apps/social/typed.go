@@ -174,11 +174,16 @@ type socialPostBody struct {
 	// unscheduled. A negative value is clamped to 0. It only matters for a post
 	// whose status is scheduled.
 	ScheduleAt int64 `json:"scheduleAt,omitempty" url:"-"`
-	// Status is the post's lifecycle state: draft, scheduled, published or failed.
-	// Omitted means draft. The transient publishing claim is never settable here —
-	// accepting it from a request would let a caller wedge or replay the guard that
-	// stops two publishers double-posting the same row.
+	// Status is draft or scheduled. Omitted means draft. Every later state —
+	// submitted, published, failed, rejected — is the provider's answer and is never
+	// settable here, and neither is the transient publishing claim that stops two
+	// publishers double-posting the same row.
 	Status string `json:"status,omitempty" url:"-"`
+	// IdempotencyKey makes the create safe to repeat: a second create with the same
+	// key in this org returns the post the first one made and sends nothing.
+	//
+	// Example: "campaign-42/x"
+	IdempotencyKey string `json:"idempotencyKey,omitempty" url:"-"`
 }
 
 // socialPostWrite replaces one post: the id from the path plus the whole record. ID is
@@ -203,8 +208,9 @@ type socialPostWrite struct {
 	// unscheduled. Moving it into the past here does NOT publish the post — that is
 	// the scheduler's to notice, or the publish operation's.
 	ScheduleAt int64 `json:"scheduleAt,omitempty" url:"-"`
-	// Status is the post's lifecycle state: draft, scheduled, published or failed.
-	// Omitting it RESETS the post to draft.
+	// Status is draft or scheduled; omitting it RESETS the post to draft. A post
+	// that has already been sent cannot be edited (409): back on the schedule it
+	// would be sent a second time.
 	Status string `json:"status,omitempty" url:"-"`
 }
 
@@ -417,9 +423,16 @@ func (o ops) createPost(ctx context.Context, in *socialPostBody) (*socialPost, e
 	}
 	now := time.Now().Unix()
 	post.CreatedAt, post.UpdatedAt = now, now
-	saved, err := o.s.State.store.CreatePost(ctx, post)
+	post.IdemKey = strings.TrimSpace(in.IdempotencyKey)
+	if len(post.IdemKey) > maxField {
+		return nil, zip.ErrBadRequest("idempotencyKey is longer than 1024 characters")
+	}
+	saved, existed, err := o.s.State.store.CreatePostOnce(ctx, post)
 	if err != nil {
 		return nil, mapErr(err, "")
+	}
+	if existed {
+		return &saved, nil // the same create again: the post as it stands, sent once
 	}
 	// On-create fanout: a post scheduled for now-or-earlier publishes immediately
 	// (best effort — the post is already stored; the publish outcome, published or
@@ -553,7 +566,7 @@ func postFrom(id, org, content, channel, status string, scheduleAt int64, media 
 	}
 	st, ok := normPostStatus(status)
 	if !ok {
-		return socialPost{}, zip.ErrBadRequest("status must be one of draft, scheduled, published, failed")
+		return socialPost{}, zip.ErrBadRequest("status must be draft or scheduled; published, submitted, failed and rejected come only from the provider")
 	}
 	return socialPost{
 		ID: id, Org: org, Content: body, Channel: ch, Status: st,

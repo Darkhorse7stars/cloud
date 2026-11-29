@@ -37,15 +37,22 @@ var accountStatuses = map[string]bool{
 	"connected": true, "disconnected": true, "error": true,
 }
 
-// Post lifecycle states. These four are user-settable (validated on create/update). The
-// store also holds a transient 'publishing' state during a publish attempt (the claim
-// guard, see store.ClaimForPublish) which is NEVER user-settable and never counted.
+// Post lifecycle states, one set for every surface that makes a post:
+//
+//	draft → scheduled → (publishing) → submitted → published
+//	                                 ↘ failed (retryable) | rejected (edit to retry)
+//
+// A caller sets only draft and scheduled (postStatuses). submitted, published, failed
+// and rejected are the provider's answer, recorded by the publish path. 'publishing'
+// is the transient claim (store.ClaimForPublish); mirrored is a post made elsewhere.
 const (
 	statusDraft     = "draft"
 	statusScheduled = "scheduled"
 	statusPublished = "published"
 	statusFailed    = "failed"
 	statusMirrored  = "mirrored"
+	statusSubmitted = "submitted"
+	statusRejected  = "rejected"
 )
 
 // postizSecretPath is the org-relative KMS path under which the Postiz secrets
@@ -93,9 +100,12 @@ var postizIntegrationMap = map[string]string{
 	"cmwbimw2g0001c36t8103qol2": "x",
 }
 
-// postStatuses is the user-settable post lifecycle vocabulary. Empty defaults to draft.
+// postStatuses is the CALLER-settable post lifecycle: a caller drafts a post or
+// schedules it. Every later state — submitted, published, failed, rejected — is the
+// provider's answer, recorded only by the publish path; no request can claim it.
+// Empty defaults to draft.
 var postStatuses = map[string]bool{
-	statusDraft: true, statusScheduled: true, statusPublished: true, statusFailed: true,
+	statusDraft: true, statusScheduled: true,
 }
 
 // state is social's own data: the per-org store and the publish edge. Shared deps
@@ -280,6 +290,8 @@ func mapErr(err error, notFoundMsg string) error {
 		return zip.ErrNotFound(notFoundMsg)
 	case errConflict:
 		return zip.ErrConflict("already exists")
+	case errSent:
+		return zip.ErrConflict("this post has already been sent; create a new post instead")
 	default:
 		return zip.Errorf(http.StatusInternalServerError, "%v", err)
 	}
