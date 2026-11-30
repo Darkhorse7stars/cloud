@@ -173,11 +173,17 @@ func setRoutedGranter(fn func(ctx context.Context, in agents.RoutedRun) (*agents
 // run. The returned func ends the hold and withdraws the key; a withdrawal that fails
 // is left to the next sweep, which takes a key no run holds.
 func (d Dispatcher) grantRouted(ctx context.Context, in agents.RoutedRun) (*agents.RoutedGrant, func(), error) {
-	ws, err := workspace(ctx, in.Org, false)
+	// DeliverRoutedRunActivity runs on a Temporal activity context with no HTTP
+	// caller attached. Bind the validated run org onto ctx so downstream internal
+	// plane calls (e.g. IntegrationsGitHubGrant) always carry the org scope.
+	if in.Org != "" {
+		ctx = cloud.For(ctx, in.Org)
+	}
+	ws, err := workspace(ctx, in.Org, in.Made)
 	if err != nil {
 		return nil, nil, err
 	}
-	g, err := delegate(forRouted(ctx), ws, "", in.Repo, in.SessionID, in.Read)
+	g, err := delegate(forRouted(ctx), ws, in.ForgeActor, in.Repo, in.SessionID, in.Read)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -3,6 +3,8 @@
 package social
 
 import (
+	"encoding/json"
+
 	"github.com/zap-proto/zip"
 )
 
@@ -609,7 +611,7 @@ func init() {
 		},
 	})
 	zip.Describe("github.com/hanzoai/cloud/apps/social PUT /v1/social/credentials", zip.Doc{
-		Description: "Seals the apps in the body. A network left out is unchanged.",
+		Description: "Seals the apps in the body. A network left out is unchanged.\n\nPass a JSON object with an \"apps\" array of provider credentials. Empty\nclientId clears the app; omitting clientSecret preserves the sealed secret.",
 		Fields: map[string]string{
 			"orgApp.clientId":          "ClientID is the public app id, in the clear. The screen masks it.",
 			"orgApp.provider":          "Provider is the network: x, facebook, instagram, linkedin, tiktok,\nyoutube or threads.",
@@ -621,6 +623,7 @@ func init() {
 			"orgApps.data":             "Data is Apps again, so a client that reads either envelope sees the list.",
 			"orgAppsWrite.apps":        "Apps are the networks the caller is changing. The rest stay as they are.",
 		},
+		Example: json.RawMessage(`{"apps":[{"provider":"facebook","clientId":"1234567890","clientSecret":"fb_secret"},{"provider":"instagram","clientId":"1234567890","clientSecret":"ig_secret"}]}`),
 	})
 	zip.Describe("github.com/hanzoai/cloud/apps/social PUT /v1/social/posts/:id", zip.Doc{
 		Description: "Replaces the post's content, channel, status, scheduled time and media\nwith what the body carries, and answers with the stored row.\n\nA REPLACEMENT, not a merge: an omitted field is written as its default, so\nomitting media clears it and omitting the status resets the post to draft.\n`content` is required on every update. Unlike create, this never triggers a\npublish — moving a post's scheduled time into the past here leaves it for the\nscheduler; publish now is its own operation.",

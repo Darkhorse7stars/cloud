@@ -77,13 +77,15 @@ func planeGitHubGrant(ctx context.Context, in *client.GitHubGrantIn) (*client.Gi
 	if mounted == nil {
 		return nil, zip.Errorf(http.StatusServiceUnavailable, "github grant: integrations is not serving")
 	}
-	owner, repo, _, err := canonical(ctx, org, in.Owner, in.Repo)
+	owner, repo, _, conn, err := canonicalConn(ctx, org, in.Owner, in.Repo)
 	if err != nil {
 		return nil, zip.ErrForbidden(err.Error())
 	}
-	conn, err := githubConnection(org, owner)
-	if err != nil {
-		return nil, zip.ErrForbidden(err.Error())
+	if strings.TrimSpace(conn.ExternalID) == "" {
+		conn, err = githubConnection(org, owner)
+		if err != nil {
+			return nil, zip.ErrForbidden(err.Error())
+		}
 	}
 	id, err := strconv.ParseInt(strings.TrimSpace(conn.ExternalID), 10, 64)
 	if err != nil {
@@ -104,7 +106,15 @@ func planeGitHubGrant(ctx context.Context, in *client.GitHubGrantIn) (*client.Gi
 // one can see it: a private repository answers only to the installation that
 // holds it, which after a transfer is not the one its old name suggests.
 func canonical(ctx context.Context, org, owner, repo string) (string, string, string, error) {
+	o, n, branch, _, err := canonicalConn(ctx, org, owner, repo)
+	return o, n, branch, err
+}
+
+func canonicalConn(ctx context.Context, org, owner, repo string) (string, string, string, Connection, error) {
 	conns := Connections(org, "github")
+	if len(conns) == 0 {
+		return "", "", "", Connection{}, fmt.Errorf("github grant: org %q has no GitHub App installation connected for %s/%s", org, owner, repo)
+	}
 	sort.SliceStable(conns, func(i, j int) bool {
 		return strings.EqualFold(conns[i].Label, owner) && !strings.EqualFold(conns[j].Label, owner)
 	})
@@ -120,7 +130,7 @@ func canonical(ctx context.Context, org, owner, repo string) (string, string, st
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
-			return "", "", "", err
+			return "", "", "", Connection{}, err
 		}
 		req.Header.Set("Authorization", "Bearer "+tok)
 		req.Header.Set("Accept", "application/vnd.github+json")
@@ -135,10 +145,19 @@ func canonical(ctx context.Context, org, owner, repo string) (string, string, st
 		ok := resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r) == nil
 		_ = resp.Body.Close()
 		if o, n, found := strings.Cut(r.FullName, "/"); ok && found && ghName.MatchString(o) && ghName.MatchString(n) {
-			return o, n, r.DefaultBranch, nil
+			return o, n, r.DefaultBranch, conn, nil
 		}
 	}
-	return "", "", "", fmt.Errorf("github grant: none of this org's GitHub connections can see %s/%s", owner, repo)
+	names := make([]string, 0, len(conns))
+	for _, c := range conns {
+		if s := strings.TrimSpace(c.Label); s != "" {
+			names = append(names, s)
+		}
+	}
+	if len(names) > 0 {
+		return "", "", "", Connection{}, fmt.Errorf("github grant: none of org %q's connected GitHub installations (%s) can access %s/%s; install the GitHub App on %q", org, strings.Join(names, ", "), owner, repo, owner)
+	}
+	return "", "", "", Connection{}, fmt.Errorf("github grant: none of this org's GitHub connections can see %s/%s", owner, repo)
 }
 
 // grant mints a token for owner/repo on installation id, carrying grantPerms.

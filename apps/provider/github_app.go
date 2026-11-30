@@ -161,10 +161,23 @@ func githubConnection(org, owner string) (Connection, error) {
 		if conn, ok := ConnectionFor(org, "github", owner); ok {
 			return conn, nil
 		}
-		if conns := Connections(org, "github"); len(conns) == 1 {
+		conns := Connections(org, "github")
+		for _, c := range conns {
+			if strings.EqualFold(strings.TrimSpace(c.Label), strings.TrimSpace(owner)) {
+				return c, nil
+			}
+		}
+		if len(conns) == 1 {
 			return conns[0], nil
 		}
-		return Connection{}, fmt.Errorf("integrations: github account %q is not connected for this org", owner)
+		if len(conns) == 0 {
+			return Connection{}, fmt.Errorf("integrations: github account %q is not connected for org %q (no GitHub App installation connected)", owner, org)
+		}
+		names := make([]string, 0, len(conns))
+		for _, c := range conns {
+			names = append(names, c.Label)
+		}
+		return Connection{}, fmt.Errorf("integrations: github account %q is not connected for org %q (connected: %s)", owner, org, strings.Join(names, ", "))
 	}
 	conns := Connections(org, "github")
 	switch len(conns) {

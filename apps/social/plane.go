@@ -176,7 +176,7 @@ func planeChannelsProviders(ctx context.Context, _ *client.PlaneEmptyIn) (*clien
 	if err != nil {
 		return nil, err
 	}
-	caps := providerCapabilitiesFor(mounted.KMS, org)
+	caps := providerCapabilitiesFor(ctx, mounted.KMS, org)
 	out := make([]client.PlaneChannelProvider, 0, len(caps))
 	for _, c := range caps {
 		out = append(out, client.PlaneChannelProvider{

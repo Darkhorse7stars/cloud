@@ -46,6 +46,7 @@ import (
 	"github.com/hanzoai/cloud/client"
 	projectpeer "github.com/hanzoai/cloud/client/project"
 	sandboxpeer "github.com/hanzoai/cloud/client/sandbox"
+	"github.com/hanzoai/cloud/sdk"
 	"github.com/hanzoai/cloud/sdk/plane"
 	"github.com/zap-proto/zip"
 )
@@ -646,7 +647,7 @@ func publishOnce(ctx context.Context, org, owner string, opened *client.SiteOpen
 	if err := affordable(ctx, org); err != nil {
 		return built{}, fmt.Errorf("coding: %w", err)
 	}
-	g, err := delegate(ctx, ws, "", opened.Repo, opened.ID, true)
+	g, err := delegate(cloud.For(ctx, org), ws, "", opened.Repo, opened.ID, true)
 	if err != nil {
 		return built{}, err
 	}

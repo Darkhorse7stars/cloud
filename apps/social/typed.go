@@ -283,7 +283,7 @@ func (o ops) providers(ctx context.Context, _ *cloud.Unit) (*socialProviders, er
 	if err != nil {
 		return nil, err
 	}
-	return &socialProviders{Data: providerCapabilitiesFor(o.s.KMS, org)}, nil
+	return &socialProviders{Data: providerCapabilitiesFor(ctx, o.s.KMS, org)}, nil
 }
 
 // ---- accounts ----

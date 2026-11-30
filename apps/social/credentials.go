@@ -78,7 +78,7 @@ func (o ops) credentials(ctx context.Context, _ *cloud.Unit) (*orgApps, error) {
 		if len(appcred.Pairs(p)) == 0 {
 			continue
 		}
-		id, set, ok := o.readApp(org, p)
+		id, set, ok := o.readApp(ctx, org, p)
 		if !ok {
 			continue
 		}
@@ -87,7 +87,7 @@ func (o ops) credentials(ctx context.Context, _ *cloud.Unit) (*orgApps, error) {
 	return &orgApps{Apps: apps, Data: apps}, nil
 }
 
-func (o ops) readApp(org, provider string) (id string, secretSet, ok bool) {
+func (o ops) readApp(ctx context.Context, org, provider string) (id string, secretSet, ok bool) {
 	if o.s.KMS == nil {
 		return "", false, false
 	}
@@ -95,11 +95,12 @@ func (o ops) readApp(org, provider string) (id string, secretSet, ok bool) {
 	if path == "" {
 		return "", false, false
 	}
-	raw, err := o.s.KMS.GetSecret(context.Background(), appRef(path, "client_id"))
+	kctx := cloud.For(ctx, org)
+	raw, err := o.s.KMS.GetSecret(kctx, appRef(path, "client_id"))
 	if err != nil && !errors.Is(err, secret.ErrNone) {
 		return "", false, false
 	}
-	sec, err := o.s.KMS.GetSecret(context.Background(), appRef(path, "client_secret"))
+	sec, err := o.s.KMS.GetSecret(kctx, appRef(path, "client_secret"))
 	if err != nil && !errors.Is(err, secret.ErrNone) {
 		return "", false, false
 	}
@@ -110,6 +111,11 @@ func (o ops) readApp(org, provider string) (id string, secretSet, ok bool) {
 }
 
 // putCredentials seals the apps in the body. A network left out is unchanged.
+//
+// Pass a JSON object with an "apps" array of provider credentials. Empty
+// clientId clears the app; omitting clientSecret preserves the sealed secret.
+//
+// Example: {"apps": [{"provider": "facebook", "clientId": "1234567890", "clientSecret": "fb_secret"}, {"provider": "instagram", "clientId": "1234567890", "clientSecret": "ig_secret"}]}
 func (o ops) putCredentials(ctx context.Context, in *orgAppsWrite) (*orgApps, error) {
 	org, err := principal.Acting(ctx)
 	if err != nil {
@@ -118,6 +124,7 @@ func (o ops) putCredentials(ctx context.Context, in *orgAppsWrite) (*orgApps, er
 	if o.s.KMS == nil {
 		return nil, zip.Errorf(503, "the credential store is unavailable on this deployment")
 	}
+	kctx := cloud.For(ctx, org)
 	for _, w := range in.Apps {
 		p := strings.ToLower(strings.TrimSpace(w.Provider))
 		if len(appcred.Pairs(p)) == 0 {
@@ -129,18 +136,18 @@ func (o ops) putCredentials(ctx context.Context, in *orgAppsWrite) (*orgApps, er
 		}
 		id := strings.TrimSpace(w.ClientID)
 		if id == "" {
-			_ = o.s.KMS.DeleteSecret(context.Background(), appRef(path, "client_id"))
-			_ = o.s.KMS.DeleteSecret(context.Background(), appRef(path, "client_secret"))
+			_ = o.s.KMS.DeleteSecret(kctx, appRef(path, "client_id"))
+			_ = o.s.KMS.DeleteSecret(kctx, appRef(path, "client_secret"))
 			o.s.Log.Info("social app cleared", "org", org, "provider", p)
 			continue
 		}
-		if err := o.s.KMS.PutSecret(context.Background(), appRef(path, "client_id"), []byte(id)); err != nil {
+		if err := o.s.KMS.PutSecret(kctx, appRef(path, "client_id"), []byte(id)); err != nil {
 			return nil, zip.Errorf(503, "the credential store is unavailable on this deployment")
 		}
 		if w.ClientSecret != nil {
 			if *w.ClientSecret == "" {
-				_ = o.s.KMS.DeleteSecret(context.Background(), appRef(path, "client_secret"))
-			} else if err := o.s.KMS.PutSecret(context.Background(), appRef(path, "client_secret"), []byte(*w.ClientSecret)); err != nil {
+				_ = o.s.KMS.DeleteSecret(kctx, appRef(path, "client_secret"))
+			} else if err := o.s.KMS.PutSecret(kctx, appRef(path, "client_secret"), []byte(*w.ClientSecret)); err != nil {
 				return nil, zip.Errorf(503, "the credential store is unavailable on this deployment")
 			}
 		}
@@ -149,19 +156,31 @@ func (o ops) putCredentials(ctx context.Context, in *orgAppsWrite) (*orgApps, er
 	return o.credentials(ctx, nil)
 }
 
-// orgConfigured reports whether this org sealed a complete app for the network.
-func orgConfigured(k secret.Store, org, provider string) bool {
-	if k == nil {
+func orgHasSealedApp(ctx context.Context, k secret.Store, org, provider string) bool {
+	if k == nil || strings.TrimSpace(org) == "" {
 		return false
 	}
 	path := appPath(org, provider)
 	if path == "" {
 		return false
 	}
-	id, err := k.GetSecret(context.Background(), appRef(path, "client_id"))
+	kctx := cloud.For(ctx, org)
+	id, err := k.GetSecret(kctx, appRef(path, "client_id"))
 	if err != nil || len(id) == 0 {
 		return false
 	}
-	sec, err := k.GetSecret(context.Background(), appRef(path, "client_secret"))
+	sec, err := k.GetSecret(kctx, appRef(path, "client_secret"))
 	return err == nil && len(sec) > 0
+}
+
+// orgConfigured reports whether this org sealed a complete app for the network
+// (including Meta's Facebook app fallback for Instagram, matching appcred).
+func orgConfigured(ctx context.Context, k secret.Store, org, provider string) bool {
+	if orgHasSealedApp(ctx, k, org, provider) {
+		return true
+	}
+	if provider == "instagram" {
+		return orgHasSealedApp(ctx, k, org, "facebook")
+	}
+	return false
 }

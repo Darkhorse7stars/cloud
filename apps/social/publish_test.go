@@ -318,7 +318,7 @@ func TestProviderCapabilitiesForOrgSealedApp(t *testing.T) {
 	}
 
 	// Neither source: deployment-env names survive verbatim; no store is needed.
-	base := byName(providerCapabilitiesFor(nil, org))
+	base := byName(providerCapabilitiesFor(context.Background(), nil, org))
 	if base["facebook"].CredentialsConfigured || len(base["facebook"].MissingCredentials) != 4 {
 		t.Fatalf("facebook with neither source = %+v", base["facebook"])
 	}
@@ -335,7 +335,7 @@ func TestProviderCapabilitiesForOrgSealedApp(t *testing.T) {
 		t.Fatalf("seal client secret: %v", err)
 	}
 
-	got := byName(providerCapabilitiesFor(kc, org))
+	got := byName(providerCapabilitiesFor(context.Background(), kc, org))
 	if !got["instagram"].CredentialsConfigured || len(got["instagram"].MissingCredentials) != 0 {
 		t.Fatalf("sealed instagram must be configured, got %+v", got["instagram"])
 	}
@@ -350,7 +350,7 @@ func TestProviderCapabilitiesForOrgSealedApp(t *testing.T) {
 		t.Fatalf("a credential value leaked: %s", raw)
 	}
 	// A different org sees none of acme's app.
-	other := byName(providerCapabilitiesFor(kc, "other"))
+	other := byName(providerCapabilitiesFor(context.Background(), kc, "other"))
 	if other["instagram"].CredentialsConfigured || len(other["instagram"].MissingCredentials) != 6 {
 		t.Fatalf("another org must not inherit the app, got %+v", other["instagram"])
 	}
@@ -358,7 +358,7 @@ func TestProviderCapabilitiesForOrgSealedApp(t *testing.T) {
 	// Deployment env is still enough with no KMS at all.
 	t.Setenv("FACEBOOK_CLIENT_ID", "fid")
 	t.Setenv("FACEBOOK_CLIENT_SECRET", "fsec")
-	env := byName(providerCapabilitiesFor(nil, org))
+	env := byName(providerCapabilitiesFor(context.Background(), nil, org))
 	if !env["facebook"].CredentialsConfigured || len(env["facebook"].MissingCredentials) != 0 {
 		t.Fatalf("env-only facebook must stay configured, got %+v", env["facebook"])
 	}

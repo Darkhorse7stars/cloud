@@ -122,7 +122,7 @@ func (p nativePublisher) Publish(ctx context.Context, org string, acct socialAcc
 	if strings.HasPrefix(acct.ExternalID, "postiz:") {
 		return p.publishViaRelay(ctx, org, acct, post)
 	}
-	if miss := missingCreds(acct.Provider); len(miss) > 0 && !orgConfigured(p.kms, org, acct.Provider) {
+	if miss := missingCreds(acct.Provider); len(miss) > 0 && !orgConfigured(ctx, p.kms, org, acct.Provider) {
 		return receipt{}, providerNotConfiguredErr(acct.Provider)
 	}
 	if acct.ExternalID == "" {
@@ -329,10 +329,11 @@ func providerCapabilities() []socialProvider {
 // own Keys page already supplied. Deployment env still wins and is never
 // weakened; when neither source is complete the env names are kept verbatim.
 // Only booleans and NAMES leave this function — never a credential value.
-func providerCapabilitiesFor(k secret.Store, org string) []socialProvider {
+// ctx carries the acting org into KMS: a sealed app is read under cloud.For(ctx, org).
+func providerCapabilitiesFor(ctx context.Context, k secret.Store, org string) []socialProvider {
 	caps := providerCapabilities()
 	for i := range caps {
-		if caps[i].CredentialsConfigured || org == "" || !orgConfigured(k, org, caps[i].Provider) {
+		if caps[i].CredentialsConfigured || org == "" || !orgConfigured(ctx, k, org, caps[i].Provider) {
 			continue
 		}
 		caps[i].CredentialsConfigured = true
