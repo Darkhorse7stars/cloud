@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -81,6 +82,13 @@ var (
 	ErrNotFound  = errors.New("runtime: no such target")
 	ErrNotServed = errors.New("runtime: operation not served")
 	ErrRefused   = errors.New("runtime: refused the credential")
+
+	// ErrNotDeployed reports that the runtime's address names no host at all: the
+	// cluster's DNS answered that the Service does not exist. That is not a runtime
+	// that failed, it is a deployment with no runtime — bot-gateway was retired on
+	// 2026-11-27 (hanzo-inc/universe#232) and every call since dialed a name that
+	// resolves to nothing (hanzo-inc/cloud#1142).
+	ErrNotDeployed = errors.New("runtime: not deployed here")
 )
 
 // Call is one operation on the runtime.
@@ -204,9 +212,18 @@ func send(ctx context.Context, c Call, method, accept string) (*http.Response, e
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		if absent(err) {
+			return nil, fmt.Errorf("%w: %v", ErrNotDeployed, err)
+		}
 		return nil, fmt.Errorf("runtime: unreachable: %w", err)
 	}
 	return resp, nil
+}
+
+// absent reports a dial whose host the resolver says does not exist.
+func absent(err error) bool {
+	var dns *net.DNSError
+	return errors.As(err, &dns) && dns.IsNotFound
 }
 
 // client has NO timeout of its own: a unary Do bounds itself with callTimeout and

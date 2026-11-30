@@ -67,7 +67,7 @@ var productAlias = map[string]string{
 // hanzo-mpc is absent: there is no Deployment of that name, its Service selects
 // nothing, and a name that names no workload is drift, not an allowlist entry.
 var knownServices = map[string]bool{
-	"agents": true, "auto": true, "billing": true, "bot-gateway": true,
+	"agents": true, "auto": true, "billing": true,
 	"chat": true, "cloud": true, "cloud-api": true, "commerce": true,
 	"datastore": true, "flow": true, "gateway": true,
 	"hanzo-playground": true, "iam": true, "insights-capture": true, "kms": true,

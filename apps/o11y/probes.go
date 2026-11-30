@@ -64,7 +64,6 @@ import (
 // config, drifted as the fleet moved underneath them, and stood as ongoing
 // incidents against services that were up the whole time.
 var fleetTargets = []prober.Target{
-	{Name: "bot-gateway", URL: "http://bot-gateway.hanzo.svc:80/health"},
 	// commerce is served by THIS binary at its own health route, like kms and iam
 	// below. Its old standalone address refused every probe and stood as a
 	// standing outage while /v1/commerce/health answered {"service":"commerce"}.
@@ -158,10 +157,12 @@ var fleetTargets = []prober.Target{
 // where it actually answers. commerce, pricing, billing and models are that case
 // too, at their own routes on cloud.
 //
-// bot-gateway still carries its own CR at replicas=1, so it is still a separate
-// process at its own address. When it folds in, the address moves to cloud's in
-// the same change that scales the CR down — not before, or the fold looks like
-// an outage.
+// bot-gateway is gone from this list because it is gone from the fleet: it was
+// retired on 2026-11-27 (hanzo-inc/universe#232 deleted its Deployment and
+// Service). The entry stayed, so the prober dialed a name that no longer
+// resolved and HanzoServiceDown fired for it every four hours, its renotify
+// interval (hanzo-inc/cloud#1142). A retired service leaves this table in the
+// change that retires it.
 //
 // iam was that case and is now folded: its CR sits at replicas=0 while the
 // address here still named iam.hanzo.svc, which is the failure this note warned

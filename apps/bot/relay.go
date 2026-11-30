@@ -165,6 +165,9 @@ func (s *relay) proxy(c *zip.Ctx) error {
 		}
 	}
 	resp, err := s.cc.Do(req)
+	if absent(err) {
+		return notDeployed("this call was not relayed")
+	}
 	if err != nil {
 		return zip.Errorf(http.StatusBadGateway, "runtime: unreachable: %v", err)
 	}

@@ -43,6 +43,10 @@ const (
 	// codeRuntimeRefused is the code a list or stop answers under when the bot
 	// runtime refused the sign-in cloud relayed for the caller.
 	codeRuntimeRefused = "bot_runtime_refused_sign_in"
+
+	// codeNotDeployed is the code a list, stop or relay answers under when this
+	// deployment runs no bot runtime at all.
+	codeNotDeployed = "bot_runtime_not_deployed"
 )
 
 // Runtime is the client onto the run registry — the bot runtime, which owns the
@@ -250,6 +254,9 @@ func (o runOps) list(ctx context.Context, _ *cloud.Unit) (*BotRuns, error) {
 	if errors.Is(err, ErrRefused) {
 		return nil, o.refused(who, "list", err, "this org's runs could not be read")
 	}
+	if errors.Is(err, ErrNotDeployed) {
+		return nil, notDeployed("this org's runs could not be read")
+	}
 	if err != nil {
 		return nil, zip.Errorf(http.StatusBadGateway, "bots: the runtime could not list this org's runs: %v", err)
 	}
@@ -336,8 +343,21 @@ func (o runOps) stop(ctx context.Context, in *stopBotIn) (*BotStopped, error) {
 			"bots: the runtime does not serve stop, so this run's state is unknown — it was NOT stopped")
 	case errors.Is(err, ErrRefused):
 		return nil, o.refused(who, "stop", err, "this run was NOT stopped")
+	case errors.Is(err, ErrNotDeployed):
+		return nil, notDeployed("this run was NOT stopped")
 	default:
 		return nil, zip.Errorf(http.StatusBadGateway, "bots: the runtime could not stop this run: %v", err)
+	}
+}
+
+// notDeployed is the answer when this deployment has no bot runtime: 503 with
+// its own code, never a 502. A 502 reads as a runtime that broke (and Cloudflare
+// replaces it with a "try again" page); this one will not answer on a retry.
+func notDeployed(outcome string) error {
+	return &zip.HTTPError{
+		Status: http.StatusServiceUnavailable,
+		Code:   codeNotDeployed,
+		Msg:    "bots: no bot runtime is deployed here, so " + outcome,
 	}
 }
 
