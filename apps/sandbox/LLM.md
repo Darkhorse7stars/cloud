@@ -598,3 +598,27 @@ from under its owner costs their work.
 ours names this pod", so a second cloud pointed at the same `SANDBOX_NAMESPACE`
 would read the first one's live sandboxes as orphans. Same invariant the stores
 already have; stated where breaking it deletes something.
+
+## A disk pins its sandbox to one node, and the lease asks that node first (`placement.go`, #1143)
+
+A project or park disk is local-path: the pod can run only on the node the disk
+was made on. A lease used to wait the whole start budget (5 min) for a node that
+was cordoned, tainted or being removed, then answer "not running after 5m0s".
+Now the node is asked (`nodeOf`) before the pod is made and while it waits
+(`held`, every 2 s):
+
+- **gone** (NotFound, deleting, or an autoscaler removal taint): the claim is
+  made again and the sandbox starts cold. If that happens while the pod waits,
+  `start` deletes the unscheduled pod and places it once more.
+- **shut** (cordoned, Ready not True, `hanzo.ai/disk=pressure`): the disk is
+  kept and the lease answers 503 `sandbox_node_unavailable` with
+  `retryable: true` and the node, at once.
+- A pod the scheduler refuses for its disk on a node that reads open gets
+  `diskGrace` (45 s), then the same typed 503. A pod placed on a node that went
+  NotReady or away is refused after `nodeGrace` (30 s); it is never moved, as
+  it may be running there.
+
+The pod has no readiness probe, and needs none: "containers with unready status"
+is the Ready condition of every pod that is not running yet. `podMessage` now
+reports the scheduler's refusal or the container's waiting reason first, plus
+the node.

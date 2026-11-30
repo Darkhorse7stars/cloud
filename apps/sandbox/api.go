@@ -235,7 +235,7 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 				if errors.Is(rerr, errMoved) {
 					clock.Is("", false)
 				}
-				return Sandbox{}, zip.Errorf(http.StatusServiceUnavailable,
+				return Sandbox{}, unavailable(rerr,
 					"sandbox %s lost its pod and no new one started (%v); ask again", m.ID, rerr)
 			}
 			return back, nil
@@ -462,7 +462,7 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 		}
 		m.Status, m.Error = statusError, err.Error()
 		_ = store.Put(ctx, m)
-		return Sandbox{}, zip.Errorf(http.StatusServiceUnavailable, "start sandbox: %v", err)
+		return Sandbox{}, unavailable(err, "start sandbox: %v", err)
 	}
 	// THE POD IS UP; SAY SO BEFORE ANYTHING TALKS TO IT. exec refuses a sandbox that
 	// is not running, and the row this holds still reads pending.
@@ -977,7 +977,7 @@ func fault(s *Service, ctx context.Context, st *Store, m Sandbox, what string, e
 		return zip.Errorf(http.StatusServiceUnavailable,
 			"sandbox %s lost its pod (%s) and is being given a new one; run the %s again in a moment", m.ID, why, what)
 	case rerr != nil:
-		return zip.Errorf(http.StatusServiceUnavailable,
+		return unavailable(rerr,
 			"sandbox %s lost its pod (%s) and no new one started (%v); lease a sandbox again", m.ID, why, rerr)
 	}
 	kept := "its working directory did not survive"

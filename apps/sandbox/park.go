@@ -311,7 +311,7 @@ func unpark(s *Service, ctx context.Context, st *Store, m Sandbox, payer account
 		if _, perr := st.Shift(ctx, was, statusPending); perr != nil {
 			s.Log.Warn("the sandbox could not resume and was not put back", "sandbox", m.ID, "err", perr)
 		}
-		return Sandbox{}, zip.Errorf(http.StatusServiceUnavailable, "resume sandbox: %v", serr)
+		return Sandbox{}, unavailable(serr, "resume sandbox: %v", serr)
 	}
 	m.Status = statusRunning
 	if ok, err := st.Shift(ctx, m, statusPending); err != nil || !ok {

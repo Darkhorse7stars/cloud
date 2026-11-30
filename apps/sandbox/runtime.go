@@ -911,17 +911,21 @@ func (r *runtime) start(ctx context.Context, m Sandbox, cr cred) error {
 	if err != nil {
 		return err
 	}
-	if m.Volume != "" {
-		if err := r.ensureVolume(ctx, m); err != nil {
+	err = r.place(ctx, m, cr)
+	// THE DISK'S NODE WENT WHILE THE POD WAITED FOR IT. The pod never reached a
+	// node, so it is deleted at once and nothing ran; the disk went with its node,
+	// so placing again releases the claim (ensureVolume) and the sandbox starts
+	// cold on whichever node takes it. Once: a second loss is the cluster's answer.
+	if u := (*unplaced)(nil); errors.As(err, &u) && u.Moved {
+		if serr := r.stop(ctx, m); serr != nil {
 			return err
 		}
-	}
-	if _, err := r.pods().Create(ctx, r.podSpec(m, cr), metav1.CreateOptions{}); err != nil {
-		if !apierrors.IsAlreadyExists(err) {
-			return fmt.Errorf("create pod: %w", err)
+		if serr := r.podGone(ctx, m.Pod); serr != nil {
+			return err
 		}
+		err = r.place(ctx, m, cr)
 	}
-	if err := r.waitRunning(ctx, m); err != nil {
+	if err != nil {
 		return err
 	}
 	// THE POD IS RUNNING; SAY SO ON THE COPY WE HOLD. The row still reads pending
@@ -951,6 +955,22 @@ func (r *runtime) start(ctx context.Context, m Sandbox, cr cred) error {
 		return fmt.Errorf("write kubeconfig: %s", strings.TrimSpace(res.Stderr))
 	}
 	return nil
+}
+
+// place makes the sandbox's disk (if it has one) and its pod, and waits for the
+// pod to run.
+func (r *runtime) place(ctx context.Context, m Sandbox, cr cred) error {
+	if m.Volume != "" {
+		if err := r.ensureVolume(ctx, m); err != nil {
+			return err
+		}
+	}
+	if _, err := r.pods().Create(ctx, r.podSpec(m, cr), metav1.CreateOptions{}); err != nil {
+		if !apierrors.IsAlreadyExists(err) {
+			return fmt.Errorf("create pod: %w", err)
+		}
+	}
+	return r.waitRunning(ctx, m)
 }
 
 // signIn hands the pod its owner's session, over the exec channel that is already
@@ -1010,10 +1030,23 @@ func (r *runtime) ensureVolume(ctx context.Context, m Sandbox) error {
 	vols := r.dyn.Resource(k8s.Volumes).Namespace(r.ns)
 	today := time.Now().UTC().Format(time.DateOnly)
 	have, err := vols.Get(ctx, m.Volume, metav1.GetOptions{})
+	state, why := nodeOpen, ""
+	if err == nil && r.bound.holds(have) {
+		if node := have.GetAnnotations()[annNode]; node != "" {
+			state, why = r.nodeOf(ctx, node)
+		}
+	}
 	switch {
-	case err == nil && r.bound.holds(have) && r.stranded(ctx, have):
+	case state == nodeShut:
+		// THE DISK'S NODE IS THERE AND TAKES NO PODS: cordoned, not ready, or short
+		// of disk. The disk is kept — it may be a tenant's work and the node may
+		// come back — and the lease is refused now, typed and retryable, instead of
+		// a pod that waits the whole start budget for the one node it can use.
+		return &unplaced{Node: have.GetAnnotations()[annNode], Disk: true, Why: why}
+	case state == nodeGone:
 		// THE DISK WENT WITH ITS NODE. Project disks are node-local, and the nodes
-		// sandboxes run on are autoscaled: when one is removed its disk is gone,
+		// sandboxes run on are autoscaled: when one is removed — or the autoscaler
+		// has marked it for removal (see nodeOf) — its disk is gone,
 		// while the claim still names that node, so every later pod for this
 		// project waits Pending for a machine that will not return and the lease
 		// times out — for this project, forever. The claim holds nothing now; it
@@ -1066,22 +1099,6 @@ func (r *runtime) ensureVolume(ctx context.Context, m Sandbox) error {
 // annNode is where the scheduler records the node a WaitForFirstConsumer claim
 // was bound for — the node its disk lives on.
 const annNode = "volume.kubernetes.io/selected-node"
-
-// stranded reports whether a project disk's node no longer exists.
-//
-// ONLY A NOT-FOUND COUNTS. A node that is NotReady, cordoned or being drained
-// still holds its disk and may come back; one the apiserver has no record of has
-// been removed, and its local disk with it. Any other answer — no permission, a
-// timeout — keeps the claim, because a claim released on a guess is a checkout
-// deleted on a guess.
-func (r *runtime) stranded(ctx context.Context, pvc *unstructured.Unstructured) bool {
-	node := pvc.GetAnnotations()[annNode]
-	if node == "" {
-		return false
-	}
-	_, err := r.dyn.Resource(k8s.Nodes).Get(ctx, node, metav1.GetOptions{})
-	return apierrors.IsNotFound(err)
-}
 
 // gone waits for a released claim to leave the apiserver. A claim is removed by
 // its protection finalizer after the delete returns, and a create in that window
@@ -1431,6 +1448,7 @@ func (r *runtime) podSpec(m Sandbox, cr cred) *unstructured.Unstructured {
 // being created (see creating).
 func (r *runtime) waitRunning(ctx context.Context, m Sandbox) error {
 	began := time.Now()
+	var asked time.Time
 	for {
 		obj, err := r.pods().Get(ctx, m.Pod, metav1.GetOptions{})
 		if err != nil {
@@ -1442,6 +1460,13 @@ func (r *runtime) waitRunning(ctx context.Context, m Sandbox) error {
 			return nil
 		case "Failed", "Succeeded":
 			return fmt.Errorf("pod %s is %s: %s", m.Pod, phase, podMessage(obj))
+		}
+		// Asked every two seconds, not every poll: it reads the disk and the node.
+		if time.Since(asked) >= 2*time.Second {
+			asked = time.Now()
+			if err := r.held(ctx, m, obj, time.Since(began)); err != nil {
+				return err
+			}
 		}
 		limit := r.startTimeout
 		if creating(obj) {
@@ -1483,13 +1508,28 @@ func creating(obj *unstructured.Unstructured) bool {
 // selector. Without it the caller gets a timeout and no reason, which is the
 // single most common way a sandbox outage becomes a two-hour investigation.
 func podMessage(obj *unstructured.Unstructured) string {
+	why := podReason(obj)
+	if node, _, _ := unstructured.NestedString(obj.Object, "spec", "nodeName"); node != "" {
+		why += " (node " + node + ")"
+	}
+	return why
+}
+
+// podReason is the most specific thing the cluster said, in that order: the
+// pod's own message, the scheduler's refusal, the container's waiting reason,
+// and only then any other condition. The Ready condition's "containers with
+// unready status: [sandbox]" is true of EVERY pod that is not running yet, so
+// read first it hid the reason that mattered — an image pull backing off, a
+// container that could not be created — behind one that says nothing
+// (hanzo-inc/cloud#1143, 2026-11-29).
+func podReason(obj *unstructured.Unstructured) string {
 	if msg, ok, _ := unstructured.NestedString(obj.Object, "status", "message"); ok && msg != "" {
 		return msg
 	}
 	conds, _, _ := unstructured.NestedSlice(obj.Object, "status", "conditions")
 	for _, raw := range conds {
 		cond, _ := raw.(map[string]any)
-		if cond["status"] == "False" {
+		if cond["type"] == "PodScheduled" && cond["status"] == "False" {
 			if msg, _ := cond["message"].(string); msg != "" {
 				return msg
 			}
@@ -1499,11 +1539,23 @@ func podMessage(obj *unstructured.Unstructured) string {
 	for _, raw := range statuses {
 		st, _ := raw.(map[string]any)
 		wait, _ := st["state"].(map[string]any)["waiting"].(map[string]any)
-		if msg, _ := wait["message"].(string); msg != "" {
+		reason, _ := wait["reason"].(string)
+		msg, _ := wait["message"].(string)
+		switch {
+		case reason != "" && msg != "":
+			return reason + ": " + msg
+		case msg != "":
 			return msg
-		}
-		if reason, _ := wait["reason"].(string); reason != "" {
+		case reason != "":
 			return reason
+		}
+	}
+	for _, raw := range conds {
+		cond, _ := raw.(map[string]any)
+		if cond["status"] == "False" {
+			if msg, _ := cond["message"].(string); msg != "" {
+				return msg
+			}
 		}
 	}
 	return "no reason reported"
