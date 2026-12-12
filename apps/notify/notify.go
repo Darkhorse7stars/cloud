@@ -352,6 +352,44 @@ func (s *service) fanout(ctx context.Context, org, channel, provider string, rec
 	return &notifyDelivery{Items: out}
 }
 
+// openProvider resolves and opens the delivery provider from the org's KMS
+// credentials without contacting the external provider yet.
+func (s *service) openProvider(ctx context.Context, org, channel, provider string, to []string) (string, notifier, error) {
+	svc := provider
+	if svc == "" {
+		var err error
+		if svc, err = s.pick(ctx, org, channel); err != nil {
+			return "", nil, err
+		}
+	}
+	creds := s.creds(ctx, org, svc)
+	n, err := open(svc, creds, to)
+	if err != nil {
+		return svc, nil, err
+	}
+	return svc, n, nil
+}
+
+// deliverWith invokes an already-opened notifier with optional plain-text
+// alternative and MIME headers.
+func deliverWith(ctx context.Context, n notifier, channel, subject, body, text string, headers map[string]string) (string, error) {
+	if a, ok := n.(alternative); ok && text != "" && channel == "email" {
+		a.Alternative(text)
+	}
+	if len(headers) > 0 && channel == "email" {
+		switch h := n.(type) {
+		case headed:
+			return "", h.SendWithHeaders(ctx, subject, body, headers)
+		case setter:
+			h.SetHeaders(headers)
+		}
+	}
+	if m, ok := n.(numbered); ok {
+		return m.SendWithID(ctx, subject, body)
+	}
+	return "", n.Send(ctx, subject, body)
+}
+
 // sendReal resolves the provider, constructs it from credentials, and delivers
 // synchronously. Returns the provider service name it used (for the audit log).
 //
@@ -359,33 +397,12 @@ func (s *service) fanout(ctx context.Context, org, channel, provider string, rec
 // carries one (every email provider wired here does); empty sends the body alone.
 // A provider that carries none still delivers the HTML, which holds every word.
 func (s *service) sendReal(ctx context.Context, org, channel, provider string, to []string, subject, body, text string, headers map[string]string) (svc, id string, err error) {
-	svc = provider
-	if svc == "" {
-		if svc, err = s.pick(ctx, org, channel); err != nil {
-			return "", "", err
-		}
-	}
-	creds := s.creds(ctx, org, svc)
-	n, err := open(svc, creds, to)
+	svc, n, err := s.openProvider(ctx, org, channel, provider, to)
 	if err != nil {
 		return svc, "", err
 	}
-	if a, ok := n.(alternative); ok && text != "" && channel == "email" {
-		a.Alternative(text)
-	}
-	if len(headers) > 0 && channel == "email" {
-		switch h := n.(type) {
-		case headed:
-			return svc, "", h.SendWithHeaders(ctx, subject, body, headers)
-		case setter:
-			h.SetHeaders(headers)
-		}
-	}
-	if m, ok := n.(numbered); ok {
-		id, err = m.SendWithID(ctx, subject, body)
-		return svc, id, err
-	}
-	return svc, "", n.Send(ctx, subject, body)
+	id, err = deliverWith(ctx, n, channel, subject, body, text, headers)
+	return svc, id, err
 }
 
 // headed is a provider that sends with extra MIME headers in one call

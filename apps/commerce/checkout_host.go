@@ -25,8 +25,9 @@ import (
 )
 
 const (
-	checkoutReleaseOrg = "hanzo"
-	checkoutReleaseNS  = "commerce"
+	checkoutReleaseOrg        = "hanzo"
+	checkoutReleaseNS         = "commerce"
+	checkoutMailCallerSubject = "service:commerce-checkout"
 )
 
 // Package hooks for deterministic tests; production always runs the real peer
@@ -42,17 +43,27 @@ var (
 // (automations_approvals) over the internal peer plane, bound strictly to the
 // tenant org (carried by the plane, never the payload), the scope
 // ("customer.message"), the exact message digest, and the per-order-message key.
-// Auto enforces the non-self human decider, single use (409 on replay) and expiry.
+// Auto enforces the non-self human decider, single use (409 on replay under a
+// different key) and expiry.
+//
+// Separation of approval receipt replay from external send retry:
+// Hanzo Auto intentionally replays the original signed receipt when Consume is
+// retried with the exact same Idempotency-Key (recovery/audit idempotency). That
+// receipt replay is NEVER permission to blindly retry an external mail send.
+// Commerce's fenced dispatch state machine (pending -> in_flight -> sent |
+// uncertain | refused) and Notify's sealed notify_keys store strictly gate
+// external provider calls so a crash, ambiguous timeout, or failed completion
+// checkpoint transitions to uncertain (held for reconciliation) rather than
+// blind-resending.
 //
 // Request raises nothing: an approval for this digest is a decision card a person
 // opens in Inbox (its continuation metadata carries "digest"), as before. It
 // returns the Key as the ref's ID and the digest it was asked about, which are
-// exactly what Consume presents to Auto, so a retry after a crash consumes the same
-// approval once.
+// exactly what Consume presents to Auto.
 //
 // Fail-closed: any missing org/scope/digest/key, refusal (403/404/409/410),
-// unsigned or mismatched receipt, or unavailable Auto plane is false, so zero
-// unapproved customer mail is ever sent.
+// unsigned or mismatched receipt (org, action, or payload hash), or unavailable
+// Auto plane is false, so zero unapproved customer mail is ever sent.
 type autoApprover struct{}
 
 func (autoApprover) Request(_ context.Context, org *commerceorg.Organization, r commercestore.ApprovalRequest) (commercestore.ApprovalRef, error) {
@@ -77,7 +88,7 @@ func consumeCustomerApproval(ctx context.Context, org *commerceorg.Organization,
 	if orgName == "" || action == "" || digest == "" || key == "" {
 		return false, nil
 	}
-	receipt, err := consumeAutoApproval(cloud.For(ctx, orgName), &client.ApprovalConsumeIn{
+	receipt, err := consumeAutoApproval(cloud.ForCaller(ctx, orgName, checkoutMailCallerSubject), &client.ApprovalConsumeIn{
 		Operation:      action,
 		Digest:         digest,
 		IdempotencyKey: key,
@@ -94,6 +105,9 @@ func consumeCustomerApproval(ctx context.Context, org *commerceorg.Organization,
 		return false, err
 	}
 	if receipt == nil || receipt.Status != "consumed" || receipt.OrgID != orgName || receipt.Action != action || strings.TrimSpace(receipt.Signature) == "" {
+		return false, nil
+	}
+	if ph := strings.TrimSpace(receipt.PayloadHash); ph != "" && ph != digest {
 		return false, nil
 	}
 	return true, nil

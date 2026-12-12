@@ -387,10 +387,12 @@ func Use(app *zip.App, deps cloud.Deps) error {
 	// merchant routes, private inventory, and mutations strictly authenticated.
 	commercemid.SetPublicStorefrontResolver(resolvePublicStorefrontOrg)
 
-	// Native checkout customer mail approval gate: every outbound customer
-	// confirmation or tracking message must consume ONE human approval in Hanzo
-	// Auto (automations_approvals) over the internal peer plane before sending.
+	// Native checkout customer mail approval gate and keyed delivery rail: every
+	// outbound customer confirmation or tracking message must consume ONE human
+	// approval in Hanzo Auto (automations_approvals) over the internal peer plane
+	// and dispatch with its deterministic Idempotency-Key through Hanzo Notify.
 	commercestore.Approvals = autoApprover{}
+	commercestore.SendOrderMailKeyed = (notifyMail{}).SendKeyed
 
 	// THE ONE GROUP the module's own route tables bind onto, at commerce's own
 	// root. Chain mirrors the standalone /v1 bundle: gated request context, host,

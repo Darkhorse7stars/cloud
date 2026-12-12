@@ -532,7 +532,7 @@ func init() {
 		Example: json.RawMessage(`{"id":"flow_1","folderId":"ops"}`),
 	})
 	zip.Describe("hanzo.ai/cloud/apps/auto POST /auto/approval/consume", zip.Doc{
-		Description: "Is the internal plane handler for client.AutoApprovalConsume.\nThe tenant comes strictly from cloud.Tenant(ctx), never from the payload.",
+		Description: "Is the internal plane handler for client.AutoApprovalConsume.\nBoth tenant and caller subject come strictly from the verified caller context\n(cloud.RequireCaller), never from payload fields or org-only anonymous contexts.",
 		Fields: map[string]string{
 			"ApprovalConsumeIn.actor":            "Actor is the requesting actor; used as defense-in-depth against self-approval.",
 			"ApprovalConsumeIn.approval":         "Approval is the server-issued approval id to consume. When omitted,\nOperation, Digest, and IdempotencyKey resolve the matching approved record\ninside the caller's acting organization.",

@@ -25,12 +25,13 @@ func init() {
 	})
 	zip.Describe("hanzo.ai/cloud/apps/notify POST /notify/send", zip.Doc{
 		Fields: map[string]string{
-			"Send.body":    "the message, sent verbatim; an email's body is HTML",
-			"Send.channel": "\"sms\" or \"email\"",
-			"Send.org":     "the tenant to send as; notify resolves ITS provider credential",
-			"Send.subject": "carried on email only",
-			"Send.text":    "email only: the same message as plain text, sent beside the HTML body",
-			"Send.to":      "phone number for sms, address for email",
+			"Send.body":            "the message, sent verbatim; an email's body is HTML",
+			"Send.channel":         "\"sms\" or \"email\"",
+			"Send.idempotency_key": "optional stable effect key enforced at-most-once via notify_keys (sdk/once)",
+			"Send.org":             "the tenant to send as; notify resolves ITS provider credential",
+			"Send.subject":         "carried on email only",
+			"Send.text":            "email only: the same message as plain text, sent beside the HTML body",
+			"Send.to":              "phone number for sms, address for email",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/notify POST /v1/notify/send", zip.Doc{

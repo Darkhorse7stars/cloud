@@ -1978,12 +1978,13 @@ type DirectoryChanges struct {
 // is deliberately absent — a caller able to name one could route another tenant's
 // message through an account it does not own.
 type Send struct {
-	Org     string `json:"org"`               // the tenant to send as; notify resolves ITS provider credential
-	Channel string `json:"channel"`           // "sms" or "email"
-	To      string `json:"to"`                // phone number for sms, address for email
-	Subject string `json:"subject,omitempty"` // carried on email only
-	Body    string `json:"body"`              // the message, sent verbatim; an email's body is HTML
-	Text    string `json:"text,omitempty"`    // email only: the same message as plain text, sent beside the HTML body
+	Org            string `json:"org"`                       // the tenant to send as; notify resolves ITS provider credential
+	Channel        string `json:"channel"`                   // "sms" or "email"
+	To             string `json:"to"`                        // phone number for sms, address for email
+	Subject        string `json:"subject,omitempty"`         // carried on email only
+	Body           string `json:"body"`                      // the message, sent verbatim; an email's body is HTML
+	Text           string `json:"text,omitempty"`            // email only: the same message as plain text, sent beside the HTML body
+	IdempotencyKey string `json:"idempotency_key,omitempty"` // optional stable effect key enforced at-most-once via notify_keys (sdk/once)
 }
 
 // ---- marketing.clearance ---------------------------------------------------
@@ -2581,7 +2582,8 @@ type Suggestion struct {
 // A delivery that FAILED is an error from the call, never a Sent with an empty
 // provider — that would read as success.
 type Sent struct {
-	Provider string `json:"provider"`
+	Provider  string `json:"provider"`
+	MessageID string `json:"message_id,omitempty"`
 }
 
 // ---- iam.approval ----------------------------------------------------------

@@ -4,11 +4,14 @@ package notify
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/once"
 	"zap-proto.io/zip"
 )
 
@@ -44,6 +47,17 @@ func exposeSend(s *service) {
 		zip.WithSummary("Deliver one message on the org's configured provider"))
 }
 
+// peerOnceRecord is the sealed receipt stored in notify_keys for a keyed
+// peer-plane send. Uncertain records a delivery that failed after contacting the
+// external provider so retries meet 409 idempotency_key_stuck instead of a
+// duplicate send.
+type peerOnceRecord struct {
+	Provider  string `json:"provider,omitempty"`
+	MessageID string `json:"message_id,omitempty"`
+	Uncertain bool   `json:"uncertain,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
 // send delivers one message and answers with the provider that carried it.
 //
 // It funnels into the SAME sendReal path the HTTP handler and every in-process
@@ -51,6 +65,12 @@ func exposeSend(s *service) {
 // provider is chosen or built. No suppression check runs here: this op carries
 // transactional mail — a verification code the person is waiting on — and the
 // opt-out decision belongs to the sender that owns the audience.
+//
+// When IdempotencyKey is supplied, notify enforces sealed at-most-once delivery
+// through notify_keys (sdk/once): repeats with the same request return the cached
+// provider receipt without contacting the provider again, changed payloads are
+// refused with 409, and ambiguous post-open failures or crashed in-flight claims
+// return 409 idempotency_key_stuck rather than blindly resending.
 //
 // Every field is required except the subject, and a missing one is refused rather
 // than defaulted. An empty org is the important one: notify resolves the provider
@@ -78,14 +98,57 @@ func send(ctx context.Context, s *service, in *client.Send) (*client.Sent, error
 		return nil, zip.Errorf(400, "notify: a body is required")
 	}
 
-	// provider "" lets notify pick the one whose credentials this org actually has
-	// configured in KMS — the whole reason the caller does not name one.
-	used, _, err := s.sendReal(ctx, org, channel, "", []string{to}, in.Subject, in.Body, in.Text, nil)
+	key, err := once.Clean("Idempotency-Key", in.IdempotencyKey)
 	if err != nil {
-		// A failed delivery is an error, never a Sent with an empty provider: the
-		// caller asked for a send, and reporting success for one that did not happen
-		// leaves a person waiting on a message that will never arrive.
-		return nil, fmt.Errorf("notify: send on %s for %s: %w", channel, org, err)
+		return nil, err
 	}
-	return &client.Sent{Provider: used}, nil
+	var headers map[string]string
+	if key != "" && channel == "email" {
+		headers = map[string]string{"X-Idempotency-Key": key}
+	}
+
+	if key == "" {
+		// Unkeyed peer send: preserve existing behavior.
+		used, msgID, err := s.sendReal(ctx, org, channel, "", []string{to}, in.Subject, in.Body, in.Text, nil)
+		if err != nil {
+			return nil, fmt.Errorf("notify: send on %s for %s: %w", channel, org, err)
+		}
+		return &client.Sent{Provider: used, MessageID: msgID}, nil
+	}
+
+	facts := once.Facts("peer", org, channel, to, in.Subject, in.Body, in.Text)
+	return once.Do(ctx, s.keys, sending, org, key, facts,
+		func(made string) (*client.Sent, error) {
+			var rec peerOnceRecord
+			if err := json.Unmarshal([]byte(made), &rec); err != nil {
+				return nil, zip.Errorf(http.StatusInternalServerError, "this message was sent and its answer could not be read")
+			}
+			if rec.Uncertain {
+				return nil, &zip.HTTPError{
+					Status: http.StatusConflict,
+					Code:   once.Stuck,
+					Msg:    "this message may or may not have been sent: prior provider attempt had an ambiguous outcome; reconcile before retrying under a new key",
+				}
+			}
+			return &client.Sent{Provider: rec.Provider, MessageID: rec.MessageID}, nil
+		},
+		func() (*client.Sent, string, error) {
+			used, n, err := s.openProvider(ctx, org, channel, "", []string{to})
+			if err != nil {
+				// Pre-dispatch failure before any provider call: empty made releases the claim.
+				return nil, "", fmt.Errorf("notify: send on %s for %s: %w", channel, org, err)
+			}
+			msgID, err := deliverWith(ctx, n, channel, in.Subject, in.Body, in.Text, headers)
+			if err != nil {
+				// Ambiguous post-open delivery failure: seal an uncertain sentinel so
+				// retries under the same key never trigger a duplicate provider send.
+				raw, _ := json.Marshal(peerOnceRecord{Provider: used, Uncertain: true, Error: err.Error()})
+				return nil, string(raw), fmt.Errorf("notify: send on %s for %s: %w", channel, org, err)
+			}
+			if msgID == "" {
+				msgID = newMessageID()
+			}
+			raw, _ := json.Marshal(peerOnceRecord{Provider: used, MessageID: msgID})
+			return &client.Sent{Provider: used, MessageID: msgID}, string(raw), nil
+		})
 }
