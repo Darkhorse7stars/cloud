@@ -21,8 +21,8 @@ func TestAutoApprovalConsumePeerPlane(t *testing.T) {
 
 	svc := &cloud.Service[state]{State: state{store: store}}
 	o := ops{s: svc}
-	ctxAcme := cloud.For(context.Background(), "solar-acme")
-	ctxBeta := cloud.For(context.Background(), "solar-beta")
+	ctxAcme := cloud.ForCaller(context.Background(), "solar-acme", "u-acme")
+	ctxBeta := cloud.ForCaller(context.Background(), "solar-beta", "u-beta")
 
 	seed := func(org, id, op, target, actor, decidedBy, digest, status string, expiresAt int64) {
 		t.Helper()
@@ -175,8 +175,8 @@ func TestAutoApprovalConsume_CustomerMessageInboxAndDigestBound(t *testing.T) {
 
 	svc := &cloud.Service[state]{State: state{store: store}}
 	o := ops{s: svc}
-	ctxCarbon := cloud.For(context.Background(), "carbon")
-	ctxOther := cloud.For(context.Background(), "other-store")
+	ctxCarbon := cloud.ForCaller(context.Background(), "carbon", "u-carbon")
+	ctxOther := cloud.ForCaller(context.Background(), "other-store", "u-other-store")
 
 	if got, err := validateDecisionScope(ScopeCustomerMessage); err != nil || got != ScopeCustomerMessage {
 		t.Fatalf("validateDecisionScope(%q) = (%q, %v), want admitted", ScopeCustomerMessage, got, err)
@@ -358,4 +358,85 @@ func TestAutoApprovalConsume_CustomerMessageInboxAndDigestBound(t *testing.T) {
 			t.Fatalf("wins=%d conflicts=%d, want 1/15", wins.Load(), conflicts.Load())
 		}
 	})
+}
+
+
+func TestAutoApprovalConsumeRequiresVerifiedCallerAndBindsReplay(t *testing.T) {
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer store.Close()
+
+	svc := &cloud.Service[state]{State: state{store: store}}
+	o := ops{s: svc}
+	soon := time.Now().Add(time.Hour).UnixMilli()
+	a, err := store.RequestApproval(context.Background(), Approval{
+		ID:            "appr-iam-1",
+		Org:           "solar-acme",
+		RunID:         "run-iam-1",
+		Step:          "gate",
+		Operation:     "solar.lead_to_pto.contract",
+		Actor:         "rep@acme.test",
+		Target:        "flows/wf-1/stages/contract",
+		ParamsDigest:  "sha256-iam-1",
+		Params:        "{}",
+		PolicyVersion: approvalPolicyVersion,
+		Approver:      "org:admin",
+		Reason:        "iam gate",
+		Created:       time.Now().Add(-time.Minute).UnixMilli(),
+		ExpiresAt:     soon,
+	})
+	if err != nil {
+		t.Fatalf("RequestApproval: %v", err)
+	}
+	if ok, err := store.DecideApproval(context.Background(), a, approvalApproved, "owner@acme.test", "", time.Now().UnixMilli(), approvalPolicyVersion, "sha256-iam-1"); err != nil || !ok {
+		t.Fatalf("DecideApproval: ok=%v err=%v", ok, err)
+	}
+
+	in := &client.ApprovalConsumeIn{
+		Approval:       "appr-iam-1",
+		Operation:      "solar.lead_to_pto.contract",
+		Target:         "flows/wf-1/stages/contract",
+		Digest:         "sha256-iam-1",
+		IdempotencyKey: "idem-iam-1",
+		ConsumerKey:    "idem-iam-1",
+	}
+
+	// 1. Org-only context with NO authenticated subject MUST fail 401.
+	if _, err := o.planeConsumeApproval(cloud.For(context.Background(), "solar-acme"), in); statusOf(err) != http.StatusUnauthorized {
+		t.Fatalf("org-only plane consume = %v, want 401", err)
+	}
+
+	// 2. Spoofed payload Principal conflicting with authenticated caller MUST fail 403.
+	spoof := *in
+	spoof.Principal = "u-spoofed"
+	if _, err := o.planeConsumeApproval(cloud.ForCaller(context.Background(), "solar-acme", "u-alice"), &spoof); statusOf(err) != http.StatusForbidden {
+		t.Fatalf("spoofed principal = %v, want 403", err)
+	}
+
+	// 3. Approver attempting to consume own approval as authenticated caller MUST fail 403.
+	if _, err := o.planeConsumeApproval(cloud.ForCaller(context.Background(), "solar-acme", "owner@acme.test"), in); statusOf(err) != http.StatusForbidden {
+		t.Fatalf("self-approving executor = %v, want 403", err)
+	}
+
+	// 4. Legitimate authenticated caller consumes and receives receipt stamped with u-alice.
+	r1, err := o.planeConsumeApproval(cloud.ForCaller(context.Background(), "solar-acme", "u-alice"), in)
+	if err != nil {
+		t.Fatalf("legitimate consume: %v", err)
+	}
+	if r1.Principal != "u-alice" {
+		t.Fatalf("receipt.Principal = %q, want u-alice", r1.Principal)
+	}
+
+	// 5. Same authenticated caller replaying same Idempotency-Key succeeds.
+	r2, err := o.planeConsumeApproval(cloud.ForCaller(context.Background(), "solar-acme", "u-alice"), in)
+	if err != nil || r2.ReceiptID != r1.ReceiptID {
+		t.Fatalf("same-subject replay = (%+v, %v), want %s", r2, err, r1.ReceiptID)
+	}
+
+	// 6. Different authenticated caller in SAME org replaying same Idempotency-Key MUST fail 403.
+	if _, err := o.planeConsumeApproval(cloud.ForCaller(context.Background(), "solar-acme", "u-bob"), in); statusOf(err) != http.StatusForbidden {
+		t.Fatalf("cross-subject replay = %v, want 403", err)
+	}
 }

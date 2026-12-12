@@ -37,7 +37,6 @@ func upstream() string {
 // when no caller Hanzo IAM bearer is present. In production, upstream calls
 // relay the caller's validated Hanzo IAM JWT bearer (Authorization: Bearer) so
 // flow.hanzo.ai executes as the signed-in caller via one IAM auth path.
-func key() string { return env.Or("FLOW_API_KEY", "") }
 
 const (
 	// timeout bounds a metadata call (projects, workflows, run records).
@@ -431,7 +430,7 @@ func (o ops) run(ctx context.Context, in *flowRun) (*flowResult, error) {
 	return o.runGatedOrDurable(ctx, in)
 }
 
-func (o ops) executeOwned(ctx context.Context, org, id string, raw json.RawMessage, in *flowRun) (*flowResult, error) {
+func (o ops) executeOwned(ctx context.Context, org, id string, raw json.RawMessage, in *flowRun, requiresApproval bool, versionDigest string) (*flowResult, error) {
 	// Unified hanzo.flow/v1 graphs execute natively in pure Go (dag.go) rather
 	// than proxying to the Python Langflow runner. Legacy Langflow graphs stay
 	// verbatim on the upstream /v1/run/{id}?stream=false path below.
@@ -466,6 +465,9 @@ func (o ops) executeOwned(ctx context.Context, org, id string, raw json.RawMessa
 	if err := o.gate(ctx); err != nil {
 		return nil, err
 	}
+	if requiresApproval && !strings.EqualFold(env.Or("FLOW_UPSTREAM_ENFORCES_REVISION", ""), "true") {
+		return nil, zip.ErrConflict("approval_revision_not_enforceable: protected workflows require an immutable hanzo.flow/v1 graph or a revision-enforcing runner")
+	}
 	body := map[string]any{"input_value": in.Input, "input_type": "chat", "output_type": "chat"}
 	if in.Session != "" {
 		body["session_id"] = in.Session
@@ -473,7 +475,14 @@ func (o ops) executeOwned(ctx context.Context, org, id string, raw json.RawMessa
 	if len(in.Tweaks) > 0 {
 		body["tweaks"] = json.RawMessage(in.Tweaks)
 	}
-	res, err := relay(ctx, http.MethodPost, "/v1/run/"+id+"?stream=false", body, timeoutRun)
+	if versionDigest != "" {
+		body["workflow_version_digest"] = versionDigest
+	}
+	runCtx := ctx
+	if versionDigest != "" {
+		runCtx = withExpectedVersionDigest(ctx, versionDigest)
+	}
+	res, err := relay(runCtx, http.MethodPost, "/v1/run/"+id+"?stream=false", body, timeoutRun)
 	if err != nil {
 		return nil, err // the run never ran; nothing is owed.
 	}
@@ -772,27 +781,31 @@ func isTransientStatus(status int) bool {
 	return status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
 }
 
-// sendOnce issues one upstream request to flow. When the caller carries a
-// validated Hanzo IAM JWT bearer, it relays Authorization: Bearer so flow
-// executes as the signed-in caller; if upstream refuses the relayed bearer
-// with 401/403 (e.g. sibling AlsoIssuers mismatch against upstream's configured
-// hanzo.ai issuer) and FLOW_API_KEY is configured, it falls back once to x-api-key
-// while preserving strict org isolation through the caller's validated org
-// project (folder_id).
-func sendOnce(ctx context.Context, method, path string, encoded []byte, to time.Duration) (int, []byte, error) {
-	_, bearer := flowCaller(ctx)
-	apiKey := key()
-	if bearer != "" {
-		st, data, err := sendWithAuth(ctx, method, path, encoded, to, "Bearer "+bearer, "")
-		if err == nil && (st == http.StatusUnauthorized || st == http.StatusForbidden) && apiKey != "" {
-			return sendWithAuth(ctx, method, path, encoded, to, "", apiKey)
-		}
-		return st, data, err
-	}
-	return sendWithAuth(ctx, method, path, encoded, to, "", apiKey)
+type expectedVersionDigestKey struct{}
+
+func withExpectedVersionDigest(ctx context.Context, digest string) context.Context {
+	return context.WithValue(ctx, expectedVersionDigestKey{}, digest)
 }
 
-func sendWithAuth(ctx context.Context, method, path string, encoded []byte, to time.Duration, authHeader, apiKey string) (int, []byte, error) {
+func expectedVersionDigestFrom(ctx context.Context) string {
+	v, _ := ctx.Value(expectedVersionDigestKey{}).(string)
+	return v
+}
+
+// sendOnce issues one upstream request to flow carrying ONLY the caller's
+// validated Hanzo IAM bearer credential. It NEVER substitutes an ambient
+// service API key on 401/403 or when no bearer is present: any upstream
+// authorization denial stays an authorization denial.
+func sendOnce(ctx context.Context, method, path string, encoded []byte, to time.Duration) (int, []byte, error) {
+	_, bearer := flowCaller(ctx)
+	authHeader := ""
+	if bearer != "" {
+		authHeader = "Bearer " + bearer
+	}
+	return sendWithAuth(ctx, method, path, encoded, to, authHeader)
+}
+
+func sendWithAuth(ctx context.Context, method, path string, encoded []byte, to time.Duration, authHeader string) (int, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, to)
 	defer cancel()
 	var rdr io.Reader
@@ -808,8 +821,9 @@ func sendWithAuth(ctx context.Context, method, path string, encoded []byte, to t
 	}
 	if authHeader != "" {
 		req.Header.Set("Authorization", authHeader)
-	} else if apiKey != "" {
-		req.Header.Set("x-api-key", apiKey)
+	}
+	if vdig := expectedVersionDigestFrom(ctx); vdig != "" {
+		req.Header.Set("If-Match", `"`+vdig+`"`)
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
@@ -843,7 +857,12 @@ func flowErr(status int, body []byte) error {
 	msg := detail(body)
 	switch {
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return zip.Errorf(http.StatusServiceUnavailable, "flow upstream refused the platform credential")
+		if msg == "" {
+			msg = http.StatusText(status)
+		}
+		return zip.Errorf(status, "%s", msg)
+	case status == http.StatusPreconditionFailed:
+		return zip.ErrConflict("workflow_revision_changed: upstream workflow changed after approval")
 	case status >= 500:
 		return zip.Errorf(http.StatusBadGateway, "flow upstream error: %s", msg)
 	default:

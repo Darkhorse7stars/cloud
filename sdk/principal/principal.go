@@ -629,6 +629,9 @@ func SubjectFrom(ctx context.Context) (string, bool) {
 	if s, ok := ctx.Value(subjectKey{}).(subject); ok {
 		return s.id, s.ok
 	}
+	if v, set := ctx.Value(validatedKey{}).(bool); set && !v {
+		return "", false
+	}
 	return strings.TrimSpace(zip.CallerOf(ctx).User), true
 }
 
@@ -646,8 +649,8 @@ func SubjectFrom(ctx context.Context) (string, bool) {
 // fact it reads was still parked by the one path tools/call does not pass
 // through, so the gate was unsatisfiable exactly where it was meant to work.
 func ValidatedFrom(ctx context.Context) bool {
-	if ok, _ := ctx.Value(validatedKey{}).(bool); ok {
-		return true
+	if ok, set := ctx.Value(validatedKey{}).(bool); set {
+		return ok
 	}
 	return strings.TrimSpace(zip.CallerOf(ctx).User) != ""
 }

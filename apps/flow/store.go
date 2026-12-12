@@ -56,6 +56,7 @@ func (s *flowStore) migrate() error {
 CREATE TABLE IF NOT EXISTS flow_runs (
   id                   TEXT PRIMARY KEY,
   org                  TEXT NOT NULL,
+  principal_user       TEXT NOT NULL DEFAULT '',
   workflow_id          TEXT NOT NULL,
   stage                TEXT NOT NULL DEFAULT '',
   opportunity_id       TEXT NOT NULL DEFAULT '',
@@ -84,6 +85,7 @@ CREATE INDEX IF NOT EXISTS ix_flow_runs_org_idem
 CREATE TABLE IF NOT EXISTS flow_idempotency (
   org            TEXT NOT NULL,
   idem_key       TEXT NOT NULL,
+  principal_user TEXT NOT NULL DEFAULT '',
   workflow_id    TEXT NOT NULL,
   stage          TEXT NOT NULL DEFAULT '',
   payload_digest TEXT NOT NULL,
@@ -114,6 +116,18 @@ CREATE TABLE IF NOT EXISTS flow_idempotency (
 				return fmt.Errorf("flow migrate recreate stage index: %w", err)
 			}
 		}
+		// Ensure principal_user exists on pre-existing flow_runs and flow_idempotency tables.
+		for _, tbl := range []string{"flow_runs", "flow_idempotency"} {
+			hasCol, herr := d.HasColumn(ctx, tx, tbl, "principal_user")
+			if herr != nil {
+				return fmt.Errorf("flow migrate check %s.principal_user: %w", tbl, herr)
+			}
+			if !hasCol {
+				if _, err := tx.ExecContext(ctx, `ALTER TABLE `+tbl+` ADD COLUMN principal_user TEXT NOT NULL DEFAULT ''`); err != nil {
+					return fmt.Errorf("flow migrate add %s.principal_user: %w", tbl, err)
+				}
+			}
+		}
 		return nil
 	})
 }
@@ -121,6 +135,7 @@ CREATE TABLE IF NOT EXISTS flow_idempotency (
 type durableFlowRun struct {
 	ID                 string `json:"id"`
 	Org                string `json:"org_id"`
+	PrincipalUser      string `json:"principal_user,omitempty"`
 	WorkflowID         string `json:"workflow_id"`
 	Stage              string `json:"stage,omitempty"`
 	OpportunityID      string `json:"opportunity_id,omitempty"`
@@ -140,48 +155,55 @@ type durableFlowRun struct {
 }
 
 type flowIdemClaim struct {
-	fresh            bool
-	replayed         bool
-	conflictMismatch bool
-	conflictInFlight bool
-	responseJSON     string
+	fresh             bool
+	replayed          bool
+	conflictPrincipal bool
+	conflictMismatch  bool
+	conflictInFlight  bool
+	claimedRunID      string
+	responseJSON      string
 }
 
-// ClaimIdempotency atomically claims (org, idemKey) with exact payloadDigest.
+// ClaimIdempotency atomically claims (org, idemKey) bound to principalUser,
+// workflowID, stage, payloadDigest, and runID. A different authenticated caller
+// attempting to replay another subject's Idempotency-Key fails closed (403).
 // Empty idemKey is never stored or matched (no missing-key wildcard).
-func (s *flowStore) ClaimIdempotency(ctx context.Context, org, idemKey, workflowID, stage, payloadDigest string) (flowIdemClaim, error) {
+func (s *flowStore) ClaimIdempotency(ctx context.Context, org, principalUser, idemKey, workflowID, stage, payloadDigest, runID string) (flowIdemClaim, error) {
 	if idemKey == "" {
 		return flowIdemClaim{fresh: true}, nil
 	}
-	if err := dialect.Text(org, idemKey, workflowID, stage, payloadDigest); err != nil {
+	if err := dialect.Text(org, principalUser, idemKey, workflowID, stage, payloadDigest, runID); err != nil {
 		return flowIdemClaim{}, fmt.Errorf("claim idempotency: %w", err)
 	}
 	now := time.Now().UnixMilli()
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO flow_idempotency (org,idem_key,workflow_id,stage,payload_digest,run_id,response_json,state,created_at,updated_at)
-VALUES ($1,$2,$3,$4,$5,'','', $6,$7,$8)
+		`INSERT INTO flow_idempotency (org,idem_key,principal_user,workflow_id,stage,payload_digest,run_id,response_json,state,created_at,updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,'',$8,$9,$10)
 ON CONFLICT(org, idem_key) DO NOTHING`,
-		org, idemKey, workflowID, stage, payloadDigest, idemStateInFlight, now, now)
+		org, idemKey, principalUser, workflowID, stage, payloadDigest, runID, idemStateInFlight, now, now)
 	if err != nil {
 		return flowIdemClaim{}, fmt.Errorf("claim idempotency: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 1 {
-		return flowIdemClaim{fresh: true}, nil
+		return flowIdemClaim{fresh: true, claimedRunID: runID}, nil
 	}
-	var existingWF, existingStage, existingDigest, existingResp, existingState string
+	var existingPrincipal, existingWF, existingStage, existingDigest, existingRunID, existingResp, existingState string
 	err = s.db.QueryRowContext(ctx,
-		`SELECT workflow_id,stage,payload_digest,response_json,state FROM flow_idempotency WHERE org=$1 AND idem_key=$2`,
-		org, idemKey).Scan(&existingWF, &existingStage, &existingDigest, &existingResp, &existingState)
+		`SELECT principal_user,workflow_id,stage,payload_digest,run_id,response_json,state FROM flow_idempotency WHERE org=$1 AND idem_key=$2`,
+		org, idemKey).Scan(&existingPrincipal, &existingWF, &existingStage, &existingDigest, &existingRunID, &existingResp, &existingState)
 	if err != nil {
 		return flowIdemClaim{}, fmt.Errorf("read idempotency: %w", err)
+	}
+	if existingPrincipal != principalUser {
+		return flowIdemClaim{conflictPrincipal: true}, nil
 	}
 	if existingWF != workflowID || existingStage != stage || existingDigest != payloadDigest {
 		return flowIdemClaim{conflictMismatch: true}, nil
 	}
 	if existingState == idemStateSettled {
-		return flowIdemClaim{replayed: true, responseJSON: existingResp}, nil
+		return flowIdemClaim{replayed: true, claimedRunID: existingRunID, responseJSON: existingResp}, nil
 	}
-	return flowIdemClaim{conflictInFlight: true}, nil
+	return flowIdemClaim{conflictInFlight: true, claimedRunID: existingRunID}, nil
 }
 
 func (s *flowStore) SettleIdempotency(ctx context.Context, org, idemKey, runID, responseJSON string) error {
@@ -210,7 +232,7 @@ func (s *flowStore) ReleaseIdempotency(ctx context.Context, org, idemKey string)
 // partial index ux_flow_runs_stage(org, workflow_id, stage). Returns (false, nil)
 // if an active or completed run already exists for that workflow stage.
 func (s *flowStore) ReserveStageRun(ctx context.Context, rec durableFlowRun) (bool, error) {
-	if err := dialect.Text(rec.ID, rec.Org, rec.WorkflowID, rec.Stage, rec.OpportunityID, rec.PersonID,
+	if err := dialect.Text(rec.ID, rec.Org, rec.PrincipalUser, rec.WorkflowID, rec.Stage, rec.OpportunityID, rec.PersonID,
 		rec.Action, rec.ObjectType, rec.ObjectID, rec.ApprovalID, rec.ApprovalReceiptID,
 		rec.IdempotencyKey, rec.FlowIdempotencyKey, rec.PayloadHash, rec.Status, rec.ResponseJSON); err != nil {
 		return false, fmt.Errorf("reserve stage run: %w", err)
@@ -221,9 +243,9 @@ func (s *flowStore) ReserveStageRun(ctx context.Context, rec durableFlowRun) (bo
 	}
 	rec.UpdatedAt = now
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO flow_runs (id,org,workflow_id,stage,opportunity_id,person_id,action,object_type,object_id,approval_id,approval_receipt_id,idempotency_key,flow_idempotency_key,payload_hash,status,response_json,created_at,updated_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
-		rec.ID, rec.Org, rec.WorkflowID, rec.Stage, rec.OpportunityID, rec.PersonID,
+		`INSERT INTO flow_runs (id,org,principal_user,workflow_id,stage,opportunity_id,person_id,action,object_type,object_id,approval_id,approval_receipt_id,idempotency_key,flow_idempotency_key,payload_hash,status,response_json,created_at,updated_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+		rec.ID, rec.Org, rec.PrincipalUser, rec.WorkflowID, rec.Stage, rec.OpportunityID, rec.PersonID,
 		rec.Action, rec.ObjectType, rec.ObjectID, rec.ApprovalID, rec.ApprovalReceiptID,
 		rec.IdempotencyKey, rec.FlowIdempotencyKey, rec.PayloadHash, rec.Status, rec.ResponseJSON,
 		rec.CreatedAt, rec.UpdatedAt)
@@ -258,27 +280,27 @@ func (s *flowStore) RecordApprovalConsumed(ctx context.Context, org, runID, appr
 	return err
 }
 
-// FindSettledRunByIdemKey looks up a completed/succeeded durable run matching
-// (org, workflowID, idemKey) so crash recovery between CompleteStageRun and
-// SettleIdempotency returns the exact persisted response without re-execution.
-func (s *flowStore) FindSettledRunByIdemKey(ctx context.Context, org, workflowID, idemKey string) (string, string, bool, error) {
-	if idemKey == "" {
-		return "", "", false, nil
+// FindSettledRunByClaim looks up ONLY the exact claimed run bound to
+// (org, runID, principalUser, workflowID, stage, payloadDigest) so crash
+// recovery between CompleteStageRun and SettleIdempotency never matches
+// caller-supplied body aliases or another principal's run.
+func (s *flowStore) FindSettledRunByClaim(ctx context.Context, org, runID, principalUser, workflowID, stage, payloadDigest string) (string, bool, error) {
+	if runID == "" || principalUser == "" {
+		return "", false, nil
 	}
-	var runID, resp string
+	var resp string
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, response_json FROM flow_runs
-WHERE org=$1 AND workflow_id=$2 AND (flow_idempotency_key=$3 OR idempotency_key=$3)
-  AND status IN ($4, $5) AND response_json <> ''
-ORDER BY created_at DESC LIMIT 1`,
-		org, workflowID, idemKey, runStatusSucceeded, runStatusCompleted).Scan(&runID, &resp)
+		`SELECT response_json FROM flow_runs
+WHERE id=$1 AND org=$2 AND principal_user=$3 AND workflow_id=$4 AND stage=$5 AND payload_hash=$6
+  AND status IN ($7, $8) AND response_json <> ''`,
+		runID, org, principalUser, workflowID, stage, payloadDigest, runStatusSucceeded, runStatusCompleted).Scan(&resp)
 	if err == sql.ErrNoRows {
-		return "", "", false, nil
+		return "", false, nil
 	}
 	if err != nil {
-		return "", "", false, fmt.Errorf("find settled run: %w", err)
+		return "", false, fmt.Errorf("find settled run by claim: %w", err)
 	}
-	return runID, resp, true, nil
+	return resp, true, nil
 }
 
 func (s *flowStore) ReleaseStageRun(ctx context.Context, org, runID string) {

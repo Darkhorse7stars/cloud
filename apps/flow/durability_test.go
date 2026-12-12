@@ -81,7 +81,7 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	t.Setenv("FLOW_UPSTREAM", srv.URL)
-	t.Setenv("FLOW_API_KEY", "svc-key-test")
+	t.Setenv("FLOW_UPSTREAM_ENFORCES_REVISION", "true")
 
 	// Deterministic in-test server-authoritative approval ledger standing in for
 	// apps/auto's peer plane (real cross-app plane test lives in internal/host).
@@ -132,12 +132,32 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 	app := mountFlowApp(t, dataDir)
 
 	// Create gated workflow for solar-acme and separate workflow for solar-beta.
+	ungatedBody, _ := json.Marshal(map[string]any{
+		"name": "solar-qualification-only",
+		"data": map[string]any{
+			"nodes": []any{},
+			"edges": []any{},
+		},
+	})
+	st, createdUngated := doFlowReq(t, app, http.MethodPost, "/v1/flow/workflows", "u-acme", "solar-acme", "", string(ungatedBody))
+	if st != http.StatusOK && st != http.StatusCreated {
+		t.Fatalf("create ungated workflow = %d %s", st, createdUngated)
+	}
+	var wfUngated struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal([]byte(createdUngated), &wfUngated)
+
 	wfBody, _ := json.Marshal(map[string]any{
 		"name": "solar-lead-to-pto",
 		"data": map[string]any{
 			"nodes":        []any{},
 			"edges":        []any{},
 			"gated_stages": []string{"customer_approval", "contract", "utility_approval", "pto"},
+			"stage_actions": map[string]string{
+				"contract": "solar.lead_to_pto.contract",
+				"pto":      "solar.lead_to_pto.pto",
+			},
 		},
 	})
 	st, createdAcme := doFlowReq(t, app, http.MethodPost, "/v1/flow/workflows", "u-acme", "solar-acme", "", string(wfBody))
@@ -162,7 +182,7 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 	//    different payload under same key (409), and rejects new/empty key for
 	//    same stage (409).
 	qualPayload, _ := json.Marshal(map[string]any{
-		"workflow":             wfAcme.ID,
+		"workflow":             wfUngated.ID,
 		"stage":                "qualification",
 		"opportunity_id":       "opp-1",
 		"idempotency_key":      "stage-qual-1",
@@ -181,7 +201,7 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 
 	// Same key + different payload -> 409 Conflict.
 	diffPayload, _ := json.Marshal(map[string]any{
-		"workflow":       wfAcme.ID,
+		"workflow":       wfUngated.ID,
 		"stage":          "qualification",
 		"opportunity_id": "opp-1",
 		"input":          "a different input",
@@ -229,19 +249,13 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 
 	// The approval binds the server's digest of exactly what the contract stage
 	// executes; the approver saw that and nothing else.
-	ctrDigest := flowRunPayloadDigest(wfAcme.ID, json.RawMessage(createdAcme), &flowRun{
-		Stage:         "contract",
-		OpportunityID: "opp-1",
-		Action:        "solar.lead_to_pto.contract",
-		Object:        &flowObject{Type: "opportunities", ID: "opp-1"},
-	})
+	ctrDigest := ComputeExecutionDigest(wfAcme.ID, json.RawMessage(createdAcme), "", "", nil, "contract", "opp-1", "", "solar.lead_to_pto.contract", "opportunities", "opp-1")
 	ctrTarget := "flows/" + wfAcme.ID + "/stages/contract/objects/opportunities/opp-1"
 	apprMu.Lock()
 	apprs["apr-expired"] = &mockAppr{org: "solar-acme", action: "solar.lead_to_pto.contract", target: ctrTarget, digest: ctrDigest, expired: true}
 	apprs["apr-valid"] = &mockAppr{org: "solar-acme", action: "solar.lead_to_pto.contract", target: ctrTarget, digest: ctrDigest}
 	apprs["apr-other-input"] = &mockAppr{org: "solar-acme", action: "solar.lead_to_pto.contract", target: ctrTarget,
-		digest: flowRunPayloadDigest(wfAcme.ID, json.RawMessage(createdAcme), &flowRun{Stage: "contract", OpportunityID: "opp-1", Action: "solar.lead_to_pto.contract",
-			Object: &flowObject{Type: "opportunities", ID: "opp-1"}, Input: "what the approver did not see"})}
+		digest: ComputeExecutionDigest(wfAcme.ID, json.RawMessage(createdAcme), "what the approver did not see", "", nil, "contract", "opp-1", "", "solar.lead_to_pto.contract", "opportunities", "opp-1")}
 	apprMu.Unlock()
 
 	// An approval of different parameters does not release this run (409).
@@ -356,7 +370,7 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 
 	// 5. GET /v1/flow/runs exact reconciliation query survives restart (never wildcard!).
 	st, listBody := doFlowReq(t, restarted, http.MethodGet,
-		"/v1/flow/runs?workflow="+wfAcme.ID+"&opportunity_id=opp-1&idempotency_key=flow-qual-1",
+		"/v1/flow/runs?workflow="+wfUngated.ID+"&opportunity_id=opp-1&idempotency_key=flow-qual-1",
 		"u-acme", "solar-acme", "", "")
 	if st != http.StatusOK {
 		t.Fatalf("GET /v1/flow/runs after restart = %d %s", st, listBody)

@@ -438,8 +438,8 @@ func TestCredentialRidesUpstreamOnly(t *testing.T) {
 		t.Fatal("no upstream calls recorded")
 	}
 	for _, c := range f.calls {
-		if c.apikey != "svc-key-test" {
-			t.Errorf("upstream %s %s carried x-api-key %q, want the platform credential", c.method, c.path, c.apikey)
+		if c.apikey != "" {
+			t.Errorf("upstream %s %s leaked prohibited x-api-key %q; FLOW_API_KEY substitution must not occur", c.method, c.path, c.apikey)
 		}
 	}
 	if strings.Contains(body, "svc-key-test") {
@@ -449,17 +449,21 @@ func TestCredentialRidesUpstreamOnly(t *testing.T) {
 
 // An upstream that refuses the platform credential is a deployment fault: the
 // caller sees 503, never a 401/403 that would read as their own auth failing.
-func TestUpstreamCredentialRefusalIs503(t *testing.T) {
+func TestUpstreamAuthDenialStaysDenial(t *testing.T) {
 	app, f := harness(t)
 	f.mu.Lock()
 	f.deny = true
 	f.mu.Unlock()
 	status, body := do(t, app, http.MethodGet, "/v1/flow/workflows", "u1", "acme", "")
-	if status != http.StatusServiceUnavailable {
-		t.Fatalf("credential refusal surfaced as %d (%s), want 503", status, body)
+	if status != http.StatusUnauthorized {
+		t.Fatalf("upstream 401 surfaced as %d (%s), want 401", status, body)
 	}
-	if strings.Contains(body, "Invalid API key") {
-		t.Errorf("upstream credential detail leaked to the caller: %s", body)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.calls {
+		if c.apikey != "" {
+			t.Errorf("upstream 401 triggered prohibited x-api-key %q", c.apikey)
+		}
 	}
 }
 
@@ -772,37 +776,20 @@ func TestConcurrentProjectResolutionDoesNotBlockCachedOrg(t *testing.T) {
 // https://hanzo.id vs https://hanzo.ai) with 401 and FLOW_API_KEY is set,
 // cloud must fall back cleanly to x-api-key instead of returning 503 to /flow
 // users, while still scoping all reads/writes to the caller's validated org.
-func TestCallerBearerRefusedFallsBackToPlatformAPIKey(t *testing.T) {
+func TestCallerBearerRefusedNeverFallsBackToAPIKey(t *testing.T) {
 	var mu sync.Mutex
-	var sawBearer401, sawAPIKey200 bool
+	var calls int
+	var sawAPIKey bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		calls++
 		w.Header().Set("Content-Type", "application/json")
-		if r.Header.Get("Authorization") != "" {
-			sawBearer401 = true
-			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"detail":"Could not validate credentials"}`))
-			return
+		if r.Header.Get("x-api-key") != "" {
+			sawAPIKey = true
 		}
-		if r.Header.Get("x-api-key") != "svc-fallback-key" {
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(`{"detail":"Invalid API key"}`))
-			return
-		}
-		sawAPIKey200 = true
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/projects/":
-			_, _ = w.Write([]byte(`[{"id":"proj-org","name":"ericliu612"}]`))
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/flows/":
-			if got := r.URL.Query().Get("folder_id"); got != "proj-org" {
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			_, _ = w.Write([]byte(`{"items":[],"total":0,"page":1,"size":50,"pages":0}`))
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"detail":"Could not validate credentials"}`))
 	}))
 	t.Cleanup(srv.Close)
 
@@ -826,12 +813,12 @@ func TestCallerBearerRefusedFallsBackToPlatformAPIKey(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (body=%s)", resp.StatusCode, body)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401 denial preserved (body=%s)", resp.StatusCode, body)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if !sawBearer401 || !sawAPIKey200 {
-		t.Fatalf("expected bearer 401 (%v) followed by x-api-key fallback (%v)", sawBearer401, sawAPIKey200)
+	if sawAPIKey || calls != 1 {
+		t.Fatalf("expected exactly 1 bearer call with zero x-api-key fallback, got calls=%d sawAPIKey=%v", calls, sawAPIKey)
 	}
 }

@@ -27,13 +27,17 @@ func exposeApprovalConsume(o ops) {
 }
 
 // planeConsumeApproval is the internal plane handler for client.AutoApprovalConsume.
-// The tenant comes strictly from cloud.Tenant(ctx), never from the payload.
+// Both tenant and caller subject come strictly from the verified caller context
+// (cloud.RequireCaller), never from payload fields or org-only anonymous contexts.
 func (o ops) planeConsumeApproval(ctx context.Context, in *client.ApprovalConsumeIn) (*client.ApprovalConsumeOut, error) {
-	org, ok := cloud.Tenant(ctx)
-	if !ok || org == "" {
-		return nil, zip.ErrForbidden("auto: no org on the call")
+	org, callerSubject, err := cloud.RequireCaller(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return o.consumeApprovalCore(ctx, org, in)
+	if stated := strings.TrimSpace(in.Principal); stated != "" && stated != callerSubject {
+		return nil, zip.ErrForbidden("approval_principal_mismatch: payload principal does not match authenticated caller")
+	}
+	return o.consumeApprovalCore(ctx, org, callerSubject, in)
 }
 
 func isMachineActor(actor string) bool {
@@ -60,6 +64,7 @@ func signApprovalReceipt(org string, r *client.ApprovalConsumeOut) string {
 		WorkflowID    string `json:"workflow_id"`
 		Action        string `json:"action"`
 		PayloadHash   string `json:"payload_hash"`
+		Principal     string `json:"principal"`
 		Actor         string `json:"actor"`
 		RequestedBy   string `json:"requested_by"`
 		ConsumedAt    string `json:"consumed_at"`
@@ -71,6 +76,7 @@ func signApprovalReceipt(org string, r *client.ApprovalConsumeOut) string {
 		WorkflowID:    r.WorkflowID,
 		Action:        r.Action,
 		PayloadHash:   r.PayloadHash,
+		Principal:     r.Principal,
 		Actor:         r.Actor,
 		RequestedBy:   r.RequestedBy,
 		ConsumedAt:    r.ConsumedAt,
@@ -80,7 +86,7 @@ func signApprovalReceipt(org string, r *client.ApprovalConsumeOut) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (o ops) consumeApprovalCore(ctx context.Context, org string, in *client.ApprovalConsumeIn) (*client.ApprovalConsumeOut, error) {
+func (o ops) consumeApprovalCore(ctx context.Context, org, callerSubject string, in *client.ApprovalConsumeIn) (*client.ApprovalConsumeOut, error) {
 	id := strings.TrimSpace(in.Approval)
 	op := strings.TrimSpace(in.Operation)
 	target := strings.TrimSpace(in.Target)
@@ -144,16 +150,23 @@ func (o ops) consumeApprovalCore(ctx context.Context, org string, in *client.App
 		if reqActor := strings.TrimPrefix(strings.TrimSpace(in.Actor), "human:"); reqActor != "" && strings.EqualFold(decider, reqActor) {
 			return nil, zip.ErrForbidden("self_or_machine_approval_forbidden: approver cannot self-approve execution")
 		}
+		if callerNorm := strings.TrimPrefix(strings.TrimSpace(callerSubject), "human:"); callerNorm != "" && strings.EqualFold(decider, callerNorm) {
+			return nil, zip.ErrForbidden("self_or_machine_approval_forbidden: authenticated executor cannot consume own approval")
+		}
 	}
 
 	now := time.Now().UTC()
 	nowMs := now.UnixMilli()
 
-	// If already consumed: allow idempotent replay ONLY for exact non-empty Idempotency-Key.
+	// If already consumed: allow idempotent replay ONLY for exact non-empty
+	// Idempotency-Key AND matching authenticated subject, org, operation, and digest.
 	if a.Status == approvalConsumed || a.ConsumedBy != "" {
 		if idemKey != "" && a.ConsumedBy == idemKey && a.ConsumedReceipt != "" {
 			var prev client.ApprovalConsumeOut
 			if json.Unmarshal([]byte(a.ConsumedReceipt), &prev) == nil && prev.Status == approvalConsumed {
+				if prev.Principal == "" || prev.Principal != callerSubject || prev.OrgID != org || prev.Action != op || prev.PayloadHash != a.ParamsDigest {
+					return nil, zip.ErrForbidden("approval_replay_principal_mismatch: consumed receipt belongs to a different authenticated caller or execution")
+				}
 				return &prev, nil
 			}
 		}
@@ -198,7 +211,7 @@ func (o ops) consumeApprovalCore(ctx context.Context, org string, in *client.App
 		WorkflowID:    wfID,
 		Action:        a.Operation,
 		PayloadHash:   a.ParamsDigest,
-		Principal:     strings.TrimSpace(in.Principal),
+		Principal:     callerSubject,
 		Actor:         a.DecidedBy,
 		ActorKind:     "person",
 		RequestedBy:   a.Actor,
@@ -229,6 +242,9 @@ func (o ops) consumeApprovalCore(ctx context.Context, org string, in *client.App
 		if idemKey != "" && cur.ConsumedBy == idemKey && cur.ConsumedReceipt != "" {
 			var prev client.ApprovalConsumeOut
 			if json.Unmarshal([]byte(cur.ConsumedReceipt), &prev) == nil && prev.Status == approvalConsumed {
+				if prev.Principal == "" || prev.Principal != callerSubject || prev.OrgID != org || prev.Action != op || prev.PayloadHash != a.ParamsDigest {
+					return nil, zip.ErrForbidden("approval_replay_principal_mismatch: consumed receipt belongs to a different authenticated caller or execution")
+				}
 				return &prev, nil
 			}
 		}

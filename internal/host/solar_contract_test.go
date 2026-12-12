@@ -124,7 +124,7 @@ func TestSolarCloudDurableContractEndToEnd(t *testing.T) {
 	srv := httptest.NewServer(up)
 	t.Cleanup(srv.Close)
 	t.Setenv("FLOW_UPSTREAM", srv.URL)
-	t.Setenv("FLOW_API_KEY", "svc-key-test")
+	t.Setenv("FLOW_UPSTREAM_ENFORCES_REVISION", "true")
 
 	dataDir := t.TempDir()
 	t.Setenv("CLOUD_DATA_DIR", dataDir)
@@ -236,6 +236,10 @@ func TestSolarCloudDurableContractEndToEnd(t *testing.T) {
 			"nodes":        []any{},
 			"edges":        []any{},
 			"gated_stages": []string{"customer_approval", "contract", "utility_approval", "pto"},
+			"stage_actions": map[string]string{
+				"contract": "solar.lead_to_pto.contract",
+				"pto":      "solar.lead_to_pto.pto",
+			},
 		},
 	}
 	code, rawAcmeWF := doHostJSON(t, app, http.MethodPost, "/v1/flow/workflows", "solar-acme", "u-acme", "", wfSpec)

@@ -196,6 +196,7 @@ func Plane() *zip.App {
 	if planeApp.app == nil {
 		BindRuntimeDir()
 		planeApp.app = zip.New(zip.Config{AppName: "plane", SocketMode: planeMode})
+		planeApp.app.Use(planeIdentityMiddleware())
 	}
 	return planeApp.app
 }
@@ -350,7 +351,78 @@ func awaitSocket(path string, errs <-chan error, within time.Duration) error {
 // issued when an org opens, a meter that debits after the response has gone
 // out. See [plane.For] — this is that function, not a second one, so a caller
 // below the cloud import edge states the tenant exactly the same way.
-func For(ctx context.Context, org string) context.Context { return plane.For(ctx, org) }
+func For(ctx context.Context, org string) context.Context {
+	if who := zip.CallerOf(ctx); strings.TrimSpace(who.User) == "" {
+		if sub, ok := principal.SubjectFrom(ctx); ok && strings.TrimSpace(sub) != "" {
+			who.User = strings.TrimSpace(sub)
+			ctx = zip.WithCaller(ctx, who)
+		} else if c, ok := Request(ctx); ok && strings.TrimSpace(c.User()) != "" {
+			who.User = strings.TrimSpace(c.User())
+			ctx = zip.WithCaller(ctx, who)
+		}
+	}
+	return plane.For(ctx, org)
+}
+
+// ForCaller constructs a per-call plane context carrying an explicit authenticated
+// subject (human or workload identity) and tenant org. Sensitive plane operations
+// (such as approval consumption) require both org and subject and refuse org-only
+// contexts without an identity.
+func ForCaller(ctx context.Context, org, subject string) context.Context {
+	who := zip.CallerOf(ctx)
+	org = strings.TrimSpace(org)
+	subject = strings.TrimSpace(subject)
+	if org != who.Org {
+		who.OrgAdmin = false
+	}
+	who.Org = org
+	who.User = subject
+	return zip.WithCaller(ctx, who)
+}
+
+// RequireCaller returns the verified tenant org and authenticated subject (human
+// or workload identity) for a sensitive plane operation. Unlike Tenant, it refuses
+// org-only contexts that carry no authenticated subject with 401 Unauthorized.
+func RequireCaller(ctx context.Context) (org, subject string, err error) {
+	if actOrg, aerr := principal.Acting(ctx); aerr == nil {
+		sub, ok := principal.SubjectFrom(ctx)
+		sub = strings.TrimSpace(sub)
+		if !ok || sub == "" {
+			if c, hasReq := Request(ctx); hasReq {
+				sub = strings.TrimSpace(c.User())
+			}
+		}
+		if sub == "" {
+			return "", "", principal.Unauthenticated()
+		}
+		return actOrg, sub, nil
+	}
+	if _, onRequest := Request(ctx); onRequest {
+		return "", "", principal.RefusedFrom(ctx)
+	}
+	who := Who(ctx)
+	sub := strings.TrimSpace(who.User)
+	if sub == "" {
+		return "", "", principal.Unauthenticated()
+	}
+	org = strings.TrimSpace(who.Org)
+	if !principal.NamesOrg(org) {
+		return "", "", zip.ErrForbidden("an org scope is required")
+	}
+	return org, sub, nil
+}
+
+// planeIdentityMiddleware enforces per-invocation tenant syntax checks on the
+// internal peer plane without storing mutable caller state on pooled connections.
+func planeIdentityMiddleware() zip.Handler {
+	return func(c *zip.Ctx) error {
+		org := strings.TrimSpace(c.Org())
+		if org != "" && !principal.NamesOrg(org) {
+			return zip.ErrForbidden("invalid tenant org on plane call")
+		}
+		return c.Continue()
+	}
+}
 
 // Who reads the principal a plane op is acting for. A handler that needs
 // authority refuses an empty org rather than treating it as permission.
