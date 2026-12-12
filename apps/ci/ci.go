@@ -142,6 +142,11 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	g.Get("/releases", o.releases)
 	g.Get("/events", o.listEvents)
 	g.Post("/events/run-completed", o.ingestRunCompleted)
+	g.Post("/dependencies", o.declareDependency)
+	g.Get("/dependencies", o.listDependencies)
+	g.Get("/ledger", o.genesisLedger)
+	g.Post("/attestations", o.attest)
+	g.Get("/provenance", o.imageProvenance)
 }
 
 type ops struct{ s *cloud.Service[state] }

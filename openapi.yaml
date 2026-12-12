@@ -18882,6 +18882,121 @@ components:
           description: URL is the API URL for the artifact metadata.
           type: string
       type: object
+    ci.AttestIn:
+      properties:
+        commit:
+          description: Commit is the full 40-character commit SHA.
+          type: string
+        digest:
+          description: Digest is the image digest ("sha256:<64-hex>") required for
+            deployed and live_acceptance.
+          type: string
+        kind:
+          description: Kind is manual_qualification, release_authorization, deployed,
+            or live_acceptance.
+          type: string
+        note:
+          description: Note is a one-sentence checkable statement of evidence.
+          type: string
+        repo:
+          description: Repo is the repository ("owner/name").
+          type: string
+        service:
+          description: Service is the service name required for deployed attestations.
+          type: string
+      type: object
+    ci.Attestation:
+      properties:
+        at:
+          description: At is when the statement was recorded, in unix seconds.
+          format: int64
+          type: integer
+        by:
+          description: By is the authenticated principal who made the statement.
+          type: string
+        commit:
+          description: Commit is the full 40-character lowercase commit SHA.
+          type: string
+        id:
+          description: ID is the unique attestation identifier.
+          type: string
+        kind:
+          description: Kind is manual_qualification, release_authorization, deployed,
+            or live_acceptance.
+          type: string
+        note:
+          description: Note is the human-checkable rationale recorded with the attestation.
+          type: string
+        org:
+          description: Org is the owning IAM organization.
+          type: string
+        repo:
+          description: Repo is the repository ("owner/name").
+          type: string
+        service:
+          description: Service is the deployed service name for deployed attestations.
+          type: string
+        subject:
+          description: Subject is the image digest (sha256:...) for deployed and live_acceptance
+            attestations.
+          type: string
+      type: object
+    ci.Dependency:
+      properties:
+        createdAt:
+          description: CreatedAt is when the dependency was created, in unix seconds.
+          format: int64
+          type: integer
+        createdBy:
+          description: CreatedBy is the caller who declared the dependency.
+          type: string
+        downstream:
+          description: Downstream is the repository whose qualification starts ("owner/name").
+          type: string
+        id:
+          description: ID is the unique dependency identifier.
+          type: string
+        org:
+          description: Org is the owning IAM organization.
+          type: string
+        qualification:
+          description: Qualification is the downstream qualification name (e.g. "integration").
+          type: string
+        ref:
+          description: Ref optionally restricts firing to upstream runs on this branch
+            or ref.
+          type: string
+        upstream:
+          description: Upstream is the watched repository ("owner/name").
+          type: string
+      type: object
+    ci.DependencyIn:
+      properties:
+        downstream:
+          description: Downstream is the repository whose qualification is triggered
+            ("owner/name").
+          type: string
+        qualification:
+          description: Qualification names the downstream qualification to start (lowercase,
+            <=64 chars).
+          type: string
+        ref:
+          description: Ref keeps only upstream runs started on this branch; empty
+            keeps all branches.
+          type: string
+        upstream:
+          description: Upstream is the repository whose completed runs are watched
+            ("owner/name").
+          type: string
+      type: object
+    ci.DependencyList:
+      properties:
+        data:
+          description: Data lists declared dependencies, oldest first.
+          items:
+            $ref: '#/components/schemas/ci.Dependency'
+          type: array
+      type: object
     ci.DeployImage:
       properties:
         commit:
@@ -19016,6 +19131,97 @@ components:
           type: string
         stale:
           type: boolean
+      type: object
+    ci.GenesisEvidence:
+      properties:
+        at:
+          description: At is when the fact was recorded, in unix seconds.
+          format: int64
+          type: integer
+        by:
+          description: By identifies who or what stated or authenticated the fact.
+          type: string
+        detail:
+          description: Detail is the checkable summary of the evidence.
+          type: string
+        kind:
+          description: Kind identifies the evidence source ("forge", "run", or "attestation").
+          type: string
+        ref:
+          description: Ref names the backing record (repo, run idempotency key, or
+            attestation ID).
+          type: string
+      type: object
+    ci.GenesisLedger:
+      properties:
+        commit:
+          description: Commit is the full 40-character lowercase commit SHA.
+          type: string
+        reached:
+          description: Reached is the furthest contiguous state met starting from
+            source_merged.
+          type: string
+        readAt:
+          description: ReadAt is when the ledger was computed, in unix seconds.
+          format: int64
+          type: integer
+        repo:
+          description: Repo is the repository ("owner/name").
+          type: string
+        states:
+          description: States are the six Genesis states in lifecycle order.
+          items:
+            $ref: '#/components/schemas/ci.GenesisState'
+          type: array
+      type: object
+    ci.GenesisState:
+      properties:
+        evidence:
+          description: Evidence lists the backing records evaluated for this stage.
+          items:
+            $ref: '#/components/schemas/ci.GenesisEvidence'
+          type: array
+        met:
+          description: Met is true when authoritative evidence currently satisfies
+            this stage.
+          type: boolean
+        state:
+          description: State is the canonical machine identifier for this stage.
+          type: string
+        title:
+          description: Title is the human-readable title for this stage.
+          type: string
+        why:
+          description: Why explains what is missing when Met is false.
+          type: string
+      type: object
+    ci.ImageProvenance:
+      properties:
+        commit:
+          description: Commit is the commit recorded by refs/tags/smoked/sha256-<hex>
+            on the Forge.
+          type: string
+        deployments:
+          description: Deployments are the verified deployment attestations recorded
+            for Digest.
+          items:
+            $ref: '#/components/schemas/ci.Attestation'
+          type: array
+        digest:
+          description: Digest is the immutable image digest ("sha256:<64-hex>").
+          type: string
+        qualified:
+          description: Qualified is true when the latest attempt of every workflow
+            on Commit succeeded.
+          type: boolean
+        repo:
+          description: Repo is the repository ("owner/name").
+          type: string
+        runs:
+          description: Runs are the latest run records for each workflow on Commit.
+          items:
+            $ref: '#/components/schemas/ci.RunEventRecord'
+          type: array
       type: object
     ci.JobDetail:
       properties:
@@ -110013,6 +110219,106 @@ paths:
       - ai
       x-app: ai
       x-public: true
+  /v1/ci/attestations:
+    post:
+      description: |-
+        Durably records one governance attestation (manual_qualification,
+        release_authorization, deployed, or live_acceptance) for a commit. Duplicate
+        attestations for the same (repo, commit, kind, digest) return the original
+        record unchanged.
+      operationId: post_ci_attestations
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ci.AttestIn'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ci.Attestation'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Durably records one governance attestation (manual_qualification, release_authorization,
+        deployed, or live_acceptance) for a commit.
+      tags:
+      - ci
+      x-app: ci
+      x-public: true
+      x-tool: true
+  /v1/ci/dependencies:
+    get:
+      description: |-
+        Lists declared CI dependencies for the caller's organization,
+        optionally narrowed to a single upstream repository.
+      operationId: get_ci_dependencies
+      parameters:
+      - description: Upstream filters dependencies to one upstream repository ("owner/name").
+        in: query
+        name: upstream
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ci.DependencyList'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Lists declared CI dependencies for the caller's organization, optionally
+        narrowed to a single upstream repository.
+      tags:
+      - ci
+      x-app: ci
+      x-public: true
+      x-tool: true
+    post:
+      description: |-
+        Records that Downstream's Qualification starts when Upstream
+        qualifies a commit (latest attempt of every workflow succeeded, with no run in
+        flight). Each qualified upstream commit raises ci.dependency.satisfied once
+        with key dep/<id>/<commit>.
+      operationId: post_ci_dependencies
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ci.DependencyIn'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ci.Dependency'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Records that Downstream's Qualification starts when Upstream qualifies
+        a commit (latest attempt of every workflow succeeded, with no run in flight).
+      tags:
+      - ci
+      x-app: ci
+      x-public: true
+      x-tool: true
   /v1/ci/events:
     get:
       description: |-
@@ -110088,6 +110394,90 @@ paths:
       summary: Verifies webhook HMAC or principal provenance, enforces replay protection
         and run_id:attempt:sha idempotency, durably records the ci.run.completed event,
         and dispatches it immediately to Hanzo Auto.
+      tags:
+      - ci
+      x-app: ci
+      x-public: true
+      x-tool: true
+  /v1/ci/ledger:
+    get:
+      description: |-
+        Evaluates where one commit stands across all six Genesis states
+        (source_merged, manual_qualification, native_ci_qualified,
+        release_authorization, deployed, live_acceptance_verified) from authoritative
+        Forge, CI run, and attestation evidence.
+      operationId: get_ci_ledger
+      parameters:
+      - description: Repo is the repository ("owner/name").
+        in: query
+        name: repo
+        required: false
+        schema:
+          type: string
+      - description: Commit is the full 40-character commit SHA.
+        in: query
+        name: commit
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ci.GenesisLedger'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Evaluates where one commit stands across all six Genesis states (source_merged,
+        manual_qualification, native_ci_qualified, release_authorization, deployed,
+        live_acceptance_verified) from authoritative Forge, CI run, and attestation
+        evidence.
+      tags:
+      - ci
+      x-app: ci
+      x-public: true
+      x-tool: true
+  /v1/ci/provenance:
+    get:
+      description: |-
+        Resolves an immutable image digest to the source commit
+        recorded by refs/tags/smoked/sha256-<hex> on the Forge, the latest CI runs
+        that qualified that commit, and any verified deployments of that digest.
+      operationId: get_ci_provenance
+      parameters:
+      - description: Repo is the repository the image was built from ("owner/name").
+        in: query
+        name: repo
+        required: false
+        schema:
+          type: string
+      - description: Digest is the immutable image digest ("sha256:<64-hex>").
+        in: query
+        name: digest
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ci.ImageProvenance'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Resolves an immutable image digest to the source commit recorded by
+        refs/tags/smoked/sha256-<hex> on the Forge, the latest CI runs that qualified
+        that commit, and any verified deployments of that digest.
       tags:
       - ci
       x-app: ci

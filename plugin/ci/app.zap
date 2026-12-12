@@ -4,6 +4,54 @@
 
 package ci
 
+struct AttestIn {
+    Repo    text @0
+    Commit  text @8
+    Kind    text @16
+    Digest  text @24
+    Service text @32
+    Note    text @40
+}
+
+struct Attestation {
+    ID      text @0
+    Org     text @8
+    Repo    text @16
+    Commit  text @24
+    Kind    text @32
+    Subject text @40
+    Service text @48
+    Note    text @56
+    By      text @64
+    At      i64  @72
+}
+
+struct Dependency {
+    ID            text @0
+    Org           text @8
+    Upstream      text @16
+    Downstream    text @24
+    Qualification text @32
+    Ref           text @40
+    CreatedBy     text @48
+    CreatedAt     i64  @56
+}
+
+struct DependencyIn {
+    Upstream      text @0
+    Downstream    text @8
+    Qualification text @16
+    Ref           text @24
+}
+
+struct DependencyList {
+    Data list<bytes> @0
+}
+
+struct DependencyQuery {
+    Upstream text @0
+}
+
 struct EventsQuery {
     Repo  text @0
     State text @8
@@ -17,6 +65,33 @@ struct Executions {
     FetchedAt  bytes       @24
     Stale      bool        @32
     SourceErr  text        @40
+}
+
+struct GenesisLedger {
+    Repo    text        @0
+    Commit  text        @8
+    States  list<bytes> @16
+    Reached text        @24
+    ReadAt  i64         @32
+}
+
+struct ImageProvenance {
+    Repo        text        @0
+    Digest      text        @8
+    Commit      text        @16
+    Qualified   bool        @24
+    Runs        list<bytes> @32
+    Deployments list<bytes> @40
+}
+
+struct LedgerQuery {
+    Repo   text @0
+    Commit text @8
+}
+
+struct ProvenanceQuery {
+    Repo   text @0
+    Digest text @8
 }
 
 struct ReleasesQuery {
@@ -155,9 +230,21 @@ struct RunsQuery {
 }
 
 interface ci {
+    # Lists declared CI dependencies for the caller's organization,
+    # optionally narrowed to a single upstream repository.
+    get_ci_dependencies(req: DependencyQuery) returns (rep: DependencyList)
     # Returns persisted durable ci.run.completed events and their
     # delivery receipts for the caller's organization.
     get_ci_events(req: EventsQuery) returns (rep: RunEventsResponse)
+    # Evaluates where one commit stands across all six Genesis states
+    # (source_merged, manual_qualification, native_ci_qualified,
+    # release_authorization, deployed, live_acceptance_verified) from authoritative
+    # Forge, CI run, and attestation evidence.
+    get_ci_ledger(req: LedgerQuery) returns (rep: GenesisLedger)
+    # Resolves an immutable image digest to the source commit
+    # recorded by refs/tags/smoked/sha256-<hex> on the Forge, the latest CI runs
+    # that qualified that commit, and any verified deployments of that digest.
+    get_ci_provenance(req: ProvenanceQuery) returns (rep: ImageProvenance)
     # Returns deployment and rollback state linked to CI builds by
     # delegating to apps/deploy over the canonical ZAP peer plane.
     get_ci_releases(req: ReleasesQuery) returns (rep: ReleasesResponse)
@@ -179,6 +266,16 @@ interface ci {
     # Returns bounded build/job logs and extracted failure lines for one CI run.
     # Returns an explicit error when the requested job or its logs are unavailable.
     get_ci_runs_by_id_logs(req: RunLogsRef) returns (rep: RunLogs)
+    # Durably records one governance attestation (manual_qualification,
+    # release_authorization, deployed, or live_acceptance) for a commit. Duplicate
+    # attestations for the same (repo, commit, kind, digest) return the original
+    # record unchanged.
+    post_ci_attestations(req: AttestIn) returns (rep: Attestation)
+    # Records that Downstream's Qualification starts when Upstream
+    # qualifies a commit (latest attempt of every workflow succeeded, with no run in
+    # flight). Each qualified upstream commit raises ci.dependency.satisfied once
+    # with key dep/<id>/<commit>.
+    post_ci_dependencies(req: DependencyIn) returns (rep: Dependency)
     # Verifies webhook HMAC or principal provenance, enforces
     # replay protection and run_id:attempt:sha idempotency, durably records the
     # ci.run.completed event, and dispatches it immediately to Hanzo Auto.
@@ -186,7 +283,7 @@ interface ci {
 }
 
 # ---------------------------------------------------------------------
-# 9 op(s) here. What follows is what this schema does not carry.
+# 14 op(s) here. What follows is what this schema does not carry.
 #
 # dropped (4) — the value does not cross, and nothing fails:
 #   Executions.FetchedAt  time.Time  (empty message)
@@ -194,9 +291,13 @@ interface ci {
 #   RunDetail.StartedAt  time.Time  (empty message)
 #   RunnersResponse.FetchedAt  time.Time  (empty message)
 #
-# opaque (12) — crosses, arrives without its name:
+# opaque (16) — crosses, arrives without its name:
+#   DependencyList.Data  ci.Dependency (list element)
 #   Executions.Executions  ci.Execution (list element)
 #   Executions.FetchedAt  time.Time
+#   GenesisLedger.States  ci.GenesisState (list element)
+#   ImageProvenance.Deployments  ci.Attestation (list element)
+#   ImageProvenance.Runs  ci.RunEventRecord (list element)
 #   ReleasesResponse.Releases  client.DeployRelease (list element)
 #   RunArtifacts.Artifacts  ci.ArtifactDetail (list element)
 #   RunDetail.EndedAt  time.Time

@@ -34,6 +34,11 @@ const (
 	// any CI workflow run reaches a terminal state.
 	EventNameRunCompleted = "ci.run.completed"
 
+	// EventNameDependencySatisfied is the canonical durable product event emitted
+	// once per upstream commit when every workflow on that commit qualifies a
+	// declared downstream dependency.
+	EventNameDependencySatisfied = "ci.dependency.satisfied"
+
 	// EventSourceCI is the producing capability name on client.ProductEvent.
 	EventSourceCI = "ci"
 
@@ -204,6 +209,41 @@ CREATE TABLE IF NOT EXISTS ci_run_events (
 );
 CREATE INDEX IF NOT EXISTS idx_ci_run_events_state ON ci_run_events (delivery_state, created_at);
 CREATE INDEX IF NOT EXISTS idx_ci_run_events_run_id ON ci_run_events (run_id);
+CREATE INDEX IF NOT EXISTS idx_ci_run_events_repo_sha ON ci_run_events (repo, sha);
+CREATE TABLE IF NOT EXISTS ci_deps (
+	id            TEXT PRIMARY KEY,
+	org           TEXT NOT NULL,
+	upstream      TEXT NOT NULL,
+	downstream    TEXT NOT NULL,
+	qualification TEXT NOT NULL,
+	ref           TEXT NOT NULL DEFAULT '',
+	created_by    TEXT NOT NULL,
+	created_at    INTEGER NOT NULL,
+	UNIQUE (upstream, downstream, qualification)
+);
+CREATE TABLE IF NOT EXISTS ci_satisfied (
+	dep          TEXT NOT NULL,
+	commit_sha   TEXT NOT NULL,
+	key          TEXT NOT NULL,
+	fired_at     INTEGER NOT NULL,
+	delivered_at INTEGER NOT NULL DEFAULT 0,
+	tries        INTEGER NOT NULL DEFAULT 0,
+	last_error   TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (dep, commit_sha)
+);
+CREATE TABLE IF NOT EXISTS ci_attestations (
+	id         TEXT PRIMARY KEY,
+	org        TEXT NOT NULL,
+	repo       TEXT NOT NULL,
+	commit_sha TEXT NOT NULL,
+	kind       TEXT NOT NULL,
+	subject    TEXT NOT NULL DEFAULT '',
+	service    TEXT NOT NULL DEFAULT '',
+	note       TEXT NOT NULL DEFAULT '',
+	by_user    TEXT NOT NULL,
+	at         INTEGER NOT NULL,
+	UNIQUE (repo, commit_sha, kind, subject)
+);
 `
 	if _, err := db.ExecContext(ctx, schema); err != nil {
 		return nil, fmt.Errorf("ci event store schema: %w", err)
@@ -630,6 +670,9 @@ func (s *state) publishRunCompleted(ctx context.Context, iamOrg, provenance stri
 		LastError:      saved.LastError,
 	}
 	if saved.DeliveryState == "delivered" {
+		if !duplicate {
+			s.settleDependencies(ctx, st, in.Repo)
+		}
 		return receipt, nil
 	}
 
@@ -639,16 +682,23 @@ func (s *state) publishRunCompleted(ctx context.Context, iamOrg, provenance stri
 		_ = st.markAttemptFailed(ctx, key, derr.Error())
 		receipt.DeliveryState = "pending"
 		receipt.LastError = derr.Error()
-		return receipt, nil
+	} else {
+		_ = st.markDelivered(ctx, key, matched, nowFn().UTC())
+		receipt.DeliveryState = "delivered"
+		receipt.MatchedFlows = matched
+		receipt.LastError = ""
 	}
-	_ = st.markDelivered(ctx, key, matched, nowFn().UTC())
-	receipt.DeliveryState = "delivered"
-	receipt.MatchedFlows = matched
-	receipt.LastError = ""
+	if !duplicate {
+		s.settleDependencies(ctx, st, in.Repo)
+	}
 	return receipt, nil
 }
 
 func (s *state) deliverToAuto(ctx context.Context, iamOrg, key string, payload []byte) (int, error) {
+	return s.deliverEventToAuto(ctx, iamOrg, EventNameRunCompleted, key, payload)
+}
+
+func (s *state) deliverEventToAuto(ctx context.Context, iamOrg, eventName, key string, payload []byte) (int, error) {
 	emit := s.emitEvent
 	if emit == nil {
 		emit = defaultEmitEvent
@@ -662,7 +712,7 @@ func (s *state) deliverToAuto(ctx context.Context, iamOrg, key string, payload [
 
 	out, err := emit(pctx, &client.ProductEvent{
 		Source:  EventSourceCI,
-		Name:    EventNameRunCompleted,
+		Name:    eventName,
 		Key:     key,
 		Depth:   0,
 		Payload: json.RawMessage(payload),
@@ -676,8 +726,9 @@ func (s *state) deliverToAuto(ctx context.Context, iamOrg, key string, payload [
 	return out.Matched, nil
 }
 
-// recoverPending retries every durably persisted pending ci.run.completed event
-// for the given org, surviving transient peer restarts or process restarts.
+// recoverPending retries every durably persisted pending ci.run.completed and
+// ci.dependency.satisfied event for the given org, surviving transient peer
+// restarts or process restarts.
 func (s *state) recoverPending(ctx context.Context, iamOrg string) int {
 	if s.stores == nil {
 		return 0
@@ -686,25 +737,24 @@ func (s *state) recoverPending(ctx context.Context, iamOrg string) int {
 	if err != nil || st == nil {
 		return 0
 	}
-	pending, err := st.listPending(ctx, 50)
-	if err != nil || len(pending) == 0 {
-		return 0
-	}
 	nowFn := s.now
 	if nowFn == nil {
 		nowFn = time.Now
 	}
 	recovered := 0
-	for _, item := range pending {
-		matched, derr := s.deliverToAuto(ctx, item.rec.Org, item.rec.IdempotencyKey, []byte(item.payload))
-		if derr != nil {
-			_ = st.markAttemptFailed(ctx, item.rec.IdempotencyKey, derr.Error())
-			continue
-		}
-		if err := st.markDelivered(ctx, item.rec.IdempotencyKey, matched, nowFn().UTC()); err == nil {
-			recovered++
+	if pending, err := st.listPending(ctx, 50); err == nil {
+		for _, item := range pending {
+			matched, derr := s.deliverToAuto(ctx, item.rec.Org, item.rec.IdempotencyKey, []byte(item.payload))
+			if derr != nil {
+				_ = st.markAttemptFailed(ctx, item.rec.IdempotencyKey, derr.Error())
+				continue
+			}
+			if err := st.markDelivered(ctx, item.rec.IdempotencyKey, matched, nowFn().UTC()); err == nil {
+				recovered++
+			}
 		}
 	}
+	recovered += s.settleDependencies(ctx, st, "")
 	return recovered
 }
 

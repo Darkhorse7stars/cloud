@@ -7,6 +7,21 @@ import (
 )
 
 func init() {
+	zip.Describe("hanzo.ai/cloud/apps/ci GET /v1/ci/dependencies", zip.Doc{
+		Description: "Lists declared CI dependencies for the caller's organization,\noptionally narrowed to a single upstream repository.",
+		Fields: map[string]string{
+			"Dependency.createdAt":     "CreatedAt is when the dependency was created, in unix seconds.",
+			"Dependency.createdBy":     "CreatedBy is the caller who declared the dependency.",
+			"Dependency.downstream":    "Downstream is the repository whose qualification starts (\"owner/name\").",
+			"Dependency.id":            "ID is the unique dependency identifier.",
+			"Dependency.org":           "Org is the owning IAM organization.",
+			"Dependency.qualification": "Qualification is the downstream qualification name (e.g. \"integration\").",
+			"Dependency.ref":           "Ref optionally restricts firing to upstream runs on this branch or ref.",
+			"Dependency.upstream":      "Upstream is the watched repository (\"owner/name\").",
+			"DependencyList.data":      "Data lists declared dependencies, oldest first.",
+			"DependencyQuery.upstream": "Upstream filters dependencies to one upstream repository (\"owner/name\").",
+		},
+	})
 	zip.Describe("hanzo.ai/cloud/apps/ci GET /v1/ci/events", zip.Doc{
 		Description: "Returns persisted durable ci.run.completed events and their\ndelivery receipts for the caller's organization.",
 		Fields: map[string]string{
@@ -33,6 +48,68 @@ func init() {
 			"RunEventsResponse.delivered":   "Delivered is the count of events durably delivered to Hanzo Auto.",
 			"RunEventsResponse.events":      "Events lists matching persisted events, newest first.",
 			"RunEventsResponse.pending":     "Pending is the count of events currently awaiting delivery or retry.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/ci GET /v1/ci/ledger", zip.Doc{
+		Description: "Evaluates where one commit stands across all six Genesis states\n(source_merged, manual_qualification, native_ci_qualified,\nrelease_authorization, deployed, live_acceptance_verified) from authoritative\nForge, CI run, and attestation evidence.",
+		Fields: map[string]string{
+			"GenesisEvidence.at":     "At is when the fact was recorded, in unix seconds.",
+			"GenesisEvidence.by":     "By identifies who or what stated or authenticated the fact.",
+			"GenesisEvidence.detail": "Detail is the checkable summary of the evidence.",
+			"GenesisEvidence.kind":   "Kind identifies the evidence source (\"forge\", \"run\", or \"attestation\").",
+			"GenesisEvidence.ref":    "Ref names the backing record (repo, run idempotency key, or attestation ID).",
+			"GenesisLedger.commit":   "Commit is the full 40-character lowercase commit SHA.",
+			"GenesisLedger.reached":  "Reached is the furthest contiguous state met starting from source_merged.",
+			"GenesisLedger.readAt":   "ReadAt is when the ledger was computed, in unix seconds.",
+			"GenesisLedger.repo":     "Repo is the repository (\"owner/name\").",
+			"GenesisLedger.states":   "States are the six Genesis states in lifecycle order.",
+			"GenesisState.evidence":  "Evidence lists the backing records evaluated for this stage.",
+			"GenesisState.met":       "Met is true when authoritative evidence currently satisfies this stage.",
+			"GenesisState.state":     "State is the canonical machine identifier for this stage.",
+			"GenesisState.title":     "Title is the human-readable title for this stage.",
+			"GenesisState.why":       "Why explains what is missing when Met is false.",
+			"LedgerQuery.commit":     "Commit is the full 40-character commit SHA.",
+			"LedgerQuery.repo":       "Repo is the repository (\"owner/name\").",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/ci GET /v1/ci/provenance", zip.Doc{
+		Description: "Resolves an immutable image digest to the source commit\nrecorded by refs/tags/smoked/sha256-<hex> on the Forge, the latest CI runs\nthat qualified that commit, and any verified deployments of that digest.",
+		Fields: map[string]string{
+			"Attestation.at":                "At is when the statement was recorded, in unix seconds.",
+			"Attestation.by":                "By is the authenticated principal who made the statement.",
+			"Attestation.commit":            "Commit is the full 40-character lowercase commit SHA.",
+			"Attestation.id":                "ID is the unique attestation identifier.",
+			"Attestation.kind":              "Kind is manual_qualification, release_authorization, deployed, or live_acceptance.",
+			"Attestation.note":              "Note is the human-checkable rationale recorded with the attestation.",
+			"Attestation.org":               "Org is the owning IAM organization.",
+			"Attestation.repo":              "Repo is the repository (\"owner/name\").",
+			"Attestation.service":           "Service is the deployed service name for deployed attestations.",
+			"Attestation.subject":           "Subject is the image digest (sha256:...) for deployed and live_acceptance attestations.",
+			"ImageProvenance.commit":        "Commit is the commit recorded by refs/tags/smoked/sha256-<hex> on the Forge.",
+			"ImageProvenance.deployments":   "Deployments are the verified deployment attestations recorded for Digest.",
+			"ImageProvenance.digest":        "Digest is the immutable image digest (\"sha256:<64-hex>\").",
+			"ImageProvenance.qualified":     "Qualified is true when the latest attempt of every workflow on Commit succeeded.",
+			"ImageProvenance.repo":          "Repo is the repository (\"owner/name\").",
+			"ImageProvenance.runs":          "Runs are the latest run records for each workflow on Commit.",
+			"ProvenanceQuery.digest":        "Digest is the immutable image digest (\"sha256:<64-hex>\").",
+			"ProvenanceQuery.repo":          "Repo is the repository the image was built from (\"owner/name\").",
+			"RunEventRecord.attempt":        "Attempt is the 1-based attempt number.",
+			"RunEventRecord.attempts":       "Attempts is the number of emission attempts made.",
+			"RunEventRecord.conclusion":     "Conclusion is the terminal run conclusion.",
+			"RunEventRecord.createdAt":      "CreatedAt is when the event was durably ingested.",
+			"RunEventRecord.deliveredAt":    "DeliveredAt is when downstream delivery succeeded, zero while pending.",
+			"RunEventRecord.deliveryState":  "DeliveryState is pending or delivered.",
+			"RunEventRecord.event":          "Event is the canonical event name (\"ci.run.completed\").",
+			"RunEventRecord.idempotencyKey": "IdempotencyKey is the canonical \"run_id:attempt:sha\" deduplication key.",
+			"RunEventRecord.lastError":      "LastError holds the latest delivery error when pending.",
+			"RunEventRecord.matchedFlows":   "MatchedFlows is how many downstream automation flows matched.",
+			"RunEventRecord.org":            "Org is the IAM tenant org.",
+			"RunEventRecord.provenance":     "Provenance records the verified ingress source.",
+			"RunEventRecord.ref":            "Ref is the git branch or tag ref.",
+			"RunEventRecord.repo":           "Repo is the full repository slug (\"owner/name\").",
+			"RunEventRecord.runId":          "RunID is the Forge workflow run identifier.",
+			"RunEventRecord.sha":            "SHA is the git commit SHA.",
+			"RunEventRecord.workflow":       "Workflow is the workflow filename.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/ci GET /v1/ci/releases", zip.Doc{
@@ -222,6 +299,44 @@ func init() {
 			"RunLogsRef.id":           "ID is the numeric Forge workflow run identifier from the :id path segment.",
 			"RunLogsRef.job":          "Job narrows logs to one job by its numeric ID or workflow job name. Empty\nreturns logs for failed jobs (or all jobs up to the per-request bound when\nnone failed).",
 			"RunLogsRef.repo":         "Repo is the repository owning the run (\"owner/name\"). Optional when the\nrun is present in the CI snapshot or durable event index.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/ci POST /v1/ci/attestations", zip.Doc{
+		Description: "Durably records one governance attestation (manual_qualification,\nrelease_authorization, deployed, or live_acceptance) for a commit. Duplicate\nattestations for the same (repo, commit, kind, digest) return the original\nrecord unchanged.",
+		Fields: map[string]string{
+			"AttestIn.commit":     "Commit is the full 40-character commit SHA.",
+			"AttestIn.digest":     "Digest is the image digest (\"sha256:<64-hex>\") required for deployed and live_acceptance.",
+			"AttestIn.kind":       "Kind is manual_qualification, release_authorization, deployed, or live_acceptance.",
+			"AttestIn.note":       "Note is a one-sentence checkable statement of evidence.",
+			"AttestIn.repo":       "Repo is the repository (\"owner/name\").",
+			"AttestIn.service":    "Service is the service name required for deployed attestations.",
+			"Attestation.at":      "At is when the statement was recorded, in unix seconds.",
+			"Attestation.by":      "By is the authenticated principal who made the statement.",
+			"Attestation.commit":  "Commit is the full 40-character lowercase commit SHA.",
+			"Attestation.id":      "ID is the unique attestation identifier.",
+			"Attestation.kind":    "Kind is manual_qualification, release_authorization, deployed, or live_acceptance.",
+			"Attestation.note":    "Note is the human-checkable rationale recorded with the attestation.",
+			"Attestation.org":     "Org is the owning IAM organization.",
+			"Attestation.repo":    "Repo is the repository (\"owner/name\").",
+			"Attestation.service": "Service is the deployed service name for deployed attestations.",
+			"Attestation.subject": "Subject is the image digest (sha256:...) for deployed and live_acceptance attestations.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/ci POST /v1/ci/dependencies", zip.Doc{
+		Description: "Records that Downstream's Qualification starts when Upstream\nqualifies a commit (latest attempt of every workflow succeeded, with no run in\nflight). Each qualified upstream commit raises ci.dependency.satisfied once\nwith key dep/<id>/<commit>.",
+		Fields: map[string]string{
+			"Dependency.createdAt":       "CreatedAt is when the dependency was created, in unix seconds.",
+			"Dependency.createdBy":       "CreatedBy is the caller who declared the dependency.",
+			"Dependency.downstream":      "Downstream is the repository whose qualification starts (\"owner/name\").",
+			"Dependency.id":              "ID is the unique dependency identifier.",
+			"Dependency.org":             "Org is the owning IAM organization.",
+			"Dependency.qualification":   "Qualification is the downstream qualification name (e.g. \"integration\").",
+			"Dependency.ref":             "Ref optionally restricts firing to upstream runs on this branch or ref.",
+			"Dependency.upstream":        "Upstream is the watched repository (\"owner/name\").",
+			"DependencyIn.downstream":    "Downstream is the repository whose qualification is triggered (\"owner/name\").",
+			"DependencyIn.qualification": "Qualification names the downstream qualification to start (lowercase, <=64 chars).",
+			"DependencyIn.ref":           "Ref keeps only upstream runs started on this branch; empty keeps all branches.",
+			"DependencyIn.upstream":      "Upstream is the repository whose completed runs are watched (\"owner/name\").",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/ci POST /v1/ci/events/run-completed", zip.Doc{
