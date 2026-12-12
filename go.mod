@@ -99,12 +99,12 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 	hanzo.ai/account v0.3.4
 	hanzo.ai/agent v1.0.17
-	hanzo.ai/ai v1.833.389
+	hanzo.ai/ai v1.833.391
 	hanzo.ai/authz v1.10.48
 	hanzo.ai/base v1.5.112
 	hanzo.ai/cek v0.2.12
 	hanzo.ai/ci v1.0.134-0.20261114032131-e71377ee80a3
-	hanzo.ai/commerce v1.50.296
+	hanzo.ai/commerce v1.50.297
 	hanzo.ai/dbx v1.17.6
 	hanzo.ai/decimal v0.1.3
 	hanzo.ai/doctype v0.1.6

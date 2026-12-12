@@ -70,7 +70,7 @@ func TestLedgerTyped_ContractUnmoved(t *testing.T) {
 		t.Fatal("the fixture has postings; an empty page cannot pin a shape")
 	}
 	got := slices.Sorted(maps.Keys(rows[0]))
-	want := []string{"account", "cents", "currency", "date", "description", "id"}
+	want := []string{"account", "amountUsd", "cents", "currency", "date", "description", "id"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("posting keys = %v, want %v", got, want)
 	}

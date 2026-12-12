@@ -27,7 +27,10 @@ import (
 type ledger struct{}
 
 // compile-time proof the adapter satisfies commerce's exported client.
-var _ creditledger.CreditLedger = ledger{}
+var (
+	_ creditledger.CreditLedger = ledger{}
+	_ creditledger.FundsReader  = ledger{}
+)
 
 // Credit posts a balanced deposit (funding:platform → wallet) to the ADDRESS the
 // input names — (Org, Subject), where an empty Subject is the org POOL — and returns
@@ -302,6 +305,51 @@ func (ledger) Balance(ctx context.Context, org, subject, currency string, test b
 		return 0, err
 	}
 	return bal.CentsDown(), nil
+}
+
+// Funds returns the wallet's spendable balance separated into paid cash (cash +
+// available credit line) vs platform-minted granted credit, floored to whole
+// cents via CentsDown (matching FloorMinor across /v1/billing/balance and
+// /v1/billing/credit-balance/breakdown) plus exact 18-dp decimal USD strings.
+func (ledger) Funds(ctx context.Context, org, subject, currency string, test bool) (creditledger.Funds, error) {
+	fin := finance.Current()
+	if fin == nil {
+		return creditledger.Funds{}, fmt.Errorf("commerce funds: no finance ledger co-resident")
+	}
+	if currency == "" {
+		currency = "usd"
+	}
+	if subject == "" {
+		subject = org
+	}
+	if funder, ok := fin.(finance.Funder); ok {
+		f, err := funder.Funds(ctx, org, subject, sandboxed(test))
+		if err != nil {
+			return creditledger.Funds{}, err
+		}
+		own := f.Own()
+		total := f.Total()
+		return creditledger.Funds{
+			CashCents:   own.CentsDown(),
+			CreditCents: f.Credit.CentsDown(),
+			TotalCents:  total.CentsDown(),
+			CashUSD:     own.String(),
+			CreditUSD:   f.Credit.String(),
+			TotalUSD:    total.String(),
+		}, nil
+	}
+	bal, err := fin.Balance(ctx, org, subject, currency, sandboxed(test))
+	if err != nil {
+		return creditledger.Funds{}, err
+	}
+	c := bal.CentsDown()
+	return creditledger.Funds{
+		CashCents:  c,
+		TotalCents: c,
+		CashUSD:    bal.String(),
+		CreditUSD:  "0",
+		TotalUSD:   bal.String(),
+	}, nil
 }
 
 // settleCryptoDepositCash carries a confirmed native on-chain deposit into the

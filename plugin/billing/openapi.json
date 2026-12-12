@@ -884,6 +884,52 @@
         "x-tool": true
       }
     },
+    "/v1/billing/crypto/deposits": {
+      "get": {
+        "operationId": "get_billing_crypto_deposits",
+        "summary": "Lists the caller's recent crypto deposit intents, newest first.",
+        "description": "Lists the caller's recent crypto deposit intents, newest first.\n\nScoped to the validated caller's org and billing identity, so pending,\nconfirming, and settled deposits appear immediately on the billing invoices\nscreen before settlement emits an invoice PDF.\n\nA named handler, not a closure, so zipdoc can lift this prose into the registry.",
+        "tags": [
+          "billing"
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Limit caps the number of recent deposit intents returned (default 20, max 100).",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/billing.CryptoDeposits"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
     "/v1/billing/crypto/gateway": {
       "get": {
         "operationId": "get_billing_crypto_gateway",
@@ -1096,6 +1142,15 @@
             "name": "cursor",
             "in": "query",
             "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "clientRef",
+            "in": "query",
+            "required": false,
+            "description": "ClientRef narrows the listing to invoices raised under this caller\nreference within the org. Appended last for ZAP wire.",
             "schema": {
               "type": "string"
             }
@@ -3475,6 +3530,10 @@
       },
       "billing.AgentNext": {
         "properties": {
+          "addressTag": {
+            "description": "AddressTag is the destination tag/memo when required by the chain.",
+            "type": "string"
+          },
           "addresses": {
             "description": "Addresses are where to send the stablecoin, for send_deposit.",
             "items": {
@@ -3486,6 +3545,14 @@
             "description": "ClientSecret is the bank's step, for authenticate.",
             "type": "string"
           },
+          "depositAddress": {
+            "description": "DepositAddress is the crypto deposit destination for native/exchange rails.",
+            "type": "string"
+          },
+          "expectedAmount": {
+            "description": "ExpectedAmount is the quoted coin amount to send.",
+            "type": "string"
+          },
           "intentId": {
             "description": "IntentID is the payment the step belongs to.",
             "type": "string"
@@ -3494,8 +3561,29 @@
             "description": "Message says what to do.",
             "type": "string"
           },
+          "network": {
+            "description": "Network is the blockchain network to send on (e.g. \"base\", \"bitcoin\").",
+            "type": "string"
+          },
           "publishableKey": {
             "description": "PublishableKey is the public key the bank's step is taken with.",
+            "type": "string"
+          },
+          "spotRate": {
+            "description": "SpotRate is the live USD spot bid quoted for non-stablecoin deposits.",
+            "type": "string"
+          },
+          "spreadBps": {
+            "description": "SpreadBps is the conversion spread in basis points (100 = 1.0% on non-stablecoins).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "description": "Status is the deposit step status (e.g. \"awaiting_payment\").",
+            "type": "string"
+          },
+          "token": {
+            "description": "Token is the crypto asset ticker to send (e.g. \"usdc\", \"btc\").",
             "type": "string"
           },
           "type": {
@@ -3868,6 +3956,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "clientRef": {
+            "description": "ClientRef is the caller's own reference stored on the invoice, if any.\nAppended after DiscountName for the ZAP wire.",
+            "type": "string"
+          },
           "createdAt": {
             "type": "string"
           },
@@ -4147,6 +4239,10 @@
             "description": "Contract is the exact watched token contract/mint this intent accepts.",
             "type": "string"
           },
+          "createdAt": {
+            "description": "CreatedAt is when the deposit intent was created (RFC3339).",
+            "type": "string"
+          },
           "creditedCents": {
             "description": "CreditedCents is what the transfer this intent confirmed credited, in USD\ncents, once it succeeded. A later transfer to the same address is credited\ntoo, and shows in the balance rather than here.",
             "format": "int64",
@@ -4154,6 +4250,10 @@
           },
           "depositAddress": {
             "description": "DepositAddress is where to send it.",
+            "type": "string"
+          },
+          "expectedAmount": {
+            "description": "ExpectedAmount is the quoted coin amount in whole units required to net AmountCents after SpreadBps.",
             "type": "string"
           },
           "expiresAt": {
@@ -4195,6 +4295,15 @@
             "description": "SettlementState tracks progression: pending -\u003e confirming -\u003e credited -\u003e swept (or expired).",
             "type": "string"
           },
+          "spotRate": {
+            "description": "SpotRate is the live USD spot bid price quoted at deposit creation (8 decimal places).",
+            "type": "string"
+          },
+          "spreadBps": {
+            "description": "SpreadBps is the conversion spread in basis points applied to non-stablecoin deposits (100 = 1.0%).",
+            "format": "int64",
+            "type": "integer"
+          },
           "status": {
             "description": "Status is pending until a transfer to the address is seen, confirming while\nthe chain buries it, and succeeded once it is credited as cash in the\npayer's balance (GET /v1/billing/balance, cash).",
             "type": "string"
@@ -4213,6 +4322,21 @@
           "txHash": {
             "description": "TxHash and LogIndex identify the on-chain transfer event being confirmed or credited.",
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "billing.CryptoDeposits": {
+        "properties": {
+          "count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "deposits": {
+            "items": {
+              "$ref": "#/components/schemas/billing.CryptoDeposit"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -4284,6 +4408,15 @@
             "description": "MinimumCents is the smallest deposit, in USD cents, that credits anything.",
             "format": "int64",
             "type": "integer"
+          },
+          "spreadBps": {
+            "description": "SpreadBps is the conversion spread in basis points (0 for stablecoins, 100 = 1.0% for non-stablecoins).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "stablecoin": {
+            "description": "Stablecoin reports whether this asset is a 1:1 USD-pegged stablecoin.",
+            "type": "boolean"
           },
           "token": {
             "description": "Token is the asset on that chain, as a deposit names it (\"usdc\").",
@@ -4562,6 +4695,10 @@
             "description": "AmountPaidCents is what has been collected so far.",
             "format": "int64",
             "type": "integer"
+          },
+          "clientRef": {
+            "description": "ClientRef is the optional caller-supplied reference stored on the invoice.",
+            "type": "string"
           },
           "createdAt": {
             "description": "CreatedAt is when the draft was raised, RFC3339.",
@@ -5009,12 +5146,20 @@
       },
       "billing.RaiseIn": {
         "properties": {
+          "clientRef": {
+            "description": "ClientRef is the caller's own reference for the invoice (at most 128\ncharacters), stored on the invoice and matched by GET /v1/billing/invoices?clientRef=.\nAppended last for ZAP wire.",
+            "type": "string"
+          },
           "currency": {
             "description": "Currency is the ISO 4217 code, lower-cased. Empty means usd.",
             "type": "string"
           },
           "customerEmail": {
             "description": "CustomerEmail is where the invoice is sent. Optional.",
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "description": "IdempotencyKey names this act. The same key with the same invoice answers\nthe invoice first raised and raises nothing; the same key with another\ninvoice is refused 409. Appended last for ZAP wire.",
             "type": "string"
           },
           "lines": {
@@ -5580,9 +5725,27 @@
             "format": "int64",
             "type": "integer"
           },
+          "grantedAvailable": {
+            "description": "Appended last for the ZAP wire: exact separation of granted credit vs\nprepaid cash, floored total matching /v1/billing/balance, and exact\nunrounded decimal USD strings.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "grantedAvailableUsd": {
+            "type": "string"
+          },
           "prepaidAvailable": {
             "format": "int64",
             "type": "integer"
+          },
+          "prepaidAvailableUsd": {
+            "type": "string"
+          },
+          "totalAvailable": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "totalAvailableUsd": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -5974,10 +6137,18 @@
             "format": "int64",
             "type": "integer"
           },
+          "balanceUsd": {
+            "description": "BalanceUsd is the wallet's exact spendable balance in decimal USD (unrounded, 18-dp).",
+            "type": "string"
+          },
           "cash": {
             "description": "Cash is whole USD cents the customer paid via card or wire.",
             "format": "int64",
             "type": "integer"
+          },
+          "cashUsd": {
+            "description": "CashUsd is exact paid cash in decimal USD (unrounded, 18-dp).",
+            "type": "string"
           },
           "credit": {
             "description": "Credit is whole USD cents Hanzo minted (signup, promotional, and admin grants).",
@@ -5988,6 +6159,10 @@
             "description": "CreditLimit is the org's postpaid credit line in whole USD cents, absent when none is configured.",
             "format": "int64",
             "type": "integer"
+          },
+          "creditUsd": {
+            "description": "CreditUsd is exact granted credit in decimal USD (unrounded, 18-dp).",
+            "type": "string"
           },
           "due": {
             "description": "Due is whole USD cents owed against the credit line, rounded up, absent when no line is configured.",
@@ -6008,6 +6183,10 @@
             "description": "Prepaid is Cash plus Line in whole USD cents — what pays for third-party model makers.",
             "format": "int64",
             "type": "integer"
+          },
+          "prepaidUsd": {
+            "description": "PrepaidUsd is exact prepaid (Cash + Line) in decimal USD (unrounded, 18-dp).",
+            "type": "string"
           }
         },
         "type": "object"
@@ -6082,6 +6261,10 @@
       "billing.financeLedgerEntry": {
         "properties": {
           "account": {
+            "type": "string"
+          },
+          "amountUsd": {
+            "description": "AmountUsd is the signed posting amount exact to 18 decimal places (from\nthe ledger's atto-USD value, never rounded to cents or 0 for sub-cent\nusage calls), so summing AmountUsd across all postings reconciles to the\nexact wallet balance with zero hidden drift.",
             "type": "string"
           },
           "balanceCents": {

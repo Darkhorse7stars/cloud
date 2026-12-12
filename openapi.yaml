@@ -11124,6 +11124,10 @@ components:
             Plan is the plan the caller is served as ("dev", "max-5x", "max-20x", "team",
             "agency", "advisory", "dedicated", ...), "free" when none counts.
           type: string
+        reset:
+          $ref: '#/components/schemas/aiReset'
+          description: Reset describes the caller's self-service weekly free usage
+            reset.
         session:
           $ref: '#/components/schemas/aiWindow'
           description: Session and Day are the request windows over every request
@@ -11362,6 +11366,21 @@ components:
           description: |-
             Usage is where that class stands for the payer: ok, near or limited
             (X-Hanzo-Usage).
+          type: string
+      type: object
+    aiReset:
+      properties:
+        available:
+          description: Available is true when the caller can reset their usage counters
+            now.
+          type: boolean
+        last_at:
+          description: LastAt is when the caller last used their free reset (RFC3339),
+            null if never.
+          type: string
+        next_at:
+          description: NextAt is when the next free reset unlocks (RFC3339), null
+            when Available is true.
           type: string
       type: object
     aiWindow:
@@ -14589,6 +14608,10 @@ components:
       type: object
     billing.AgentNext:
       properties:
+        addressTag:
+          description: AddressTag is the destination tag/memo when required by the
+            chain.
+          type: string
         addresses:
           description: Addresses are where to send the stablecoin, for send_deposit.
           items:
@@ -14597,14 +14620,40 @@ components:
         clientSecret:
           description: ClientSecret is the bank's step, for authenticate.
           type: string
+        depositAddress:
+          description: DepositAddress is the crypto deposit destination for native/exchange
+            rails.
+          type: string
+        expectedAmount:
+          description: ExpectedAmount is the quoted coin amount to send.
+          type: string
         intentId:
           description: IntentID is the payment the step belongs to.
           type: string
         message:
           description: Message says what to do.
           type: string
+        network:
+          description: Network is the blockchain network to send on (e.g. "base",
+            "bitcoin").
+          type: string
         publishableKey:
           description: PublishableKey is the public key the bank's step is taken with.
+          type: string
+        spotRate:
+          description: SpotRate is the live USD spot bid quoted for non-stablecoin
+            deposits.
+          type: string
+        spreadBps:
+          description: SpreadBps is the conversion spread in basis points (100 = 1.0%
+            on non-stablecoins).
+          format: int64
+          type: integer
+        status:
+          description: Status is the deposit step status (e.g. "awaiting_payment").
+          type: string
+        token:
+          description: Token is the crypto asset ticker to send (e.g. "usdc", "btc").
           type: string
         type:
           description: Type is authenticate or send_deposit.
@@ -14869,6 +14918,11 @@ components:
         attemptCount:
           format: int64
           type: integer
+        clientRef:
+          description: |-
+            ClientRef is the caller's own reference stored on the invoice, if any.
+            Appended after DiscountName for the ZAP wire.
+          type: string
         createdAt:
           type: string
         creditApplied:
@@ -15101,6 +15155,9 @@ components:
           description: Contract is the exact watched token contract/mint this intent
             accepts.
           type: string
+        createdAt:
+          description: CreatedAt is when the deposit intent was created (RFC3339).
+          type: string
         creditedCents:
           description: |-
             CreditedCents is what the transfer this intent confirmed credited, in USD
@@ -15110,6 +15167,10 @@ components:
           type: integer
         depositAddress:
           description: DepositAddress is where to send it.
+          type: string
+        expectedAmount:
+          description: ExpectedAmount is the quoted coin amount in whole units required
+            to net AmountCents after SpreadBps.
           type: string
         expiresAt:
           description: |-
@@ -15153,6 +15214,15 @@ components:
           description: 'SettlementState tracks progression: pending -> confirming
             -> credited -> swept (or expired).'
           type: string
+        spotRate:
+          description: SpotRate is the live USD spot bid price quoted at deposit creation
+            (8 decimal places).
+          type: string
+        spreadBps:
+          description: SpreadBps is the conversion spread in basis points applied
+            to non-stablecoin deposits (100 = 1.0%).
+          format: int64
+          type: integer
         status:
           description: |-
             Status is pending until a transfer to the address is seen, confirming while
@@ -15173,6 +15243,16 @@ components:
           description: TxHash and LogIndex identify the on-chain transfer event being
             confirmed or credited.
           type: string
+      type: object
+    billing.CryptoDeposits:
+      properties:
+        count:
+          format: int64
+          type: integer
+        deposits:
+          items:
+            $ref: '#/components/schemas/billing.CryptoDeposit'
+          type: array
       type: object
     billing.CryptoOptions:
       properties:
@@ -15232,6 +15312,14 @@ components:
             anything.
           format: int64
           type: integer
+        spreadBps:
+          description: SpreadBps is the conversion spread in basis points (0 for stablecoins,
+            100 = 1.0% for non-stablecoins).
+          format: int64
+          type: integer
+        stablecoin:
+          description: Stablecoin reports whether this asset is a 1:1 USD-pegged stablecoin.
+          type: boolean
         token:
           description: Token is the asset on that chain, as a deposit names it ("usdc").
           type: string
@@ -15428,6 +15516,10 @@ components:
           description: AmountPaidCents is what has been collected so far.
           format: int64
           type: integer
+        clientRef:
+          description: ClientRef is the optional caller-supplied reference stored
+            on the invoice.
+          type: string
         createdAt:
           description: CreatedAt is when the draft was raised, RFC3339.
           type: string
@@ -15786,11 +15878,23 @@ components:
       type: object
     billing.RaiseIn:
       properties:
+        clientRef:
+          description: |-
+            ClientRef is the caller's own reference for the invoice (at most 128
+            characters), stored on the invoice and matched by GET /v1/billing/invoices?clientRef=.
+            Appended last for ZAP wire.
+          type: string
         currency:
           description: Currency is the ISO 4217 code, lower-cased. Empty means usd.
           type: string
         customerEmail:
           description: CustomerEmail is where the invoice is sent. Optional.
+          type: string
+        idempotencyKey:
+          description: |-
+            IdempotencyKey names this act. The same key with the same invoice answers
+            the invoice first raised and raises nothing; the same key with another
+            invoice is refused 409. Appended last for ZAP wire.
           type: string
         lines:
           description: |-
@@ -16286,9 +16390,25 @@ components:
         effectiveAvailable:
           format: int64
           type: integer
+        grantedAvailable:
+          description: |-
+            Appended last for the ZAP wire: exact separation of granted credit vs
+            prepaid cash, floored total matching /v1/billing/balance, and exact
+            unrounded decimal USD strings.
+          format: int64
+          type: integer
+        grantedAvailableUsd:
+          type: string
         prepaidAvailable:
           format: int64
           type: integer
+        prepaidAvailableUsd:
+          type: string
+        totalAvailable:
+          format: int64
+          type: integer
+        totalAvailableUsd:
+          type: string
       type: object
     billing.TierLimits:
       properties:
@@ -16580,10 +16700,17 @@ components:
             floored.
           format: int64
           type: integer
+        balanceUsd:
+          description: BalanceUsd is the wallet's exact spendable balance in decimal
+            USD (unrounded, 18-dp).
+          type: string
         cash:
           description: Cash is whole USD cents the customer paid via card or wire.
           format: int64
           type: integer
+        cashUsd:
+          description: CashUsd is exact paid cash in decimal USD (unrounded, 18-dp).
+          type: string
         credit:
           description: Credit is whole USD cents Hanzo minted (signup, promotional,
             and admin grants).
@@ -16594,6 +16721,10 @@ components:
             cents, absent when none is configured.
           format: int64
           type: integer
+        creditUsd:
+          description: CreditUsd is exact granted credit in decimal USD (unrounded,
+            18-dp).
+          type: string
         due:
           description: Due is whole USD cents owed against the credit line, rounded
             up, absent when no line is configured.
@@ -16615,6 +16746,10 @@ components:
             third-party model makers.
           format: int64
           type: integer
+        prepaidUsd:
+          description: PrepaidUsd is exact prepaid (Cash + Line) in decimal USD (unrounded,
+            18-dp).
+          type: string
       type: object
     billing.completeIn:
       properties:
@@ -16675,6 +16810,13 @@ components:
     billing.financeLedgerEntry:
       properties:
         account:
+          type: string
+        amountUsd:
+          description: |-
+            AmountUsd is the signed posting amount exact to 18 decimal places (from
+            the ledger's atto-USD value, never rounded to cents or 0 for sub-cent
+            usage calls), so summing AmountUsd across all postings reconciles to the
+            exact wallet balance with zero hidden drift.
           type: string
         balanceCents:
           format: int64
@@ -94091,6 +94233,34 @@ paths:
       x-app: ai
       x-public: true
       x-tool: true
+  /v1/ai/limits/reset:
+    post:
+      description: |-
+        Resets the caller's active AI usage counters (session, day, rolling window, and
+        period spend) once every 7 days for free. Protected by CSRF verification and
+        recorded on the audit trail when configured. Returns 429 when the caller's
+        weekly free reset has already been used within the last 7 days.
+      operationId: aiResetLimits
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/aiLimits'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Resets the caller's active AI usage counters (session, day, rolling
+        window, and period spend) once every 7 days for free.
+      tags:
+      - ai
+      x-app: ai
+      x-public: true
+      x-tool: true
   /v1/ai/mcp/chat:
     post:
       description: |-
@@ -95445,6 +95615,44 @@ paths:
           description: A valid credential that may not do this.
       summary: The HTTP transport binding for the RESTful router-config nouns (/v1/ai/router/{policy,defaults,ledger,rewards,artifact-meta}
         and /v1/ai/org/settings[/list]).
+      tags:
+      - ai
+      x-app: ai
+      x-public: true
+  /v1/ai/placement:
+    get:
+      description: |-
+        Answers the org's placement policy: its mode, its own endpoints and
+        its grants. Every member may read it.
+      operationId: get_ai_placement
+      summary: 'Answers the org''s placement policy: its mode, its own endpoints and
+        its grants.'
+      tags:
+      - ai
+      x-app: ai
+      x-public: true
+    put:
+      description: |-
+        Replaces the org's placement policy. An org admin's alone: it decides
+        where every call made in the org may send its data. Removing a grant revokes it:
+        the next send of a call already in flight is refused.
+      operationId: put_ai_placement
+      summary: Replaces the org's placement policy.
+      tags:
+      - ai
+      x-app: ai
+      x-public: true
+  /v1/ai/placement/receipts:
+    get:
+      description: |-
+        Answers the org's placement receipts, newest first: each
+        decision's mode, policy digest, workload, data class, model, targets and verdict,
+        and what the call cost once it settled. ?request= narrows to one receipt id or
+        request id; ?limit= takes at most 1000. An org admin's.
+      operationId: get_ai_placement_receipts
+      summary: 'Answers the org''s placement receipts, newest first: each decision''s
+        mode, policy digest, workload, data class, model, targets and verdict, and
+        what the call cost once it settled.'
       tags:
       - ai
       x-app: ai
@@ -104864,6 +105072,45 @@ paths:
       x-app: billing
       x-public: true
       x-tool: true
+  /v1/billing/crypto/deposits:
+    get:
+      description: |-
+        Lists the caller's recent crypto deposit intents, newest first.
+
+        Scoped to the validated caller's org and billing identity, so pending,
+        confirming, and settled deposits appear immediately on the billing invoices
+        screen before settlement emits an invoice PDF.
+
+        A named handler, not a closure, so zipdoc can lift this prose into the registry.
+      operationId: get_billing_crypto_deposits
+      parameters:
+      - description: Limit caps the number of recent deposit intents returned (default
+          20, max 100).
+        in: query
+        name: limit
+        required: false
+        schema:
+          format: int64
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/billing.CryptoDeposits'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Lists the caller's recent crypto deposit intents, newest first.
+      tags:
+      - billing
+      x-app: billing
+      x-public: true
+      x-tool: true
   /v1/billing/crypto/gateway:
     get:
       description: |-
@@ -105073,6 +105320,14 @@ paths:
           type: integer
       - in: query
         name: cursor
+        required: false
+        schema:
+          type: string
+      - description: |-
+          ClientRef narrows the listing to invoices raised under this caller
+          reference within the org. Appended last for ZAP wire.
+        in: query
+        name: clientRef
         required: false
         schema:
           type: string

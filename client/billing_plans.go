@@ -110,6 +110,14 @@ type TierBalance struct {
 	CreditsRemaining   int64  `json:"creditsRemaining"`
 	DailyRemaining     int64  `json:"dailyRemaining"`
 	EffectiveAvailable int64  `json:"effectiveAvailable"`
+	// Appended last for the ZAP wire: exact separation of granted credit vs
+	// prepaid cash, floored total matching /v1/billing/balance, and exact
+	// unrounded decimal USD strings.
+	GrantedAvailable    int64  `json:"grantedAvailable"`
+	TotalAvailable      int64  `json:"totalAvailable"`
+	PrepaidAvailableUsd string `json:"prepaidAvailableUsd,omitempty"`
+	GrantedAvailableUsd string `json:"grantedAvailableUsd,omitempty"`
+	TotalAvailableUsd   string `json:"totalAvailableUsd,omitempty"`
 }
 
 // TierIn asks for one subject's tier. The tier is derived from the subject's own

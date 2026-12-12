@@ -196,12 +196,13 @@ interface ai {
 # ---------------------------------------------------------------------
 # 10 op(s) here. What follows is what this schema does not carry.
 #
-# blocked (5) — the op is absent; the field has no wire form:
+# blocked (6) — the op is absent; the field has no wire form:
 #   aiDecide  aiDecideIn.Questions  map[string]jsontext.Value  (map)
 #   aiLimits  aiLimits.Classes  map[string]*ai.aiClass  (map)
 #   aiLimits  aiLimits.Entitlements  map[string]*ai.aiEntitlement  (map)
 #   aiLimits  aiLimits.Pays  map[string]string  (map)
 #   aiModels  aiModels.Models  []ai.aiModel  (no wire form)
+#   aiResetLimits  aiLimits  ai.aiLimits  (reaches one)
 #
 # opaque (12) — crosses, arrives without its name:
 #   Corrections.Data  client.Correction (list element)

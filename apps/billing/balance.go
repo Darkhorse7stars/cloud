@@ -53,8 +53,10 @@ func subjectFor(c *zip.Ctx, org string) string { return meter.PayerIn(c, org).Su
 // three pay for work. due is what the account owes and limit its credit line; both
 // are nil when the ledger that answered does not report them — unknown, never zero.
 type funds struct {
-	available, cash, credit int64
-	line, due, limit        *int64
+	available, cash, credit            int64
+	line, due, limit                   *int64
+	availableUSD, cashUSD, creditUSD   string
+	prepaidUSD                         string
 }
 
 // prepaid is what pays for a third party's model: cash and the line left, in whole
@@ -154,6 +156,18 @@ func fundsOf(bal *client.Balance) (funds, error) {
 	if out.credit, err = bal.Credit.FloorMinor(); err != nil {
 		return funds{}, err
 	}
+	if a, perr := money.ParseUSD(bal.Amount.Decimal); perr == nil {
+		out.availableUSD = a.String()
+	}
+	var exactCash money.Amount
+	if c, perr := money.ParseUSD(bal.Cash.Decimal); perr == nil {
+		exactCash = c
+		out.cashUSD = c.String()
+		out.prepaidUSD = c.String()
+	}
+	if g, perr := money.ParseUSD(bal.Credit.Decimal); perr == nil {
+		out.creditUSD = g.String()
+	}
 	// A ledger that does not report the line leaves these empty: absent, not zero.
 	if bal.Line.Decimal == "" || bal.Owed.Decimal == "" || bal.Limit.Decimal == "" {
 		return out, nil
@@ -161,6 +175,9 @@ func fundsOf(bal *client.Balance) (funds, error) {
 	line, err := bal.Line.FloorMinor()
 	if err != nil {
 		return funds{}, err
+	}
+	if l, perr := money.ParseUSD(bal.Line.Decimal); perr == nil {
+		out.prepaidUSD = exactCash.Add(l).String()
 	}
 	owed, err := bal.Owed.Parse()
 	if err != nil {

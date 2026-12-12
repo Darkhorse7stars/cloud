@@ -255,5 +255,9 @@ func (o ops) balance(ctx context.Context, _ *cloud.Unit) (*commerceBalance, erro
 		CreditLimit: f.limit,
 		Due:         f.due,
 		Line:        f.line,
+		BalanceUsd:  f.availableUSD,
+		CashUsd:     f.cashUSD,
+		CreditUsd:   f.creditUSD,
+		PrepaidUsd:  f.prepaidUSD,
 	}, nil
 }

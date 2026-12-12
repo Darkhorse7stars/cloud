@@ -4478,6 +4478,40 @@
         "x-tool": true
       }
     },
+    "/v1/ai/limits/reset": {
+      "post": {
+        "operationId": "aiResetLimits",
+        "summary": "Resets the caller's active AI usage counters (session, day, rolling window, and period spend) once every 7 days for free.",
+        "description": "Resets the caller's active AI usage counters (session, day, rolling window, and\nperiod spend) once every 7 days for free. Protected by CSRF verification and\nrecorded on the audit trail when configured. Returns 429 when the caller's\nweekly free reset has already been used within the last 7 days.",
+        "tags": [
+          "ai"
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/aiLimits"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
     "/v1/ai/mcp/chat": {
       "post": {
         "operationId": "aiChat",
@@ -6141,6 +6175,37 @@
             "description": "A valid credential that may not do this."
           }
         },
+        "x-public": true
+      }
+    },
+    "/v1/ai/placement": {
+      "get": {
+        "operationId": "get_ai_placement",
+        "summary": "Answers the org's placement policy: its mode, its own endpoints and its grants.",
+        "description": "Answers the org's placement policy: its mode, its own endpoints and\nits grants. Every member may read it.",
+        "tags": [
+          "ai"
+        ],
+        "x-public": true
+      },
+      "put": {
+        "operationId": "put_ai_placement",
+        "summary": "Replaces the org's placement policy.",
+        "description": "Replaces the org's placement policy. An org admin's alone: it decides\nwhere every call made in the org may send its data. Removing a grant revokes it:\nthe next send of a call already in flight is refused.",
+        "tags": [
+          "ai"
+        ],
+        "x-public": true
+      }
+    },
+    "/v1/ai/placement/receipts": {
+      "get": {
+        "operationId": "get_ai_placement_receipts",
+        "summary": "Answers the org's placement receipts, newest first: each decision's mode, policy digest, workload, data class, model, targets and verdict, and what the call cost once it settled.",
+        "description": "Answers the org's placement receipts, newest first: each\ndecision's mode, policy digest, workload, data class, model, targets and verdict,\nand what the call cost once it settled. ?request= narrows to one receipt id or\nrequest id; ?limit= takes at most 1000. An org admin's.",
+        "tags": [
+          "ai"
+        ],
         "x-public": true
       }
     },
@@ -20714,6 +20779,10 @@
             "description": "Plan is the plan the caller is served as (\"dev\", \"max-5x\", \"max-20x\", \"team\",\n\"agency\", \"advisory\", \"dedicated\", ...), \"free\" when none counts.",
             "type": "string"
           },
+          "reset": {
+            "$ref": "#/components/schemas/aiReset",
+            "description": "Reset describes the caller's self-service weekly free usage reset."
+          },
           "session": {
             "$ref": "#/components/schemas/aiWindow",
             "description": "Session and Day are the request windows over every request the plan covers."
@@ -20972,6 +21041,23 @@
           },
           "usage": {
             "description": "Usage is where that class stands for the payer: ok, near or limited\n(X-Hanzo-Usage).",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "aiReset": {
+        "properties": {
+          "available": {
+            "description": "Available is true when the caller can reset their usage counters now.",
+            "type": "boolean"
+          },
+          "last_at": {
+            "description": "LastAt is when the caller last used their free reset (RFC3339), null if never.",
+            "type": "string"
+          },
+          "next_at": {
+            "description": "NextAt is when the next free reset unlocks (RFC3339), null when Available is true.",
             "type": "string"
           }
         },

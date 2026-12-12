@@ -668,10 +668,15 @@ func tierLimits(v *commercebilling.TierView) client.TierLimits {
 
 func tierBalance(v *commercebilling.TierView) client.TierBalance {
 	return client.TierBalance{
-		Currency:           string(v.Balance.Currency),
-		PrepaidAvailable:   int64(v.Balance.PrepaidAvailable),
-		CreditsRemaining:   int64(v.Balance.CreditsRemaining),
-		DailyRemaining:     int64(v.Balance.DailyRemaining),
-		EffectiveAvailable: int64(v.Balance.EffectiveAvailable),
+		Currency:            string(v.Balance.Currency),
+		PrepaidAvailable:    int64(v.Balance.PrepaidAvailable),
+		CreditsRemaining:    int64(v.Balance.CreditsRemaining),
+		DailyRemaining:      int64(v.Balance.DailyRemaining),
+		EffectiveAvailable:  int64(v.Balance.EffectiveAvailable),
+		GrantedAvailable:    int64(v.Balance.GrantedAvailable),
+		TotalAvailable:      int64(v.Balance.TotalAvailable),
+		PrepaidAvailableUsd: v.Balance.PrepaidAvailableUsd,
+		GrantedAvailableUsd: v.Balance.GrantedAvailableUsd,
+		TotalAvailableUsd:   v.Balance.TotalAvailableUsd,
 	}
 }

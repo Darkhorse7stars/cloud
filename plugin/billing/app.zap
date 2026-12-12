@@ -151,6 +151,15 @@ struct CryptoDeposit {
     LogIndex              u64  @144
     SettlementState       text @152
     SweptTxHash           text @160
+    SpreadBps             i64  @168
+    SpotRate              text @176
+    ExpectedAmount        text @184
+    CreatedAt             text @192
+}
+
+struct CryptoDeposits {
+    Deposits list<bytes> @0
+    Count    i64         @8
 }
 
 struct CryptoOptions {
@@ -206,18 +215,19 @@ struct GatewayTerms {
 
 struct Invoice {
     ID              text        @0
-    Number          text        @8
-    UserID          text        @16
-    CustomerEmail   text        @24
-    Status          text        @32
-    Currency        text        @40
-    SubtotalCents   i64         @48
-    AmountDueCents  i64         @56
-    AmountPaidCents i64         @64
-    Lines           list<bytes> @72
-    PaymentRef      text        @80
-    CreatedAt       text        @88
-    Quote           bytes       @96
+    ClientRef       text        @8
+    Number          text        @16
+    UserID          text        @24
+    CustomerEmail   text        @32
+    Status          text        @40
+    Currency        text        @48
+    SubtotalCents   i64         @56
+    AmountDueCents  i64         @64
+    AmountPaidCents i64         @72
+    Lines           list<bytes> @80
+    PaymentRef      text        @88
+    CreatedAt       text        @96
+    Quote           bytes       @104
 }
 
 struct InvoicePayment {
@@ -244,6 +254,7 @@ struct InvoicesIn {
     SubscriptionID text @16
     Limit          i64  @24
     Cursor         text @32
+    ClientRef      text @40
 }
 
 struct Mode {
@@ -306,10 +317,12 @@ struct PriceQuote {
 }
 
 struct RaiseIn {
-    UserID        text        @0
-    CustomerEmail text        @8
-    Currency      text        @16
-    Lines         list<bytes> @24
+    UserID         text        @0
+    CustomerEmail  text        @8
+    Currency       text        @16
+    Lines          list<bytes> @24
+    ClientRef      text        @32
+    IdempotencyKey text        @40
 }
 
 struct Recharge {
@@ -506,6 +519,10 @@ struct commerceBalance {
     CreditLimit list<i64> @56
     Due         list<i64> @64
     Line        list<i64> @72
+    BalanceUsd  text      @80
+    CashUsd     text      @88
+    CreditUsd   text      @96
+    PrepaidUsd  text      @104
 }
 
 struct completeIn {
@@ -523,6 +540,10 @@ struct cryptoAsset {
     Level       i64  @40
     Interval    text @48
     Coupon      text @56
+}
+
+struct cryptoDepositsIn {
+    Limit i64 @0
 }
 
 struct cryptoTopupIn {
@@ -826,6 +847,12 @@ interface billing {
     # nothing, so a guessed id cannot confirm that somebody else's deposit exists.
     # A named handler, not a closure, so zipdoc can lift this prose into the registry.
     get_billing_crypto_deposit_by_id(req: depositRef) returns (rep: CryptoDeposit)
+    # Lists the caller's recent crypto deposit intents, newest first.
+    # Scoped to the validated caller's org and billing identity, so pending,
+    # confirming, and settled deposits appear immediately on the billing invoices
+    # screen before settlement emits an invoice PDF.
+    # A named handler, not a closure, so zipdoc can lift this prose into the registry.
+    get_billing_crypto_deposits(req: cryptoDepositsIn) returns (rep: CryptoDeposits)
     # Answers the terms to sign a USDC top-up against, for an agent or a person
     # paying from a wallet: the treasury to pay, the networks and USDC contracts,
     # the EIP-712 domain and types, the limits, and a nonce issued to the caller.
@@ -1238,14 +1265,14 @@ interface billing {
 }
 
 # ---------------------------------------------------------------------
-# 62 op(s) here. What follows is what this schema does not carry.
+# 63 op(s) here. What follows is what this schema does not carry.
 #
 # blocked (3) — the op is absent; the field has no wire form:
 #   get_billing_checkouts_by_id  checkoutView.Links  map[string]string  (map)
 #   patch_billing_checkouts_by_id  checkoutView  billing.checkoutView  (reaches one)
 #   post_billing_checkouts  checkoutView  billing.checkoutView  (reaches one)
 #
-# opaque (51) — crosses, arrives without its name:
+# opaque (52) — crosses, arrives without its name:
 #   AgentOrder.Token  client.TokenRoom
 #   AgentPayment.Error  client.AgentError
 #   AgentPayment.Invoice  client.Invoice
@@ -1254,6 +1281,7 @@ interface billing {
 #   CreditBreakdown.Tags  client.CreditTag (list element)
 #   CreditBreakdown.Total  client.CreditTotal
 #   CreditGrants.Rows  client.CreditGrant (list element)
+#   CryptoDeposits.Deposits  client.CryptoDeposit (list element)
 #   CryptoOptions.Assets  client.CryptoPair (list element)
 #   CryptoTopup.Addresses  client.DepositAddress (list element)
 #   GatewayTerms.Accepts  client.GatewayAccept (list element)

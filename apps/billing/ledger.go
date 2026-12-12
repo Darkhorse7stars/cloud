@@ -79,6 +79,11 @@ type financeLedgerEntry struct {
 	Cents        int64  `json:"cents"`
 	Currency     string `json:"currency"`
 	BalanceCents *int64 `json:"balanceCents,omitempty"`
+	// AmountUsd is the signed posting amount exact to 18 decimal places (from
+	// the ledger's atto-USD value, never rounded to cents or 0 for sub-cent
+	// usage calls), so summing AmountUsd across all postings reconciles to the
+	// exact wallet balance with zero hidden drift.
+	AmountUsd string `json:"amountUsd,omitempty"`
 }
 
 // postings is the GET /v1/billing/ledger answer — a bare array on the body.
@@ -131,6 +136,14 @@ type commerceBalance struct {
 	Due *int64 `json:"due,omitempty"`
 	// Line is whole USD cents remaining to draw on the credit line, absent when no line is configured.
 	Line *int64 `json:"line,omitempty"`
+	// BalanceUsd is the wallet's exact spendable balance in decimal USD (unrounded, 18-dp).
+	BalanceUsd string `json:"balanceUsd,omitempty"`
+	// CashUsd is exact paid cash in decimal USD (unrounded, 18-dp).
+	CashUsd string `json:"cashUsd,omitempty"`
+	// CreditUsd is exact granted credit in decimal USD (unrounded, 18-dp).
+	CreditUsd string `json:"creditUsd,omitempty"`
+	// PrepaidUsd is exact prepaid (Cash + Line) in decimal USD (unrounded, 18-dp).
+	PrepaidUsd string `json:"prepaidUsd,omitempty"`
 }
 
 func (commerceBalance) ResponseHeaders() map[string]string { return noStore() }
@@ -153,6 +166,7 @@ type commerceTxn struct {
 	Kind      finance.Kind `json:"-"`
 	ID        string       `json:"id"`
 	Amount    int64        `json:"amount"`
+	Exact     money.Amount `json:"-"`
 	Currency  string       `json:"currency"`
 	Tags      string       `json:"tags"`
 	Notes     string       `json:"notes"`
@@ -244,21 +258,26 @@ func (o ops) ledger(ctx context.Context, in *window) (*postings, error) {
 		// leaves the wallet, and a hold given up is a negative hold that returns it.
 		// Every other posting debits the wallet.
 		cents := -abs64(t.Amount)
+		exact := absAmount(t.Exact).Neg()
 		account := "usage:" + org
 		switch t.Kind {
 		case finance.KindDeposit:
-			account, cents = "credits:"+org, t.Amount
+			account, cents, exact = "credits:"+org, t.Amount, t.Exact
 		case finance.KindHold:
-			account, cents = "held:"+org, -t.Amount
+			account, cents, exact = "held:"+org, -t.Amount, t.Exact.Neg()
 		}
-		rows = append(rows, financeLedgerEntry{
+		entry := financeLedgerEntry{
 			ID:          cmp.Or(t.ID, "entry"),
 			Date:        t.CreatedAt,
 			Account:     account,
 			Description: cmp.Or(strings.TrimSpace(t.Notes), strings.TrimSpace(t.Tags), kindLabel(t.Kind)),
 			Cents:       cents,
 			Currency:    cmp.Or(strings.ToLower(t.Currency), "usd"),
-		})
+		}
+		if !exact.IsZero() {
+			entry.AmountUsd = exact.String()
+		}
+		rows = append(rows, entry)
 	}
 	return &rows, nil
 }
@@ -333,6 +352,13 @@ func abs64(v int64) int64 {
 	return v
 }
 
+func absAmount(a money.Amount) money.Amount {
+	if a.IsNeg() {
+		return a.Neg()
+	}
+	return a
+}
+
 // peerTxns reads the ledger over the internal plane. ok=false means this deployment
 // runs no commerce, and the caller falls back to the configured commerce URL — the
 // split deploy, which is a real shape and not a failure. A non-nil err is a REAL read
@@ -383,6 +409,7 @@ func peerTxns(ctx context.Context, org, subject string) ([]commerceTxn, bool, er
 			// vocabulary. It arrives as text and stops being text here.
 			Kind:      finance.ParseKind(t.Kind),
 			Amount:    rowCents(finance.ParseKind(t.Kind), amt),
+			Exact:     amt,
 			Currency:  "usd",
 			Tags:      t.Ref,
 			Notes:     t.Memo,

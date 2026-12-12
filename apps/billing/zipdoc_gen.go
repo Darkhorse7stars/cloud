@@ -81,13 +81,17 @@ func init() {
 			"commerceBalance.account":     "Account echoes the server-resolved billing subject within the org's ledger.",
 			"commerceBalance.available":   "Available is the spendable balance in whole USD cents (Cash + Line + Credit).",
 			"commerceBalance.balance":     "Balance is the wallet's settled balance in whole USD cents, floored.",
+			"commerceBalance.balanceUsd":  "BalanceUsd is the wallet's exact spendable balance in decimal USD (unrounded, 18-dp).",
 			"commerceBalance.cash":        "Cash is whole USD cents the customer paid via card or wire.",
+			"commerceBalance.cashUsd":     "CashUsd is exact paid cash in decimal USD (unrounded, 18-dp).",
 			"commerceBalance.credit":      "Credit is whole USD cents Hanzo minted (signup, promotional, and admin grants).",
 			"commerceBalance.creditLimit": "CreditLimit is the org's postpaid credit line in whole USD cents, absent when none is configured.",
+			"commerceBalance.creditUsd":   "CreditUsd is exact granted credit in decimal USD (unrounded, 18-dp).",
 			"commerceBalance.due":         "Due is whole USD cents owed against the credit line, rounded up, absent when no line is configured.",
 			"commerceBalance.holds":       "Holds is the reserved amount in whole USD cents (0 on the co-resident ledger,\nwhere in-flight reservations live in the AI gate pod).",
 			"commerceBalance.line":        "Line is whole USD cents remaining to draw on the credit line, absent when no line is configured.",
 			"commerceBalance.prepaid":     "Prepaid is Cash plus Line in whole USD cents — what pays for third-party model makers.",
+			"commerceBalance.prepaidUsd":  "PrepaidUsd is exact prepaid (Cash + Line) in decimal USD (unrounded, 18-dp).",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/billing GET /v1/billing/catalog", zip.Doc{
@@ -310,7 +314,8 @@ func init() {
 	zip.Describe("hanzo.ai/cloud/apps/billing GET /v1/billing/ledger", zip.Doc{
 		Description: "Answers the org's own postings inside `range=`, each as a signed\nentry: a DEPOSIT CREDITS the wallet (positive, account `credits:<org>`), a\nHOLD sets money aside for a payment agreed and not yet made (negative, account\n`held:<org>`) and its return gives it back (positive), and every other posting\nDEBITS it (negative, account `usage:<org>`), described by its notes or its\ntags. The sign is the posting's own meaning, read through ONE\nvocabulary shared with the ledger that wrote it — a reader with its own\nspelling for `deposit` rendered a customer's grant as a charge.\n\nThis is the closest projection of the truth. The org's double-entry postings\nare the source of record — balanced, only ever appended, one file per org —\nand this lane is that list, wider than either half of it: the deposits are the\ngrants /v1/billing/credits lists and the debits are the spend /v1/billing/usage\nrolls up. It answers 503 where this deployment runs no ledger, rather than\nreporting an empty wallet.\n\nA row whose timestamp will not parse is KEPT rather than dropped — a malformed\ndate must show up in a money list, not vanish from it. `balanceCents` is\nomitted: these are MOVEMENTS, and the standing balance is /v1/billing/balance.\n\nCents are ROUNDED from the ledger's exact 18-decimal USD. Scoped to the\ncaller's own org, where the org's ledger file is the tenant boundary; 401\nwithout a validated principal.",
 		Fields: map[string]string{
-			"window.range": "Range is the window: 24h, 7d, 30d or 90d. Anything else — including\nabsent — is 30d, so a typo silently widens the window to a month rather\nthan failing.",
+			"financeLedgerEntry.amountUsd": "AmountUsd is the signed posting amount exact to 18 decimal places (from\nthe ledger's atto-USD value, never rounded to cents or 0 for sub-cent\nusage calls), so summing AmountUsd across all postings reconciles to the\nexact wallet balance with zero hidden drift.",
+			"window.range":                 "Range is the window: 24h, 7d, 30d or 90d. Anything else — including\nabsent — is 30d, so a typo silently widens the window to a month rather\nthan failing.",
 		},
 		Example: json.RawMessage(`{"range":"30d"}`),
 	})
@@ -456,11 +461,12 @@ func init() {
 	zip.Describe("hanzo.ai/cloud/apps/billing GET /v1/billing/tier", zip.Doc{
 		Description: "Answers which tier the caller is on, what it allows, and what is left to spend.\n\n`effectiveAvailable` is the ONLY figure to compare against zero. The others are\nits parts — prepaid money, granted credits and the daily term are three sources\nof one spend, not three balances to add up a second time.\n\nA tier that cannot be READ is an error, never Free. The router in front of the\nmodels maps any non-2xx to Free, so answering Free from a question nobody could\nanswer would pin every paying customer to the most restrictive row with nothing\nanywhere to find.\n\nA named handler, not a closure, so zipdoc can lift this prose into the registry.",
 		Fields: map[string]string{
-			"Tier.plan":                  "Plan is the catalog rung the subject is served as (\"\" with no plan). A tier\nis a class of rungs; a bound that differs within one class keys on this.",
-			"Tier.planHolder":            "PlanHolder is the canonical account claim (\"person:hanzo/james\", \"org:acme\")\nwhose live paid subscription this org borrows through a plan link; absent when\nthe subject uses its own books or holds no plan. Appended last for the ZAP wire.",
-			"Tier.planName":              "PlanName is the display name of the served plan (\"Unlimited\"), \"\" with no\nplan. A plan only the plan authority knows has no catalog name, so a reader\nshows this, not the tier.",
-			"Tier.subscription":          "Subscription is the id of the subscription row whose plan is the served rung,\n\"\" when the tier is not a subscription's.",
-			"TierLimits.unlimitedAgents": "UnlimitedAgents reports that MaxAgents 0 means \"no ceiling\" rather than\n\"no agents\" — the reading a bare zero cannot carry.",
+			"Tier.plan":                    "Plan is the catalog rung the subject is served as (\"\" with no plan). A tier\nis a class of rungs; a bound that differs within one class keys on this.",
+			"Tier.planHolder":              "PlanHolder is the canonical account claim (\"person:hanzo/james\", \"org:acme\")\nwhose live paid subscription this org borrows through a plan link; absent when\nthe subject uses its own books or holds no plan. Appended last for the ZAP wire.",
+			"Tier.planName":                "PlanName is the display name of the served plan (\"Unlimited\"), \"\" with no\nplan. A plan only the plan authority knows has no catalog name, so a reader\nshows this, not the tier.",
+			"Tier.subscription":            "Subscription is the id of the subscription row whose plan is the served rung,\n\"\" when the tier is not a subscription's.",
+			"TierBalance.grantedAvailable": "Appended last for the ZAP wire: exact separation of granted credit vs\nprepaid cash, floored total matching /v1/billing/balance, and exact\nunrounded decimal USD strings.",
+			"TierLimits.unlimitedAgents":   "UnlimitedAgents reports that MaxAgents 0 means \"no ceiling\" rather than\n\"no agents\" — the reading a bare zero cannot carry.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/billing GET /v1/billing/topup/intent/:id", zip.Doc{

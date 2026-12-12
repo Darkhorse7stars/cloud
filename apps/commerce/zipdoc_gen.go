@@ -2924,11 +2924,12 @@ func init() {
 	zip.Describe("hanzo.ai/cloud/apps/commerce POST /billing/tier", zip.Doc{
 		Description: "Answers which tier a subject is on, what it allows, and what they can spend.\n\nThe tier is DERIVED from their own active subscriptions unless the edge\nsupplied one it was entitled to mint. A tier that cannot be read is an ERROR\nrather than Free: the router in front of the models maps any non-2xx to Free,\nso answering Free from a question nobody could answer would pin every paying\ncustomer to the most restrictive row with nothing anywhere to find.\n\neffectiveAvailable is the only figure a gate compares against zero — the\nothers are its parts, three sources of one spend rather than three balances to\nadd up a second time.\n\nA named handler, not a closure, so zipdoc can lift this prose into the registry.",
 		Fields: map[string]string{
-			"Tier.plan":                  "Plan is the catalog rung the subject is served as (\"\" with no plan). A tier\nis a class of rungs; a bound that differs within one class keys on this.",
-			"Tier.planHolder":            "PlanHolder is the canonical account claim (\"person:hanzo/james\", \"org:acme\")\nwhose live paid subscription this org borrows through a plan link; absent when\nthe subject uses its own books or holds no plan. Appended last for the ZAP wire.",
-			"Tier.planName":              "PlanName is the display name of the served plan (\"Unlimited\"), \"\" with no\nplan. A plan only the plan authority knows has no catalog name, so a reader\nshows this, not the tier.",
-			"Tier.subscription":          "Subscription is the id of the subscription row whose plan is the served rung,\n\"\" when the tier is not a subscription's.",
-			"TierLimits.unlimitedAgents": "UnlimitedAgents reports that MaxAgents 0 means \"no ceiling\" rather than\n\"no agents\" — the reading a bare zero cannot carry.",
+			"Tier.plan":                    "Plan is the catalog rung the subject is served as (\"\" with no plan). A tier\nis a class of rungs; a bound that differs within one class keys on this.",
+			"Tier.planHolder":              "PlanHolder is the canonical account claim (\"person:hanzo/james\", \"org:acme\")\nwhose live paid subscription this org borrows through a plan link; absent when\nthe subject uses its own books or holds no plan. Appended last for the ZAP wire.",
+			"Tier.planName":                "PlanName is the display name of the served plan (\"Unlimited\"), \"\" with no\nplan. A plan only the plan authority knows has no catalog name, so a reader\nshows this, not the tier.",
+			"Tier.subscription":            "Subscription is the id of the subscription row whose plan is the served rung,\n\"\" when the tier is not a subscription's.",
+			"TierBalance.grantedAvailable": "Appended last for the ZAP wire: exact separation of granted credit vs\nprepaid cash, floored total matching /v1/billing/balance, and exact\nunrounded decimal USD strings.",
+			"TierLimits.unlimitedAgents":   "UnlimitedAgents reports that MaxAgents 0 means \"no ceiling\" rather than\n\"no agents\" — the reading a bare zero cannot carry.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/commerce POST /billing/topup", zip.Doc{
