@@ -599,7 +599,6 @@ func (o ops) runGatedOrDurable(ctx context.Context, in *flowRun) (*flowResult, e
 			Stage:          stage,
 			IdempotencyKey: idemKey,
 			ConsumerKey:    stageKey,
-			Principal:      callerUser,
 		})
 		if aerr != nil {
 			releaseRun()

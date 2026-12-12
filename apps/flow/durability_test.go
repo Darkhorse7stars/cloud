@@ -29,6 +29,7 @@ func doFlowReq(t *testing.T, app *zip.App, method, path, user, org, idemKey, bod
 	req := httptest.NewRequest(method, path, rdr)
 	if user != "" {
 		req.Header.Set("X-User-Id", user)
+		req.Header.Set("Authorization", "Bearer "+testBearer(user))
 	}
 	if org != "" {
 		req.Header.Set("X-Org-Id", org)

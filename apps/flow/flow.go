@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -556,8 +557,7 @@ func (o ops) runs(ctx context.Context, in *flowRuns) (*flowResult, error) {
 // the HTTP request so upstream calls execute AS the signed-in caller on
 // hanzoai/flow and the per-user project cache never collides across members of
 // the same org. Returns empty strings off the HTTP path or when the request
-// carries no relayable JWT bearer (in which case send falls back to
-// FLOW_API_KEY when set).
+// carries no relayable JWT bearer; send then refuses with errNoBearer.
 func flowCaller(ctx context.Context) (userID, bearer string) {
 	c, ok := cloud.Request(ctx)
 	if !ok {
@@ -638,7 +638,7 @@ func resolveProject(ctx context.Context, org string) (string, error) {
 	find := func() (string, error) {
 		st, body, err := send(ctx, http.MethodGet, "/v1/projects/", nil, timeout)
 		if err != nil {
-			return "", zip.Errorf(http.StatusServiceUnavailable, "flow unavailable")
+			return "", sendErr(err)
 		}
 		if st != http.StatusOK {
 			return "", flowErr(st, body)
@@ -664,7 +664,7 @@ func resolveProject(ctx context.Context, org string) (string, error) {
 	if id == "" {
 		st, body, err := send(ctx, http.MethodPost, "/v1/projects/", map[string]any{"name": org}, timeout)
 		if err != nil {
-			return "", zip.Errorf(http.StatusServiceUnavailable, "flow unavailable")
+			return "", sendErr(err)
 		}
 		if st != http.StatusCreated && st != http.StatusOK {
 			return "", flowErr(st, body)
@@ -711,7 +711,7 @@ func (o ops) owned(ctx context.Context, id string) (string, json.RawMessage, err
 	}
 	st, body, err := send(ctx, http.MethodGet, "/v1/flows/"+id, nil, timeout)
 	if err != nil {
-		return "", nil, zip.Errorf(http.StatusServiceUnavailable, "flow unavailable")
+		return "", nil, sendErr(err)
 	}
 	if st == http.StatusNotFound {
 		return "", nil, zip.Errorf(http.StatusNotFound, "workflow not found")
@@ -733,13 +733,31 @@ func (o ops) owned(ctx context.Context, id string) (string, json.RawMessage, err
 
 // ── client ──────────────────────────────────────────────────────────────────
 
-// send is the ONE authed flow request: issue method+path with the platform
-// credential (x-api-key rides ONLY this header — never a query, log, or
+// errNoBearer reports a call with no Hanzo IAM bearer to relay. Flow executes
+// as the signed-in caller or not at all: cloud holds no credential of its own
+// for the product, so a request that carries none sends nothing upstream.
+var errNoBearer = errors.New("flow: no caller bearer to relay")
+
+// sendErr maps a failed send to the caller's error: no bearer is the caller's
+// 401; anything else is the upstream unreachable, 503.
+func sendErr(err error) error {
+	if errors.Is(err, errNoBearer) {
+		return zip.ErrUnauthorized("flow executes as the caller: a Hanzo IAM bearer is required")
+	}
+	return zip.Errorf(http.StatusServiceUnavailable, "flow unavailable")
+}
+
+// send is the ONE authed flow request: relay the caller's own Hanzo IAM bearer
+// on method+path (Authorization rides ONLY this header — never a query, log, or
 // error), bound the call by to, read at most maxBody bytes, and return the raw
-// status + body. Idempotent GET calls retry boundedly on transient transport
-// errors or upstream 502/503/504 so a rolling restart never breaks /flow.
-// A transport failure is credential-free by construction.
+// status + body. A request with no bearer sends nothing and fails errNoBearer.
+// Idempotent GET calls retry boundedly on transient transport errors or
+// upstream 502/503/504 so a rolling restart never breaks /flow. A transport
+// failure is credential-free by construction.
 func send(ctx context.Context, method, path string, body any, to time.Duration) (int, []byte, error) {
+	if _, bearer := flowCaller(ctx); bearer == "" {
+		return 0, nil, errNoBearer
+	}
 	var encoded []byte
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -840,7 +858,7 @@ func sendWithAuth(ctx context.Context, method, path string, encoded []byte, to t
 func relay(ctx context.Context, method, path string, body any, to time.Duration) (*flowResult, error) {
 	st, data, err := send(ctx, method, path, body, to)
 	if err != nil {
-		return nil, zip.Errorf(http.StatusServiceUnavailable, "flow unavailable")
+		return nil, sendErr(err)
 	}
 	if st < 200 || st > 299 {
 		return nil, flowErr(st, data)

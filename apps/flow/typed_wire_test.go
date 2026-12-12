@@ -15,7 +15,7 @@ package flow
 // a deliberate edit.
 //
 // The fake upstream below is not invented: every status and body shape was
-// MEASURED against a live flow v1.8.2 server (x-api-key auth) before this
+// MEASURED against a live flow v1.8.2 server before this
 // subsystem was written — the paged list envelope, the 201 create, the delete
 // message, the run response, the vertex-build records, the trailing-slash
 // collection paths.
@@ -213,7 +213,6 @@ func harness(t *testing.T) (*zip.App, *fakeFlow) {
 	srv := httptest.NewServer(f.handler())
 	t.Cleanup(srv.Close)
 	t.Setenv("FLOW_UPSTREAM", srv.URL)
-	t.Setenv("FLOW_API_KEY", "svc-key-test")
 
 	app := zip.New(zip.Config{Logger: luxlog.New("flowtest"), DisableStartupMessage: true})
 	compose(app)
@@ -224,8 +223,11 @@ func harness(t *testing.T) (*zip.App, *fakeFlow) {
 	return app, f
 }
 
+// testBearer is the JWT-shaped bearer a test user is admitted on.
+func testBearer(user string) string { return "hdr." + user + ".sig" }
+
 // do drives one request with minted identity headers (as SanitizeIdentity
-// would set them): user!="" makes a validated principal.
+// would set them) and the user's bearer: user!="" makes a validated principal.
 func do(t *testing.T, app *zip.App, method, path, user, org, body string) (int, string) {
 	t.Helper()
 	var rdr io.Reader
@@ -235,6 +237,8 @@ func do(t *testing.T, app *zip.App, method, path, user, org, body string) (int, 
 	req := httptest.NewRequest(method, path, rdr)
 	if user != "" {
 		req.Header.Set("X-User-Id", user)
+		// The bearer the boundary admitted the user on; flow relays exactly it.
+		req.Header.Set("Authorization", "Bearer "+testBearer(user))
 	}
 	if org != "" {
 		req.Header.Set("X-Org-Id", org)
@@ -362,7 +366,7 @@ func TestWorkflowsAreOrgScoped(t *testing.T) {
 		t.Fatalf("create relay unparseable: %s", body)
 	}
 	f.mu.Lock()
-	acmeProject := f.projects["acme"]
+	acmeProject := f.projects["Bearer "+testBearer("u1")+"|acme"]
 	f.mu.Unlock()
 	if acmeProject == "" || created.Folder != acmeProject {
 		t.Fatalf("create pinned folder %q, want acme's project %q", created.Folder, acmeProject)
@@ -467,6 +471,28 @@ func TestUpstreamAuthDenialStaysDenial(t *testing.T) {
 	}
 }
 
+// A request with no relayable bearer sends NOTHING upstream and is refused 401:
+// there is no credential of cloud's own to send in its place.
+func TestNoBearerSendsNothingUpstream(t *testing.T) {
+	app, f := harness(t)
+	req := httptest.NewRequest(http.MethodGet, "/v1/flow/workflows", nil)
+	req.Header.Set("X-User-Id", "u1")
+	req.Header.Set("X-Org-Id", "acme")
+	resp, err := app.Test(req, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
+	if err != nil {
+		t.Fatalf("Test: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("no bearer = %d, want 401", resp.StatusCode)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.calls) != 0 {
+		t.Fatalf("no-bearer request reached the upstream: %+v", f.calls)
+	}
+}
+
 // The reachability lens answers honestly in both directions: version when the
 // product is up, reachable:false — not an error — when nothing listens.
 func TestStatusIsAnHonestLens(t *testing.T) {
@@ -519,7 +545,6 @@ func TestDefaultUpstreamUsesServicePort80(t *testing.T) {
 // caching keeps two users in the same org from colliding on project UUIDs.
 func TestCallerBearerRelaysUpstreamAndScopesProjectCache(t *testing.T) {
 	app, f := harness(t)
-	t.Setenv("FLOW_API_KEY", "")
 
 	doBearer := func(method, path, user, org, jwt, body string) (int, string) {
 		t.Helper()
@@ -625,7 +650,6 @@ func TestTransientGet503RetriesAndRecovers(t *testing.T) {
 	app := zip.New(zip.Config{Logger: luxlog.New("flowtest"), DisableStartupMessage: true})
 	compose(app)
 	t.Setenv("FLOW_UPSTREAM", srv.URL)
-	t.Setenv("FLOW_API_KEY", "svc-key-test")
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	if err := Use(app, cloud.Deps{}); err != nil {
 		t.Fatalf("Use: %v", err)
@@ -672,7 +696,6 @@ func TestPostRunNeverRetriesOn503(t *testing.T) {
 	app := zip.New(zip.Config{Logger: luxlog.New("flowtest"), DisableStartupMessage: true})
 	compose(app)
 	t.Setenv("FLOW_UPSTREAM", srv.URL)
-	t.Setenv("FLOW_API_KEY", "svc-key-test")
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	if err := Use(app, cloud.Deps{}); err != nil {
 		t.Fatalf("Use: %v", err)
@@ -721,7 +744,6 @@ func TestConcurrentProjectResolutionDoesNotBlockCachedOrg(t *testing.T) {
 	app := zip.New(zip.Config{Logger: luxlog.New("flowtest"), DisableStartupMessage: true})
 	compose(app)
 	t.Setenv("FLOW_UPSTREAM", srv.URL)
-	t.Setenv("FLOW_API_KEY", "svc-key-test")
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	if err := Use(app, cloud.Deps{}); err != nil {
 		t.Fatalf("Use: %v", err)
@@ -772,10 +794,8 @@ func TestConcurrentProjectResolutionDoesNotBlockCachedOrg(t *testing.T) {
 	}
 }
 
-// When upstream flow rejects a caller's IAM JWT bearer (e.g. sibling issuer
-// https://hanzo.id vs https://hanzo.ai) with 401 and FLOW_API_KEY is set,
-// cloud must fall back cleanly to x-api-key instead of returning 503 to /flow
-// users, while still scoping all reads/writes to the caller's validated org.
+// The upstream's answer to the caller's identity is final: its 401 is the
+// caller's 401, sent once, never retried under a credential of cloud's own.
 func TestCallerBearerRefusedNeverFallsBackToAPIKey(t *testing.T) {
 	var mu sync.Mutex
 	var calls int
@@ -796,7 +816,6 @@ func TestCallerBearerRefusedNeverFallsBackToAPIKey(t *testing.T) {
 	app := zip.New(zip.Config{Logger: luxlog.New("flowtest"), DisableStartupMessage: true})
 	compose(app)
 	t.Setenv("FLOW_UPSTREAM", srv.URL)
-	t.Setenv("FLOW_API_KEY", "svc-fallback-key")
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	if err := Use(app, cloud.Deps{}); err != nil {
 		t.Fatalf("Use: %v", err)

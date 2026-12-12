@@ -25,17 +25,19 @@
 // TENANT ISOLATION. The org is the VALIDATED principal's org, and it is NEVER
 // an In field: principal.OrgFrom reads what cloud.Bridge parked from
 // principal.Org — the X-Org-Id the identity boundary minted from a verified
-// credential. The flow service is a single shared deployment reached with ONE
-// platform credential (FLOW_API_KEY, KMS-synced env), so the org boundary is
-// enforced HERE, on the product's own project primitive: each org's workflows
-// live in a flow project named by the org id, resolved server-side per request
-// (project, below). Creates pin the project id server-side; reads and
-// mutations of one workflow verify the workflow is in the caller's project and
-// answer 404 otherwise — never another org's workflow, and never a hint that a
-// foreign id exists.
+// credential. Every upstream call executes AS the caller: the Hanzo IAM bearer
+// this request was admitted on is relayed unchanged, and cloud holds no
+// credential of its own for the product. The org boundary is enforced HERE as
+// well, on the product's own project primitive: each org's workflows live in a
+// flow project named by the org id, resolved server-side per request (project,
+// below). Creates pin the project id server-side; reads and mutations of one
+// workflow verify the workflow is in the caller's project and answer 404
+// otherwise — never another org's workflow, and never a hint that a foreign id
+// exists.
 //
-// FAIL-CLOSED. No validated principal → 403 before any upstream byte. An
-// upstream that refuses the platform credential (its 401/403) is a deployment
-// fault, not the caller's — reported 503, so a misconfigured credential can
-// never look like a caller-side auth bug. An unreachable upstream is 503.
+// FAIL-CLOSED. No validated principal → 403 before any upstream byte; no
+// relayable bearer → 401 before any upstream byte. The upstream's own 401/403
+// is its answer to the caller's identity and is relayed as that status — a
+// denial stays a denial, corrected in IAM and never by a second credential. An
+// unreachable upstream is 503.
 package flow

@@ -31,6 +31,9 @@ func doWithAuth(t *testing.T, app *zip.App, method, path, user, org, bearer, bod
 	if org != "" {
 		req.Header.Set("X-Org-Id", org)
 	}
+	if bearer == "" && user != "" {
+		bearer = testBearer(user)
+	}
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}

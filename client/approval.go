@@ -31,8 +31,6 @@ type ApprovalConsumeIn struct {
 	ConsumerKey string `json:"consumerKey,omitempty"`
 	// Actor is the requesting actor; used as defense-in-depth against self-approval.
 	Actor string `json:"actor,omitempty"`
-	// Principal is the authenticated caller principal echoed into the signed receipt.
-	Principal string `json:"principal,omitempty"`
 }
 
 // ApprovalConsumeOut is the authoritative server-signed consumption receipt.
@@ -51,7 +49,8 @@ type ApprovalConsumeOut struct {
 	Action string `json:"action"`
 	// PayloadHash is the bound canonical digest.
 	PayloadHash string `json:"payload_hash"`
-	// Principal is the authenticated caller principal.
+	// Principal is the executor that spent the approval: the IAM subject the
+	// plane attested on the consuming call, never a value the caller stated.
 	Principal string `json:"principal,omitempty"`
 	// Actor is the human approver who decided the approval (decidedBy).
 	Actor string `json:"actor"`

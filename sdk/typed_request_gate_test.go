@@ -92,8 +92,8 @@ var allowedRequestUses = map[string]string{
 		"relays the caller's validated JWT bearer (cloud.CallerBearer) and keys the project cache on " +
 		"c.User() so two members of the same org never collide on a per-user project UUID. " +
 		"principal.Acting carries the org, not the relayable bearer or user id; ONE function, " +
-		"returning empty off the HTTP path or when no JWT bearer is present (where send falls back " +
-		"to FLOW_API_KEY if configured).",
+		"returning empty off the HTTP path or when no JWT bearer is present (where send refuses " +
+		"before any upstream byte: cloud holds no credential of its own for flow).",
 	"apps/commerce/risk.go": "observed / seen — the fraud screen in front of the typed mint ops, reading " +
 		"strictly more than the org. The AMOUNT comes off the decoded In and the SETTLEMENT off the " +
 		"returned receipt (see screened). Where a request is bound to the op's context — a REST route, an " +

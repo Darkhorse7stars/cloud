@@ -31,21 +31,39 @@ RawMessage relay — the cfResult pattern): a workflow is the product's FlowRead
 a page is its paginated envelope, a run is its RunResponse. This plane does not
 remodel the product's shapes and therefore cannot drift from them.
 
-## Tenancy
+## Tenancy and auth
 
-The flow service is a single shared deployment reached with ONE platform
-credential (FLOW_API_KEY, KMS-synced env — exec's CODE_EXEC_API_KEY pattern),
-so the org boundary is enforced in THIS app on the product's own project
+Every upstream call executes AS the caller: the Hanzo IAM bearer the request was
+admitted on is relayed unchanged (`send`), and cloud holds no credential of its
+own for the product — no service key, no fallback. A request with no relayable
+bearer answers 401 before any upstream byte; the product's own 401/403 is its
+answer to the caller's identity and is relayed as that status. An issuer or
+membership problem is fixed in IAM, never by substituting a credential here.
+
+The org boundary is enforced in THIS app too, on the product's own project
 primitive: each org's workflows live in a flow project named by the org id
-(resolved and cached per process; created on first use). The org comes from the
+(resolved and cached per caller; created on first use). The org comes from the
 validated principal (principal.Org), never an In field. Creates pin the project
 server-side; every per-workflow op passes the `owned` gate — a foreign or
 unknown id is the same 404, so existence never leaks. typed_wire_test.go's
 TestWorkflowsAreOrgScoped measures all of it.
 
-Config: FLOW_UPSTREAM (default `http://flow.hanzo.svc.cluster.local:7860`),
-FLOW_API_KEY. Upstream 401/403 → caller sees 503 (deployment fault, never a
-caller-auth bug); upstream 5xx → 502; unreachable → 503.
+Config: FLOW_UPSTREAM (default `http://flow.hanzo.svc.cluster.local`). Upstream
+5xx → 502; unreachable → 503.
+
+## Protected runs
+
+A workflow whose definition declares `requires_approval` or any `gated_stages`
+is protected as a whole: every run of it consumes one apps/auto approval
+(gate.go), bound to the server's sha256 of exactly what executes — workflow,
+version digest, input, session, canonical tweaks (numbers kept as written),
+stage, the server-derived action, target, object. The request carries no
+receipt and no hash; the receipt Auto mints is persisted on the run's durable
+row before any effect, and the executor Auto names is the IAM subject the plane
+attested (cloud.RequireCaller), never a body field. Idempotency claims bind to
+the caller's subject, workflow, stage and digest and name the run they
+admitted, so crash recovery answers from that run alone and another subject
+presenting the key is refused.
 
 ## The refused intent (and why)
 

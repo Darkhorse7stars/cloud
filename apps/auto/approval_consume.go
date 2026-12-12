@@ -34,9 +34,6 @@ func (o ops) planeConsumeApproval(ctx context.Context, in *client.ApprovalConsum
 	if err != nil {
 		return nil, err
 	}
-	if stated := strings.TrimSpace(in.Principal); stated != "" && stated != callerSubject {
-		return nil, zip.ErrForbidden("approval_principal_mismatch: payload principal does not match authenticated caller")
-	}
 	return o.consumeApprovalCore(ctx, org, callerSubject, in)
 }
 

@@ -225,8 +225,11 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 
 	// 4. Caller-bound idempotent replay: a DIFFERENT authenticated user in the SAME
 	//    org MUST NOT replay u-acme's settled response (403).
-	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-other", "solar-acme", "opp1-pto-ok", string(validOpp1Req)); st != http.StatusForbidden {
-		t.Fatalf("cross-caller idempotency replay = %d %s, want 403", st, body)
+	// Another subject never reaches the claim: their own bearer scopes them to
+	// their own project, so the workflow itself is not theirs (404); a subject
+	// who could see it is refused at the claim (403). Both execute nothing.
+	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-other", "solar-acme", "opp1-pto-ok", string(validOpp1Req)); st != http.StatusForbidden && st != http.StatusNotFound {
+		t.Fatalf("cross-caller idempotency replay = %d %s, want 403/404", st, body)
 	}
 
 	// 5. Stage-less requires_approval: true workflow:
@@ -301,8 +304,13 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 		t.Fatalf("simulate crash before SettleIdempotency: %v", err)
 	}
 	// Different caller cannot hijack in-flight crash recovery (403).
-	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-other", "solar-acme", "opp2-pto-ok", string(opp2Req)); st != http.StatusForbidden {
-		t.Fatalf("cross-caller crash recovery hijack = %d %s, want 403", st, body)
+	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-other", "solar-acme", "opp2-pto-ok", string(opp2Req)); st != http.StatusForbidden && st != http.StatusNotFound {
+		t.Fatalf("cross-caller crash recovery hijack = %d %s, want 403/404", st, body)
+	}
+	// At the claim itself: the same key, workflow, stage and digest from another
+	// subject is another claim, and conflicts.
+	if claim, err := fs.ClaimIdempotency(context.Background(), "solar-acme", "u-other", "opp2-pto-ok", tpl.ID, "pto", dOpp2, "run_other"); err != nil || !claim.conflictPrincipal {
+		t.Fatalf("same key from another subject = %+v err=%v, want conflictPrincipal", claim, err)
 	}
 	// Same caller recovers exact claimed run response & receipt with ZERO duplicate execution.
 	st, recovered := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "opp2-pto-ok", string(opp2Req))

@@ -360,7 +360,6 @@ func TestAutoApprovalConsume_CustomerMessageInboxAndDigestBound(t *testing.T) {
 	})
 }
 
-
 func TestAutoApprovalConsumeRequiresVerifiedCallerAndBindsReplay(t *testing.T) {
 	store, err := OpenStore(t.TempDir())
 	if err != nil {
@@ -408,12 +407,8 @@ func TestAutoApprovalConsumeRequiresVerifiedCallerAndBindsReplay(t *testing.T) {
 		t.Fatalf("org-only plane consume = %v, want 401", err)
 	}
 
-	// 2. Spoofed payload Principal conflicting with authenticated caller MUST fail 403.
-	spoof := *in
-	spoof.Principal = "u-spoofed"
-	if _, err := o.planeConsumeApproval(cloud.ForCaller(context.Background(), "solar-acme", "u-alice"), &spoof); statusOf(err) != http.StatusForbidden {
-		t.Fatalf("spoofed principal = %v, want 403", err)
-	}
+	// 2. The payload has no principal field: the executor is only ever the
+	//    caller the plane attested (ApprovalConsumeIn carries none to spoof).
 
 	// 3. Approver attempting to consume own approval as authenticated caller MUST fail 403.
 	if _, err := o.planeConsumeApproval(cloud.ForCaller(context.Background(), "solar-acme", "owner@acme.test"), in); statusOf(err) != http.StatusForbidden {

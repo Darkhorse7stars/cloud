@@ -98,6 +98,8 @@ func doHostJSON(t *testing.T, app *zip.App, method, path, org, user, idemKey str
 	}
 	if user != "" {
 		req.Header.Set("X-User-Id", user)
+		// The bearer the boundary admitted the user on; flow relays exactly it.
+		req.Header.Set("Authorization", "Bearer hdr."+user+".sig")
 	}
 	if idemKey != "" {
 		req.Header.Set("Idempotency-Key", idemKey)
