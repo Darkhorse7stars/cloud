@@ -37,11 +37,13 @@ package cloud
 // KMS secret leave a record: actor + their home org + the target org + the
 // secret PATH (never the value — this middleware never reads bodies) + outcome.
 //
-// FAIL MODE (AU-5): if the trail write fails on a request we decided to audit,
-// the CLIENT gets a fail-closed 503 rather than a success it can rely on — the
-// AU-5 "response to an audit logging process failure" is to interrupt, not to
-// operate silently unlogged. A write to local SQLite is sub-millisecond, so this
-// is a real integrity stance, not a latency tax. When no Recorder is configured
+// FAIL MODE (AU-5): if a record on a request we decided to audit cannot be made
+// DURABLE, the CLIENT gets a fail-closed 503 rather than a success it can rely on —
+// the AU-5 "response to an audit logging process failure" is to interrupt, not to
+// operate silently unlogged. Durable means in the chain, or, while the chain's holder
+// cannot take it, enqueued on the embedded Tasks engine to be drained into the chain
+// (audit_spool.go): an outage of the trail's holder does not refuse requests, and an
+// engine that cannot hold the record does. When no Recorder is configured
 // the middleware is a no-op passthrough (an unconfigured deployment is never
 // blocked), exactly like BillingGate.
 //
@@ -88,6 +90,7 @@ func AuditTrail(rec *audit.Recorder) zip.Handler {
 	if rec == nil {
 		return func(c *zip.Ctx) error { return c.Next() }
 	}
+	spoolRecorder.Store(rec)
 	return func(c *zip.Ctx) error {
 		// Capture the pre-decision inputs BEFORE running the chain: the request
 		// context is recycled by Fiber after the handler returns, so identity and
@@ -138,8 +141,8 @@ func AuditTrail(rec *audit.Recorder) zip.Handler {
 				Method:    method,
 				Path:      scrubCredentialSegments(path),
 			}
-			if _, err := rec.Append(c.Context(), r); err != nil {
-				c.Log().Error("audit append failed before the change — refused, nothing applied",
+			if err := appendRecord(c.Context(), rec, r); err != nil {
+				c.Log().Error("audit record not durable before the change — refused, nothing applied",
 					"path", path, "method", did, "err", err)
 				return errUnrecorded
 			}
@@ -209,7 +212,7 @@ func AuditTrail(rec *audit.Recorder) zip.Handler {
 			Path: scrubCredentialSegments(path),
 		}
 
-		if _, aerr := rec.Append(c.Context(), record); aerr != nil {
+		if aerr := appendRecord(c.Context(), rec, record); aerr != nil {
 			if ahead {
 				// The change was recorded as begun before it ran, so the trail
 				// already names who did what. Answering 503 now would tell the

@@ -111,7 +111,7 @@ func (ledger) Credit(ctx context.Context, in creditledger.CreditInput) (string, 
 	if berr != nil {
 		return id, 0, berr
 	}
-	return id, bal.Cents(), nil
+	return id, bal.CentsDown(), nil
 }
 
 // Refund gives back the payment Debit drew under in.Ref at the same address, exactly —
@@ -275,7 +275,7 @@ func (ledger) Debit(ctx context.Context, in creditledger.DebitInput) (string, in
 	if berr != nil {
 		return id, 0, nil
 	}
-	return id, bal.Cents(), nil
+	return id, bal.CentsDown(), nil
 }
 
 // Balance returns the available balance in cents held at (org, subject) in currency,
@@ -301,7 +301,7 @@ func (ledger) Balance(ctx context.Context, org, subject, currency string, test b
 	if err != nil {
 		return 0, err
 	}
-	return bal.Cents(), nil
+	return bal.CentsDown(), nil
 }
 
 // settleCryptoDepositCash carries a confirmed native on-chain deposit into the

@@ -382,7 +382,7 @@ func peerTxns(ctx context.Context, org, subject string) ([]commerceTxn, bool, er
 			// The peer boundary: the ledger's own kind, parsed back into the ONE
 			// vocabulary. It arrives as text and stops being text here.
 			Kind:      finance.ParseKind(t.Kind),
-			Amount:    amt.Cents(),
+			Amount:    rowCents(finance.ParseKind(t.Kind), amt),
 			Currency:  "usd",
 			Tags:      t.Ref,
 			Notes:     t.Memo,
@@ -390,6 +390,18 @@ func peerTxns(ctx context.Context, org, subject string) ([]commerceTxn, bool, er
 		})
 	}
 	return out, true, nil
+}
+
+// rowCents is a posting in the whole cents the ledger page shows. Money out rounds UP
+// (CentsUp) and money in rounds down (CentsDown): a charge never shows as less than it
+// was, and a nonzero charge never shows as 0 — the page can then only understate the
+// balance, as the balance read (floored) does, never overstate it. Sub-cent debits
+// rounded to nearest left the page's sum above the balance by the drift.
+func rowCents(k finance.Kind, a money.Amount) int64 {
+	if k == finance.KindDeposit {
+		return a.CentsDown()
+	}
+	return a.CentsUp()
 }
 
 // txnsPeerTimeout bounds the ledger read behind an interactive billing page.
