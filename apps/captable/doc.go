@@ -1,38 +1,29 @@
-// Package captable is your cap table: stakeholders, share classes, grants, SAFEs,
-// rounds, and who owns what.
+// Package captable is Hanzo Cloud's native Go cap table service: stakeholders,
+// share classes, share certificates and transfers, equity plans and option
+// grants, SAFEs and convertible notes, funding rounds and investments, and the
+// deterministic ownership and fully-diluted cap-table summary computed from them.
 //
-// In full: stakeholders, share classes, share certificates and transfers, option
-// grants and equity plans, SAFEs and convertible notes, priced rounds and their
-// investments, and the summary that totals outstanding and fully-diluted ownership
-// from them. It runs per tenant in the unified cloud binary (HIP-0106), on a SQLite
-// file or, with CLOUD_SQL_DSN set, on a schema of hanzo-sql.
+// This package is a clean-room Apache-2.0 / MIT implementation written entirely
+// in native Go directly over Hanzo's per-tenant SQLite / hanzo-sql storage
+// engine (HIP-0106). Every tenant store opens lazily on first use — either as an
+// encrypted per-tenant SQLite database under cloud.DataDir() or, when
+// CLOUD_SQL_DSN is configured, as an isolated schema on hanzo-sql — and executes
+// each request inside a single serialized transaction via dialect.BeginWrite:
 //
-// WRAP, DON'T REWRITE — the read-WRITE variant. Where apps/plan + apps/pricing
-// host a read-only @hanzo catalog in goja, captable hosts the tRPC
-// business LOGIC (ported to a self-contained goja bundle in github.com/hanzoai/
-// captable) and gives it PERSISTENCE over per-tenant Base/SQLite. The bundle
-// carries logic; the Go host carries storage. The client between them is the
-// REUSABLE apps/goja binding (the RW-Base goja host), which esign (#100)
-// and dataroom (#101) reuse unchanged — this leaf is just:
-//
-//	captable bundle (github.com/hanzoai/captable.Bundle)  +  the per-tenant Schema
+//	/v1/captable/* zip routes  +  in-process facade (facade.go)
 //	                         │
-//	                  apps/goja.NewBase(...)   ← injects __db/__newId/__now,
-//	                         │                       one SQLite file per tenant,
-//	                  /v1/captable/* zip routes     one transaction per request
+//	              native Go engine (engine.go)
+//	                         │
+//	           per-tenant Base store (SQLite / hanzo-sql)
 //
-// No Prisma, no Postgres, no Next.js in this path. Every route resolves the org
-// from the VALIDATED cloud principal (principal.Org), never a client header,
-// and that org selects the tenant's DB file AND scopes every row. Every route —
-// read or write — also requires the platform's Admin scope (cloud.Admin: a
-// SuperAdmin, or an admin of that org): a cap table is read and kept by the people
-// who run the company, and a member who is neither is refused 403. Every write is
-// also refused when a page carried the caller's cookie to it (cloud.CSRF).
+// Every route resolves the organization from the VALIDATED cloud principal
+// (principal.Org), never from a client header, and that org both selects the
+// tenant database and scopes every SQL query. Every route — read or write —
+// requires the platform's Admin scope (cloud.Admin: a SuperAdmin, or an admin of
+// that org); a member who is neither is refused 403. Every write is also checked
+// by cloud.CSRF so cross-site cookie requests are refused 403.
 //
-// ACTIVATION: captable is NOT staged — it mounts under the mount-all default
-// (empty CLOUD_ENABLE), so the one binary serves /v1/captable/* from first boot.
-// There is no standalone Captable,Inc pod to defer to (the Next.js/Prisma/Postgres
-// app is retired by this fold — no such deployment runs in the fleet), so cloud's
-// fresh per-tenant Base/SQLite is authoritative from the first write, with no data
-// to migrate.
+// ACTIVATION: captable mounts under the mount-all default (empty CLOUD_ENABLE),
+// serving /v1/captable/* directly in-process from first boot with no external
+// sidecars, JS runtimes, or separate database dependencies.
 package captable

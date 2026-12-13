@@ -11,7 +11,6 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/spec"
-	hcaptable "github.com/hanzoai/captable"
 	"zap-proto.io/zip"
 )
 
@@ -21,15 +20,15 @@ const maxBody = 1 << 20 // 1 MiB
 
 // state is captable's own data; shared deps live in the embedded cloud.Base.
 type state struct {
-	host *goja.BaseHost
+	host *engine
 }
 
 // mounted is the active service so Shutdown can release the per-tenant stores.
 var mounted *cloud.Service[state]
 
-// Mount wires the /v1/captable/* surface onto app per HIP-0106. Constructs the
+// Use wires the /v1/captable/* surface onto app per HIP-0106. Constructs the
 // value directly (cloud.NewBase) — this subsystem keeps a package global for the
-// Shutdown hook and opens a per-tenant goja host from cloud.DataDir().
+// Shutdown hook and opens a per-tenant native Go cap-table engine from cloud.DataDir().
 func Use(app cloud.Router, deps cloud.Deps) error {
 	if app == nil {
 		return errors.New("captable: nil app")
@@ -38,27 +37,16 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		return fmt.Errorf("captable.Use:  empty DataDir")
 	}
 
-	bundle, err := hcaptable.Bundle()
+	host, err := newEngine(cloud.DataDir())
 	if err != nil {
-		return fmt.Errorf("captable.Use:  load bundle: %w", err)
-	}
-	host, err := goja.NewBase(goja.BaseConfig{
-		Name:    "captable",
-		Bundle:  bundle,
-		Migrate: migrate,
-		DataDir: cloud.DataDir(),
-		OnOpen:  seedCompany,
-	})
-	if err != nil {
-		return fmt.Errorf("captable.Use:  goja NewBase host: %w", err)
+		return fmt.Errorf("captable.Use:  engine init: %w", err)
 	}
 	s := &cloud.Service[state]{Base: cloud.NewBase(deps, "captable"), State: state{host: host}}
 	mounted = s
 	routes(app, s)
 
-	s.Log.Info("captable mounted in-process (goja + per-tenant Base)",
+	s.Log.Info("captable mounted in-process (native Go + per-tenant Base)",
 		"prefix", "/v1/captable",
-		"version", hcaptable.Version,
 		"brand", cloud.Brand(),
 		"env", cloud.Env(),
 	)

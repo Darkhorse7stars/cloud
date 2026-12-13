@@ -266,12 +266,9 @@ func (o ops) closeRound(ctx context.Context, in *captableRoundCloseRequest) (*ca
 // missing its price is accepted as a smaller write rather than refused, and wrong
 // equity data nothing reports is worse than an untyped route.
 //
-// The field names were never unknowable, only unread: the bundle is a Go module
-// dependency, so its route source sits in the module cache at the version go.mod
-// pins. Every field below is transcribed from
-// github.com/hanzoai/captable@v1.0.0/goja/src/routes, and the two chosen first are
-// the two smallest — three fields and four — so the pattern is proved end to end
-// before it is applied to a seventeen-field share issuance.
+// The field names below match the native Go cap-table engine contracts in
+// engine.go; goja.Body assembles only declared fields, so every accepted field
+// is declared explicitly on each input struct.
 //
 // It also closes an asymmetry that was worse than either extreme: the DELETES on
 // this plane were already typed, so an agent could delete a share issuance through
@@ -444,8 +441,7 @@ type captableInvested struct {
 
 // captableShareClassIn is the body of createShareClass.
 //
-// Every field is transcribed from the bundle route this relays to
-// (github.com/hanzoai/captable goja/src/routes, "shareClasses.create") — goja.Body
+// Every field matches the native Go handler ("shareClasses.create") — goja.Body
 // assembles ONLY what is declared here, so a name that does not match is
 // dropped silently rather than refused.
 type captableShareClassIn struct {
@@ -523,8 +519,7 @@ func (o ops) createShareClass(ctx context.Context, in *captableShareClassIn) (*c
 
 // captableShareClassAmend is the body of amendShareClass.
 //
-// Every field is transcribed from the bundle route this relays to
-// (github.com/hanzoai/captable goja/src/routes, "shareClasses.update") — goja.Body
+// Every field matches the native Go handler ("shareClasses.update") — goja.Body
 // assembles ONLY what is declared here, so a name that does not match is
 // dropped silently rather than refused.
 type captableShareClassAmend struct {
@@ -607,8 +602,7 @@ func (o ops) amendShareClass(ctx context.Context, in *captableShareClassAmend) (
 
 // captableEquityPlanIn is the body of createEquityPlan.
 //
-// Every field is transcribed from the bundle route this relays to
-// (github.com/hanzoai/captable goja/src/routes, "equityPlans.create") — goja.Body
+// Every field matches the native Go handler ("equityPlans.create") — goja.Body
 // assembles ONLY what is declared here, so a name that does not match is
 // dropped silently rather than refused.
 type captableEquityPlanIn struct {
@@ -666,8 +660,7 @@ func (o ops) createEquityPlan(ctx context.Context, in *captableEquityPlanIn) (*c
 
 // captableShareIn is the body of issueShares.
 //
-// Every field is transcribed from the bundle route this relays to
-// (github.com/hanzoai/captable goja/src/routes, "shares.add") — goja.Body
+// Every field matches the native Go handler ("shares.add") — goja.Body
 // assembles ONLY what is declared here, so a name that does not match is
 // dropped silently rather than refused.
 type captableShareIn struct {
@@ -762,8 +755,7 @@ func (o ops) issueShares(ctx context.Context, in *captableShareIn) (*captableCre
 
 // captableOptionIn is the body of grantOptions.
 //
-// Every field is transcribed from the bundle route this relays to
-// (github.com/hanzoai/captable goja/src/routes, "options.add") — goja.Body
+// Every field matches the native Go handler ("options.add") — goja.Body
 // assembles ONLY what is declared here, so a name that does not match is
 // dropped silently rather than refused.
 type captableOptionIn struct {
@@ -842,8 +834,7 @@ func (o ops) grantOptions(ctx context.Context, in *captableOptionIn) (*captableC
 
 // captableSafeIn is the body of recordSafe.
 //
-// Every field is transcribed from the bundle route this relays to
-// (github.com/hanzoai/captable goja/src/routes, "safes.create") — goja.Body
+// Every field matches the native Go handler ("safes.create") — goja.Body
 // assembles ONLY what is declared here, so a name that does not match is
 // dropped silently rather than refused.
 type captableSafeIn struct {
@@ -907,8 +898,7 @@ func (o ops) recordSafe(ctx context.Context, in *captableSafeIn) (*captableCreat
 
 // captableConvertibleIn is the body of recordConvertible.
 //
-// Every field is transcribed from the bundle route this relays to
-// (github.com/hanzoai/captable goja/src/routes, "convertibles.create") — goja.Body
+// Every field matches the native Go handler ("convertibles.create") — goja.Body
 // assembles ONLY what is declared here, so a name that does not match is
 // dropped silently rather than refused.
 type captableConvertibleIn struct {
@@ -975,8 +965,7 @@ func (o ops) recordConvertible(ctx context.Context, in *captableConvertibleIn) (
 
 // captableRoundIn is the body of openRound.
 //
-// Every field is transcribed from the bundle route this relays to
-// (github.com/hanzoai/captable goja/src/routes, "rounds.create") — goja.Body
+// Every field matches the native Go handler ("rounds.create") — goja.Body
 // assembles ONLY what is declared here, so a name that does not match is
 // dropped silently rather than refused.
 type captableRoundIn struct {

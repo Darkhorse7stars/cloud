@@ -8,20 +8,17 @@ import (
 	"hanzo.ai/cloud/sdk/dialect"
 )
 
-// schema is the per-tenant DDL — the Go host owns migrations; the goja bundle only
-// issues SQL against these tables. Column names MUST match the SQL in the captable
-// bundle (github.com/hanzoai/captable goja/src/routes/*). Idempotent (IF NOT
-// EXISTS), so it runs on every tenant store open via NewBase, on a SQLite file and
-// on a schema of hanzo-sql alike. A tenant file made before it said BIGINT and
-// DOUBLE PRECISION is left as it is: SQLite gives both the affinity INTEGER and REAL
-// gave.
+// schema is the per-tenant DDL owned by the native Go cap-table engine. It is
+// idempotent (IF NOT EXISTS), running on every tenant store open via NewBase on
+// both a local SQLite file and a schema of hanzo-sql. A tenant file created
+// before the column types were widened to BIGINT and DOUBLE PRECISION stays
+// compatible: SQLite gives both the same INTEGER and REAL affinities.
 //
-// This is the Prisma data model (prisma/schema.prisma) translated to SQL:
-// DateTime → TEXT (ISO strings stored verbatim; the bundle never parses them),
-// Boolean → BIGINT 0/1, created_at/updated_at → BIGINT unix millis, and the
-// Prisma @@unique constraints become UNIQUE indexes. Every table carries the
-// company_id column (== the validated tenant) so a bundle query is scoped both
-// physically (one DB file per tenant) and logically (the WHERE company_id = ?).
+// Date values are stored as TEXT (ISO strings preserved verbatim), booleans as
+// BIGINT 0/1, timestamps as BIGINT unix milliseconds, and uniqueness invariants
+// as UNIQUE indexes. Every table carries company_id (== the validated tenant)
+// so queries are scoped both physically (one store per tenant) and logically
+// (WHERE company_id = $1).
 const schema = `
 CREATE TABLE IF NOT EXISTS company (
   id                    TEXT PRIMARY KEY,

@@ -12,38 +12,27 @@ import (
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/cloud/sdk/principal"
-	hcaptable "github.com/hanzoai/captable"
 	"hanzo.ai/cek"
 )
 
-// TestFullLifecycle drives the REAL embedded captable bundle against a REAL
-// per-tenant SQLite through NewBase — the end-to-end proof that the bundle's SQL
-// matches the Go host schema and that the whole cap-table fold round-trips
+// TestFullLifecycle drives the native Go cap-table engine against a REAL
+// per-tenant SQLite through NewBase — the end-to-end proof that the engine's SQL
+// matches the schema and that the whole cap-table lifecycle round-trips
 // through Base: company → stakeholders → share class → equity plan → share
 // issuance → options → SAFE → priced round + investment (dilution) → transfer →
 // computed cap table. Any column/route drift fails here, not in production.
-func newHost(t *testing.T) *goja.BaseHost {
+func newHost(t *testing.T) *engine {
 	t.Helper()
-	bundle, err := hcaptable.Bundle()
+	h, err := newEngine(t.TempDir())
 	if err != nil {
-		t.Fatal(err)
-	}
-	h, err := goja.NewBase(goja.BaseConfig{
-		Name:    "captable",
-		Bundle:  bundle,
-		Migrate: migrate,
-		DataDir: t.TempDir(),
-		OnOpen:  seedCompany,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
+		t.Fatalf("newEngine: %v", err)
 	}
 	t.Cleanup(func() { _ = h.Close() })
 	return h
 }
 
 // do dispatches a route and returns (status, decoded body).
-func do(t *testing.T, h *goja.BaseHost, org, route string, params map[string]string, body any) (int, any) {
+func do(t *testing.T, h *engine, org, route string, params map[string]string, body any) (int, any) {
 	t.Helper()
 	resp, err := h.Dispatch(context.Background(), org, goja.BaseRequest{Route: route, Params: params, Body: body})
 	if err != nil {
@@ -311,7 +300,7 @@ func TestDilutiveOptionsExcludeTerminal(t *testing.T) {
 }
 
 // firstShareID returns the founder's original certificate share id.
-func firstShareID(t *testing.T, h *goja.BaseHost, org string) string {
+func firstShareID(t *testing.T, h *engine, org string) string {
 	t.Helper()
 	_, body := do(t, h, org, "shares.list", nil, nil)
 	data := body.(map[string]any)["data"].([]any)
@@ -365,11 +354,7 @@ func TestALegacyFileKeepsItsCapTable(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	bundle, err := hcaptable.Bundle()
-	if err != nil {
-		t.Fatal(err)
-	}
-	h, err := goja.NewBase(goja.BaseConfig{Name: "captable", Bundle: bundle, Migrate: migrate, DataDir: dir, OnOpen: seedCompany})
+	h, err := newEngine(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
