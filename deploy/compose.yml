@@ -12,7 +12,7 @@
 #   That quickstart does not yet consume this file or its named volume.
 #
 # Health check:
-#   curl http://localhost:8080/health
+#   curl http://127.0.0.1:8080/v1/health
 
 services:
   cloud:
@@ -20,9 +20,9 @@ services:
     container_name: hanzo-cloud
     restart: unless-stopped
     ports:
-      - "${HANZO_HTTP_PORT:-8080}:8080"
-      - "${HANZO_METRICS_PORT:-9090}:9090"
-      - "${HANZO_ZAP_PORT:-9653}:9653"
+      - "127.0.0.1:${HANZO_HTTP_PORT:-8080}:8080"
+      - "127.0.0.1:${HANZO_METRICS_PORT:-9090}:9090"
+      - "127.0.0.1:${HANZO_ZAP_PORT:-9653}:9653"
     environment:
       HANZO_BRAND: ${HANZO_BRAND:-hanzo}
       HANZO_DOMAIN: ${HANZO_DOMAIN:-api.hanzo.local}
