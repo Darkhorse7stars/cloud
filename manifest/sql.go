@@ -142,6 +142,7 @@ var SQLStores = map[string]string{
 	"tasks-captable":     "captable",
 	"tasks-catalog":      "catalog",
 	"tasks-ci":           "ci",
+	"tasks-edge":         "edge",
 	"tasks-cloudflare":   "cloudflare",
 	"tasks-code":         "code",
 	"tasks-commerce":     "commerce",

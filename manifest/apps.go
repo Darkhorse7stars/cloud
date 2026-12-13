@@ -524,6 +524,9 @@ var Apps = []App{
 	// Eager for the same reason: the durable `destination` read 64,452 behind with its
 	// consumer reaped.
 	{Name: "destination", Prefixes: []string{"/v1/destination"}, Eager: true},
+	// Hanzo Edge: provider-agnostic CDN & edge cache control plane (/v1/edge),
+	// configurable across edge providers via KMS; DNS stays on /v1/dns.
+	{Name: "edge", Prefixes: []string{"/v1/edge"}},
 	{Name: "cloudflare", Prefixes: []string{"/v1/cloudflare"}},
 	{Name: "sbom", Prefixes: []string{"/v1/sbom"}},
 	// The collaborator lanes — the Y.js WebSocket and the markup snapshot RPC — are
