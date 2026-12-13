@@ -7,14 +7,9 @@
 // afterwards arrives after the file exists. The token is the credential, so the
 // token is what resolves first.
 //
-// That mapping is pure routing (Go's job), kept out of the per-tenant domain
-// bundle. It lives in a single small SQLite file under the data root, written
-// when a recipient is added or a document is sent, read on every signing
-// request. It is the same shape dataroom's link index has, for the same reason.
-//
-// It is the one store of esign that runs on hanzo-sql. The documents themselves are
-// the goja Base's, per-tenant files whose SQL is written by the signing bundle in
-// SQLite's dialect, and they are not ported with it.
+// That mapping is pure routing, kept out of the per-tenant document stores. It
+// lives in a single small store under the system namespace, written when a
+// recipient is added or a document is sent, and read on every signing request.
 //
 // THE TOKEN IS NOT STORED. It is a bearer credential, looked up by its value and never
 // read back, so the row is keyed by its blind index (internal/org, field.go): an HMAC of
@@ -28,7 +23,6 @@ package esign
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -158,47 +152,6 @@ func (x *tokenIndex) org(token string) (string, bool, error) {
 		return "", false, err
 	}
 	return owner, true, nil
-}
-
-// record indexes the tokens an owner call just minted. Exactly two routes mint
-// them — adding a recipient answers that recipient's token, and sending a
-// document answers the token of every signing recipient — and every other route
-// is a no-op, so this reads the answer rather than being told which route it is
-// looking at.
-//
-// Both points are indexed because a token is live the moment it exists: the
-// signing endpoint looks the token up and never asks whether the document was sent.
-// Sending re-points every token it names, which is what heals an index that has
-// fallen behind its tenant store.
-func (x *tokenIndex) record(route, owner string, body []byte) error {
-	switch route {
-	case "recipients.add", "documents.send":
-	default:
-		return nil
-	}
-	var minted struct {
-		Token      string `json:"token"`
-		Recipients []struct {
-			Token string `json:"token"`
-		} `json:"recipients"`
-	}
-	if err := json.Unmarshal(body, &minted); err != nil {
-		return fmt.Errorf("esign: read minted tokens from %s: %w", route, err)
-	}
-	if minted.Token != "" {
-		if err := x.put(minted.Token, owner); err != nil {
-			return err
-		}
-	}
-	for _, r := range minted.Recipients {
-		if r.Token == "" {
-			continue
-		}
-		if err := x.put(r.Token, owner); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (x *tokenIndex) Close() error { return x.db.Close() }

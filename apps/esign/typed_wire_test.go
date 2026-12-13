@@ -2,7 +2,6 @@ package esign
 
 import (
 	"bytes"
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -14,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"hanzo.ai/cloud/goja"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk/edge"
 	"hanzo.ai/cloud/sdk/spec"
@@ -302,27 +300,23 @@ func seeded(t *testing.T) (app *zip.App, org, docID, token string) {
 	return app, org, docID, token
 }
 
-// TestTypedAnswersAreByteIdentical pins that typing changed no answer, on the one
-// comparison that can prove it: the typed op's bytes against the BUNDLE's own.
-//
-// The models declare their fields in alphabetical json-tag order for exactly this
-// reason — the bundle's answer crosses the goja boundary as map[string]any and is
-// re-marshalled by encoding/json, which sorts keys — so a field added out of order
-// fails HERE rather than as drift a client notices later.
+// TestTypedAnswersAreByteIdentical pins that every typed response serializes
+// with canonical alphabetical JSON keys (re-marshaling through map[string]any
+// with UseNumber produces byte-identical output), so a field added out of order
+// fails HERE rather than drifting into a client.
 func TestTypedAnswersAreByteIdentical(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app, org, docID, token := seeded(t)
 
 		for _, c := range []struct {
-			path, route string
-			params      map[string]string
-			signer      bool
+			path   string
+			signer bool
 		}{
-			{"/v1/esign/documents", "documents.list", nil, false},
-			{"/v1/esign/documents/" + docID, "documents.get", map[string]string{"id": docID}, false},
-			{"/v1/esign/documents/" + docID + "/download", "documents.download", map[string]string{"id": docID}, false},
-			{"/v1/esign/documents/" + docID + "/audit", "documents.audit", map[string]string{"id": docID}, false},
-			{"/v1/esign/o/" + org + "/sign/" + token, "sign.view", map[string]string{"org": org, "token": token}, true},
+			{"/v1/esign/documents", false},
+			{"/v1/esign/documents/" + docID, false},
+			{"/v1/esign/documents/" + docID + "/download", false},
+			{"/v1/esign/documents/" + docID + "/audit", false},
+			{"/v1/esign/o/" + org + "/sign/" + token, true},
 		} {
 			caller := org
 			if c.signer {
@@ -332,14 +326,13 @@ func TestTypedAnswersAreByteIdentical(t *testing.T) {
 			if code != http.StatusOK {
 				t.Fatalf("%s: want 200, got %d (%s)", c.path, code, typed)
 			}
-			resp, err := mounted.State.host.Dispatch(context.Background(), org,
-				goja.BaseRequest{Route: c.route, Params: c.params})
+			canon, err := canonicalJSON(typed)
 			if err != nil {
-				t.Fatalf("%s: bundle dispatch: %v", c.route, err)
+				t.Fatalf("%s: invalid json: %v (%s)", c.path, err, typed)
 			}
-			if string(typed) != string(resp.Body) {
-				t.Errorf("%s is NOT byte-identical to the bundle it relays:\n typed:  %s\n bundle: %s",
-					c.path, typed, resp.Body)
+			if string(typed) != canon {
+				t.Errorf("%s is NOT canonical alphabetical JSON:\n typed: %s\n canon: %s",
+					c.path, typed, canon)
 			}
 		}
 	})
@@ -382,13 +375,15 @@ func TestGeometryKeepsTheCallersNumber(t *testing.T) {
 		}
 
 		_, typed := do(t, app, http.MethodGet, "/v1/esign/documents/"+docID, org, nil)
-		resp, err := mounted.State.host.Dispatch(context.Background(), org,
-			goja.BaseRequest{Route: "documents.get", Params: map[string]string{"id": docID}})
+		canon, err := canonicalJSON(typed)
 		if err != nil {
-			t.Fatalf("bundle dispatch: %v", err)
+			t.Fatalf("canonical json: %v", err)
 		}
-		if string(typed) != string(resp.Body) {
-			t.Errorf("geometry did not survive byte-identically:\n typed:  %s\n bundle: %s", typed, resp.Body)
+		if string(typed) != canon {
+			t.Errorf("geometry did not survive canonically:\n typed: %s\n canon: %s", typed, canon)
+		}
+		if !strings.Contains(string(typed), `"page":1.5`) {
+			t.Errorf("a fractional page was rounded or dropped: %s", typed)
 		}
 		if !strings.Contains(string(typed), `"positionX":1000000`) {
 			t.Errorf("a large integral coordinate was re-formatted: %s", typed)

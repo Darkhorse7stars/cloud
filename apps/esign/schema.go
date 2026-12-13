@@ -9,13 +9,13 @@ import (
 
 // numbered are the tables whose rows are listed in the order they were written: a
 // signing order that ties, and an audit trail. A file ordered them by rowid, which
-// hanzo-sql has no spelling of, so each carries a seq the bundle numbers as it writes
+// hanzo-sql has no spelling of, so each carries a seq numbered as rows are written
 // (dialect.NextSeq). A tenant file made before it gains the column and has its rows
 // numbered by rowid, once.
 var numbered = []string{"recipients", "audit_logs"}
 
-// migrate is the NewBase Migrate hook: the schema, and the order of the rows a file
-// kept for free, in the transaction that holds the store's migration lock.
+// migrate is the per-tenant store Migrate hook: the schema, and the order of the
+// rows a file kept for free, in the transaction that holds the store's migration lock.
 func migrate(ctx context.Context, tx *sql.Tx, d dialect.Dialect) error {
 	if _, err := tx.ExecContext(ctx, schema); err != nil {
 		return err
@@ -34,25 +34,22 @@ func migrate(ctx context.Context, tx *sql.Tx, d dialect.Dialect) error {
 	return nil
 }
 
-// schema is the per-tenant DDL NewBase runs (idempotently) on first open of each
-// tenant's store: {DataDir}/orgs/{org}/esign.db, or a schema of hanzo-sql. It is in the
+// schema is the per-tenant DDL run idempotently on first open of each tenant's
+// store: {DataDir}/orgs/{org}/esign.db, or a schema of hanzo-sql. It is in the
 // dialect both share; a file made when these columns said INTEGER and REAL is left as
 // it is, since SQLite gives BIGINT and DOUBLE PRECISION the same affinity. A page, a
-// signing order and a position are DOUBLE PRECISION because they are whatever number the
-// caller sent (the bundle does not round, and a typed field says float64).
+// signing order and a position are DOUBLE PRECISION because they preserve whatever
+// finite number the caller sent (a typed field says float64).
 //
-// It is a faithful, lean projection of the Documenso Envelope/DocumentData/Recipient/Field/Signature/DocumentAuditLog
-// models onto one PDF per document — the complete single-document signing flow.
-// Ids are application-generated TEXT (via the NewBase __newId() host-fn), so no
-// autoincrement crosses the host boundary. Tenant isolation is the per-tenant
-// FILE (NewBase), so there is no org column — the bundle only ever sees its own
-// tenant's DB.
+// Models one PDF per document across document_data, documents, recipients, fields,
+// signatures, and audit_logs — the complete single-document signing workflow.
+// Ids are application-generated TEXT (crypto/rand), so no autoincrement crosses
+// storage boundaries. Tenant isolation is physical (one database/schema per org),
+// so there is no org column in these tables.
 // PDF BYTES do NOT live in this DB: document_data.data / initial_data hold the
 // opaque object-storage blob KEY (type 'BLOB_KEY'), and the bytes live on the
-// NewBase __blob client (deps.VFS / S3). A 32 MiB base64 PDF in a TEXT column would
-// bloat the per-tenant SQLite and be copied on every read — the same object-store
-// client clients/dataroom uses for document bytes. `data` points at the current
-// (sealed once completed) PDF; `initial_data` keeps the original.
+// object-storage client (S3/VFS) under a tenant-scoped prefix. `data` points at
+// the current (sealed once completed) PDF; `initial_data` keeps the original.
 const schema = `
 CREATE TABLE IF NOT EXISTS document_data (
   id           TEXT PRIMARY KEY,

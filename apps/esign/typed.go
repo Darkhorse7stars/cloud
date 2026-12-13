@@ -1,52 +1,20 @@
 package esign
 
 // typed.go is esign's TYPED plane — the ops that carry In/Out types, and so the
-// only esign routes that reach a schema, the MCP tool list, the CLI and the
-// generated SDKs. Before this file the whole surface published thirteen
-// operationIds and NO body: every SDK offered "upload a PDF for signature" with
-// nowhere to put the PDF, and an agent asking the fleet MCP server what it could
-// do was told a document could be signed and never what to send.
+// esign routes that reach OpenAPI, the MCP tool list, the CLI and the generated
+// SDKs. Every op delegates directly to the native Go domain engine in store.go
+// over the per-tenant SQL store, object storage, and PDF signer.
 //
-// The package doc and HIP-1125 §3 both said nothing here could be typed, on one
-// premise: every route is built by a handler FACTORY closing over a bundle route
-// name, and a closure has no doc comment for the registry to lift. That premise
-// is about the FACTORY, not about the routes — apps/dataroom retired the same
-// claim by writing the ops as methods over the same bundle client, and this file is
-// that answer one subsystem over. The shared kit it runs on is apps/goja
-// (Scalar, ScalarList, Raw, SizedIn, BundleErr, Envelope), which is also where
-// captable's and dataroom's typed planes live.
-//
-// WHAT A RELAY HAS TO KEEP. The bundle decides the answer and the Go host carries
-// it, so typing may not change either half:
-//
-//   - WHAT IT ANSWERS. The bundle authors its own refusal envelope, `{"error":…}`,
-//     under its own status. goja.BundleErr carries both and goja.Envelope writes
-//     them back verbatim, so a 409 "recipients can only be added while DRAFT"
-//     still reads exactly as it did.
-//   - WHAT IT ACCEPTS. The bundle validates with COERCING helpers — `str(v)` on a
-//     title, `num(v, 1)` on a page — so a Go string or int field would refuse
-//     input the route accepts today. Every caller-supplied field below is a
-//     goja.Scalar (or goja.Raw where the value may be any JSON), which carries the
-//     caller's token to the bundle byte for byte and leaves the bundle the only
-//     judge of it.
-//
-// FIELD ORDER IS LOAD-BEARING. The bundle's answer crosses the goja boundary as
-// map[string]any (goja.go:255 Export) and is serialised by encoding/json, which
-// SORTS object keys. Every model below therefore declares its fields in
-// ALPHABETICAL json-tag order, so a typed answer is BYTE-identical to the relay it
-// replaces rather than merely equal as JSON. TestTypedAnswersAreByteIdentical pins
-// that against the bundle's own bytes, so a field added out of order fails here
-// instead of drifting into a client.
-//
-// NUMBERS ARE THE CALLER'S OR THE HOST'S, and which one decides the Go type. A
-// timestamp is minted by the host (`__now()`), always integral, so it is an int64.
-// A page, a signing order and a field's geometry are whatever `num()` made of what
-// the caller sent — the bundle does not round — so they are float64: declaring
-// them integer would publish a constraint the route does not enforce and would
-// fail to decode the answer to a fractional page the bundle accepts today.
-//
-// NULLABILITY IS THE SCHEMA'S. A column schema.go leaves nullable arrives as JSON
-// null, so it is a POINTER here; a NOT NULL column is a value.
+// WIRE COMPATIBILITY:
+//   - Error responses use {"error":"..."} via goja.BundleErr + goja.Envelope.
+//   - Caller-supplied scalar inputs use goja.Scalar (and goja.Raw for arbitrary
+//     JSON fieldMeta) with lenient coercion in store.go, preserving wire
+//     compatibility for numeric strings and numeric titles.
+//   - Every response model declares its fields in ALPHABETICAL json-tag order so
+//     serialized JSON is canonical and deterministic.
+//   - Timestamps are int64 unix milliseconds; page, signingOrder, and field
+//     geometry are float64 (preserving caller-supplied numbers without rounding).
+//   - Nullable schema columns are pointers; NOT NULL columns are values.
 
 import (
 	"context"
@@ -137,89 +105,13 @@ func (o ops) signer(in esignTokenRef) (string, error) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// the relay tail
+// request body parse rules
 // ─────────────────────────────────────────────────────────────────────────────
 
-// bundleMessage is the human sentence in an esign refusal, for the Error() string
-// a caller OFF the HTTP path sees — an MCP tools/call and an in-process CLI invoke
-// never pass through Envelope, so zip's own error handler renders this instead of
-// a blanket 500. The bundle's envelope is a single `error` key (its HttpError
-// catch), which is a shape of its own — this is why the message extractor stays
-// with the app while the carrier is shared. A body that is not an envelope falls
-// back to the status text, so the sentence is never empty.
-func bundleMessage(status int, body []byte) string {
-	var env struct {
-		Error string `json:"error"`
-	}
-	if json.Unmarshal(body, &env) == nil && env.Error != "" {
-		return env.Error
-	}
-	if s := http.StatusText(status); s != "" {
-		return s
-	}
-	return "esign dispatch failed"
-}
-
-// run is the shared tail of every typed op: dispatch the bundle route on the
-// resolved tenant's store, index any signing tokens the answer minted, and decode
-// the answer into out. ONE place turns a bundle response into either an out value
-// or a goja.BundleErr, so the two surfaces cannot come to disagree about what a
-// refusal looks like.
-//
-// The cross-tenant index write is part of the operation and not a follow-up: a
-// recipient's only way in is the token, and a token absent from the index opens
-// for nobody, so failing the call is what keeps a signing link nobody could open
-// from being handed back as usable. It runs on the same statuses the untyped relay
-// ran it on, reading the answer's BYTES, so both halves of the surface index
-// identically.
-//
-// Only a failure of the HOST itself — the engine never ran, or it answered
-// something that is not the out shape — becomes cloud's own 500, which is what the
-// untyped dispatch already answers in exactly that case.
-func (o ops) run(ctx context.Context, org, route string, params map[string]string, body, out any) error {
-	resp, err := o.s.State.host.Dispatch(ctx, org, goja.BaseRequest{Route: route, Params: params, Body: body})
-	if err != nil {
-		o.s.Log.Error("esign dispatch failed", "route", route, "err", err)
-		return zip.Errorf(http.StatusInternalServerError, "esign dispatch failed")
-	}
-	if resp.Status >= 300 {
-		return &goja.BundleErr{Status: resp.Status, Body: resp.Body, Msg: bundleMessage(resp.Status, resp.Body)}
-	}
-	if err := o.s.State.index.record(route, org, resp.Body); err != nil {
-		o.s.Log.Error("esign token index write failed", "route", route, "err", err)
-		return zip.Errorf(http.StatusInternalServerError, "token index write failed")
-	}
-	if err := json.Unmarshal(resp.Body, out); err != nil {
-		o.s.Log.Error("esign response decode failed", "route", route, "err", err)
-		return zip.Errorf(http.StatusInternalServerError, "esign dispatch failed")
-	}
-	return nil
-}
-
-// write is run for a BODY-carrying op: refuse an oversized body with the relay's
-// 413 — after the tenant, before the work, the order the relay used — then
-// assemble the caller's verbatim tokens and dispatch.
-func (o ops) write(ctx context.Context, org, route string, size goja.SizedIn, params map[string]string, fields map[string]goja.BodyField, out any) error {
-	if size.Oversize() {
-		return zip.Errorf(http.StatusRequestEntityTooLarge, "request body too large")
-	}
-	body, err := goja.Body(fields)
-	if err != nil {
-		o.s.Log.Error("esign body assembly failed", "route", route, "err", err)
-		return zip.Errorf(http.StatusInternalServerError, "esign dispatch failed")
-	}
-	return o.run(ctx, org, route, params, body, out)
-}
-
-// errUnreadable is the relay's own rule about a body it cannot read, kept exactly.
-//
-// The untyped relay decoded the body into `any`, so it refused BYTES THAT ARE NOT
-// JSON with a 400 and accepted every other shape — an array, a bare number — which
-// the bundle then read as an object with no keys. goja.SizedIn.Fill is tolerant of
-// both, which is right for a relay that refused neither, so the "not JSON at all"
-// half is restated here. Order is kept too: the relay measured the body before
-// parsing it, so an oversized body is a 413 whatever its contents, and the tenant
-// is resolved before either, so a caller with no principal is still refused first.
+// errUnreadable refuses bytes that are not valid JSON with 400 while allowing
+// valid non-object JSON (arrays, bare scalars) to reach the handler, where empty
+// fields are judged by the route's own validation (and routes with no body
+// fields ignore the body).
 var errUnreadable = errors.New("invalid JSON body")
 
 // unreadable reports the parse refusal for a body Fill has already measured.
@@ -788,15 +680,7 @@ func (o ops) createDocument(ctx context.Context, in *esignUploadIn) (*esignDocum
 	if err != nil {
 		return nil, err
 	}
-	var out esignDocument
-	return &out, o.write(ctx, org, "documents.create", in.SizedIn, nil, map[string]goja.BodyField{
-		"title":        in.Title,
-		"pdfBase64":    in.PdfBase64,
-		"externalId":   in.ExternalID,
-		"subject":      in.Subject,
-		"message":      in.Message,
-		"signingOrder": in.SigningOrder,
-	}, &out)
+	return o.doCreateDocument(ctx, org, in)
 }
 
 // ListDocuments returns your org's documents, newest first.
@@ -813,8 +697,7 @@ func (o ops) listDocuments(ctx context.Context, _ *esignNone) (*esignDocuments, 
 	if err != nil {
 		return nil, err
 	}
-	var out esignDocuments
-	return &out, o.run(ctx, org, "documents.list", nil, nil, &out)
+	return o.doListDocuments(ctx, org)
 }
 
 // GetDocument returns one document with its recipients and field layout.
@@ -832,8 +715,7 @@ func (o ops) getDocument(ctx context.Context, in *esignRef) (*esignDocument, err
 	if err != nil {
 		return nil, err
 	}
-	var out esignDocument
-	return &out, o.run(ctx, org, "documents.get", map[string]string{"id": in.ID}, nil, &out)
+	return o.doGetDocument(ctx, org, in.ID)
 }
 
 // AddRecipient adds someone to a draft and mints their signing token.
@@ -857,14 +739,7 @@ func (o ops) addRecipient(ctx context.Context, in *esignRecipientIn) (*esignInvi
 	if err != nil {
 		return nil, err
 	}
-	var out esignInvite
-	return &out, o.write(ctx, org, "recipients.add", in.SizedIn, map[string]string{"id": in.ID},
-		map[string]goja.BodyField{
-			"email":        in.Email,
-			"name":         in.Name,
-			"role":         in.Role,
-			"signingOrder": in.SigningOrder,
-		}, &out)
+	return o.doAddRecipient(ctx, org, in)
 }
 
 // AddField places a field on the page for one recipient to fill.
@@ -887,18 +762,7 @@ func (o ops) addField(ctx context.Context, in *esignFieldIn) (*esignPlacement, e
 	if err != nil {
 		return nil, err
 	}
-	var out esignPlacement
-	return &out, o.write(ctx, org, "fields.add", in.SizedIn, map[string]string{"id": in.ID},
-		map[string]goja.BodyField{
-			"recipientId": in.RecipientID,
-			"type":        in.Type,
-			"page":        in.Page,
-			"positionX":   in.PositionX,
-			"positionY":   in.PositionY,
-			"width":       in.Width,
-			"height":      in.Height,
-			"fieldMeta":   in.FieldMeta,
-		}, &out)
+	return o.doAddField(ctx, org, in)
 }
 
 // SendDocument sends the document out and answers each signer's link.
@@ -921,8 +785,7 @@ func (o ops) sendDocument(ctx context.Context, in *esignSendIn) (*esignLinks, er
 	if err != nil {
 		return nil, err
 	}
-	var out esignLinks
-	return &out, o.write(ctx, org, "documents.send", in.SizedIn, map[string]string{"id": in.ID}, nil, &out)
+	return o.doSendDocument(ctx, org, in)
 }
 
 // DownloadDocument returns the document — the sealed PDF once it is complete.
@@ -943,8 +806,7 @@ func (o ops) downloadDocument(ctx context.Context, in *esignRef) (*esignPDF, err
 	if err != nil {
 		return nil, err
 	}
-	var out esignPDF
-	return &out, o.run(ctx, org, "documents.download", map[string]string{"id": in.ID}, nil, &out)
+	return o.doDownloadDocument(ctx, org, in.ID)
 }
 
 // AuditDocument returns the document's full audit trail, oldest first.
@@ -965,8 +827,7 @@ func (o ops) auditDocument(ctx context.Context, in *esignRef) (*esignTrail, erro
 	if err != nil {
 		return nil, err
 	}
-	var out esignTrail
-	return &out, o.run(ctx, org, "documents.audit", map[string]string{"id": in.ID}, nil, &out)
+	return o.doAuditDocument(ctx, org, in.ID)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -991,8 +852,7 @@ func (o ops) viewSigning(ctx context.Context, in *esignTokenRef) (*esignSession,
 	if err != nil {
 		return nil, err
 	}
-	var out esignSession
-	return &out, o.run(ctx, org, "sign.view", map[string]string{"org": org, "token": in.Token}, nil, &out)
+	return o.doViewSigning(ctx, org, in.Token)
 }
 
 // SignField fills in one of your fields.
@@ -1017,10 +877,7 @@ func (o ops) signField(ctx context.Context, in *esignValueIn) (*esignInsertion, 
 	if err != nil {
 		return nil, err
 	}
-	var out esignInsertion
-	return &out, o.write(ctx, org, "sign.field", in.SizedIn,
-		map[string]string{"org": org, "token": in.Token, "fieldId": in.FieldID},
-		map[string]goja.BodyField{"value": in.Value, "isBase64": in.IsBase64}, &out)
+	return o.doSignField(ctx, org, in)
 }
 
 // CompleteSigning finishes your signing — and seals the document if you were the
@@ -1045,9 +902,7 @@ func (o ops) completeSigning(ctx context.Context, in *esignCompletionIn) (*esign
 	if err != nil {
 		return nil, err
 	}
-	var out esignCompletion
-	return &out, o.write(ctx, org, "sign.complete", in.SizedIn,
-		map[string]string{"org": org, "token": in.Token}, nil, &out)
+	return o.doCompleteSigning(ctx, org, in)
 }
 
 // RejectSigning declines to sign, with an optional reason.
@@ -1068,10 +923,7 @@ func (o ops) rejectSigning(ctx context.Context, in *esignRejectIn) (*esignReject
 	if err != nil {
 		return nil, err
 	}
-	var out esignRejection
-	return &out, o.write(ctx, org, "sign.reject", in.SizedIn,
-		map[string]string{"org": org, "token": in.Token},
-		map[string]goja.BodyField{"reason": in.Reason}, &out)
+	return o.doRejectSigning(ctx, org, in)
 }
 
 // declare registers the esign surface as typed ops on the subsystem's own group,

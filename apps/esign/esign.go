@@ -7,21 +7,22 @@ import (
 	"os"
 	"path/filepath"
 
+	luxlog "github.com/luxfi/log"
 	"hanzo.ai/cloud/goja"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/object"
-	signbundle "github.com/hanzoai/esign"
-	luxlog "github.com/luxfi/log"
 )
 
 // maxBody caps a request body. The create route carries a base64-encoded PDF, so
-// this is generous (32 MiB) relative to captable's small structured records.
+// this is generous (32 MiB) relative to small structured records.
 const maxBody = 32 << 20
 
 // state is esign's own data; shared deps live in the embedded cloud.Base.
 type state struct {
-	host  *goja.BaseHost
-	index *tokenIndex
+	host   *goja.BaseHost // store-only (no JS bundle): pooled per-tenant SQLite / hanzo-sql
+	blobs  object.Blobs   // PDF byte storage (tenant-scoped under esign/<TenantSegment>/)
+	signer *signer        // pdfcpu stamping + x509/PKCS#7 PDF sealing
+	index  *tokenIndex    // cross-tenant blinded signing-token routing index
 }
 
 // mounted is the active service so shutdown can release the per-tenant stores.
@@ -44,9 +45,10 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	return useWith(app, deps, cloud.S3(luxlog.Default()))
 }
 
-// Mount wires the /v1/esign/* surface onto app per HIP-0106. Constructs the value
-// directly (cloud.NewBase) — this subsystem keeps a package global for the Shutdown
-// hook and opens a per-tenant goja host + PKI signer from cloud.DataDir().
+// useWith wires the /v1/esign/* surface onto app per HIP-0106. Constructs the
+// value directly (cloud.NewBase) — this subsystem keeps a package global for the
+// Shutdown hook and opens a per-tenant SQL store pool + PKI signer from
+// cloud.DataDir().
 func useWith(app cloud.Router, deps cloud.Deps, s3 object.Blobs) error {
 	if cloud.DataDir() == "" {
 		return fmt.Errorf("esign.Use:  empty DataDir")
@@ -78,8 +80,8 @@ func useWith(app cloud.Router, deps cloud.Deps, s3 object.Blobs) error {
 	return nil
 }
 
-// open builds the document plane: the PKI signer, the goja host over per-tenant
-// Base/SQLite, and the cross-tenant token index.
+// open builds the document plane: the PKI signer, the pooled per-tenant SQL
+// stores (SQLite or hanzo-sql), and the cross-tenant token index.
 //
 // It answers (nil, nil) for the two conditions esign can survive without going
 // down, and both leave the deployment serving health and nothing else, because
@@ -87,8 +89,7 @@ func useWith(app cloud.Router, deps cloud.Deps, s3 object.Blobs) error {
 //
 //   - no object storage. esign persists PDF BYTES on the object-storage client
 //     handed in, never inline in the per-tenant SQLite — a 32 MiB base64 PDF in a
-//     TEXT column would bloat the tenant DB and be re-copied on every read. Without
-//     it the only alternative is writing PDFs into the tenant DB.
+//     TEXT column would bloat the tenant DB and be re-copied on every read.
 //   - no token index. It is what resolves a signing token to its tenant, and
 //     resolving is what has to happen before any per-tenant store is touched.
 //     Without it the only alternative is trusting the caller's own org segment.
@@ -101,20 +102,15 @@ func open(deps cloud.Deps, s3 object.Blobs) (*cloud.Service[state], error) {
 	if err != nil {
 		return nil, fmt.Errorf("esign.Use:  signer: %w", err)
 	}
-	bundle, err := signbundle.Bundle()
-	if err != nil {
-		return nil, fmt.Errorf("esign.Use:  load bundle: %w", err)
-	}
+	// Store-only host (empty Bundle): uses the shared per-tenant SQLite / hanzo-sql
+	// pool and transaction discipline without compiling or running any JS runtime.
 	host, err := goja.NewBase(goja.BaseConfig{
 		Name:    "esign",
-		Bundle:  bundle,
 		Migrate: migrate,
 		DataDir: cloud.DataDir(),
-		Blob:    s3, // PDF bytes go to object storage via __blob, not SQLite
-		HostFns: map[string]any{"__pdf": sg.pdfHostObject()},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("esign.Use:  goja NewBase host: %w", err)
+		return nil, fmt.Errorf("esign.Use:  store pool: %w", err)
 	}
 	index, err := openTokenIndex(cloud.DataDir(), deps.MasterKey)
 	if err != nil {
@@ -122,8 +118,11 @@ func open(deps cloud.Deps, s3 object.Blobs) (*cloud.Service[state], error) {
 		luxlog.Default().Error("esign token index failed — serving /v1/esign/health only", "err", err)
 		return nil, nil
 	}
-	s := &cloud.Service[state]{Base: cloud.NewBase(deps, "esign"), State: state{host: host, index: index}}
-	s.Log.Info("esign mounted in-process (goja + per-tenant Base)",
+	s := &cloud.Service[state]{
+		Base:  cloud.NewBase(deps, "esign"),
+		State: state{host: host, blobs: s3, signer: sg, index: index},
+	}
+	s.Log.Info("esign mounted in-process (native Go + per-tenant Base)",
 		"prefix", "/v1/esign",
 		"brand", cloud.Brand(),
 		"env", cloud.Env(),
@@ -160,8 +159,7 @@ func migrateDataDir(dataDir string, log luxlog.Logger) error {
 	return nil
 }
 
-// shutdown closes the per-tenant stores + the goja engine + the token index.
-// Idempotent.
+// Shutdown closes the per-tenant stores and the token index. Idempotent.
 func Shutdown(context.Context) error {
 	if mounted == nil {
 		return nil

@@ -8,7 +8,6 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
-	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"image"
@@ -32,7 +31,7 @@ import (
 // signer is the deployment's e-signature authority: the x509 certificate + RSA
 // key used to apply a real PKCS#7/CMS digital signature to a sealed PDF. It is
 // process-global (per deployment), NOT per-tenant — the platform is the sealing
-// authority, exactly as Documenso's local P12 signer is one cert for the app.
+// authority, using one deployment certificate to certify completed documents.
 //
 // It is sourced, in order:
 //  1. KMS-custodied PEM: CLOUD_SIGN_CERT_PEM + CLOUD_SIGN_KEY_PEM (base64 PEM,
@@ -200,7 +199,7 @@ func (s *signer) signPDF(in []byte) ([]byte, error) {
 }
 
 // stampSpec is one field value rendered onto the PDF. x/y/w/h are PERCENT (0-100)
-// of the page, top-left origin (the Documenso field coordinate system).
+// of the page, top-left origin.
 type stampSpec struct {
 	Page  int     `json:"page"`
 	Kind  string  `json:"kind"` // "text" | "image"
@@ -300,43 +299,4 @@ func sanitizeText(s string) string {
 	s = strings.ReplaceAll(s, "\r", " ")
 	s = strings.ReplaceAll(s, ",", " ")
 	return strings.TrimSpace(s)
-}
-
-// ---- host-function objects injected into the goja runtime -------------------
-
-// pdfHostObject builds the __pdf = { stamp, sign } host object (injected via
-// NewBase Config.HostFns) over base64 PDF strings — the PDF/PKI primitive goja
-// cannot do. A returned Go error surfaces in JS as a thrown Error the bundle
-// catches. Signing ORCHESTRATION stays in the TS bundle; only stamp+seal is Go.
-func (s *signer) pdfHostObject() map[string]any {
-	return map[string]any{
-		"stamp": func(pdfB64, stampsJSON string) (string, error) {
-			in, err := base64.StdEncoding.DecodeString(pdfB64)
-			if err != nil {
-				return "", fmt.Errorf("sign: stamp: bad base64 pdf: %w", err)
-			}
-			var specs []stampSpec
-			if strings.TrimSpace(stampsJSON) != "" {
-				if err := json.Unmarshal([]byte(stampsJSON), &specs); err != nil {
-					return "", fmt.Errorf("sign: stamp: bad stamps json: %w", err)
-				}
-			}
-			out, err := stampPDF(in, specs)
-			if err != nil {
-				return "", err
-			}
-			return base64.StdEncoding.EncodeToString(out), nil
-		},
-		"sign": func(pdfB64 string) (string, error) {
-			in, err := base64.StdEncoding.DecodeString(pdfB64)
-			if err != nil {
-				return "", fmt.Errorf("sign: sign: bad base64 pdf: %w", err)
-			}
-			out, err := s.signPDF(in)
-			if err != nil {
-				return "", err
-			}
-			return base64.StdEncoding.EncodeToString(out), nil
-		},
-	}
 }
