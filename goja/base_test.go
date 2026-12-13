@@ -336,3 +336,39 @@ func TestBaseHostMoveAndSweepToSQL(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A host with no bundle serves a subsystem written in Go: Tx reads and writes the
+// tenant's own store, one tenant never sees another's rows, and Dispatch refuses.
+func TestStoreOnlyHost(t *testing.T) {
+	ctx := context.Background()
+	h, err := NewBase(BaseConfig{Name: "captable", Migrate: tinyMigrate, DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("NewBase without a bundle: %v", err)
+	}
+	t.Cleanup(func() { _ = h.Close() })
+
+	put := func(org, v string) {
+		t.Helper()
+		err := h.Tx(ctx, org, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `INSERT INTO kv(org,k,v,at) VALUES($1,$2,$3,$4)`, org, "k", v, 1)
+			return err
+		})
+		if err != nil {
+			t.Fatalf("Tx put %s: %v", org, err)
+		}
+	}
+	put("acme", "ada")
+	put("beta", "grace")
+
+	var got string
+	err = h.Tx(ctx, "acme", func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `SELECT v FROM kv WHERE k = $1`, "k").Scan(&got)
+	})
+	if err != nil || got != "ada" {
+		t.Fatalf("acme reads %q, %v; want ada", got, err)
+	}
+
+	if _, err := h.Dispatch(ctx, "acme", BaseRequest{Route: "get"}); err == nil {
+		t.Fatal("Dispatch on a store-only host must refuse")
+	}
+}

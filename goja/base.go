@@ -93,7 +93,9 @@ type BaseConfig struct {
 	// Name identifies the subsystem ("captable", "esign", "dataroom"). It names
 	// the goja host AND the per-tenant database it opens.
 	Name string
-	// Bundle is the self-contained goja bundle exposing globalThis.handle.
+	// Bundle is the self-contained goja bundle exposing globalThis.handle. Empty
+	// makes a store-only host for a subsystem written in Go: Tx serves its reads and
+	// writes against the same per-tenant stores, and Dispatch refuses.
 	Bundle []byte
 	// Migrate makes and upgrades the tenant's tables, on every tenant store when it
 	// first opens (so it is idempotent: CREATE TABLE IF NOT EXISTS, a column added
@@ -157,15 +159,15 @@ func NewBase(cfg BaseConfig) (*BaseHost, error) {
 	if cfg.Name == "" {
 		return nil, errors.New("gojabase: Config.Name required")
 	}
-	if len(cfg.Bundle) == 0 {
-		return nil, fmt.Errorf("gojabase[%s]: empty bundle", cfg.Name)
-	}
 	if cfg.DataDir == "" {
 		return nil, fmt.Errorf("gojabase[%s]: Config.DataDir required", cfg.Name)
 	}
-	engine, err := New(Config{Name: cfg.Name, Bundle: cfg.Bundle})
-	if err != nil {
-		return nil, err
+	var engine *Host
+	if len(cfg.Bundle) > 0 {
+		var err error
+		if engine, err = New(Config{Name: cfg.Name, Bundle: cfg.Bundle}); err != nil {
+			return nil, err
+		}
 	}
 	return &BaseHost{
 		name:    cfg.Name,
@@ -183,6 +185,9 @@ func NewBase(cfg BaseConfig) (*BaseHost, error) {
 // otherwise. tenant MUST be a validated principal's org (the caller resolves it,
 // e.g. via clients/principal.Org) — the binding does not itself authenticate.
 func (h *BaseHost) Dispatch(ctx context.Context, tenant string, req BaseRequest) (*Response, error) {
+	if h.engine == nil {
+		return nil, fmt.Errorf("gojabase[%s]: store-only host has no bundle to dispatch to", h.name)
+	}
 	db, release, err := h.stores.acquire(ctx, tenant)
 	if err != nil {
 		return nil, err
