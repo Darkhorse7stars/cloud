@@ -10,53 +10,82 @@ import (
 
 func init() {
 	zip.Describe("hanzo.ai/cloud/apps/flow DELETE /v1/flow/workflows/:workflow", zip.Doc{
-		Description: "Deletes one of the caller's workflows and its runs. Ownership\nis verified first; a foreign id answers 404 and deletes nothing.",
+		Description: "Deletes one of the caller's workflows and its run records.\nOwnership is verified first; a foreign id answers 404 and deletes nothing.",
 		Fields: map[string]string{
-			"flowRef.workflow": "Workflow is the workflow's UUID, taken from the path.",
+			"flowDeleted.deleted": "Deleted is true: the workflow and its run records are gone.",
+			"flowDeleted.id":      "ID is the workflow that was deleted.",
+			"flowRef.workflow":    "Workflow is the workflow's id, taken from the path.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/flow GET /v1/flow/runs", zip.Doc{
-		Description: "Reads one workflow's recorded runs: durable persisted stage/DAG runs\nmerged with upstream component builds. Ownership is verified first — run\nrecords never cross the org boundary.",
+		Description: "Reads one workflow's recorded runs: the durable stage and idempotent\nruns from the org's store, then the recent traces held in memory. Ownership\nis verified first — run records never cross the org boundary.",
 		Fields: map[string]string{
 			"flowRuns.idempotency_key": "IdempotencyKey optionally filters durable runs to one exact idempotency key.",
 			"flowRuns.opportunity_id":  "OpportunityID optionally filters durable runs to one opportunity (exact match).",
 			"flowRuns.stage":           "Stage optionally filters durable runs to one exact stage name.",
-			"flowRuns.workflow":        "Workflow is the UUID of the workflow whose run records to read. It rides\nthe query string.",
+			"flowRuns.workflow":        "Workflow is the id of the workflow whose run records to read. It rides\nthe query string.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/flow GET /v1/flow/status", zip.Doc{
-		Description: "Reports whether the flow service is reachable and which version it\nruns. It is the product's own /health and /v1/version composed — an honest\nlens for \"is the workflow plane up\", never a fabricated ok.",
+		Description: "Names the engine and reports whether the caller's org store is open.\nDurable is measured by opening the store, never assumed.",
 		Fields: map[string]string{
-			"flowStatus.reachable": "Reachable is true when the flow service answered its health probe.",
-			"flowStatus.version":   "Version is the flow service's own version, present only when reachable.",
+			"flowStatus.durable": "Durable is true when the org's workflow and run store is open.",
+			"flowStatus.engine":  "Engine is the executor every run goes through.",
+			"flowStatus.schema":  "Schema is the graph document the engine runs.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/flow GET /v1/flow/workflows", zip.Doc{
-		Description: "Lists the caller's workflows, paged. The list is scoped\nserver-side to the org's project — the page can only ever hold the caller's\nown workflows.",
+		Description: "Lists the caller's workflows, newest first, paged. The store is the\norg's own — the page can only ever hold the caller's workflows.",
 		Fields: map[string]string{
-			"flowWorkflows.page": "Page is the 1-based page of workflows to return.",
-			"flowWorkflows.size": "Size is how many workflows one page holds (the product caps it at 100).",
+			"flowWorkflow.created_at":  "CreatedAt is when the workflow was created.",
+			"flowWorkflow.data":        "Data is the workflow graph: a hanzo.flow/v1 document of nodes and edges,\nplus the approval policy it declares (requires_approval, gated_stages,\nstage_actions, action).",
+			"flowWorkflow.description": "Description says what the workflow does.",
+			"flowWorkflow.id":          "ID is the workflow's id, minted here on create.",
+			"flowWorkflow.locked":      "Locked freezes the workflow against edits.",
+			"flowWorkflow.name":        "Name is the workflow's display name.",
+			"flowWorkflow.updated_at":  "UpdatedAt is when the workflow last changed; an approval is bound to the\nversion it was granted on, so a change invalidates it.",
+			"flowWorkflowPage.items":   "Items are the workflows on this page.",
+			"flowWorkflowPage.page":    "Page is the page returned.",
+			"flowWorkflowPage.pages":   "Pages is how many pages the org's workflows fill.",
+			"flowWorkflowPage.size":    "Size is the page size applied.",
+			"flowWorkflowPage.total":   "Total is how many workflows the org holds.",
+			"flowWorkflows.page":       "Page is the 1-based page of workflows to return.",
+			"flowWorkflows.size":       "Size is how many workflows one page holds, at most 100.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/flow GET /v1/flow/workflows/:workflow", zip.Doc{
 		Description: "Reads one of the caller's workflows — the full record, graph\nincluded. A workflow outside the caller's org answers 404, indistinguishable\nfrom one that does not exist.",
 		Fields: map[string]string{
-			"flowRef.workflow": "Workflow is the workflow's UUID, taken from the path.",
+			"flowRef.workflow":         "Workflow is the workflow's id, taken from the path.",
+			"flowWorkflow.created_at":  "CreatedAt is when the workflow was created.",
+			"flowWorkflow.data":        "Data is the workflow graph: a hanzo.flow/v1 document of nodes and edges,\nplus the approval policy it declares (requires_approval, gated_stages,\nstage_actions, action).",
+			"flowWorkflow.description": "Description says what the workflow does.",
+			"flowWorkflow.id":          "ID is the workflow's id, minted here on create.",
+			"flowWorkflow.locked":      "Locked freezes the workflow against edits.",
+			"flowWorkflow.name":        "Name is the workflow's display name.",
+			"flowWorkflow.updated_at":  "UpdatedAt is when the workflow last changed; an approval is bound to the\nversion it was granted on, so a change invalidates it.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/flow PATCH /v1/flow/workflows/:workflow", zip.Doc{
-		Description: "Patches one of the caller's workflows: name, description,\ngraph, or the locked flag — only the stated fields move. Ownership is\nverified before the patch reaches the product.",
+		Description: "Patches one of the caller's workflows: name, description,\ngraph, or the locked flag — only the stated fields move. A locked workflow\nrefuses every edit but unlocking. Any change moves updated_at, so an\napproval granted on the previous version no longer binds.",
 		Fields: map[string]string{
-			"flowUpdate.data":        "Data replaces the workflow graph when present, verbatim.",
-			"flowUpdate.description": "Description replaces the description when present.",
-			"flowUpdate.locked":      "Locked freezes or unfreezes the workflow against edits when present.",
-			"flowUpdate.name":        "Name renames the workflow when present.",
-			"flowUpdate.workflow":    "Workflow is the workflow's UUID, taken from the path.",
+			"flowUpdate.data":          "Data replaces the workflow graph when present; it must be a\nhanzo.flow/v1 document.",
+			"flowUpdate.description":   "Description replaces the description when present.",
+			"flowUpdate.locked":        "Locked freezes or unfreezes the workflow against edits when present.",
+			"flowUpdate.name":          "Name renames the workflow when present.",
+			"flowUpdate.workflow":      "Workflow is the workflow's id, taken from the path.",
+			"flowWorkflow.created_at":  "CreatedAt is when the workflow was created.",
+			"flowWorkflow.data":        "Data is the workflow graph: a hanzo.flow/v1 document of nodes and edges,\nplus the approval policy it declares (requires_approval, gated_stages,\nstage_actions, action).",
+			"flowWorkflow.description": "Description says what the workflow does.",
+			"flowWorkflow.id":          "ID is the workflow's id, minted here on create.",
+			"flowWorkflow.locked":      "Locked freezes the workflow against edits.",
+			"flowWorkflow.name":        "Name is the workflow's display name.",
+			"flowWorkflow.updated_at":  "UpdatedAt is when the workflow last changed; an approval is bound to the\nversion it was granted on, so a change invalidates it.",
 		},
 		Example: json.RawMessage(`{"description":"route tickets to the right queue"}`),
 	})
 	zip.Describe("hanzo.ai/cloud/apps/flow POST /v1/flow/runs", zip.Doc{
-		Description: "Executes one of the caller's workflows synchronously: the graph runs in\nthe flow service (or natively in Go for hanzo.flow/v1 graphs) and the\nresponse carries the run's session and outputs. A graph whose components fail\nreports the product's own error. Runs are bounded by the product's\nfive-minute sync ceiling.",
+		Description: "Executes one of the caller's workflows synchronously: the graph runs\nhere, in Go, and the response carries the run's session, every step's\nstatus and the outputs. A step that fails reports its own error. Runs are\nbounded by a five-minute ceiling.",
 		Fields: map[string]string{
 			"flowObject.id":                "ID is the record identifier within Type.",
 			"flowObject.type":              "Type is the record collection name (e.g. \"opportunities\").",
@@ -65,24 +94,31 @@ func init() {
 			"flowRun.approval_id":          "ApprovalID is the server-issued approval id to atomically consume before execution.",
 			"flowRun.flow_idempotency_key": "FlowIdempotencyKey optionally carries the flow-step idempotency key for reconciliation.",
 			"flowRun.idempotency_key":      "IdempotencyKey optionally carries the stage-level idempotency key for reconciliation.",
-			"flowRun.input":                "Input is the run's chat input value, handed to the graph's input node.",
+			"flowRun.input":                "Input is the run's input value, handed to the graph's trigger node.",
 			"flowRun.object":               "Object identifies the target record bound to the server approval.",
 			"flowRun.opportunity_id":       "OpportunityID optionally links this run to a CRM opportunity for durable reconciliation.",
 			"flowRun.org_id":               "OrgID optionally echoes the caller's org; tenant comes strictly from the\nvalidated principal and a mismatch is refused with 403.",
 			"flowRun.person_id":            "PersonID optionally links this run to a CRM person.",
-			"flowRun.session":              "Session groups runs into one conversation; the product mints one when\nabsent and returns it in the response.",
+			"flowRun.session":              "Session groups runs into one conversation; one is minted when absent and\nreturned in the response.",
 			"flowRun.stage":                "Stage names the durable workflow stage; at most one active or completed\nrun is permitted per (org, workflow, stage).",
-			"flowRun.tweaks":               "Tweaks override component fields for this run only (the product's\ntweaks document), verbatim.",
-			"flowRun.workflow":             "Workflow is the UUID of the workflow to run.",
+			"flowRun.tweaks":               "Tweaks override node fields for this run only, verbatim.",
+			"flowRun.workflow":             "Workflow is the id of the workflow to run.",
 		},
-		Example: json.RawMessage(`{"workflow":"8f14e45f-…","input":"summarize today's tickets"}`),
+		Example: json.RawMessage(`{"workflow":"wf_3f7a…","input":"summarize today's tickets"}`),
 	})
 	zip.Describe("hanzo.ai/cloud/apps/flow POST /v1/flow/workflows", zip.Doc{
-		Description: "Creates a workflow in the caller's org. The org's project id\nis pinned server-side from the validated principal — there is no field by\nwhich a caller could place a workflow in another org.",
+		Description: "Creates a workflow in the caller's org. The org comes from the\nvalidated principal — there is no field by which a caller could place a\nworkflow in another org. A graph, when given, must be a hanzo.flow/v1\ndocument.",
 		Fields: map[string]string{
-			"flowCreate.data":        "Data is the workflow graph (the product's nodes/edges document),\nverbatim. Omit it to create an empty workflow.",
-			"flowCreate.description": "Description says what the workflow does.",
-			"flowCreate.name":        "Name is the workflow's display name, unique within the org's project\n(the product de-duplicates by suffixing).",
+			"flowCreate.data":          "Data is the workflow graph, a hanzo.flow/v1 document. Omit it to create\nan empty workflow.",
+			"flowCreate.description":   "Description says what the workflow does.",
+			"flowCreate.name":          "Name is the workflow's display name.",
+			"flowWorkflow.created_at":  "CreatedAt is when the workflow was created.",
+			"flowWorkflow.data":        "Data is the workflow graph: a hanzo.flow/v1 document of nodes and edges,\nplus the approval policy it declares (requires_approval, gated_stages,\nstage_actions, action).",
+			"flowWorkflow.description": "Description says what the workflow does.",
+			"flowWorkflow.id":          "ID is the workflow's id, minted here on create.",
+			"flowWorkflow.locked":      "Locked freezes the workflow against edits.",
+			"flowWorkflow.name":        "Name is the workflow's display name.",
+			"flowWorkflow.updated_at":  "UpdatedAt is when the workflow last changed; an approval is bound to the\nversion it was granted on, so a change invalidates it.",
 		},
 		Example: json.RawMessage(`{"name":"support-triage","description":"route tickets"}`),
 	})

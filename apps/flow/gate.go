@@ -458,9 +458,9 @@ func (o ops) runGatedOrDurable(ctx context.Context, in *flowRun) (*flowResult, e
 	if stage == "" && len(policy.gatedStages) > 0 {
 		return nil, zip.ErrForbidden("approval_stage_required: workflow declares gated stages; stage cannot be omitted")
 	}
-	// Whole-execution protection: because both native DAG and legacy runners
-	// execute the entire workflow graph, ANY run of a workflow that declares
-	// requires_approval or any gated_stages requires server-authoritative approval.
+	// Whole-execution protection: the executor runs the entire workflow graph,
+	// so ANY run of a workflow that declares requires_approval or any
+	// gated_stages requires server-authoritative approval.
 	requiresApproval := policy.hasProtectedExecution()
 	derivedAction := policy.derivedAction(stage)
 	if callerAction := strings.TrimSpace(execIn.Action); callerAction != "" && callerAction != derivedAction {
@@ -621,7 +621,7 @@ func (o ops) runGatedOrDurable(ctx context.Context, in *flowRun) (*flowResult, e
 	}
 
 	// 4. Execute workflow using the exact normalized inputs and approved revision.
-	res, runErr := o.executeOwned(ctx, org, id, raw, &execIn, requiresApproval, policy.versionDigest)
+	res, runErr := o.executeOwned(ctx, org, id, raw, &execIn)
 	if runErr != nil {
 		if !approvalSpent {
 			releaseRun()

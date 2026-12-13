@@ -28,10 +28,10 @@ const (
 	runStatusFailed    = "failed"
 )
 
-// flowStore is one org's durable SQLite/PostgreSQL run & idempotency ledger.
-// Every mutation commits durably before the HTTP handler answers so stage
-// uniqueness, idempotency replay, and run traces survive process restarts and
-// hard SIGKILLs.
+// flowStore is one org's durable SQLite/PostgreSQL store: its workflows, its
+// run ledger and its idempotency claims. Every mutation commits before the HTTP
+// handler answers, so workflows, stage uniqueness, idempotency replay and run
+// traces survive process restarts and hard SIGKILLs.
 type flowStore struct {
 	db *sql.DB
 }
@@ -96,6 +96,19 @@ CREATE TABLE IF NOT EXISTS flow_idempotency (
   updated_at     BIGINT NOT NULL,
   PRIMARY KEY (org, idem_key)
 );
+
+CREATE TABLE IF NOT EXISTS flow_workflows (
+  id          TEXT PRIMARY KEY,
+  org         TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  data        TEXT NOT NULL,
+  locked      INTEGER NOT NULL DEFAULT 0,
+  created_at  BIGINT NOT NULL,
+  updated_at  BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_flow_workflows_org
+  ON flow_workflows(org, created_at);
 `
 		if _, err := tx.ExecContext(ctx, ddl); err != nil {
 			return fmt.Errorf("flow migrate: %w", err)
@@ -359,9 +372,107 @@ FROM flow_runs WHERE org=$1 AND workflow_id=$2`
 	return out, rows.Err()
 }
 
-func (s *flowStore) DeleteWorkflowRuns(ctx context.Context, org, workflowID string) {
-	_, _ = s.db.ExecContext(ctx, `DELETE FROM flow_runs WHERE org=$1 AND workflow_id=$2`, org, workflowID)
-	_, _ = s.db.ExecContext(ctx, `DELETE FROM flow_idempotency WHERE org=$1 AND workflow_id=$2`, org, workflowID)
+// ── workflows ───────────────────────────────────────────────────────────────
+
+const workflowColumns = `id,name,description,data,locked,created_at,updated_at`
+
+func scanWorkflow(row interface{ Scan(...any) error }) (flowWorkflow, error) {
+	var w flowWorkflow
+	var data string
+	var locked int
+	if err := row.Scan(&w.ID, &w.Name, &w.Description, &data, &locked, &w.CreatedAt, &w.UpdatedAt); err != nil {
+		return w, err
+	}
+	w.Data = json.RawMessage(data)
+	w.Locked = locked != 0
+	return w, nil
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// PutWorkflow inserts a new workflow into org.
+func (s *flowStore) PutWorkflow(ctx context.Context, org string, w flowWorkflow) error {
+	if err := dialect.Text(org, w.ID, w.Name, w.Description, string(w.Data)); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO flow_workflows (id,org,name,description,data,locked,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		w.ID, org, w.Name, w.Description, string(w.Data), boolInt(w.Locked), w.CreatedAt, w.UpdatedAt)
+	if err != nil {
+		return fmt.Errorf("insert flow workflow: %w", err)
+	}
+	return nil
+}
+
+// GetWorkflow reads one workflow of org. ok is false when org holds no such id.
+func (s *flowStore) GetWorkflow(ctx context.Context, org, id string) (flowWorkflow, bool, error) {
+	w, err := scanWorkflow(s.db.QueryRowContext(ctx, `SELECT `+workflowColumns+` FROM flow_workflows WHERE org=$1 AND id=$2`, org, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return flowWorkflow{}, false, nil
+	}
+	if err != nil {
+		return flowWorkflow{}, false, fmt.Errorf("read flow workflow: %w", err)
+	}
+	return w, true, nil
+}
+
+// ListWorkflows reads one page of org's workflows, newest first, and how many
+// there are in all.
+func (s *flowStore) ListWorkflows(ctx context.Context, org string, page, size int) ([]flowWorkflow, int, error) {
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM flow_workflows WHERE org=$1`, org).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count flow workflows: %w", err)
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+workflowColumns+` FROM flow_workflows WHERE org=$1 ORDER BY created_at DESC, id LIMIT $2 OFFSET $3`,
+		org, size, (page-1)*size)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list flow workflows: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []flowWorkflow
+	for rows.Next() {
+		w, err := scanWorkflow(rows)
+		if err != nil {
+			return nil, 0, fmt.Errorf("scan flow workflow: %w", err)
+		}
+		out = append(out, w)
+	}
+	return out, total, rows.Err()
+}
+
+// UpdateWorkflow writes a workflow's mutable fields back.
+func (s *flowStore) UpdateWorkflow(ctx context.Context, org string, w flowWorkflow) error {
+	if err := dialect.Text(org, w.ID, w.Name, w.Description, string(w.Data)); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE flow_workflows SET name=$3, description=$4, data=$5, locked=$6, updated_at=$7 WHERE org=$1 AND id=$2`,
+		org, w.ID, w.Name, w.Description, string(w.Data), boolInt(w.Locked), w.UpdatedAt)
+	if err != nil {
+		return fmt.Errorf("update flow workflow: %w", err)
+	}
+	return nil
+}
+
+// DeleteWorkflow removes a workflow and every run and idempotency claim it
+// accumulated.
+func (s *flowStore) DeleteWorkflow(ctx context.Context, org, id string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM flow_workflows WHERE org=$1 AND id=$2`, org, id); err != nil {
+		return fmt.Errorf("delete flow workflow: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM flow_runs WHERE org=$1 AND workflow_id=$2`, org, id); err != nil {
+		return fmt.Errorf("delete flow runs: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM flow_idempotency WHERE org=$1 AND workflow_id=$2`, org, id); err != nil {
+		return fmt.Errorf("delete flow idempotency: %w", err)
+	}
+	return nil
 }
 
 func (r durableFlowRun) toMap() map[string]any {

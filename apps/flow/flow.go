@@ -4,88 +4,41 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 
-	"hanzo.ai/cloud/sdk/env"
-
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/mint"
 	"hanzo.ai/cloud/sdk/principal"
 	"zap-proto.io/zip"
 )
 
-// defaultUpstream is the in-cluster Service of the flow deployment (the
-// hanzoai/flow Service on port 80, routing via flowweb :8080 to FastAPI :7860).
-// Overridable via FLOW_UPSTREAM — tests point it at an httptest server; a
-// non-k8s dev box points it at a local `flow run`.
-const defaultUpstream = "http://flow.hanzo.svc.cluster.local"
+// timeoutRun bounds one synchronous run: the ceiling a platform call inside a
+// step may take, so a stuck model or connector can never hold a run open
+// forever.
+const timeoutRun = 305 * time.Second
 
-func upstream() string {
-	if v := env.Or("FLOW_UPSTREAM", ""); v != "" {
-		return strings.TrimRight(v, "/")
-	}
-	return defaultUpstream
-}
+// idRE is the shape of a workflow id this plane mints (mint.ID("wf")). It is
+// checked before any store lookup, so a hostile path segment never reaches SQL.
+var idRE = regexp.MustCompile(`^wf_[0-9a-f]{32}$`)
 
-// key is the optional fallback service credential for local/test flow instances
-// when no caller Hanzo IAM bearer is present. In production, upstream calls
-// relay the caller's validated Hanzo IAM JWT bearer (Authorization: Bearer) so
-// flow.hanzo.ai executes as the signed-in caller via one IAM auth path.
+// emptyGraph is the canvas a workflow created without a graph starts from.
+var emptyGraph = json.RawMessage(`{"schema":"` + unifiedSchema + `","nodes":[],"edges":[]}`)
 
-const (
-	// timeout bounds a metadata call (projects, workflows, run records).
-	timeout = 30 * time.Second
-	// timeoutRun bounds a synchronous run: the upstream's own sync execution
-	// ceiling is 300s, plus margin so its timeout error reaches the caller
-	// instead of ours truncating it.
-	timeoutRun = 305 * time.Second
-	// maxBody bounds one upstream response read. Workflow graphs and run
-	// outputs are large; 32 MiB is far above anything measured and still a
-	// bound.
-	maxBody = 32 << 20
-)
-
-// httpClient is the ONE client for every flow call (connection-pooled). The
-// Timeout is the outer ceiling; each call tightens it with a per-request
-// deadline in send.
-var httpClient = &http.Client{Timeout: timeoutRun + 5*time.Second}
-
-// retryBackoffs bounds transient upstream retries for idempotent GET calls
-// (connection drops, pod rollovers, brief 502/503/504). Overridable in tests.
-var retryBackoffs = []time.Duration{150 * time.Millisecond, 350 * time.Millisecond}
-
-// idRE bounds a workflow id path segment to a UUID before it is folded into an
-// upstream URL, so a hostile value can never smuggle path structure into the
-// flow request. The product's ids are UUIDs; anything else is refused here.
-var idRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-
-type projectFlight struct {
-	done chan struct{}
-	id   string
-	err  error
-}
-
-// state is this subsystem's own data: the org→project resolution cache and a
-// bounded per-org ring of native Go DAG run traces. The flow service owns all
-// workflow definitions.
+// state is this subsystem's own data: a bounded per-org ring of recent run
+// traces, and the per-org durable store that holds workflows, runs and the
+// idempotency ledger.
 type state struct {
-	mu       sync.RWMutex
-	projects map[string]string           // org → flow project id, cached after first resolution
-	inflight map[string]*projectFlight   // per-org singleflight so network I/O never blocks other orgs
-	runs     *dagRunStore                // bounded per-(org, workflow) native Go run traces
-	stores   *cloud.OrgStore[*flowStore] // per-org durable run, stage & idempotency ledger
+	runs   *dagRunStore
+	stores *cloud.OrgStore[*flowStore]
 }
 
-// Mount wires /v1/flow/* onto app. It opens per-org durable SQLite/PostgreSQL
-// stores when DataDir is configured so stage uniqueness, idempotency replay,
-// and run records survive process restarts.
+// Use wires /v1/flow/* onto app. Workflows, runs and the idempotency ledger live
+// in per-org durable SQLite/PostgreSQL stores under DataDir, so every record
+// survives process restarts.
 func Use(app cloud.Router, deps cloud.Deps) error {
 	return cloud.Use(app, deps, "flow",
 		func(b cloud.Base) (state, error) {
@@ -96,12 +49,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 				mountedStores = stores
 				mountedMu.Unlock()
 			}
-			return state{
-				projects: map[string]string{},
-				inflight: map[string]*projectFlight{},
-				runs:     newDAGRunStore(),
-				stores:   stores,
-			}, nil
+			return state{runs: newDAGRunStore(), stores: stores}, nil
 		},
 		routes)
 }
@@ -155,25 +103,23 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 // input is the caller's validated principal.
 type flowNoInput struct{}
 
-// flowStatus reports whether the flow service is reachable from this binary —
-// the product's own /health and /v1/version composed into one honest lens.
+// flowStatus names the engine that runs workflows and reports whether the
+// caller's org store opened — an honest lens for "is the workflow plane up".
 type flowStatus struct {
-	// Reachable is true when the flow service answered its health probe.
-	Reachable bool `json:"reachable"`
-	// Version is the flow service's own version, present only when reachable.
-	Version string `json:"version,omitempty"`
+	// Engine is the executor every run goes through.
+	Engine string `json:"engine"`
+	// Schema is the graph document the engine runs.
+	Schema string `json:"schema"`
+	// Durable is true when the org's workflow and run store is open.
+	Durable bool `json:"durable"`
 }
 
-// flowResult is the flow service's own response payload, relayed to the caller
-// VERBATIM so the product's shape reaches the platform without field loss. It
-// is opaque BY CONSTRUCTION: this plane proxies the product and deliberately
-// does not remodel its shapes — a workflow is the product's FlowRead, a page is
-// its paginated list, a run is its RunResponse. See github.com/hanzoai/flow for
-// the shape behind each op.
+// flowResult is an opaque JSON document — a run's trace or a run history page —
+// emitted exactly as produced, so an int64 beyond float64 reaches the caller
+// intact.
 type flowResult struct{ raw json.RawMessage }
 
-// MarshalJSON emits the upstream payload as-is, which is what makes flowResult
-// a relay rather than a model.
+// MarshalJSON emits the document as-is.
 func (r flowResult) MarshalJSON() ([]byte, error) {
 	if len(r.raw) == 0 {
 		return []byte(`{}`), nil
@@ -181,48 +127,92 @@ func (r flowResult) MarshalJSON() ([]byte, error) {
 	return r.raw, nil
 }
 
+// flowWorkflow is one workflow: a hanzo.flow/v1 graph and the metadata around
+// it. Times are Unix milliseconds.
+type flowWorkflow struct {
+	// ID is the workflow's id, minted here on create.
+	ID string `json:"id"`
+	// Name is the workflow's display name.
+	Name string `json:"name"`
+	// Description says what the workflow does.
+	Description string `json:"description"`
+	// Data is the workflow graph: a hanzo.flow/v1 document of nodes and edges,
+	// plus the approval policy it declares (requires_approval, gated_stages,
+	// stage_actions, action).
+	Data json.RawMessage `json:"data"`
+	// Locked freezes the workflow against edits.
+	Locked bool `json:"locked"`
+	// CreatedAt is when the workflow was created.
+	CreatedAt int64 `json:"created_at"`
+	// UpdatedAt is when the workflow last changed; an approval is bound to the
+	// version it was granted on, so a change invalidates it.
+	UpdatedAt int64 `json:"updated_at"`
+}
+
 // flowWorkflows pages the caller's workflow list. Both fields are optional and
-// ride the query string, forwarded to the product's paginator.
+// ride the query string.
 type flowWorkflows struct {
 	// Page is the 1-based page of workflows to return.
 	Page string `json:"page"`
-	// Size is how many workflows one page holds (the product caps it at 100).
+	// Size is how many workflows one page holds, at most 100.
 	Size string `json:"size"`
+}
+
+// flowWorkflowPage is one page of the caller's workflows, newest first.
+type flowWorkflowPage struct {
+	// Items are the workflows on this page.
+	Items []flowWorkflow `json:"items"`
+	// Total is how many workflows the org holds.
+	Total int `json:"total"`
+	// Page is the page returned.
+	Page int `json:"page"`
+	// Size is the page size applied.
+	Size int `json:"size"`
+	// Pages is how many pages the org's workflows fill.
+	Pages int `json:"pages"`
 }
 
 // flowCreate names a new workflow. The graph is optional — a workflow created
 // without one is an empty canvas the visual builder fills in.
 type flowCreate struct {
-	// Name is the workflow's display name, unique within the org's project
-	// (the product de-duplicates by suffixing).
+	// Name is the workflow's display name.
 	Name string `json:"name"`
 	// Description says what the workflow does.
 	Description string `json:"description"`
-	// Data is the workflow graph (the product's nodes/edges document),
-	// verbatim. Omit it to create an empty workflow.
+	// Data is the workflow graph, a hanzo.flow/v1 document. Omit it to create
+	// an empty workflow.
 	Data json.RawMessage `json:"data,omitempty"`
 }
 
 // flowRef addresses one workflow by id. The id is the path segment: the URL is
 // the addressing authority, so it binds from there whatever a body says.
 type flowRef struct {
-	// Workflow is the workflow's UUID, taken from the path.
+	// Workflow is the workflow's id, taken from the path.
 	Workflow string `json:"workflow"`
 }
 
 // flowUpdate patches one workflow. Absent fields are left untouched — only
 // what the caller states moves.
 type flowUpdate struct {
-	// Workflow is the workflow's UUID, taken from the path.
+	// Workflow is the workflow's id, taken from the path.
 	Workflow string `json:"workflow"`
 	// Name renames the workflow when present.
 	Name *string `json:"name,omitempty"`
 	// Description replaces the description when present.
 	Description *string `json:"description,omitempty"`
-	// Data replaces the workflow graph when present, verbatim.
+	// Data replaces the workflow graph when present; it must be a
+	// hanzo.flow/v1 document.
 	Data json.RawMessage `json:"data,omitempty"`
 	// Locked freezes or unfreezes the workflow against edits when present.
 	Locked *bool `json:"locked,omitempty"`
+}
+
+// flowDeleted confirms a deletion.
+type flowDeleted struct {
+	// ID is the workflow that was deleted.
+	ID string `json:"id"`
+	// Deleted is true: the workflow and its run records are gone.
+	Deleted bool `json:"deleted"`
 }
 
 // flowObject identifies the target record bound to a gated workflow stage run.
@@ -233,22 +223,20 @@ type flowObject struct {
 	ID string `json:"id"`
 }
 
-// flowRun starts one synchronous run: the workflow's graph executes in the
-// flow service (or native Go DAG engine for hanzo.flow/v1 graphs) and the
-// run's outputs come back in the response. When Idempotency-Key, stage, or
-// approval fields are supplied, execution is durably persisted before answering
-// with idempotent replay, single-stage uniqueness, and atomic approval
-// consumption.
+// flowRun starts one synchronous run: the workflow's graph executes here, in
+// Go, and the run's trace comes back in the response. When Idempotency-Key,
+// stage, or approval fields are supplied, execution is durably persisted before
+// answering, with idempotent replay, single-stage uniqueness, and atomic
+// approval consumption.
 type flowRun struct {
-	// Workflow is the UUID of the workflow to run.
+	// Workflow is the id of the workflow to run.
 	Workflow string `json:"workflow"`
-	// Input is the run's chat input value, handed to the graph's input node.
+	// Input is the run's input value, handed to the graph's trigger node.
 	Input string `json:"input"`
-	// Session groups runs into one conversation; the product mints one when
-	// absent and returns it in the response.
+	// Session groups runs into one conversation; one is minted when absent and
+	// returned in the response.
 	Session string `json:"session,omitempty"`
-	// Tweaks override component fields for this run only (the product's
-	// tweaks document), verbatim.
+	// Tweaks override node fields for this run only, verbatim.
 	Tweaks json.RawMessage `json:"tweaks,omitempty"`
 	// OrgID optionally echoes the caller's org; tenant comes strictly from the
 	// validated principal and a mismatch is refused with 403.
@@ -274,10 +262,10 @@ type flowRun struct {
 	FlowIdempotencyKey string `json:"flow_idempotency_key,omitempty"`
 }
 
-// flowRuns reads the recorded component builds and durable run records of one
-// workflow — what ran, when, and each component's result.
+// flowRuns reads the recorded runs of one workflow — what ran, when, and each
+// step's result.
 type flowRuns struct {
-	// Workflow is the UUID of the workflow whose run records to read. It rides
+	// Workflow is the id of the workflow whose run records to read. It rides
 	// the query string.
 	Workflow string `json:"workflow"`
 	// OpportunityID optionally filters durable runs to one opportunity (exact match).
@@ -290,261 +278,232 @@ type flowRuns struct {
 
 // ── the ops ─────────────────────────────────────────────────────────────────
 
-// Status reports whether the flow service is reachable and which version it
-// runs. It is the product's own /health and /v1/version composed — an honest
-// lens for "is the workflow plane up", never a fabricated ok.
+// Status names the engine and reports whether the caller's org store is open.
+// Durable is measured by opening the store, never assumed.
 func (o ops) status(ctx context.Context, _ *flowNoInput) (*flowStatus, error) {
-	if _, err := principal.Acting(ctx); err != nil {
+	org, err := principal.Acting(ctx)
+	if err != nil {
 		return nil, err
 	}
-	st, _, err := send(ctx, http.MethodGet, "/health", nil, timeout)
-	if err != nil || st != http.StatusOK {
-		return &flowStatus{Reachable: false}, nil
-	}
-	out := &flowStatus{Reachable: true}
-	if st, body, err := send(ctx, http.MethodGet, "/v1/version", nil, timeout); err == nil && st == http.StatusOK {
-		var v struct {
-			Version string `json:"version"`
-		}
-		if json.Unmarshal(body, &v) == nil {
-			out.Version = v.Version
-		}
+	out := &flowStatus{Engine: nativeEngineName, Schema: unifiedSchema}
+	if st, err := o.storeForOrg(org); err == nil && st != nil {
+		out.Durable = true
 	}
 	return out, nil
 }
 
-// Workflows lists the caller's workflows, paged. The list is scoped
-// server-side to the org's project — the page can only ever hold the caller's
-// own workflows.
-func (o ops) workflows(ctx context.Context, in *flowWorkflows) (*flowResult, error) {
+// Workflows lists the caller's workflows, newest first, paged. The store is the
+// org's own — the page can only ever hold the caller's workflows.
+func (o ops) workflows(ctx context.Context, in *flowWorkflows) (*flowWorkflowPage, error) {
 	org, err := principal.Acting(ctx)
 	if err != nil {
 		return nil, err
 	}
-	pid, err := o.project(ctx, org)
+	page, err := pageArg("page", in.Page, 1)
 	if err != nil {
 		return nil, err
 	}
-	q := url.Values{"get_all": {"false"}, "folder_id": {pid}}
-	if in.Page != "" {
-		q.Set("page", in.Page)
+	size, err := pageArg("size", in.Size, 50)
+	if err != nil {
+		return nil, err
 	}
-	if in.Size != "" {
-		q.Set("size", in.Size)
+	size = min(size, 100)
+	st, err := o.store(org)
+	if err != nil {
+		return nil, err
 	}
-	return relay(ctx, http.MethodGet, "/v1/flows/?"+q.Encode(), nil, timeout)
+	items, total, err := st.ListWorkflows(ctx, org, page, size)
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "flow: list workflows: %v", err)
+	}
+	if items == nil {
+		items = []flowWorkflow{}
+	}
+	return &flowWorkflowPage{Items: items, Total: total, Page: page, Size: size, Pages: (total + size - 1) / size}, nil
 }
 
-// WorkflowCreate creates a workflow in the caller's org. The org's project id
-// is pinned server-side from the validated principal — there is no field by
-// which a caller could place a workflow in another org.
+// WorkflowCreate creates a workflow in the caller's org. The org comes from the
+// validated principal — there is no field by which a caller could place a
+// workflow in another org. A graph, when given, must be a hanzo.flow/v1
+// document.
 //
 // Example: {"name": "support-triage", "description": "route tickets"}
-func (o ops) workflowCreate(ctx context.Context, in *flowCreate) (*flowResult, error) {
+func (o ops) workflowCreate(ctx context.Context, in *flowCreate) (*flowWorkflow, error) {
 	org, err := principal.Acting(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(in.Name) == "" {
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
 		return nil, zip.ErrBadRequest("name is required")
 	}
-	pid, err := o.project(ctx, org)
+	data := in.Data
+	if len(bytes.TrimSpace(data)) == 0 {
+		data = emptyGraph
+	}
+	data, err = checkGraph(data)
 	if err != nil {
 		return nil, err
 	}
-	body := map[string]any{"name": in.Name, "description": in.Description, "folder_id": pid}
-	if len(in.Data) > 0 {
-		body["data"] = json.RawMessage(in.Data)
-	} else {
-		// The product requires a graph document; an empty canvas is one with
-		// no nodes and no edges.
-		body["data"] = json.RawMessage(`{"nodes":[],"edges":[]}`)
+	st, err := o.store(org)
+	if err != nil {
+		return nil, err
 	}
-	return relay(ctx, http.MethodPost, "/v1/flows/", body, timeout)
+	now := time.Now().UnixMilli()
+	w := flowWorkflow{ID: mint.ID("wf"), Name: name, Description: in.Description, Data: data, CreatedAt: now, UpdatedAt: now}
+	if err := st.PutWorkflow(ctx, org, w); err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "flow: store workflow: %v", err)
+	}
+	return &w, nil
 }
 
 // Workflow reads one of the caller's workflows — the full record, graph
 // included. A workflow outside the caller's org answers 404, indistinguishable
 // from one that does not exist.
-func (o ops) workflow(ctx context.Context, in *flowRef) (*flowResult, error) {
-	_, raw, err := o.owned(ctx, in.Workflow)
-	if err != nil {
-		return nil, err
-	}
-	return &flowResult{raw: raw}, nil
+func (o ops) workflow(ctx context.Context, in *flowRef) (*flowWorkflow, error) {
+	_, w, err := o.load(ctx, in.Workflow)
+	return w, err
 }
 
 // WorkflowUpdate patches one of the caller's workflows: name, description,
-// graph, or the locked flag — only the stated fields move. Ownership is
-// verified before the patch reaches the product.
+// graph, or the locked flag — only the stated fields move. A locked workflow
+// refuses every edit but unlocking. Any change moves updated_at, so an
+// approval granted on the previous version no longer binds.
 //
 // Example: {"description": "route tickets to the right queue"}
-func (o ops) workflowUpdate(ctx context.Context, in *flowUpdate) (*flowResult, error) {
-	id, _, err := o.owned(ctx, in.Workflow)
+func (o ops) workflowUpdate(ctx context.Context, in *flowUpdate) (*flowWorkflow, error) {
+	org, w, err := o.load(ctx, in.Workflow)
 	if err != nil {
 		return nil, err
 	}
-	body := map[string]any{}
+	edits := in.Name != nil || in.Description != nil || len(bytes.TrimSpace(in.Data)) > 0
+	if w.Locked && edits && (in.Locked == nil || *in.Locked) {
+		return nil, zip.ErrConflict("workflow is locked")
+	}
+	if !edits && in.Locked == nil {
+		return w, nil
+	}
 	if in.Name != nil {
-		body["name"] = *in.Name
+		name := strings.TrimSpace(*in.Name)
+		if name == "" {
+			return nil, zip.ErrBadRequest("name is required")
+		}
+		w.Name = name
 	}
 	if in.Description != nil {
-		body["description"] = *in.Description
+		w.Description = *in.Description
 	}
-	if len(in.Data) > 0 {
-		body["data"] = json.RawMessage(in.Data)
+	if len(bytes.TrimSpace(in.Data)) > 0 {
+		data, err := checkGraph(in.Data)
+		if err != nil {
+			return nil, err
+		}
+		w.Data = data
 	}
 	if in.Locked != nil {
-		body["locked"] = *in.Locked
+		w.Locked = *in.Locked
 	}
-	return relay(ctx, http.MethodPatch, "/v1/flows/"+id, body, timeout)
-}
-
-// WorkflowDelete deletes one of the caller's workflows and its runs. Ownership
-// is verified first; a foreign id answers 404 and deletes nothing.
-func (o ops) workflowDelete(ctx context.Context, in *flowRef) (*flowResult, error) {
-	id, _, err := o.owned(ctx, in.Workflow)
+	w.UpdatedAt = time.Now().UnixMilli()
+	st, err := o.store(org)
 	if err != nil {
 		return nil, err
 	}
-	res, err := relay(ctx, http.MethodDelete, "/v1/flows/"+id, nil, timeout)
+	if err := st.UpdateWorkflow(ctx, org, *w); err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "flow: update workflow: %v", err)
+	}
+	return w, nil
+}
+
+// WorkflowDelete deletes one of the caller's workflows and its run records.
+// Ownership is verified first; a foreign id answers 404 and deletes nothing.
+func (o ops) workflowDelete(ctx context.Context, in *flowRef) (*flowDeleted, error) {
+	org, w, err := o.load(ctx, in.Workflow)
 	if err != nil {
 		return nil, err
 	}
-	if org, ok := principal.OrgFrom(ctx); ok {
-		o.s.State.runs.delete(org, id)
-		if st, serr := o.storeForOrg(org); serr == nil && st != nil {
-			st.DeleteWorkflowRuns(ctx, org, id)
-		}
+	st, err := o.store(org)
+	if err != nil {
+		return nil, err
 	}
-	return res, nil
+	if err := st.DeleteWorkflow(ctx, org, w.ID); err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "flow: delete workflow: %v", err)
+	}
+	o.s.State.runs.delete(org, w.ID)
+	return &flowDeleted{ID: w.ID, Deleted: true}, nil
 }
 
-// Run executes one of the caller's workflows synchronously: the graph runs in
-// the flow service (or natively in Go for hanzo.flow/v1 graphs) and the
-// response carries the run's session and outputs. A graph whose components fail
-// reports the product's own error. Runs are bounded by the product's
-// five-minute sync ceiling.
+// Run executes one of the caller's workflows synchronously: the graph runs
+// here, in Go, and the response carries the run's session, every step's
+// status and the outputs. A step that fails reports its own error. Runs are
+// bounded by a five-minute ceiling.
 //
-// Example: {"workflow": "8f14e45f-…", "input": "summarize today's tickets"}
+// Example: {"workflow": "wf_3f7a…", "input": "summarize today's tickets"}
 func (o ops) run(ctx context.Context, in *flowRun) (*flowResult, error) {
 	return o.runGatedOrDurable(ctx, in)
 }
 
-func (o ops) executeOwned(ctx context.Context, org, id string, raw json.RawMessage, in *flowRun, requiresApproval bool, versionDigest string) (*flowResult, error) {
-	// Unified hanzo.flow/v1 graphs execute natively in pure Go (dag.go) rather
-	// than proxying to the Python Langflow runner. Legacy Langflow graphs stay
-	// verbatim on the upstream /v1/run/{id}?stream=false path below.
-	if g, ok, parseErr := parseUnifiedGraph(raw); ok {
-		if parseErr != nil {
-			return nil, zip.ErrBadRequest(parseErr.Error())
-		}
-		compiled, err := compileDAG(g)
-		if err != nil {
-			return nil, err
-		}
-		// Pay before the graph runs, not after — a run the caller cannot afford
-		// must never reach the steps that bill a model provider (billing.go).
-		if err := o.gate(ctx); err != nil {
-			return nil, err
-		}
-		trace, runErr := o.executeUnified(ctx, org, id, g, compiled, in)
-		o.s.State.runs.record(org, id, trace)
-		if runErr != nil {
-			return nil, runErr
-		}
-		o.meter(ctx)
-		encoded, err := json.Marshal(trace)
-		if err != nil {
-			return nil, zip.Errorf(http.StatusInternalServerError, "flow: encode run trace")
-		}
-		return &flowResult{raw: encoded}, nil
+// executeOwned runs an owned workflow's graph. The caller pays before the
+// graph runs, not after — a run the caller cannot afford must never reach the
+// steps that bill a model provider (billing.go).
+func (o ops) executeOwned(ctx context.Context, org, id string, raw json.RawMessage, in *flowRun) (*flowResult, error) {
+	g, ok, parseErr := parseUnifiedGraph(raw)
+	if !ok {
+		return nil, zip.ErrBadRequest(`unsupported_schema: data.schema must be "` + unifiedSchema + `"`)
 	}
-
-	// Pay before the graph runs, not after — a run the caller cannot afford must
-	// never reach the components that bill a model provider (billing.go).
+	if parseErr != nil {
+		return nil, zip.ErrBadRequest(parseErr.Error())
+	}
+	compiled, err := compileDAG(g)
+	if err != nil {
+		return nil, err
+	}
 	if err := o.gate(ctx); err != nil {
 		return nil, err
 	}
-	if requiresApproval && !strings.EqualFold(env.Or("FLOW_UPSTREAM_ENFORCES_REVISION", ""), "true") {
-		return nil, zip.ErrConflict("approval_revision_not_enforceable: protected workflows require an immutable hanzo.flow/v1 graph or a revision-enforcing runner")
-	}
-	body := map[string]any{"input_value": in.Input, "input_type": "chat", "output_type": "chat"}
-	if in.Session != "" {
-		body["session_id"] = in.Session
-	}
-	if len(in.Tweaks) > 0 {
-		body["tweaks"] = json.RawMessage(in.Tweaks)
-	}
-	if versionDigest != "" {
-		body["workflow_version_digest"] = versionDigest
-	}
-	runCtx := ctx
-	if versionDigest != "" {
-		runCtx = withExpectedVersionDigest(ctx, versionDigest)
-	}
-	res, err := relay(runCtx, http.MethodPost, "/v1/run/"+id+"?stream=false", body, timeoutRun)
-	if err != nil {
-		return nil, err // the run never ran; nothing is owed.
+	trace, runErr := o.executeUnified(ctx, org, id, g, compiled, in)
+	o.s.State.runs.record(org, id, trace)
+	if runErr != nil {
+		return nil, runErr
 	}
 	o.meter(ctx)
-	return res, nil
+	encoded, err := json.Marshal(trace)
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "flow: encode run trace")
+	}
+	return &flowResult{raw: encoded}, nil
 }
 
-// Runs reads one workflow's recorded runs: durable persisted stage/DAG runs
-// merged with upstream component builds. Ownership is verified first — run
-// records never cross the org boundary.
+// Runs reads one workflow's recorded runs: the durable stage and idempotent
+// runs from the org's store, then the recent traces held in memory. Ownership
+// is verified first — run records never cross the org boundary.
 func (o ops) runs(ctx context.Context, in *flowRuns) (*flowResult, error) {
-	id, raw, err := o.owned(ctx, in.Workflow)
+	org, w, err := o.load(ctx, in.Workflow)
 	if err != nil {
 		return nil, err
 	}
-	org, err := principal.Acting(ctx)
+	st, err := o.store(org)
 	if err != nil {
 		return nil, err
+	}
+	durable, err := st.ListRuns(ctx, org, w.ID, in.OpportunityID, in.IdempotencyKey, in.Stage)
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "flow: list runs: %v", err)
 	}
 	hasFilter := strings.TrimSpace(in.OpportunityID) != "" || strings.TrimSpace(in.IdempotencyKey) != "" || strings.TrimSpace(in.Stage) != ""
-	var durable []durableFlowRun
-	if st, serr := o.storeForOrg(org); serr == nil && st != nil {
-		if rows, lerr := st.ListRuns(ctx, org, id, in.OpportunityID, in.IdempotencyKey, in.Stage); lerr == nil {
-			durable = rows
-		}
-	}
-	nativeRuns := o.s.State.runs.list(org, id)
-	_, isUnified, _ := parseUnifiedGraph(raw)
-	if len(durable) == 0 && len(nativeRuns) == 0 && !isUnified && !hasFilter {
-		return relay(ctx, http.MethodGet, "/v1/monitor/builds?flow_id="+url.QueryEscape(id), nil, timeout)
-	}
-
-	merged := map[string]any{"vertex_builds": map[string]any{}}
-	if st, data, sendErr := send(ctx, http.MethodGet, "/v1/monitor/builds?flow_id="+url.QueryEscape(id), nil, timeout); sendErr == nil && st >= 200 && st < 300 {
-		var upstreamObj map[string]any
-		if json.Unmarshal(data, &upstreamObj) == nil && upstreamObj != nil {
-			merged = upstreamObj
-			if _, hasVB := merged["vertex_builds"]; !hasVB {
-				merged["vertex_builds"] = map[string]any{}
-			}
-		}
-	}
-	runItems := make([]any, 0, len(durable)+len(nativeRuns))
-	seen := make(map[string]bool, len(durable)+len(nativeRuns))
+	items := make([]any, 0, len(durable))
+	seen := make(map[string]bool, len(durable))
 	for _, r := range durable {
 		seen[r.ID] = true
-		runItems = append(runItems, r.toMap())
+		items = append(items, r.toMap())
 	}
 	if !hasFilter {
-		for _, nr := range nativeRuns {
-			if seen[nr.RunID] {
-				continue
+		for _, nr := range o.s.State.runs.list(org, w.ID) {
+			if !seen[nr.RunID] {
+				items = append(items, nr)
 			}
-			runItems = append(runItems, nr)
 		}
 	}
-	merged["engine"] = nativeEngineName
-	merged["schema"] = unifiedSchema
-	merged["runs"] = runItems
-	merged["items"] = runItems
-	encoded, err := json.Marshal(merged)
+	encoded, err := json.Marshal(map[string]any{"engine": nativeEngineName, "schema": unifiedSchema, "runs": items})
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "flow: encode runs")
 	}
@@ -552,23 +511,6 @@ func (o ops) runs(ctx context.Context, in *flowRuns) (*flowResult, error) {
 }
 
 // ── tenancy ─────────────────────────────────────────────────────────────────
-
-// flowCaller reads the caller's validated Hanzo IAM user id and JWT bearer from
-// the HTTP request so upstream calls execute AS the signed-in caller on
-// hanzoai/flow and the per-user project cache never collides across members of
-// the same org. Returns empty strings off the HTTP path or when the request
-// carries no relayable JWT bearer; send then refuses with errNoBearer.
-func flowCaller(ctx context.Context) (userID, bearer string) {
-	c, ok := cloud.Request(ctx)
-	if !ok {
-		return "", ""
-	}
-	bearer = cloud.CallerBearer(c)
-	if bearer == "" {
-		return "", ""
-	}
-	return c.User(), bearer
-}
 
 // flowIdempotencyHeader reads Idempotency-Key off the HTTP request (empty off-HTTP).
 func flowIdempotencyHeader(ctx context.Context) string {
@@ -579,335 +521,88 @@ func flowIdempotencyHeader(ctx context.Context) string {
 	return strings.TrimSpace(c.Header("Idempotency-Key"))
 }
 
-// project resolves (and lazily creates) the flow project that holds this org's
-// workflows — the product's own grouping primitive doing tenant duty. The
-// project is named by the org id; resolution is coalesced per cacheKey (org +
-// IAM user when relaying a caller bearer) without holding the global lock
-// across network I/O, so a slow upstream call for one caller never blocks
-// cached or concurrent requests for another. If a concurrent replica won the
-// create race the product suffixes the duplicate name, so the exact-name row
-// from a fresh list is always the canonical one.
-func (o ops) project(ctx context.Context, org string) (string, error) {
-	cacheKey := org
-	if uid, _ := flowCaller(ctx); uid != "" {
-		cacheKey = org + "\x00" + uid
-	}
-	o.s.State.mu.RLock()
-	if id, ok := o.s.State.projects[cacheKey]; ok {
-		o.s.State.mu.RUnlock()
-		return id, nil
-	}
-	o.s.State.mu.RUnlock()
-
-	o.s.State.mu.Lock()
-	if id, ok := o.s.State.projects[cacheKey]; ok {
-		o.s.State.mu.Unlock()
-		return id, nil
-	}
-	if f, ok := o.s.State.inflight[cacheKey]; ok {
-		o.s.State.mu.Unlock()
-		select {
-		case <-f.done:
-			return f.id, f.err
-		case <-ctx.Done():
-			return "", zip.Errorf(http.StatusServiceUnavailable, "flow unavailable")
-		}
-	}
-	f := &projectFlight{done: make(chan struct{})}
-	if o.s.State.inflight == nil {
-		o.s.State.inflight = map[string]*projectFlight{}
-	}
-	o.s.State.inflight[cacheKey] = f
-	o.s.State.mu.Unlock()
-
-	id, err := resolveProject(ctx, org)
-
-	o.s.State.mu.Lock()
-	if err == nil && id != "" {
-		o.s.State.projects[cacheKey] = id
-	}
-	f.id, f.err = id, err
-	delete(o.s.State.inflight, cacheKey)
-	close(f.done)
-	o.s.State.mu.Unlock()
-
-	return id, err
-}
-
-func resolveProject(ctx context.Context, org string) (string, error) {
-	find := func() (string, error) {
-		st, body, err := send(ctx, http.MethodGet, "/v1/projects/", nil, timeout)
-		if err != nil {
-			return "", sendErr(err)
-		}
-		if st != http.StatusOK {
-			return "", flowErr(st, body)
-		}
-		var rows []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		}
-		if err := json.Unmarshal(body, &rows); err != nil {
-			return "", zip.Errorf(http.StatusBadGateway, "flow upstream: malformed project list")
-		}
-		for _, r := range rows {
-			if r.Name == org {
-				return r.ID, nil
-			}
-		}
-		return "", nil
-	}
-	id, err := find()
+// store opens the caller org's durable store. A deployment without a data
+// directory has no workflow plane, and says so.
+func (o ops) store(org string) (*flowStore, error) {
+	st, err := o.storeForOrg(org)
 	if err != nil {
-		return "", err
+		return nil, zip.Errorf(http.StatusServiceUnavailable, "flow: %v", err)
 	}
-	if id == "" {
-		st, body, err := send(ctx, http.MethodPost, "/v1/projects/", map[string]any{"name": org}, timeout)
-		if err != nil {
-			return "", sendErr(err)
-		}
-		if st != http.StatusCreated && st != http.StatusOK {
-			return "", flowErr(st, body)
-		}
-		var created struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		}
-		if err := json.Unmarshal(body, &created); err != nil {
-			return "", zip.Errorf(http.StatusBadGateway, "flow upstream: malformed project")
-		}
-		id = created.ID
-		if created.Name != org {
-			// A concurrent replica created the org's project first and the
-			// product suffixed ours; the exact-name row is the canonical one.
-			if id, err = find(); err != nil {
-				return "", err
-			}
-		}
-	}
-	if id == "" {
-		return "", zip.Errorf(http.StatusBadGateway, "flow upstream: project resolution failed")
-	}
-	return id, nil
+	return st, nil
 }
 
-// owned is the ownership gate every per-workflow op passes through: validate
-// the id shape, fetch the workflow, and verify it lives in the caller's org
-// project. A foreign or unknown id is the SAME 404 — existence is not leaked.
-// It returns the validated id and the workflow's raw record (so a plain read
-// costs one upstream call, not two).
-func (o ops) owned(ctx context.Context, id string) (string, json.RawMessage, error) {
+// load is the ownership gate every per-workflow op passes through: validate
+// the id shape, then read the workflow from the caller's org store. A foreign
+// or unknown id is the SAME 404 — existence is not leaked.
+func (o ops) load(ctx context.Context, id string) (string, *flowWorkflow, error) {
 	org, err := principal.Acting(ctx)
 	if err != nil {
 		return "", nil, err
 	}
 	id = strings.TrimSpace(id)
 	if !idRE.MatchString(id) {
-		return "", nil, zip.ErrBadRequest("workflow must be a UUID")
+		return "", nil, zip.ErrBadRequest("workflow must be a workflow id (wf_…)")
 	}
-	pid, err := o.project(ctx, org)
+	st, err := o.store(org)
 	if err != nil {
 		return "", nil, err
 	}
-	st, body, err := send(ctx, http.MethodGet, "/v1/flows/"+id, nil, timeout)
+	w, ok, err := st.GetWorkflow(ctx, org, id)
 	if err != nil {
-		return "", nil, sendErr(err)
+		return "", nil, zip.Errorf(http.StatusInternalServerError, "flow: read workflow: %v", err)
 	}
-	if st == http.StatusNotFound {
+	if !ok {
 		return "", nil, zip.Errorf(http.StatusNotFound, "workflow not found")
 	}
-	if st != http.StatusOK {
-		return "", nil, flowErr(st, body)
-	}
-	var rec struct {
-		Folder string `json:"folder_id"`
-	}
-	if err := json.Unmarshal(body, &rec); err != nil {
-		return "", nil, zip.Errorf(http.StatusBadGateway, "flow upstream: malformed workflow")
-	}
-	if rec.Folder != pid {
-		return "", nil, zip.Errorf(http.StatusNotFound, "workflow not found")
-	}
-	return id, body, nil
+	return org, &w, nil
 }
 
-// ── client ──────────────────────────────────────────────────────────────────
-
-// errNoBearer reports a call with no Hanzo IAM bearer to relay. Flow executes
-// as the signed-in caller or not at all: cloud holds no credential of its own
-// for the product, so a request that carries none sends nothing upstream.
-var errNoBearer = errors.New("flow: no caller bearer to relay")
-
-// sendErr maps a failed send to the caller's error: no bearer is the caller's
-// 401; anything else is the upstream unreachable, 503.
-func sendErr(err error) error {
-	if errors.Is(err, errNoBearer) {
-		return zip.ErrUnauthorized("flow executes as the caller: a Hanzo IAM bearer is required")
-	}
-	return zip.Errorf(http.StatusServiceUnavailable, "flow unavailable")
-}
-
-// send is the ONE authed flow request: relay the caller's own Hanzo IAM bearer
-// on method+path (Authorization rides ONLY this header — never a query, log, or
-// error), bound the call by to, read at most maxBody bytes, and return the raw
-// status + body. A request with no bearer sends nothing and fails errNoBearer.
-// Idempotent GET calls retry boundedly on transient transport errors or
-// upstream 502/503/504 so a rolling restart never breaks /flow. A transport
-// failure is credential-free by construction.
-func send(ctx context.Context, method, path string, body any, to time.Duration) (int, []byte, error) {
-	if _, bearer := flowCaller(ctx); bearer == "" {
-		return 0, nil, errNoBearer
-	}
-	var encoded []byte
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return 0, nil, err
-		}
-		encoded = b
-	}
-	maxAttempts := 1
-	if method == http.MethodGet {
-		maxAttempts = 1 + len(retryBackoffs)
-	}
-	var lastStatus int
-	var lastData []byte
-	var lastErr error
-	for attempt := 0; attempt < maxAttempts; attempt++ {
-		if attempt > 0 {
-			delay := retryBackoffs[attempt-1]
-			timer := time.NewTimer(delay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return 0, nil, fmt.Errorf("flow request failed")
-			case <-timer.C:
-			}
-		}
-		lastStatus, lastData, lastErr = sendOnce(ctx, method, path, encoded, to)
-		if lastErr == nil && !isTransientStatus(lastStatus) {
-			return lastStatus, lastData, nil
-		}
-		if ctx.Err() != nil {
-			break
-		}
-	}
-	return lastStatus, lastData, lastErr
-}
-
-func isTransientStatus(status int) bool {
-	return status == http.StatusBadGateway || status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
-}
-
-type expectedVersionDigestKey struct{}
-
-func withExpectedVersionDigest(ctx context.Context, digest string) context.Context {
-	return context.WithValue(ctx, expectedVersionDigestKey{}, digest)
-}
-
-func expectedVersionDigestFrom(ctx context.Context) string {
-	v, _ := ctx.Value(expectedVersionDigestKey{}).(string)
-	return v
-}
-
-// sendOnce issues one upstream request to flow carrying ONLY the caller's
-// validated Hanzo IAM bearer credential. It NEVER substitutes an ambient
-// service API key on 401/403 or when no bearer is present: any upstream
-// authorization denial stays an authorization denial.
-func sendOnce(ctx context.Context, method, path string, encoded []byte, to time.Duration) (int, []byte, error) {
-	_, bearer := flowCaller(ctx)
-	authHeader := ""
-	if bearer != "" {
-		authHeader = "Bearer " + bearer
-	}
-	return sendWithAuth(ctx, method, path, encoded, to, authHeader)
-}
-
-func sendWithAuth(ctx context.Context, method, path string, encoded []byte, to time.Duration, authHeader string) (int, []byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, to)
-	defer cancel()
-	var rdr io.Reader
-	if encoded != nil {
-		rdr = bytes.NewReader(encoded)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, upstream()+path, rdr)
+// owned is load for the run path: it returns the validated id and the
+// workflow record as JSON, the bytes the approval digest and the executor both
+// read, so what was approved is exactly what runs.
+func (o ops) owned(ctx context.Context, id string) (string, json.RawMessage, error) {
+	_, w, err := o.load(ctx, id)
 	if err != nil {
-		return 0, nil, err
+		return "", nil, err
 	}
-	if encoded != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if authHeader != "" {
-		req.Header.Set("Authorization", authHeader)
-	}
-	if vdig := expectedVersionDigestFrom(ctx); vdig != "" {
-		req.Header.Set("If-Match", `"`+vdig+`"`)
-	}
-	resp, err := httpClient.Do(req)
+	raw, err := json.Marshal(w)
 	if err != nil {
-		return 0, nil, fmt.Errorf("flow request failed")
+		return "", nil, zip.Errorf(http.StatusInternalServerError, "flow: encode workflow")
 	}
-	defer func() { _ = resp.Body.Close() }()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxBody))
-	return resp.StatusCode, data, nil
+	return w.ID, raw, nil
 }
 
-// relay is the ONE response path for a passthrough op: run the flow call and
-// hand back its payload for verbatim relay, mapping failure statuses through
-// flowErr.
-func relay(ctx context.Context, method, path string, body any, to time.Duration) (*flowResult, error) {
-	st, data, err := send(ctx, method, path, body, to)
+// checkGraph admits a graph document: it must parse as hanzo.flow/v1. It is
+// returned compacted, so the stored bytes and the bytes every read emits are
+// one and the same. Shape beyond that — cycles, limits — is judged when the
+// graph runs, so an unfinished canvas can be saved.
+func checkGraph(data json.RawMessage) (json.RawMessage, error) {
+	rec, _ := json.Marshal(struct {
+		Data json.RawMessage `json:"data"`
+	}{Data: data})
+	_, ok, err := parseUnifiedGraph(rec)
+	if !ok {
+		return nil, zip.ErrBadRequest(`unsupported_schema: data.schema must be "` + unifiedSchema + `"`)
+	}
 	if err != nil {
-		return nil, sendErr(err)
+		return nil, zip.ErrBadRequest(err.Error())
 	}
-	if st < 200 || st > 299 {
-		return nil, flowErr(st, data)
+	var buf bytes.Buffer
+	if err := json.Compact(&buf, data); err != nil {
+		return nil, zip.ErrBadRequest("data is not valid JSON")
 	}
-	return &flowResult{raw: data}, nil
+	return json.RawMessage(buf.Bytes()), nil
 }
 
-// flowErr maps an upstream failure to the caller's error. The product's own
-// 401/403 mean the PLATFORM credential was refused — a deployment fault
-// reported 503, never a caller-side auth bug (the caller's auth was already
-// validated here). Its 5xx become 502 (the upstream broke, this plane did
-// not). Everything else relays the product's status with its own detail.
-func flowErr(status int, body []byte) error {
-	msg := detail(body)
-	switch {
-	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		if msg == "" {
-			msg = http.StatusText(status)
-		}
-		return zip.Errorf(status, "%s", msg)
-	case status == http.StatusPreconditionFailed:
-		return zip.ErrConflict("workflow_revision_changed: upstream workflow changed after approval")
-	case status >= 500:
-		return zip.Errorf(http.StatusBadGateway, "flow upstream error: %s", msg)
-	default:
-		return zip.Errorf(status, "%s", msg)
+// pageArg reads a positive integer off the query string, def when absent.
+func pageArg(name, v string, def int) (int, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return def, nil
 	}
-}
-
-// detail extracts FastAPI's {"detail": …} message — a string, or any other
-// JSON re-serialized — so the caller sees the product's own reason without
-// this plane inventing one.
-func detail(body []byte) string {
-	var d struct {
-		Detail json.RawMessage `json:"detail"`
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		return 0, zip.ErrBadRequest(name + " must be a positive integer")
 	}
-	if err := json.Unmarshal(body, &d); err == nil && len(d.Detail) > 0 {
-		var s string
-		if json.Unmarshal(d.Detail, &s) == nil {
-			return s
-		}
-		return string(d.Detail)
-	}
-	if len(body) == 0 {
-		return "flow upstream error"
-	}
-	const limit = 512
-	if len(body) > limit {
-		body = body[:limit]
-	}
-	return string(body)
+	return n, nil
 }

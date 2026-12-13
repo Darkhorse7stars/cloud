@@ -71,18 +71,7 @@ func mountFlowApp(t *testing.T, dataDir string) *zip.App {
 //   - tenant isolation (body org_id mismatch -> 403, foreign workflow -> 404)
 //   - full persistence across process restart (Shutdown + fresh Use over same DataDir)
 func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
-	var upstreamRuns atomic.Int32
-	f := &fakeFlow{projects: map[string]string{}, flows: map[string]map[string]any{}}
-	inner := f.handler()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/v1/run/") {
-			upstreamRuns.Add(1)
-		}
-		inner.ServeHTTP(w, r)
-	}))
-	t.Cleanup(srv.Close)
-	t.Setenv("FLOW_UPSTREAM", srv.URL)
-	t.Setenv("FLOW_UPSTREAM_ENFORCES_REVISION", "true")
+	c := newCounter(t)
 
 	// Deterministic in-test server-authoritative approval ledger standing in for
 	// apps/auto's peer plane (real cross-app plane test lives in internal/host).
@@ -133,15 +122,9 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 	app := mountFlowApp(t, dataDir)
 
 	// Create gated workflow for solar-acme and separate workflow for solar-beta.
-	ungatedBody, _ := json.Marshal(map[string]any{
-		"name": "solar-qualification-only",
-		"data": map[string]any{
-			"nodes": []any{},
-			"edges": []any{},
-		},
-	})
-	st, createdUngated := doFlowReq(t, app, http.MethodPost, "/v1/flow/workflows", "u-acme", "solar-acme", "", string(ungatedBody))
-	if st != http.StatusOK && st != http.StatusCreated {
+	ungatedBody := workflowBody(t, "solar-qualification-only", c.graph(nil))
+	st, createdUngated := doFlowReq(t, app, http.MethodPost, "/v1/flow/workflows", "u-acme", "solar-acme", "", ungatedBody)
+	if st != http.StatusOK {
 		t.Fatalf("create ungated workflow = %d %s", st, createdUngated)
 	}
 	var wfUngated struct {
@@ -149,20 +132,15 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 	}
 	_ = json.Unmarshal([]byte(createdUngated), &wfUngated)
 
-	wfBody, _ := json.Marshal(map[string]any{
-		"name": "solar-lead-to-pto",
-		"data": map[string]any{
-			"nodes":        []any{},
-			"edges":        []any{},
-			"gated_stages": []string{"customer_approval", "contract", "utility_approval", "pto"},
-			"stage_actions": map[string]string{
-				"contract": "solar.lead_to_pto.contract",
-				"pto":      "solar.lead_to_pto.pto",
-			},
+	wfBody := workflowBody(t, "solar-lead-to-pto", c.graph(map[string]any{
+		"gated_stages": []string{"customer_approval", "contract", "utility_approval", "pto"},
+		"stage_actions": map[string]string{
+			"contract": "solar.lead_to_pto.contract",
+			"pto":      "solar.lead_to_pto.pto",
 		},
-	})
-	st, createdAcme := doFlowReq(t, app, http.MethodPost, "/v1/flow/workflows", "u-acme", "solar-acme", "", string(wfBody))
-	if st != http.StatusOK && st != http.StatusCreated {
+	}))
+	st, createdAcme := doFlowReq(t, app, http.MethodPost, "/v1/flow/workflows", "u-acme", "solar-acme", "", wfBody)
+	if st != http.StatusOK {
 		t.Fatalf("create acme workflow = %d %s", st, createdAcme)
 	}
 	var wfAcme struct {
@@ -170,8 +148,8 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 	}
 	_ = json.Unmarshal([]byte(createdAcme), &wfAcme)
 
-	st, createdBeta := doFlowReq(t, app, http.MethodPost, "/v1/flow/workflows", "u-beta", "solar-beta", "", string(wfBody))
-	if st != http.StatusOK && st != http.StatusCreated {
+	st, createdBeta := doFlowReq(t, app, http.MethodPost, "/v1/flow/workflows", "u-beta", "solar-beta", "", wfBody)
+	if st != http.StatusOK {
 		t.Fatalf("create beta workflow = %d %s", st, createdBeta)
 	}
 	var wfBeta struct {
@@ -190,14 +168,14 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 		"flow_idempotency_key": "flow-qual-1",
 	})
 	st, firstQual := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "flow-qual-1", string(qualPayload))
-	if st != http.StatusOK || upstreamRuns.Load() != 1 {
-		t.Fatalf("first qualification = %d %s runs=%d", st, firstQual, upstreamRuns.Load())
+	if st != http.StatusOK || c.runs() != 1 {
+		t.Fatalf("first qualification = %d %s runs=%d", st, firstQual, c.runs())
 	}
 
-	// Same key + same payload -> exact replay, zero new upstream execution.
+	// Same key + same payload -> exact replay, zero new execution.
 	st, replayQual := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "flow-qual-1", string(qualPayload))
-	if st != http.StatusOK || replayQual != firstQual || upstreamRuns.Load() != 1 {
-		t.Fatalf("replay qualification = %d %s (want %s) runs=%d", st, replayQual, firstQual, upstreamRuns.Load())
+	if st != http.StatusOK || replayQual != firstQual || c.runs() != 1 {
+		t.Fatalf("replay qualification = %d %s (want %s) runs=%d", st, replayQual, firstQual, c.runs())
 	}
 
 	// Same key + different payload -> 409 Conflict.
@@ -215,8 +193,8 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "flow-qual-NEW", string(qualPayload)); st != http.StatusConflict {
 		t.Fatalf("new key for completed stage = %d %s, want 409", st, body)
 	}
-	if upstreamRuns.Load() != 1 {
-		t.Fatalf("upstream runs = %d, want 1", upstreamRuns.Load())
+	if c.runs() != 1 {
+		t.Fatalf("executions = %d, want 1", c.runs())
 	}
 
 	// 2. Server-side gated stage refuses missing approval (403) and frees stage.
@@ -244,8 +222,8 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "flow-ctr-forged", string(forgedReceiptPayload)); st != http.StatusForbidden && st != http.StatusBadRequest {
 		t.Fatalf("gated stage with caller-supplied receipt = %d %s, want 403/400", st, body)
 	}
-	if upstreamRuns.Load() != 1 {
-		t.Fatalf("upstream runs after refused gated runs = %d, want 1", upstreamRuns.Load())
+	if c.runs() != 1 {
+		t.Fatalf("executions after refused gated runs = %d, want 1", c.runs())
 	}
 
 	// The approval binds the server's digest of exactly what the contract stage
@@ -341,8 +319,8 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
-	if wins.Load() != 1 || conflicts.Load() != 7 || upstreamRuns.Load() != 2 {
-		t.Fatalf("concurrent stage race: wins=%d conflicts=%d upstreamRuns=%d (want 1, 7, 2)", wins.Load(), conflicts.Load(), upstreamRuns.Load())
+	if wins.Load() != 1 || conflicts.Load() != 7 || c.runs() != 2 {
+		t.Fatalf("concurrent stage race: wins=%d conflicts=%d runs=%d (want 1, 7, 2)", wins.Load(), conflicts.Load(), c.runs())
 	}
 	// The run reports the receipt apps/auto minted, and only that.
 	if body, _ := winBody.Load().(string); !strings.Contains(body, `"approval_receipt_id":"rcpt-apr-valid"`) {
@@ -355,10 +333,10 @@ func TestFlowDurableIdempotencyStageUniquenessAndRestart(t *testing.T) {
 	}
 	restarted := mountFlowApp(t, dataDir)
 
-	// Replay after restart returns exact stored response with zero upstream execution.
+	// Replay after restart returns exact stored response with zero execution.
 	st, afterRestart := doFlowReq(t, restarted, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "flow-qual-1", string(qualPayload))
-	if st != http.StatusOK || afterRestart != firstQual || upstreamRuns.Load() != 2 {
-		t.Fatalf("replay after restart = %d %s runs=%d, want %s and 2", st, afterRestart, upstreamRuns.Load(), firstQual)
+	if st != http.StatusOK || afterRestart != firstQual || c.runs() != 2 {
+		t.Fatalf("replay after restart = %d %s runs=%d, want %s and 2", st, afterRestart, c.runs(), firstQual)
 	}
 	// Mismatched payload after restart still returns 409.
 	if st, body := doFlowReq(t, restarted, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "flow-qual-1", string(diffPayload)); st != http.StatusConflict {

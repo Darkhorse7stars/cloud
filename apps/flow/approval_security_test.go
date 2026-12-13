@@ -3,12 +3,8 @@ package flow
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
-	"net/http/httptest"
-	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"hanzo.ai/cloud/client"
@@ -18,35 +14,7 @@ import (
 
 func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 	t.Cleanup(func() { _ = Shutdown(context.Background()) })
-
-	var (
-		upstreamRuns atomic.Int32
-		failNextRun  atomic.Bool
-		lastRunMu    sync.Mutex
-		lastRunBody  []byte
-		lastIfMatch  string
-	)
-	f := &fakeFlow{projects: map[string]string{}, flows: map[string]map[string]any{}}
-	inner := f.handler()
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/v1/run/") {
-			if failNextRun.Swap(false) {
-				http.Error(w, `{"error":"injected upstream failure"}`, http.StatusBadGateway)
-				return
-			}
-			body, _ := io.ReadAll(r.Body)
-			r.Body = io.NopCloser(strings.NewReader(string(body)))
-			lastRunMu.Lock()
-			lastRunBody = body
-			lastIfMatch = r.Header.Get("If-Match")
-			lastRunMu.Unlock()
-			upstreamRuns.Add(1)
-		}
-		inner.ServeHTTP(w, r)
-	}))
-	t.Cleanup(upstream.Close)
-	t.Setenv("FLOW_UPSTREAM", upstream.URL)
-	t.Setenv("FLOW_UPSTREAM_ENFORCES_REVISION", "true")
+	c := newCounter(t)
 
 	type recAppr struct {
 		org, action, target, digest string
@@ -82,38 +50,26 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 	dataDir := t.TempDir()
 	app := mountFlowApp(t, dataDir)
 
-	// Provision reusable gated workflow template (gated_stages + server-declared stage_actions).
-	tplBody, _ := json.Marshal(map[string]any{
-		"name": "solar-template",
-		"data": map[string]any{
-			"nodes":        []any{},
-			"edges":        []any{},
-			"gated_stages": []string{"contract", "pto"},
-			"stage_actions": map[string]string{
-				"contract": "solar.contract",
-				"pto":      "solar.pto",
-			},
+	// Provision a reusable gated workflow template (gated_stages + server-declared stage_actions).
+	st, tplRaw := doFlowReq(t, app, http.MethodPost, "/v1/flow/workflows", "u-acme", "solar-acme", "", workflowBody(t, "solar-template", c.graph(map[string]any{
+		"gated_stages": []string{"contract", "pto"},
+		"stage_actions": map[string]string{
+			"contract": "solar.contract",
+			"pto":      "solar.pto",
 		},
-	})
-	st, tplRaw := doFlowReq(t, app, http.MethodPost, "/v1/flow/workflows", "u-acme", "solar-acme", "", string(tplBody))
-	if st != http.StatusOK && st != http.StatusCreated {
+	})))
+	if st != http.StatusOK {
 		t.Fatalf("create template wf = %d %s", st, tplRaw)
 	}
 	var tpl struct{ ID string }
 	_ = json.Unmarshal([]byte(tplRaw), &tpl)
 
-	// Provision stage-less workflow with requires_approval: true + server action.
-	reqAllBody, _ := json.Marshal(map[string]any{
-		"name": "always-gated",
-		"data": map[string]any{
-			"nodes":             []any{},
-			"edges":             []any{},
-			"requires_approval": true,
-			"action":            "solar.global_run",
-		},
-	})
-	st, reqAllRaw := doFlowReq(t, app, http.MethodPost, "/v1/flow/workflows", "u-acme", "solar-acme", "", string(reqAllBody))
-	if st != http.StatusOK && st != http.StatusCreated {
+	// Provision a stage-less workflow with requires_approval: true + server action.
+	st, reqAllRaw := doFlowReq(t, app, http.MethodPost, "/v1/flow/workflows", "u-acme", "solar-acme", "", workflowBody(t, "always-gated", c.graph(map[string]any{
+		"requires_approval": true,
+		"action":            "solar.global_run",
+	})))
+	if st != http.StatusOK {
 		t.Fatalf("create requires_approval wf = %d %s", st, reqAllRaw)
 	}
 	var reqAll struct{ ID string }
@@ -185,55 +141,60 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 		t.Fatalf("64-bit int tampered tweaks = %d %s, want 409", st, body)
 	}
 
-	// Mutated workflow version MUST invalidate existing approval (409), zero runs.
-	f.mu.Lock()
-	f.flows[tpl.ID]["version"] = "v2-mutated"
-	f.mu.Unlock()
+	// An edit to the workflow is a new version: the approval granted on the
+	// previous one no longer binds (409), zero runs.
+	if st, body := doFlowReq(t, app, http.MethodPatch, "/v1/flow/workflows/"+tpl.ID, "u-acme", "solar-acme", "", `{"description":"v2"}`); st != http.StatusOK {
+		t.Fatalf("edit template = %d %s", st, body)
+	}
 	validOpp1Req, _ := json.Marshal(map[string]any{
 		"workflow": tpl.ID, "stage": "pto", "opportunity_id": "opp-1", "input": "go", "session": "  sess-1  ",
 		"tweaks": json.RawMessage(twExact1Reordered), "action": "solar.pto",
 		"object": map[string]string{"type": "opportunities", "id": "opp-1"}, "approval_id": "apr-opp1",
 	})
 	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "ver-mismatch", string(validOpp1Req)); st != http.StatusConflict {
-		t.Fatalf("mutated workflow version = %d %s, want 409", st, body)
+		t.Fatalf("edited workflow version = %d %s, want 409", st, body)
 	}
-	if upstreamRuns.Load() != 0 {
-		t.Fatalf("upstream runs after all negative checks = %d, want 0", upstreamRuns.Load())
+	if c.runs() != 0 {
+		t.Fatalf("executions after all negative checks = %d, want 0", c.runs())
 	}
 
-	// Restore original record -> legitimate opp-1 PTO run succeeds; verify exact
-	// normalized session ("sess-1"), exact 64-bit int token, and If-Match header!
-	f.mu.Lock()
-	delete(f.flows[tpl.ID], "version")
-	f.mu.Unlock()
-	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "opp1-pto-ok", string(validOpp1Req)); st != http.StatusOK {
-		t.Fatalf("valid opp-1 PTO run = %d %s, want 200", st, body)
+	// An approval granted on the current version runs: the record as stored now
+	// is what the digest binds.
+	st, tplRaw = doFlowReq(t, app, http.MethodGet, "/v1/flow/workflows/"+tpl.ID, "u-acme", "solar-acme", "", "")
+	if st != http.StatusOK {
+		t.Fatalf("read template = %d %s", st, tplRaw)
 	}
-	if upstreamRuns.Load() != 1 {
-		t.Fatalf("upstream runs = %d, want 1", upstreamRuns.Load())
+	dExact1 = ComputeExecutionDigest(tpl.ID, json.RawMessage(tplRaw), "go", "sess-1", twExact1, "pto", "opp-1", "", "solar.pto", "opportunities", "opp-1")
+	apprMu.Lock()
+	apprs["apr-opp1"] = &recAppr{org: "solar-acme", action: "solar.pto", target: tOpp1, digest: dExact1}
+	apprMu.Unlock()
+	st, okBody := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "opp1-pto-ok", string(validOpp1Req))
+	if st != http.StatusOK {
+		t.Fatalf("valid opp-1 PTO run = %d %s, want 200", st, okBody)
 	}
-	lastRunMu.Lock()
-	gotBody := string(lastRunBody)
-	gotIfMatch := lastIfMatch
-	lastRunMu.Unlock()
-	if !strings.Contains(gotBody, `"session_id":"sess-1"`) || !strings.Contains(gotBody, `9007199254740993`) {
-		t.Fatalf("dispatched body did not carry normalized session and exact int64 tweaks: %s", gotBody)
+	if c.runs() != 1 {
+		t.Fatalf("executions = %d, want 1", c.runs())
 	}
-	if gotIfMatch == "" {
-		t.Fatalf("expected If-Match workflow revision header on protected run")
+	var okRun struct {
+		SessionID string `json:"session_id"`
+		Receipt   string `json:"approval_receipt_id"`
+	}
+	_ = json.Unmarshal([]byte(okBody), &okRun)
+	if okRun.SessionID != "sess-1" || okRun.Receipt != "rcpt-apr-opp1" {
+		t.Fatalf("run did not carry the normalized session and the server receipt: %s", okBody)
 	}
 
 	// 4. Caller-bound idempotent replay: a DIFFERENT authenticated user in the SAME
-	//    org MUST NOT replay u-acme's settled response (403).
-	// Another subject never reaches the claim: their own bearer scopes them to
-	// their own project, so the workflow itself is not theirs (404); a subject
-	// who could see it is refused at the claim (403). Both execute nothing.
-	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-other", "solar-acme", "opp1-pto-ok", string(validOpp1Req)); st != http.StatusForbidden && st != http.StatusNotFound {
-		t.Fatalf("cross-caller idempotency replay = %d %s, want 403/404", st, body)
+	//    org MUST NOT replay u-acme's settled response (403). Nothing executes.
+	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-other", "solar-acme", "opp1-pto-ok", string(validOpp1Req)); st != http.StatusForbidden {
+		t.Fatalf("cross-caller idempotency replay = %d %s, want 403", st, body)
+	}
+	if c.runs() != 1 {
+		t.Fatalf("cross-caller replay executed: %d", c.runs())
 	}
 
 	// 5. Stage-less requires_approval: true workflow:
-	//    (a) nil receipt from consumer MUST fail closed (502, zero upstream execution).
+	//    (a) nil receipt from consumer MUST fail closed (502, zero execution).
 	//    (b) valid receipt reserves durable flow_runs row and persists approval_receipt_id BEFORE effect.
 	dReqAll := ComputeExecutionDigest(reqAll.ID, json.RawMessage(reqAllRaw), "run-global", "", nil, "", "", "", "solar.global_run", "", "")
 	tReqAll := "flows/" + reqAll.ID + "/run"
@@ -248,8 +209,8 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "nil-rcpt-1", string(nilRcptReq)); st != http.StatusBadGateway {
 		t.Fatalf("nil receipt from consumer = %d %s, want 502", st, body)
 	}
-	if upstreamRuns.Load() != 1 {
-		t.Fatalf("nil receipt executed upstream: runs=%d, want 1", upstreamRuns.Load())
+	if c.runs() != 1 {
+		t.Fatalf("nil receipt executed: runs=%d, want 1", c.runs())
 	}
 
 	globalReq, _ := json.Marshal(map[string]any{
@@ -258,11 +219,11 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "global-ok-1", string(globalReq)); st != http.StatusOK {
 		t.Fatalf("stage-less requires_approval run = %d %s, want 200", st, body)
 	}
-	if upstreamRuns.Load() != 2 {
-		t.Fatalf("upstream runs = %d, want 2", upstreamRuns.Load())
+	if c.runs() != 2 {
+		t.Fatalf("executions = %d, want 2", c.runs())
 	}
 
-	// 6. Reusable workflow template isolation + exact claim-to-run crash recovery:
+	// 6. Reusable workflow template isolation + exact claim-to-run crash recovery.
 	dOpp2 := ComputeExecutionDigest(tpl.ID, json.RawMessage(tplRaw), "go", "", twExact1, "pto", "opp-2", "", "solar.pto", "opportunities", "opp-2")
 	tOpp2 := "flows/" + tpl.ID + "/stages/pto/objects/opportunities/opp-2"
 	apprMu.Lock()
@@ -276,8 +237,8 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "opp2-pto-ok", string(opp2Req)); st != http.StatusOK {
 		t.Fatalf("reusable template opp-2 PTO run = %d %s, want 200", st, body)
 	}
-	if upstreamRuns.Load() != 3 {
-		t.Fatalf("upstream runs = %d, want 3", upstreamRuns.Load())
+	if c.runs() != 3 {
+		t.Fatalf("executions = %d, want 3", c.runs())
 	}
 
 	mountedMu.Lock()
@@ -304,8 +265,8 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 		t.Fatalf("simulate crash before SettleIdempotency: %v", err)
 	}
 	// Different caller cannot hijack in-flight crash recovery (403).
-	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-other", "solar-acme", "opp2-pto-ok", string(opp2Req)); st != http.StatusForbidden && st != http.StatusNotFound {
-		t.Fatalf("cross-caller crash recovery hijack = %d %s, want 403/404", st, body)
+	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-other", "solar-acme", "opp2-pto-ok", string(opp2Req)); st != http.StatusForbidden {
+		t.Fatalf("cross-caller crash recovery hijack = %d %s, want 403", st, body)
 	}
 	// At the claim itself: the same key, workflow, stage and digest from another
 	// subject is another claim, and conflicts.
@@ -314,32 +275,12 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 	}
 	// Same caller recovers exact claimed run response & receipt with ZERO duplicate execution.
 	st, recovered := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "opp2-pto-ok", string(opp2Req))
-	if st != http.StatusOK || upstreamRuns.Load() != 3 {
-		t.Fatalf("crash recovery retry = %d %s runs=%d (want 200, runs=3)", st, recovered, upstreamRuns.Load())
+	if st != http.StatusOK || c.runs() != 3 {
+		t.Fatalf("crash recovery retry = %d %s runs=%d (want 200, runs=3)", st, recovered, c.runs())
 	}
 	var recObj map[string]any
 	_ = json.Unmarshal([]byte(recovered), &recObj)
 	if recObj["approval_receipt_id"] != "rcpt-apr-opp2" {
 		t.Fatalf("crash recovery lost approval_receipt_id: %s", recovered)
-	}
-
-	// 7. Protected legacy mutable-ID workflow MUST fail closed (409) when upstream
-	//    does NOT advertise atomic revision enforcement.
-	t.Setenv("FLOW_UPSTREAM_ENFORCES_REVISION", "false")
-	dOpp3 := ComputeExecutionDigest(tpl.ID, json.RawMessage(tplRaw), "go", "", nil, "contract", "opp-3", "", "solar.contract", "opportunities", "opp-3")
-	tOpp3 := "flows/" + tpl.ID + "/stages/contract/objects/opportunities/opp-3"
-	apprMu.Lock()
-	apprs["apr-opp3"] = &recAppr{org: "solar-acme", action: "solar.contract", target: tOpp3, digest: dOpp3}
-	apprMu.Unlock()
-	opp3Req, _ := json.Marshal(map[string]any{
-		"workflow": tpl.ID, "stage": "contract", "opportunity_id": "opp-3", "input": "go",
-		"action": "solar.contract", "object": map[string]string{"type": "opportunities", "id": "opp-3"},
-		"approval_id": "apr-opp3",
-	})
-	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "opp3-no-rev-enforce", string(opp3Req)); st != http.StatusConflict {
-		t.Fatalf("legacy mutable protected run without revision enforcement = %d %s, want 409", st, body)
-	}
-	if upstreamRuns.Load() != 3 {
-		t.Fatalf("mutable legacy protected run dispatched upstream: runs=%d, want 3", upstreamRuns.Load())
 	}
 }

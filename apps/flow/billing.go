@@ -12,12 +12,12 @@ package flow
 // none is worse than one that declares Free, because it reads as paid.
 //
 // WHAT IS BILLED, AND WHY ONLY THAT. A RUN is the unit. Running a workflow
-// executes its whole component graph upstream — and those components call model
-// providers, so the run spends real money on a synchronous path that blocks for
-// as long as the graph takes (timeoutRun, not timeout). Everything else here is
-// bookkeeping against rows we already hold: listing workflows, fetching one,
-// creating or deleting a definition, reading past builds. So the meter sits on
-// POST /v1/flow/runs and nowhere else.
+// executes its whole graph — and its steps call model providers, so the run
+// spends real money on a synchronous path that blocks for as long as the graph
+// takes (timeoutRun). Everything else here is bookkeeping against rows we
+// already hold: listing workflows, fetching one, creating or deleting a
+// definition, reading past runs. So the meter sits on POST /v1/flow/runs and
+// nowhere else.
 //
 // ONE KNOB, TWO USES. The gate authorizes exactly the amount the meter debits,
 // read from the same ResourceFeeCents call, so the number a caller is refused
@@ -45,8 +45,8 @@ const (
 	meterKind = "run"
 )
 
-// gate refuses a run the caller's balance cannot cover, BEFORE any upstream byte
-// is sent — an unfunded org must not start a graph whose components bill a model
+// gate refuses a run the caller's balance cannot cover, BEFORE the first step
+// runs — an unfunded org must not start a graph whose steps bill a model
 // provider.
 //
 // Off the HTTP path (a CLI LocalInvoke) there is no request and therefore no
@@ -73,7 +73,7 @@ func (o ops) gate(ctx context.Context) error {
 	return nil
 }
 
-// meter debits the one run this call performed. It runs only after the upstream
+// meter debits the one run this call performed. It runs only after the graph
 // returned a result: work that never ran is work nobody owes for.
 //
 // The debit is fire-and-forget on a background context (Meter.Record) —

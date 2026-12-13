@@ -21,15 +21,15 @@ package flow
 // collection paths.
 
 import (
+	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"sort"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -64,139 +64,67 @@ var intentRefused = map[string]string{
 	"/v1/flow/mcp":          "the product's MCP server surface overlaps apps/tools' catalog; composing them is task-level work, not a relay",
 }
 
-// ── fake upstream: the measured flow wire ───────────────────────────────────
+// ── execution counter ───────────────────────────────────────────────────────
 
-// upstreamCall records one request the fake flow service saw.
-type upstreamCall struct {
-	method, path, query, apikey, auth string
-	body                              []byte
+// counter is an external endpoint a graph's http step hits once per run, so a
+// test counts executions exactly: a refused run, a replay, a recovered claim
+// each hit it zero times. It swaps the outbound client for the test's
+// loopback server; the SSRF tests run against the real client.
+type counter struct {
+	hits atomic.Int32
+	srv  *httptest.Server
 }
 
-// fakeFlow is a minimal in-memory flow service speaking the measured wire:
-// /v1/projects/ (list, create), /v1/flows/ (paged list, create), /v1/flows/{id}
-// (get, patch, delete), /v1/run/{id}, /v1/monitor/builds.
-type fakeFlow struct {
-	mu       sync.Mutex
-	calls    []upstreamCall
-	projects map[string]string         // scope+name (or name when no bearer) → id
-	flows    map[string]map[string]any // id → FlowRead-ish record
-	nextID   int
-	deny     bool // refuse the platform credential (401) when set
+func newCounter(t *testing.T) *counter {
+	t.Helper()
+	c := &counter{}
+	c.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		c.hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"accepted":true}`))
+	}))
+	t.Cleanup(c.srv.Close)
+	prev := dagOutboundClient
+	dagOutboundClient = c.srv.Client()
+	t.Cleanup(func() { dagOutboundClient = prev })
+	return c
 }
 
-func (f *fakeFlow) record(r *http.Request) []byte {
-	body, _ := io.ReadAll(r.Body)
-	f.calls = append(f.calls, upstreamCall{
-		method: r.Method, path: r.URL.Path, query: r.URL.RawQuery,
-		apikey: r.Header.Get("x-api-key"), auth: r.Header.Get("Authorization"), body: body,
-	})
-	return body
+// runs is how many times a graph executed.
+func (c *counter) runs() int32 { return c.hits.Load() }
+
+// graph is a hanzo.flow/v1 document — trigger → http (this counter) → output —
+// with policy fields (gated_stages, requires_approval, …) merged in.
+func (c *counter) graph(policy map[string]any) map[string]any {
+	g := map[string]any{
+		"schema": unifiedSchema,
+		"nodes": []any{
+			map[string]any{"id": "n_trigger", "type": "trigger"},
+			map[string]any{"id": "n_http", "type": "http", "data": map[string]any{
+				"kind": "http", "method": "POST", "url": c.srv.URL + "/hit",
+				"body": map[string]any{"input": "{{input}}"},
+			}},
+			map[string]any{"id": "n_output", "type": "output", "data": map[string]any{
+				"kind": "output", "template": "ran {{input}}",
+			}},
+		},
+		"edges": []any{
+			map[string]any{"source": "n_trigger", "target": "n_http"},
+			map[string]any{"source": "n_http", "target": "n_output"},
+		},
+	}
+	maps.Copy(g, policy)
+	return g
 }
 
-func (f *fakeFlow) id(prefix string) string {
-	f.nextID++
-	return fmt.Sprintf("%08x-0000-4000-8000-%012x", len(prefix), f.nextID)
-}
-
-func (f *fakeFlow) handler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		body := f.record(r)
-		if f.deny {
-			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"detail":"Invalid API key"}`))
-			return
-		}
-		js := func(status int, v any) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(status)
-			_ = json.NewEncoder(w).Encode(v)
-		}
-		authScope := r.Header.Get("Authorization")
-		projKey := func(name string) string {
-			if authScope == "" {
-				return name
-			}
-			return authScope + "|" + name
-		}
-		switch {
-		case r.URL.Path == "/health":
-			js(200, map[string]string{"status": "ok"})
-		case r.URL.Path == "/v1/version":
-			js(200, map[string]string{"version": "1.8.2", "package": "Flow"})
-		case r.URL.Path == "/v1/projects/" && r.Method == http.MethodGet:
-			rows := []map[string]any{}
-			for k, id := range f.projects {
-				name := k
-				if authScope != "" {
-					if !strings.HasPrefix(k, authScope+"|") {
-						continue
-					}
-					name = strings.TrimPrefix(k, authScope+"|")
-				} else if strings.Contains(k, "|") {
-					continue
-				}
-				rows = append(rows, map[string]any{"id": id, "name": name, "parent_id": nil})
-			}
-			js(200, rows)
-		case r.URL.Path == "/v1/projects/" && r.Method == http.MethodPost:
-			var in struct {
-				Name string `json:"name"`
-			}
-			_ = json.Unmarshal(body, &in)
-			id := f.id("proj")
-			f.projects[projKey(in.Name)] = id
-			js(201, map[string]any{"id": id, "name": in.Name, "parent_id": nil})
-		case r.URL.Path == "/v1/flows/" && r.Method == http.MethodPost:
-			var in map[string]any
-			_ = json.Unmarshal(body, &in)
-			id := f.id("flow")
-			in["id"] = id
-			f.flows[id] = in
-			js(201, in)
-		case r.URL.Path == "/v1/flows/" && r.Method == http.MethodGet:
-			folder := r.URL.Query().Get("folder_id")
-			items := []map[string]any{}
-			for _, rec := range f.flows {
-				if rec["folder_id"] == folder {
-					items = append(items, rec)
-				}
-			}
-			js(200, map[string]any{"items": items, "total": len(items), "page": 1, "size": 50, "pages": 1})
-		case strings.HasPrefix(r.URL.Path, "/v1/flows/"):
-			id := strings.TrimPrefix(r.URL.Path, "/v1/flows/")
-			rec, ok := f.flows[id]
-			if !ok {
-				js(404, map[string]string{"detail": "Flow not found"})
-				return
-			}
-			switch r.Method {
-			case http.MethodGet:
-				js(200, rec)
-			case http.MethodPatch:
-				var patch map[string]any
-				_ = json.Unmarshal(body, &patch)
-				maps.Copy(rec, patch)
-				js(200, rec)
-			case http.MethodDelete:
-				delete(f.flows, id)
-				js(200, map[string]string{"message": "Flow deleted successfully"})
-			}
-		case strings.HasPrefix(r.URL.Path, "/v1/run/"):
-			js(200, map[string]any{
-				"session_id": "sess-1",
-				"outputs": []any{map[string]any{
-					"inputs":  map[string]any{"input_value": "ping"},
-					"outputs": []any{map[string]any{"results": map[string]any{"message": map[string]any{"text": "ping"}}}},
-				}},
-			})
-		case r.URL.Path == "/v1/monitor/builds":
-			js(200, map[string]any{"vertex_builds": map[string]any{}})
-		default:
-			js(404, map[string]string{"detail": "Not Found"})
-		}
-	})
+// workflowBody is the create body for a named workflow over graph.
+func workflowBody(t *testing.T, name string, graph map[string]any) string {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"name": name, "data": graph})
+	if err != nil {
+		t.Fatalf("marshal workflow: %v", err)
+	}
+	return string(b)
 }
 
 // compose installs what a host installs. A subsystem never installs cloud.Bridge
@@ -206,21 +134,17 @@ func (f *fakeFlow) handler() http.Handler {
 // reads the principal answers a refusal production can never produce.
 func compose(app *zip.App) { app.Use(cloud.Bridge()) }
 
-// harness mounts the app against a fake upstream and returns both.
-func harness(t *testing.T) (*zip.App, *fakeFlow) {
+// harness mounts the app over a fresh data directory.
+func harness(t *testing.T) *zip.App {
 	t.Helper()
-	f := &fakeFlow{projects: map[string]string{}, flows: map[string]map[string]any{}}
-	srv := httptest.NewServer(f.handler())
-	t.Cleanup(srv.Close)
-	t.Setenv("FLOW_UPSTREAM", srv.URL)
-
 	app := zip.New(zip.Config{Logger: luxlog.New("flowtest"), DisableStartupMessage: true})
 	compose(app)
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	if err := Use(app, cloud.Deps{}); err != nil {
 		t.Fatalf("Use:  %v", err)
 	}
-	return app, f
+	t.Cleanup(func() { _ = Shutdown(context.Background()) })
+	return app
 }
 
 // testBearer is the JWT-shaped bearer a test user is admitted on.
@@ -237,7 +161,7 @@ func do(t *testing.T, app *zip.App, method, path, user, org, body string) (int, 
 	req := httptest.NewRequest(method, path, rdr)
 	if user != "" {
 		req.Header.Set("X-User-Id", user)
-		// The bearer the boundary admitted the user on; flow relays exactly it.
+		// The bearer the boundary admitted the user on; a platform step carries it.
 		req.Header.Set("Authorization", "Bearer "+testBearer(user))
 	}
 	if org != "" {
@@ -261,7 +185,7 @@ func do(t *testing.T, app *zip.App, method, path, user, org, body string) (int, 
 // plane serves is a typed op, so each carries schema, prose, an MCP tool, a
 // CLI command and an SDK method. A raw route added tomorrow fails here.
 func TestEveryRouteIsTyped(t *testing.T) {
-	app, _ := harness(t)
+	app := harness(t)
 	doc, err := spec.Of(app, spec.Info{Title: "flow", Version: "v1"})
 	if err != nil {
 		t.Fatalf("spec: %v", err)
@@ -300,7 +224,7 @@ func TestEveryRouteIsTyped(t *testing.T) {
 // which is the point — reviving a family is a decision recorded by editing the
 // ledger, never a drive-by.
 func TestIntentStaysRefused(t *testing.T) {
-	app, _ := harness(t)
+	app := harness(t)
 	doc, err := spec.Of(app, spec.Info{Title: "flow", Version: "v1"})
 	if err != nil {
 		t.Fatalf("spec: %v", err)
@@ -323,15 +247,15 @@ func TestIntentStaysRefused(t *testing.T) {
 
 // ── tenancy (the bar) ───────────────────────────────────────────────────────
 
-// A request with no validated principal is refused 401 and NEVER reaches the
-// upstream — the forged-X-Org-Id path is dead.
-func TestNoPrincipalIs401AndNoUpstreamByte(t *testing.T) {
-	app, f := harness(t)
+// A request with no validated principal is refused 401 before any store is
+// opened — the forged-X-Org-Id path is dead.
+func TestNoPrincipalIs401(t *testing.T) {
+	app := harness(t)
 	for _, probe := range []struct{ method, path, body string }{
 		{http.MethodGet, "/v1/flow/workflows", ""},
 		{http.MethodPost, "/v1/flow/workflows", `{"name":"x"}`},
-		{http.MethodGet, "/v1/flow/workflows/00000000-0000-4000-8000-000000000001", ""},
-		{http.MethodPost, "/v1/flow/runs", `{"workflow":"00000000-0000-4000-8000-000000000001"}`},
+		{http.MethodGet, "/v1/flow/workflows/wf_00000000000000000000000000000001", ""},
+		{http.MethodPost, "/v1/flow/runs", `{"workflow":"wf_00000000000000000000000000000001"}`},
 		{http.MethodGet, "/v1/flow/status", ""},
 	} {
 		status, body := do(t, app, probe.method, probe.path, "", "victim", probe.body)
@@ -339,48 +263,38 @@ func TestNoPrincipalIs401AndNoUpstreamByte(t *testing.T) {
 			t.Errorf("%s %s without principal = %d, want 401; body=%s", probe.method, probe.path, status, body)
 		}
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.calls) != 0 {
-		t.Errorf("upstream was contacted %d time(s) for unvalidated requests; must be 0", len(f.calls))
-	}
 }
 
-// Each org's workflows live in that org's project: a create pins the project
-// id SERVER-SIDE (there is no In field to say otherwise), the list is scoped
-// to it, and another org's workflow id answers 404 — indistinguishable from a
+// Each org's workflows live in that org's store: a create lands in the
+// caller's org (there is no In field to say otherwise), the list is scoped to
+// it, and another org's workflow id answers 404 — indistinguishable from a
 // nonexistent one — for read, update, delete, run, and run records alike.
 func TestWorkflowsAreOrgScoped(t *testing.T) {
-	app, f := harness(t)
+	app := harness(t)
+	c := newCounter(t)
 
 	// acme creates a workflow.
-	status, body := do(t, app, http.MethodPost, "/v1/flow/workflows", "u1", "acme", `{"name":"wf-a"}`)
+	status, body := do(t, app, http.MethodPost, "/v1/flow/workflows", "u1", "acme", workflowBody(t, "wf-a", c.graph(nil)))
 	if status != http.StatusOK {
 		t.Fatalf("create = %d body=%s", status, body)
 	}
-	var created struct {
-		ID     string `json:"id"`
-		Folder string `json:"folder_id"`
+	var created flowWorkflow
+	if err := json.Unmarshal([]byte(body), &created); err != nil || !idRE.MatchString(created.ID) {
+		t.Fatalf("create response unparseable or id not minted here: %s", body)
 	}
-	if err := json.Unmarshal([]byte(body), &created); err != nil || created.ID == "" {
-		t.Fatalf("create relay unparseable: %s", body)
-	}
-	f.mu.Lock()
-	acmeProject := f.projects["Bearer "+testBearer("u1")+"|acme"]
-	f.mu.Unlock()
-	if acmeProject == "" || created.Folder != acmeProject {
-		t.Fatalf("create pinned folder %q, want acme's project %q", created.Folder, acmeProject)
+	if created.CreatedAt == 0 || created.UpdatedAt != created.CreatedAt {
+		t.Fatalf("create did not stamp times: %s", body)
 	}
 
-	// acme sees it; the list rode acme's folder_id upstream.
+	// acme sees it.
 	status, body = do(t, app, http.MethodGet, "/v1/flow/workflows", "u1", "acme", "")
-	if status != http.StatusOK || !strings.Contains(body, created.ID) {
+	if status != http.StatusOK || !strings.Contains(body, created.ID) || !strings.Contains(body, `"total":1`) {
 		t.Fatalf("acme list = %d %s", status, body)
 	}
 
 	// globex sees an empty page, and every foreign access answers 404.
 	status, body = do(t, app, http.MethodGet, "/v1/flow/workflows", "u2", "globex", "")
-	if status != http.StatusOK || strings.Contains(body, created.ID) {
+	if status != http.StatusOK || strings.Contains(body, created.ID) || !strings.Contains(body, `"total":0`) {
 		t.Fatalf("globex list leaked acme's workflow: %d %s", status, body)
 	}
 	for _, probe := range []struct{ method, path, body string }{
@@ -395,449 +309,134 @@ func TestWorkflowsAreOrgScoped(t *testing.T) {
 			t.Errorf("globex %s %s = %d, want 404; body=%s", probe.method, probe.path, status, body)
 		}
 	}
+	if c.runs() != 0 {
+		t.Fatalf("a foreign run executed: %d", c.runs())
+	}
 
 	// And acme's own full loop stays green: read, update, run, records, delete.
 	if status, body = do(t, app, http.MethodGet, "/v1/flow/workflows/"+created.ID, "u1", "acme", ""); status != http.StatusOK {
 		t.Fatalf("acme get = %d %s", status, body)
 	}
-	if status, body = do(t, app, http.MethodPatch, "/v1/flow/workflows/"+created.ID, "u1", "acme", `{"description":"mine"}`); status != http.StatusOK {
+	status, body = do(t, app, http.MethodPatch, "/v1/flow/workflows/"+created.ID, "u1", "acme", `{"description":"mine"}`)
+	if status != http.StatusOK || !strings.Contains(body, `"description":"mine"`) {
 		t.Fatalf("acme patch = %d %s", status, body)
 	}
-	if status, body = do(t, app, http.MethodPost, "/v1/flow/runs", "u1", "acme", `{"workflow":"`+created.ID+`","input":"ping"}`); status != http.StatusOK || !strings.Contains(body, "session_id") {
+	var patched flowWorkflow
+	_ = json.Unmarshal([]byte(body), &patched)
+	if patched.UpdatedAt < created.UpdatedAt {
+		t.Fatalf("patch did not move updated_at: %d → %d", created.UpdatedAt, patched.UpdatedAt)
+	}
+	if status, body = do(t, app, http.MethodPost, "/v1/flow/runs", "u1", "acme", `{"workflow":"`+created.ID+`","input":"ping"}`); status != http.StatusOK || !strings.Contains(body, "ran ping") {
 		t.Fatalf("acme run = %d %s", status, body)
 	}
-	if status, body = do(t, app, http.MethodGet, "/v1/flow/runs?workflow="+created.ID, "u1", "acme", ""); status != http.StatusOK || !strings.Contains(body, "vertex_builds") {
+	if c.runs() != 1 {
+		t.Fatalf("executions = %d, want 1", c.runs())
+	}
+	if status, body = do(t, app, http.MethodGet, "/v1/flow/runs?workflow="+created.ID, "u1", "acme", ""); status != http.StatusOK || !strings.Contains(body, `"engine":"hanzo-flow-go"`) || !strings.Contains(body, `"runs":[{`) {
 		t.Fatalf("acme runs = %d %s", status, body)
 	}
-	if status, body = do(t, app, http.MethodDelete, "/v1/flow/workflows/"+created.ID, "u1", "acme", ""); status != http.StatusOK || !strings.Contains(body, "deleted") {
+	if status, body = do(t, app, http.MethodDelete, "/v1/flow/workflows/"+created.ID, "u1", "acme", ""); status != http.StatusOK || !strings.Contains(body, `"deleted":true`) {
 		t.Fatalf("acme delete = %d %s", status, body)
 	}
+	if status, _ = do(t, app, http.MethodGet, "/v1/flow/workflows/"+created.ID, "u1", "acme", ""); status != http.StatusNotFound {
+		t.Fatalf("deleted workflow still reads: %d", status)
+	}
 }
 
-// ── the relay and the credential ────────────────────────────────────────────
+// ── the graph is the only thing stored ──────────────────────────────────────
 
-// The upstream payload reaches the caller VERBATIM — including an int64 beyond
-// float64, the case that fails silently if a relay ever decodes into `any` and
-// re-encodes.
-func TestRelayIsVerbatim(t *testing.T) {
+// A workflow is a hanzo.flow/v1 document or it is not saved: a graph of another
+// schema, or none, is refused at create and at patch, and an empty create gets
+// the empty hanzo.flow/v1 canvas.
+func TestOnlyUnifiedGraphsAreStored(t *testing.T) {
+	app := harness(t)
+	for _, data := range []string{
+		`{"nodes":[{"id":"ChatInput-1"}],"edges":[]}`,
+		`{"schema":"langflow/v1","nodes":[],"edges":[]}`,
+		`"not an object"`,
+		`[]`,
+	} {
+		status, body := do(t, app, http.MethodPost, "/v1/flow/workflows", "u1", "acme", `{"name":"legacy","data":`+data+`}`)
+		if status != http.StatusBadRequest || !strings.Contains(body, "unsupported_schema") {
+			t.Errorf("create with data %s = %d %s, want 400 unsupported_schema", data, status, body)
+		}
+	}
+	status, body := do(t, app, http.MethodPost, "/v1/flow/workflows", "u1", "acme", `{"name":"canvas"}`)
+	if status != http.StatusOK || !strings.Contains(body, `"data":{"schema":"hanzo.flow/v1","nodes":[],"edges":[]}`) {
+		t.Fatalf("empty create = %d %s, want the empty canvas", status, body)
+	}
+	var w flowWorkflow
+	_ = json.Unmarshal([]byte(body), &w)
+	if status, body = do(t, app, http.MethodPatch, "/v1/flow/workflows/"+w.ID, "u1", "acme", `{"data":{"nodes":[],"edges":[]}}`); status != http.StatusBadRequest {
+		t.Fatalf("patch to a schemaless graph = %d %s, want 400", status, body)
+	}
+	// An empty canvas is stored but cannot run.
+	if status, body = do(t, app, http.MethodPost, "/v1/flow/runs", "u1", "acme", `{"workflow":"`+w.ID+`"}`); status != http.StatusBadRequest {
+		t.Fatalf("run of the empty canvas = %d %s, want 400", status, body)
+	}
+}
+
+// A locked workflow refuses edits until it is unlocked.
+func TestLockedWorkflowRefusesEdits(t *testing.T) {
+	app := harness(t)
+	_, body := do(t, app, http.MethodPost, "/v1/flow/workflows", "u1", "acme", `{"name":"frozen"}`)
+	var w flowWorkflow
+	_ = json.Unmarshal([]byte(body), &w)
+	if status, body := do(t, app, http.MethodPatch, "/v1/flow/workflows/"+w.ID, "u1", "acme", `{"locked":true}`); status != http.StatusOK || !strings.Contains(body, `"locked":true`) {
+		t.Fatalf("lock = %d %s", status, body)
+	}
+	if status, _ := do(t, app, http.MethodPatch, "/v1/flow/workflows/"+w.ID, "u1", "acme", `{"name":"thawed"}`); status != http.StatusConflict {
+		t.Fatalf("edit while locked = %d, want 409", status)
+	}
+	if status, body := do(t, app, http.MethodPatch, "/v1/flow/workflows/"+w.ID, "u1", "acme", `{"locked":false,"name":"thawed"}`); status != http.StatusOK || !strings.Contains(body, `"name":"thawed"`) {
+		t.Fatalf("unlock and rename = %d %s", status, body)
+	}
+}
+
+// The run trace reaches the caller VERBATIM — including an int64 beyond
+// float64, the case that fails silently if a result is ever decoded into `any`
+// and re-encoded.
+func TestResultIsVerbatim(t *testing.T) {
 	if got, _ := (flowResult{raw: json.RawMessage(`{"id":9007199254740993}`)}).MarshalJSON(); string(got) != `{"id":9007199254740993}` {
-		t.Fatalf("relay mangled the payload: %s", got)
+		t.Fatalf("result mangled the payload: %s", got)
 	}
 	if got, _ := (flowResult{}).MarshalJSON(); string(got) != `{}` {
-		t.Fatalf("empty relay = %s, want {}", got)
+		t.Fatalf("empty result = %s, want {}", got)
 	}
 }
 
-// Every upstream call carries the platform credential on x-api-key and the
-// credential never appears in a response body.
-func TestCredentialRidesUpstreamOnly(t *testing.T) {
-	app, f := harness(t)
-	status, body := do(t, app, http.MethodGet, "/v1/flow/workflows", "u1", "acme", "")
-	if status != http.StatusOK {
-		t.Fatalf("list = %d %s", status, body)
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.calls) == 0 {
-		t.Fatal("no upstream calls recorded")
-	}
-	for _, c := range f.calls {
-		if c.apikey != "" {
-			t.Errorf("upstream %s %s leaked prohibited x-api-key %q; FLOW_API_KEY substitution must not occur", c.method, c.path, c.apikey)
-		}
-	}
-	if strings.Contains(body, "svc-key-test") {
-		t.Errorf("platform credential leaked into a response: %s", body)
-	}
-}
-
-// An upstream that refuses the platform credential is a deployment fault: the
-// caller sees 503, never a 401/403 that would read as their own auth failing.
-func TestUpstreamAuthDenialStaysDenial(t *testing.T) {
-	app, f := harness(t)
-	f.mu.Lock()
-	f.deny = true
-	f.mu.Unlock()
-	status, body := do(t, app, http.MethodGet, "/v1/flow/workflows", "u1", "acme", "")
-	if status != http.StatusUnauthorized {
-		t.Fatalf("upstream 401 surfaced as %d (%s), want 401", status, body)
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, c := range f.calls {
-		if c.apikey != "" {
-			t.Errorf("upstream 401 triggered prohibited x-api-key %q", c.apikey)
-		}
-	}
-}
-
-// A request with no relayable bearer sends NOTHING upstream and is refused 401:
-// there is no credential of cloud's own to send in its place.
-func TestNoBearerSendsNothingUpstream(t *testing.T) {
-	app, f := harness(t)
-	req := httptest.NewRequest(http.MethodGet, "/v1/flow/workflows", nil)
-	req.Header.Set("X-User-Id", "u1")
-	req.Header.Set("X-Org-Id", "acme")
-	resp, err := app.Test(req, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
-	if err != nil {
-		t.Fatalf("Test: %v", err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("no bearer = %d, want 401", resp.StatusCode)
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.calls) != 0 {
-		t.Fatalf("no-bearer request reached the upstream: %+v", f.calls)
-	}
-}
-
-// The reachability lens answers honestly in both directions: version when the
-// product is up, reachable:false — not an error — when nothing listens.
+// Status names the engine and measures the store.
 func TestStatusIsAnHonestLens(t *testing.T) {
-	app, _ := harness(t)
+	app := harness(t)
 	status, body := do(t, app, http.MethodGet, "/v1/flow/status", "u1", "acme", "")
-	if status != http.StatusOK || !strings.Contains(body, `"reachable":true`) || !strings.Contains(body, "1.8.2") {
-		t.Fatalf("status(up) = %d %s", status, body)
+	if status != http.StatusOK || !strings.Contains(body, `"engine":"hanzo-flow-go"`) || !strings.Contains(body, `"durable":true`) {
+		t.Fatalf("status = %d %s", status, body)
 	}
 
-	down := zip.New(zip.Config{Logger: luxlog.New("flowtest"), DisableStartupMessage: true})
-	compose(down)
-	t.Setenv("FLOW_UPSTREAM", "http://127.0.0.1:1") // nothing listens
-	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
-	if err := Use(down, cloud.Deps{}); err != nil {
+	// A mount with no data directory has no store, and says so.
+	bare := zip.New(zip.Config{Logger: luxlog.New("flowtest"), DisableStartupMessage: true})
+	compose(bare)
+	t.Setenv("CLOUD_DATA_DIR", "")
+	if err := Use(bare, cloud.Deps{}); err != nil {
 		t.Fatalf("Use:  %v", err)
 	}
-	status, body = do(t, down, http.MethodGet, "/v1/flow/status", "u1", "acme", "")
-	if status != http.StatusOK || !strings.Contains(body, `"reachable":false`) {
-		t.Fatalf("status(down) = %d %s, want an honest reachable:false", status, body)
+	status, body = do(t, bare, http.MethodGet, "/v1/flow/status", "u1", "acme", "")
+	if status != http.StatusOK || !strings.Contains(body, `"durable":false`) {
+		t.Fatalf("status(no store) = %d %s, want an honest durable:false", status, body)
+	}
+	if status, _ = do(t, bare, http.MethodGet, "/v1/flow/workflows", "u1", "acme", ""); status != http.StatusServiceUnavailable {
+		t.Fatalf("list with no store = %d, want 503", status)
 	}
 }
 
-// A workflow id that is not a UUID never reaches the upstream: the path is the
-// addressing authority and its shape is validated before any splice.
-func TestIDShapeIsValidatedBeforeUpstream(t *testing.T) {
-	app, f := harness(t)
-	status, _ := do(t, app, http.MethodPost, "/v1/flow/runs", "u1", "acme", `{"workflow":"../../etc/passwd"}`)
-	if status != http.StatusBadRequest {
-		t.Fatalf("hostile id = %d, want 400", status)
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, c := range f.calls {
-		if strings.Contains(c.path, "passwd") {
-			t.Fatalf("hostile id reached the upstream: %s", c.path)
+// A workflow id that is not one this plane minted never reaches the store: the
+// path is the addressing authority and its shape is validated first.
+func TestIDShapeIsValidated(t *testing.T) {
+	app := harness(t)
+	for _, id := range []string{"../../etc/passwd", "00000000-0000-4000-8000-000000000001", "wf_short", "WF_" + strings.Repeat("0", 32)} {
+		status, _ := do(t, app, http.MethodPost, "/v1/flow/runs", "u1", "acme", `{"workflow":"`+id+`"}`)
+		if status != http.StatusBadRequest {
+			t.Errorf("id %q = %d, want 400", id, status)
 		}
-	}
-}
-
-// defaultUpstream targets the in-cluster flow Service on port 80 (flowweb :8080
-// -> FastAPI :7860), never the pod-internal :7860 port that Service does not expose.
-func TestDefaultUpstreamUsesServicePort80(t *testing.T) {
-	if defaultUpstream != "http://flow.hanzo.svc.cluster.local" {
-		t.Fatalf("defaultUpstream = %q, want http://flow.hanzo.svc.cluster.local", defaultUpstream)
-	}
-}
-
-// When the caller carries a validated Hanzo IAM JWT bearer, every upstream call
-// relays Authorization: Bearer <jwt> instead of x-api-key, and per-user project
-// caching keeps two users in the same org from colliding on project UUIDs.
-func TestCallerBearerRelaysUpstreamAndScopesProjectCache(t *testing.T) {
-	app, f := harness(t)
-
-	doBearer := func(method, path, user, org, jwt, body string) (int, string) {
-		t.Helper()
-		var rdr io.Reader
-		if body != "" {
-			rdr = strings.NewReader(body)
-		}
-		req := httptest.NewRequest(method, path, rdr)
-		req.Header.Set("X-User-Id", user)
-		req.Header.Set("X-Org-Id", org)
-		req.Header.Set("Authorization", "Bearer "+jwt)
-		if body != "" {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		resp, err := app.Test(req, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
-		if err != nil {
-			t.Fatalf("Test(%s %s): %v", method, path, err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-		b, _ := io.ReadAll(resp.Body)
-		return resp.StatusCode, string(b)
-	}
-
-	st1, b1 := doBearer(http.MethodPost, "/v1/flow/workflows", "alice", "acme", "hdr.alice.sig", `{"name":"alice-wf"}`)
-	if st1 != http.StatusOK {
-		t.Fatalf("alice create = %d %s", st1, b1)
-	}
-	st2, b2 := doBearer(http.MethodPost, "/v1/flow/workflows", "bob", "acme", "hdr.bob.sig", `{"name":"bob-wf"}`)
-	if st2 != http.StatusOK {
-		t.Fatalf("bob create = %d %s", st2, b2)
-	}
-
-	var r1, r2 struct {
-		ID     string `json:"id"`
-		Folder string `json:"folder_id"`
-	}
-	if err := json.Unmarshal([]byte(b1), &r1); err != nil || r1.Folder == "" {
-		t.Fatalf("alice response unparseable: %s", b1)
-	}
-	if err := json.Unmarshal([]byte(b2), &r2); err != nil || r2.Folder == "" {
-		t.Fatalf("bob response unparseable: %s", b2)
-	}
-	if r1.Folder == r2.Folder {
-		t.Fatalf("alice and bob collided on the same cached project UUID %q", r1.Folder)
-	}
-
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var sawAlice, sawBob bool
-	for _, c := range f.calls {
-		if c.apikey != "" {
-			t.Errorf("upstream %s %s sent x-api-key %q when caller bearer was present", c.method, c.path, c.apikey)
-		}
-		if c.auth == "Bearer hdr.alice.sig" {
-			sawAlice = true
-		}
-		if c.auth == "Bearer hdr.bob.sig" {
-			sawBob = true
-		}
-	}
-	if !sawAlice || !sawBob {
-		t.Fatalf("expected relayed bearers for both alice (%v) and bob (%v)", sawAlice, sawBob)
-	}
-}
-
-// Transient upstream 503 blips on idempotent GETs (project lookup and workflow
-// listing) must retry and recover cleanly instead of breaking /flow for users.
-func TestTransientGet503RetriesAndRecovers(t *testing.T) {
-	prev := retryBackoffs
-	retryBackoffs = []time.Duration{5 * time.Millisecond, 10 * time.Millisecond}
-	t.Cleanup(func() { retryBackoffs = prev })
-
-	var mu sync.Mutex
-	projAttempts := 0
-	flowAttempts := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/projects/":
-			projAttempts++
-			if projAttempts <= 2 {
-				w.WriteHeader(http.StatusServiceUnavailable)
-				_, _ = w.Write([]byte(`{"detail":"restarting"}`))
-				return
-			}
-			_, _ = w.Write([]byte(`[{"id":"proj-1","name":"acme"}]`))
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/flows/":
-			flowAttempts++
-			if flowAttempts == 1 {
-				w.WriteHeader(http.StatusServiceUnavailable)
-				_, _ = w.Write([]byte(`{"detail":"transient"}`))
-				return
-			}
-			_, _ = w.Write([]byte(`{"items":[],"total":0,"page":1,"size":50,"pages":0}`))
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	t.Cleanup(srv.Close)
-
-	app := zip.New(zip.Config{Logger: luxlog.New("flowtest"), DisableStartupMessage: true})
-	compose(app)
-	t.Setenv("FLOW_UPSTREAM", srv.URL)
-	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
-	if err := Use(app, cloud.Deps{}); err != nil {
-		t.Fatalf("Use: %v", err)
-	}
-
-	status, body := do(t, app, http.MethodGet, "/v1/flow/workflows", "u1", "acme", "")
-	if status != http.StatusOK {
-		t.Fatalf("transient 503 did not recover: status=%d body=%s", status, body)
-	}
-	if projAttempts != 3 || flowAttempts != 2 {
-		t.Fatalf("expected 3 project attempts and 2 flow attempts, got proj=%d flow=%d", projAttempts, flowAttempts)
-	}
-}
-
-// Non-idempotent POST requests (like running a workflow) must NEVER be retried
-// on upstream 503, to avoid double-execution or double-billing.
-func TestPostRunNeverRetriesOn503(t *testing.T) {
-	prev := retryBackoffs
-	retryBackoffs = []time.Duration{5 * time.Millisecond, 10 * time.Millisecond}
-	t.Cleanup(func() { retryBackoffs = prev })
-
-	wfID := "11111111-1111-4111-8111-111111111111"
-	var mu sync.Mutex
-	runAttempts := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/projects/":
-			_, _ = w.Write([]byte(`[{"id":"proj-1","name":"acme"}]`))
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/flows/"+wfID:
-			_, _ = w.Write([]byte(`{"id":"` + wfID + `","folder_id":"proj-1","name":"demo"}`))
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/run/"+wfID:
-			runAttempts++
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = w.Write([]byte(`{"detail":"busy"}`))
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	t.Cleanup(srv.Close)
-
-	app := zip.New(zip.Config{Logger: luxlog.New("flowtest"), DisableStartupMessage: true})
-	compose(app)
-	t.Setenv("FLOW_UPSTREAM", srv.URL)
-	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
-	if err := Use(app, cloud.Deps{}); err != nil {
-		t.Fatalf("Use: %v", err)
-	}
-
-	status, _ := do(t, app, http.MethodPost, "/v1/flow/runs", "u1", "acme", `{"workflow":"`+wfID+`","input":"hi"}`)
-	if status != http.StatusBadGateway {
-		t.Fatalf("upstream 503 on run = %d, want 502", status)
-	}
-	if runAttempts != 1 {
-		t.Fatalf("POST /v1/run was retried (%d attempts); non-idempotent POST must run once", runAttempts)
-	}
-}
-
-// Project resolution must coalesce concurrent requests for the same org and
-// never hold a global mutex across network I/O that would stall other orgs.
-func TestConcurrentProjectResolutionDoesNotBlockCachedOrg(t *testing.T) {
-	gate := make(chan struct{})
-	slowEntered := make(chan struct{}, 1)
-	var mu sync.Mutex
-	creates := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/projects/":
-			_, _ = w.Write([]byte(`[{"id":"proj-fast","name":"fast"}]`))
-		case r.Method == http.MethodPost && r.URL.Path == "/v1/projects/":
-			mu.Lock()
-			creates++
-			mu.Unlock()
-			select {
-			case slowEntered <- struct{}{}:
-			default:
-			}
-			<-gate
-			w.WriteHeader(http.StatusCreated)
-			_, _ = w.Write([]byte(`{"id":"proj-slow","name":"slow"}`))
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/flows/":
-			_, _ = w.Write([]byte(`{"items":[],"total":0,"page":1,"size":50,"pages":0}`))
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	t.Cleanup(srv.Close)
-
-	app := zip.New(zip.Config{Logger: luxlog.New("flowtest"), DisableStartupMessage: true})
-	compose(app)
-	t.Setenv("FLOW_UPSTREAM", srv.URL)
-	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
-	if err := Use(app, cloud.Deps{}); err != nil {
-		t.Fatalf("Use: %v", err)
-	}
-
-	// Warm the cache for "fast".
-	if st, body := do(t, app, http.MethodGet, "/v1/flow/workflows", "u1", "fast", ""); st != http.StatusOK {
-		t.Fatalf("warm fast = %d %s", st, body)
-	}
-
-	// Start two concurrent requests for uncached "slow" that block in upstream POST /v1/projects/.
-	var wg sync.WaitGroup
-	slowStatuses := make([]int, 2)
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			slowStatuses[idx], _ = do(t, app, http.MethodGet, "/v1/flow/workflows", "u2", "slow", "")
-		}(i)
-	}
-	<-slowEntered
-
-	// While "slow" is blocked on upstream I/O, "fast" must complete immediately.
-	doneFast := make(chan int, 1)
-	go func() {
-		st, _ := do(t, app, http.MethodGet, "/v1/flow/workflows", "u1", "fast", "")
-		doneFast <- st
-	}()
-	select {
-	case st := <-doneFast:
-		if st != http.StatusOK {
-			t.Fatalf("fast while slow blocked = %d, want 200", st)
-		}
-	case <-time.After(1 * time.Second):
-		close(gate)
-		t.Fatal("cached org 'fast' was blocked while 'slow' waited on upstream network I/O")
-	}
-
-	close(gate)
-	wg.Wait()
-	if slowStatuses[0] != http.StatusOK || slowStatuses[1] != http.StatusOK {
-		t.Fatalf("slow statuses = %v, want [200 200]", slowStatuses)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if creates != 1 {
-		t.Fatalf("concurrent requests for same org triggered %d project creates, want 1", creates)
-	}
-}
-
-// The upstream's answer to the caller's identity is final: its 401 is the
-// caller's 401, sent once, never retried under a credential of cloud's own.
-func TestCallerBearerRefusedNeverFallsBackToAPIKey(t *testing.T) {
-	var mu sync.Mutex
-	var calls int
-	var sawAPIKey bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		defer mu.Unlock()
-		calls++
-		w.Header().Set("Content-Type", "application/json")
-		if r.Header.Get("x-api-key") != "" {
-			sawAPIKey = true
-		}
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = w.Write([]byte(`{"detail":"Could not validate credentials"}`))
-	}))
-	t.Cleanup(srv.Close)
-
-	app := zip.New(zip.Config{Logger: luxlog.New("flowtest"), DisableStartupMessage: true})
-	compose(app)
-	t.Setenv("FLOW_UPSTREAM", srv.URL)
-	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
-	if err := Use(app, cloud.Deps{}); err != nil {
-		t.Fatalf("Use: %v", err)
-	}
-
-	req := httptest.NewRequest(http.MethodGet, "/v1/flow/workflows", nil)
-	req.Header.Set("Authorization", "Bearer hdr.hanzo-id-web-jwt.sig")
-	req.Header.Set("X-User-Id", "u-eric")
-	req.Header.Set("X-Org-Id", "ericliu612")
-	resp, err := app.Test(req, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
-	if err != nil {
-		t.Fatalf("GET /v1/flow/workflows: %v", err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want 401 denial preserved (body=%s)", resp.StatusCode, body)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if sawAPIKey || calls != 1 {
-		t.Fatalf("expected exactly 1 bearer call with zero x-api-key fallback, got calls=%d sawAPIKey=%v", calls, sawAPIKey)
 	}
 }

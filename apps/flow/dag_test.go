@@ -75,14 +75,13 @@ func createUnifiedWorkflow(t *testing.T, app *zip.App, user, org, bearer, name s
 // TestUnifiedDAGTopologicalExecution proves end-to-end pure-Go execution of a
 // hanzo.flow/v1 DAG: trigger -> set -> branch -> (true: agent -> http -> output,
 // false: skipped_agent -> output), verifying:
-//   - upstream Python /v1/run/{id} is NOT invoked for hanzo.flow/v1 graphs,
 //   - AI gateway receives caller bearer + validated X-Org-Id + default enso-auto model,
 //   - external HTTP action receives interpolated payload and NEVER receives caller bearer,
 //   - untaken branch node is marked skipped and does not invoke AI,
 //   - diamond merge output node executes and aggregates summary + outputs,
-//   - GET /v1/flow/runs?workflow={id} surfaces persisted native Go run traces alongside vertex_builds.
+//   - GET /v1/flow/runs?workflow={id} surfaces the run trace.
 func TestUnifiedDAGTopologicalExecution(t *testing.T) {
-	app, f := harness(t)
+	app := harness(t)
 
 	var aiMu sync.Mutex
 	var aiCalls []struct {
@@ -319,30 +318,20 @@ func TestUnifiedDAGTopologicalExecution(t *testing.T) {
 		t.Errorf("external HTTP payload = %+v", hookPayload)
 	}
 
-	// Verify Python Langflow /v1/run/{id} was NEVER called.
-	f.mu.Lock()
-	for _, c := range f.calls {
-		if strings.HasPrefix(c.path, "/v1/run/") {
-			t.Errorf("upstream Python /v1/run was called (%s) for hanzo.flow/v1 graph", c.path)
-		}
-	}
-	f.mu.Unlock()
-
-	// Verify GET /v1/flow/runs?workflow={id} returns native Go run trace alongside vertex_builds.
+	// Verify GET /v1/flow/runs?workflow={id} returns the run trace.
 	st, runsBody := doWithAuth(t, app, http.MethodGet, "/v1/flow/runs?workflow="+wfID, "u-alice", "acme", jwt, "")
 	if st != http.StatusOK {
 		t.Fatalf("GET /v1/flow/runs = %d body=%s", st, runsBody)
 	}
 	var runsEnvelope struct {
-		Engine       string           `json:"engine"`
-		VertexBuilds map[string]any   `json:"vertex_builds"`
-		Runs         []dagRunResponse `json:"runs"`
+		Engine string           `json:"engine"`
+		Runs   []dagRunResponse `json:"runs"`
 	}
 	if err := json.Unmarshal([]byte(runsBody), &runsEnvelope); err != nil {
 		t.Fatalf("unmarshal runs: %v body=%s", err, runsBody)
 	}
-	if runsEnvelope.Engine != "hanzo-flow-go" || runsEnvelope.VertexBuilds == nil {
-		t.Fatalf("runs envelope missing engine/vertex_builds: %s", runsBody)
+	if runsEnvelope.Engine != "hanzo-flow-go" {
+		t.Fatalf("runs envelope missing engine: %s", runsBody)
 	}
 	if len(runsEnvelope.Runs) != 1 || runsEnvelope.Runs[0].RunID != res.RunID {
 		t.Fatalf("runs = %+v, want 1 run with id %s", runsEnvelope.Runs, res.RunID)
@@ -352,7 +341,7 @@ func TestUnifiedDAGTopologicalExecution(t *testing.T) {
 // TestUnifiedDAGCycleRejection proves cyclic and malformed hanzo.flow/v1 graphs
 // fail fast with HTTP 400 before executing any step.
 func TestUnifiedDAGCycleRejection(t *testing.T) {
-	app, _ := harness(t)
+	app := harness(t)
 
 	var aiHits atomic.Int32
 	aiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -432,7 +421,7 @@ func TestUnifiedDAGCycleRejection(t *testing.T) {
 // strictly through hanzoai/outbound and refuse loopback, RFC1918, cloud metadata,
 // and NAT64 private addresses with HTTP 400.
 func TestUnifiedDAGSSRFRefused(t *testing.T) {
-	app, _ := harness(t)
+	app := harness(t)
 
 	var secretHits atomic.Int32
 	internalSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -484,7 +473,7 @@ func TestUnifiedDAGSSRFRefused(t *testing.T) {
 // tools (/mcp), and wait metadata execute cleanly while blocking disallowed
 // privileged paths (/v1/admin, /v1/kms).
 func TestUnifiedDAGPlatformActionsAndMediaAndMCP(t *testing.T) {
-	app, _ := harness(t)
+	app := harness(t)
 
 	var mu sync.Mutex
 	seenPaths := map[string]string{} // path -> X-Org-Id
@@ -614,7 +603,7 @@ func TestUnifiedDAGConditionOperators(t *testing.T) {
 	}
 
 	// Structured operator mode + false branch routing through full HTTP endpoint.
-	app, _ := harness(t)
+	app := harness(t)
 	graph := map[string]any{
 		"schema": "hanzo.flow/v1",
 		"nodes": []any{
@@ -644,10 +633,9 @@ func TestUnifiedDAGConditionOperators(t *testing.T) {
 // TestUnifiedDAGOrgIsolationAndLegacyParity verifies:
 //   - foreign org cannot execute or inspect another org's hanzo.flow/v1 workflow (404),
 //   - deleting a workflow purges its native run ring,
-//   - legacy Python Langflow workflows (without data.schema == "hanzo.flow/v1")
-//     still proxy verbatim to upstream POST /v1/run/{id}?stream=false.
+//   - a graph without data.schema == "hanzo.flow/v1" is refused at save time.
 func TestUnifiedDAGOrgIsolationAndLegacyParity(t *testing.T) {
-	app, f := harness(t)
+	app := harness(t)
 
 	// 1. Unified workflow in acme.
 	unifiedGraph := map[string]any{
@@ -680,37 +668,21 @@ func TestUnifiedDAGOrgIsolationAndLegacyParity(t *testing.T) {
 		t.Fatalf("acme delete = %d, want 200", st)
 	}
 
-	// 2. Legacy Python Langflow workflow (no hanzo.flow/v1 schema) keeps verbatim upstream proxy.
+	// 2. A graph that is not hanzo.flow/v1 is refused at save time; nothing is
+	//    stored and nothing can run it.
 	st, createBody := do(t, app, http.MethodPost, "/v1/flow/workflows", "u1", "acme", `{"name":"legacy-langflow","data":{"nodes":[{"id":"ChatInput-1"}],"edges":[]}}`)
-	if st != http.StatusOK {
-		t.Fatalf("create legacy = %d %s", st, createBody)
+	if st != http.StatusBadRequest || !strings.Contains(createBody, "unsupported_schema") {
+		t.Fatalf("create of a non-unified graph = %d %s, want 400 unsupported_schema", st, createBody)
 	}
-	var legacy struct {
-		ID string `json:"id"`
-	}
-	_ = json.Unmarshal([]byte(createBody), &legacy)
-
-	st, runBody := do(t, app, http.MethodPost, "/v1/flow/runs", "u1", "acme", `{"workflow":"`+legacy.ID+`","input":"ping"}`)
-	if st != http.StatusOK || !strings.Contains(runBody, `"session_id":"sess-1"`) {
-		t.Fatalf("legacy run did not proxy verbatim: status=%d body=%s", st, runBody)
-	}
-	f.mu.Lock()
-	var sawUpstreamRun bool
-	for _, c := range f.calls {
-		if c.method == http.MethodPost && c.path == "/v1/run/"+legacy.ID {
-			sawUpstreamRun = true
-		}
-	}
-	f.mu.Unlock()
-	if !sawUpstreamRun {
-		t.Fatalf("legacy workflow did not hit upstream POST /v1/run/%s", legacy.ID)
+	if st, body := do(t, app, http.MethodGet, "/v1/flow/workflows", "u1", "acme", ""); st != http.StatusOK || !strings.Contains(body, `"total":0`) {
+		t.Fatalf("refused graph left a workflow behind: %d %s", st, body)
 	}
 }
 
 // TestUnifiedDAGConcurrentRaceFree exercises concurrent native Go DAG runs and
 // GET /v1/flow/runs reads across two orgs under -race.
 func TestUnifiedDAGConcurrentRaceFree(t *testing.T) {
-	app, _ := harness(t)
+	app := harness(t)
 
 	graph := map[string]any{
 		"schema": "hanzo.flow/v1",
@@ -872,7 +844,7 @@ func TestNotifyStepItemsAllSent(t *testing.T) {
 // recipient keeps every recipient's outcome in the recorded step, so the record
 // shows who was already sent to.
 func TestNotifyFailedRunRecordsItems(t *testing.T) {
-	app, _ := harness(t)
+	app := harness(t)
 	var got ntypes.SendRequest
 	platformStub(t, `{"items":[{"message_id":"m1","status":"sent"},{"message_id":"m2","status":"failed","error":"twilio: invalid number"}]}`, notifyRequest(&got))
 	graph := map[string]any{
@@ -938,7 +910,7 @@ func TestNotifyFailedRunCapsRecordedReason(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			app, _ := harness(t)
+			app := harness(t)
 			var got ntypes.SendRequest
 			platformStub(t, c.reply, notifyRequest(&got))
 			graph := map[string]any{

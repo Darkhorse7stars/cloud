@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -26,60 +25,54 @@ import (
 	"hanzo.ai/cloud/sdk/plane"
 )
 
-// fakeFlowUpstream speaks the measured hanzoai/flow wire for projects, flows,
-// and sync run execution.
-type fakeFlowUpstream struct {
-	mu    sync.Mutex
-	next  int
-	proj  map[string]string
-	flows map[string]map[string]any
-	runs  atomic.Int32
+// aiGateway stands in for the deployment's AI gateway: the graph's agent step
+// calls it once per run, so it counts executions exactly — a refused run, a
+// replay or a recovered claim each reach it zero times.
+type aiGateway struct {
+	runs atomic.Int32
 }
 
-func (u *fakeFlowUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	js := func(status int, v any) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(v)
+func (g *aiGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/v1/chat/completions" || r.Method != http.MethodPost {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
 	}
-	body, _ := io.ReadAll(r.Body)
-	id := func() string { u.next++; return fmt.Sprintf("00000000-0000-4000-8000-%012x", u.next) }
-	switch {
-	case r.URL.Path == "/v1/projects/" && r.Method == http.MethodGet:
-		rows := []map[string]any{}
-		for name, pid := range u.proj {
-			rows = append(rows, map[string]any{"id": pid, "name": name})
-		}
-		js(200, rows)
-	case r.URL.Path == "/v1/projects/" && r.Method == http.MethodPost:
-		var in struct{ Name string }
-		_ = json.Unmarshal(body, &in)
-		pid := id()
-		u.proj[in.Name] = pid
-		js(201, map[string]any{"id": pid, "name": in.Name})
-	case r.URL.Path == "/v1/flows/" && r.Method == http.MethodPost:
-		var in map[string]any
-		_ = json.Unmarshal(body, &in)
-		in["id"] = id()
-		u.flows[in["id"].(string)] = in
-		js(201, in)
-	case strings.HasPrefix(r.URL.Path, "/v1/flows/"):
-		rec, ok := u.flows[strings.TrimPrefix(r.URL.Path, "/v1/flows/")]
-		if !ok {
-			js(404, map[string]string{"detail": "Flow not found"})
-			return
-		}
-		js(200, rec)
-	case strings.HasPrefix(r.URL.Path, "/v1/run/"):
-		n := u.runs.Add(1)
-		js(200, map[string]any{"session_id": fmt.Sprintf("sess-%d", n), "outputs": []any{}})
-	case strings.HasPrefix(r.URL.Path, "/v1/monitor/builds"):
-		js(200, map[string]any{"vertex_builds": map[string]any{}})
-	default:
-		js(404, map[string]string{"detail": "Not Found"})
+	n := g.runs.Add(1)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"id":    fmt.Sprintf("chatcmpl-%d", n),
+		"model": "enso-auto",
+		"choices": []any{map[string]any{
+			"index":         0,
+			"finish_reason": "stop",
+			"message":       map[string]any{"role": "assistant", "content": fmt.Sprintf("run %d", n)},
+		}},
+	})
+}
+
+// solarGraph is a hanzo.flow/v1 document — trigger → agent → output — carrying
+// the approval policy a Solar lead-to-PTO workflow declares.
+func solarGraph(policy map[string]any) map[string]any {
+	g := map[string]any{
+		"schema": "hanzo.flow/v1",
+		"nodes": []any{
+			map[string]any{"id": "n_trigger", "type": "trigger"},
+			map[string]any{"id": "n_agent", "type": "agent", "data": map[string]any{
+				"kind": "agent", "prompt": "Advance the lead: {{input}}",
+			}},
+			map[string]any{"id": "n_output", "type": "output", "data": map[string]any{
+				"kind": "output", "template": "{{n_agent.text}}",
+			}},
+		},
+		"edges": []any{
+			map[string]any{"source": "n_trigger", "target": "n_agent"},
+			map[string]any{"source": "n_agent", "target": "n_output"},
+		},
 	}
+	for k, v := range policy {
+		g[k] = v
+	}
+	return g
 }
 
 func doHostJSON(t *testing.T, app *zip.App, method, path, org, user, idemKey string, body any) (int, []byte) {
@@ -98,7 +91,7 @@ func doHostJSON(t *testing.T, app *zip.App, method, path, org, user, idemKey str
 	}
 	if user != "" {
 		req.Header.Set("X-User-Id", user)
-		// The bearer the boundary admitted the user on; flow relays exactly it.
+		// The bearer the boundary admitted the user on; the agent step carries it.
 		req.Header.Set("Authorization", "Bearer hdr."+user+".sig")
 	}
 	if idemKey != "" {
@@ -122,11 +115,10 @@ func TestSolarCloudDurableContractEndToEnd(t *testing.T) {
 	cloud.ResetPlane()
 	t.Cleanup(cloud.ResetPlane)
 
-	up := &fakeFlowUpstream{proj: map[string]string{}, flows: map[string]map[string]any{}}
+	up := &aiGateway{}
 	srv := httptest.NewServer(up)
 	t.Cleanup(srv.Close)
-	t.Setenv("FLOW_UPSTREAM", srv.URL)
-	t.Setenv("FLOW_UPSTREAM_ENFORCES_REVISION", "true")
+	t.Setenv("HANZO_AI_URL", srv.URL)
 
 	dataDir := t.TempDir()
 	t.Setenv("CLOUD_DATA_DIR", dataDir)
@@ -234,25 +226,23 @@ func TestSolarCloudDurableContractEndToEnd(t *testing.T) {
 	// 1. Provision gated Solar workflows for solar-acme and solar-beta.
 	wfSpec := map[string]any{
 		"name": "solar-lead-to-pto",
-		"data": map[string]any{
-			"nodes":        []any{},
-			"edges":        []any{},
+		"data": solarGraph(map[string]any{
 			"gated_stages": []string{"customer_approval", "contract", "utility_approval", "pto"},
 			"stage_actions": map[string]string{
 				"contract": "solar.lead_to_pto.contract",
 				"pto":      "solar.lead_to_pto.pto",
 			},
-		},
+		}),
 	}
 	code, rawAcmeWF := doHostJSON(t, app, http.MethodPost, "/v1/flow/workflows", "solar-acme", "u-acme", "", wfSpec)
-	if code != http.StatusOK && code != http.StatusCreated {
+	if code != http.StatusOK {
 		t.Fatalf("create acme wf = %d %s", code, rawAcmeWF)
 	}
 	var wfAcme struct{ ID string }
 	_ = json.Unmarshal(rawAcmeWF, &wfAcme)
 
 	code, rawBetaWF := doHostJSON(t, app, http.MethodPost, "/v1/flow/workflows", "solar-beta", "u-beta", "", wfSpec)
-	if code != http.StatusOK && code != http.StatusCreated {
+	if code != http.StatusOK {
 		t.Fatalf("create beta wf = %d %s", code, rawBetaWF)
 	}
 	var wfBeta struct{ ID string }

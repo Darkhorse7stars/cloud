@@ -36,8 +36,8 @@ import (
 
 	luxlog "github.com/luxfi/log"
 
-	"hanzo.ai/o11y/pkg/prober"
 	"github.com/luxfi/metric"
+	"hanzo.ai/o11y/pkg/prober"
 
 	"hanzo.ai/cloud/sdk"
 )
@@ -125,7 +125,6 @@ var fleetTargets = []prober.Target{
 	{Name: "s3", URL: "http://s3.hanzo.svc:9333/cluster/status"},
 	{Name: "datastore", URL: "http://datastore.hanzo.svc:8123/ping"},
 	{Name: "billing", URL: "http://cloud.hanzo.svc:8000/v1/billing/health"},
-	{Name: "flow", URL: "http://flow.hanzo.svc:80/health"},
 	{Name: "cloud", URL: "http://cloud.hanzo.svc:8000/v1/health"},
 	{Name: "visor", URL: "http://visor.hanzo.svc:19000/v1/health"},
 	{Name: "base", URL: "http://cloud.hanzo.svc:8000/v1/base/health"},

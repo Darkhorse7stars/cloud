@@ -234,7 +234,7 @@ var meteredByAIWrapper = map[string]bool{
 // It was EMPTY, and todo is the one entry. auto and flow were the last two to
 // leave — both are typed passthroughs whose RUN op schedules real compute, so each
 // grew the meter its declaration had been claiming (apps/auto/billing.go,
-// apps/flow/billing.go: gate before the upstream call, debit after it succeeds, one
+// apps/flow/billing.go: gate before the run, debit after it succeeds, one
 // ResourceFeeCents knob read by both).
 //
 // todo's board moved to the forge, and its meter did not move with it. The

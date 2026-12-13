@@ -1,11 +1,9 @@
 package flow
 
-// dag.go — native Go execution engine for hanzo.flow/v1 unified DAG workflows.
+// dag.go — the Go execution engine for hanzo.flow/v1 DAG workflows.
 //
-// Workflows whose data.schema == "hanzo.flow/v1" run natively in pure Go inside
-// POST /v1/flow/runs instead of proxying to the Python Langflow runner. Legacy
-// Langflow vertex graphs (any other schema or absent schema) stay untouched on
-// the upstream passthrough path.
+// Every workflow is a hanzo.flow/v1 document and runs here, inside
+// POST /v1/flow/runs; a graph of any other schema is refused when it is saved.
 //
 // Execution invariants:
 //   - Acyclicity is validated via deterministic Kahn's topological sort
@@ -19,9 +17,9 @@ package flow
 //     allowlisted /v1/{notify,tel,decisions,base,...} actions) target only the
 //     deployment-configured platform base URL and always stamp X-Org-Id from
 //     the validated principal.
-//   - Recent native run traces are retained in a bounded, org-scoped in-memory
-//     ring so GET /v1/flow/runs?workflow={id} surfaces them alongside upstream
-//     vertex_builds without ever crossing org boundaries.
+//   - Recent run traces are retained in a bounded, org-scoped in-memory ring
+//     so GET /v1/flow/runs?workflow={id} surfaces them alongside the durable
+//     ledger without ever crossing org boundaries.
 
 import (
 	"bytes"
@@ -262,9 +260,9 @@ func (s *dagRunStore) delete(org, workflowID string) {
 
 // ── schema detection & Kahn's topological sort ──────────────────────────────
 
-// parseUnifiedGraph inspects an upstream workflow record (from GET /v1/flows/{id})
+// parseUnifiedGraph inspects a workflow record (its JSON, data included)
 // and returns the parsed hanzo.flow/v1 graph when data.schema == "hanzo.flow/v1".
-// Legacy Langflow records return (nil, false, nil) so they keep proxying verbatim.
+// A record whose data is not a hanzo.flow/v1 document returns (nil, false, nil).
 func parseUnifiedGraph(raw json.RawMessage) (*dagGraph, bool, error) {
 	if len(raw) == 0 {
 		return nil, false, nil
@@ -317,7 +315,7 @@ type compiledDAG struct {
 // topological ordering via Kahn's algorithm (mirroring hanzoai/flow/core's
 // sorted ready-queue). Any cycle or dangling edge is refused as HTTP 400.
 func compileDAG(g *dagGraph) (*compiledDAG, error) {
-	if g == nil {
+	if g == nil || len(g.Nodes) == 0 {
 		return nil, zip.ErrBadRequest("empty workflow graph")
 	}
 	if len(g.Nodes) > maxDAGNodes {
@@ -1920,7 +1918,7 @@ func capNotifyReasons(reply any) {
 // notifyFailure reads Notify's send answer per recipient. One recipient is
 // answered bare ({message_id,status,error}), several as {items:[...]}. A
 // provider failure is a 200 with status "failed", so the first such item is
-// returned as an error carrying its reason, capped like any upstream detail.
+// returned as an error carrying its reason, capped like any service detail.
 func notifyFailure(raw []byte) error {
 	type outcome struct {
 		Status string `json:"status"`
@@ -2062,7 +2060,7 @@ func (e *dagExec) runOutput(cfg map[string]any, inEdges []dagEdge) map[string]an
 		return out
 	}
 
-	// Aggregate outputs from executed upstream predecessors.
+	// Aggregate outputs from the executed predecessors.
 	collected := map[string]any{}
 	var lastPredText string
 	for _, ie := range inEdges {
@@ -2311,6 +2309,29 @@ func extractOutputText(v any) string {
 		}
 	}
 	return ""
+}
+
+// detail extracts a service's {"detail": …} message — a string, or any other
+// JSON re-serialized — so the caller sees the service's own reason, capped.
+func detail(body []byte) string {
+	var d struct {
+		Detail json.RawMessage `json:"detail"`
+	}
+	if err := json.Unmarshal(body, &d); err == nil && len(d.Detail) > 0 {
+		var s string
+		if json.Unmarshal(d.Detail, &s) == nil {
+			return s
+		}
+		return string(d.Detail)
+	}
+	if len(body) == 0 {
+		return "service error"
+	}
+	const limit = 512
+	if len(body) > limit {
+		body = body[:limit]
+	}
+	return string(body)
 }
 
 func sanitizeDetail(body []byte) string {
