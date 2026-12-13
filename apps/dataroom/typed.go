@@ -319,6 +319,34 @@ type dataroomRef struct {
 	ID string `json:"id"`
 }
 
+// dataroomFolderNode represents one folder in a data room's hierarchical folder tree.
+type dataroomFolderNode struct {
+	// Children are the nested subfolders inside this folder, sorted by name.
+	Children []dataroomFolderNode `json:"children,omitempty"`
+	// DocumentIds are the IDs of documents sitting directly in this folder.
+	DocumentIds []string `json:"documentIds,omitempty"`
+	// Name is this folder's display name (single path segment).
+	Name string `json:"name"`
+	// Path is the full relative path of this folder inside the data room.
+	Path string `json:"path"`
+}
+
+// dataroomDriveInfo describes the Google Shared Drive or folder linked to a data room.
+type dataroomDriveInfo struct {
+	// DriveId is the Google Shared Drive ID when backed by a Shared Drive.
+	DriveId string `json:"driveId,omitempty"`
+	// FolderId is the root Google Drive folder ID mirrored with the room.
+	FolderId string `json:"folderId"`
+	// IsSharedDrive is true when backed by a Workspace Shared Drive.
+	IsSharedDrive bool `json:"isSharedDrive"`
+	// LastSyncedAt is when the room last synced with Drive, in unix milliseconds.
+	LastSyncedAt *int64 `json:"lastSyncedAt,omitempty"`
+	// SyncMode is the configured sync direction ("bidirectional", "pull", or "push").
+	SyncMode string `json:"syncMode,omitempty"`
+	// WebViewLink is the Google Drive URL for the linked Shared Drive or folder.
+	WebViewLink string `json:"webViewLink,omitempty"`
+}
+
 // dataroomMember is one document as it sits INSIDE a data room: the document's
 // own metadata plus the membership that put it there.
 type dataroomMember struct {
@@ -333,6 +361,8 @@ type dataroomMember struct {
 	FileKey string `json:"fileKey"`
 	// FileSize is the stored byte count, null when it was not recorded.
 	FileSize *int64 `json:"fileSize"`
+	// FolderPath is the optional relative folder/file path inside the room (e.g. "00_Executive_Deck/00_Deck.pdf").
+	FolderPath *string `json:"folderPath,omitempty"`
 	// ID is the document id.
 	ID string `json:"id"`
 	// Name is the document's display name.
@@ -356,6 +386,10 @@ type dataroomRoomDetail struct {
 	Description *string `json:"description"`
 	// Documents is every document in the room, in the order a visitor sees them.
 	Documents []dataroomMember `json:"documents"`
+	// Drive is the linked Google Shared Drive or folder metadata, omitted when unlinked.
+	Drive *dataroomDriveInfo `json:"drive,omitempty"`
+	// Folders is the hierarchical folder tree built from document folder paths, omitted for flat rooms.
+	Folders []dataroomFolderNode `json:"folders,omitempty"`
 	// ID is the room id.
 	ID string `json:"id"`
 	// Name is the room's display name.
@@ -396,6 +430,9 @@ type dataroomAddDocument struct {
 	// DocumentId is the document to attach. Required, and it must already exist
 	// in the caller's own store — this route attaches, it never uploads.
 	DocumentId goja.Scalar `json:"documentId,omitempty"`
+	// FolderPath optionally places the document inside a relative folder path
+	// (e.g. "00_Executive_Deck/00_Deck.pdf").
+	FolderPath goja.Scalar `json:"folderPath,omitempty"`
 	// ID is the room to add to. It is the path segment: the URL is the addressing
 	// authority, and the org it is resolved in comes from the caller's principal,
 	// so an id from another tenant is simply not found.
@@ -425,6 +462,8 @@ type dataroomMembership struct {
 	DataroomId string `json:"dataroomId"`
 	// DocumentId is the document that was added.
 	DocumentId string `json:"documentId"`
+	// FolderPath is the relative folder path assigned to this membership, if any.
+	FolderPath *string `json:"folderPath,omitempty"`
 }
 
 // AddDataroomDocument puts an already-uploaded document into one of the caller
@@ -442,6 +481,7 @@ func (o ops) addDataroomDocument(ctx context.Context, in *dataroomAddDocument) (
 	var out dataroomMembership
 	err := o.write(ctx, "datarooms.addDocument", in.SizedIn, map[string]string{"id": in.ID}, map[string]goja.BodyField{
 		"documentId": in.DocumentId,
+		"folderPath": in.FolderPath,
 		"orderIndex": in.OrderIndex,
 	}, &out)
 	if err != nil {

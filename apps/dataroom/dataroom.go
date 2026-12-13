@@ -14,15 +14,12 @@ import (
 
 	luxlog "github.com/luxfi/log"
 
-	"golang.org/x/crypto/bcrypt"
-
 	"hanzo.ai/cloud/goja"
 	"hanzo.ai/cloud/internal/magic"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/object"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/spec"
-	dataroombundle "github.com/hanzoai/dataroom"
 	"zap-proto.io/zip"
 )
 
@@ -42,9 +39,10 @@ type blobStore interface {
 // state is dataroom's own data; shared deps live in the embedded cloud.Base,
 // reached as s.Log.
 type state struct {
-	host  *goja.BaseHost
-	index *linkIndex
-	blob  blobStore
+	host         *engine
+	index        *linkIndex
+	blob         blobStore
+	driveFactory driveFactoryFunc
 	// domain is the deployment's own public API host, which the trust centre puts
 	// in the mail that carries a grant. A grant's address has to be absolute — it
 	// is read in somebody else's mail client, not in a page of ours.
@@ -94,20 +92,9 @@ func useWith(app cloud.Router, deps cloud.Deps, s3 object.Blobs) error {
 	// as a DEBT rather than a refusal.
 	dataroom.Get("/health", probeOps{}.health)
 
-	bundle, err := dataroombundle.Bundle()
+	host, err := newEngine(cloud.DataDir())
 	if err != nil {
-		log.Error("dataroom bundle failed to load — serving health-only (cloud stays up)", "err", err)
-		return nil
-	}
-	host, err := goja.NewBase(goja.BaseConfig{
-		Name:    "dataroom",
-		Bundle:  bundle,
-		Migrate: migrate,
-		DataDir: cloud.DataDir(),
-		HostFns: bcryptHostFns(), // __bcrypt.hash/verify — link passwords hashed in Go
-	})
-	if err != nil {
-		log.Error("dataroom bundle failed to load — serving health-only (cloud stays up)", "err", err)
+		log.Error("dataroom store failed to open — serving health-only (cloud stays up)", "err", err)
 		return nil
 	}
 	index, err := openLinkIndex(cloud.DataDir())
@@ -121,12 +108,12 @@ func useWith(app cloud.Router, deps cloud.Deps, s3 object.Blobs) error {
 	}
 
 	s := &cloud.Service[state]{Base: cloud.NewBase(deps, "dataroom"), State: state{
-		host: host, index: index, blob: s3, domain: "https://" + cloud.Domain(),
+		host: host, index: index, blob: s3, driveFactory: defaultDriveFactory, domain: "https://" + cloud.Domain(),
 	}}
 	mounted = s
 	routes(app, s)
 
-	log.Info("dataroom mounted in-process (goja + per-tenant Base)",
+	log.Info("dataroom mounted in-process (native Go + per-tenant Base)",
 		"prefix", "/v1/dataroom", "brand", cloud.Brand(), "env", cloud.Env())
 	return nil
 }
@@ -180,6 +167,9 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	g.Post("/datarooms", o.createDataroom)
 	g.Get("/datarooms/:id", o.getDataroom)
 	g.Post("/datarooms/:id/documents", o.addDataroomDocument)
+	g.Post("/datarooms/:id/drive/link", o.linkDataroomDrive)
+	g.Post("/datarooms/:id/drive/sync", o.syncDataroomDrive)
+	g.Get("/datarooms/:id/drive", o.getDataroomDrive)
 	g.Get("/links", o.listDataroomLinks)
 	g.Post("/links", o.createDataroomLink)
 	g.Get("/analytics/link/:linkId", o.getLinkAnalytics)
@@ -631,27 +621,6 @@ func decodeBody(c *zip.Ctx, readBody bool) (any, error) {
 	return body, nil
 }
 
-// === injected host functions =================================================
-
-// bcryptHostFns injects globalThis.__bcrypt so the bundle hashes/verifies link
-// passwords in vetted Go — HASHED, never stored or compared as plaintext.
-func bcryptHostFns() map[string]any {
-	return map[string]any{
-		"__bcrypt": map[string]any{
-			"hash": func(pw string) string {
-				h, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
-				if err != nil {
-					return ""
-				}
-				return string(h)
-			},
-			"verify": func(pw, hash string) bool {
-				return bcrypt.CompareHashAndPassword([]byte(hash), []byte(pw)) == nil
-			},
-		},
-	}
-}
-
 // randKey returns 128 bits of crypto/rand as hex — the opaque object-store key
 // suffix. A crypto/rand failure is unrecoverable and MUST fail the upload rather
 // than degrade to a zero/predictable key (which could overwrite another
@@ -664,7 +633,7 @@ func randKey() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-// shutdown closes the per-tenant stores + the goja engine + the link index.
+// Shutdown closes the per-tenant stores and the link index.
 func Shutdown(context.Context) error {
 	if mounted == nil {
 		return nil

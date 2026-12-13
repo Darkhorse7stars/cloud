@@ -7,27 +7,49 @@ import (
 	"hanzo.ai/cloud/sdk/dialect"
 )
 
-// migrate is the NewBase Migrate hook: the schema, in the transaction that holds the
-// store's migration lock.
-func migrate(ctx context.Context, tx *sql.Tx, _ dialect.Dialect) error {
-	_, err := tx.ExecContext(ctx, schema)
+// migrate is the NewBase Migrate hook: creates the per-tenant tables and applies
+// idempotent additive column migrations inside the transaction holding the store's
+// migration lock.
+func migrate(ctx context.Context, tx *sql.Tx, d dialect.Dialect) error {
+	if _, err := tx.ExecContext(ctx, schema); err != nil {
+		return err
+	}
+	additions := []struct {
+		table, col, def string
+	}{
+		{"document", "drive_file_id", "TEXT"},
+		{"document", "drive_modified_time", "TEXT"},
+		{"dataroom", "drive_id", "TEXT"},
+		{"dataroom", "drive_folder_id", "TEXT"},
+		{"dataroom", "drive_web_view_link", "TEXT"},
+		{"dataroom", "drive_sync_mode", "TEXT"},
+		{"dataroom", "last_synced_at", "BIGINT"},
+		{"dataroom_document", "folder_path", "TEXT"},
+	}
+	for _, a := range additions {
+		has, err := d.HasColumn(ctx, tx, a.table, a.col)
+		if err != nil {
+			return err
+		}
+		if !has {
+			if _, err := tx.ExecContext(ctx, "ALTER TABLE "+a.table+" ADD COLUMN "+a.col+" "+a.def); err != nil {
+				return err
+			}
+		}
+	}
+	_, err := tx.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS ix_doc_drive ON document(drive_file_id)`)
 	return err
 }
 
-// schema is the per-tenant DDL — the Go host owns migrations (NewBase runs this on
-// every tenant store open); the goja bundle only issues SQL against these tables.
-// Column names MUST match the SQL in bundle.js. Idempotent (IF NOT EXISTS), and in
-// the dialect SQLite and PostgreSQL share, so one tenant is a file or a schema of
-// hanzo-sql. A file made when these columns said INTEGER is left as it is: SQLite
+// schema is the per-tenant DDL — idempotent (IF NOT EXISTS), in the dialect SQLite
+// and PostgreSQL share so one tenant is either an encrypted SQLite file or a schema
+// on hanzo-sql. A file made when these columns said INTEGER is left as it is: SQLite
 // gives BIGINT the same affinity.
 //
-// This is the dataroom Prisma data model (documents, data rooms + membership,
-// shareable links with access controls, viewers, views, per-page analytics)
-// translated to SQL: Boolean → BIGINT 0/1, timestamps → BIGINT unix millis,
-// storage references → the opaque object-storage key (bytes live on the cloud
-// s3/storage client, never in Base). Tenant isolation is the per-tenant DB file
-// selected by the validated org (there is one file per org, so no org column is
-// needed for scoping).
+// Booleans are stored as BIGINT 0/1, timestamps as BIGINT unix milliseconds, and
+// document storage references as opaque object-storage keys (bytes live in object
+// storage via deps.VFS, never in the relational store). Tenant isolation is enforced
+// by the per-tenant store selected from the validated org.
 const schema = `
 CREATE TABLE IF NOT EXISTS document (
   id           TEXT PRIMARY KEY,

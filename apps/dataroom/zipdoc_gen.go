@@ -66,11 +66,22 @@ func init() {
 	zip.Describe("hanzo.ai/cloud/apps/dataroom GET /v1/dataroom/datarooms/:id", zip.Doc{
 		Description: "Reads one of the caller org's data rooms together with every\ndocument in it, each carrying its membership id and order index.\n\nThe documents are sorted by that index with unordered ones last and creation\ntime breaking ties — the SAME order a link's visitor sees, so this is what the\nroom looks like from the outside. A room id outside the caller's own tenant\nstore is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
 		Fields: map[string]string{
+			"dataroomDriveInfo.driveId":         "DriveId is the Google Shared Drive ID when backed by a Shared Drive.",
+			"dataroomDriveInfo.folderId":        "FolderId is the root Google Drive folder ID mirrored with the room.",
+			"dataroomDriveInfo.isSharedDrive":   "IsSharedDrive is true when backed by a Workspace Shared Drive.",
+			"dataroomDriveInfo.lastSyncedAt":    "LastSyncedAt is when the room last synced with Drive, in unix milliseconds.",
+			"dataroomDriveInfo.syncMode":        "SyncMode is the configured sync direction (\"bidirectional\", \"pull\", or \"push\").",
+			"dataroomDriveInfo.webViewLink":     "WebViewLink is the Google Drive URL for the linked Shared Drive or folder.",
+			"dataroomFolderNode.children":       "Children are the nested subfolders inside this folder, sorted by name.",
+			"dataroomFolderNode.documentIds":    "DocumentIds are the IDs of documents sitting directly in this folder.",
+			"dataroomFolderNode.name":           "Name is this folder's display name (single path segment).",
+			"dataroomFolderNode.path":           "Path is the full relative path of this folder inside the data room.",
 			"dataroomMember.contentType":        "ContentType is the mime type recorded at upload, null when none was sent.",
 			"dataroomMember.createdAt":          "CreatedAt is when the document was uploaded, in unix milliseconds.",
 			"dataroomMember.dataroomDocumentId": "DataroomDocumentId is the membership id — this document's place in THIS\nroom, distinct from the document id.",
 			"dataroomMember.fileKey":            "FileKey is the opaque object-storage key the bytes are stored under.",
 			"dataroomMember.fileSize":           "FileSize is the stored byte count, null when it was not recorded.",
+			"dataroomMember.folderPath":         "FolderPath is the optional relative folder/file path inside the room (e.g. \"00_Executive_Deck/00_Deck.pdf\").",
 			"dataroomMember.id":                 "ID is the document id.",
 			"dataroomMember.name":               "Name is the document's display name.",
 			"dataroomMember.numPages":           "NumPages is the page count, null when it was not supplied at upload.",
@@ -81,11 +92,29 @@ func init() {
 			"dataroomRoomDetail.createdAt":      "CreatedAt is when the room was created, in unix milliseconds.",
 			"dataroomRoomDetail.description":    "Description is the room's description, null when none was given.",
 			"dataroomRoomDetail.documents":      "Documents is every document in the room, in the order a visitor sees them.",
+			"dataroomRoomDetail.drive":          "Drive is the linked Google Shared Drive or folder metadata, omitted when unlinked.",
+			"dataroomRoomDetail.folders":        "Folders is the hierarchical folder tree built from document folder paths, omitted for flat rooms.",
 			"dataroomRoomDetail.id":             "ID is the room id.",
 			"dataroomRoomDetail.name":           "Name is the room's display name.",
 			"dataroomRoomDetail.pId":            "PId is the room's short public identifier.",
 			"dataroomRoomDetail.updatedAt":      "UpdatedAt is when the room last changed, in unix milliseconds.",
 			"dataroomRoomDetailOne.dataroom":    "Dataroom is the room and its contents.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/dataroom GET /v1/dataroom/datarooms/:id/drive", zip.Doc{
+		Description: "Returns the Google Drive link metadata, Shared Drive URL, and\nsync status for one data room.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+		Fields: map[string]string{
+			"dataroomDriveStatusOut.dataroomId":    "DataroomId is the data room ID.",
+			"dataroomDriveStatusOut.driveId":       "DriveId is the linked Google Shared Drive ID, when present.",
+			"dataroomDriveStatusOut.folderId":      "FolderId is the linked root Google Drive folder ID, when linked.",
+			"dataroomDriveStatusOut.isSharedDrive": "IsSharedDrive is true when backed by a Workspace Shared Drive.",
+			"dataroomDriveStatusOut.lastSyncedAt":  "LastSyncedAt is the last successful sync timestamp in unix milliseconds, null if never synced.",
+			"dataroomDriveStatusOut.linked":        "Linked is true when the data room is linked to a Google Shared Drive or folder.",
+			"dataroomDriveStatusOut.syncMode":      "SyncMode is the configured sync direction (\"bidirectional\", \"pull\", or \"push\").",
+			"dataroomDriveStatusOut.syncedDocs":    "SyncedDocs is how many documents in this data room carry a linked Google Drive file ID.",
+			"dataroomDriveStatusOut.totalDocs":     "TotalDocs is the total number of documents attached to this data room.",
+			"dataroomDriveStatusOut.webViewLink":   "WebViewLink is the Google Drive URL for the linked Shared Drive or folder.",
+			"dataroomRef.id":                       "ID is the room to read. It is the path segment: the URL is the addressing\nauthority, and the org it is resolved in comes from the caller's principal,\nso an id from another tenant is simply not found.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/dataroom GET /v1/dataroom/documents", zip.Doc{
@@ -259,11 +288,45 @@ func init() {
 		Description: "Puts an already-uploaded document into one of the caller\norg's data rooms and answers with the new membership id.\n\nIt ATTACHES, it never uploads: the bytes must already be stored, so the usual\norder is upload the document, then add it to the room. Both the room and the\ndocument must exist in the caller's own store — either missing is not found —\nand a document already in the room is refused as a conflict rather than\nduplicated.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
 		Fields: map[string]string{
 			"dataroomAddDocument.documentId":        "DocumentId is the document to attach. Required, and it must already exist\nin the caller's own store — this route attaches, it never uploads.",
+			"dataroomAddDocument.folderPath":        "FolderPath optionally places the document inside a relative folder path\n(e.g. \"00_Executive_Deck/00_Deck.pdf\").",
 			"dataroomAddDocument.id":                "ID is the room to add to. It is the path segment: the URL is the addressing\nauthority, and the org it is resolved in comes from the caller's principal,\nso an id from another tenant is simply not found.",
 			"dataroomAddDocument.orderIndex":        "OrderIndex fixes the document's place in the viewer's list. Optional; a\nnumber or a numeric string is accepted, and anything that is not a number\nleaves the document unordered, which sorts it last.",
 			"dataroomMembership.dataroomDocumentId": "DataroomDocumentId is the new membership id.",
 			"dataroomMembership.dataroomId":         "DataroomId is the room the document was added to.",
 			"dataroomMembership.documentId":         "DocumentId is the document that was added.",
+			"dataroomMembership.folderPath":         "FolderPath is the relative folder path assigned to this membership, if any.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/dataroom POST /v1/dataroom/datarooms/:id/drive/link", zip.Doc{
+		Description: "Provisions a dedicated Google Shared Drive for the data room\n(falling back cleanly to a named Drive folder if the account cannot create Shared\nDrives) or links an existing Drive folder/Shared Drive, mirrors any existing\ndataroom folders and files up to Drive, and returns the Drive link metadata.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+		Fields: map[string]string{
+			"dataroomDriveLinkIn.driveId":        "DriveId optionally links an existing Google Shared Drive ID instead of provisioning a new one.",
+			"dataroomDriveLinkIn.folderId":       "FolderId optionally links an existing Google Drive folder ID instead of provisioning a new Shared Drive.",
+			"dataroomDriveLinkIn.id":             "ID is the data room ID from the URL path.",
+			"dataroomDriveLinkIn.name":           "Name optionally overrides the name of a newly provisioned Shared Drive or folder (defaults to the data room's name).",
+			"dataroomDriveLinkIn.syncMode":       "SyncMode controls sync direction: \"bidirectional\" (default), \"pull\", or \"push\".",
+			"dataroomDriveLinkOut.driveId":       "DriveId is the Google Shared Drive ID when backed by a Shared Drive, empty for a My Drive folder fallback.",
+			"dataroomDriveLinkOut.folderId":      "FolderId is the root Google Drive folder ID mirrored with the data room.",
+			"dataroomDriveLinkOut.isSharedDrive": "IsSharedDrive is true when a dedicated Workspace Shared Drive backs this room, false when backed by a Drive folder.",
+			"dataroomDriveLinkOut.mirroredFiles": "MirroredFiles is how many existing data room files were pushed up to Drive during linking.",
+			"dataroomDriveLinkOut.syncMode":      "SyncMode is the active sync direction (\"bidirectional\", \"pull\", or \"push\").",
+			"dataroomDriveLinkOut.webViewLink":   "WebViewLink is the Google Drive browser URL to view or manage the linked Shared Drive or folder.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/dataroom POST /v1/dataroom/datarooms/:id/drive/sync", zip.Doc{
+		Description: "Runs bidirectional folder-preserving sync between a data room\nand its linked Google Shared Drive or folder.\n\nPulling lists the full remote Drive folder tree, auto-exports Google Docs, Slides,\nand Sheets to PDF, stores bytes in object storage, and records dataroom memberships\nwith preserved folder paths (skipping unchanged files idempotently). Pushing uploads\nlocal-only dataroom files up to Drive inside their matching subfolders.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+		Fields: map[string]string{
+			"dataroomDriveSyncIn.direction":     "Direction optionally overrides the room's sync mode for this run (\"bidirectional\", \"pull\", or \"push\").",
+			"dataroomDriveSyncIn.id":            "ID is the data room ID from the URL path.",
+			"dataroomDriveSyncOut.dataroomId":   "DataroomId is the synced data room ID.",
+			"dataroomDriveSyncOut.driveId":      "DriveId is the linked Google Shared Drive ID (empty when backed by a Drive folder).",
+			"dataroomDriveSyncOut.folderId":     "FolderId is the linked root Google Drive folder ID.",
+			"dataroomDriveSyncOut.lastSyncedAt": "LastSyncedAt is when the sync completed, in unix milliseconds.",
+			"dataroomDriveSyncOut.pulled":       "Pulled is how many new files were imported from Google Drive into the data room.",
+			"dataroomDriveSyncOut.pushed":       "Pushed is how many local-only data room files were uploaded to Google Drive.",
+			"dataroomDriveSyncOut.skipped":      "Skipped is how many unchanged Drive files were skipped idempotently.",
+			"dataroomDriveSyncOut.updated":      "Updated is how many previously synced Drive files were refreshed after remote modification.",
+			"dataroomDriveSyncOut.webViewLink":  "WebViewLink is the Google Drive browser URL for the linked Shared Drive or folder.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/dataroom POST /v1/dataroom/documents", zip.Doc{

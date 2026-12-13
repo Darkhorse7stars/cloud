@@ -48,17 +48,9 @@ var untypedByDesign = map[string]string{
 var typingOwed = map[string]string{
 	"GET /v1/dataroom/view/{linkId}": "the two things that LOOK like blockers are not: it reads no body, " +
 		"so the 413 cap that stops its POST siblings does not apply, and its tenancy is fine — the org " +
-		"comes from the link index and ops.run already takes an explicit org. What it needs is the " +
-		"DOCUMENT_LINK variant's field list, which lives in the bundle (github.com/hanzoai/dataroom " +
-		"goja/src/routes) and not here.\n\n" +
-		"MEASURED, so the next attempt starts from data: a DATAROOM_LINK answers " +
-		"{link:{id,name,linkType,expired,allowDownload,emailProtected,hasPassword," +
-		"dataroom:{id,pId,name,description}}}. linkType is documented on dataroomLink as DATAROOM_LINK " +
-		"or DOCUMENT_LINK, so a second variant exists and presumably carries `document` where this one " +
-		"carries `dataroom` — and json.Unmarshal into a struct DROPS what the struct does not name, so " +
-		"a guess here means a document link silently losing the object it is about. That is the captable " +
-		"rule applied to a response: a shape nothing reports is worse than a route nothing publishes. " +
-		"Read the bundle route, then write the Out.",
+		"comes from the link index and ops.run already takes an explicit org. Left raw for now while " +
+		"the DATAROOM_LINK (with optional open-link documents/folders) and DOCUMENT_LINK discriminated " +
+		"variants are unified into a typed Out struct.",
 }
 
 // TestEveryRouteIsTypedOrNamed sums THREE terms against the served surface, so
