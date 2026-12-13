@@ -194,7 +194,7 @@ func TestCloudPublicStorefrontCarbonRecoveryAndAuthBoundaries(t *testing.T) {
 		}
 	}
 
-	doReq := func(method, host, path, body string, headers map[string]string) (int, string) {
+	doReqHeaders := func(method, host, path, body string, headers map[string]string) (int, http.Header, string) {
 		t.Helper()
 		var rd io.Reader
 		if body != "" {
@@ -214,7 +214,12 @@ func TestCloudPublicStorefrontCarbonRecoveryAndAuthBoundaries(t *testing.T) {
 		}
 		defer resp.Body.Close()
 		b, _ := io.ReadAll(resp.Body)
-		return resp.StatusCode, string(b)
+		return resp.StatusCode, resp.Header.Clone(), string(b)
+	}
+	doReq := func(method, host, path, body string, headers map[string]string) (int, string) {
+		t.Helper()
+		code, _, bodyStr := doReqHeaders(method, host, path, body, headers)
+		return code, bodyStr
 	}
 
 	// 1. All 6 formerly-401 public storefront requests + fitment eligibility return 200
@@ -230,19 +235,32 @@ func TestCloudPublicStorefrontCarbonRecoveryAndAuthBoundaries(t *testing.T) {
 	}
 	for _, host := range []string{"carbon.hanzo.app", "carbondistrict.ie", "carbondistrict.co.uk"} {
 		for _, ep := range sixEndpoints {
-			code, body := doReq(http.MethodGet, host, ep, "", nil)
+			code, hdrAnon, body := doReqHeaders(http.MethodGet, host, ep, "", nil)
 			if code != http.StatusOK {
 				t.Fatalf("anon@%s GET %s = %d %s, want 200", host, ep, code, body)
 			}
 			if strings.Contains(body, "Unpublished Supplier Draft") {
 				t.Fatalf("anon@%s GET %s leaked hidden product: %s", host, ep, body)
 			}
-			code2, body2 := doReq(http.MethodGet, host, ep, "", map[string]string{
+			if ep == "/v1/commerce/store/search-index" {
+				if cc := hdrAnon.Get("Cache-Control"); !strings.Contains(cc, "max-age=") {
+					t.Fatalf("anon@%s GET %s Cache-Control=%q, want max-age", host, ep, cc)
+				}
+			}
+			code2, hdrAuth, body2 := doReqHeaders(http.MethodGet, host, ep, "", map[string]string{
 				"x-publishable-api-key": stalePub,
 				"Authorization":         "Bearer " + stalePub,
 			})
 			if code2 != http.StatusOK {
 				t.Fatalf("stale-pub@%s GET %s = %d %s, want 200", host, ep, code2, body2)
+			}
+			if ep == "/v1/commerce/store/search-index" {
+				if cc := hdrAuth.Get("Cache-Control"); !strings.Contains(strings.ToLower(cc), "no-store") {
+					t.Fatalf("auth@%s GET %s Cache-Control=%q, want no-store", host, ep, cc)
+				}
+				if cdn := hdrAuth.Get("CDN-Cache-Control"); strings.ToLower(strings.TrimSpace(cdn)) != "no-store" {
+					t.Fatalf("auth@%s GET %s CDN-Cache-Control=%q, want no-store", host, ep, cdn)
+				}
 			}
 		}
 	}

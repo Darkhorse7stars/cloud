@@ -137,7 +137,7 @@ func storefrontBridge() zip.Handler {
 		meta := storefrontHTTPMeta{
 			org:           org,
 			hasAuthHeader: strings.TrimSpace(c.Header("Cookie")) != "" ||
-				(!commercemid.IsPublicStorefront(c) && strings.TrimSpace(c.Header("Authorization")) != ""),
+				strings.TrimSpace(c.Header("Authorization")) != "",
 			host:          host,
 			path:          c.Path(),
 			acceptLang:    c.Header("Accept-Language"),
