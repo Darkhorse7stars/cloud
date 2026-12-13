@@ -14,7 +14,7 @@ import (
 	"sync"
 	"testing"
 
-	"hanzo.ai/cloud/apps/provider"
+	"hanzo.ai/cloud/sdk/gdrive"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
 	"zap-proto.io/zip"
@@ -261,7 +261,7 @@ func mountDriveApp(t *testing.T, fake *fakeGoogleDriveAPI) (*zip.App, *memVFS) {
 
 	app, vfs := mountFlowApp(t)
 	mounted.State.driveFactory = func(_ context.Context, _, _ string) driveClient {
-		return provider.NewGoogleDriveClient(srv.URL+"/drive/v3", srv.URL+"/upload/drive/v3", "test-drive-token", srv.Client())
+		return gdrive.NewClient(srv.URL+"/drive/v3", srv.URL+"/upload/drive/v3", "test-drive-token", srv.Client())
 	}
 	t.Cleanup(func() { _ = Shutdown(context.Background()) })
 	return app, vfs
@@ -611,7 +611,7 @@ func TestDataroomDriveRoutesAuthCSRFAndTenancy(t *testing.T) {
 
 		app, _ := mountMCPApp(t)
 		mounted.State.driveFactory = func(_ context.Context, _, _ string) driveClient {
-			return provider.NewGoogleDriveClient(srv.URL+"/drive/v3", srv.URL+"/upload/drive/v3", "test-drive-token", srv.Client())
+			return gdrive.NewClient(srv.URL+"/drive/v3", srv.URL+"/upload/drive/v3", "test-drive-token", srv.Client())
 		}
 
 		// Verify all 3 new Drive ops are published as MCP tools with descriptions & schemas.

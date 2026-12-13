@@ -30,11 +30,8 @@ require (
 	github.com/google/uuid v1.6.1-0.20241114170450-2d3c2a9cc518
 	github.com/hanzo-ds/go v1.0.1
 	github.com/hanzoai/amqp v0.4.3
-	github.com/hanzoai/captable v1.0.1
 	github.com/hanzoai/cd/gitops-engine v0.7.3
-	github.com/hanzoai/dataroom v1.1.8
 	github.com/hanzoai/dev/go v0.7.28
-	github.com/hanzoai/esign v1.13.4
 	github.com/hanzoai/flags/go v0.1.1
 	github.com/hanzoai/flow/core v0.1.0
 	github.com/hanzoai/go-openai v1.41.0

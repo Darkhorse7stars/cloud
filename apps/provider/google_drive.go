@@ -9,20 +9,18 @@ package provider
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"mime/multipart"
 	"net/http"
 	"net/mail"
 	"net/textproto"
 	"net/url"
-	"path"
 	"strconv"
 	"strings"
 
+	"hanzo.ai/cloud/sdk/gdrive"
 	"zap-proto.io/zip"
 )
 
@@ -674,43 +672,22 @@ func (o ops) googleDriveShareFile(ctx context.Context, in *googleDriveShareFileI
 	return &out, nil
 }
 
-// ── Shared Drive provisioning & folder-tree sync client (exported for sibling apps) ──
+// ── Shared Drive provisioning & folder-tree sync client (delegated to sdk/gdrive) ──
 
-// GoogleDriveItem describes a file or folder in Google Drive, optionally carrying
-// its relative FolderPath within a synced root folder (e.g. "00_Executive_Deck/00_Deck.pdf").
-type GoogleDriveItem struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	MimeType     string   `json:"mimeType"`
-	Size         int64    `json:"size,omitempty"`
-	ModifiedTime string   `json:"modifiedTime,omitempty"`
-	WebViewLink  string   `json:"webViewLink,omitempty"`
-	Parents      []string `json:"parents,omitempty"`
-	DriveID      string   `json:"driveId,omitempty"`
-	FolderPath   string   `json:"folderPath,omitempty"`
+type (
+	GoogleDriveItem            = gdrive.Item
+	GoogleDriveProvisionResult = gdrive.ProvisionResult
+	GoogleDriveClient          = gdrive.Client
+)
+
+func init() {
+	gdrive.RegisterUserFactory(NewGoogleDriveClientForUser)
 }
 
-// GoogleDriveProvisionResult is the result of provisioning a Shared Drive (or its
-// fallback named Drive folder when Workspace Shared Drive creation is unavailable).
-type GoogleDriveProvisionResult struct {
-	DriveID       string `json:"driveId,omitempty"`
-	FolderID      string `json:"folderId"`
-	WebViewLink   string `json:"webViewLink"`
-	IsSharedDrive bool   `json:"isSharedDrive"`
+func IsGoogleWorkspaceDoc(mimeType string) bool {
+	return gdrive.IsWorkspaceDoc(mimeType)
 }
 
-// GoogleDriveClient performs authenticated Google Drive v3 operations including
-// Shared Drive provisioning, recursive folder-tree traversal, binary download /
-// Google Workspace PDF export, and folder-preserving file upload.
-type GoogleDriveClient struct {
-	apiBase       string
-	uploadAPIBase string
-	httpClient    *http.Client
-	runWithToken  func(ctx context.Context, write bool, capability string, fn func(tok string) (int, error)) error
-}
-
-// NewGoogleDriveClient creates a GoogleDriveClient with explicit endpoints and bearer
-// token (useful for direct API callers and httptest.Server tests).
 func NewGoogleDriveClient(apiBase, uploadAPIBase, token string, httpClient *http.Client) *GoogleDriveClient {
 	if apiBase == "" {
 		apiBase = googleUserDriveAPIBase
@@ -721,27 +698,15 @@ func NewGoogleDriveClient(apiBase, uploadAPIBase, token string, httpClient *http
 	if httpClient == nil {
 		httpClient = googleHTTP
 	}
-	return &GoogleDriveClient{
-		apiBase:       strings.TrimRight(apiBase, "/"),
-		uploadAPIBase: strings.TrimRight(uploadAPIBase, "/"),
-		httpClient:    httpClient,
-		runWithToken: func(_ context.Context, _ bool, _ string, fn func(tok string) (int, error)) error {
-			_, err := fn(token)
-			return err
-		},
-	}
+	return gdrive.NewClient(apiBase, uploadAPIBase, token, httpClient)
 }
 
 // NewGoogleDriveClientForUser creates a GoogleDriveClient backed by the caller's
-// KMS-sealed personal Google Workspace OAuth connection (rotating expiring tokens
-// automatically), falling back to the org's "google" connector token if no personal
-// connection is present.
+// KMS-sealed personal Google Workspace OAuth connection, falling back to the
+// org's "google" connector token if no personal connection is present.
 func NewGoogleDriveClientForUser(org, user string) *GoogleDriveClient {
-	return &GoogleDriveClient{
-		apiBase:       strings.TrimRight(googleUserDriveAPIBase, "/"),
-		uploadAPIBase: strings.TrimRight(googleUserDriveUploadAPIBase, "/"),
-		httpClient:    googleHTTP,
-		runWithToken: func(ctx context.Context, write bool, capability string, fn func(tok string) (int, error)) error {
+	return gdrive.NewClientWithRunner(googleUserDriveAPIBase, googleUserDriveUploadAPIBase, googleHTTP,
+		func(ctx context.Context, write bool, capability string, fn func(tok string) (int, error)) error {
 			s := mounted
 			if s == nil {
 				return zip.Errorf(http.StatusServiceUnavailable, "google drive: provider subsystem is not mounted")
@@ -750,7 +715,6 @@ func NewGoogleDriveClientForUser(org, user string) *GoogleDriveClient {
 			if write {
 				scopeCheck = hasGoogleDriveWrite
 			}
-			// Prefer the signed-in user's personal Google Workspace OAuth connection.
 			if validUser(user) {
 				if _, found, err := s.State.store.Get(ctx, org, user, googleUserID, defaultLabel); err == nil && found {
 					return withGoogleUserToken(ctx, s, org, user, scopeCheck, capability, func(tok, _ string) (int, error) {
@@ -758,7 +722,6 @@ func NewGoogleDriveClientForUser(org, user string) *GoogleDriveClient {
 					})
 				}
 			}
-			// Fallback to org-level Google connector token when present.
 			if tok, err := tokenFor(s, ctx, org, "google", accessSecret); err == nil && len(tok) > 0 {
 				_, callErr := fn(string(tok))
 				return callErr
@@ -766,565 +729,5 @@ func NewGoogleDriveClientForUser(org, user string) *GoogleDriveClient {
 			return zip.Errorf(http.StatusForbidden,
 				"Google account is not connected; connect Google via POST /v1/provider/google/user/connect")
 		},
-	}
-}
-
-func (c *GoogleDriveClient) do(ctx context.Context, method, endpoint, tok, contentType string, body io.Reader, maxRead int64) (int, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
-	if err != nil {
-		return 0, nil, zip.Errorf(http.StatusInternalServerError, "google drive request: %v", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+tok)
-	req.Header.Set("Accept", "application/json")
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
-	}
-	hc := c.httpClient
-	if hc == nil {
-		hc = googleHTTP
-	}
-	resp, err := hc.Do(req)
-	if err != nil {
-		return 0, nil, zip.Errorf(http.StatusBadGateway, "google drive api request failed")
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if maxRead <= 0 {
-		maxRead = 4 << 20
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxRead))
-	if err != nil {
-		return resp.StatusCode, nil, zip.Errorf(http.StatusBadGateway, "google drive api read failed")
-	}
-	return resp.StatusCode, raw, nil
-}
-
-func newDriveRequestUUID() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	b[6] = (b[6] & 0x0f) | 0x40 // version 4
-	b[8] = (b[8] & 0x3f) | 0x80 // variant 10
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
-		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
-}
-
-// ProvisionSharedDrive creates a dedicated Google Shared Drive via
-// POST /drive/v3/drives?requestId=<uuid>. If the caller's Google account lacks
-// Workspace Shared Drive creation permission (HTTP 403), it falls back cleanly to
-// creating a named Drive folder in My Drive.
-func (c *GoogleDriveClient) ProvisionSharedDrive(ctx context.Context, name string) (*GoogleDriveProvisionResult, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return nil, zip.ErrBadRequest("google drive: drive name is required")
-	}
-	reqID, err := newDriveRequestUUID()
-	if err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "google drive: generate requestId: %v", err)
-	}
-	payload, err := json.Marshal(map[string]string{"name": name})
-	if err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "google drive: encode drive request: %v", err)
-	}
-	endpoint := c.apiBase + "/drives?requestId=" + url.QueryEscape(reqID)
-
-	var out GoogleDriveProvisionResult
-	var fallbackToFolder bool
-	err = c.runWithToken(ctx, true, "Google Drive write", func(tok string) (int, error) {
-		status, raw, reqErr := c.do(ctx, http.MethodPost, endpoint, tok, "application/json", bytes.NewReader(payload), 1<<20)
-		if reqErr != nil {
-			return status, reqErr
-		}
-		if status == http.StatusForbidden {
-			fallbackToFolder = true
-			return status, nil
-		}
-		if status != http.StatusOK && status != http.StatusCreated {
-			return status, mapGoogleAPIError("google drive", "create shared drive", status, raw)
-		}
-		var resp struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		}
-		if err := json.Unmarshal(raw, &resp); err != nil || resp.ID == "" {
-			return status, zip.Errorf(http.StatusBadGateway, "google drive create shared drive: decode failed")
-		}
-		out = GoogleDriveProvisionResult{
-			DriveID:       resp.ID,
-			FolderID:      resp.ID,
-			WebViewLink:   "https://drive.google.com/drive/folders/" + resp.ID,
-			IsSharedDrive: true,
-		}
-		return status, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	if !fallbackToFolder {
-		return &out, nil
-	}
-
-	folder, err := c.CreateFolder(ctx, name, "")
-	if err != nil {
-		return nil, err
-	}
-	link := folder.WebViewLink
-	if link == "" {
-		link = "https://drive.google.com/drive/folders/" + folder.ID
-	}
-	return &GoogleDriveProvisionResult{
-		DriveID:       "",
-		FolderID:      folder.ID,
-		WebViewLink:   link,
-		IsSharedDrive: false,
-	}, nil
-}
-
-// CreateFolder creates a folder in Google Drive (My Drive or inside a Shared Drive).
-func (c *GoogleDriveClient) CreateFolder(ctx context.Context, name, parentID string) (*GoogleDriveItem, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return nil, zip.ErrBadRequest("google drive: folder name is required")
-	}
-	parentID = strings.TrimSpace(parentID)
-	if parentID != "" && !validGoogleID(parentID) {
-		return nil, zip.ErrBadRequest("google drive: invalid parentId")
-	}
-	meta := map[string]any{
-		"name":     name,
-		"mimeType": googleFolderMimeType,
-	}
-	if parentID != "" {
-		meta["parents"] = []string{parentID}
-	}
-	payload, err := json.Marshal(meta)
-	if err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "google drive: encode folder: %v", err)
-	}
-	endpoint := c.apiBase + "/files?fields=id,name,mimeType,modifiedTime,webViewLink,parents,driveId&supportsAllDrives=true"
-	var out GoogleDriveItem
-	err = c.runWithToken(ctx, true, "Google Drive write", func(tok string) (int, error) {
-		status, raw, reqErr := c.do(ctx, http.MethodPost, endpoint, tok, "application/json", bytes.NewReader(payload), 1<<20)
-		if reqErr != nil {
-			return status, reqErr
-		}
-		if status != http.StatusOK && status != http.StatusCreated {
-			return status, mapGoogleAPIError("google drive", "create folder", status, raw)
-		}
-		var resp driveItemPayload
-		if err := json.Unmarshal(raw, &resp); err != nil {
-			return status, zip.Errorf(http.StatusBadGateway, "google drive create folder: decode failed")
-		}
-		out = resp.toItem()
-		return status, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-type driveItemPayload struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	MimeType     string   `json:"mimeType"`
-	Size         string   `json:"size"`
-	ModifiedTime string   `json:"modifiedTime"`
-	WebViewLink  string   `json:"webViewLink"`
-	Parents      []string `json:"parents"`
-	DriveID      string   `json:"driveId"`
-}
-
-func (p driveItemPayload) toItem() GoogleDriveItem {
-	size, _ := strconv.ParseInt(strings.TrimSpace(p.Size), 10, 64)
-	return GoogleDriveItem{
-		ID:           p.ID,
-		Name:         p.Name,
-		MimeType:     p.MimeType,
-		Size:         size,
-		ModifiedTime: p.ModifiedTime,
-		WebViewLink:  p.WebViewLink,
-		Parents:      p.Parents,
-		DriveID:      p.DriveID,
-	}
-}
-
-// GetFolderMeta retrieves metadata for a Google Drive folder or Shared Drive root.
-func (c *GoogleDriveClient) GetFolderMeta(ctx context.Context, folderID string) (*GoogleDriveItem, error) {
-	folderID = strings.TrimSpace(folderID)
-	if !validGoogleID(folderID) {
-		return nil, zip.ErrBadRequest("google drive: valid folder id is required")
-	}
-	endpoint := fmt.Sprintf("%s/files/%s?fields=id,name,mimeType,size,modifiedTime,webViewLink,parents,driveId&supportsAllDrives=true",
-		c.apiBase, url.PathEscape(folderID))
-	var out GoogleDriveItem
-	err := c.runWithToken(ctx, false, "Google Drive read", func(tok string) (int, error) {
-		status, raw, reqErr := c.do(ctx, http.MethodGet, endpoint, tok, "", nil, 1<<20)
-		if reqErr != nil {
-			return status, reqErr
-		}
-		if status != http.StatusOK {
-			return status, mapGoogleAPIError("google drive", "get folder", status, raw)
-		}
-		var resp driveItemPayload
-		if err := json.Unmarshal(raw, &resp); err != nil {
-			return status, zip.Errorf(http.StatusBadGateway, "google drive get folder: decode failed")
-		}
-		out = resp.toItem()
-		return status, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-// ListFolderTree recursively lists all non-folder files under rootFolderID (including
-// Shared Drives via supportsAllDrives=true&includeItemsFromAllDrives=true), populating
-// each item's FolderPath relative to rootFolderID (e.g. "00_Executive_Deck/00_Deck.pdf").
-func (c *GoogleDriveClient) ListFolderTree(ctx context.Context, rootFolderID, driveID string) ([]GoogleDriveItem, error) {
-	rootFolderID = strings.TrimSpace(rootFolderID)
-	if !validGoogleID(rootFolderID) {
-		return nil, zip.ErrBadRequest("google drive: valid root folder id is required")
-	}
-	driveID = strings.TrimSpace(driveID)
-	if driveID != "" && !validGoogleID(driveID) {
-		return nil, zip.ErrBadRequest("google drive: invalid driveId")
-	}
-
-	var result []GoogleDriveItem
-	visited := map[string]bool{}
-
-	var walk func(folderID, prefix string, depth int) error
-	walk = func(folderID, prefix string, depth int) error {
-		if depth > googleDriveMaxTreeDepth || visited[folderID] {
-			return nil
-		}
-		visited[folderID] = true
-
-		children, err := c.listChildren(ctx, folderID, driveID)
-		if err != nil {
-			return err
-		}
-		for _, item := range children {
-			cleanName := sanitizeDriveSegment(item.Name)
-			relPath := cleanName
-			if prefix != "" {
-				relPath = prefix + "/" + cleanName
-			}
-			if item.MimeType == googleFolderMimeType {
-				if err := walk(item.ID, relPath, depth+1); err != nil {
-					return err
-				}
-				continue
-			}
-			item.FolderPath = relPath
-			result = append(result, item)
-		}
-		return nil
-	}
-
-	if err := walk(rootFolderID, "", 0); err != nil {
-		return nil, err
-	}
-	return result, nil
-}
-
-func (c *GoogleDriveClient) listChildren(ctx context.Context, folderID, driveID string) ([]GoogleDriveItem, error) {
-	var all []GoogleDriveItem
-	pageToken := ""
-	for {
-		params := url.Values{
-			"fields":                    {"nextPageToken,files(id,name,mimeType,size,modifiedTime,webViewLink,parents,driveId)"},
-			"pageSize":                  {"100"},
-			"supportsAllDrives":         {"true"},
-			"includeItemsFromAllDrives": {"true"},
-			"q":                         {fmt.Sprintf("'%s' in parents and trashed = false", folderID)},
-		}
-		if driveID != "" {
-			params.Set("corpora", "drive")
-			params.Set("driveId", driveID)
-		}
-		if pageToken != "" {
-			params.Set("pageToken", pageToken)
-		}
-		endpoint := c.apiBase + "/files?" + params.Encode()
-		var page []GoogleDriveItem
-		var next string
-		err := c.runWithToken(ctx, false, "Google Drive read", func(tok string) (int, error) {
-			status, raw, reqErr := c.do(ctx, http.MethodGet, endpoint, tok, "", nil, 4<<20)
-			if reqErr != nil {
-				return status, reqErr
-			}
-			if status != http.StatusOK {
-				return status, mapGoogleAPIError("google drive", "list folder tree", status, raw)
-			}
-			var resp struct {
-				Files         []driveItemPayload `json:"files"`
-				NextPageToken string             `json:"nextPageToken"`
-			}
-			if err := json.Unmarshal(raw, &resp); err != nil {
-				return status, zip.Errorf(http.StatusBadGateway, "google drive list folder tree: decode failed")
-			}
-			page = make([]GoogleDriveItem, 0, len(resp.Files))
-			for _, f := range resp.Files {
-				page = append(page, f.toItem())
-			}
-			next = resp.NextPageToken
-			return status, nil
-		})
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, page...)
-		if next == "" {
-			break
-		}
-		pageToken = next
-	}
-	return all, nil
-}
-
-// IsGoogleWorkspaceDoc reports whether mimeType is a native Google Workspace file
-// (Docs, Slides, Sheets, Drawing) that must be exported rather than downloaded raw.
-func IsGoogleWorkspaceDoc(mimeType string) bool {
-	switch strings.ToLower(strings.TrimSpace(mimeType)) {
-	case googleDocMimeType, googleSheetMimeType, googlePresentationMimeType, googleDrawingMimeType:
-		return true
-	default:
-		return false
-	}
-}
-
-// DownloadOrExportPDF downloads a binary Drive file via alt=media or exports a native
-// Google Docs/Slides/Sheets/Drawing document as application/pdf.
-func (c *GoogleDriveClient) DownloadOrExportPDF(ctx context.Context, item GoogleDriveItem, maxBytes int64) (data []byte, contentType string, filename string, err error) {
-	if !validGoogleID(item.ID) {
-		return nil, "", "", zip.ErrBadRequest("google drive: valid file id is required")
-	}
-	if maxBytes <= 0 || maxBytes > googleDriveSyncMaxBytes {
-		maxBytes = googleDriveSyncMaxBytes
-	}
-
-	var endpoint string
-	if IsGoogleWorkspaceDoc(item.MimeType) {
-		contentType = "application/pdf"
-		filename = ensurePDFExt(item.Name)
-		endpoint = fmt.Sprintf("%s/files/%s/export?mimeType=%s",
-			c.apiBase, url.PathEscape(item.ID), url.QueryEscape(contentType))
-	} else {
-		contentType = item.MimeType
-		if contentType == "" {
-			contentType = "application/octet-stream"
-		}
-		filename = item.Name
-		if filename == "" {
-			filename = "document"
-		}
-		endpoint = fmt.Sprintf("%s/files/%s?alt=media&supportsAllDrives=true",
-			c.apiBase, url.PathEscape(item.ID))
-	}
-
-	err = c.runWithToken(ctx, false, "Google Drive read", func(tok string) (int, error) {
-		status, raw, reqErr := c.do(ctx, http.MethodGet, endpoint, tok, "", nil, maxBytes+1)
-		if reqErr != nil {
-			return status, reqErr
-		}
-		if status != http.StatusOK {
-			return status, mapGoogleAPIError("google drive", "download file", status, raw)
-		}
-		if int64(len(raw)) > maxBytes {
-			return status, zip.Errorf(http.StatusRequestEntityTooLarge, "google drive: file %q exceeds size limit", item.Name)
-		}
-		data = raw
-		return status, nil
-	})
-	if err != nil {
-		return nil, "", "", err
-	}
-	return data, contentType, filename, nil
-}
-
-// EnsureFolderPath ensures a slash-separated relative directory path exists under
-// rootFolderID, reusing existing matching child folders and creating missing ones.
-func (c *GoogleDriveClient) EnsureFolderPath(ctx context.Context, rootFolderID, driveID, relDir string) (string, error) {
-	cur := strings.TrimSpace(rootFolderID)
-	if !validGoogleID(cur) {
-		return "", zip.ErrBadRequest("google drive: valid root folder id is required")
-	}
-	cleaned := strings.Trim(path.Clean("/"+strings.TrimSpace(relDir)), "/")
-	if cleaned == "" || cleaned == "." {
-		return cur, nil
-	}
-	for _, seg := range strings.Split(cleaned, "/") {
-		seg = strings.TrimSpace(seg)
-		if seg == "" || seg == "." || seg == ".." {
-			continue
-		}
-		existing, err := c.findChildFolder(ctx, cur, driveID, seg)
-		if err != nil {
-			return "", err
-		}
-		if existing != "" {
-			cur = existing
-			continue
-		}
-		created, err := c.CreateFolder(ctx, seg, cur)
-		if err != nil {
-			return "", err
-		}
-		cur = created.ID
-	}
-	return cur, nil
-}
-
-func (c *GoogleDriveClient) findChildFolder(ctx context.Context, parentID, driveID, name string) (string, error) {
-	escaped := strings.ReplaceAll(name, `\`, `\\`)
-	escaped = strings.ReplaceAll(escaped, `'`, `\'`)
-	params := url.Values{
-		"fields":                    {"files(id,name,mimeType)"},
-		"pageSize":                  {"10"},
-		"supportsAllDrives":         {"true"},
-		"includeItemsFromAllDrives": {"true"},
-		"q":                         {fmt.Sprintf("'%s' in parents and name = '%s' and mimeType = '%s' and trashed = false", parentID, escaped, googleFolderMimeType)},
-	}
-	if driveID != "" {
-		params.Set("corpora", "drive")
-		params.Set("driveId", driveID)
-	}
-	endpoint := c.apiBase + "/files?" + params.Encode()
-	var foundID string
-	err := c.runWithToken(ctx, false, "Google Drive read", func(tok string) (int, error) {
-		status, raw, reqErr := c.do(ctx, http.MethodGet, endpoint, tok, "", nil, 1<<20)
-		if reqErr != nil {
-			return status, reqErr
-		}
-		if status != http.StatusOK {
-			return status, mapGoogleAPIError("google drive", "find folder", status, raw)
-		}
-		var resp struct {
-			Files []driveItemPayload `json:"files"`
-		}
-		if err := json.Unmarshal(raw, &resp); err != nil {
-			return status, zip.Errorf(http.StatusBadGateway, "google drive find folder: decode failed")
-		}
-		for _, f := range resp.Files {
-			if f.Name == name && f.MimeType == googleFolderMimeType {
-				foundID = f.ID
-				break
-			}
-		}
-		return status, nil
-	})
-	if err != nil {
-		return "", err
-	}
-	return foundID, nil
-}
-
-// UploadFile uploads a new file (fileID == "") or updates an existing file in Google
-// Drive via multipart upload with supportsAllDrives=true.
-func (c *GoogleDriveClient) UploadFile(ctx context.Context, parentID, fileID, name, mimeType string, data []byte) (*GoogleDriveItem, error) {
-	fileID = strings.TrimSpace(fileID)
-	name = strings.TrimSpace(name)
-	parentID = strings.TrimSpace(parentID)
-	if fileID != "" && !validGoogleID(fileID) {
-		return nil, zip.ErrBadRequest("google drive: invalid fileId")
-	}
-	if fileID == "" && name == "" {
-		return nil, zip.ErrBadRequest("google drive: name is required when uploading a file")
-	}
-	if parentID != "" && !validGoogleID(parentID) {
-		return nil, zip.ErrBadRequest("google drive: invalid parentId")
-	}
-	if mimeType == "" {
-		mimeType = "application/octet-stream"
-	}
-
-	meta := map[string]any{}
-	if name != "" {
-		meta["name"] = name
-	}
-	meta["mimeType"] = mimeType
-	if fileID == "" && parentID != "" {
-		meta["parents"] = []string{parentID}
-	}
-	metaBytes, err := json.Marshal(meta)
-	if err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "google drive: encode metadata: %v", err)
-	}
-
-	method := http.MethodPost
-	endpoint := c.uploadAPIBase + "/files?uploadType=multipart&fields=id,name,mimeType,size,modifiedTime,webViewLink,parents,driveId&supportsAllDrives=true"
-	if fileID != "" {
-		method = http.MethodPatch
-		endpoint = fmt.Sprintf("%s/files/%s?uploadType=multipart&fields=id,name,mimeType,size,modifiedTime,webViewLink,parents,driveId&supportsAllDrives=true",
-			c.uploadAPIBase, url.PathEscape(fileID))
-	}
-
-	var out GoogleDriveItem
-	err = c.runWithToken(ctx, true, "Google Drive write", func(tok string) (int, error) {
-		var buf bytes.Buffer
-		mw := multipart.NewWriter(&buf)
-		metaHeader := make(textproto.MIMEHeader)
-		metaHeader.Set("Content-Type", "application/json; charset=UTF-8")
-		mp, mpErr := mw.CreatePart(metaHeader)
-		if mpErr != nil {
-			return 0, zip.Errorf(http.StatusInternalServerError, "google drive: multipart metadata: %v", mpErr)
-		}
-		if _, wErr := mp.Write(metaBytes); wErr != nil {
-			return 0, zip.Errorf(http.StatusInternalServerError, "google drive: write metadata: %v", wErr)
-		}
-		fileHeader := make(textproto.MIMEHeader)
-		fileHeader.Set("Content-Type", mimeType)
-		fp, fpErr := mw.CreatePart(fileHeader)
-		if fpErr != nil {
-			return 0, zip.Errorf(http.StatusInternalServerError, "google drive: multipart body: %v", fpErr)
-		}
-		if _, wErr := fp.Write(data); wErr != nil {
-			return 0, zip.Errorf(http.StatusInternalServerError, "google drive: write body: %v", wErr)
-		}
-		if cErr := mw.Close(); cErr != nil {
-			return 0, zip.Errorf(http.StatusInternalServerError, "google drive: finalize multipart: %v", cErr)
-		}
-
-		status, raw, reqErr := c.do(ctx, method, endpoint, tok, "multipart/related; boundary="+mw.Boundary(), &buf, 1<<20)
-		if reqErr != nil {
-			return status, reqErr
-		}
-		if status != http.StatusOK && status != http.StatusCreated {
-			return status, mapGoogleAPIError("google drive", "upload file", status, raw)
-		}
-		var resp driveItemPayload
-		if err := json.Unmarshal(raw, &resp); err != nil {
-			return status, zip.Errorf(http.StatusBadGateway, "google drive upload file: decode failed")
-		}
-		out = resp.toItem()
-		return status, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &out, nil
-}
-
-func ensurePDFExt(name string) string {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return "document.pdf"
-	}
-	if strings.HasSuffix(strings.ToLower(name), ".pdf") {
-		return name
-	}
-	return name + ".pdf"
-}
-
-func sanitizeDriveSegment(name string) string {
-	s := strings.TrimSpace(name)
-	s = strings.ReplaceAll(s, "/", "_")
-	s = strings.ReplaceAll(s, "\\", "_")
-	if s == "" || s == "." || s == ".." {
-		return "untitled"
-	}
-	return s
+	)
 }

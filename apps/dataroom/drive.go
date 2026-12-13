@@ -21,26 +21,26 @@ import (
 	"path"
 	"strings"
 
-	"hanzo.ai/cloud/apps/provider"
 	"hanzo.ai/cloud/goja"
+	"hanzo.ai/cloud/sdk/gdrive"
 	"zap-proto.io/zip"
 )
 
 // driveClient is the Google Drive v3 client surface used by dataroom sync.
-// *provider.GoogleDriveClient satisfies it directly.
+// *gdrive.Client satisfies it directly.
 type driveClient interface {
-	ProvisionSharedDrive(ctx context.Context, name string) (*provider.GoogleDriveProvisionResult, error)
-	GetFolderMeta(ctx context.Context, folderID string) (*provider.GoogleDriveItem, error)
-	ListFolderTree(ctx context.Context, rootFolderID, driveID string) ([]provider.GoogleDriveItem, error)
-	DownloadOrExportPDF(ctx context.Context, item provider.GoogleDriveItem, maxBytes int64) (data []byte, contentType string, filename string, err error)
+	ProvisionSharedDrive(ctx context.Context, name string) (*gdrive.ProvisionResult, error)
+	GetFolderMeta(ctx context.Context, folderID string) (*gdrive.Item, error)
+	ListFolderTree(ctx context.Context, rootFolderID, driveID string) ([]gdrive.Item, error)
+	DownloadOrExportPDF(ctx context.Context, item gdrive.Item, maxBytes int64) (data []byte, contentType string, filename string, err error)
 	EnsureFolderPath(ctx context.Context, rootFolderID, driveID, relDir string) (string, error)
-	UploadFile(ctx context.Context, parentID, fileID, name, mimeType string, data []byte) (*provider.GoogleDriveItem, error)
+	UploadFile(ctx context.Context, parentID, fileID, name, mimeType string, data []byte) (*gdrive.Item, error)
 }
 
 type driveFactoryFunc func(ctx context.Context, org, user string) driveClient
 
 func defaultDriveFactory(_ context.Context, org, user string) driveClient {
-	return provider.NewGoogleDriveClientForUser(org, user)
+	return gdrive.NewClientForUser(org, user)
 }
 
 func (o ops) driveFor(ctx context.Context, org string) driveClient {
@@ -472,7 +472,7 @@ SELECT COUNT(*)
 
 // ── sync helpers ──────────────────────────────────────────────────────────────
 
-func (o ops) syncOneDriveItem(ctx context.Context, org, roomID string, item provider.GoogleDriveItem, drv driveClient) (pulled, updated, skipped int, err error) {
+func (o ops) syncOneDriveItem(ctx context.Context, org, roomID string, item gdrive.Item, drv driveClient) (pulled, updated, skipped int, err error) {
 	// Resolve existing synced document by Google Drive file ID.
 	var existingDocID, existingModTime string
 	var exists bool
@@ -668,12 +668,12 @@ UPDATE document
 	return pushed, nil
 }
 
-func syncedFolderPath(item provider.GoogleDriveItem) string {
+func syncedFolderPath(item gdrive.Item) string {
 	fp := cleanFolderPath(item.FolderPath)
 	if fp == "" {
 		fp = cleanFolderPath(item.Name)
 	}
-	if provider.IsGoogleWorkspaceDoc(item.MimeType) && fp != "" {
+	if gdrive.IsWorkspaceDoc(item.MimeType) && fp != "" {
 		if !strings.HasSuffix(strings.ToLower(fp), ".pdf") {
 			fp += ".pdf"
 		}

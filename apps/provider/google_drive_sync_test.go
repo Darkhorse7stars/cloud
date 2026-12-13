@@ -14,6 +14,17 @@ import (
 	"testing"
 )
 
+type driveItemPayload struct {
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	MimeType     string   `json:"mimeType"`
+	Size         string   `json:"size"`
+	ModifiedTime string   `json:"modifiedTime"`
+	WebViewLink  string   `json:"webViewLink"`
+	Parents      []string `json:"parents"`
+	DriveID      string   `json:"driveId"`
+}
+
 type fakeDriveSyncServer struct {
 	mu             sync.Mutex
 	forbidShared   bool
