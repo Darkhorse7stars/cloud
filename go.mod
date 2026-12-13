@@ -110,7 +110,7 @@ require (
 	hanzo.ai/doctype v0.1.6
 	hanzo.ai/form v0.1.5
 	hanzo.ai/framework v0.1.14
-	hanzo.ai/iam v1.34.207
+	hanzo.ai/iam v1.34.208
 	hanzo.ai/money v0.2.6
 	hanzo.ai/namespace v1.2.1
 	hanzo.ai/o11y v1.5.101
