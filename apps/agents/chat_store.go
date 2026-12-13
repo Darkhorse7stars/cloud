@@ -52,9 +52,9 @@ type chatStores struct {
 func newChatStores(deps cloud.Deps) *chatStores {
 	convertChats(cloud.DataDir())
 	b := cloud.NewBase(deps, chatSubsystem)
-	return &chatStores{
-		orgs: cloud.NewOrgStore(b, chatSubsystem, openChat),
-	}
+	orgs := cloud.NewOrgStore(b, chatSubsystem, openChat)
+	orgs.DisableReclaim()
+	return &chatStores{orgs: orgs}
 }
 
 // open is the module's Deps.Open: the org's conversation database.

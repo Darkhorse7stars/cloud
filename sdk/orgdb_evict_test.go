@@ -287,6 +287,30 @@ func TestReclaimIsOffWithoutABound(t *testing.T) {
 	}
 }
 
+func TestDisableReclaimTurnsOffEviction(t *testing.T) {
+	t.Setenv("CLOUD_OPEN_STORES", "2")
+	store := NewOrgStore(Base{DataDir: t.TempDir()}, "widget", openRows)
+	store.idleAfter = 0
+	store.DisableReclaim()
+	t.Cleanup(func() { _ = store.CloseAll() })
+
+	first, err := store.For(principal.MustOrgNamespace("org00", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i < 6; i++ {
+		if _, err := store.For(principal.MustOrgNamespace(fmt.Sprintf("org%02d", i), "")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if store.evictions.Load() != 0 {
+		t.Fatalf("evictions = %d, want 0 after DisableReclaim", store.evictions.Load())
+	}
+	if err := first.PingContext(context.Background()); err != nil {
+		t.Fatalf("first store closed despite DisableReclaim: %v", err)
+	}
+}
+
 // openRows is the subsystem's own open func: one table, so a write is a real
 // SQLite commit through the real cek path rather than a stand-in.
 func openRows(db *sql.DB) (*sql.DB, error) {

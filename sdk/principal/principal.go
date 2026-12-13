@@ -393,6 +393,11 @@ func WithActing(ctx context.Context, org string) context.Context {
 	return context.WithValue(ctx, orgKey{}, strings.Clone(org))
 }
 
+// WithoutActing clears any previously parked acting tenant on ctx.
+func WithoutActing(ctx context.Context) context.Context {
+	return context.WithValue(ctx, orgKey{}, "")
+}
+
 // OrgFrom resolves the org WithOrg parked — the typed-op counterpart of Org, and
 // the same value. The org is never an In field: an In field is caller-supplied,
 // so a tenant key read from one is a cross-tenant read the caller asserted for

@@ -361,7 +361,15 @@ func For(ctx context.Context, org string) context.Context {
 			ctx = zip.WithCaller(ctx, who)
 		}
 	}
-	return plane.For(ctx, org)
+	trimmed := strings.TrimSpace(org)
+	if trimmed == "" {
+		return plane.For(principal.WithoutActing(ctx), "")
+	}
+	// BOTH READERS OF THE TENANT MOVE TOGETHER, OR NEITHER DOES (see As).
+	if acting := principal.WithActing(ctx, trimmed); acting != ctx {
+		return plane.For(acting, trimmed)
+	}
+	return ctx
 }
 
 // ForCaller constructs a per-call plane context carrying an explicit authenticated

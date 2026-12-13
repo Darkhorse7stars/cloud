@@ -208,3 +208,36 @@ func TestAbsentPeerNamesTheApp(t *testing.T) {
 		t.Fatalf("error does not name the app: %v", err)
 	}
 }
+
+// Re-pointing a context that already carries a parked tenant (an admin request
+// context or cloud.As) must move BOTH principal.Acting and zip.Caller so a
+// co-resident zip.Here callee reading cloud.Tenant never answers the original
+// tenant's books.
+func TestForMovesBothCallerAndParkedTenant(t *testing.T) {
+	serveBank(t)
+
+	// Simulate a validated request parked on "admin" (plus OrgAdmin).
+	adminReq := cloud.For(
+		zip.WithCaller(context.Background(), zip.Caller{Org: "admin", User: "admin/z", Admin: true, OrgAdmin: true}),
+		"admin",
+	)
+	repointed := cloud.For(adminReq, "acme")
+	if got, ok := cloud.Tenant(repointed); !ok || got != "acme" {
+		t.Fatalf("cloud.Tenant = %q, %v — want acme, true (parked admin must not shadow)", got, ok)
+	}
+	if who := cloud.Who(repointed); who.Org != "acme" || who.OrgAdmin {
+		t.Fatalf("cloud.Who = %+v — want Org=acme, OrgAdmin=false", who)
+	}
+	got, err := ask(repointed, &client.BalanceIn{Currency: "usd"})
+	if err != nil {
+		t.Fatalf("repointed ask: %v", err)
+	}
+	if got.Amount.Decimal != "50.00" {
+		t.Fatalf("repointed ask read %s, want 50.00", got.Amount.Decimal)
+	}
+
+	cleared := cloud.For(repointed, "")
+	if org, ok := cloud.Tenant(cleared); ok {
+		t.Fatalf("cleared cloud.Tenant = %q, true — want none, false", org)
+	}
+}

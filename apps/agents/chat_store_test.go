@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -140,5 +141,31 @@ func TestTheSweepMovesConversationsNobodyAskedFor(t *testing.T) {
 	}
 	if got, err := orm.Get[hz.Conversation](db, "conv-1"); err != nil || got.Title != "quiet org" {
 		t.Fatalf("the conversation after the move: %+v, %v", got, err)
+	}
+}
+
+// hanzo.ai/agent caches each org's *sql.DB permanently in memory by slug.
+// chatStores must disable OrgStore idle eviction (maxOpen=0) so opening many
+// orgs never closes an active org's *sql.DB out from under agent's cache.
+func TestChatStoreHandlesSurvivePastMaxOpen(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLOUD_DATA_DIR", dir)
+	t.Setenv(locus.Env, "")
+	t.Setenv("CLOUD_OPEN_STORES", "2")
+
+	c := newChatStores(cloud.Deps{})
+	t.Cleanup(func() { _ = c.Close() })
+
+	first, err := c.open("org-00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 5; i++ {
+		if _, err := c.open(fmt.Sprintf("org-%02d", i)); err != nil {
+			t.Fatalf("open org-%02d: %v", i, err)
+		}
+	}
+	if err := first.PingContext(context.Background()); err != nil {
+		t.Fatalf("first org db closed: %v", err)
 	}
 }

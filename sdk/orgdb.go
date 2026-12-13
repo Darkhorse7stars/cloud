@@ -809,6 +809,15 @@ func (c *OrgStore[T]) Has(ns namespace.Namespace) bool {
 	return held
 }
 
+// DisableReclaim disables idle eviction for subsystems whose raw *sql.DB
+// handles are retained for the process lifetime by an external store cache
+// (for instance hanzo.ai/agent).
+func (c *OrgStore[T]) DisableReclaim() {
+	c.mu.Lock()
+	c.maxOpen = 0
+	c.mu.Unlock()
+}
+
 // here reports whether this pod holds the namespace's store: open, or on disk.
 func (c *OrgStore[T]) here(ns namespace.Namespace) bool {
 	c.mu.Lock()
