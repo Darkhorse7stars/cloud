@@ -357,7 +357,7 @@ DEVIATIONS FROM UPSTREAM
 
 --------------------------------------------------------------------------------
 Module(s):
-  - hanzo.ai/ai (v1.833.391)
+  - hanzo.ai/ai (v1.833.392)
 --------------------------------------------------------------------------------
 
 ai
@@ -552,7 +552,7 @@ at your option. SPDX-License-Identifier: MIT OR Apache-2.0
 
 --------------------------------------------------------------------------------
 Module(s):
-  - hanzo.ai/o11y (v1.5.101)
+  - hanzo.ai/o11y (v1.5.102)
 --------------------------------------------------------------------------------
 
 o11y
@@ -582,8 +582,11 @@ are recorded for provenance and do not alter the MIT Expat license terms above.
   frontend package @hanzo/o11y, served title "Hanzo O11y", Hanzo logo and icon.
 * The SigNoz "ee/" and "cmd/enterprise/" directories (SigNoz Enterprise License,
   non-OSS) are excluded entirely; this is an MIT Expat-only core distribution.
-* Upstream Go modules renamed to Hanzo forks: SigNoz/signoz-otel-collector ->
-  github.com/hanzoai/otel-collector, SigNoz/govaluate -> github.com/hanzoai/govaluate.
+* Upstream Go module renamed to Hanzo fork: SigNoz/govaluate ->
+  github.com/hanzoai/govaluate. The SigNoz/signoz-otel-collector dependency has
+  been completely removed and replaced with native packages (pkg/otelschema,
+  pkg/stanzaexpr) and upstream Apache-2.0 OpenTelemetry Collector/Stanza
+  libraries.
 * github.com/expr-lang/expr is consumed via a go.mod replace directive pointing
   at github.com/hanzoai/expr.
 * The ClickHouse mock and SQL builder/parser dependencies are flipped to the

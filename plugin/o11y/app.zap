@@ -9,6 +9,12 @@ struct Heartbeat {
     LimitSeconds i64 @8
 }
 
+struct IncidentsOut {
+    Active    i64         @0
+    Total     i64         @8
+    Incidents list<bytes> @16
+}
+
 struct O11yAPIKeyCreateIn {
     ServiceAccountID text @0
     Name             text @8
@@ -2157,6 +2163,9 @@ interface o11y {
     # host filters — each with its data type and whether it is a materialized
     # column.
     get_o11y_hosts_attribute_keys(req: O11yInfraAttributeKeysIn) returns (rep: O11yInfraAttributeKeysOut)
+    # Returns active and recently resolved aggregated observability
+    # incidents grouped by unique failure fingerprint and correlated by dependency.
+    get_o11y_incidents() returns (rep: IncidentsOut)
     # Reports whether the metrics and attributes an infra-monitoring
     # section needs are being received — for each collector receiver or processor
     # involved, what is present and what is missing, with a user-facing message
@@ -2396,7 +2405,7 @@ interface o11y {
 }
 
 # ---------------------------------------------------------------------
-# 196 op(s) here. What follows is what this schema does not carry.
+# 197 op(s) here. What follows is what this schema does not carry.
 #
 # dropped (7) — the value does not cross, and nothing fails:
 #   O11yErrorWithSpan.Timestamp  time.Time  (empty message)
@@ -2604,7 +2613,8 @@ interface o11y {
 #   put_o11y_explorer_views_by_viewid  O11ySavedViewOut  o11y.O11ySavedViewOut  (reaches one)
 #   put_o11y_explorer_views_by_viewid  O11ySavedViewUpdateIn.SavedView  v3.SavedView  (reaches one)
 #
-# opaque (163) — crosses, arrives without its name:
+# opaque (164) — crosses, arrives without its name:
+#   IncidentsOut.Incidents  o11y.Incident (list element)
 #   O11yAPIKeyCreateOut.Data  o11y.O11yAPIKeySecret
 #   O11yAPIKeysOut.Data  o11y.O11yAPIKey (list element)
 #   O11yAggregateAttributesOut.Data  v3.AggregateAttributeResponse

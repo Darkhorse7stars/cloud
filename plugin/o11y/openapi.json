@@ -5954,6 +5954,50 @@
         "x-tool": true
       }
     },
+    "/v1/o11y/incidents": {
+      "get": {
+        "operationId": "get_o11y_incidents",
+        "summary": "Returns active and recently resolved aggregated observability incidents grouped by unique failure fingerprint and correlated by dependency.",
+        "description": "Returns active and recently resolved aggregated observability\nincidents grouped by unique failure fingerprint and correlated by dependency.",
+        "tags": [
+          "o11y"
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/o11y.IncidentsOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Approval"
+                }
+              }
+            },
+            "description": "held for approval"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
     "/v1/o11y/infra_monitoring/checks": {
       "get": {
         "operationId": "get_o11y_infra_monitoring_checks",
@@ -23560,6 +23604,109 @@
         },
         "type": "object"
       },
+      "o11y.Incident": {
+        "properties": {
+          "agent": {
+            "description": "Agent names the responsible service agent assigned to remediate this dependency.",
+            "type": "string"
+          },
+          "alertName": {
+            "description": "AlertName is the Alertmanager rule name that triggered the incident.",
+            "type": "string"
+          },
+          "dependency": {
+            "description": "Dependency is the correlated root-cause dependency or subsystem name.",
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "Fingerprint is the stable SHA-256 prefix uniquely identifying this failure signature.",
+            "type": "string"
+          },
+          "firstSeen": {
+            "description": "FirstSeen is the UTC timestamp when this failure fingerprint was first observed.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "history": {
+            "description": "History is the bounded ring of recent transitions and observations for this incident.",
+            "items": {
+              "$ref": "#/components/schemas/o11y.IncidentEvent"
+            },
+            "type": "array"
+          },
+          "inboxCardId": {
+            "description": "InboxCardID is the linked Hanzo Inbox to-do card identifier when routed.",
+            "type": "string"
+          },
+          "inboxStatus": {
+            "description": "InboxStatus is the latest status reported by Hanzo Inbox for the linked card.",
+            "type": "string"
+          },
+          "lastNotified": {
+            "description": "LastNotified is the UTC timestamp when an external notification was last delivered.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "lastSeen": {
+            "description": "LastSeen is the UTC timestamp of the most recent observation for this incident.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "maxSeverity": {
+            "description": "MaxSeverity is the highest severity reached during this incident's lifetime.",
+            "type": "string"
+          },
+          "occurrences": {
+            "description": "Occurrences is the total number of firing observations folded into this incident.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "resolvedAt": {
+            "description": "ResolvedAt is the UTC timestamp when the incident transitioned to verified resolution.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "severity": {
+            "description": "Severity is the current severity level of the incident.",
+            "type": "string"
+          },
+          "state": {
+            "description": "State is the current lifecycle state of the incident (\"firing\" or \"resolved\").",
+            "type": "string"
+          },
+          "summary": {
+            "description": "Summary is the most recent human-readable description of the failure.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "o11y.IncidentEvent": {
+        "properties": {
+          "action": {
+            "description": "Action names the transition (open, escalated, reminder, duplicate, resolved, or reopened).",
+            "type": "string"
+          },
+          "at": {
+            "description": "At is the UTC timestamp when this incident observation or transition occurred.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "receiver": {
+            "description": "Receiver is the Alertmanager receiver that delivered the observation.",
+            "type": "string"
+          },
+          "severity": {
+            "description": "Severity is the alert severity carried by this observation.",
+            "type": "string"
+          },
+          "summary": {
+            "description": "Summary is the human-readable alert summary attached to this observation.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "o11y.IncidentioConfig": {
         "properties": {
           "NotifierConfig": {
@@ -23589,6 +23736,28 @@
           },
           "url_file": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "o11y.IncidentsOut": {
+        "properties": {
+          "active": {
+            "description": "Active is the number of currently firing incidents.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "incidents": {
+            "description": "Incidents is the list of aggregated incidents ordered active-first by recency.",
+            "items": {
+              "$ref": "#/components/schemas/o11y.Incident"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "Total is the total number of tracked incidents (active and recently resolved).",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"

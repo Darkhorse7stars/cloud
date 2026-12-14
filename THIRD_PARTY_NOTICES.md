@@ -276,7 +276,7 @@ see [`NOTICE`](./NOTICE).
 | `gopkg.in/yaml.v3` | `v3.0.1` | Apache-2.0 / MIT | Copyright 2011-2016 Canonical Ltd.; Copyright (c) 2006-2011 Kirill Simonov |
 | `hanzo.ai/account` | `v0.3.4` | Apache-2.0 OR MIT | Copyright (c) 2026, Hanzo AI, Inc. |
 | `hanzo.ai/agent` | `v1.0.17` | MIT | Copyright (c) 2025 OpenAI; Copyright (c) 2025 Hanzo Industries, Inc |
-| `hanzo.ai/ai` | `v1.833.391` | Apache-2.0 | Copyright (c) 2022-2026 Hanzo AI, Inc.; Copyright 2023 The OpenAgent Authors. All Rights Reserved. |
+| `hanzo.ai/ai` | `v1.833.392` | Apache-2.0 | Copyright (c) 2022-2026 Hanzo AI, Inc.; Copyright 2023 The OpenAgent Authors. All Rights Reserved. |
 | `hanzo.ai/authz` | `v1.10.48` | Apache-2.0 | Copyright (c) The Casbin Organization |
 | `hanzo.ai/base` | `v1.5.112` | MIT | Copyright (c) 2022 - present, Gani Georgiev |
 | `hanzo.ai/cek` | `v0.2.12` | MIT | Copyright (c) 2026 Hanzo AI Inc. |
@@ -289,7 +289,7 @@ see [`NOTICE`](./NOTICE).
 | `hanzo.ai/iam` | `v1.34.208` | Apache-2.0 OR MIT | Copyright (c) 2024-2026 Hanzo AI, Inc. |
 | `hanzo.ai/money` | `v0.2.6` | Apache-2.0 OR MIT | Copyright (c) 2026, Hanzo AI, Inc. |
 | `hanzo.ai/namespace` | `v1.2.1` | MIT | Copyright (c) 2026 Hanzo AI Inc. |
-| `hanzo.ai/o11y` | `v1.5.101` | MIT | Copyright (c) 2020-present SigNoz Inc. |
+| `hanzo.ai/o11y` | `v1.5.102` | MIT | Copyright (c) 2020-present SigNoz Inc. |
 | `hanzo.ai/orm` | `v0.6.49` | MIT | Copyright (c) 2026 Hanzo AI Inc. |
 | `hanzo.ai/outbound` | `v1.0.1` | Apache-2.0 OR MIT | Copyright (c) 2026 Hanzo AI, Inc. |
 | `hanzo.ai/plugin` | `v0.1.2` | Apache-2.0 OR MIT (Hanzo AI) | Copyright (c) 2026 Hanzo AI, Inc. |

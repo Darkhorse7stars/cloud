@@ -29417,6 +29417,101 @@ components:
       - domain
       - authCode
       type: object
+    edge.CacheRule:
+      properties:
+        action:
+          description: Action identifies the cache rule action (e.g. "set_cache_settings").
+          type: string
+        action_parameters:
+          description: ActionParameters carries provider cache settings (TTL, cache
+            key, stale policy).
+        description:
+          description: Description is a human-readable summary of the rule.
+          type: string
+        enabled:
+          description: Enabled toggles the rule without removing it.
+          type: boolean
+        expression:
+          description: Expression is the edge filter expression (<= 4096 bytes).
+          type: string
+      type: object
+    edge.ProviderStatus:
+      properties:
+        capabilities:
+          items:
+            type: string
+          type: array
+        connected:
+          type: boolean
+        provider:
+          type: string
+      type: object
+    edge.ProvidersOut:
+      properties:
+        default:
+          type: string
+        providers:
+          items:
+            $ref: '#/components/schemas/edge.ProviderStatus'
+          type: array
+      type: object
+    edge.Result:
+      properties:
+        data: {}
+        provider:
+          type: string
+      type: object
+    edge.cacheRulesPutIn:
+      properties:
+        provider:
+          description: Provider optionally selects a specific connected edge provider
+            adapter.
+          type: string
+        rules:
+          description: Rules is the complete ordered list of cache rules to install
+            on the zone.
+          items:
+            $ref: '#/components/schemas/edge.CacheRule'
+          type: array
+        zone:
+          description: Zone is the edge zone identifier from the URL path.
+          type: string
+      type: object
+    edge.purgeIn:
+      properties:
+        files:
+          description: Files invalidates up to 30 exact URLs.
+          items:
+            type: string
+          type: array
+        provider:
+          description: Provider optionally selects a specific connected edge provider
+            adapter.
+          type: string
+        purge_everything:
+          description: Everything invalidates the entire zone edge cache.
+          type: boolean
+        zone:
+          description: Zone is the edge zone identifier from the URL path.
+          type: string
+      type: object
+    edge.tieredCacheSetIn:
+      properties:
+        provider:
+          description: Provider optionally selects a specific connected edge provider
+            adapter.
+          type: string
+        smart_topology:
+          description: SmartTopology toggles smart tiered cache topology when supported
+            by the provider.
+          type: boolean
+        value:
+          description: Value must be "on" or "off".
+          type: string
+        zone:
+          description: Zone is the edge zone identifier from the URL path.
+          type: string
+      type: object
     email.Choice:
       properties:
         provider:
@@ -54425,6 +54520,101 @@ components:
         warning:
           $ref: '#/components/schemas/o11y.QueryWarnData'
       type: object
+    o11y.Incident:
+      properties:
+        agent:
+          description: Agent names the responsible service agent assigned to remediate
+            this dependency.
+          type: string
+        alertName:
+          description: AlertName is the Alertmanager rule name that triggered the
+            incident.
+          type: string
+        dependency:
+          description: Dependency is the correlated root-cause dependency or subsystem
+            name.
+          type: string
+        fingerprint:
+          description: Fingerprint is the stable SHA-256 prefix uniquely identifying
+            this failure signature.
+          type: string
+        firstSeen:
+          description: FirstSeen is the UTC timestamp when this failure fingerprint
+            was first observed.
+          format: date-time
+          type: string
+        history:
+          description: History is the bounded ring of recent transitions and observations
+            for this incident.
+          items:
+            $ref: '#/components/schemas/o11y.IncidentEvent'
+          type: array
+        inboxCardId:
+          description: InboxCardID is the linked Hanzo Inbox to-do card identifier
+            when routed.
+          type: string
+        inboxStatus:
+          description: InboxStatus is the latest status reported by Hanzo Inbox for
+            the linked card.
+          type: string
+        lastNotified:
+          description: LastNotified is the UTC timestamp when an external notification
+            was last delivered.
+          format: date-time
+          type: string
+        lastSeen:
+          description: LastSeen is the UTC timestamp of the most recent observation
+            for this incident.
+          format: date-time
+          type: string
+        maxSeverity:
+          description: MaxSeverity is the highest severity reached during this incident's
+            lifetime.
+          type: string
+        occurrences:
+          description: Occurrences is the total number of firing observations folded
+            into this incident.
+          format: int64
+          type: integer
+        resolvedAt:
+          description: ResolvedAt is the UTC timestamp when the incident transitioned
+            to verified resolution.
+          format: date-time
+          type: string
+        severity:
+          description: Severity is the current severity level of the incident.
+          type: string
+        state:
+          description: State is the current lifecycle state of the incident ("firing"
+            or "resolved").
+          type: string
+        summary:
+          description: Summary is the most recent human-readable description of the
+            failure.
+          type: string
+      type: object
+    o11y.IncidentEvent:
+      properties:
+        action:
+          description: Action names the transition (open, escalated, reminder, duplicate,
+            resolved, or reopened).
+          type: string
+        at:
+          description: At is the UTC timestamp when this incident observation or transition
+            occurred.
+          format: date-time
+          type: string
+        receiver:
+          description: Receiver is the Alertmanager receiver that delivered the observation.
+          type: string
+        severity:
+          description: Severity is the alert severity carried by this observation.
+          type: string
+        summary:
+          description: Summary is the human-readable alert summary attached to this
+            observation.
+          type: string
+      type: object
     o11y.IncidentioConfig:
       properties:
         NotifierConfig:
@@ -54455,6 +54645,24 @@ components:
           description: URL to send POST request to.
         url_file:
           type: string
+      type: object
+    o11y.IncidentsOut:
+      properties:
+        active:
+          description: Active is the number of currently firing incidents.
+          format: int64
+          type: integer
+        incidents:
+          description: Incidents is the list of aggregated incidents ordered active-first
+            by recency.
+          items:
+            $ref: '#/components/schemas/o11y.Incident'
+          type: array
+        total:
+          description: Total is the total number of tracked incidents (active and
+            recently resolved).
+          format: int64
+          type: integer
       type: object
     o11y.IngestionKey:
       properties:
@@ -138068,6 +138276,390 @@ paths:
       x-app: domain
       x-public: true
       x-tool: true
+  /v1/edge/providers:
+    get:
+      description: |-
+        Lists registered Hanzo Edge provider adapters and reports which
+        ones have KMS credentials connected for the caller's org. Any org member may read.
+      operationId: get_edge_providers
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/edge.ProvidersOut'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Lists registered Hanzo Edge provider adapters and reports which ones
+        have KMS credentials connected for the caller's org.
+      tags:
+      - edge
+      x-app: edge
+      x-public: true
+      x-tool: true
+  /v1/edge/zones:
+    get:
+      description: |-
+        Lists the edge zones visible to the org's configured edge provider.
+        Any org member may read. DNS record management remains on /v1/dns.
+      operationId: get_edge_zones
+      parameters:
+      - description: Provider optionally selects a specific connected edge provider
+          adapter.
+        in: query
+        name: provider
+        required: false
+        schema:
+          type: string
+      - description: Page is the 1-based page number.
+        in: query
+        name: page
+        required: false
+        schema:
+          type: string
+      - description: PerPage bounds results per page.
+        in: query
+        name: per_page
+        required: false
+        schema:
+          type: string
+      - description: Name filters zones by domain name.
+        in: query
+        name: name
+        required: false
+        schema:
+          type: string
+      - description: Status filters zones by status (active, pending, etc.).
+        in: query
+        name: status
+        required: false
+        schema:
+          type: string
+      - description: Order and Direction control sorting.
+        in: query
+        name: order
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: direction
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/edge.Result'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Lists the edge zones visible to the org's configured edge provider.
+      tags:
+      - edge
+      x-app: edge
+      x-public: true
+      x-tool: true
+  /v1/edge/zones/{zone}:
+    get:
+      description: |-
+        Reads one edge zone from the org's configured edge provider. Any org
+        member may read.
+      operationId: get_edge_zones_by_zone
+      parameters:
+      - description: Zone is the edge zone identifier from the URL path.
+        in: path
+        name: zone
+        required: true
+        schema:
+          type: string
+      - description: Provider optionally selects a specific connected edge provider
+          adapter.
+        in: query
+        name: provider
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/edge.Result'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Reads one edge zone from the org's configured edge provider.
+      tags:
+      - edge
+      x-app: edge
+      x-public: true
+      x-tool: true
+  /v1/edge/zones/{zone}/analytics:
+    get:
+      description: |-
+        Reads traffic and cache analytics for an edge zone. Any org
+        member may read.
+      operationId: get_edge_zones_by_zone_analytics
+      parameters:
+      - description: Zone is the edge zone identifier from the URL path.
+        in: path
+        name: zone
+        required: true
+        schema:
+          type: string
+      - description: Provider optionally selects a specific connected edge provider
+          adapter.
+        in: query
+        name: provider
+        required: false
+        schema:
+          type: string
+      - description: Since and Until bound the analytics window.
+        in: query
+        name: since
+        required: false
+        schema:
+          type: string
+      - in: query
+        name: until
+        required: false
+        schema:
+          type: string
+      - description: Continuous requests only fully aggregated buckets.
+        in: query
+        name: continuous
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/edge.Result'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Reads traffic and cache analytics for an edge zone.
+      tags:
+      - edge
+      x-app: edge
+      x-public: true
+      x-tool: true
+  /v1/edge/zones/{zone}/cache-rules:
+    get:
+      description: |-
+        Reads a zone's active edge cache ruleset. Any org member
+        may read.
+      operationId: get_edge_zones_by_zone_cache-rules
+      parameters:
+      - description: Zone is the edge zone identifier from the URL path.
+        in: path
+        name: zone
+        required: true
+        schema:
+          type: string
+      - description: Provider optionally selects a specific connected edge provider
+          adapter.
+        in: query
+        name: provider
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/edge.Result'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Reads a zone's active edge cache ruleset.
+      tags:
+      - edge
+      x-app: edge
+      x-public: true
+      x-tool: true
+    put:
+      description: |-
+        Replaces a zone's edge cache ruleset using the org's
+        KMS-sealed edge credentials. Validates every rule fail-closed before calling
+        the provider. Requires org admin.
+      operationId: put_edge_zones_by_zone_cache-rules
+      parameters:
+      - description: Zone is the edge zone identifier from the URL path.
+        in: path
+        name: zone
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/edge.cacheRulesPutIn'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/edge.Result'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Replaces a zone's edge cache ruleset using the org's KMS-sealed edge
+        credentials.
+      tags:
+      - edge
+      x-app: edge
+      x-public: true
+      x-tool: true
+  /v1/edge/zones/{zone}/purge:
+    post:
+      description: |-
+        Invalidates edge cache entries for a zone (either purge_everything
+        or up to 30 explicit file URLs) using the org's KMS-sealed edge provider
+        credentials. Requires org admin.
+      operationId: post_edge_zones_by_zone_purge
+      parameters:
+      - description: Zone is the edge zone identifier from the URL path.
+        in: path
+        name: zone
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/edge.purgeIn'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/edge.Result'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Invalidates edge cache entries for a zone (either purge_everything
+        or up to 30 explicit file URLs) using the org's KMS-sealed edge provider credentials.
+      tags:
+      - edge
+      x-app: edge
+      x-public: true
+      x-tool: true
+  /v1/edge/zones/{zone}/tiered-cache:
+    get:
+      description: |-
+        Reads a zone's tiered edge caching setting. Any org
+        member may read.
+      operationId: get_edge_zones_by_zone_tiered-cache
+      parameters:
+      - description: Zone is the edge zone identifier from the URL path.
+        in: path
+        name: zone
+        required: true
+        schema:
+          type: string
+      - description: Provider optionally selects a specific connected edge provider
+          adapter.
+        in: query
+        name: provider
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/edge.Result'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Reads a zone's tiered edge caching setting.
+      tags:
+      - edge
+      x-app: edge
+      x-public: true
+      x-tool: true
+    patch:
+      description: |-
+        Toggles tiered edge caching (or smart topology) on a zone
+        using the org's KMS-sealed edge credentials. Requires org admin.
+      operationId: patch_edge_zones_by_zone_tiered-cache
+      parameters:
+      - description: Zone is the edge zone identifier from the URL path.
+        in: path
+        name: zone
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/edge.tieredCacheSetIn'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/edge.Result'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Toggles tiered edge caching (or smart topology) on a zone using the
+        org's KMS-sealed edge credentials.
+      tags:
+      - edge
+      x-app: edge
+      x-public: true
+      x-tool: true
   /v1/email:
     get:
       description: |-
@@ -170117,6 +170709,38 @@ paths:
       summary: Lists monitored hosts over a time range, each with its CPU, memory,
         I/O wait and 15-minute load, whether it is actively reporting, its OS and
         its attributes; filterable, groupable and paginated.
+      tags:
+      - o11y
+      x-app: o11y
+      x-public: true
+      x-tool: true
+  /v1/o11y/incidents:
+    get:
+      description: |-
+        Returns active and recently resolved aggregated observability
+        incidents grouped by unique failure fingerprint and correlated by dependency.
+      operationId: get_o11y_incidents
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/o11y.IncidentsOut'
+          description: ok
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Approval'
+          description: held for approval
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Returns active and recently resolved aggregated observability incidents
+        grouped by unique failure fingerprint and correlated by dependency.
       tags:
       - o11y
       x-app: o11y
@@ -211470,6 +212094,8 @@ tags:
 - description: 'Package domain is Hanzo Domains: search a name, see the price, buy
     it from your prepaid wallet.'
   name: domain
+- description: Package edge implements the Hanzo Edge control plane at /v1/edge.
+  name: edge
 - description: 'Package email is the org''s commercial mail: one message sent through
     the org''s own SES or SendGrid account (POST /v1/email), the ledger of every message
     and the provider events that report on it, kept in the org''s Base, and address

@@ -1,6 +1,6 @@
 {
-  "paths": 2285,
-  "operations": 3167,
+  "paths": 2293,
+  "operations": 3177,
   "products": {
     "account": 11,
     "ad": 7,
@@ -40,6 +40,7 @@
     "devices": 9,
     "dns": 12,
     "domain": 7,
+    "edge": 9,
     "email": 10,
     "engine": 6,
     "entitlement": 3,
@@ -83,7 +84,7 @@
     "network": 22,
     "node": 5,
     "notify": 6,
-    "o11y": 342,
+    "o11y": 343,
     "openapi": 17,
     "patent": 12,
     "patrol": 29,

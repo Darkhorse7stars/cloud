@@ -35,19 +35,24 @@ func TestLicenseAndNoticeFilesPresent(t *testing.T) {
 }
 
 func TestNoAGPLModulesInGoMod(t *testing.T) {
-	data, err := os.ReadFile("go.mod")
-	if err != nil {
-		t.Fatalf("read go.mod: %v", err)
-	}
-	content := string(data)
-	retired := []string{
+	forbidden := []string{
 		"github.com/hanzoai/dataroom",
 		"github.com/hanzoai/esign",
 		"github.com/hanzoai/captable",
+		"github.com/carmel/gooxml",
+		"github.com/hanzoai/otel-collector",
+		"github.com/ethereum/go-ethereum",
 	}
-	for _, mod := range retired {
-		if strings.Contains(content, mod) {
-			t.Errorf("go.mod contains retired AGPL module %q; clean-room native apps must not re-introduce it", mod)
+	for _, manifest := range []string{"go.mod", "go.sum"} {
+		data, err := os.ReadFile(manifest)
+		if err != nil {
+			t.Fatalf("read %s: %v", manifest, err)
+		}
+		content := string(data)
+		for _, mod := range forbidden {
+			if strings.Contains(content, mod) {
+				t.Errorf("%s contains forbidden AGPL/GPL module %q; clean-room native apps must not re-introduce it", manifest, mod)
+			}
 		}
 	}
 }
