@@ -47,7 +47,7 @@ func (f *fakeRelay) calls() []relaySeen {
 func startRelay(t *testing.T, f *fakeRelay) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/post" {
+		if r.URL.Path != "/api/public/v1/posts" {
 			http.NotFound(w, r)
 			return
 		}

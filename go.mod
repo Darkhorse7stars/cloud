@@ -95,7 +95,7 @@ require (
 	gopkg.in/yaml.v2 v2.4.0
 	gopkg.in/yaml.v3 v3.0.1
 	hanzo.ai/account v0.3.4
-	hanzo.ai/agent v1.0.17
+	hanzo.ai/agent v1.0.18
 	hanzo.ai/ai v1.833.392
 	hanzo.ai/authz v1.10.48
 	hanzo.ai/base v1.5.112
@@ -110,7 +110,7 @@ require (
 	hanzo.ai/iam v1.34.208
 	hanzo.ai/money v0.2.6
 	hanzo.ai/namespace v1.2.1
-	hanzo.ai/o11y v1.5.102
+	hanzo.ai/o11y v1.5.104
 	hanzo.ai/orm v0.6.49
 	hanzo.ai/outbound v1.0.1
 	hanzo.ai/reward v0.1.9
