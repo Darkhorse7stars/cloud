@@ -105,6 +105,14 @@ type fakeZT struct {
 	policies []map[string]any
 	removed  []string
 
+	// deny makes the controller refuse every create of a kind.
+	deny map[string]bool
+
+	// lose503 makes the controller answer 503 to that many creates of a kind
+	// ("configs", "services", "service-policies") AFTER committing them, as a
+	// controller does whose database sync outlasts its handler timeout.
+	lose503 map[string]int
+
 	// list401Once makes the FIRST /services list answer 401 (a stale session), to
 	// exercise the client's re-auth-and-retry-once path.
 	list401Once bool
@@ -118,6 +126,11 @@ func (f *fakeZT) accept(w http.ResponseWriter, r *http.Request, kind string) map
 		w.WriteHeader(http.StatusUnauthorized)
 		return nil
 	}
+	if f.deny[kind] {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"code":"INVALID_FIELD","message":"refused"}}`))
+		return nil
+	}
 	var body map[string]any
 	if json.NewDecoder(r.Body).Decode(&body) != nil {
 		w.WriteHeader(http.StatusBadRequest)
@@ -128,6 +141,49 @@ func (f *fakeZT) accept(w http.ResponseWriter, r *http.Request, kind string) map
 	}
 	f.created[kind] = append(f.created[kind], body)
 	return body
+}
+
+// held reports whether a kind already has an object by that name, and answers
+// the way the controller does when it does: 400, the one sentence it says of
+// every refused document, and the cause that tells which field and why.
+func held(w http.ResponseWriter, items []map[string]any, name any) bool {
+	if !slices.ContainsFunc(items, func(m map[string]any) bool { return m["name"] == name }) {
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusBadRequest)
+	_, _ = fmt.Fprintf(w, `{"error":{"code":"COULD_NOT_VALIDATE","message":"The supplied request contains an invalid document or no valid accept content were available, see cause","cause":{"field":"name","reason":"name must be unique","value":%q}}}`, name)
+	return true
+}
+
+// commit answers a create: 201, or — for a kind a test made lose its answer —
+// 503, the object already committed.
+func (f *fakeZT) commit(w http.ResponseWriter, kind, id string) {
+	if f.lose503[kind] > 0 {
+		f.lose503[kind]--
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":{"code":"UNHANDLED","message":"The requested operation took too much time to reply"}}`))
+		return
+	}
+	writeCreated(w, id)
+}
+
+// named is the one filter cloud sends a kind: name="<name>".
+func named(r *http.Request, items []map[string]any) []map[string]any {
+	lit, ok := strings.CutPrefix(r.URL.Query().Get("filter"), "name=")
+	if !ok {
+		return items
+	}
+	var name string
+	_ = json.Unmarshal([]byte(lit), &name)
+	var out []map[string]any
+	for _, m := range items {
+		if m["name"] == name {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 func writeCreated(w http.ResponseWriter, id string) {
@@ -187,7 +243,7 @@ func (f *fakeZT) server(t *testing.T) *httptest.Server {
 	mux.HandleFunc(mgmtBase+"/services", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			body := f.accept(w, r, "services")
-			if body == nil {
+			if body == nil || held(w, f.services, body["name"]) {
 				return
 			}
 			id := fmt.Sprintf("svc-%d", len(f.created["services"]))
@@ -199,7 +255,7 @@ func (f *fakeZT) server(t *testing.T) *httptest.Server {
 				"encryptionRequired": body["encryptionRequired"],
 				"configs":            body["configs"],
 			})
-			writeCreated(w, id)
+			f.commit(w, "services", id)
 			return
 		}
 		if r.Header.Get(sessionHeader) == "" {
@@ -212,7 +268,7 @@ func (f *fakeZT) server(t *testing.T) *httptest.Server {
 			return
 		}
 		f.listCalls++
-		writePage(w, f.services)
+		writePage(w, named(r, f.services))
 	})
 
 	mux.HandleFunc(mgmtBase+"/identities", func(w http.ResponseWriter, r *http.Request) {
@@ -290,18 +346,26 @@ func (f *fakeZT) server(t *testing.T) *httptest.Server {
 	})
 
 	mux.HandleFunc(mgmtBase+"/configs", func(w http.ResponseWriter, r *http.Request) {
-		if body := f.accept(w, r, "configs"); body != nil {
+		if r.Method == http.MethodGet {
+			writePage(w, named(r, f.configs))
+			return
+		}
+		if body := f.accept(w, r, "configs"); body != nil && !held(w, f.configs, body["name"]) {
 			id := fmt.Sprintf("cfg-%d", len(f.created["configs"]))
 			f.configs = append(f.configs, map[string]any{"id": id, "name": body["name"]})
-			writeCreated(w, id)
+			f.commit(w, "configs", id)
 		}
 	})
 
 	mux.HandleFunc(mgmtBase+"/service-policies", func(w http.ResponseWriter, r *http.Request) {
-		if body := f.accept(w, r, "service-policies"); body != nil {
+		if r.Method == http.MethodGet {
+			writePage(w, named(r, f.policies))
+			return
+		}
+		if body := f.accept(w, r, "service-policies"); body != nil && !held(w, f.policies, body["name"]) {
 			id := fmt.Sprintf("pol-%d", len(f.created["service-policies"]))
 			f.policies = append(f.policies, map[string]any{"id": id, "name": body["name"], "serviceRoles": body["serviceRoles"]})
-			writeCreated(w, id)
+			f.commit(w, "service-policies", id)
 		}
 	})
 
@@ -338,6 +402,18 @@ func (f *fakeZT) server(t *testing.T) *httptest.Server {
 				}
 			}
 			writePage(w, out)
+		case r.Method == http.MethodPut && len(parts) == 2:
+			body := f.accept(w, r, "replaced-"+parts[0])
+			if body == nil {
+				return
+			}
+			items := map[string][]map[string]any{"services": f.services, "configs": f.configs, "service-policies": f.policies}[parts[0]]
+			if i := slices.IndexFunc(items, func(m map[string]any) bool { return m["id"] == parts[1] }); i >= 0 {
+				for k, v := range body {
+					items[i][k] = v
+				}
+			}
+			_, _ = w.Write([]byte(`{"data":{}}`))
 		case r.Method == http.MethodDelete && len(parts) == 2:
 			byID := func(m map[string]any) bool { return m["id"] == parts[1] }
 			switch parts[0] {

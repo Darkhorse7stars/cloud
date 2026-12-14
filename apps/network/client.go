@@ -36,6 +36,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -134,11 +135,15 @@ type ztAuth struct {
 	} `json:"data"`
 }
 
-// ztError is the controller's failure envelope (non-2xx). The message is surfaced verbatim.
+// ztError is the controller's failure envelope (non-2xx). The message is
+// surfaced verbatim, and with it the cause: the message of a rejected write is
+// the same sentence for every field it can reject ("invalid document ... see
+// cause"), and only the cause names which field and why.
 type ztError struct {
 	Error struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
+		Code    string          `json:"code"`
+		Message string          `json:"message"`
+		Cause   json.RawMessage `json:"cause"`
 	} `json:"error"`
 }
 
@@ -300,12 +305,40 @@ func listAll[T any](cl *client, ctx context.Context, path string) ([]T, error) {
 	return out, nil
 }
 
-// ztErrMsg extracts the controller's error message for an honest upstream error, falling
-// back to a bounded snippet of the raw body.
+// ztErrMsg extracts the controller's error message, and its cause, for an
+// honest upstream error, falling back to a bounded snippet of the raw body.
 func ztErrMsg(raw []byte) string {
 	var e ztError
-	if json.Unmarshal(raw, &e) == nil && strings.TrimSpace(e.Error.Message) != "" {
-		return e.Error.Message
+	if json.Unmarshal(raw, &e) != nil || strings.TrimSpace(e.Error.Message) == "" {
+		return text.Cut(strings.TrimSpace(string(raw)), 200)
 	}
-	return text.Cut(strings.TrimSpace(string(raw)), 200)
+	msg := strings.TrimSpace(e.Error.Message)
+	var c struct {
+		Field  string `json:"field"`
+		Reason string `json:"reason"`
+	}
+	switch {
+	case len(e.Error.Cause) == 0 || string(e.Error.Cause) == "null":
+	case json.Unmarshal(e.Error.Cause, &c) == nil && c.Reason != "":
+		msg += ": " + c.Reason
+	default:
+		msg += ": " + text.Cut(string(e.Error.Cause), 200)
+	}
+	return msg
+}
+
+// taken reports whether a create was refused because its name already belongs
+// to another object — what the controller says, as a 400, of a unique name.
+func taken(err error) bool {
+	var h *zip.HTTPError
+	return errors.As(err, &h) && h.Status == http.StatusBadRequest && strings.Contains(h.Msg, "must be unique")
+}
+
+// transient reports whether the controller failed to answer rather than
+// refusing the request: it timed out (503, 504) or could not be reached (502).
+// A write that timed out may still have committed.
+func transient(err error) bool {
+	var h *zip.HTTPError
+	return errors.As(err, &h) && (h.Status == http.StatusBadGateway ||
+		h.Status == http.StatusServiceUnavailable || h.Status == http.StatusGatewayTimeout)
 }

@@ -637,3 +637,73 @@ func TestAKeyNamedLikeAnApplicationHoldsNoIdentity(t *testing.T) {
 		t.Fatalf("the application's ensure: %d (%s), want its own identity", code, body)
 	}
 }
+
+// A write the controller commits but does not answer in time comes back 503.
+// Publishing must neither fail on it nor, trying again, trip over the name the
+// first try took: the retry finds the object and goes on.
+func TestPublishSurvivesAControllerThatCommitsAndTimesOut(t *testing.T) {
+	f := &fakeZT{lose503: map[string]int{"configs": 1, "services": 1, "service-policies": 1}}
+	app := mountApp(t, f)
+
+	code, body := send(t, app, http.MethodPost, "/v1/network/services", "acme",
+		`{"name":"git-ssh","host":"10.0.0.57","port":2222}`)
+	if code != http.StatusCreated {
+		t.Fatalf("publish want 201, got %d (%s)", code, body)
+	}
+	if len(f.configs) != 2 || len(f.services) != 1 || len(f.policies) != 2 {
+		t.Fatalf("each object must exist once: %d configs, %d services, %d policies", len(f.configs), len(f.services), len(f.policies))
+	}
+	var v publishedView
+	if err := json.Unmarshal(body, &v); err != nil || v.ID != f.services[0]["id"] {
+		t.Fatalf("answered id %q is not the service the controller holds (%v)", v.ID, f.services)
+	}
+}
+
+// What an attempt leaves behind — configs whose unwind never finished — must
+// not make every later publish of the name a 400.
+func TestPublishAdoptsWhatAnEarlierAttemptLeft(t *testing.T) {
+	f := &fakeZT{configs: []map[string]any{
+		{"id": "old-host", "name": "git-ssh.acme-host"},
+		{"id": "old-intercept", "name": "git-ssh.acme-intercept"},
+	}}
+	app := mountApp(t, f)
+
+	code, body := send(t, app, http.MethodPost, "/v1/network/services", "acme",
+		`{"name":"git-ssh","host":"10.0.0.57","port":2222}`)
+	if code != http.StatusCreated {
+		t.Fatalf("publish want 201, got %d (%s)", code, body)
+	}
+	if len(f.configs) != 2 {
+		t.Fatalf("the leftovers are the configs, not two more beside them: %v", f.configs)
+	}
+	host, _ := f.created["replaced-configs"][0]["data"].(map[string]any)
+	if host["address"] != "10.0.0.57" || host["port"] != float64(2222) {
+		t.Fatalf("the leftover must say what this publish says: %v", f.created["replaced-configs"])
+	}
+
+	// A failure later on unwinds what this call made and leaves the adopted
+	// objects, which an earlier call owned.
+	f2 := &fakeZT{deny: map[string]bool{"services": true}, configs: []map[string]any{{"id": "old-host", "name": "git-ssh.acme-host"}}}
+	app2 := mountApp(t, f2)
+	if code, _ := send(t, app2, http.MethodPost, "/v1/network/services", "acme",
+		`{"name":"git-ssh","host":"10.0.0.57","port":2222}`); code != http.StatusBadRequest {
+		t.Fatalf("a refused service want 400, got %d", code)
+	}
+	if !slices.ContainsFunc(f2.configs, func(m map[string]any) bool { return m["id"] == "old-host" }) {
+		t.Fatalf("the adopted config was deleted by the unwind: %v", f2.configs)
+	}
+	if slices.ContainsFunc(f2.configs, func(m map[string]any) bool { return m["name"] == "git-ssh.acme-intercept" }) {
+		t.Fatalf("the config this call made was left behind: %v", f2.configs)
+	}
+}
+
+// The controller says why it refused a document only in the cause.
+func TestUpstreamErrorNamesTheCause(t *testing.T) {
+	raw := []byte(`{"error":{"code":"COULD_NOT_VALIDATE","message":"The supplied request contains an invalid document","cause":{"field":"name","reason":"name must be unique","value":"x"}}}`)
+	if got := ztErrMsg(raw); !strings.HasSuffix(got, ": name must be unique") {
+		t.Fatalf("cause missing from %q", got)
+	}
+	if got := ztErrMsg([]byte(`{"error":{"message":"nope"}}`)); got != "nope" {
+		t.Fatalf("no cause, no suffix: %q", got)
+	}
+}

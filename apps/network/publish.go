@@ -25,7 +25,9 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/authz"
@@ -100,25 +102,27 @@ func (o ops) publishService(ctx context.Context, in *serviceIn) (*publishedView,
 	fqn := scoped(name, org)
 	dns := fqn + ztDNSSuffix
 
-	// Everything made so far, newest first, so a failure part-way unwinds to
-	// nothing rather than leaving a service with half its policies.
+	// Everything THIS request made, newest first, so a failure part-way unwinds
+	// to nothing rather than leaving a service with half its policies. The
+	// unwind outlives the request: a caller that gave up is the one who left it
+	// half done.
 	var made []string
 	undo := func() {
+		ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), undoWithin)
+		defer stop()
 		for _, m := range slices.Backward(made) {
 			_, _ = s.State.cl.call(ctx, http.MethodDelete, m, "", nil)
 		}
 	}
 	create := func(path string, body map[string]any) (string, error) {
-		raw, err := s.State.cl.call(ctx, http.MethodPost, path, "", body)
+		id, fresh, err := s.State.cl.write(ctx, path, body)
 		if err != nil {
 			return "", err
 		}
-		var c ztCreated
-		if err := json.Unmarshal(raw, &c); err != nil || c.Data.ID == "" {
-			return "", zip.Errorf(http.StatusBadGateway, "zt: create %s returned no id", path)
+		if fresh {
+			made = append(made, path+"/"+url.PathEscape(id))
 		}
-		made = append(made, path+"/"+url.PathEscape(c.Data.ID))
-		return c.Data.ID, nil
+		return id, nil
 	}
 
 	hostCfg, err := create("/configs", map[string]any{
@@ -168,6 +172,73 @@ func (o ops) publishService(ctx context.Context, in *serviceIn) (*publishedView,
 	}
 
 	return &publishedView{ID: svcID, Name: name, DNS: dns}, nil
+}
+
+// How a write that the controller did not answer is tried again, and how long
+// an unwind may take. The controller answers a write only after it has synced
+// its database, so a loaded disk makes it answer 503 for a write it then
+// commits.
+const (
+	writeTries = 3
+	writePause = 250 * time.Millisecond
+	undoWithin = 30 * time.Second
+)
+
+// write makes the object named in body exist at path, answering its id and
+// whether this call created it. It is what makes publishing repeatable: a name
+// the controller already holds — left by an attempt that timed out after the
+// controller committed, or by an unwind that could not finish — is replaced
+// by what body says rather than refused as a duplicate, and a write the
+// controller did not answer is tried again, since the retry then finds it.
+func (cl *client) write(ctx context.Context, path string, body map[string]any) (id string, fresh bool, err error) {
+	for try := range writeTries {
+		if try > 0 {
+			select {
+			case <-ctx.Done():
+				return "", false, err
+			case <-time.After(writePause * time.Duration(try)):
+			}
+		}
+		var raw []byte
+		if raw, err = cl.call(ctx, http.MethodPost, path, "", body); err == nil {
+			var c ztCreated
+			if json.Unmarshal(raw, &c) != nil || c.Data.ID == "" {
+				return "", false, zip.Errorf(http.StatusBadGateway, "zt: create %s returned no id", path)
+			}
+			return c.Data.ID, true, nil
+		}
+		if taken(err) {
+			id, err = cl.replace(ctx, path, body)
+			if err == nil {
+				return id, false, nil
+			}
+		}
+		if !transient(err) {
+			return "", false, err
+		}
+	}
+	return "", false, err
+}
+
+// replace overwrites the object at path that holds body's name with body.
+func (cl *client) replace(ctx context.Context, path string, body map[string]any) (string, error) {
+	name, _ := body["name"].(string)
+	raw, err := cl.get(ctx, path, url.Values{"filter": {"name=" + strconv.Quote(name)}}.Encode())
+	if err != nil {
+		return "", err
+	}
+	var pg ztPage[ztNamed]
+	if err := json.Unmarshal(raw, &pg); err != nil {
+		return "", zip.Errorf(http.StatusBadGateway, "zt: decode %s: %v", path, err)
+	}
+	if i := slices.IndexFunc(pg.Data, func(n ztNamed) bool { return n.Name == name }); i >= 0 {
+		id := pg.Data[i].ID
+		if _, err := cl.call(ctx, http.MethodPut, path+"/"+url.PathEscape(id), "", body); err != nil {
+			return "", err
+		}
+		return id, nil
+	}
+	return "", zip.Errorf(http.StatusBadGateway, "zt: %s names %q, which it does not list", path, name)
 }
 
 // own makes sure, once per process, that the cloud's own identity carries the
