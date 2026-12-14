@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	luxlog "github.com/luxfi/log"
@@ -31,8 +33,15 @@ const (
 	class = "dev"
 	// Port is where the Dev server listens inside the cell.
 	Port = "3773"
-	// ready bounds the wait for the server to listen.
+	// ready bounds the wait for the server to listen inside the cell.
 	ready = 60 * time.Second
+	// execHeadroom keeps SandboxRun's deadline strictly past the shell's wait loop
+	// so the script always finishes and prints /tmp/dev.log on stderr instead of
+	// being cut off mid-wait by exec context cancellation (HTTP 502).
+	execHeadroom = 15 * time.Second
+	// logTailTimeout bounds the best-effort fallback read of /tmp/dev.log when the
+	// start script exits non-zero with empty stderr or exec times out.
+	logTailTimeout = 5 * time.Second
 )
 
 // Socket is where the Dev server listens for ZAP inside the cell. The cloud pod
@@ -44,19 +53,48 @@ const Socket = "/tmp/hanzo-dev/zap.sock"
 // argument, never spliced into the line. One idempotent script, so a resumed cell
 // and a fresh one take the same path.
 //
+// An atomic lock directory (/tmp/hanzo-dev/start.lock) prevents concurrent callers
+// across replicas from spawning duplicate hanzo-dev processes or truncating
+// /tmp/dev.log while a first boot is still running; /tmp/hanzo-dev/exit detects
+// early crashes without waiting out the full 60s loop.
+//
 // $2 is the issuer of the token the person signed in with. Dev checks every bearer on
 // its stream itself, against ONE issuer (HANZO_DEV_IAM_ISSUER, defaulting to its
 // brand's hanzo.ai), and a person signed in via a sibling AlsoIssuers origin holds a token naming that one:
 // the cell refused every such stream with an empty 401 (#907). A cell already running
 // keeps the issuer it started with; ending the session starts the next one afresh.
 const start = `mkdir -p /tmp/hanzo-dev
-[ -S ` + Socket + ` ] || {
+if [ -f /tmp/hanzo-dev/exit ]; then
+  rm -f ` + Socket + ` /tmp/hanzo-dev/exit
+  rmdir /tmp/hanzo-dev/start.lock 2>/dev/null || true
+fi
+if [ ! -S ` + Socket + ` ]; then
   command -v hanzo-dev >/dev/null 2>&1 || { echo "hanzo-dev is not installed in this cell" >&2; exit 127; }
-  env HANZO_DEV_ZAP_SOCKET=` + Socket + ` HANZO_DEV_ZAP_PRINCIPAL="$1" ${2:+"HANZO_DEV_IAM_ISSUER=$2"} ${3:+"HANZO_DEV_IAM_CLIENT_ID=$3"} \
-    nohup hanzo-dev serve --host 127.0.0.1 --port ` + Port + ` --no-browser >/tmp/dev.log 2>&1 &
-}
-for i in $(seq 1 60); do [ -S ` + Socket + ` ] && exit 0; sleep 1; done
-tail -n 20 /tmp/dev.log >&2; exit 1`
+  if mkdir /tmp/hanzo-dev/start.lock 2>/dev/null; then
+    rm -f /tmp/hanzo-dev/exit
+    (
+      trap '' HUP
+      env HANZO_DEV_ZAP_SOCKET=` + Socket + ` HANZO_DEV_ZAP_PRINCIPAL="$1" ${2:+"HANZO_DEV_IAM_ISSUER=$2"} ${3:+"HANZO_DEV_IAM_CLIENT_ID=$3"} \
+        nohup hanzo-dev serve --host 127.0.0.1 --port ` + Port + ` --no-browser </dev/null >>/tmp/dev.log 2>&1
+      echo $? >/tmp/hanzo-dev/exit
+    ) </dev/null >/dev/null 2>&1 &
+  fi
+fi
+for i in $(seq 1 60); do
+  [ -S ` + Socket + ` ] && { rmdir /tmp/hanzo-dev/start.lock 2>/dev/null || true; exit 0; }
+  [ -f /tmp/hanzo-dev/exit ] && break
+  sleep 1
+done
+rmdir /tmp/hanzo-dev/start.lock 2>/dev/null || true
+out=$(tail -n 20 /tmp/dev.log 2>/dev/null)
+if [ -n "$out" ]; then
+  printf '%s\n' "$out" >&2
+elif [ -f /tmp/hanzo-dev/exit ]; then
+  printf 'hanzo-dev exited with status %s (no output in /tmp/dev.log)\n' "$(cat /tmp/hanzo-dev/exit 2>/dev/null)" >&2
+else
+  echo "hanzo-dev did not bind ` + Socket + ` within 60s (no output in /tmp/dev.log)" >&2
+fi
+exit 1`
 
 // Execution routes where a session runs and which credential backs its model calls
 // (HIP-1350).
@@ -350,6 +388,51 @@ func callerBearer(ctx context.Context) string {
 	return ""
 }
 
+type cellLock struct {
+	ch   chan struct{}
+	refs int
+}
+
+var (
+	cellLocksMu sync.Mutex
+	cellLocks   = map[string]*cellLock{}
+)
+
+// lockCell serializes takeCell for one (org, project) within a process so
+// concurrent POST /v1/dev/sessions for the same person and thread do not race on
+// leasing or starting hanzo-dev, and a timed-out starter cannot end the cell out
+// from under a sibling request waiting on it.
+func lockCell(ctx context.Context, key string) (func(), error) {
+	cellLocksMu.Lock()
+	l := cellLocks[key]
+	if l == nil {
+		l = &cellLock{ch: make(chan struct{}, 1)}
+		cellLocks[key] = l
+	}
+	l.refs++
+	cellLocksMu.Unlock()
+
+	releaseRef := func() {
+		cellLocksMu.Lock()
+		l.refs--
+		if l.refs == 0 && cellLocks[key] == l {
+			delete(cellLocks, key)
+		}
+		cellLocksMu.Unlock()
+	}
+
+	select {
+	case l.ch <- struct{}{}:
+		return func() {
+			<-l.ch
+			releaseRef()
+		}, nil
+	case <-ctx.Done():
+		releaseRef()
+		return nil, ctx.Err()
+	}
+}
+
 // startCellDaemon ensures hanzo-dev serve is listening on Socket inside cellID,
 // pinned to account ("<owner>/<name>") and issuer. Invoked both when a cell is
 // first taken and when a parked cell is resumed, since SandboxPark terminates the
@@ -358,15 +441,56 @@ func startCellDaemon(cctx context.Context, cellID, account, issuer, clientID str
 	ran, err := sandboxpeer.SandboxRun(cctx, &client.RunIn{
 		ID:         cellID,
 		Argv:       []string{"sh", "-c", start, "sh", account, issuer, clientID},
-		TimeoutSec: int(ready / time.Second),
+		TimeoutSec: int((ready + execHeadroom) / time.Second),
 	})
 	if err != nil {
-		return err
+		if errors.Is(err, context.Canceled) {
+			return err
+		}
+		var he *zip.HTTPError
+		if errors.As(err, &he) && he.Status >= 400 && he.Status < 500 {
+			return err
+		}
+		detail := err.Error()
+		if tail := readCellDevLog(cctx, cellID); tail != "" {
+			detail = detail + ": " + tail
+		}
+		return zip.Errorf(http.StatusServiceUnavailable, "dev: the server did not start in the cell: %s", detail)
 	}
 	if ran.ExitCode != 0 {
-		return zip.Errorf(http.StatusServiceUnavailable, "dev: the server did not start in the cell: %s", strings.TrimSpace(ran.Stderr))
+		detail := strings.TrimSpace(ran.Stderr)
+		if detail == "" {
+			detail = strings.TrimSpace(ran.Stdout)
+		}
+		if detail == "" {
+			detail = readCellDevLog(cctx, cellID)
+		}
+		if detail == "" {
+			detail = fmt.Sprintf("exit code %d (no output in /tmp/dev.log)", ran.ExitCode)
+		}
+		return zip.Errorf(http.StatusServiceUnavailable, "dev: the server did not start in the cell: %s", detail)
 	}
 	return nil
+}
+
+// readCellDevLog does a short best-effort tail of /tmp/dev.log when the start
+// script failed without stderr (for example killed externally or exec timed out)
+// so the 503 diagnostic is never blank.
+func readCellDevLog(cctx context.Context, cellID string) string {
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(cctx), logTailTimeout)
+	defer cancel()
+	ran, err := sandboxpeer.SandboxRun(lctx, &client.RunIn{
+		ID:         cellID,
+		Argv:       []string{"sh", "-c", "tail -n 20 /tmp/dev.log 2>/dev/null || true"},
+		TimeoutSec: int(logTailTimeout / time.Second),
+	})
+	if err != nil {
+		return ""
+	}
+	if out := strings.TrimSpace(ran.Stdout); out != "" {
+		return out
+	}
+	return strings.TrimSpace(ran.Stderr)
 }
 
 // takeCell leases a person's cell, or finds the one they hold, and starts Dev in it
@@ -387,6 +511,12 @@ func startCellDaemon(cctx context.Context, cellID, account, issuer, clientID str
 // needs to read.
 func takeCell(ctx context.Context, account, issuer, bearer, subject, thread string) (*client.Leased, error) {
 	proj := project(subject, thread)
+	org, _ := cloud.Tenant(ctx)
+	unlock, err := lockCell(ctx, org+"/"+proj)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	held, err := sandboxpeer.SandboxAttach(ctx, &client.AttachIn{Project: proj})
 	if err != nil {
 		return nil, err

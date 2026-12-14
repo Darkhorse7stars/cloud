@@ -7,7 +7,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -413,5 +416,125 @@ func TestResumingAParkedCellRestartsTheDevServer(t *testing.T) {
 	failDaemon = true
 	if code, b := asWith(t, app, "u_alice", http.MethodPost, "/v1/dev/sessions/"+opened.ID+"/resume", "", headers); code != http.StatusServiceUnavailable || !strings.Contains(string(b), "hanzo-dev failed on resume") {
 		t.Fatalf("resume when daemon fails = %d %s, want 503 with reason", code, b)
+	}
+}
+
+func TestStartScriptIsValidPOSIXAndHasLockAndTimeoutHeadroom(t *testing.T) {
+	if out, err := exec.Command("sh", "-n", "-c", start).CombinedOutput(); err != nil {
+		t.Fatalf("start script failed sh -n syntax check: %v\n%s", err, out)
+	}
+	if execHeadroom <= 0 {
+		t.Fatalf("execHeadroom = %v, want > 0 so SandboxRun never cancels before the shell loop finishes", execHeadroom)
+	}
+	for _, want := range []string{
+		"/tmp/hanzo-dev/start.lock",
+		"/tmp/hanzo-dev/exit",
+		"</dev/null >>/tmp/dev.log 2>&1",
+		"tail -n 20 /tmp/dev.log",
+	} {
+		if !strings.Contains(start, want) {
+			t.Errorf("start script missing %q", want)
+		}
+	}
+}
+
+func TestStartCellDaemonNeverReturnsBlank503(t *testing.T) {
+	t.Run("falls back to /tmp/dev.log tail when start exits non-zero with empty stderr", func(t *testing.T) {
+		p := planetest.ServeSandboxes(t)
+		p.Other = func(_ string, argv []string) client.Ran {
+			if len(argv) > 2 && strings.Contains(argv[2], "hanzo-dev serve") {
+				return client.Ran{ExitCode: 137}
+			}
+			if len(argv) > 2 && strings.Contains(argv[2], "tail -n 20 /tmp/dev.log") {
+				return client.Ran{ExitCode: 0, Stdout: "Error: listen EADDRINUSE 127.0.0.1:3773\n"}
+			}
+			return client.Ran{}
+		}
+		app := mount(t)
+		code, b := as(t, app, "u_bob", http.MethodPost, "/v1/dev/sessions", "")
+		if code != http.StatusServiceUnavailable || !strings.Contains(string(b), "EADDRINUSE") {
+			t.Fatalf("got %d %s, want 503 containing fallback dev.log tail", code, b)
+		}
+	})
+
+	t.Run("includes exit code when both stderr and /tmp/dev.log are empty", func(t *testing.T) {
+		p := planetest.ServeSandboxes(t)
+		p.Other = func(_ string, argv []string) client.Ran {
+			if len(argv) > 2 && strings.Contains(argv[2], "hanzo-dev serve") {
+				return client.Ran{ExitCode: 137}
+			}
+			return client.Ran{}
+		}
+		app := mount(t)
+		code, b := as(t, app, "u_bob", http.MethodPost, "/v1/dev/sessions", "")
+		if code != http.StatusServiceUnavailable || !strings.Contains(string(b), "exit code 137") {
+			t.Fatalf("got %d %s, want 503 naming exit code 137 rather than blank reason", code, b)
+		}
+	})
+}
+
+func TestConcurrentSessionCreatesSerializePerPersonAndThread(t *testing.T) {
+	p := planetest.ServeSandboxes(t)
+	var inFlight, maxInFlight atomic.Int32
+	startedFirst := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var calls atomic.Int32
+
+	p.Other = func(_ string, argv []string) client.Ran {
+		if len(argv) > 2 && strings.Contains(argv[2], "hanzo-dev serve") {
+			cur := inFlight.Add(1)
+			for {
+				prev := maxInFlight.Load()
+				if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			defer inFlight.Add(-1)
+			if calls.Add(1) == 1 {
+				close(startedFirst)
+				<-releaseFirst
+			}
+		}
+		return client.Ran{}
+	}
+
+	app := mount(t)
+	var (
+		wg          sync.WaitGroup
+		codeA, codeB int
+		bodyA, bodyB []byte
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		codeA, bodyA = as(t, app, "u_alice", http.MethodPost, "/v1/dev/sessions", "")
+	}()
+	<-startedFirst
+	go func() {
+		defer wg.Done()
+		codeB, bodyB = as(t, app, "u_alice", http.MethodPost, "/v1/dev/sessions", "")
+	}()
+	time.Sleep(50 * time.Millisecond)
+	close(releaseFirst)
+	wg.Wait()
+
+	if codeA != http.StatusCreated || codeB != http.StatusCreated {
+		t.Fatalf("concurrent creates = (%d %s) and (%d %s), want both 201", codeA, bodyA, codeB, bodyB)
+	}
+	var sa, sb Session
+	if err := json.Unmarshal(bodyA, &sa); err != nil {
+		t.Fatalf("decode A: %v", err)
+	}
+	if err := json.Unmarshal(bodyB, &sb); err != nil {
+		t.Fatalf("decode B: %v", err)
+	}
+	if sa.ID == "" || sa.ID != sb.ID {
+		t.Fatalf("concurrent creates returned different cells: %q vs %q", sa.ID, sb.ID)
+	}
+	if p.Live() != 1 {
+		t.Fatalf("live cells = %d, want 1", p.Live())
+	}
+	if got := maxInFlight.Load(); got != 1 {
+		t.Fatalf("max concurrent startCellDaemon calls for same cell = %d, want 1", got)
 	}
 }
