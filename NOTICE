@@ -1,0 +1,718 @@
+Hanzo Cloud (OSS Core)
+Copyright (c) 2026 Hanzo AI, Inc.
+
+Dual-licensed under Apache-2.0 OR MIT (see LICENSE, LICENSE-APACHE, LICENSE-MIT).
+
+================================================================================
+CLEAN-ROOM & ENTERPRISE BOUNDARY STATEMENT
+================================================================================
+
+- apps/dataroom, apps/esign, and apps/captable are clean-room native Go
+  implementations authored by Hanzo AI, Inc. with zero AGPLv3 source code or
+  third-party AGPLv3 bundles.
+- apps/o11y imports only MIT-licensed hanzo.ai/o11y community packages. Zero
+  source-available enterprise packages (hanzo.ai/o11y/ee or
+  hanzo.ai/o11y/cmd/enterprise) are imported or redistributed.
+
+================================================================================
+SEPARATELY-LICENSED MODULES
+================================================================================
+
+While Hanzo Cloud (OSS Core) itself is dual-licensed under Apache-2.0 OR MIT,
+the compiled ./cmd/cloud/... binary incorporates the following separately-
+licensed upstream modules, each governed by its own license terms:
+
+1. Lux Industries Modules — Lux Ecosystem License v1.2
+   (Free for Authorized Networks and Research Use; commercial license required
+   outside Authorized Networks — see each module's LICENSE file.)
+   - github.com/luxfi/consensus (v1.36.95)
+   - github.com/luxfi/corona (v0.10.4)
+   - github.com/luxfi/crypto (v1.20.10)
+   - github.com/luxfi/kms (v1.12.27)
+   - github.com/luxfi/lattice/v7 (v7.1.7)
+   - github.com/luxfi/threshold (v1.12.16)
+
+2. Lux Geth — LGPL-3.0 (library) / GPL-3.0 (CLI) / BSD-3-Clause (Lux additions)
+   - github.com/luxfi/geth (v1.20.3)
+     Includes software from go-ethereum (https://github.com/ethereum/go-ethereum),
+     Copyright 2013-2025 The go-ethereum Authors. Library files retain GNU Lesser
+     General Public License v3.0 (LGPL-3.0); standalone CLI binaries retain GPL-3.0.
+     See verbatim upstream NOTICE below.
+
+3. HashiCorp Golang LRU — Mozilla Public License 2.0 (MPL-2.0)
+   - github.com/hashicorp/golang-lru/v2 (v2.0.7)
+     Copyright (c) 2014 HashiCorp, Inc.
+     Subject to MPL-2.0 file-level copyleft; consumed as an unmodified upstream
+     module.
+
+================================================================================
+UPSTREAM APACHE-2.0 SECTION 4(d) AND THIRD-PARTY ATTRIBUTION NOTICES
+================================================================================
+
+The following verbatim attribution notices are preserved from all compiled Go
+modules in ./cmd/cloud/... that distribute an upstream NOTICE file (27 modules
+across 24 distinct notice texts). Identical upstream notices (such as the
+Canonical Ltd. YAML v2/v3 modules) are grouped with every covered module path
+listed explicitly. For the complete inventory of all 276 compiled dependency
+modules and their licenses, see THIRD_PARTY_NOTICES.md.
+
+--------------------------------------------------------------------------------
+Module(s):
+  - github.com/go-openapi/jsonpointer (v0.22.5)
+--------------------------------------------------------------------------------
+
+Copyright 2015-2025 go-swagger maintainers
+
+// SPDX-FileCopyrightText: Copyright 2015-2025 go-swagger maintainers
+// SPDX-License-Identifier: Apache-2.0
+
+This software library, github.com/go-openapi/jsonpointer, includes software developed
+by the go-swagger and go-openapi maintainers ("go-swagger maintainers").
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this software except in compliance with the License.
+
+You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0.
+
+This software is copied from, derived from, and inspired by other original software products.
+It ships with copies of other software which license terms are recalled below.
+
+The original software was authored on 25-02-2013 by sigu-399 (https://github.com/sigu-399, sigu.399@gmail.com).
+
+github.com/sigh-399/jsonpointer
+===========================
+
+// SPDX-FileCopyrightText: Copyright 2013 sigu-399 ( https://github.com/sigu-399 )
+// SPDX-License-Identifier: Apache-2.0
+
+Copyright 2013 sigu-399 ( https://github.com/sigu-399 )
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+--------------------------------------------------------------------------------
+Module(s):
+  - github.com/go-openapi/jsonreference (v0.21.5)
+--------------------------------------------------------------------------------
+
+Copyright 2015-2025 go-swagger maintainers
+
+// SPDX-FileCopyrightText: Copyright 2015-2025 go-swagger maintainers
+// SPDX-License-Identifier: Apache-2.0
+
+This software library, github.com/go-openapi/jsonreference, includes software developed
+by the go-swagger and go-openapi maintainers ("go-swagger maintainers").
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this software except in compliance with the License.
+
+You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0.
+
+This software is copied from, derived from, and inspired by other original software products.
+It ships with copies of other software which license terms are recalled below.
+
+The original software was authored on 25-02-2013 by sigu-399 (https://github.com/sigu-399, sigu.399@gmail.com).
+
+github.com/sigh-399/jsonreference
+===========================
+
+// SPDX-FileCopyrightText: Copyright 2013 sigu-399 ( https://github.com/sigu-399 )
+// SPDX-License-Identifier: Apache-2.0
+
+Copyright 2013 sigu-399 ( https://github.com/sigu-399 )
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+  http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+--------------------------------------------------------------------------------
+Module(s):
+  - github.com/hanzoai/pubsub-go (v1.53.0)
+--------------------------------------------------------------------------------
+
+Hanzo PubSub Go
+Copyright (c) 2024-2026 Hanzo AI, Inc.
+
+This product includes software from NATS Go Client (https://github.com/nats-io/nats.go), licensed under Apache-2.0:
+
+    Copyright 2012-2023 The NATS Authors
+
+--------------------------------------------------------------------------------
+Module(s):
+  - github.com/hanzos3/go (v1.0.3)
+--------------------------------------------------------------------------------
+
+MinIO Cloud Storage, (C) 2014-2020 MinIO, Inc.
+
+This product includes software developed at MinIO, Inc.
+(https://min.io/).
+
+The MinIO project contains unmodified/modified subcomponents too with
+separate copyright notices and license terms. Your use of the source
+code for these subcomponents is subject to the terms and conditions
+of Apache License Version 2.0
+
+Based on MinIO Go Client SDK (https://github.com/minio/minio-go). See upstream LICENSE (https://github.com/minio/minio-go/blob/master/LICENSE) for attribution.
+
+--------------------------------------------------------------------------------
+Module(s):
+  - github.com/luxfi/geth (v1.20.3)
+--------------------------------------------------------------------------------
+
+geth (luxfi/geth)
+Copyright (c) 2020-2025 Lux Industries Inc.
+
+This product includes software from go-ethereum (https://github.com/ethereum/go-ethereum), licensed under LGPL-3.0:
+
+    Copyright 2013-2025 The go-ethereum Authors
+
+The go-ethereum library files retain their original GNU Lesser General Public
+License v3.0 (see COPYING.LESSER); the standalone command-line binaries retain
+the GNU General Public License v3.0 (see COPYING). Lux modifications are
+contributed under the same terms.
+
+--------------------------------------------------------------------------------
+Module(s):
+  - github.com/luxfi/lattice/v7 (v7.1.7)
+--------------------------------------------------------------------------------
+
+Copyright 2022 EPFL, Tune Insight SA
+
+The Lattice library was originally exclusively developed by the EPFL Laboratory
+for Data Security until its version 2.4.0.
+
+Starting with the release of version 3.0.0, Lattice is maintained and supported
+by [Tune Insight SA](https://lux.network).
+
+Since the release of version 4.0.0, Lattice is maintained and supported
+by [Lux Industries Inc(https://lux.network).
+
+Active development of new features in Lattice is still carried out both at the
+EPFL Laboratory for Data Security and at Tune Insight SA and Lux Industries Inc
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not use
+this file except in compliance with the License. You may obtain a copy of the
+License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed
+under the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR
+CONDITIONS OF ANY KIND, either express or implied. See the License for the
+specific language governing permissions and limitations under the License.
+
+--------------------------------------------------------------------------------
+Module(s):
+  - github.com/luxfi/zapdb (v1.10.6)
+--------------------------------------------------------------------------------
+
+zapdb
+Copyright (c) 2024-2026 Lux Industries Inc.
+
+This product includes software from BadgerDB (https://github.com/dgraph-io/badger), licensed under Apache-2.0:
+
+    Copyright (c) 2017-2025 Istari Digital, Inc. (formerly Dgraph Labs, Inc.) and Contributors
+
+--------------------------------------------------------------------------------
+Module(s):
+  - github.com/pquerna/otp (v1.5.0)
+--------------------------------------------------------------------------------
+
+otp
+Copyright (c) 2014, Paul Querna
+
+This product includes software developed by
+Paul Querna (http://paul.querna.org/).
+
+--------------------------------------------------------------------------------
+Module(s):
+  - github.com/prometheus/client_golang (v1.23.2)
+--------------------------------------------------------------------------------
+
+Prometheus instrumentation library for Go applications
+Copyright 2012-2015 The Prometheus Authors
+
+This product includes software developed at
+SoundCloud Ltd. (http://soundcloud.com/).
+
+
+The following components are included in this product:
+
+perks - a fork of https://github.com/bmizerany/perks
+https://github.com/beorn7/perks
+Copyright 2013-2015 Blake Mizerany, Björn Rabenstein
+See https://github.com/beorn7/perks/blob/master/README.md for license details.
+
+Go support for Protocol Buffers - Google's data interchange format
+http://github.com/golang/protobuf/
+Copyright 2010 The Go Authors
+See source code for license details.
+
+--------------------------------------------------------------------------------
+Module(s):
+  - github.com/prometheus/client_model (v0.6.2)
+--------------------------------------------------------------------------------
+
+Data model artifacts for Prometheus.
+Copyright 2012-2015 The Prometheus Authors
+
+This product includes software developed at
+SoundCloud Ltd. (http://soundcloud.com/).
+
+--------------------------------------------------------------------------------
+Module(s):
+  - github.com/prometheus/common (v0.68.0)
+--------------------------------------------------------------------------------
+
+Common libraries shared by Prometheus Go components.
+Copyright 2015 The Prometheus Authors
+
+This product includes software developed at
+SoundCloud Ltd. (http://soundcloud.com/).
+
+--------------------------------------------------------------------------------
+Module(s):
+  - go.yaml.in/yaml/v2 (v2.4.4)
+  - go.yaml.in/yaml/v3 (v3.0.5)
+  - gopkg.in/yaml.v2 (v2.4.0)
+  - gopkg.in/yaml.v3 (v3.0.1)
+--------------------------------------------------------------------------------
+
+Copyright 2011-2016 Canonical Ltd.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+--------------------------------------------------------------------------------
+Module(s):
+  - hanzo.ai/agent (v1.0.17)
+--------------------------------------------------------------------------------
+
+Hanzo Agent SDK
+Copyright (c) 2025 Hanzo AI, Inc.
+
+Upstream release: not pinned in this repository; the source was vendored rather
+than tracked as the upstream `openai-agents` package, so no upstream version
+tag is recorded here.
+
+This product includes software from OpenAI Agents SDK (https://github.com/openai/openai-agents-python), licensed under MIT:
+
+    Copyright (c) 2025 OpenAI
+
+DEVIATIONS FROM UPSTREAM
+========================
+- Rebranded to the Hanzo Agent SDK: pyproject `name = "hanzoai"`, description
+  "Hanzo Agent SDK"; the public import namespace `agents` is retained so the
+  OpenAI-compatible source stays drop-in.
+- Added HanzoNodeProvider (src/agents/models/hanzo_node_provider.py): a model
+  provider that connects directly to a Hanzo Node (hanzod) at localhost:3690,
+  keyed by the HANZO_NODE_API_KEY environment variable.
+- Added the ZAP (Zero-copy Agent Protocol) subpackage (src/agents/zap/):
+  ZapClient, ZapAgent, gateway-coordinated consensus, and ZAP-gateway tool
+  discovery.
+- Added an enhanced tool layer with MCP (Model Context Protocol) support
+  (src/agents/tool_enhanced.py): MCPServer, MCPTool, and MCPToolAdapter.
+- Added a multi-agent network and routing subsystem (src/agents/network/):
+  network, node, remote, and router.
+- Added an orchestration and workflow engine with UI streaming
+  (src/agents/orchestration/): orchestrator, executor, workflow, ui_stream.
+- Added a long-term memory subsystem with vector retrieval
+  (src/agents/memory/): store, retriever, memory.
+- Added a shared network state store (src/agents/state/): namespace,
+  serializer, store.
+- Added optional extensions (src/agents/extensions/ with matching pyproject
+  extras): web3, tee, marketplace, cli, plus the zap and full bundles.
+- Added Web3, TEE, and marketplace runtime dependency extras in pyproject.toml
+  (web3/eth-account/eth-utils, cryptography, aiohttp/redis).
+
+--------------------------------------------------------------------------------
+Module(s):
+  - hanzo.ai/ai (v1.833.391)
+--------------------------------------------------------------------------------
+
+ai
+Copyright (c) 2022-2026 Hanzo AI, Inc.
+
+Upstream is authored by Yang Luo (hsluoyz@qq.com); the root commit used the Go module
+path github.com/casbin/casbase prior to the Casibase rename. Upstream source-file
+headers carry both "The OpenAgent Authors" and "The Casibase Authors" copyright lines,
+retained throughout this tree per Apache-2.0 Section 4.
+
+This product includes software from Casibase (https://github.com/casibase/casibase), licensed under Apache-2.0:
+
+    Copyright 2023 The OpenAgent Authors. All Rights Reserved.
+
+DEVIATIONS
+Changes made by Hanzo AI, Inc. relative to upstream Casibase:
+
+- Repackaged from github.com/casbin/casbase (later Casibase) to the Go module
+  github.com/hanzoai/ai; product rebranded to Hanzo AI across README, docs, and UI.
+- Identity and authentication replaced with Hanzo IAM (github.com/hanzoai/iam;
+  web SDK @hanzo/iam-js-sdk).
+- Web framework forked to github.com/hanzoai/beego.
+- Datastore dropped mattn/go-sqlite3 and standardized on github.com/hanzo-ds/go with
+  github.com/hanzoai/sqlite.
+- Cryptography and runtime primitives sourced from the Lux stack
+  (github.com/luxfi/crypto, luxfi/geth, luxfi/log, luxfi/metric, luxfi/zap, luxfi/pq).
+- Rebuilt as an LLM control plane: native Go routing for 66+ models over an
+  OpenAI-compatible surface (/v1/chat/completions, /v1/models), with provider
+  integrations for Anthropic, OpenAI, Cohere, Mistral, AWS Bedrock, Azure,
+  Baidu Qianfan, and Alibaba DashScope.
+- Added the Zen model family with Anthropic reasoning-vocabulary round-tripping.
+- Added a fine-tune broker for HuggingFace-native LoRA/QLoRA training and deploy
+  (/v1/finetune/*).
+- Provider secrets resolved through Hanzo KMS, scoped per org; per-request usage
+  metered to Hanzo IAM with org-subject billing.
+- Mounts as the "ai" subsystem inside the hanzoai/cloud unified binary
+  (github.com/hanzoai/cloud).
+
+The upstream Casibase distribution does not ship a NOTICE file; this NOTICE provides
+the Apache-2.0 Section 4(d) attribution for the incorporated upstream work.
+
+--------------------------------------------------------------------------------
+Module(s):
+  - hanzo.ai/authz (v1.10.48)
+--------------------------------------------------------------------------------
+
+Hanzo Authz
+Copyright (c) 2026 Hanzo AI, Inc.
+
+This product includes software from Casbin
+(https://github.com/apache/casbin), licensed under the Apache License, Version 2.0.
+Modifications by Hanzo AI, Inc. are licensed under the same terms; see LICENSE.
+
+--------------------------------------------------------------------------------
+Module(s):
+  - hanzo.ai/base (v1.5.112)
+--------------------------------------------------------------------------------
+
+Hanzo Base
+Copyright (c) 2026 Hanzo AI, Inc.
+
+This product includes software licensed under the MIT License:
+
+    Copyright (c) 2022 - present, Gani Georgiev
+
+The license text is in LICENSE.md.
+
+--------------------------------------------------------------------------------
+Module(s):
+  - hanzo.ai/commerce (v1.50.297)
+--------------------------------------------------------------------------------
+
+Hanzo Commerce
+Copyright (c) 2014-present Hanzo AI, Inc.
+
+Hanzo Commerce is original software developed by Hanzo AI, Inc. It bundles the
+following vendored third-party components, whose copyright notices are retained
+in their respective source files:
+
+This product includes software from btcd/btcec (https://github.com/btcsuite/btcd), licensed under ISC:
+
+    Copyright (c) 2013-2022 The btcsuite developers
+    Copyright (c) 2015-2022 The Decred developers
+    Copyright (c) 2011 ThePiachu. All rights reserved.
+    Copyright (c) 2013-2016 Dave Collins
+
+This product includes software from the Go standard library (https://github.com/golang/go), licensed under the BSD 3-Clause License:
+
+    Copyright (c) 2010 The Go Authors. All rights reserved.
+
+This product includes software from Medusa (https://github.com/medusajs/medusa), licensed under the MIT License:
+
+    Copyright (c) 2021 Medusajs
+
+The TypeScript frontend under app/ is vendored from Medusa and rebranded to the
+@hanzo/commerce-* namespace: app/admin (@medusajs/dashboard), app/site (the
+Medusa Book documentation), and app/packages/{docs-ui,icons,sdk,types,ui,
+ui-preset} (the corresponding @medusajs packages). app/store derives from the
+Medusa Next.js starter
+(https://github.com/medusajs/nextjs-starter-medusa), also MIT:
+
+    Copyright (c) 2022 Medusa
+
+Medusa ships no NOTICE file; there are no further attributions to propagate.
+The Go backend is not a Medusa fork -- it is an independent native
+implementation that reaches API parity with Medusa v2's admin domains.
+
+The invoice PDF (api/billing/fonts) embeds Zen Regular and Zen SemiBold, the
+Hanzo type family (@hanzo/font), cut to the Windows-1252 repertoire, under the
+SIL Open Font License 1.1 (api/billing/fonts/OFL.txt):
+
+    Copyright (c) 2023 Vercel, in collaboration with basement.studio
+    Copyright (c) 2026 Hanzo AI, Inc.
+
+--------------------------------------------------------------------------------
+Module(s):
+  - hanzo.ai/csqlite (v0.1.4)
+--------------------------------------------------------------------------------
+
+Hanzo csqlite
+Copyright (c) 2026 Hanzo AI, Inc.
+
+Forked from https://github.com/mattn/go-sqlite3 — the cgo SQLite bindings for
+Go's database/sql — originally authored by Yasuhiro Matsumoto and released under
+the MIT License:
+
+    Copyright (c) 2014 Yasuhiro Matsumoto
+
+Portions (the crypt encoders and the user-auth extension) originate from
+G.J.R. Timmer, also under the MIT License:
+
+    Copyright (c) 2018 G.J.R. Timmer
+
+The full upstream MIT license text is preserved verbatim in LICENSE, and the
+per-file upstream copyright headers are retained in the source. Embedded within
+sqlite3-binding.c/.h is the SQLite amalgamation itself, which is in the public
+domain (https://www.sqlite.org/copyright.html).
+
+DEVIATIONS
+
+Changes in this fork relative to upstream go-sqlite3:
+
+  - Go module path renamed from github.com/mattn/go-sqlite3 to
+    github.com/hanzoai/csqlite (go.mod).
+  - Go package renamed from `sqlite3` to `csqlite` across all sources; the
+    registered database/sql driver name remains `sqlite3` for drop-in use.
+  - The bundled SQLite amalgamation (sqlite3-binding.c/.h) is carried in-tree at
+    version 3.53.2, so the Hanzo stack depends on no external go-sqlite3 module.
+  - The `driverName` ldflags override path is updated to
+    github.com/hanzoai/csqlite.driverName.
+  - Documentation (README.md, doc.go) rebranded to Hanzo csqlite and the
+    github.com/hanzoai/csqlite import path.
+
+Encryption at rest (SQLCipher) is unchanged from upstream: the default cgo build
+compiles plain SQLite with no codec, and AES-256 at rest is obtained by linking
+the system libsqlcipher via the `libsqlite3` build tag. The hanzoai/sqlite
+wrapper is the only intended importer within the Hanzo stack.
+
+--------------------------------------------------------------------------------
+Module(s):
+  - hanzo.ai/doctype (v0.1.6)
+--------------------------------------------------------------------------------
+
+Hanzo DocType
+Copyright (c) 2026-present Hanzo AI, Inc.
+
+This product includes software developed at Hanzo AI, Inc.
+
+Licensed under either of
+
+  * Apache License, Version 2.0 (LICENSE-APACHE), or
+  * MIT license (LICENSE-MIT)
+
+at your option. SPDX-License-Identifier: MIT OR Apache-2.0
+
+--------------------------------------------------------------------------------
+Module(s):
+  - hanzo.ai/framework (v0.1.14)
+--------------------------------------------------------------------------------
+
+Hanzo Framework
+Copyright (c) 2026-present Hanzo AI, Inc.
+
+This product includes software developed at Hanzo AI, Inc.
+
+Licensed under either of
+
+  * Apache License, Version 2.0 (LICENSE-APACHE), or
+  * MIT license (LICENSE-MIT)
+
+at your option. SPDX-License-Identifier: MIT OR Apache-2.0
+
+--------------------------------------------------------------------------------
+Module(s):
+  - hanzo.ai/o11y (v1.5.101)
+--------------------------------------------------------------------------------
+
+o11y
+Copyright (c) 2026 Hanzo AI, Inc.
+
+This product includes software from SigNoz (https://github.com/SigNoz/signoz),
+licensed under the MIT Expat license:
+
+    Copyright (c) 2020-present SigNoz Inc.
+
+Forked from https://github.com/SigNoz/signoz (SigNoz core, MIT Expat), synced
+to upstream main at commit 3e6339019. The import history was squashed, so the
+repository root commit is a Hanzo branding commit rather than the upstream
+commit history.
+
+Only the MIT Expat-licensed portions of SigNoz are used here. SigNoz's
+source-available "ee/" and "cmd/enterprise/" code (governed by the separate,
+non-OSS SigNoz Enterprise License) is NOT included in this repository and is
+never redistributed.
+
+DEVIATIONS
+
+The following changes distinguish this distribution from upstream SigNoz. They
+are recorded for provenance and do not alter the MIT Expat license terms above.
+
+* Product rebranded to "o11y" (Hanzo o11y): Go module github.com/hanzoai/o11y,
+  frontend package @hanzo/o11y, served title "Hanzo O11y", Hanzo logo and icon.
+* The SigNoz "ee/" and "cmd/enterprise/" directories (SigNoz Enterprise License,
+  non-OSS) are excluded entirely; this is an MIT Expat-only core distribution.
+* Upstream Go modules renamed to Hanzo forks: SigNoz/signoz-otel-collector ->
+  github.com/hanzoai/otel-collector, SigNoz/govaluate -> github.com/hanzoai/govaluate.
+* github.com/expr-lang/expr is consumed via a go.mod replace directive pointing
+  at github.com/hanzoai/expr.
+* The ClickHouse mock and SQL builder/parser dependencies are flipped to the
+  hanzo-ds/* forks (hanzo-ds/go, hanzo-ds/mock, hanzo-ds/sqlbuilder, hanzo-ds/sqlparser).
+* Telemetry storage is debranded: the legacy signoz_* ClickHouse databases and
+  their signoz_-prefixed tables are renamed to o11y_* identifiers
+  (deploy/datastore/migrations/0001_rename_signoz_to_o11y.sql).
+* Native Hanzo IAM authorization is added (pkg/authz/iamauthz) with per-request
+  org scoping via the X-Org-Id header derived from the JWT.
+* Native Hanzo API surfaces are added under pkg/apiserver/o11yapiserver,
+  including error tracking, LLM observability, Sentry-compatible ingest, and a
+  community embed accessor.
+* The service runs behind the Hanzo gateway and mounts as the o11y subsystem of
+  the unified cloud binary per HIP-0106.
+* Operator-facing environment variables and configuration keys are Hanzo-branded
+  rather than SigNoz-branded.
+
+--------------------------------------------------------------------------------
+Module(s):
+  - hanzo.ai/sqlcipher (v0.1.2)
+--------------------------------------------------------------------------------
+
+Hanzo SQLCipher
+Copyright (c) 2026 Hanzo AI, Inc.
+
+Ported from https://github.com/sqlcipher/sqlcipher at v4.5.6.
+
+This product is a pure-Go port of the SQLCipher page codec: the key derivation,
+the per-page AES-256-CBC encryption, the per-page HMAC-SHA512 authentication,
+and the page-1 salt handling. It implements SQLCipher 4's on-disk format and is
+byte-compatible with it in both directions — it reads databases the C library
+wrote, and the C library reads databases it writes.
+
+It is a port, not a clean-room reimplementation: the format was taken from the
+SQLCipher source, function by function, and verified against it byte for byte.
+The Go expression of it is Hanzo's; the design and the format are Zetetic's.
+
+This product includes software from SQLCipher (https://github.com/sqlcipher/sqlcipher),
+licensed under BSD-3-Clause:
+
+    Copyright (c) 2008-2023, ZETETIC LLC
+    All rights reserved.
+
+The full BSD-3-Clause notice, conditions and disclaimer are retained verbatim in
+the LICENSE file of this repository, as that license requires. Hanzo's copyright
+covers only Hanzo's own expression; ZETETIC LLC retains its rights in the work
+this was derived from.
+
+SQLCipher is a trademark of ZETETIC LLC. This product is not affiliated with,
+endorsed by, or sponsored by ZETETIC LLC. The name is used to identify the file
+format this product interoperates with.
+
+DEPENDENCIES
+
+This module has no third-party dependencies. Every cryptographic primitive comes
+from the Go standard library: crypto/aes, crypto/cipher, crypto/hmac,
+crypto/sha512, crypto/pbkdf2, crypto/rand and crypto/subtle.
+
+--------------------------------------------------------------------------------
+Module(s):
+  - hanzo.ai/tasks (v1.53.18)
+--------------------------------------------------------------------------------
+
+Hanzo Tasks
+Copyright (c) 2026 Hanzo AI, Inc.
+
+This product includes software from Temporal (https://github.com/temporalio/temporal), licensed under MIT:
+
+    Copyright (c) 2025 Temporal Technologies Inc.
+    Copyright (c) 2020 Uber Technologies, Inc.
+
+Forked from https://github.com/temporalio/temporal (last upstream dependency
+pin before the native rewrite: go.temporal.io/server v1.32.0-157.0,
+go.temporal.io/api v1.62.13).
+
+DEVIATIONS
+
+Hanzo Tasks has diverged substantially from upstream Temporal:
+
+  - Rebranded to "Hanzo Tasks"; the Go module path is github.com/hanzoai/tasks
+    (upstream: go.temporal.io/server).
+  - The wire protocol is rewritten to the native ZAP transport
+    (github.com/luxfi/zap); all gRPC and protobuf are removed. go.mod contains
+    no google.golang.org/grpc and no go.temporal.io/* dependency. The canonical
+    wire schema is schema/tasks.zap.
+  - The server binary is renamed from cmd/server to cmd/tasksd; tasksd serves
+    ZAP on :9999 and HTTP on :7243 (health checks + the embedded React UI).
+  - The engine runs in-process: tasks.Embed(ctx, EmbedConfig{...}) embeds it
+    directly in the unified Hanzo cloud binary for durable cron and batch
+    execution.
+  - Authentication is Hanzo IAM (hanzo.id OIDC): tasksd verifies bearer JWTs
+    against IAM JWKS, strips inbound identity headers, and mints X-Org-Id,
+    X-User-Id, and X-User-Email from validated claims (pkg/auth).
+  - Persistence is embedded SQLite via github.com/hanzoai/sqlite — a
+    per-(org, namespace) shard store (pkg/tasks/store) with WAL and a single
+    writer; PostgreSQL backs multi-instance production deployments.
+  - The engine is reimplemented natively in pkg/tasks (in-process ZAP node +
+    opcode dispatch) and the SDK in pkg/sdk (client, worker, workflow, activity,
+    converter).
+  - Upstream server components are removed: service/ (frontend, history,
+    matching, worker), chasm/, client/, api/, proto/, components/, and tools/.
+  - Container images publish to ghcr.io/hanzoai/tasks.
+
+--------------------------------------------------------------------------------
+Module(s):
+  - sigs.k8s.io/randfill (v1.0.0)
+--------------------------------------------------------------------------------
+
+When donating the randfill project to the CNCF, we could not reach all the
+gofuzz contributors to sign the CNCF CLA. As such, according to the CNCF rules
+to donate a repository, we must add a NOTICE referencing section 7 of the CLA
+with a list of developers who could not be reached.
+
+`7. Should You wish to submit work that is not Your original creation, You may
+submit it to the Foundation separately from any Contribution, identifying the
+complete details of its source and of any license or other restriction
+(including, but not limited to, related patents, trademarks, and license
+agreements) of which you are personally aware, and conspicuously marking the
+work as "Submitted on behalf of a third-party: [named here]".`
+
+Submitted on behalf of a third-party: @dnephin (Daniel Nephin)
+Submitted on behalf of a third-party: @AlekSi (Alexey Palazhchenko)
+Submitted on behalf of a third-party: @bbigras (Bruno Bigras)
+Submitted on behalf of a third-party: @samirkut (Samir)
+Submitted on behalf of a third-party: @posener (Eyal Posener)
+Submitted on behalf of a third-party: @Ashikpaul (Ashik Paul)
+Submitted on behalf of a third-party: @kwongtailau (Kwongtai)
+Submitted on behalf of a third-party: @ericcornelissen (Eric Cornelissen)
+Submitted on behalf of a third-party: @eclipseo (Robert-André Mauchin)
+Submitted on behalf of a third-party: @yanzhoupan (Andrew Pan)
+Submitted on behalf of a third-party: @STRRL (Zhiqiang ZHOU)
+Submitted on behalf of a third-party: @disconnect3d (Disconnect3d)
