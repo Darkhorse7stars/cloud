@@ -148,6 +148,12 @@ struct esignValueIn {
     IsBase64 text  @24
 }
 
+struct esignVoidIn {
+    SizedIn bytes @0
+    ID      text  @8
+    Reason  text  @16
+}
+
 interface esign {
     # Returns your org's documents, newest first.
     # Each carries its status, recipients and field layout. The listing is capped at
@@ -256,6 +262,18 @@ interface esign {
     # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
     # refused 403.
     post_esign_documents_by_id_send(req: esignSendIn) returns (rep: esignLinks)
+    # Cancels a draft or pending document and invalidates signing links.
+    # It moves a DRAFT or PENDING document to VOIDED, prevents any pending recipient
+    # signing token from viewing, signing, completing, or rejecting the document
+    # (all signer routes fail closed with 410 Gone), records a DOCUMENT_VOIDED audit
+    # event carrying the acting caller and optional reason, and answers the updated
+    # document.
+    # A document that is already COMPLETED, REJECTED, or VOIDED cannot be voided and
+    # is refused with 409. An unknown document (or one belonging to another org) is a
+    # 404.
+    # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
+    # refused 403.
+    post_esign_documents_by_id_void(req: esignVoidIn) returns (rep: esignDocument)
     # Finishes your signing — and seals the document if you were the
     # last.
     # It marks this recipient as done and answers whether the DOCUMENT sealed with it.
@@ -299,9 +317,9 @@ interface esign {
 }
 
 # ---------------------------------------------------------------------
-# 13 op(s) here. What follows is what this schema does not carry.
+# 14 op(s) here. What follows is what this schema does not carry.
 #
-# dropped (10) — the value does not cross, and nothing fails:
+# dropped (11) — the value does not cross, and nothing fails:
 #   esignCompletionIn.SizedIn  goja.SizedIn  (empty message)
 #   esignCompletionIn.esignTokenRef  esign.esignTokenRef  (promoted, not carried)
 #   esignFieldIn.SizedIn  goja.SizedIn  (empty message)
@@ -312,8 +330,9 @@ interface esign {
 #   esignUploadIn.SizedIn  goja.SizedIn  (empty message)
 #   esignValueIn.SizedIn  goja.SizedIn  (empty message)
 #   esignValueIn.esignTokenRef  esign.esignTokenRef  (promoted, not carried)
+#   esignVoidIn.SizedIn  goja.SizedIn  (empty message)
 #
-# opaque (15) — crosses, arrives without its name:
+# opaque (16) — crosses, arrives without its name:
 #   esignCompletionIn.SizedIn  goja.SizedIn
 #   esignDocument.Fields  esign.esignField (list element)
 #   esignDocument.Recipients  esign.esignRecipient (list element)
@@ -329,3 +348,4 @@ interface esign {
 #   esignTrail.Entries  esign.esignEvent (list element)
 #   esignUploadIn.SizedIn  goja.SizedIn
 #   esignValueIn.SizedIn  goja.SizedIn
+#   esignVoidIn.SizedIn  goja.SizedIn

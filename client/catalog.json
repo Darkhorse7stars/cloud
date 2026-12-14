@@ -450,6 +450,10 @@
    "read": true
   },
   {
+   "id": "aiResetLimits",
+   "doc": "Resets the caller's active AI usage counters (session, day, rolling window, and\nperiod spend) once every 7 days for free. Protected by CSRF verification and\nrecorded on the audit trail when configured. Returns 429 when the caller's\nweekly free reset has already been used within the last 7 days."
+  },
+  {
    "id": "aiSetRateLimit",
    "doc": "Sets the model requests one person may make in a minute acting in the\norganization the caller acts in, on every surface: 1 up to the platform's\ndefault, never more, or 0 to hold its people to the default. An owner or admin of\nthe organization, or a SuperAdmin, may; a member may not, and a shared sign-up\norg, which has no admin to speak for its people, is refused. A change a page made\nwith the caller's cookie, not the caller (cloud.CSRF), is refused (403). Live at\nonce for every model request. On the audit trail before the write (ai.limits.rate.attempt)\nand with its outcome (ai.limits.rate), the setting before and after; a trail that\ndoes not take the attempt refuses the change (503), and nothing moves."
   },
@@ -579,6 +583,26 @@
    "read": true
   },
   {
+   "id": "get_auto_home",
+   "doc": "Returns the continuously synthesized Home Pulse summary: real\nNeeds You / Working / Completed counters, prioritized Inbox attention cards,\nand Activity / Briefing / Schedule summaries scoped to the authenticated\nprincipal's authorized organizations and workspace.",
+   "read": true
+  },
+  {
+   "id": "get_auto_inbox",
+   "doc": "Lists prioritized Inbox attention cards (decision, todo, read)\nscoped to the authenticated principal's authorized organizations.",
+   "read": true
+  },
+  {
+   "id": "get_auto_inbox_by_id",
+   "doc": "Reads one Inbox card by ID within the caller's acting organization.",
+   "read": true
+  },
+  {
+   "id": "get_auto_inbox_tasks_by_taskid",
+   "doc": "Reads the durable pause/resume continuation state for a\ntask within the caller's acting organization.",
+   "read": true
+  },
+  {
    "id": "get_auto_jobs",
    "doc": "Lists everything of yours that runs without you watching, across\nevery product: each run of your automations and workflows, and every Studio\nrender, long video or other background run a product recorded for you. Each\nis in one of five states — scheduled, running, succeeded, failed, cancelled —\nwith what it made (Library item ids) and what it cost when that is known.\nAnother member's jobs are never listed.",
    "read": true
@@ -651,6 +675,26 @@
   {
    "id": "post_auto_flows_by_id_versions",
    "doc": "Adds a new DRAFT version to a flow. The version is created invalid\nunless it carries a trigger, and it does not become the running version until it\nis published (PATCH the flow's publishedVersionId) or becomes the latest."
+  },
+  {
+   "id": "post_auto_inbox",
+   "doc": "Creates a decision, todo, or read card in Inbox. When type is\ndecision, it validates exact non-wildcard non-prod scope, writes an\nauthoritative approval record in automations_approvals, and durably pauses\nthe task with its continuation payload."
+  },
+  {
+   "id": "post_auto_inbox_by_id_approve",
+   "doc": "Authorizes a decision card, atomically transitions the\nunderlying automations_approvals record, resumes the paused task exactly\nonce, dispatches one scoped sandbox Factory build, and posts a read card\ncarrying the Factory build receipt back into Inbox. Duplicate and concurrent\nApprove requests are idempotent and return the same resolution without\nre-triggering a second build."
+  },
+  {
+   "id": "post_auto_inbox_by_id_consume",
+   "doc": "Atomically verifies and consumes an approved HIP-1452\napproval record in automations_approvals (approved -\u003e consumed) for a single\ndownstream side-effect execution. It enforces acting-org ownership (403 on\ncross-org), exact action scope match (403), constant-time paramsDigest and\npolicyVersion binding (409), non-self-approval integrity (409), non-expiry\n(410 Gone), and single-use consumption (409 Conflict on replay or concurrent\nrace losers)."
+  },
+  {
+   "id": "post_auto_inbox_by_id_deny",
+   "doc": "Denies a decision card, transitions the authoritative approval\nrecord to denied, and leaves the paused task held with zero Factory builds\ndispatched. Duplicate Deny requests are idempotent."
+  },
+  {
+   "id": "post_auto_inbox_by_id_read",
+   "doc": "Marks a read card as read (distinct from approval) or completes\na todo card. Calling this on a decision card is refused with 409 Conflict."
   },
   {
    "id": "post_auto_provider_by_id_run",
@@ -801,6 +845,11 @@
   {
    "id": "get_billing_crypto_deposit_by_id",
    "doc": "Reads one of the caller's own deposit intents back — pending, confirming, or\nsucceeded.\n\nstatus is pending until a transfer to the address is seen, confirming while\nthe chain buries it (confirmations counts up to requiredConfirmations), and\nsucceeded once it is credited: creditedCents is then in the caller's balance\nas cash (GET /v1/billing/balance, cash). The answer is the same shape the mint\nreturned, terms and instructions included, so polling it is all an agent needs.\n\nAn intent belonging to another payer answers 404, exactly as an id that names\nnothing, so a guessed id cannot confirm that somebody else's deposit exists.\n\nA named handler, not a closure, so zipdoc can lift this prose into the registry.",
+   "read": true
+  },
+  {
+   "id": "get_billing_crypto_deposits",
+   "doc": "Lists the caller's recent crypto deposit intents, newest first.\n\nScoped to the validated caller's org and billing identity, so pending,\nconfirming, and settled deposits appear immediately on the billing invoices\nscreen before settlement emits an invoice PDF.\n\nA named handler, not a closure, so zipdoc can lift this prose into the registry.",
    "read": true
   },
   {
@@ -1227,9 +1276,71 @@
  ],
  "ci": [
   {
-   "id": "get_ci_runs",
-   "doc": "Lists recent builds: the repo, the branch, the commit and how each run\nended, newest first. A run names a repo, a branch and an actor, so the list is\nnever wider than the caller — a SuperAdmin sees the fleet, an org member sees\nonly its own org.",
+   "id": "get_ci_dependencies",
+   "doc": "Lists declared CI dependencies for the caller's organization,\noptionally narrowed to a single upstream repository.",
    "read": true
+  },
+  {
+   "id": "get_ci_events",
+   "doc": "Returns persisted durable ci.run.completed events and their\ndelivery receipts for the caller's organization.",
+   "read": true
+  },
+  {
+   "id": "get_ci_ledger",
+   "doc": "Evaluates where one commit stands across all six Genesis states\n(source_merged, manual_qualification, native_ci_qualified,\nrelease_authorization, deployed, live_acceptance_verified) from authoritative\nForge, CI run, and attestation evidence.",
+   "read": true
+  },
+  {
+   "id": "get_ci_provenance",
+   "doc": "Resolves an immutable image digest to the source commit\nrecorded by refs/tags/smoked/sha256-\u003chex\u003e on the Forge, the latest CI runs\nthat qualified that commit, and any verified deployments of that digest.",
+   "read": true
+  },
+  {
+   "id": "get_ci_releases",
+   "doc": "Returns deployment and rollback state linked to CI builds by\ndelegating to apps/deploy over the canonical ZAP peer plane.",
+   "read": true
+  },
+  {
+   "id": "get_ci_runners",
+   "doc": "Returns live runner inventory, labels, online/busy status, and capacity\ndirectly from the Forge. Propagates Forge errors explicitly as 502/503.",
+   "read": true
+  },
+  {
+   "id": "get_ci_runs",
+   "doc": "Lists recent builds across the caller's authorized namespaces, newest\nfirst, with optional org, repo, ref, sha, status, conclusion, and limit\nfilters. Upstream Forge failures propagate explicitly as 502/503 instead of\nreturning a misleading empty list.",
+   "read": true
+  },
+  {
+   "id": "get_ci_runs_by_id",
+   "doc": "Returns detailed metadata, timing, verdict, and matrix jobs for one CI run.",
+   "read": true
+  },
+  {
+   "id": "get_ci_runs_by_id_artifacts",
+   "doc": "Returns Forge run artifacts plus commit-linked OCI digest, SBOM,\nand provenance metadata for one CI run.",
+   "read": true
+  },
+  {
+   "id": "get_ci_runs_by_id_jobs",
+   "doc": "Returns the matrix jobs and per-step execution results for one CI run.",
+   "read": true
+  },
+  {
+   "id": "get_ci_runs_by_id_logs",
+   "doc": "Returns bounded build/job logs and extracted failure lines for one CI run.\nReturns an explicit error when the requested job or its logs are unavailable.",
+   "read": true
+  },
+  {
+   "id": "post_ci_attestations",
+   "doc": "Durably records one governance attestation (manual_qualification,\nrelease_authorization, deployed, or live_acceptance) for a commit. Duplicate\nattestations for the same (repo, commit, kind, digest) return the original\nrecord unchanged."
+  },
+  {
+   "id": "post_ci_dependencies",
+   "doc": "Records that Downstream's Qualification starts when Upstream\nqualifies a commit (latest attempt of every workflow succeeded, with no run in\nflight). Each qualified upstream commit raises ci.dependency.satisfied once\nwith key dep/\u003cid\u003e/\u003ccommit\u003e."
+  },
+  {
+   "id": "post_ci_events_run-completed",
+   "doc": "Verifies webhook HMAC or principal provenance, enforces\nreplay protection and run_id:attempt:sha idempotency, durably records the\nci.run.completed event, and dispatches it immediately to Hanzo Auto."
   }
  ],
  "cloudflare": [
@@ -2348,6 +2459,50 @@
    "doc": "Moves a domain you own at another registrar onto your org here, using\nits authCode, and answers the same record-plus-quote a purchase does.\n\nIt is priced and charged exactly like a registration: authorize the org's prepaid\nbalance, ask the registrar for the transfer, capture only after the registrar\naccepts. A name the registrar will not price is 409, an insufficient balance is\n402, and a deployment with no registrar credentials is 503.\n\nIt requires a validated principal; the ownership record is written under that org\nas soon as the registrar ACCEPTS the request, which is not the same instant the\ntransfer completes at the losing registrar. Unlike a registration this does not\nprovision a zone, so the record carries this deployment's configured nameservers."
   }
  ],
+ "edge": [
+  {
+   "id": "get_edge_providers",
+   "doc": "Lists registered Hanzo Edge provider adapters and reports which\nones have KMS credentials connected for the caller's org. Any org member may read.",
+   "read": true
+  },
+  {
+   "id": "get_edge_zones",
+   "doc": "Lists the edge zones visible to the org's configured edge provider.\nAny org member may read. DNS record management remains on /v1/dns.",
+   "read": true
+  },
+  {
+   "id": "get_edge_zones_by_zone",
+   "doc": "Reads one edge zone from the org's configured edge provider. Any org\nmember may read.",
+   "read": true
+  },
+  {
+   "id": "get_edge_zones_by_zone_analytics",
+   "doc": "Reads traffic and cache analytics for an edge zone. Any org\nmember may read.",
+   "read": true
+  },
+  {
+   "id": "get_edge_zones_by_zone_cache-rules",
+   "doc": "Reads a zone's active edge cache ruleset. Any org member\nmay read.",
+   "read": true
+  },
+  {
+   "id": "get_edge_zones_by_zone_tiered-cache",
+   "doc": "Reads a zone's tiered edge caching setting. Any org\nmember may read.",
+   "read": true
+  },
+  {
+   "id": "patch_edge_zones_by_zone_tiered-cache",
+   "doc": "Toggles tiered edge caching (or smart topology) on a zone\nusing the org's KMS-sealed edge credentials. Requires org admin."
+  },
+  {
+   "id": "post_edge_zones_by_zone_purge",
+   "doc": "Invalidates edge cache entries for a zone (either purge_everything\nor up to 30 explicit file URLs) using the org's KMS-sealed edge provider\ncredentials. Requires org admin."
+  },
+  {
+   "id": "put_edge_zones_by_zone_cache-rules",
+   "doc": "Replaces a zone's edge cache ruleset using the org's\nKMS-sealed edge credentials. Validates every rule fail-closed before calling\nthe provider. Requires org admin."
+  }
+ ],
  "email": [
   {
    "id": "get_email",
@@ -2499,6 +2654,10 @@
   {
    "id": "post_esign_documents_by_id_send",
    "doc": "Sends the document out and answers each signer's link.\n\nIt moves the document from DRAFT to PENDING and answers the signing tokens — one\nper signing recipient, with the path to hand them — which is how the links reach\nthe people who must sign. Nothing is emailed by this call; delivering the links\nis the caller's.\n\nIt refuses to send an unsignable document: no recipients at all is a 400, and so\nis any signing recipient with no fields to fill, named in the error. Re-sending\nan already-pending document is allowed and re-issues the same links rather than\nrestarting anything; a completed document is a 409, and an unknown one a 404.\nThe send is recorded on the audit trail.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
+  },
+  {
+   "id": "post_esign_documents_by_id_void",
+   "doc": "Cancels a draft or pending document and invalidates signing links.\n\nIt moves a DRAFT or PENDING document to VOIDED, prevents any pending recipient\nsigning token from viewing, signing, completing, or rejecting the document\n(all signer routes fail closed with 410 Gone), records a DOCUMENT_VOIDED audit\nevent carrying the acting caller and optional reason, and answers the updated\ndocument.\n\nA document that is already COMPLETED, REJECTED, or VOIDED cannot be voided and\nis refused with 409. An unknown document (or one belonging to another org) is a\n404.\n\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
   },
   {
    "id": "post_esign_o_by_org_sign_by_token_complete",
@@ -5894,6 +6053,11 @@
    "read": true
   },
   {
+   "id": "get_o11y_incidents",
+   "doc": "Returns active and recently resolved aggregated observability\nincidents grouped by unique failure fingerprint and correlated by dependency.",
+   "read": true
+  },
+  {
    "id": "get_o11y_infra_monitoring_checks",
    "doc": "Reports whether the metrics and attributes an infra-monitoring\nsection needs are being received — for each collector receiver or processor\ninvolved, what is present and what is missing, with a user-facing message\nand a docs link per missing piece. Ready is true only when nothing is\nmissing.",
    "read": true
@@ -6928,7 +7092,7 @@
   },
   {
    "id": "post_project_by_slug_purge",
-   "doc": "Flushes the site's edge cache without redeploying anything.\n\nIt invalidates the edge cache-tag `site-\u003cnamespace\u003e-\u003cslug\u003e` and stamps `lastPurgeAt`\n(unix seconds), and it NEVER writes or deletes the S3 origin — the live build\nkeeps serving; only stale copies held at the edge drop, so the next request\nre-fetches the current artifact from origin. Idempotent, and an edge that is\nunconfigured or failing is not fatal: `lastPurgeAt` is still stamped and the\nanswer is still the updated project.\n\nScope: a validated principal is required (401 without one) and the project is\nresolved within that principal's org, so another tenant's slug is a 404."
+   "doc": "Flushes the site's edge cache without redeploying anything.\n\nWhen `paths` is omitted, it invalidates the edge cache-tag\n`site-\u003cnamespace\u003e-\u003cslug\u003e` and purges the project's mutable entrypoint URLs\n(`/`, `/index.html`, `/404.html`, `/config.json`) on `liveUrl` and all\nverified custom domains. When `paths` is provided, it invalidates only those\nexact canonical route URLs on `liveUrl` and all verified custom domains\nwithout purging the whole site cache-tag. In both modes it stamps\n`lastPurgeAt` (unix seconds) and sets `edgePurged` to report whether the\nedge actually accepted the invalidation. It NEVER writes or deletes the S3\norigin — the live build keeps serving; only stale copies held at the edge\ndrop, so the next request re-fetches the current artifact from origin.\nIdempotent, and an edge that is unconfigured or failing is not fatal:\n`lastPurgeAt` is still stamped, `edgePurged` reports false, and the answer is\nstill the updated project.\n\nScope: a validated principal is required (401 without one) and the project is\nresolved within that principal's org, so another tenant's slug is a 404."
   },
   {
    "id": "post_project_by_slug_releases",

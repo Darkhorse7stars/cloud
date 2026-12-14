@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Hanzo Cloud API",
-    "description": "Package esign is a document out for signature, signed and filed with an audit trail.",
+    "description": "Package esign is a native Go e-signature subsystem: upload a PDF, place recipients and fields, collect signatures, seal the PDF with a real x509 PKCS#7 digital signature, and preserve an append-only audit trail.",
     "version": "v1"
   },
   "servers": [
@@ -402,6 +402,63 @@
         "x-tool": true
       }
     },
+    "/v1/esign/documents/{id}/void": {
+      "post": {
+        "operationId": "post_esign_documents_by_id_void",
+        "summary": "Cancels a draft or pending document and invalidates signing links.",
+        "description": "Cancels a draft or pending document and invalidates signing links.\n\nIt moves a DRAFT or PENDING document to VOIDED, prevents any pending recipient\nsigning token from viewing, signing, completing, or rejecting the document\n(all signer routes fail closed with 410 Gone), records a DOCUMENT_VOIDED audit\nevent carrying the acting caller and optional reason, and answers the updated\ndocument.\n\nA document that is already COMPLETED, REJECTED, or VOIDED cannot be voided and\nis refused with 409. An unknown document (or one belonging to another org) is a\n404.\n\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+        "tags": [
+          "esign"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "reason": "Superseded by revised agreement"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/esign.esignVoidIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/esign.esignDocument"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
     "/v1/esign/health": {
       "get": {
         "operationId": "get_esign_health",
@@ -746,7 +803,7 @@
             "type": "string"
           },
           "status": {
-            "description": "Status is DRAFT while recipients and fields may still be added, PENDING once\nit has gone out, then COMPLETED when every signer has finished or REJECTED if\nany one of them declined.",
+            "description": "Status is DRAFT while recipients and fields may still be added, PENDING once\nit has gone out, then COMPLETED when every signer has finished, REJECTED if\nany one of them declined, or VOIDED if the sender cancelled it before completion.",
             "type": "string"
           },
           "subject": {
@@ -800,7 +857,7 @@
             "type": "string"
           },
           "type": {
-            "description": "Type is what happened: DOCUMENT_CREATED, RECIPIENT_CREATED, FIELD_CREATED,\nDOCUMENT_SENT, DOCUMENT_OPENED, DOCUMENT_FIELD_INSERTED,\nDOCUMENT_RECIPIENT_COMPLETED, DOCUMENT_RECIPIENT_REJECTED or\nDOCUMENT_COMPLETED.",
+            "description": "Type is what happened: DOCUMENT_CREATED, RECIPIENT_CREATED, FIELD_CREATED,\nDOCUMENT_SENT, DOCUMENT_VOIDED, DOCUMENT_OPENED, DOCUMENT_FIELD_INSERTED,\nDOCUMENT_RECIPIENT_COMPLETED, DOCUMENT_RECIPIENT_REJECTED or\nDOCUMENT_COMPLETED.",
             "type": "string"
           }
         },
@@ -1228,6 +1285,14 @@
           },
           "value": {
             "description": "Value is what goes in the field. A signature takes the drawn image bytes or a\ntyped name; a DATE, NAME or EMAIL field falls back to today, the recipient's\nname or their email when this is omitted; every other type requires it."
+          }
+        },
+        "type": "object"
+      },
+      "esign.esignVoidIn": {
+        "properties": {
+          "reason": {
+            "description": "Reason is why the document is being voided. Optional, stored on the audit\ntrail with the void event."
           }
         },
         "type": "object"

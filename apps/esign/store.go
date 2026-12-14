@@ -1008,6 +1008,69 @@ func (o ops) doSendDocument(ctx context.Context, org string, in *esignSendIn) (*
 	return &out, nil
 }
 
+func (o ops) doVoidDocument(ctx context.Context, org string, in *esignVoidIn) (*esignDocument, error) {
+	if in.Oversize() {
+		return nil, zip.Errorf(http.StatusRequestEntityTooLarge, "request body too large")
+	}
+	reason := scalarOptString(in.Reason)
+	checks := []string{in.ID}
+	if reason != nil {
+		checks = append(checks, *reason)
+	}
+	if err := dialect.Text(checks...); err != nil {
+		return nil, errResp(http.StatusBadRequest, err.Error())
+	}
+
+	caller := zip.CallerOf(ctx)
+	actorName := caller.Name
+	if actorName == "" {
+		actorName = caller.User
+	}
+
+	var out esignDocument
+	err := o.tx(ctx, org, func(tx *sql.Tx) error {
+		doc, err := loadDocRow(ctx, tx, in.ID)
+		if err != nil {
+			return err
+		}
+		if doc.status != "DRAFT" && doc.status != "PENDING" {
+			return errResp(http.StatusConflict, "document cannot be voided in status "+doc.status)
+		}
+		now := time.Now().UnixMilli()
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE documents SET status = 'VOIDED', updated_at = $1 WHERE id = $2`,
+			now, doc.id,
+		); err != nil {
+			return err
+		}
+		prevStatus := doc.status
+		doc.status = "VOIDED"
+		doc.updatedAt = now
+
+		auditData := map[string]any{
+			"previousStatus": prevStatus,
+		}
+		if caller.User != "" {
+			auditData["actor"] = caller.User
+		}
+		if caller.Email != "" {
+			auditData["actorEmail"] = caller.Email
+		}
+		if reason != nil {
+			auditData["reason"] = *reason
+		}
+		if err := appendAudit(ctx, tx, doc.id, "DOCUMENT_VOIDED", auditData, optStr(actorName), optStr(caller.Email), now); err != nil {
+			return err
+		}
+		out, err = hydrateDocument(ctx, tx, doc)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 func (o ops) doDownloadDocument(ctx context.Context, org, docID string) (*esignPDF, error) {
 	if err := dialect.Text(docID); err != nil {
 		return nil, errResp(http.StatusBadRequest, err.Error())
@@ -1107,6 +1170,9 @@ func (o ops) doViewSigning(ctx context.Context, org, token string) (*esignSessio
 		if err != nil {
 			return err
 		}
+		if doc.status == "VOIDED" {
+			return errResp(http.StatusGone, "document has been voided")
+		}
 		if rec.readStatus == "NOT_OPENED" {
 			now := time.Now().UnixMilli()
 			if _, err := tx.ExecContext(ctx, `UPDATE recipients SET read_status = 'OPENED' WHERE id = $1`, rec.id); err != nil {
@@ -1171,6 +1237,9 @@ func (o ops) doSignField(ctx context.Context, org string, in *esignValueIn) (*es
 		doc, err := loadDocRow(ctx, tx, rec.documentID)
 		if err != nil {
 			return err
+		}
+		if doc.status == "VOIDED" {
+			return errResp(http.StatusGone, "document has been voided")
 		}
 		if doc.status != "PENDING" {
 			return errResp(http.StatusConflict, "document is not pending signature")
@@ -1293,6 +1362,9 @@ func (o ops) doCompleteSigning(ctx context.Context, org string, in *esignComplet
 		doc, err := loadDocRow(ctx, tx, rec.documentID)
 		if err != nil {
 			return err
+		}
+		if doc.status == "VOIDED" {
+			return errResp(http.StatusGone, "document has been voided")
 		}
 		if doc.status != "PENDING" {
 			return errResp(http.StatusConflict, "document is not pending signature")
@@ -1507,6 +1579,9 @@ func (o ops) doRejectSigning(ctx context.Context, org string, in *esignRejectIn)
 		doc, err := loadDocRow(ctx, tx, rec.documentID)
 		if err != nil {
 			return err
+		}
+		if doc.status == "VOIDED" {
+			return errResp(http.StatusGone, "document has been voided")
 		}
 		if doc.status != "PENDING" {
 			return errResp(http.StatusConflict, "document is not pending signature")

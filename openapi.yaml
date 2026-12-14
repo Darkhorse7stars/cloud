@@ -28529,8 +28529,8 @@ components:
         status:
           description: |-
             Status is DRAFT while recipients and fields may still be added, PENDING once
-            it has gone out, then COMPLETED when every signer has finished or REJECTED if
-            any one of them declined.
+            it has gone out, then COMPLETED when every signer has finished, REJECTED if
+            any one of them declined, or VOIDED if the sender cancelled it before completion.
           type: string
         subject:
           description: |-
@@ -28582,7 +28582,7 @@ components:
         type:
           description: |-
             Type is what happened: DOCUMENT_CREATED, RECIPIENT_CREATED, FIELD_CREATED,
-            DOCUMENT_SENT, DOCUMENT_OPENED, DOCUMENT_FIELD_INSERTED,
+            DOCUMENT_SENT, DOCUMENT_VOIDED, DOCUMENT_OPENED, DOCUMENT_FIELD_INSERTED,
             DOCUMENT_RECIPIENT_COMPLETED, DOCUMENT_RECIPIENT_REJECTED or
             DOCUMENT_COMPLETED.
           type: string
@@ -29000,6 +29000,13 @@ components:
             Value is what goes in the field. A signature takes the drawn image bytes or a
             typed name; a DATE, NAME or EMAIL field falls back to today, the recipient's
             name or their email when this is omitted; every other type requires it.
+      type: object
+    esign.esignVoidIn:
+      properties:
+        reason:
+          description: |-
+            Reason is why the document is being voided. Optional, stored on the audit
+            trail with the void event.
       type: object
     eval.Board:
       properties:
@@ -131114,6 +131121,58 @@ paths:
       x-app: esign
       x-public: true
       x-tool: true
+  /v1/esign/documents/{id}/void:
+    post:
+      description: |-
+        Cancels a draft or pending document and invalidates signing links.
+
+        It moves a DRAFT or PENDING document to VOIDED, prevents any pending recipient
+        signing token from viewing, signing, completing, or rejecting the document
+        (all signer routes fail closed with 410 Gone), records a DOCUMENT_VOIDED audit
+        event carrying the acting caller and optional reason, and answers the updated
+        document.
+
+        A document that is already COMPLETED, REJECTED, or VOIDED cannot be voided and
+        is refused with 409. An unknown document (or one belonging to another org) is a
+        404.
+
+
+        Only a SuperAdmin or an admin of the org may call it; a member who is neither is
+        refused 403.
+      operationId: post_esign_documents_by_id_void
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            example:
+              reason: Superseded by revised agreement
+            schema:
+              $ref: '#/components/schemas/esign.esignVoidIn'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/esign.esignDocument'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Cancels a draft or pending document and invalidates signing links.
+      tags:
+      - esign
+      x-app: esign
+      x-public: true
+      x-tool: true
   /v1/esign/health:
     get:
       description: |-
@@ -201365,8 +201424,9 @@ tags:
 - description: 'Package environment is what a codebase is before its agent starts:
     the commands that install it, the command that starts it, and the secrets it reads.'
   name: environment
-- description: Package esign is a document out for signature, signed and filed with
-    an audit trail.
+- description: 'Package esign is a native Go e-signature subsystem: upload a PDF,
+    place recipients and fields, collect signatures, seal the PDF with a real x509
+    PKCS#7 digital signature, and preserve an append-only audit trail.'
   name: esign
 - description: Package eval is scoring a model on your own data, with a judge you
     choose.

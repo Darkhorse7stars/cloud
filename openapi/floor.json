@@ -1,6 +1,6 @@
 {
-  "paths": 2293,
-  "operations": 3177,
+  "paths": 2294,
+  "operations": 3178,
   "products": {
     "account": 11,
     "ad": 7,
@@ -45,7 +45,7 @@
     "engine": 6,
     "entitlement": 3,
     "environment": 6,
-    "esign": 13,
+    "esign": 14,
     "eval": 16,
     "event": 17,
     "exec": 4,

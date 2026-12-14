@@ -27,7 +27,7 @@ import (
 
 // untypedByDesign is the CLOSED list of operations here that are NOT typed ops,
 // each with the wire fact that keeps it out. It is EMPTY: every one of the
-// thirteen operations esign serves is a typed op.
+// fourteen operations esign serves is a typed op.
 //
 // That is worth stating rather than leaving as an absence, because HIP-1125 §3 is
 // titled "Why nothing here is typed" and the package doc said the same. Both
@@ -102,8 +102,8 @@ func TestEveryRouteIsTypedOrNamed(t *testing.T) {
 		t.Errorf("typed(%d) + named(%d) = %d, served = %d — the ledgers must partition the surface",
 			len(typed), len(untypedByDesign), got, want)
 	}
-	if len(typed) != 13 {
-		t.Errorf("typed ops = %d, want 13 — the whole esign surface. A drop here is a route that "+
+	if len(typed) != 14 {
+		t.Errorf("typed ops = %d, want 14 — the whole esign surface. A drop here is a route that "+
 			"stopped publishing its schema, its prose and its tool.", len(typed))
 	}
 }
@@ -212,6 +212,7 @@ func TestTheSurfaceDeclaresItsBodies(t *testing.T) {
 			"POST /v1/esign/documents":                             true,
 			"POST /v1/esign/documents/{id}/recipients":             true,
 			"POST /v1/esign/documents/{id}/fields":                 true,
+			"POST /v1/esign/documents/{id}/void":                   true,
 			"POST /v1/esign/o/{org}/sign/{token}/fields/{fieldId}": true,
 			"POST /v1/esign/o/{org}/sign/{token}/reject":           true,
 		}

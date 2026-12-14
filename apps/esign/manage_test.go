@@ -158,6 +158,18 @@ func TestOnlyAnAdminSendsForSignature(t *testing.T) {
 			t.Fatalf("admin send: %d %s", code, b)
 		}
 
+		// Voiding is a sender write too: anonymous gets 401, member gets 403, admin succeeds.
+		voidTarget, _, _ := draft()
+		if code, b := send(t, app, anonymous, http.MethodPost, "/v1/esign/documents/"+voidTarget+"/void", map[string]any{"reason": "test"}); code != http.StatusUnauthorized {
+			t.Errorf("anonymous void answered %d, want 401: %s", code, b)
+		}
+		if code, b := send(t, app, member, http.MethodPost, "/v1/esign/documents/"+voidTarget+"/void", map[string]any{"reason": "test"}); code != http.StatusForbidden {
+			t.Errorf("member void answered %d, want 403: %s", code, b)
+		}
+		if code, b := send(t, app, orgAdmin, http.MethodPost, "/v1/esign/documents/"+voidTarget+"/void", map[string]any{"reason": "test"}); code != http.StatusOK {
+			t.Errorf("admin void answered %d, want 200: %s", code, b)
+		}
+
 		// The recipient opens their document by token alone.
 		if code, b := send(t, app, anonymous, http.MethodGet, "/v1/esign/o/acme/sign/"+token, nil); code != http.StatusOK {
 			t.Errorf("the recipient's token view answered %d, want 200: %s", code, b)
@@ -192,6 +204,12 @@ func TestASendIsTheAdminsOwnRequest(t *testing.T) {
 		recID, _ := rec["id"].(string)
 		token, _ := rec["token"].(string)
 
+		code, b = send(t, app, orgAdmin, http.MethodPost, "/v1/esign/documents", upload)
+		if code != http.StatusCreated {
+			t.Fatalf("admin create void target: %d %s", code, b)
+		}
+		voidDocID, _ := decode(t, b)["id"].(string)
+
 		writes := []struct {
 			method, path string
 			body         any
@@ -200,6 +218,7 @@ func TestASendIsTheAdminsOwnRequest(t *testing.T) {
 			{http.MethodPost, "/v1/esign/documents/" + docID + "/recipients", map[string]any{"email": "b@example.com", "name": "B", "role": "SIGNER"}},
 			{http.MethodPost, "/v1/esign/documents/" + docID + "/fields", map[string]any{"recipientId": recID, "type": "SIGNATURE", "page": 1, "positionX": 10, "positionY": 70, "width": 30, "height": 8}},
 			{http.MethodPost, "/v1/esign/documents/" + docID + "/send", map[string]any{}},
+			{http.MethodPost, "/v1/esign/documents/" + voidDocID + "/void", map[string]any{"reason": "csrf check"}},
 		}
 		for _, w := range writes {
 			for _, r := range []role{forged, sibling} {

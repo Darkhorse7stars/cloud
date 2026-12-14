@@ -154,6 +154,24 @@ func (in *esignSendIn) UnmarshalJSON(b []byte) error {
 	return unreadable(in.SizedIn, b)
 }
 
+// esignVoidIn cancels a draft or pending document with an optional reason.
+type esignVoidIn struct {
+	goja.SizedIn
+	// ID is the document to void. It is the path segment, kept out of the body
+	// so a body naming another document cannot redirect the write.
+	ID string `json:"-" url:"id"`
+	// Reason is why the document is being voided. Optional, stored on the audit
+	// trail with the void event.
+	Reason goja.Scalar `json:"reason,omitempty" url:"-"`
+}
+
+// UnmarshalJSON measures the body and refuses only what the relay refused.
+func (in *esignVoidIn) UnmarshalJSON(b []byte) error {
+	type alias esignVoidIn
+	in.Fill(maxBody, b, (*alias)(in))
+	return unreadable(in.SizedIn, b)
+}
+
 // esignUploadIn is the PDF and the covering note that open a draft.
 type esignUploadIn struct {
 	goja.SizedIn
@@ -445,8 +463,8 @@ type esignDocument struct {
 	// surface creates.
 	Source string `json:"source"`
 	// Status is DRAFT while recipients and fields may still be added, PENDING once
-	// it has gone out, then COMPLETED when every signer has finished or REJECTED if
-	// any one of them declined.
+	// it has gone out, then COMPLETED when every signer has finished, REJECTED if
+	// any one of them declined, or VOIDED if the sender cancelled it before completion.
 	Status string `json:"status"`
 	// Subject is the covering subject line stored with the document; null when none
 	// was given.
@@ -557,7 +575,7 @@ type esignEvent struct {
 	// Name is the name of whoever caused it, null when it was not recorded.
 	Name *string `json:"name"`
 	// Type is what happened: DOCUMENT_CREATED, RECIPIENT_CREATED, FIELD_CREATED,
-	// DOCUMENT_SENT, DOCUMENT_OPENED, DOCUMENT_FIELD_INSERTED,
+	// DOCUMENT_SENT, DOCUMENT_VOIDED, DOCUMENT_OPENED, DOCUMENT_FIELD_INSERTED,
 	// DOCUMENT_RECIPIENT_COMPLETED, DOCUMENT_RECIPIENT_REJECTED or
 	// DOCUMENT_COMPLETED.
 	Type string `json:"type"`
@@ -788,6 +806,30 @@ func (o ops) sendDocument(ctx context.Context, in *esignSendIn) (*esignLinks, er
 	return o.doSendDocument(ctx, org, in)
 }
 
+// VoidDocument cancels a draft or pending document and invalidates signing links.
+//
+// It moves a DRAFT or PENDING document to VOIDED, prevents any pending recipient
+// signing token from viewing, signing, completing, or rejecting the document
+// (all signer routes fail closed with 410 Gone), records a DOCUMENT_VOIDED audit
+// event carrying the acting caller and optional reason, and answers the updated
+// document.
+//
+// A document that is already COMPLETED, REJECTED, or VOIDED cannot be voided and
+// is refused with 409. An unknown document (or one belonging to another org) is a
+// 404.
+//
+// Example: {"reason":"Superseded by revised agreement"}
+//
+// Only a SuperAdmin or an admin of the org may call it; a member who is neither is
+// refused 403.
+func (o ops) voidDocument(ctx context.Context, in *esignVoidIn) (*esignDocument, error) {
+	org, err := o.sends(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return o.doVoidDocument(ctx, org, in)
+}
+
 // DownloadDocument returns the document — the sealed PDF once it is complete.
 //
 // It answers the document's current PDF as base64 with a sealed flag and a
@@ -974,6 +1016,7 @@ func declare(app cloud.Router, s *cloud.Service[state]) {
 	g.Post("/documents/:id/recipients", o.addRecipient, zip.WithStatus(http.StatusCreated))
 	g.Post("/documents/:id/fields", o.addField, zip.WithStatus(http.StatusCreated))
 	g.Post("/documents/:id/send", o.sendDocument)
+	g.Post("/documents/:id/void", o.voidDocument)
 	g.Get("/documents/:id/download", o.downloadDocument)
 	g.Get("/documents/:id/audit", o.auditDocument)
 
