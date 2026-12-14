@@ -251,13 +251,14 @@ func RunnerName(provider, repo string, id int64, try int) string {
 }
 
 // Podless reports whether a runner label names a platform no pod can run —
-// macOS or Windows, which are hosts — so that no Linux pod is started for a
+// macOS, Windows, or dedicated GPU/hardware hosts (`metal`, `cuda`, `rocm`),
+// which are physical host daemons — so that no Linux CPU pod is started for a
 // job asking for one. It reads the label's parts between hyphens and
 // underscores, in any case, and never a substring: macOS, macos-14, osx,
-// darwin-arm64, m1 to m4, self_hosted_mac, Windows, windows-2022, win-amd64,
-// win32 and win64 are hosts; windmill, twin, machine-learning and gpu-macro are
-// not. A label naming linux is Linux's whatever else it names, as a
-// cross-compiler's linux-win-cross is.
+// darwin-arm64, m1 to m5, metal, apple, cuda, rocm, self_hosted_mac, Windows,
+// windows-2022, win-amd64, win32 and win64 are hosts; windmill, twin,
+// baremetal, machine-learning and gpu-macro are not. A label naming linux is
+// Linux's whatever else it names, as a cross-compiler's linux-win-cross is.
 func Podless(label string) bool {
 	parts := strings.FieldsFunc(strings.ToLower(label), func(r rune) bool { return r == '-' || r == '_' })
 	for _, p := range parts {
@@ -270,7 +271,9 @@ func Podless(label string) bool {
 			return true
 		}
 		switch p {
-		case "osx", "darwin", "mac", "m1", "m2", "m3", "m4", "win", "win32", "win64":
+		case "osx", "darwin", "mac", "apple", "metal", "m1", "m2", "m3", "m4", "m5",
+			"cuda", "rocm",
+			"win", "win32", "win64":
 			return true
 		}
 	}

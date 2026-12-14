@@ -122,3 +122,37 @@ func TestForgeWebhookIgnoresAnUnmappedNamespace(t *testing.T) {
 		t.Fatalf("got %d with %d launches, want 200 and none", resp.StatusCode, launched)
 	}
 }
+
+// A queued job targeting a physical host daemon (macOS/metal, Windows, or GPU
+// backends cuda/rocm) is answered 200 and ignored without launching a Linux
+// pod or minting a runner registration token.
+func TestForgeWebhookIgnoresPodlessHostLabels(t *testing.T) {
+	launched := 0
+	cloud.RegisterRunner(func(context.Context, cloud.JobEvent) (string, error) { launched++; return "x", nil })
+	t.Cleanup(func() { cloud.RegisterRunner(nil) })
+	app := forgeApp(t, "s3cret")
+	for _, labels := range [][]string{
+		{"metal"},
+		{"cuda"},
+		{"rocm"},
+		{"macos-14"},
+		{"windows-2022"},
+	} {
+		b, err := json.Marshal(map[string]any{
+			"action":       "queued",
+			"workflow_job": map[string]any{"id": 9, "run_id": 4, "name": "host-job", "labels": labels},
+			"repository":   map[string]any{"name": "engine", "owner": map[string]any{"login": "hanzoai"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp := forgePost(t, app, "s3cret", b)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("labels %v: got %d, want 200", labels, resp.StatusCode)
+		}
+	}
+	if launched != 0 {
+		t.Fatalf("launched %d Linux pods for podless host labels", launched)
+	}
+}

@@ -59,13 +59,15 @@ func FuzzRunnerName(f *testing.F) {
 // never a substring, so a windmill is not Windows — and a label naming linux is
 // Linux's.
 func TestPodless(t *testing.T) {
-	for _, l := range []string{"macOS", "macos-14", "macos14", "osx", "darwin-arm64", "m1", "M2", "m3", "m4",
+	for _, l := range []string{"macOS", "macos-14", "macos14", "osx", "darwin-arm64", "m1", "M2", "m3", "m4", "m5",
+		"metal", "Metal", "apple", "apple-metal", "cuda", "cuda-h100", "rocm", "rocm-gfx1151",
 		"self_hosted_mac", "Windows", "windows-2022", "win-amd64", "win32", "Win64", "windows_x64"} {
 		if !Podless(l) {
 			t.Errorf("Podless(%q) = false, want a host", l)
 		}
 	}
-	for _, l := range []string{"windmill", "machine-learning", "twin", "gpu-macro", "linux-win-cross", "linux_mac_tools",
+	for _, l := range []string{"windmill", "machine-learning", "twin", "gpu-macro", "baremetal",
+		"linux-win-cross", "linux_mac_tools", "linux-metal", "linux-cuda", "linux-rocm",
 		"linux-amd64", "self-hosted", "ubuntu-latest", "X64", "ARM64", "m10", "hanzo-build-linux-amd64"} {
 		if Podless(l) {
 			t.Errorf("Podless(%q) = true, want a pod's", l)

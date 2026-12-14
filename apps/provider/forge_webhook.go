@@ -183,6 +183,11 @@ func forgeWebhook(s *cloud.Service[state], c *zip.Ctx) error {
 		s.Log.Warn("forge webhook: job in a namespace that maps to no org", "owner", owner, "repo", ev.Repository.Name)
 		return c.JSON(http.StatusOK, map[string]any{"ignored": "forge namespace maps to no org"})
 	}
+	for _, l := range ev.Job.Labels {
+		if cloud.Podless(l) {
+			return c.JSON(http.StatusOK, map[string]any{"ignored": "host runner", "labels": ev.Job.Labels})
+		}
+	}
 	fc, err := forge.Dial(c.Context(), s.State.kms)
 	if err != nil {
 		s.Log.Error("forge webhook: no forge credential", "err", err)
