@@ -235,7 +235,6 @@ type OrgStore[T io.Closer] struct {
 	// which closes done.
 	shipEvery    time.Duration
 	shipOnce     sync.Once
-	reapIdleOnce sync.Once
 	stopOnce     sync.Once
 	done         chan struct{}
 	shipFail     map[namespace.Namespace]shipBackoff
@@ -320,15 +319,11 @@ func NewOrgStoreAt[T io.Closer](b Base, subsystem string, open func(namespace.Na
 	}
 	c.stop, c.halt = context.WithCancel(context.Background())
 	if c.sql {
-		// In PostgreSQL mode stores are lightweight schema handles on the shared
-		// pool (nothing ships to S3 on eviction), so cap default open facades at
-		// 16 per subsystem and evict idle facades after 2m unless CLOUD_OPEN_STORES overrides.
-		if os.Getenv("CLOUD_OPEN_STORES") == "" {
-			if c.maxOpen > 16 {
-				c.maxOpen = 16
-			}
-			c.idleAfter = 2 * time.Minute
-		}
+		// In PostgreSQL mode a store is a facade over the process's one bounded
+		// shared pool and holds no backend of its own, so closing it frees nothing
+		// and breaks every module that keeps the handle. Reclaim is therefore off:
+		// the open set is bounded by orgs times subsystems, a few bytes each.
+		c.maxOpen = 0
 		c.dur = nil // the database is the durability; nothing ships
 		c.holder = rand.Text()
 		c.sqlSeen = map[namespace.Namespace]bool{}
@@ -408,7 +403,8 @@ const StoreShipEvery = time.Minute
 const MaxOpenPerStore = 256
 
 // StoreIdleAfter is how long a per-entity store must go untouched before reclaim
-// may release it. It is the SAFETY half of the bound above, not a tuning knob:
+// may release it. It applies to file stores only: a PostgreSQL store is a facade
+// on the shared pool, is never reclaimed, and stays open for the life of the process. It is the SAFETY half of the bound above, not a tuning knob:
 // For returns a bare handle that its caller uses after the call returns, so a
 // store touched more recently than this may still be in someone's hands and
 // closing it is a use-after-close on a live database.
@@ -708,7 +704,8 @@ func (c *OrgStore[T]) touch(ns namespace.Namespace) { c.used[ns] = time.Now() }
 func (c *OrgStore[T]) reclaim() {
 	for {
 		c.mu.Lock()
-		if c.closed || c.maxOpen <= 0 || len(c.byNS) <= c.maxOpen {
+		// A PostgreSQL store is never released: see NewOrgStoreAt.
+		if c.closed || c.sql || c.maxOpen <= 0 || len(c.byNS) <= c.maxOpen {
 			if c.over && !c.closed && c.log != nil {
 				c.log.Info("org stores back within the open bound",
 					"subsystem", c.subsystem, "open", len(c.byNS), "bound", c.maxOpen)
@@ -1075,7 +1072,6 @@ func (c *OrgStore[T]) openSQL(ns namespace.Namespace) (T, error) {
 		default:
 			c.byNS[ns] = inf.st
 			c.touch(ns)
-			c.startSQLIdleReaper()
 		}
 		c.mu.Unlock()
 		close(inf.done)
@@ -1088,68 +1084,6 @@ func (c *OrgStore[T]) openSQL(ns namespace.Namespace) (T, error) {
 	}
 	inf.st, opened = st, true
 	return st, nil
-}
-
-// startSQLIdleReaper lazily starts one background goroutine per active SQL
-// OrgStore to close schema facades idle past idleAfter, even when the open set
-// is below maxOpen. In PostgreSQL mode each facade is a lightweight *sql.DB
-// with its own database/sql connectionOpener goroutine and zero local file or
-// S3 state; reaping untouched facades lets an idle pod drain its opener
-// goroutines back to zero. Caller holds c.mu.
-func (c *OrgStore[T]) startSQLIdleReaper() {
-	if !c.sql || c.maxOpen <= 0 || c.idleAfter <= 0 || c.closed {
-		return
-	}
-	every := min(max(c.idleAfter/2, 10*time.Millisecond), time.Minute)
-	c.reapIdleOnce.Do(func() {
-		go func() {
-			t := time.NewTicker(every)
-			defer t.Stop()
-			for {
-				select {
-				case <-c.done:
-					return
-				case <-t.C:
-					c.reclaimIdleSQL()
-				}
-			}
-		}()
-	})
-}
-
-// reclaimIdleSQL closes every PostgreSQL store facade untouched for at least
-// idleAfter. Safe for concurrent callers: handles touched within idleAfter are
-// never closed, and Closing a facade only terminates its idle connectionOpener
-// goroutine while the underlying shared physical pool stays warm.
-func (c *OrgStore[T]) reclaimIdleSQL() {
-	c.mu.Lock()
-	if c.closed || !c.sql || c.maxOpen <= 0 || c.idleAfter <= 0 || len(c.byNS) == 0 {
-		c.mu.Unlock()
-		return
-	}
-	cutoff := time.Now().Add(-c.idleAfter)
-	var victims []T
-	for ns, st := range c.byNS {
-		if _, busy := c.inflight[ns]; busy {
-			continue
-		}
-		if c.used[ns].After(cutoff) {
-			continue
-		}
-		delete(c.byNS, ns)
-		delete(c.durables, ns)
-		delete(c.used, ns)
-		victims = append(victims, st)
-	}
-	if len(c.byNS) <= c.maxOpen {
-		c.over = false
-	}
-	c.mu.Unlock()
-
-	for _, st := range victims {
-		_ = st.Close()
-		c.evictions.Add(1)
-	}
 }
 
 // openDurable hydrates the org's durable snapshot into the local file (as the elected

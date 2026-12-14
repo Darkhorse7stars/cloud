@@ -215,8 +215,10 @@ func TestOrgStoreEvictionKeepsTheRows(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if stores.evictions.Load() == 0 {
-			t.Fatal("nothing was evicted, so the bound was not exercised")
+		// A file store is evicted to hold the bound; a PostgreSQL store is a facade
+		// on the shared pool, holds nothing, and is never evicted.
+		if onSQL := locus.DSN() != ""; onSQL != (stores.evictions.Load() == 0) {
+			t.Fatalf("evictions = %d with sql = %v", stores.evictions.Load(), onSQL)
 		}
 		for i := range 6 {
 			st, err := stores.For(principal.MustOrgNamespace(fmt.Sprintf("org%d", i), ""))
