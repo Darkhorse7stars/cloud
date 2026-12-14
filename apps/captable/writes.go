@@ -423,6 +423,9 @@ type captableInvested struct {
 	// carries a price per share. Null when the round prices later, which is a
 	// recorded investment and not a failure.
 	NewShareID *string `json:"newShareId"`
+	// SharesIssued is the whole share count issued by a priced round investment
+	// (0 for a non-priced round).
+	SharesIssued int64 `json:"sharesIssued"`
 	// Success is true when the investment was recorded.
 	Success bool `json:"success"`
 }

@@ -420,6 +420,7 @@ func init() {
 			"captableInvested.id":                "ID is the investment record's id.",
 			"captableInvested.message":           "Message is the human sentence the cap table wrote.",
 			"captableInvested.newShareId":        "NewShareID names the certificate the investment issued, when the round\ncarries a price per share. Null when the round prices later, which is a\nrecorded investment and not a failure.",
+			"captableInvested.sharesIssued":      "SharesIssued is the whole share count issued by a priced round investment\n(0 for a non-priced round).",
 			"captableInvested.success":           "Success is true when the investment was recorded.",
 			"captableInvestmentIn.amount":        "Amount is the money invested, in the round's own currency. Required and must\nbe positive.",
 			"captableInvestmentIn.comments":      "Comments is a free-text note kept with the investment. Optional.",

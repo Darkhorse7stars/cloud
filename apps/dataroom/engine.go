@@ -447,42 +447,44 @@ type linkRow struct {
 	documentID     sql.NullString
 	name           sql.NullString
 	passwordHash   sql.NullString
-	emailProtected int64
-	allowListJSON  string
-	denyListJSON   string
-	allowDownload  int64
-	expiresAt      sql.NullInt64
-	isArchived     int64
-	createdAt      int64
-	updatedAt      int64
+	emailProtected  int64
+	enableWatermark int64
+	allowListJSON   string
+	denyListJSON    string
+	allowDownload   int64
+	expiresAt       sql.NullInt64
+	isArchived      int64
+	createdAt       int64
+	updatedAt       int64
 }
 
 func (r linkRow) toPublic() dataroomLink {
 	return dataroomLink{
-		AllowDownload:  r.allowDownload != 0,
-		AllowList:      decodeStringList(r.allowListJSON),
-		CreatedAt:      r.createdAt,
-		DataroomId:     ptrFromNullString(r.dataroomID),
-		DenyList:       decodeStringList(r.denyListJSON),
-		DocumentId:     ptrFromNullString(r.documentID),
-		EmailProtected: r.emailProtected != 0,
-		ExpiresAt:      ptrFromNullInt64(r.expiresAt),
-		HasPassword:    r.passwordHash.Valid && r.passwordHash.String != "",
-		ID:             r.id,
-		IsArchived:     r.isArchived != 0,
-		LinkType:       r.linkType,
-		Name:           ptrFromNullString(r.name),
-		UpdatedAt:      r.updatedAt,
+		AllowDownload:   r.allowDownload != 0,
+		AllowList:       decodeStringList(r.allowListJSON),
+		CreatedAt:       r.createdAt,
+		DataroomId:      ptrFromNullString(r.dataroomID),
+		DenyList:        decodeStringList(r.denyListJSON),
+		DocumentId:      ptrFromNullString(r.documentID),
+		EmailProtected:  r.emailProtected != 0,
+		EnableWatermark: r.enableWatermark != 0,
+		ExpiresAt:       ptrFromNullInt64(r.expiresAt),
+		HasPassword:     r.passwordHash.Valid && r.passwordHash.String != "",
+		ID:              r.id,
+		IsArchived:      r.isArchived != 0,
+		LinkType:        r.linkType,
+		Name:            ptrFromNullString(r.name),
+		UpdatedAt:       r.updatedAt,
 	}
 }
 
-const linkCols = `id, link_type, dataroom_id, document_id, name, password_hash, email_protected, allow_list, deny_list, allow_download, expires_at, is_archived, created_at, updated_at`
+const linkCols = `id, link_type, dataroom_id, document_id, name, password_hash, email_protected, enable_watermark, allow_list, deny_list, allow_download, expires_at, is_archived, created_at, updated_at`
 
 func scanLink(s rowScanner) (linkRow, error) {
 	var r linkRow
 	err := s.Scan(
 		&r.id, &r.linkType, &r.dataroomID, &r.documentID, &r.name, &r.passwordHash,
-		&r.emailProtected, &r.allowListJSON, &r.denyListJSON, &r.allowDownload,
+		&r.emailProtected, &r.enableWatermark, &r.allowListJSON, &r.denyListJSON, &r.allowDownload,
 		&r.expiresAt, &r.isArchived, &r.createdAt, &r.updatedAt,
 	)
 	return r, err
@@ -549,6 +551,7 @@ func handleLinkCreate(ctx context.Context, tx *sql.Tx, req goja.BaseRequest) (*g
 	}
 
 	allowDownload := isTruthy(m["allowDownload"])
+	enableWatermark := isTruthy(m["enableWatermark"])
 	allowList := stringList(m["allowList"])
 	denyList := stringList(m["denyList"])
 	expiresAt := optInt64(m["expiresAt"])
@@ -574,31 +577,32 @@ func handleLinkCreate(ctx context.Context, tx *sql.Tx, req goja.BaseRequest) (*g
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO link (
   id, link_type, dataroom_id, document_id, name, password_hash,
-  email_protected, allow_list, deny_list, allow_download,
+  email_protected, enable_watermark, allow_list, deny_list, allow_download,
   expires_at, is_archived, created_at, updated_at
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,0,$12,$13)`,
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,$13,$14)`,
 		id, linkType, nullStrPtr(drPtr), nullStrPtr(docPtr), nullStrPtr(name), nullStrPtr(passwordHash),
-		flag(emailProtected), string(allowJSON), string(denyJSON), flag(allowDownload),
+		flag(emailProtected), flag(enableWatermark), string(allowJSON), string(denyJSON), flag(allowDownload),
 		nullInt64Ptr(expiresAt), now, now); err != nil {
 		return nil, err
 	}
 
 	return jsonResp(http.StatusOK, dataroomLinkOne{
 		Link: dataroomLink{
-			AllowDownload:  allowDownload,
-			AllowList:      allowList,
-			CreatedAt:      now,
-			DataroomId:     drPtr,
-			DenyList:       denyList,
-			DocumentId:     docPtr,
-			EmailProtected: emailProtected,
-			ExpiresAt:      expiresAt,
-			HasPassword:    passwordHash != nil,
-			ID:             id,
-			IsArchived:     false,
-			LinkType:       linkType,
-			Name:           name,
-			UpdatedAt:      now,
+			AllowDownload:   allowDownload,
+			AllowList:       allowList,
+			CreatedAt:       now,
+			DataroomId:      drPtr,
+			DenyList:        denyList,
+			DocumentId:      docPtr,
+			EmailProtected:  emailProtected,
+			EnableWatermark: enableWatermark,
+			ExpiresAt:       expiresAt,
+			HasPassword:     passwordHash != nil,
+			ID:              id,
+			IsArchived:      false,
+			LinkType:        linkType,
+			Name:            name,
+			UpdatedAt:       now,
 		},
 	})
 }
@@ -631,13 +635,14 @@ func handleViewLink(ctx context.Context, tx *sql.Tx, linkID string) (*goja.Respo
 	emailProtected := r.emailProtected != 0
 
 	linkObj := map[string]any{
-		"allowDownload":  r.allowDownload != 0,
-		"emailProtected": emailProtected,
-		"expired":        expired,
-		"hasPassword":    hasPassword,
-		"id":             r.id,
-		"linkType":       r.linkType,
-		"name":           ptrFromNullString(r.name),
+		"allowDownload":   r.allowDownload != 0,
+		"emailProtected":  emailProtected,
+		"enableWatermark": r.enableWatermark != 0,
+		"expired":         expired,
+		"hasPassword":     hasPassword,
+		"id":              r.id,
+		"linkType":        r.linkType,
+		"name":            ptrFromNullString(r.name),
 	}
 
 	if r.linkType == "DOCUMENT_LINK" && r.documentID.Valid {
@@ -796,9 +801,10 @@ SELECT id, name, file_key, content_type, type, num_pages, file_size, created_at,
 	}
 
 	out := map[string]any{
-		"allowDownload": r.allowDownload != 0,
-		"documents":     docs,
-		"viewId":        viewID,
+		"allowDownload":   r.allowDownload != 0,
+		"documents":       docs,
+		"enableWatermark": r.enableWatermark != 0,
+		"viewId":          viewID,
 	}
 	if len(folders) > 0 {
 		out["folders"] = folders

@@ -512,6 +512,8 @@ type dataroomLink struct {
 	DocumentId *string `json:"documentId"`
 	// EmailProtected is whether a visitor must state an address to enter.
 	EmailProtected bool `json:"emailProtected"`
+	// EnableWatermark is whether viewer sessions render a dynamic viewer watermark.
+	EnableWatermark bool `json:"enableWatermark"`
 	// ExpiresAt is when the link closes, in unix milliseconds; null never expires.
 	ExpiresAt *int64 `json:"expiresAt"`
 	// HasPassword reports THAT a password is set. The stored form is a bcrypt
@@ -578,6 +580,9 @@ type dataroomLinkCreate struct {
 	// and ON by default: it is disabled only by the JSON literal false, so any
 	// other value — including the string "false" — leaves the gate on.
 	EmailProtected goja.Scalar `json:"emailProtected,omitempty"`
+	// EnableWatermark turns on dynamic viewer watermarking. Optional and OFF by
+	// default; any truthy JSON value turns it on.
+	EnableWatermark goja.Scalar `json:"enableWatermark,omitempty"`
 	// ExpiresAt closes the link, in unix milliseconds. Optional; a number or a
 	// numeric string is accepted, and omitting it means the link never expires.
 	ExpiresAt goja.Scalar `json:"expiresAt,omitempty"`
@@ -635,9 +640,10 @@ func (o ops) createDataroomLink(ctx context.Context, in *dataroomLinkCreate) (*d
 		"allowList":      in.AllowList,
 		"dataroomId":     in.DataroomId,
 		"denyList":       in.DenyList,
-		"documentId":     in.DocumentId,
-		"emailProtected": in.EmailProtected,
-		"expiresAt":      in.ExpiresAt,
+		"documentId":      in.DocumentId,
+		"emailProtected":  in.EmailProtected,
+		"enableWatermark": in.EnableWatermark,
+		"expiresAt":       in.ExpiresAt,
 		"name":           in.Name,
 		"password":       in.Password,
 	}, &out)

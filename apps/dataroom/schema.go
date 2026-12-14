@@ -25,6 +25,7 @@ func migrate(ctx context.Context, tx *sql.Tx, d dialect.Dialect) error {
 		{"dataroom", "drive_sync_mode", "TEXT"},
 		{"dataroom", "last_synced_at", "BIGINT"},
 		{"dataroom_document", "folder_path", "TEXT"},
+		{"link", "enable_watermark", "BIGINT NOT NULL DEFAULT 0"},
 	}
 	for _, a := range additions {
 		has, err := d.HasColumn(ctx, tx, a.table, a.col)
