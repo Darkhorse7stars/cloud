@@ -35,8 +35,9 @@ type UsageRow struct {
 	// Actor is the member who made the call ("<org>/<name>") and Key the API key it
 	// arrived on ("<org>/<id>"); either is empty where the call named none and for a
 	// debit written before the usage log recorded them.
-	Actor string `json:"actor,omitempty"`
-	Key   string `json:"key,omitempty"`
+	Actor     string `json:"actor,omitempty"`
+	Key       string `json:"key,omitempty"`
+	RequestID string `json:"requestId,omitempty"`
 }
 
 // ListUsage returns org's served calls, most-recent-first, up to limit (limit <= 0
@@ -78,6 +79,7 @@ func (f *ledgerFinance) ListUsage(ctx context.Context, org string, test bool, li
 			PaidBy:    u.PaidBy,
 			Actor:     u.Actor,
 			Key:       u.Key,
+			RequestID: u.RequestID,
 		})
 	}
 	return rows, nil

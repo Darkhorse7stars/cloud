@@ -241,6 +241,7 @@ CREATE TABLE IF NOT EXISTS treasury_usage (
   service    TEXT NOT NULL DEFAULT '',
   actor      TEXT NOT NULL DEFAULT '',
   api_key    TEXT NOT NULL DEFAULT '',
+  request_id TEXT NOT NULL DEFAULT '',
   created_at BIGINT NOT NULL,
   UNIQUE(program, ref)
 );
@@ -303,7 +304,7 @@ func (s *Store) addEntryScope(ctx context.Context, d dialect.Dialect, tx *sql.Tx
 // made the call was never recorded, and is not guessed. A fresh store already has them
 // and this does nothing.
 func (s *Store) addUseAttribution(ctx context.Context, d dialect.Dialect, tx *sql.Tx) error {
-	for _, col := range []string{"actor", "api_key"} {
+	for _, col := range []string{"actor", "api_key", "request_id"} {
 		has, err := d.HasColumn(ctx, tx, "treasury_usage", col)
 		if err != nil {
 			return fmt.Errorf("detect use %s: %w", col, err)
@@ -1110,6 +1111,7 @@ type Use struct {
 	// counted before the log recorded them.
 	Actor     string
 	Key       string
+	RequestID string
 	CreatedAt int64
 }
 
@@ -1129,9 +1131,9 @@ func (t *txAdapter) UseByRef(program, ref string) (Use, bool, error) {
 // InsertUse counts one use.
 func (t *txAdapter) InsertUse(u Use) error {
 	if _, err := t.tx.ExecContext(t.ctx,
-		`INSERT INTO treasury_usage (`+useCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+		`INSERT INTO treasury_usage (`+useCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
 		u.ID, u.Program, u.Ref, u.Entry, u.Model, u.Provider, u.Class, u.Units,
-		u.Amount.AttoString(), u.Cost.AttoString(), u.PaidBy, u.Project, u.Service, u.Actor, u.Key, u.CreatedAt); err != nil {
+		u.Amount.AttoString(), u.Cost.AttoString(), u.PaidBy, u.Project, u.Service, u.Actor, u.Key, u.RequestID, u.CreatedAt); err != nil {
 		return fmt.Errorf("insert use: %w", err)
 	}
 	return nil
@@ -1145,7 +1147,7 @@ func (t *txAdapter) InsertUse(u Use) error {
 func (s *Store) Uses(ctx context.Context, usageKind string, limit int) ([]Use, error) {
 	q := `SELECT ` + useCols + `, 0 FROM treasury_usage
 	      UNION ALL
-	      SELECT e.id, e.program, e.ref, e.id, e.memo, '', '', 0, e.amount, '0', '', e.project, e.service, '', '', e.created_at, 1
+	      SELECT e.id, e.program, e.ref, e.id, e.memo, '', '', 0, e.amount, '0', '', e.project, e.service, '', '', '', e.created_at, 1
 	        FROM treasury_entries e
 	       WHERE e.kind = $1 AND NOT EXISTS (SELECT 1 FROM treasury_usage u WHERE u.entry_id = e.id)
 	      ORDER BY created_at DESC`
@@ -1186,13 +1188,13 @@ type withFlag struct {
 
 func (w withFlag) Scan(dest ...any) error { return w.row.Scan(append(dest, w.flag)...) }
 
-const useCols = `id, program, ref, entry_id, model, provider, class, units, amount, cost, paid_by, project, service, actor, api_key, created_at`
+const useCols = `id, program, ref, entry_id, model, provider, class, units, amount, cost, paid_by, project, service, actor, api_key, request_id, created_at`
 
 func scanUse(row interface{ Scan(...any) error }) (Use, error) {
 	var u Use
 	var amt, cost string
 	if err := row.Scan(&u.ID, &u.Program, &u.Ref, &u.Entry, &u.Model, &u.Provider, &u.Class, &u.Units,
-		&amt, &cost, &u.PaidBy, &u.Project, &u.Service, &u.Actor, &u.Key, &u.CreatedAt); err != nil {
+		&amt, &cost, &u.PaidBy, &u.Project, &u.Service, &u.Actor, &u.Key, &u.RequestID, &u.CreatedAt); err != nil {
 		return Use{}, err
 	}
 	var err error

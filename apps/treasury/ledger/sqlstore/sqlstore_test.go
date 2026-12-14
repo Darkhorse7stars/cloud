@@ -326,7 +326,7 @@ func TestAddUseAttribution(t *testing.T) {
 	if err := s.Tx(ctx, func(tx ledger.Tx) error {
 		return tx.(interface{ InsertUse(Use) error }).InsertUse(Use{
 			ID: "u_new", Program: "wallet", Ref: "r1", Model: "openai/gpt-oss-20b", Amount: money.FromCents(5), Cost: money.Zero(),
-			Actor: "acme/bob", Key: "acme/key-1", CreatedAt: 2,
+			Actor: "acme/bob", Key: "acme/key-1", RequestID: "req-1282-sql", CreatedAt: 2,
 		})
 	}); err != nil {
 		t.Fatalf("insert use: %v", err)
@@ -335,12 +335,12 @@ func TestAddUseAttribution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[string][2]string{}
+	got := map[string][3]string{}
 	for _, u := range uses {
-		got[u.ID] = [2]string{u.Actor, u.Key}
+		got[u.ID] = [3]string{u.Actor, u.Key, u.RequestID}
 	}
-	if got["u_old"] != [2]string{"", ""} || got["u_new"] != [2]string{"acme/bob", "acme/key-1"} {
-		t.Fatalf("uses = %v, want u_old naming none and u_new naming bob and acme/key-1", got)
+	if got["u_old"] != [3]string{"", "", ""} || got["u_new"] != [3]string{"acme/bob", "acme/key-1", "req-1282-sql"} {
+		t.Fatalf("uses = %v, want u_old naming none and u_new naming bob, acme/key-1 and req-1282-sql", got)
 	}
 	if err := s.migrate(); err != nil {
 		t.Fatalf("second migrate: %v", err)

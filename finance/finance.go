@@ -678,6 +678,7 @@ func record(ctx context.Context, tx ledger.Tx, in money.UsageInput, kind Kind) (
 		Amount: in.Amount, Cost: in.Cost, PaidBy: strings.TrimSpace(in.PaidBy),
 		Project: strings.TrimSpace(in.Project), Service: strings.TrimSpace(in.Service),
 		Actor: strings.TrimSpace(in.Actor), Key: strings.TrimSpace(in.Key),
+		RequestID: strings.TrimSpace(in.RequestID),
 		CreatedAt: time.Now().Unix(),
 	}
 	switch {

@@ -76,6 +76,19 @@ func TestClientPinnedRequestIDBillsEveryAct(t *testing.T) {
 		t.Fatalf("balance after %d pinned-header calls = %d¢; want %d¢ — every act must bill",
 			calls, got, 100-calls)
 	}
+	// RequestID survives onto the ledger usage row for correlation without ever
+	// collapsing distinct acts into one debit.
+	rows, err := fin.(interface {
+		ListUsage(context.Context, string, bool, int) ([]finance.UsageRow, error)
+	}).ListUsage(ctx, "acme", false, calls)
+	if err != nil || len(rows) != calls {
+		t.Fatalf("ListUsage = %d rows (%v), want %d", len(rows), err, calls)
+	}
+	for _, row := range rows {
+		if row.RequestID != pinned {
+			t.Fatalf("ledger UsageRow.RequestID = %q, want %q", row.RequestID, pinned)
+		}
+	}
 }
 
 // TestSealedActIsExactlyOnceAcrossItsOwnRetry is the other half of the contract, and the

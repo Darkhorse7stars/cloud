@@ -316,3 +316,44 @@ func TestTracingMiddleware_RefusesAnUnusableCallerContext(t *testing.T) {
 		})
 	}
 }
+
+func TestTracingMiddleware_RecordsCFRay(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cfRay string
+		want  bool
+	}{
+		{"present", "8f0012345678abcd-SJC", true},
+		{"absent", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sr := newRecordingTracer(t)
+
+			app := zip.New(zip.Config{})
+			app.Use(TracingMiddleware())
+			app.Raw(http.MethodPost, "/v1/chat/completions", func(c *zip.Ctx) error {
+				return c.JSON(200, map[string]string{"ok": "yes"})
+			})
+
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			if tc.cfRay != "" {
+				req.Header.Set("CF-Ray", tc.cfRay)
+			}
+			if _, err := app.Test(req, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true}); err != nil {
+				t.Fatalf("request: %v", err)
+			}
+
+			span := findSpan(sr.Ended(), "POST /v1/chat/completions")
+			if span == nil {
+				t.Fatal("no server span recorded")
+			}
+			v, ok := attrOf(span, "hanzo.cf_ray")
+			if ok != tc.want {
+				t.Fatalf("hanzo.cf_ray present=%v, want %v", ok, tc.want)
+			}
+			if tc.want && v.AsString() != tc.cfRay {
+				t.Fatalf("hanzo.cf_ray = %q, want %q", v.AsString(), tc.cfRay)
+			}
+		})
+	}
+}

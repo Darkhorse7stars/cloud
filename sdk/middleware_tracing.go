@@ -162,6 +162,9 @@ func TracingMiddleware() zip.Handler {
 		if rid := strings.Clone(c.RequestID()); rid != "" {
 			span.SetAttributes(attribute.String("hanzo.request_id", rid))
 		}
+		if ray := strings.Clone(strings.TrimSpace(c.Header("CF-Ray"))); ray != "" {
+			span.SetAttributes(attribute.String("hanzo.cf_ray", ray))
+		}
 
 		// Which of the ~60 co-resident subsystems served this request. Stamped HERE —
 		// the one place every /v1 request is already traced — so per-subsystem request

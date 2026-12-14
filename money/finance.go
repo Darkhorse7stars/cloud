@@ -79,6 +79,9 @@ type UsageInput struct {
 	// charge names its person and its key.
 	Actor string
 	Key   string
+	// RequestID is the request's correlation id (X-Request-Id) for origin-to-ledger
+	// traceability. Attribution only: NEVER used as an idempotency key (Ref owns that).
+	RequestID string
 }
 
 // Who paid for one served call (money.UsageInput.PaidBy, the usage log's paid_by).

@@ -375,7 +375,7 @@ func (c *books) input(u meter.Usage) money.UsageInput {
 		Model: u.Model, Provider: u.Provider, Project: u.Project, Service: u.Service,
 		Ref: u.Ref, Cash: u.Cash,
 		Cost: money.FromDecimal(u.Cost.Decimal()), Class: u.Class, Units: u.WorkUnits(), PaidBy: u.PaidBy,
-		Actor: u.Actor, Key: u.Key,
+		Actor: u.Actor, Key: u.Key, RequestID: u.RequestID,
 	}
 }
 

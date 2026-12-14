@@ -250,13 +250,13 @@ func TestEveryChargeNamesItsPersonAndItsKey(t *testing.T) {
 	ctx := context.Background()
 	if err := settle(ctx, aiobject.UsageEvent{
 		Subject: subject, Namespace: "acme", USD: "0.25", Currency: "usd", Model: "openai/gpt-oss-20b", Provider: "openrouter",
-		Actor: "acme/bob", Key: "acme/key-1", Class: "premium", Units: 1234, CostUSD: "0.20", Ref: "k1",
+		Actor: "acme/bob", Key: "acme/key-1", Class: "premium", Units: 1234, CostUSD: "0.20", RequestID: "req-1282-k1", Ref: "k1",
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := settle(ctx, aiobject.UsageEvent{
 		Subject: subject, Namespace: "acme", USD: "0.10", Currency: "usd", Model: "zen6", Provider: "hanzo",
-		Actor: "acme/bob", Class: "ours", Units: 10, Ref: "k2",
+		Actor: "acme/bob", Class: "ours", Units: 10, RequestID: "req-1282-k2", Ref: "k2",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -270,10 +270,10 @@ func TestEveryChargeNamesItsPersonAndItsKey(t *testing.T) {
 	for _, r := range rows {
 		by[r.Model] = r
 	}
-	if r := by["openai/gpt-oss-20b"]; r.Actor != "acme/bob" || r.Key != "acme/key-1" || r.Class != "premium" || r.Units != 1234 || r.Cost.Cents() != 20 {
-		t.Errorf("the keyed charge: %+v, want bob, acme/key-1, premium, 1234 units, 20¢ cost", r)
+	if r := by["openai/gpt-oss-20b"]; r.Actor != "acme/bob" || r.Key != "acme/key-1" || r.Class != "premium" || r.Units != 1234 || r.Cost.Cents() != 20 || r.RequestID != "req-1282-k1" {
+		t.Errorf("the keyed charge: %+v, want bob, acme/key-1, premium, 1234 units, 20¢ cost, req-1282-k1", r)
 	}
-	if r := by["zen6"]; r.Actor != "acme/bob" || r.Key != "" || r.Class != "ours" || r.Units != 10 {
-		t.Errorf("the charge on no key: %+v, want bob, no key, ours, 10 units", r)
+	if r := by["zen6"]; r.Actor != "acme/bob" || r.Key != "" || r.Class != "ours" || r.Units != 10 || r.RequestID != "req-1282-k2" {
+		t.Errorf("the charge on no key: %+v, want bob, no key, ours, 10 units, req-1282-k2", r)
 	}
 }
