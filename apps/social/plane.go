@@ -314,7 +314,7 @@ func connectViaPostUI(ctx context.Context, org, provider, group, redirectURL str
 		q.Set("redirectUrl", redirectURL)
 	}
 	cl := &http.Client{Timeout: 15 * time.Second}
-	for _, base := range []string{"/v1/channel/connect/" + provider, "/v1/social/" + provider} {
+	for _, base := range []string{"/channel/connect/" + provider, "/social/" + provider} {
 		u := postizURL(base, q)
 		req, rerr := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if rerr != nil {
@@ -436,21 +436,14 @@ func syncGroupToPostUI(ctx context.Context, org, integrationID, groupName string
 	}
 	payload, _ := json.Marshal(map[string]string{"name": groupName})
 	cl := &http.Client{Timeout: 10 * time.Second}
-	for _, path := range []string{"/v1/channel/" + integrationID + "/group", "/v1/integrations/" + integrationID + "/group"} {
-		req, rerr := http.NewRequestWithContext(ctx, http.MethodPut, postizBase+path, bytes.NewReader(payload))
-		if rerr != nil {
-			continue
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", strings.TrimSpace(string(key)))
-		resp, derr := cl.Do(req)
-		if derr != nil {
-			continue
-		}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, postizURL("/integrations/"+url.PathEscape(integrationID)+"/group", nil), bytes.NewReader(payload))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", key)
+	if resp, err := cl.Do(req); err == nil {
 		_ = resp.Body.Close()
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			return
-		}
 	}
 }
 
@@ -492,8 +485,8 @@ func planeChannelAnalytics(ctx context.Context, in *client.PlaneChannelAnalytics
 		integrationID := strings.TrimPrefix(acct.ExternalID, "postiz:")
 		q := url.Values{"date": {strconv.Itoa(days)}}
 		if m := fetchPostUIAnalytics(ctx, org, []string{
-			postizURL("/v1/channel/"+integrationID+"/analytics", q),
-			postizURL("/v1/analytics/"+integrationID, q),
+			postizURL("/channel/"+integrationID+"/analytics", q),
+			postizURL("/analytics/"+integrationID, q),
 		}); len(m) > 0 {
 			metrics = m
 		}
@@ -827,8 +820,8 @@ func planePostAnalytics(ctx context.Context, in *client.PlanePostRef) (*client.P
 	if postUIID != "" {
 		q := url.Values{"date": {"30"}}
 		if m := fetchPostUIAnalytics(ctx, org, []string{
-			postizURL("/v1/post/"+postUIID+"/analytics", q),
-			postizURL("/v1/analytics/post/"+postUIID, q),
+			postizURL("/post/"+postUIID+"/analytics", q),
+			postizURL("/analytics/post/"+postUIID, q),
 		}); len(m) > 0 {
 			metrics = m
 		}

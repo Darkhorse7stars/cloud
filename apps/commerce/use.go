@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	luxlog "github.com/luxfi/log"
 	"hanzo.ai/cloud/apps/commerce/transport"
 	financeclient "hanzo.ai/cloud/finance"
 	"hanzo.ai/cloud/internal/funds"
@@ -41,7 +42,6 @@ import (
 	commercensctx "hanzo.ai/commerce/util/nscontext"
 	"hanzo.ai/commerce/util/permission"
 	"hanzo.ai/namespace"
-	luxlog "github.com/luxfi/log"
 	"zap-proto.io/zip"
 )
 
@@ -317,7 +317,9 @@ func Use(app *zip.App, deps cloud.Deps) error {
 	bootCtx, bootCancel := context.WithTimeout(context.Background(), commerceBootTimeout)
 	defer bootCancel()
 
-	linked, err := openLinksWithRetry(bootCtx, lg, dataDir)
+	linked, err := retry(bootCtx, lg, "open plan links", func() (*linkStore, error) {
+		return openLinksFn(lg, dataDir)
+	})
 	if err != nil {
 		return failCommerceBoot(app, lg, "plan links not opened", err)
 	}
@@ -325,10 +327,12 @@ func Use(app *zip.App, deps cloud.Deps) error {
 		_ = old.Close()
 	}
 
-	baseHost, err := placeBase(bootCtx, lg, dataDir)
-	var embedded *commercemod.Embedded
-	if err == nil {
-		embedded, err = commercemod.Embed(context.Background(), commercemod.EmbedConfig{
+	embedded, err := retry(bootCtx, lg, "embed commerce", func() (*commercemod.Embedded, error) {
+		baseHost, berr := placeBase(bootCtx, lg, dataDir)
+		if berr != nil {
+			return nil, berr
+		}
+		return embedCommerceFn(bootCtx, commercemod.EmbedConfig{
 			DataDir: dataDir,
 			Seam:    seam(dataDir, lg),
 			// The module's Base (its cache and settings): two schemas of hanzo-sql and a
@@ -372,7 +376,7 @@ func Use(app *zip.App, deps cloud.Deps) error {
 			// goes out on the notify rail, the same delivery IAM's codes use (see mail.go).
 			Mail: notifyMail{},
 		})
-	}
+	})
 	if err != nil {
 		if cur := planLinks.Swap(nil); cur != nil {
 			_ = cur.Close()
@@ -718,62 +722,44 @@ func hasCommercePrefix(path string) bool {
 	return false
 }
 
-// openLinksBackoffs bounds transient startup retries on openLinks (5 attempts total:
+// bootBackoffs bounds transient startup retries on openLinks (5 attempts total:
 // initial try + 4 exponential backoffs over 13s) so cold-boot Postgres connection
 // timeouts recover cleanly without failing or wedging commerce. Vars so tests can
 // inject fast backoffs and controlled failure sequences.
 var (
 	commerceBootTimeout = 20 * time.Second
-	openLinksBackoffs   = []time.Duration{
+	bootBackoffs        = []time.Duration{
 		1 * time.Second,
 		2 * time.Second,
 		4 * time.Second,
 		6 * time.Second,
 	}
-	openLinksFn = openLinks
+	openLinksFn     = openLinks
+	embedCommerceFn = commercemod.Embed
 )
 
-// openLinksWithRetry retries openLinks with bounded exponential backoff, respecting
-// ctx cancellation between attempts.
-func openLinksWithRetry(ctx context.Context, lg luxlog.Logger, dir string) (*linkStore, error) {
-	var lastErr error
-	attempts := 1 + len(openLinksBackoffs)
-	for attempt := 0; attempt < attempts; attempt++ {
-		if err := ctx.Err(); err != nil {
-			if lastErr != nil {
-				return nil, fmt.Errorf("%w (canceled: %v)", lastErr, err)
-			}
-			return nil, err
+func retry[T any](ctx context.Context, lg luxlog.Logger, op string, open func() (*T, error)) (*T, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	for i := 0; ; i++ {
+		value, err := open()
+		if err == nil || i == len(bootBackoffs) {
+			return value, err
 		}
-		linked, err := openLinksFn(lg, dir)
-		if err == nil {
-			if attempt > 0 && lg != nil {
-				lg.Info("plan links opened after retry", "attempt", attempt+1)
-			}
-			return linked, nil
-		}
-		lastErr = err
-		if attempt == attempts-1 {
-			break
-		}
-		wait := openLinksBackoffs[attempt]
+		wait := bootBackoffs[i]
 		if lg != nil {
-			lg.Warn("plan links open failed — retrying",
-				"attempt", attempt+1,
-				"max_attempts", attempts,
-				"retry_in", wait,
-				"err", err,
-			)
+			lg.Warn(op+" failed, retrying", "attempt", i+1, "retry_in", wait, "err", err)
 		}
-		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
-			timer.Stop()
-			return nil, fmt.Errorf("%w (canceled: %v)", lastErr, ctx.Err())
-		case <-timer.C:
+			return nil, errors.Join(err, ctx.Err())
+		case <-time.After(wait):
+		}
+		if cause := ctx.Err(); cause != nil {
+			return nil, errors.Join(err, cause)
 		}
 	}
-	return nil, lastErr
 }
 
 // failCommerceBoot handles an unrecoverable commerce startup failure.

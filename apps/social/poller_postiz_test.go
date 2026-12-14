@@ -2,6 +2,10 @@ package social
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"hanzo.ai/cloud/internal/sqltest"
@@ -47,4 +51,48 @@ func TestPollerUpsertDedupesAndStaysMirrored(t *testing.T) {
 			t.Fatalf("after dedupe: %#v err=%v", posts, err)
 		}
 	})
+}
+
+func TestPollPublicAPI(t *testing.T) {
+	response := "[]"
+	next := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "test-key" {
+			t.Error("missing relay credential")
+		}
+		switch r.URL.Path {
+		case "/api/public/v1/posts", "/api/public/v1/integrations", "/api/public/v1/notifications":
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		if next != "" {
+			w.Header().Set("Link", "<"+next+">; rel=\"next\"")
+		}
+		fmt.Fprint(w, response)
+	}))
+	defer srv.Close()
+	old := postizBase
+	postizBase = srv.URL
+	t.Cleanup(func() { postizBase = old })
+	p := &postizPoller{cl: srv.Client(), key: "test-key"}
+	ctx := context.Background()
+	for _, poll := range []func(context.Context) error{p.pollPosts, p.pollIntegrations, p.pollNotifications} {
+		if err := poll(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	response = "<html>web app</html>"
+	if err := p.pollNotifications(ctx); err == nil || !strings.Contains(err.Error(), "expected JSON") {
+		t.Fatalf("HTML response: %v", err)
+	}
+	response = "[]"
+	next = "?cursor=2"
+	_, page, err := p.getPage(ctx, postizURL("/posts", nil))
+	if err != nil || page != srv.URL+"/api/public/v1/posts?cursor=2" {
+		t.Fatalf("next page = %q, %v", page, err)
+	}
+	next = "https://elsewhere.invalid/api/public/v1/posts"
+	if _, _, err := p.getPage(ctx, postizURL("/posts", nil)); err == nil {
+		t.Fatal("accepted a next page outside the relay")
+	}
 }

@@ -206,39 +206,34 @@ func (p nativePublisher) publishViaRelay(ctx context.Context, org string, acct s
 		return receipt{}, err
 	}
 	cl := &http.Client{Timeout: 30 * time.Second}
-	for _, path := range []string{"/v1/post", "/v1/posts"} {
-		req, rerr := http.NewRequestWithContext(ctx, http.MethodPost, postizBase+path, bytes.NewReader(payload))
-		if rerr != nil {
-			return receipt{}, rerr
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", key)
-		resp, derr := cl.Do(req)
-		if derr != nil {
-			return receipt{}, derr
-		}
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		_ = resp.Body.Close()
-		switch {
-		case resp.StatusCode == http.StatusNotFound:
-			continue
-		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-			return receipt{}, fmt.Errorf("%w (post relay %d: %s)", errCredential, resp.StatusCode, text.Trim(string(raw), 240))
-		case resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity:
-			// The relay refused this post's content or settings. Any other 4xx (rate
-			// limit, timeout, conflict) is the relay being busy, not a verdict on the post.
-			return receipt{}, fmt.Errorf("%w (post relay %d: %s)", errRejected, resp.StatusCode, text.Trim(string(raw), 240))
-		case resp.StatusCode < 200 || resp.StatusCode >= 300:
-			return receipt{}, fmt.Errorf("post relay (%d): %s", resp.StatusCode, text.Trim(string(raw), 240))
-		}
-		if id := relayPostID(raw); id != "" {
-			return receipt{ID: id, State: statusSubmitted}, nil
-		}
-		// A 2xx that names no post: the relay may or may not have queued it. Say so
-		// and stop — never record a post id we did not get.
-		return receipt{}, fmt.Errorf("post relay answered %d without a post id; check post.hanzo.ai before publishing again", resp.StatusCode)
+	req, rerr := http.NewRequestWithContext(ctx, http.MethodPost, postizURL("/posts", nil), bytes.NewReader(payload))
+	if rerr != nil {
+		return receipt{}, rerr
 	}
-	return receipt{}, errors.New("post relay endpoint not reachable")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", key)
+	resp, derr := cl.Do(req)
+	if derr != nil {
+		return receipt{}, derr
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	_ = resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		return receipt{}, fmt.Errorf("%w (post relay %d: %s)", errCredential, resp.StatusCode, text.Trim(string(raw), 240))
+	case resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity:
+		// The relay refused this post's content or settings. Any other 4xx (rate
+		// limit, timeout, conflict) is the relay being busy, not a verdict on the post.
+		return receipt{}, fmt.Errorf("%w (post relay %d: %s)", errRejected, resp.StatusCode, text.Trim(string(raw), 240))
+	case resp.StatusCode < 200 || resp.StatusCode >= 300:
+		return receipt{}, fmt.Errorf("post relay (%d): %s", resp.StatusCode, text.Trim(string(raw), 240))
+	}
+	if id := relayPostID(raw); id != "" {
+		return receipt{ID: id, State: statusSubmitted}, nil
+	}
+	// A 2xx that names no post: the relay may or may not have queued it. Say so
+	// and stop — never record a post id we did not get.
+	return receipt{}, fmt.Errorf("post relay answered %d without a post id; check post.hanzo.ai before publishing again", resp.StatusCode)
 }
 
 // relayPostID reads the post id out of a relay answer: an array of posts or one post.

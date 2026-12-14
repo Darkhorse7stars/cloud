@@ -12,23 +12,24 @@ import (
 	"testing"
 	"time"
 
+	luxlog "github.com/luxfi/log"
 	cloud "hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/readiness"
-	luxlog "github.com/luxfi/log"
+	commercemod "hanzo.ai/commerce"
 	"zap-proto.io/zip"
 )
 
 func TestOpenLinksWithRetry_RecoversFromTransientFailure(t *testing.T) {
-	prevBackoffs := openLinksBackoffs
+	prevBackoffs := bootBackoffs
 	prevOpen := openLinksFn
-	openLinksBackoffs = []time.Duration{
+	bootBackoffs = []time.Duration{
 		2 * time.Millisecond,
 		4 * time.Millisecond,
 		8 * time.Millisecond,
 		16 * time.Millisecond,
 	}
 	t.Cleanup(func() {
-		openLinksBackoffs = prevBackoffs
+		bootBackoffs = prevBackoffs
 		openLinksFn = prevOpen
 	})
 
@@ -41,7 +42,10 @@ func TestOpenLinksWithRetry_RecoversFromTransientFailure(t *testing.T) {
 		return prevOpen(lg, dir)
 	}
 
-	s, err := openLinksWithRetry(context.Background(), luxlog.New("test"), t.TempDir())
+	dir := t.TempDir()
+	s, err := retry(context.Background(), luxlog.New("test"), "open plan links", func() (*linkStore, error) {
+		return openLinksFn(nil, dir)
+	})
 	if err != nil {
 		t.Fatalf("openLinksWithRetry failed after transient blips: %v", err)
 	}
@@ -52,14 +56,14 @@ func TestOpenLinksWithRetry_RecoversFromTransientFailure(t *testing.T) {
 }
 
 func TestOpenLinksWithRetry_RespectsContextCancel(t *testing.T) {
-	prevBackoffs := openLinksBackoffs
+	prevBackoffs := bootBackoffs
 	prevOpen := openLinksFn
-	openLinksBackoffs = []time.Duration{
+	bootBackoffs = []time.Duration{
 		5 * time.Second,
 		10 * time.Second,
 	}
 	t.Cleanup(func() {
-		openLinksBackoffs = prevBackoffs
+		bootBackoffs = prevBackoffs
 		openLinksFn = prevOpen
 	})
 
@@ -73,7 +77,9 @@ func TestOpenLinksWithRetry_RespectsContextCancel(t *testing.T) {
 	defer cancel()
 
 	start := time.Now()
-	_, err := openLinksWithRetry(ctx, luxlog.New("test"), t.TempDir())
+	_, err := retry(ctx, luxlog.New("test"), "open plan links", func() (*linkStore, error) {
+		return openLinksFn(nil, "")
+	})
 	elapsed := time.Since(start)
 	if err == nil {
 		t.Fatal("expected error on canceled retry, got nil")
@@ -90,18 +96,18 @@ func TestOpenLinksWithRetry_RespectsContextCancel(t *testing.T) {
 }
 
 func TestUse_StandalonePluginFailsFastInsteadOfZombie(t *testing.T) {
-	prevBackoffs := openLinksBackoffs
+	prevBackoffs := bootBackoffs
 	prevOpen := openLinksFn
 	prevEmbedded := currentEmbedded()
 	prevLinks := planLinks.Load()
-	openLinksBackoffs = []time.Duration{
+	bootBackoffs = []time.Duration{
 		1 * time.Millisecond,
 		2 * time.Millisecond,
 		4 * time.Millisecond,
 		8 * time.Millisecond,
 	}
 	t.Cleanup(func() {
-		openLinksBackoffs = prevBackoffs
+		bootBackoffs = prevBackoffs
 		openLinksFn = prevOpen
 		PublishEmbedded(prevEmbedded)
 		planLinks.Store(prevLinks)
@@ -134,19 +140,19 @@ func TestUse_StandalonePluginFailsFastInsteadOfZombie(t *testing.T) {
 	}
 }
 
-func TestUse_StandalonePluginRecoversAfterTransientOpenLinksFailure(t *testing.T) {
-	prevBackoffs := openLinksBackoffs
+func TestUseRecoversAfterTransientStorageFailures(t *testing.T) {
+	prevBackoffs := bootBackoffs
 	prevOpen := openLinksFn
 	prevEmbedded := currentEmbedded()
 	prevLinks := planLinks.Load()
-	openLinksBackoffs = []time.Duration{
+	bootBackoffs = []time.Duration{
 		1 * time.Millisecond,
 		2 * time.Millisecond,
 		4 * time.Millisecond,
 		8 * time.Millisecond,
 	}
 	t.Cleanup(func() {
-		openLinksBackoffs = prevBackoffs
+		bootBackoffs = prevBackoffs
 		openLinksFn = prevOpen
 		PublishEmbedded(prevEmbedded)
 		if cur := planLinks.Swap(prevLinks); cur != nil && cur != prevLinks {
@@ -162,6 +168,17 @@ func TestUse_StandalonePluginRecoversAfterTransientOpenLinksFailure(t *testing.T
 		return prevOpen(lg, dir)
 	}
 
+	originalEmbed := embedCommerceFn
+	t.Cleanup(func() { embedCommerceFn = originalEmbed })
+	embedCalls := 0
+	embedCommerceFn = func(ctx context.Context, cfg commercemod.EmbedConfig) (*commercemod.Embedded, error) {
+		embedCalls++
+		if embedCalls == 1 {
+			return nil, errors.New("postgres connection refused")
+		}
+		return originalEmbed(ctx, cfg)
+	}
+
 	PublishEmbedded(nil)
 	t.Setenv("ZIP_ADDR", "/tmp/commerce-test.sock")
 	t.Setenv("CLOUD_BRAND", "hanzo")
@@ -170,6 +187,9 @@ func TestUse_StandalonePluginRecoversAfterTransientOpenLinksFailure(t *testing.T
 	app := zip.New(zip.Config{Logger: luxlog.New("test")})
 	if err := Use(app, cloud.Deps{}); err != nil {
 		t.Fatalf("Use failed after transient openLinks errors: %v", err)
+	}
+	if embedCalls != 2 {
+		t.Fatalf("embed attempts = %d, want 2", embedCalls)
 	}
 	if got := calls.Load(); got != 3 {
 		t.Fatalf("attempts = %d, want 3", got)
@@ -183,16 +203,16 @@ func TestUse_StandalonePluginRecoversAfterTransientOpenLinksFailure(t *testing.T
 }
 
 func TestUse_FusedHostRemainsFailClosedOnPersistentOpenLinksFailure(t *testing.T) {
-	prevBackoffs := openLinksBackoffs
+	prevBackoffs := bootBackoffs
 	prevOpen := openLinksFn
 	prevEmbedded := currentEmbedded()
 	prevLinks := planLinks.Load()
-	openLinksBackoffs = []time.Duration{
+	bootBackoffs = []time.Duration{
 		1 * time.Millisecond,
 		2 * time.Millisecond,
 	}
 	t.Cleanup(func() {
-		openLinksBackoffs = prevBackoffs
+		bootBackoffs = prevBackoffs
 		openLinksFn = prevOpen
 		PublishEmbedded(prevEmbedded)
 		planLinks.Store(prevLinks)

@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
+	luxlog "github.com/luxfi/log"
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/mint"
 	"hanzo.ai/cloud/sdk/text"
-	"hanzo.ai/authz"
-	luxlog "github.com/luxfi/log"
 )
 
 const (
@@ -34,6 +34,8 @@ const (
 // postizBase is the post relay's origin (post.hanzo.ai). A var only so a test can
 // point the one publish edge at a stand-in; nothing at run time changes it.
 var postizBase = "https://post.hanzo.ai"
+
+const postizAPI = "/api/public/v1"
 
 // postizPollerInterval resolves the poller cadence from env. "0"/"off"/"false"
 // disables; an unparseable value disables (fail-safe).
@@ -143,23 +145,14 @@ func (p *postizPoller) poll(ctx context.Context) {
 	}
 }
 
-// pollPosts pages /v1/post (falling back to /v1/posts or /posts) and mirrors
-// each post as status=mirrored, origin=postiz. Never scheduled (schedule_at=0).
+// pollPosts mirrors posts without scheduling them for publication.
 func (p *postizPoller) pollPosts(ctx context.Context) error {
 	now := time.Now().UTC()
 	q := url.Values{
 		"startDate": {now.AddDate(0, -1, 0).Format(time.RFC3339)},
 		"endDate":   {now.AddDate(0, 1, 0).Format(time.RFC3339)},
 	}
-	var body []byte
-	var next string
-	var err error
-	for _, path := range []string{"/v1/post", "/v1/posts", "/posts"} {
-		body, next, err = p.getPage(ctx, postizURL(path, q))
-		if err == nil {
-			break
-		}
-	}
+	body, next, err := p.getPage(ctx, postizURL("/posts", q))
 	if err != nil {
 		return err
 	}
@@ -181,7 +174,7 @@ func (p *postizPoller) pollPosts(ctx context.Context) error {
 		if next == "" {
 			break
 		}
-		body, next, err = p.getPage(ctx, postizURL(next, nil))
+		body, next, err = p.getPage(ctx, next)
 		if err != nil {
 			return err
 		}
@@ -189,19 +182,9 @@ func (p *postizPoller) pollPosts(ctx context.Context) error {
 	return nil
 }
 
-// pollIntegrations syncs channels from /v1/channel (falling back to
-// /v1/channels or /integrations) into social_accounts so all
-// channels and employee/brand groups are immediately addressable via /v1/channel.
+// pollIntegrations mirrors channels and their groups into social_accounts.
 func (p *postizPoller) pollIntegrations(ctx context.Context) error {
-	var body []byte
-	var next string
-	var err error
-	for _, path := range []string{"/v1/channel", "/v1/channels", "/integrations"} {
-		body, next, err = p.getPage(ctx, postizURL(path, nil))
-		if err == nil {
-			break
-		}
-	}
+	body, next, err := p.getPage(ctx, postizURL("/integrations", nil))
 	if err != nil {
 		return err
 	}
@@ -264,7 +247,7 @@ func (p *postizPoller) pollIntegrations(ctx context.Context) error {
 		if next == "" {
 			break
 		}
-		body, next, err = p.getPage(ctx, postizURL(next, nil))
+		body, next, err = p.getPage(ctx, next)
 		if err != nil {
 			return err
 		}
@@ -272,16 +255,9 @@ func (p *postizPoller) pollIntegrations(ctx context.Context) error {
 	return nil
 }
 
-// pollNotifications pages /v1/notifications (or fallback) and records social.alert for each.
+// pollNotifications records an alert for each notification.
 func (p *postizPoller) pollNotifications(ctx context.Context) error {
-	var body []byte
-	var err error
-	for _, path := range []string{"/v1/notifications", "/notifications"} {
-		body, _, err = p.getPage(ctx, postizURL(path, nil))
-		if err == nil {
-			break
-		}
-	}
+	body, _, err := p.getPage(ctx, postizURL("/notifications", nil))
 	if err != nil {
 		return err
 	}
@@ -325,13 +301,23 @@ func (p *postizPoller) getPage(ctx context.Context, u string) ([]byte, string, e
 	if err != nil {
 		return nil, "", err
 	}
+	if !json.Valid(body) {
+		return nil, "", fmt.Errorf("postiz %s: expected JSON, received %s", req.URL.Path, resp.Header.Get("Content-Type"))
+	}
 	next := linkNext(resp.Header.Get("Link"))
+	if next != "" {
+		page, err := req.URL.Parse(next)
+		if err != nil || page.Scheme != req.URL.Scheme || page.Host != req.URL.Host || !strings.HasPrefix(page.Path, postizAPI+"/") {
+			return nil, "", fmt.Errorf("postiz %s: invalid next page", req.URL.Path)
+		}
+		next = page.String()
+	}
 	return body, next, nil
 }
 
 // postizURL builds an absolute Postiz API URL with pagination params.
 func postizURL(path string, q url.Values) string {
-	u, _ := url.Parse(postizBase + path)
+	u, _ := url.Parse(postizBase + postizAPI + path)
 	if q != nil {
 		u.RawQuery = q.Encode()
 	}
