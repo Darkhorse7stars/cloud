@@ -1081,22 +1081,34 @@ func (o ops) homeRepo(ctx context.Context, in *homeReq) (*repoView, error) {
 	if !t.admin {
 		return nil, zip.ErrForbidden("moving a repository to the forge takes an org admin")
 	}
-	name := normalizeName(in.Name)
-	store, err := storeFor(o.s, t.org)
+	r, _, err := coreHome(o.s, ctx, t.org, t.project, in.Name, t.user)
 	if err != nil {
-		return nil, internalErr(err)
+		return nil, err
 	}
-	r, err := store.Get(ctx, t.org, t.project, name)
+	view := toView(o.s, r, nil, "")
+	return &view, nil
+}
+
+// coreHome moves a repository whose history is held in git's own store into
+// the org's namespace on the forge, verifies every ref landed identically,
+// updates the store row to link there, and removes the duplicate vault copy.
+func coreHome(s *cloud.Service[state], ctx context.Context, org, project, rawName, user string) (Repo, string, error) {
+	name := normalizeName(rawName)
+	store, err := storeFor(s, org)
 	if err != nil {
-		return nil, zip.ErrNotFound("repo not found")
+		return Repo{}, "", internalErr(err)
+	}
+	r, err := store.Get(ctx, org, project, name)
+	if err != nil {
+		return Repo{}, "", zip.ErrNotFound("repo not found")
 	}
 	if r.Origin != "" {
-		return nil, zip.ErrConflict("this repository is linked to " + r.Origin + ", which already holds its history")
+		return Repo{}, "", zip.ErrConflict("this repository is linked to " + r.Origin + ", which already holds its history")
 	}
-	dir := o.s.State.storage.absRepoPath(r.Org, r.Project, r.Name)
-	objs, err := o.s.State.vault.home(ctx, o.s, r)
+	dir := s.State.storage.absRepoPath(r.Org, r.Project, r.Name)
+	objs, err := s.State.vault.home(ctx, s, r)
 	if err != nil {
-		return nil, internalErr(err)
+		return Repo{}, "", internalErr(err)
 	}
 	// A repository kept in the store is written to a throwaway directory for the CLI
 	// to push from (export.go); one that is still a directory is pushed from where it is.
@@ -1104,20 +1116,20 @@ func (o ops) homeRepo(ctx context.Context, in *homeReq) (*repoView, error) {
 		repo := objs.Repo(ctx, r.ID)
 		refs, err := tipsAndTags(repo)
 		if err != nil {
-			return nil, internalErr(err)
+			return Repo{}, "", internalErr(err)
 		}
 		var cleanup func()
 		if dir, cleanup, err = exportDir(ctx, repo, refs, headBranch(repo)); err != nil {
-			return nil, internalErr(err)
+			return Repo{}, "", internalErr(err)
 		}
 		defer cleanup()
 	}
 	if !history(ctx, dir) {
-		return nil, zip.ErrConflict("this repository holds no history here to move; link it instead")
+		return Repo{}, "", zip.ErrConflict("this repository holds no history here to move; link it instead")
 	}
-	owner, err := forgeHome(t.org)
+	owner, err := forgeHome(org)
 	if err != nil {
-		return nil, zip.ErrConflict("this org has no namespace on the forge: " + err.Error())
+		return Repo{}, "", zip.ErrConflict("this org has no namespace on the forge: " + err.Error())
 	}
 	branch := cmp.Or(defaultBranchOf(ctx, dir), r.DefaultBranch, defaultBranchName)
 	clone, err := forgeReceive(ctx, owner, name, r.Description, branch, func(ctx context.Context, clone string, cred gitCred) error {
@@ -1125,26 +1137,25 @@ func (o ops) homeRepo(ctx context.Context, in *homeReq) (*repoView, error) {
 	})
 	switch {
 	case errors.Is(err, forge.ErrExists):
-		return nil, zip.ErrConflict(fmt.Sprintf("%s/%s already exists on the forge; it is not overwritten", owner, name))
+		return Repo{}, "", zip.ErrConflict(fmt.Sprintf("%s/%s already exists on the forge; it is not overwritten", owner, name))
 	case err != nil:
-		return nil, zip.Errorf(http.StatusBadGateway, "moving %s to the forge: %v", name, err)
+		return Repo{}, "", zip.Errorf(http.StatusBadGateway, "moving %s to the forge: %v", name, err)
 	}
 	k := parseLink(clone)
 	if err := store.SetOrigin(ctx, r.Org, r.Project, r.Name, k.CloneURL); err != nil {
-		return nil, internalErr(err)
+		return Repo{}, "", internalErr(err)
 	}
-	o.s.State.cache.stale(r.Org, r.Project, r.Name)
+	s.State.cache.stale(r.Org, r.Project, r.Name)
 	r.Origin = k.CloneURL
 	if objs != nil {
 		// The forge holds the history now, proved equal above, and the cache is filled
 		// from it: the rows are a second copy that nothing reads.
 		if err := objs.Remove(ctx, r.ID); err != nil {
-			o.s.Log.Warn("git.home: rows left behind", "org", t.org, "repo", name, "err", err)
+			s.Log.Warn("git.home: rows left behind", "org", org, "repo", name, "err", err)
 		}
 	}
-	o.s.Log.Info("git.home moved", "org", t.org, "repo", name, "to", k.CloneURL, "user", t.user)
-	view := toView(o.s, r, nil, "")
-	return &view, nil
+	s.Log.Info("git.home moved", "org", org, "repo", name, "to", k.CloneURL, "user", user)
+	return r, branch, nil
 }
 
 // moveRefs pushes every branch and tag of the bare repository at dir to clone,

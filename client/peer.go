@@ -410,6 +410,11 @@ const (
 	// in the other process.
 	GitMirror = "git_mirror"
 
+	// GitHome moves a repository whose history is held in git's own store into
+	// the org's made code workspace on the forge and links it there, so coding
+	// runs can clone, branch, propose and publish it on the forge.
+	GitHome = "git_home"
+
 	// SyncRun dispatches one reconcile to the universal sync engine. The TRIGGERS
 	// are webhooks arriving at integrations and pushes landing at git; the ENGINE
 	// is the sync app. Three processes, one of which has the engine.
@@ -3122,6 +3127,19 @@ type RevIn struct {
 type Rev struct {
 	Rev string `json:"rev"`
 	Ref string `json:"ref,omitempty"`
+}
+
+// HomeIn names a repository held in git's own store to move into the caller
+// org's made workspace on the forge. The org comes from the plane envelope.
+type HomeIn struct {
+	Repo string `json:"repo" validate:"required"`
+}
+
+// HomeOut describes the repository after it has been homed to the forge.
+type HomeOut struct {
+	Repo     string `json:"repo"`
+	Branch   string `json:"branch,omitempty"`
+	CloneURL string `json:"cloneUrl"`
 }
 
 // LandedIn says a push landed on a repository's host: the host's address for

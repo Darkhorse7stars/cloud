@@ -22,6 +22,7 @@ const App = "git"
 var Ops = []string{
 	client.GitFigures,
 	client.GitFiles,
+	client.GitHome,
 	client.GitLanded,
 	client.GitMetricsCollect,
 	client.GitMirror,
@@ -41,6 +42,13 @@ func GitFigures(ctx context.Context, in *client.FiguresIn) (*client.FiguresOut, 
 // Calls client.GitFiles on git over the peer plane.
 func GitFiles(ctx context.Context, in *client.FilesIn) (*client.Files, error) {
 	return plane.Call[client.FilesIn, client.Files](ctx, App, client.GitFiles, in)
+}
+
+// GitHome move a native repository into the caller org's made forge workspace.
+//
+// Calls client.GitHome on git over the peer plane.
+func GitHome(ctx context.Context, in *client.HomeIn) (*client.HomeOut, error) {
+	return plane.Call[client.HomeIn, client.HomeOut](ctx, App, client.GitHome, in)
 }
 
 // GitLanded a push landed on a linked repository's host.

@@ -25,8 +25,12 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
+	"hanzo.ai/cloud/client"
+	gitpeer "hanzo.ai/cloud/client/git"
 	"hanzo.ai/cloud/forge"
+	"hanzo.ai/cloud/sdk/plane"
 )
 
 // maxCandidates bounds the names a refusal offers. A refusal is read by a model
@@ -182,6 +186,21 @@ func resolveRepo(ctx context.Context, ws forge.Workspace, actor, name, project s
 	}
 	return "", "", fmt.Errorf("coding: %s has no repository named or serving %q; did you mean %s?",
 		where, name, strings.Join(near, ", "))
+}
+
+// homeTimeout bounds moving a native Hanzo Git repository into the org's made
+// forge workspace, sitting under zaphttp's 30s default plugin read ceiling.
+const homeTimeout = 25 * time.Second
+
+// homeNativeRepo asks git over the internal plane to move a repository whose
+// history is held in git's own store into the org's made forge workspace.
+// Replaced in unit tests.
+var homeNativeRepo = func(ctx context.Context, org, name string) error {
+	call, cancel := context.WithTimeout(plane.For(context.Background(), org), homeTimeout)
+	defer cancel()
+	defer context.AfterFunc(ctx, cancel)()
+	_, err := gitpeer.GitHome(call, &client.HomeIn{Repo: name})
+	return err
 }
 
 // placeholder is the description the early coding runs gave a repository they

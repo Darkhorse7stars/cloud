@@ -301,6 +301,9 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// The estate's open source figures, read daily by the platform's cron
 	// (collect.go).
 	exposeCollect()
+	// Move a native repository into the org's made forge workspace on demand
+	// when a coding run targets a repository pushed directly to Hanzo Git (home_rpc.go).
+	exposeHome()
 
 	if addr := env.Or("GIT_SSH_ADDR", ""); addr != "" {
 		host, err := hostSigner()

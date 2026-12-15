@@ -631,10 +631,20 @@ func startSession(ctx context.Context, org, subject string, in client.CodingStar
 		// sandbox run clones it and the routed run hands its address to a machine.
 		var dflt string
 		if repo, dflt, err = resolveRepo(ctx, ws, actor, name, project); err != nil {
-			if errors.Is(err, errVacant) || onHub(ws.Owner, name) != nil {
-				return refuse("the repository did not resolve", actor, err)
+			if ws.Made && !errors.Is(err, errVacant) {
+				if herr := homeNativeRepo(ctx, org, name); herr == nil {
+					if log != nil {
+						log("coding: moved native git repository to org forge workspace", "org", org, "repo", name, "workspace", ws.Owner)
+					}
+					repo, dflt, err = resolveRepo(ctx, ws, actor, name, project)
+				}
 			}
-			break
+			if err != nil {
+				if errors.Is(err, errVacant) || onHub(ws.Owner, name) != nil {
+					return refuse("the repository did not resolve", actor, err)
+				}
+				break
+			}
 		}
 		home = dflt
 		req.Repo, tagRepo, req.Made = repo, ws.Owner+"/"+repo, ws.Made
