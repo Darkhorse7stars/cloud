@@ -16,10 +16,10 @@ import (
 //
 // Maintains compact ReplacingMergeTree(refreshed_at) serving tables so interactive
 // reads answer in 1–3ms via O(1) point lookups regardless of fleet size (100K–1M orgs):
-//   - analytics.serving_global_overview    (1 row, refreshed every 5s from analytics.global_overview)
+//   - analytics.serving_global_overview    (1 row, refreshed every 30s from analytics.global_overview)
 //   - analytics.serving_org_overview       (incremental per dirty org within 1–2s of mutation)
-//   - analytics.serving_model_performance  (refreshed every 15s from analytics.model_performance)
-//   - analytics.serving_provider_economics (refreshed every 15s from analytics.provider_economics)
+//   - analytics.serving_model_performance  (refreshed every 60s from analytics.model_performance)
+//   - analytics.serving_provider_economics (refreshed every 60s from analytics.provider_economics)
 //
 // INVARIANTS:
 //   - All refreshes compute ONLY from L1/L2 analytics rollups and state tables — NEVER
@@ -28,8 +28,8 @@ import (
 //   - Dirty-org notifications are non-blocking, deduplicated, bounded, and debounced.
 
 const (
-	globalSnapshotInterval        = 5 * time.Second
-	modelProviderSnapshotInterval = 15 * time.Second
+	globalSnapshotInterval        = 30 * time.Second
+	modelProviderSnapshotInterval = 60 * time.Second
 	dirtyOrgDebounce              = 500 * time.Millisecond
 	snapshotRefreshTimeout        = 10 * time.Second
 	dirtyOrgBatchSize             = 100
