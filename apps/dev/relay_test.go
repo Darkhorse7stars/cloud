@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"hanzo.ai/cloud/sdk/rendezvous"
 	"zap-proto.io/go/rpc"
 	"zap-proto.io/go/transport/quic"
 )
@@ -73,7 +74,7 @@ func TestANonOwnerIsRefusedOnEitherEnd(t *testing.T) {
 			t.Errorf("%s of another person answered %d, want 403", name, status(t, resp))
 		}
 	}
-	if desktops.get("src_b") != nil {
+	if desktops.Find(context.Background(), "src_b") != nil {
 		t.Error("another person's desktop was attached")
 	}
 }
@@ -98,7 +99,7 @@ func TestAPhoneIsJoinedToItsOwnersMacAndNobodyElse(t *testing.T) {
 
 	// The Mac's reply reaches the phone as it was.
 	reply := rpc.BuildResponse(rpc.StatusOK, 11, []byte("threads"))
-	host.dispatch(rpc.BuildRequest(rpc.Call{Method: methodReply, PromiseID: 8, Payload: channel(1, reply)}))
+	host.dispatch(rpc.BuildRequest(rpc.Call{Method: methodReply, PromiseID: 8, Payload: rendezvous.Channel(1, reply)}))
 	if g := <-pw.got; g[0].(uint32) != 11 || g[1].(uint32) != rpc.StatusOK || string(g[2].([]byte)) != "threads" {
 		t.Errorf("the phone saw %v; want 11 200 threads", g)
 	}
@@ -119,7 +120,7 @@ func TestAMacGoingAwayTellsItsPhones(t *testing.T) {
 	phone := newBridge("src_d", pw)
 	phone.dispatch(rpc.BuildRequest(rpc.Call{PromiseID: 2, Cap: []byte("mine")}))
 	<-hw.got
-	desktops.detach("src_d", host.rel.host)
+	desktops.Detach("src_d", host.rel.host)
 	if g := <-pw.got; g[1].(uint32) != http.StatusConflict || string(g[2].([]byte)) != "Mac offline" {
 		t.Errorf("the phone saw %v; want 409 Mac offline", g)
 	}
@@ -176,7 +177,7 @@ func TestAPhoneReachesAMacThroughWebTransport(t *testing.T) {
 	}
 	ch := binary.LittleEndian.Uint32(push.Body)
 	quic.WriteEnvelope(mac, rpc.BuildRequest(rpc.Call{Method: methodReply, PromiseID: 2,
-		Payload: channel(ch, rpc.BuildResponse(rpc.StatusOK, 21, []byte("hello")))}))
+		Payload: rendezvous.Channel(ch, rpc.BuildResponse(rpc.StatusOK, 21, []byte("hello")))}))
 	if r := read(phone); r.PromiseID != 21 || r.Status != rpc.StatusOK || string(r.Body) != "hello" {
 		t.Errorf("the phone saw %+v; want 21 200 hello", r)
 	}

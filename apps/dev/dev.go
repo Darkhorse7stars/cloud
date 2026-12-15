@@ -19,7 +19,9 @@ import (
 	sandboxpeer "hanzo.ai/cloud/client/sandbox"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/brand"
+	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/principal"
+	"hanzo.ai/cloud/sdk/rendezvous"
 )
 
 // zipdoc lifts the doc comment off each typed op and its In/Out fields into
@@ -693,6 +695,8 @@ func Routes(app cloud.Router) error {
 	if app == nil {
 		return errors.New("dev: nil app")
 	}
+	desktops.Close()
+	desktops = rendezvous.New(coord.Default(), "dev", "Mac offline")
 	g := app.Group("/v1/dev")
 	g.Get("/health", health, zip.WithSummary("Dev service liveness"))
 	g.Post("/sessions", create, zip.WithStatus(http.StatusCreated),

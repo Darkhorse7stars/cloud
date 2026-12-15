@@ -15,6 +15,7 @@ import (
 	"zap-proto.io/go/rpc"
 
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/rendezvous"
 	"zap-proto.io/zip"
 )
 
@@ -58,7 +59,7 @@ func TestDeviceWSZapRelay(t *testing.T) {
 			"tok-bob":   {Subject: "bob", Owner: "acme"},
 		},
 	}
-	hub := &deviceHub{hosts: map[string]*attachedHost{}}
+	hub := rendezvous.New(nil, "device", "device offline")
 	o := ops{s: s}
 
 	app := zip.New(zip.Config{})
@@ -158,7 +159,7 @@ func TestDeviceWSZapRelay(t *testing.T) {
 		t.Fatalf("unexpected inner call: %+v err=%v", innerCall, err)
 	}
 
-	replyPayload := frameChannel(ch, rpc.BuildResponse(http.StatusOK, innerCall.PromiseID, []byte(`{"sessions":["s1"]}`)))
+	replyPayload := rendezvous.Channel(ch, rpc.BuildResponse(http.StatusOK, innerCall.PromiseID, []byte(`{"sessions":["s1"]}`)))
 	if err := hostConn.Write(ctx, websocket.MessageBinary, rpc.BuildRequest(rpc.Call{PromiseID: 2, Method: methodReply, Payload: replyPayload})); err != nil {
 		t.Fatal(err)
 	}

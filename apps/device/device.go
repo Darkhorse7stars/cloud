@@ -18,6 +18,7 @@ import (
 	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/cloud/sdk/mint"
 	"hanzo.ai/cloud/sdk/principal"
+	"hanzo.ai/cloud/sdk/rendezvous"
 	"hanzo.ai/cloud/sdk/secret"
 	"hanzo.ai/namespace"
 	"zap-proto.io/zip"
@@ -57,6 +58,8 @@ var mounted *service
 
 func newService(deps cloud.Deps) *service {
 	b := cloud.NewBase(deps, "device")
+	liveDevices.Close()
+	liveDevices = rendezvous.New(b.Coord, "device", "device offline")
 	return &service{Base: b, State: state{
 		stores:  cloud.NewOrgStore[*Store](b, "sources", openStore),
 		audit:   deps.Audit,

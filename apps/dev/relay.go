@@ -21,17 +21,16 @@ package dev
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"zap-proto.io/go/rpc"
 
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/rendezvous"
 	"zap-proto.io/zip"
 )
 
@@ -54,126 +53,16 @@ const (
 )
 
 // push writes one response envelope to a session; quic.Session.Push is one.
-type push func(promiseID, status uint32, body []byte) error
+type push = rendezvous.Push
 
-// desktops are the Macs attached now, by source id.
-var desktops = &hub{hosts: map[string]*attached{}}
-
-type hub struct {
-	mu    sync.Mutex
-	hosts map[string]*attached
-}
-
-// attached is one desktop's session and the phone sessions joined to it.
-type attached struct {
-	who     cloud.VerifiedIdentity
-	push    push
-	promise uint32
-
-	mu    sync.Mutex
-	next  uint32
-	phone map[uint32]push
-	gone  bool
-}
-
-// attach registers h as the desktop of id, replacing a stale one.
-func (u *hub) attach(id string, h *attached) {
-	u.mu.Lock()
-	old := u.hosts[id]
-	u.hosts[id] = h
-	u.mu.Unlock()
-	if old != nil {
-		old.end()
-	}
-}
-
-// detach removes h, if it is still the desktop of id, and tells its phones.
-func (u *hub) detach(id string, h *attached) {
-	u.mu.Lock()
-	if u.hosts[id] == h {
-		delete(u.hosts, id)
-	}
-	u.mu.Unlock()
-	h.end()
-}
-
-func (u *hub) get(id string) *attached {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	return u.hosts[id]
-}
-
-// end marks the desktop gone and tells every joined phone.
-func (h *attached) end() {
-	h.mu.Lock()
-	h.gone = true
-	phones := h.phone
-	h.phone = nil
-	h.mu.Unlock()
-	for _, p := range phones {
-		_ = p(0, http.StatusConflict, []byte("Mac offline"))
-	}
-}
-
-// join gives a phone session its channel, or false when the desktop is gone.
-func (h *attached) join(p push) (uint32, bool) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.gone {
-		return 0, false
-	}
-	h.next++
-	if h.phone == nil {
-		h.phone = map[uint32]push{}
-	}
-	h.phone[h.next] = p
-	return h.next, true
-}
-
-// leave ends a phone's channel and tells the desktop.
-func (h *attached) leave(ch uint32) {
-	h.mu.Lock()
-	delete(h.phone, ch)
-	gone := h.gone
-	h.mu.Unlock()
-	if !gone {
-		_ = h.push(h.promise, http.StatusOK, channel(ch, nil))
-	}
-}
-
-// forward writes a phone's envelope to the desktop on its channel.
-func (h *attached) forward(ch uint32, env []byte) error {
-	return h.push(h.promise, http.StatusOK, channel(ch, env))
-}
-
-// reply routes one of the desktop's response envelopes to its phone.
-func (h *attached) reply(payload []byte) {
-	if len(payload) <= 4 {
-		return
-	}
-	ch := binary.LittleEndian.Uint32(payload)
-	r, err := rpc.ParseResponse(payload[4:])
-	if err != nil {
-		return
-	}
-	h.mu.Lock()
-	p := h.phone[ch]
-	h.mu.Unlock()
-	if p != nil {
-		_ = p(r.PromiseID, r.Status, r.Body)
-	}
-}
-
-func channel(ch uint32, env []byte) []byte {
-	out := make([]byte, 4, 4+len(env))
-	binary.LittleEndian.PutUint32(out, ch)
-	return append(out, env...)
-}
+// desktops are the Macs attached now, by source id, on this pod and the others.
+// Routes replaces it with one on the deployment's coord.
+var desktops = rendezvous.New(nil, "dev", "Mac offline")
 
 // relay is a source session's state: which end it is.
 type relay struct {
-	host *attached // set on a desktop's session
-	peer *attached // the desktop a phone's session is joined to
+	host *rendezvous.Host // set on a desktop's session
+	peer rendezvous.Peer  // the desktop a phone's session is joined to
 	chnl uint32
 }
 
@@ -212,33 +101,32 @@ func (b *bridge) source(call rpc.Call, env []byte) ([]byte, error) {
 			return refusal(call, http.StatusForbidden, "this source is not yours"), nil
 		}
 		if call.Method == methodHost {
-			h := &attached{who: who, push: b.pusher(), promise: call.PromiseID}
-			desktops.attach(b.id, h)
+			h := desktops.Attach(b.id, rendezvous.Who{Owner: who.Owner, Subject: who.Subject}, b.pusher(), call.PromiseID)
 			b.rel = &relay{host: h}
-			go func() { <-b.doneCh(); desktops.detach(b.id, h) }()
+			go func() { <-b.doneCh(); desktops.Detach(b.id, h) }()
 			return rpc.BuildResponse(http.StatusOK, call.PromiseID, nil), nil
 		}
-		h := desktops.get(b.id)
+		h := desktops.Find(ctx, b.id)
 		if h == nil {
 			return refusal(call, http.StatusConflict, "Mac offline"), nil
 		}
-		if h.who.Owner != who.Owner || h.who.Subject != who.Subject {
+		if h.Who() != (rendezvous.Who{Owner: who.Owner, Subject: who.Subject}) {
 			return refusal(call, http.StatusForbidden, "this source is not yours"), nil
 		}
-		ch, ok := h.join(b.pusher())
+		ch, ok := h.Join(b.pusher())
 		if !ok {
 			return refusal(call, http.StatusConflict, "Mac offline"), nil
 		}
 		b.rel = &relay{peer: h, chnl: ch}
-		go func() { <-b.doneCh(); h.leave(ch) }()
+		go func() { <-b.doneCh(); h.Leave(ch) }()
 	}
 	if h := b.rel.host; h != nil {
 		if call.Method == methodReply {
-			h.reply(call.Payload)
+			h.Reply(call.Payload)
 		}
 		return nil, nil
 	}
-	if err := b.rel.peer.forward(b.rel.chnl, env); err != nil {
+	if err := b.rel.peer.Forward(b.rel.chnl, env); err != nil {
 		return refusal(call, http.StatusConflict, "Mac offline"), nil
 	}
 	return nil, nil
