@@ -288,10 +288,37 @@ func New(cfg Config, log luxlog.Logger) *Server {
 // gated by CLOUD_BASE_PUBLIC_HOST. The org comes ONLY from the resolved Site
 // (the subdomain), never the caller — the same server-supplied tenant key the
 // file plane trusts. Authz is Base's own collection rules.
-var baseHostHandler func(org string, c *zip.Ctx) error
+var (
+	baseHostMu              sync.RWMutex
+	baseHostHandler         func(org string, c *zip.Ctx) error
+	fallbackBaseHostHandler func(org string, c *zip.Ctx) error
+)
 
-// SetBaseHostHandler installs the per-org Base handler (see baseHostHandler).
-func SetBaseHostHandler(h func(org string, c *zip.Ctx) error) { baseHostHandler = h }
+// SetBaseHostHandler installs the in-process per-org Base handler (see baseHostHandler).
+func SetBaseHostHandler(h func(org string, c *zip.Ctx) error) {
+	baseHostMu.Lock()
+	baseHostHandler = h
+	baseHostMu.Unlock()
+}
+
+// SetFallbackBaseHostHandler installs the cross-process per-org Base handler
+// used when the host serves a published site and Base runs in its own plugin
+// process (same pattern as SetFallbackResolver).
+func SetFallbackBaseHostHandler(h func(org string, c *zip.Ctx) error) {
+	baseHostMu.Lock()
+	fallbackBaseHostHandler = h
+	baseHostMu.Unlock()
+}
+
+func currentBaseHostHandler() func(org string, c *zip.Ctx) error {
+	baseHostMu.RLock()
+	h := baseHostHandler
+	if h == nil {
+		h = fallbackBaseHostHandler
+	}
+	baseHostMu.RUnlock()
+	return h
+}
 
 // isBasePath reports whether a path targets the Base data plane or admin.
 func isBasePath(p string) bool {
@@ -400,9 +427,9 @@ func (s *Server) Middleware() zip.Handler {
 	return func(c *zip.Ctx) error {
 		raw := Host(c)
 		if slug, firstParty, ok := s.siteSlug(raw); ok {
-			if baseHostHandler != nil && isBasePath(c.Path()) {
+			if h := currentBaseHostHandler(); h != nil && isBasePath(c.Path()) {
 				if site, ok := s.resolveLivePinned(c.Context(), slug, firstParty); ok {
-					return baseHostHandler(site.Org, c)
+					return h(site.Org, c)
 				}
 			}
 			if isPublicStorefrontPath(c.Method(), c.Path()) {
@@ -414,8 +441,8 @@ func (s *Server) Middleware() zip.Handler {
 		}
 		if host := hostOnly(raw); s.customCandidate(host) {
 			if site, ok := s.resolveLive(c.Context(), host); ok {
-				if baseHostHandler != nil && isBasePath(c.Path()) {
-					return baseHostHandler(site.Org, c)
+				if h := currentBaseHostHandler(); h != nil && isBasePath(c.Path()) {
+					return h(site.Org, c)
 				}
 				if isPublicStorefrontPath(c.Method(), c.Path()) {
 					return c.Continue()

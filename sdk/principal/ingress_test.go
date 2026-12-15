@@ -12,7 +12,7 @@ import (
 // read: everything authz names (retired names too) but the correlation id, cloud's
 // five authority headers, and zip's impersonation actor.
 func TestStrippedIsEveryNameACallerMayNotAssert(t *testing.T) {
-	want := []string{HeaderUserBrand, HeaderUserIsApp, HeaderUserOrgs, HeaderKey, HeaderUserApproved, zip.HeaderActedBy}
+	want := []string{HeaderUserBrand, HeaderUserIsApp, HeaderUserOrgs, HeaderKey, HeaderUserApproved, HeaderSiteOrg, zip.HeaderActedBy}
 	for _, h := range append(append([]string{}, authz.Headers...), authz.Retired...) {
 		if h != authz.HeaderRequestID {
 			want = append(want, h)

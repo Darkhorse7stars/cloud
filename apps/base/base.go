@@ -230,6 +230,11 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 			// header, so it carries a grant instead of a credential. The grant
 			// was minted by the org's own Base, and names it.
 			if org, ok = streamOrg(c); !ok {
+				if publicHostEnabled() {
+					if siteOrg := validSiteOrg(c.Header(principal.HeaderSiteOrg)); siteOrg != "" {
+						return p.serve(siteOrg, c)
+					}
+				}
 				return principal.Refused(c)
 			}
 		}
@@ -245,6 +250,17 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// caller. Absent the flag, site hosts serve only static files (unchanged).
 	if publicHostEnabled() {
 		sites.SetBaseHostHandler(p.serve)
+		serveSiteHost := func(c *zip.Ctx) error {
+			siteOrg := validSiteOrg(c.Header(principal.HeaderSiteOrg))
+			if siteOrg == "" {
+				return zip.ErrNotFound("site base not found")
+			}
+			return p.serve(siteOrg, c)
+		}
+		app.Raw(zip.MethodAll, "/_", serveSiteHost)
+		app.Raw(zip.MethodAll, "/_/*", serveSiteHost)
+		app.Raw(zip.MethodAll, "/v1/realtime", serveSiteHost)
+		app.Raw(zip.MethodAll, "/v1/realtime/*", serveSiteHost)
 		log.Info("base public-host routing enabled", "flag", publicHostEnv)
 	}
 
@@ -278,6 +294,14 @@ func publicHostEnabled() bool {
 	default:
 		return false
 	}
+}
+
+func validSiteOrg(raw string) string {
+	org := strings.TrimSpace(raw)
+	if org == "" || principal.OrgHasUnsafeRune(org) {
+		return ""
+	}
+	return org
 }
 
 // newPlatformApp builds the single platform Base app carrying the waitlist

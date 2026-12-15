@@ -134,6 +134,9 @@ func buildApp(name string, cfg *cloud.Config, deps cloud.Deps, tools zip.Source)
 	// the registry projects.Use writes is nil here. Co-resident still wins with
 	// no hop — currentResolver prefers the in-process one.
 	sites.SetFallbackResolver(planeSites{})
+	if basePublicHostEnabled() {
+		sites.SetFallbackBaseHostHandler(planeBaseHost())
+	}
 	app.Use(sites.New(sites.ConfigFromEnv(cfg.Domain), luxlog.Default()).Middleware())
 	// A port in a sandbox is an origin of its own (apps/sandbox/preview): its
 	// requests are rewritten onto the sandbox app's route.

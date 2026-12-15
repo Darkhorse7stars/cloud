@@ -83,6 +83,12 @@ const HeaderKey = "X-Key-Id"
 // sending it.
 const HeaderUserApproved = "X-User-Approved"
 
+// HeaderSiteOrg carries the server-resolved org of a published site host
+// (<slug>.hanzo.app) from the host's sites edge middleware to the base plugin
+// over its internal unix socket (HIP-0014, gated by CLOUD_BASE_PUBLIC_HOST).
+// Stripped on every public ingress so no external client can ever assert it.
+const HeaderSiteOrg = "X-Hanzo-Site-Org"
+
 // Stripped is every identity name ingress DELETES, taken from the estate's own list
 // rather than restated here.
 //
@@ -105,7 +111,7 @@ const HeaderUserApproved = "X-User-Approved"
 //     legitimately supplies and the edge propagates verbatim; deleting it would break
 //     the trace support follows, and it authorizes nothing.
 var Stripped = func() []string {
-	out := []string{HeaderUserBrand, HeaderUserIsApp, HeaderUserOrgs, HeaderKey, HeaderUserApproved, zip.HeaderActedBy}
+	out := []string{HeaderUserBrand, HeaderUserIsApp, HeaderUserOrgs, HeaderKey, HeaderUserApproved, HeaderSiteOrg, zip.HeaderActedBy}
 	for _, h := range append(append([]string{}, authz.Headers...), authz.Retired...) {
 		if h != authz.HeaderRequestID {
 			out = append(out, h)
