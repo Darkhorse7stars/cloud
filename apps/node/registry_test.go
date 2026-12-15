@@ -15,6 +15,8 @@ import (
 	"time"
 
 	kv "github.com/hanzokv/go/v9"
+	"hanzo.ai/cloud/sdk/coord"
+	"hanzo.ai/cloud/sdk/coord/coordtest"
 	"zap-proto.io/zip"
 )
 
@@ -983,5 +985,42 @@ func TestRunIsANoOpWithoutACluster(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("Run blocked on a registry with no cluster wiring")
+	}
+}
+
+// Over the coord, a node whose socket is on one pod is invocable from another, with
+// no peer address and no peer token; a node nobody holds is not found; and a pod
+// that stops serving is no longer asked.
+func TestNodeOnOnePodIsInvocableFromAnotherOverTheBus(t *testing.T) {
+	pod := coordtest.Memory(t)
+	ca, cb := pod("cloud-a"), pod("cloud-b")
+	mk := func(c *coord.Coord) (*Registry, func()) {
+		cl := BusCluster(c)
+		r := NewRegistry(WithCluster(cl))
+		return r, r.Serve(c)
+	}
+	a, stopA := mk(ca)
+	b, stopB := mk(cb)
+	defer stopB()
+	_ = a
+
+	rep := &replica{id: "cloud-b", reg: b}
+	attach(t, rep, "acme", "mac-1", "conn-1", []byte("pong:"))
+
+	key := NodeKey{Org: "acme", NodeID: "mac-1"}
+	res, err := a.Invoke(context.Background(), key, probe(key, []byte("ping")), 5*time.Second)
+	if err != nil || !res.OK || string(res.Payload) != "pong:ping" {
+		t.Fatalf("invoke from the other pod = %+v, %v", res, err)
+	}
+
+	other := NodeKey{Org: "globex", NodeID: "mac-1"}
+	if _, err := a.Invoke(context.Background(), other, probe(other, nil), time.Second); !errors.Is(err, ErrNoSuchNode) {
+		t.Fatalf("another org's node = %v, want ErrNoSuchNode", err)
+	}
+
+	stopA()
+	// A pod's own sockets stay local: invoking on b for a node b holds does not ask.
+	if res, err := b.Invoke(context.Background(), key, probe(key, []byte("x")), 5*time.Second); err != nil || string(res.Payload) != "pong:x" {
+		t.Fatalf("local invoke = %+v, %v", res, err)
 	}
 }

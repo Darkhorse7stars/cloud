@@ -815,14 +815,21 @@ func (r *Registry) PeerInvoke(c *zip.Ctx) error {
 		return peerRefuse(c, http.StatusBadRequest, "bad request")
 	}
 
+	out := r.answerPeer(c.Fiber().RequestCtx(), in)
+	// The same encoder as before, so the trailing newline and the bare
+	// application/json both survive: c.JSON would send charset=utf-8 and no
+	// newline, and the answer is read by json.NewDecoder on the other side.
+	var buf bytes.Buffer
+	_ = json.NewEncoder(&buf).Encode(out)
+	c.SetHeader("Content-Type", "application/json")
+	return c.Bytes(http.StatusOK, buf.Bytes())
+}
+
+// answerPeer runs a forwarded invocation against THIS replica's sockets and says
+// how it ended in the closed set of outcomes a hop carries.
+func (r *Registry) answerPeer(ctx context.Context, in peerInvoke) peerAnswer {
 	key := NodeKey{Org: in.Org, NodeID: in.NodeID}
-	// The CONNECTION's context, which is the one the adapter carried: it built the
-	// net/http request and then did req.WithContext(c.Fiber().RequestCtx()), so
-	// naming it here is what keeps cancellation where it was. c.Context() is NOT
-	// the same value and would be a behaviour change — fiber answers it from a
-	// user-set slot that defaults to context.Background(), so a peer that hangs up
-	// would leave this replica waiting on the node's socket for the full timeout.
-	res, invErr := r.invokeLocal(c.Fiber().RequestCtx(), key, func(corrID string) ([]byte, error) {
+	res, invErr := r.invokeLocal(ctx, key, func(corrID string) ([]byte, error) {
 		return stampInvoke(in.Frame, key, corrID)
 	}, time.Duration(in.TimeoutMS)*time.Millisecond)
 
@@ -841,13 +848,7 @@ func (r *Registry) PeerInvoke(c *zip.Ctx) error {
 	default:
 		out = peerAnswer{Err: peerErrFailed, Message: invErr.Error()}
 	}
-	// The same encoder as before, so the trailing newline and the bare
-	// application/json both survive: c.JSON would send charset=utf-8 and no
-	// newline, and the answer is read by json.NewDecoder on the other side.
-	var buf bytes.Buffer
-	_ = json.NewEncoder(&buf).Encode(out)
-	c.SetHeader("Content-Type", "application/json")
-	return c.Bytes(http.StatusOK, buf.Bytes())
+	return out
 }
 
 // peerRefuse writes what net/http's Error wrote: its two headers, the status,
@@ -935,22 +936,7 @@ func (h *httpHop) Forward(ctx context.Context, replica string, key NodeKey, req 
 	if err := json.NewDecoder(io.LimitReader(resp.Body, peerMaxBody)).Decode(&ans); err != nil {
 		return InvokeResult{}, fmt.Errorf("bot: forward %s to replica %s: %w", key, replica, err)
 	}
-	switch ans.Err {
-	case "":
-		return InvokeResult{OK: ans.OK, Payload: ans.Payload, Code: ans.Code, Message: ans.Message}, nil
-	case peerErrNoSuchNode:
-		return InvokeResult{}, ErrNoSuchNode
-	case peerErrTimeout:
-		return InvokeResult{}, ErrInvokeTimeout
-	case peerErrNodeGone:
-		return InvokeResult{}, ErrNodeGone
-	case peerErrDenied:
-		// A refusal reads the same wherever the socket is: same code, same
-		// message, same HTTP answer from the face that asked.
-		return InvokeResult{}, &Denied{Code: ans.Code, Message: ans.Message}
-	default:
-		return InvokeResult{}, fmt.Errorf("bot: replica %s refused %s: %s", replica, key, ans.Message)
-	}
+	return ans.result(replica, key)
 }
 
 func peerEndpoint(addr string) string {

@@ -29,35 +29,17 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/spec"
-	kv "github.com/hanzokv/go/v9"
 	luxlog "github.com/luxfi/log"
 	"zap-proto.io/zip"
 )
 
 // Deployment knobs.
 const (
-	// envKVURL is the cloud binary's Hanzo KV address. The node presence map is
-	// its first user: with more than one replica a node's socket lands on one pod
-	// and its invocations land on any, so the pods need somewhere shared to say
-	// which of them holds which node.
-	envKVURL = "CLOUD_KV_URL"
-
-	// envPeerToken authenticates one replica's forward to another. Without it the
-	// peer endpoint serves nothing, because an unauthenticated endpoint that
-	// takes an org from a body is a cross-tenant invoke primitive.
-	envPeerToken = "CLOUD_BOT_PEER_TOKEN"
-
 	// envAllow and envDeny are the operator's overlay on the per-platform command
 	// defaults. Allow is the ONLY way a dangerous command (camera.snap,
 	// screen.record, sms.send…) becomes reachable at all; Deny wins over both.
 	envAllow = "CLOUD_BOT_ALLOW"
 	envDeny  = "CLOUD_BOT_DENY"
-
-	// The replica set, read from the same variables the shard router reads, so a
-	// deployment describes its pods once.
-	envPeers   = "CLOUD_PEERS"
-	envPodName = "CLOUD_POD_NAME"
-	envPodAlt  = "POD_NAME"
 )
 
 const (
@@ -86,6 +68,7 @@ var running struct {
 	mu     sync.Mutex
 	cancel context.CancelFunc
 	done   chan struct{}
+	stop   func() // stops answering the other pods
 }
 
 // Mount brings up the registry and registers /v1/node/{connect,,{id}/invoke,peer}.
@@ -104,10 +87,16 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	mode := Mode{Auth: AuthIAM, Allow: envList(envAllow), Deny: envList(envDeny)}
 
 	opts := []Option{WithGate(gate(mode))}
-	if c, ok := clusterFromEnv(base.Log); ok {
+	var stopServing = func() {}
+	if base.Coord != nil && base.Coord.Shared() {
+		c := BusCluster(base.Coord)
+		c.Logger = base.Log
 		opts = append(opts, WithCluster(c))
 	}
 	reg := NewRegistry(opts...)
+	if base.Coord != nil && base.Coord.Shared() {
+		stopServing = reg.Serve(base.Coord)
+	}
 
 	s := &cloud.Service[state]{Base: base, State: state{reg: reg}}
 	routes(app, s, deps)
@@ -116,7 +105,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	done := make(chan struct{})
 	go func() { reg.Run(ctx); close(done) }()
 	running.mu.Lock()
-	running.cancel, running.done = cancel, done
+	running.cancel, running.done, running.stop = cancel, done, stopServing
 	running.mu.Unlock()
 
 	base.Log.Info("node plane mounted", "brand", cloud.Brand(), "allow", len(mode.Allow), "deny", len(mode.Deny))
@@ -127,12 +116,13 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 // the way out so peers stop forwarding into a pod that is draining.
 func Shutdown(ctx context.Context) error {
 	running.mu.Lock()
-	cancel, done := running.cancel, running.done
-	running.cancel, running.done = nil, nil
+	cancel, done, stop := running.cancel, running.done, running.stop
+	running.cancel, running.done, running.stop = nil, nil, nil
 	running.mu.Unlock()
 	if cancel == nil {
 		return nil
 	}
+	stop()
 	cancel()
 	select {
 	case <-done:
@@ -652,85 +642,6 @@ func argvOf(command string, params json.RawMessage) []string {
 		return nil
 	}
 	return argv
-}
-
-// ---------------------------------------------------------------------------
-// Cluster wiring
-// ---------------------------------------------------------------------------
-
-// clusterFromEnv wires cross-replica routing when the deployment has more than
-// one replica AND the two things that make a forward possible are configured.
-//
-// It is capability-detected rather than switched on: a single-pod deployment
-// needs none of it and gets the local registry, which is the same code minus a
-// lookup. A MULTI-pod deployment that is missing a provider is the dangerous case —
-// nodes stay reachable only from the replica they attached to, and nothing
-// visibly breaks — so that combination logs loudly instead of passing quietly.
-func clusterFromEnv(log luxlog.Logger) (Cluster, bool) {
-	peers := parsePeerAddrs(env.Or(envPeers, ""))
-	self := env.Or(envPodName, "")
-	if self == "" {
-		self = env.Or(envPodAlt, "")
-	}
-	if len(peers) < 2 || self == "" || peers[self] == "" {
-		return Cluster{}, false // one pod, or a pod outside its own ring
-	}
-
-	url := env.Or(envKVURL, "")
-	token := env.Or(envPeerToken, "")
-	if url == "" || token == "" {
-		log.Warn("bot: several replicas but no cross-replica routing; each node is reachable ONLY from the replica it attached to",
-			"replicas", len(peers), "missing", missing(url == "", envKVURL, token == "", envPeerToken))
-		return Cluster{}, false
-	}
-	opt, err := kv.ParseURL(url)
-	if err != nil {
-		log.Warn("bot: unusable KV address; each node is reachable ONLY from the replica it attached to",
-			"env", envKVURL, "err", err)
-		return Cluster{}, false
-	}
-
-	log.Info("bot: cross-replica routing on", "replica", self, "replicas", len(peers))
-	return Cluster{
-		Replica:  self,
-		Presence: NewKVPresence(kv.NewClient(opt)),
-		Hop: NewHTTPHop(func(id string) (string, bool) {
-			addr, ok := peers[id]
-			return addr, ok
-		}, token),
-		PeerToken: token,
-		Logger:    log,
-	}, true
-}
-
-// parsePeerAddrs reads CLOUD_PEERS ("id@addr,id2@addr2", or a bare "id" whose id
-// is its own address) into id -> addr. Same value the shard router elects over,
-// so the deployment names its pods once.
-func parsePeerAddrs(v string) map[string]string {
-	out := map[string]string{}
-	for _, part := range splitList(v) {
-		id, addr, ok := strings.Cut(part, "@")
-		if !ok {
-			id, addr = part, part
-		}
-		id, addr = strings.TrimSpace(id), strings.TrimSpace(addr)
-		if id != "" && addr != "" {
-			out[id] = addr
-		}
-	}
-	return out
-}
-
-// missing names the unset variables, so a warning says what to fix.
-func missing(aUnset bool, a string, bUnset bool, b string) string {
-	var names []string
-	if aUnset {
-		names = append(names, a)
-	}
-	if bUnset {
-		names = append(names, b)
-	}
-	return strings.Join(names, ", ")
 }
 
 func envList(name string) []string { return splitList(env.Or(name, "")) }
