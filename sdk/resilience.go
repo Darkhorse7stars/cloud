@@ -34,10 +34,11 @@ type PeerBreaker struct {
 }
 
 type peerCircuitState struct {
-	failures   int
-	openStreak int
-	openUntil  time.Time
-	probing    bool
+	failures      int
+	openStreak    int
+	openUntil     time.Time
+	probing       bool
+	probeDeadline time.Time
 }
 
 // NewPeerBreaker constructs a per-peer circuit breaker with exponential open
@@ -79,11 +80,29 @@ func (b *PeerBreaker) Allow(key string) bool {
 	if now.Before(st.openUntil) {
 		return false
 	}
-	if st.probing {
+	if st.probing && now.Before(st.probeDeadline) {
 		return false
 	}
 	st.probing = true
+	st.probeDeadline = now.Add(b.maxOpen)
 	return true
+}
+
+// ReleaseProbe clears an in-flight half-open probe slot without changing the
+// circuit's failure count or backoff state. Callers should defer ReleaseProbe
+// whenever a half-open probe exits without recording a success or dial failure
+// (for example on caller cancellation or a non-dial application error) so the
+// circuit cannot wedge permanently open.
+func (b *PeerBreaker) ReleaseProbe(key string) {
+	if b == nil || key == "" {
+		return
+	}
+	b.mu.Lock()
+	if st := b.peers[key]; st != nil && st.probing {
+		st.probing = false
+		st.probeDeadline = time.Time{}
+	}
+	b.mu.Unlock()
 }
 
 // RecordSuccess immediately closes the circuit for key.
@@ -120,6 +139,7 @@ func (b *PeerBreaker) RecordFailure(key string) {
 	st.failures++
 	wasProbing := st.probing
 	st.probing = false
+	st.probeDeadline = time.Time{}
 	if wasProbing || st.failures >= b.threshold {
 		shift := min(st.openStreak, 5)
 		wait := b.baseOpen << shift

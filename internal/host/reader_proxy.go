@@ -160,6 +160,12 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !t.breaker.Allow(peerKey) {
 		return nil, errWriterCircuitOpen
 	}
+	probeSettled := false
+	defer func() {
+		if !probeSettled {
+			t.breaker.ReleaseProbe(peerKey)
+		}
+	}()
 
 	// Make the body replayable. If it is already rewindable (GetBody set by the
 	// proxy for small bodies) use that; otherwise buffer up to the cap. A body
@@ -177,8 +183,10 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			req.ContentLength = int64(len(buf))
 			resp, err := t.base.RoundTrip(req)
 			if err == nil {
+				probeSettled = true
 				t.breaker.RecordSuccess(peerKey)
 			} else if isDialError(err) {
+				probeSettled = true
 				t.breaker.RecordFailure(peerKey)
 			}
 			return resp, err
@@ -202,6 +210,7 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		resp, err := t.base.RoundTrip(req)
 		if err == nil {
+			probeSettled = true
 			t.breaker.RecordSuccess(peerKey)
 			return resp, nil
 		}
@@ -209,6 +218,7 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		// Only a dial failure (request never delivered) is safely retryable.
 		if !dialErr || time.Now().After(deadline) {
 			if dialErr {
+				probeSettled = true
 				t.breaker.RecordFailure(peerKey)
 			}
 			return nil, err

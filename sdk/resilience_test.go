@@ -50,6 +50,48 @@ func TestPeerBreakerOpensHalfOpensAndCloses(t *testing.T) {
 	}
 }
 
+func TestPeerBreakerReleasesProbeAndExpiresStuckProbe(t *testing.T) {
+	now := time.Now()
+	b := NewPeerBreaker(3, 2*time.Second, 30*time.Second)
+	b.nowFunc = func() time.Time { return now }
+
+	const peer = "10.0.0.235:8443"
+	b.RecordFailure(peer)
+	b.RecordFailure(peer)
+	b.RecordFailure(peer)
+	if b.Allow(peer) {
+		t.Fatal("breaker must be open after threshold failures")
+	}
+
+	// Half-open probe admitted, then exits without RecordSuccess/RecordFailure
+	// (e.g. caller canceled or non-dial error). ReleaseProbe must unblock next probe.
+	now = now.Add(3 * time.Second)
+	if !b.Allow(peer) {
+		t.Fatal("expected half-open probe after cooldown")
+	}
+	if b.Allow(peer) {
+		t.Fatal("concurrent caller must fast-fail while probe is active")
+	}
+	b.ReleaseProbe(peer)
+	if !b.Allow(peer) {
+		t.Fatal("expected next caller to probe after ReleaseProbe")
+	}
+
+	// Even if a probe never settles (e.g. long-lived stream or leaked caller),
+	// probeDeadline must expire it so the breaker never wedges permanently open.
+	if b.Allow(peer) {
+		t.Fatal("concurrent caller must fast-fail before probeDeadline")
+	}
+	now = now.Add(31 * time.Second)
+	if !b.Allow(peer) {
+		t.Fatal("expected stuck half-open probe to expire after maxOpen")
+	}
+	b.RecordSuccess(peer)
+	if !b.Allow(peer) || !b.Allow(peer) {
+		t.Fatal("breaker must close after recovery probe succeeds")
+	}
+}
+
 func TestLogLimiterCapsRepeatedSignatures(t *testing.T) {
 	l := NewLogLimiter(50 * time.Millisecond)
 	ok, sup := l.Allow("err.sig")

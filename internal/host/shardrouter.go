@@ -243,6 +243,12 @@ func (r *shardRouter) forward(c *zip.Ctx, owner ha.Member, slug string) error {
 		resp.SetBodyString(`{"error":{"code":"shard_owner_unavailable","message":"shard owner unavailable"}}`)
 		return nil
 	}
+	probeSettled := false
+	defer func() {
+		if !probeSettled {
+			r.breaker.ReleaseProbe(owner.Addr)
+		}
+	}()
 	req.Header.Set(shardHopHeader, r.self)
 	// The hop is TLS whatever the caller's leg was, and the client refuses a request
 	// whose scheme disagrees with its connection.
@@ -255,6 +261,7 @@ func (r *shardRouter) forward(c *zip.Ctx, owner ha.Member, slug string) error {
 	for {
 		err := hc.Do(req, resp)
 		if err == nil {
+			probeSettled = true
 			r.breaker.RecordSuccess(owner.Addr)
 			return nil // resp (status + headers + streaming body) is fiber's; it flushes it
 		}
@@ -265,6 +272,7 @@ func (r *shardRouter) forward(c *zip.Ctx, owner ha.Member, slug string) error {
 		// honest upstream error, never a silent local (wrong-shard) fallback.
 		if !dialErr || time.Now().After(deadline) {
 			if dialErr {
+				probeSettled = true
 				r.breaker.RecordFailure(owner.Addr)
 			}
 			if ok, sup := r.warnLimit.Allow("forward:" + owner.Addr); ok {
