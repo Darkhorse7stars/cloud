@@ -137,7 +137,9 @@ const commerceOrgKey = "organization_id"
 // this note was about keeping two consumers from racing to create two different COMMERCE
 // streams, and that consumer is gone.
 func ensureCommerceStream(ctx context.Context, cl *infra.PubSubClient) error {
-	return cl.EnsureStream(ctx, &infra.StreamConfig{Name: events.StreamName, Subjects: events.StreamSubjects})
+	// Copies follow the plane (bus.Replicas): one on an embedded node, three on the shared
+	// cluster. A stream declared without them is kept once, whatever the cluster is.
+	return cl.EnsureStream(ctx, &infra.StreamConfig{Name: events.StreamName, Subjects: events.StreamSubjects, Replicas: bus.Replicas()})
 }
 
 // deliveryJob is a self-contained unit of work: the resolved subscriber + the exact
