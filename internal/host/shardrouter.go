@@ -107,13 +107,17 @@ type shardRouter struct {
 	warnLimit *cloud.LogLimiter               // caps repeated forward-failure logs to <=1/sec per peer
 }
 
-// newShardRouter builds the router, or returns nil when routing is off (single pod) so the
+// newShardRouter builds the router, or returns nil when routing is off (CLOUD_SHARD_ROUTING
+// unset, or a single pod) so the
 // caller wires no middleware. Two activation paths: LIVE membership (live != nil — the
 // durable plane is on and tracks the live set) activates routing on any stable
 // self id; otherwise the STATIC contract — CLOUD_PEERS names >1 pod AND self is one of
 // them (Config.Validate enforced this) — as before. self is the pod name (CLOUD_POD_NAME /
 // hostname), matching the id the live membership source assigns each pod.
 func newShardRouter(cfg *cloud.Config, log luxlog.Logger, live func() []ha.Member) *shardRouter {
+	if !cfg.ShardRouting {
+		return nil // every pod serves every org from hanzo-sql
+	}
 	peers := parsePeers(cfg.ShardPeers)
 	self := cmp.Or(strings.TrimSpace(cfg.ShardSelf), hostnameOr(""))
 	var r *shardRouter

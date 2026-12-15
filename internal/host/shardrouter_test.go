@@ -339,14 +339,14 @@ func TestNewShardRouter_DisabledCases(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := &cloud.Config{ShardPeers: tc.peers, ShardSelf: tc.self}
+			cfg := &cloud.Config{ShardRouting: true, ShardPeers: tc.peers, ShardSelf: tc.self}
 			if r := newShardRouter(cfg, testLog(), nil); r != nil {
 				t.Fatalf("newShardRouter(%q, %q) = non-nil, want nil (sharding off)", tc.peers, tc.self)
 			}
 		})
 	}
 	// Enabled: 3 peers, self in set.
-	cfg := &cloud.Config{ShardPeers: "cloud-0@a:8000,cloud-1@b:8000,cloud-2@c:8000", ShardSelf: "cloud-1"}
+	cfg := &cloud.Config{ShardRouting: true, ShardPeers: "cloud-0@a:8000,cloud-1@b:8000,cloud-2@c:8000", ShardSelf: "cloud-1"}
 	r := newShardRouter(cfg, testLog(), nil)
 	if r == nil {
 		t.Fatalf("newShardRouter with valid 3-peer set returned nil")
@@ -364,7 +364,7 @@ func TestShardRouterLiveMembership(t *testing.T) {
 	src := func() []ha.Member { return live }
 
 	// No CLOUD_PEERS, but a live source + a stable self ⇒ routing is ON.
-	cfg := &cloud.Config{ShardPeers: "", ShardSelf: "cloud-1"}
+	cfg := &cloud.Config{ShardRouting: true, ShardPeers: "", ShardSelf: "cloud-1"}
 	r := newShardRouter(cfg, testLog(), src)
 	if r == nil {
 		t.Fatal("live membership must activate routing even without CLOUD_PEERS")
@@ -451,5 +451,22 @@ func TestIsPeerDialError(t *testing.T) {
 	}
 	if !isPeerDialError(fmt.Errorf("dial tcp 10.0.0.1:8000: connect: connection refused")) {
 		t.Fatalf("connection refused should be retryable")
+	}
+}
+
+// Routing is off unless asked for: a pod with peers named and a live set to route on
+// still serves every org itself.
+func TestShardRouterIsOffByDefault(t *testing.T) {
+	src := func() []ha.Member { return []ha.Member{{ID: "cloud-0", Addr: "a:8000"}, {ID: "cloud-1", Addr: "b:8000"}} }
+	cfg := &cloud.Config{ShardPeers: "cloud-0@a:8000,cloud-1@b:8000", ShardSelf: "cloud-1"}
+	if r := newShardRouter(cfg, testLog(), src); r != nil {
+		t.Fatal("the shard router is on without CLOUD_SHARD_ROUTING")
+	}
+	if r := newShardRouter(cfg, testLog(), nil); r != nil {
+		t.Fatal("the static shard router is on without CLOUD_SHARD_ROUTING")
+	}
+	cfg.ShardRouting = true
+	if r := newShardRouter(cfg, testLog(), src); r == nil {
+		t.Fatal("CLOUD_SHARD_ROUTING does not turn the router on")
 	}
 }

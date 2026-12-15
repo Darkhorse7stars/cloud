@@ -148,6 +148,13 @@ type Config struct {
 	// owner — no split-brain dual-writer, no routing loop.
 	ShardPeers string
 
+	// ShardRouting turns the org-to-owner router on (CLOUD_SHARD_ROUTING). It is off:
+	// every store is on hanzo-sql, which any pod writes, so every pod serves every org
+	// directly and a request is never forwarded. The router stays for one release as the
+	// way back for a deployment that still keeps an org's data in a file only one pod
+	// holds.
+	ShardRouting bool
+
 	// ShardSelf is THIS pod's stable id — the StatefulSet ordinal name cloud-N, from
 	// CLOUD_POD_NAME (or the downward-API POD_NAME). When sharding is on it MUST be one
 	// of ShardPeers' ids (Validate refuses otherwise, so a misconfigured ordinal cannot
@@ -373,6 +380,7 @@ func LoadConfig() *Config {
 		WriterURL:         strings.TrimRight(env.Or("CLOUD_WRITER_URL", ""), "/"),
 		ReaderRetryBudget: getenvDuration("CLOUD_READER_RETRY_BUDGET", 25*time.Second),
 		ShardPeers:        env.Or("CLOUD_PEERS", ""),
+		ShardRouting:      getenvBoolDefault("CLOUD_SHARD_ROUTING", false),
 		ShardSelf:         cmp.Or(env.Or("CLOUD_POD_NAME", ""), env.Or("POD_NAME", "")),
 		KVURL:             env.Or("KV_URL", ""),
 		// Billing gate.
