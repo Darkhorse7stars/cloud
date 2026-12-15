@@ -136,19 +136,41 @@ func usageBus(ctx context.Context) (jetstream.JetStream, error) {
 // dropped nor, if the stream took it after all, posted twice. A $0 call is counted
 // like any other; a negative one is refused.
 func (c *books) Post(ctx context.Context, u meter.Usage) error {
-	if u.Ref != "" && debitKey() != nil && publish(ctx, u) == nil {
-		return nil
+	if u.Ref != "" {
+		// With hanzo-sql the debit waits in the deployment's shared queue, which no
+		// pod's loss takes with it; without, on this pod's bus.
+		if q, err := sharedQueue(); q != nil {
+			if err == nil && enqueueUsage(ctx, q, u) == nil {
+				return nil
+			}
+		} else if debitKey() != nil && publish(ctx, u) == nil {
+			return nil
+		}
 	}
 	_, err := c.Record(ctx, u)
 	return err
 }
 
-func publish(ctx context.Context, u meter.Usage) error {
-	data, err := json.Marshal(debit{Org: u.Org, RecordIn: client.RecordIn{
+func encode(u meter.Usage) ([]byte, error) {
+	return json.Marshal(debit{Org: u.Org, RecordIn: client.RecordIn{
 		Subject: u.User,
 		Amount:  client.Amount(moneyOf(u).Unwrap()),
 		Usage:   wire(u),
 	}})
+}
+
+func enqueueUsage(ctx context.Context, q *queue, u meter.Usage) error {
+	data, err := encode(u)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, postTimeout)
+	defer cancel()
+	return q.enqueue(ctx, u.Ref, u.Org, data)
+}
+
+func publish(ctx context.Context, u meter.Usage) error {
+	data, err := encode(u)
 	if err != nil {
 		return err
 	}
@@ -240,6 +262,13 @@ func (c *books) Drain(ctx context.Context, logf func(msg string, kv ...any)) {
 }
 
 func (c *books) drain(ctx context.Context, logf func(string, ...any)) error {
+	q, err := sharedQueue()
+	if err != nil {
+		return err
+	}
+	if q != nil {
+		return c.drainQueue(ctx, q, logf)
+	}
 	js, err := usageBus(ctx)
 	if err != nil {
 		return err
@@ -276,9 +305,11 @@ type batcher interface {
 	RecordUsages(ctx context.Context, ins []money.UsageInput) error
 }
 
+// posting is one decoded debit and what settles it where it came from: the stream's
+// message, or the shared queue's row.
 type posting struct {
-	msg jetstream.Msg
-	u   meter.Usage
+	u                meter.Usage
+	ack, term, retry func()
 }
 
 // nakDelay computes bounded exponential backoff (5s..60s) with ±20% jitter based on delivery count.
@@ -323,8 +354,20 @@ func (c *books) post(ctx context.Context, msgs []jetstream.Msg, logf func(string
 		if books[u.Org] == nil {
 			order = append(order, u.Org)
 		}
-		books[u.Org] = append(books[u.Org], posting{msg: m, u: u})
+		books[u.Org] = append(books[u.Org], posting{u: u,
+			ack:   func() { _ = m.Ack() },
+			term:  func() { _ = m.Term() },
+			retry: func() { _ = m.NakWithDelay(nakDelay(m)) },
+		})
 	}
+	c.settle(ctx, books, order, logf)
+}
+
+// settle writes each org's debits to the ledger, one batch per org's books, settling
+// each posting once the ledger holds it. A batch that fails is posted one debit at a
+// time, so one that can never land (its Ref names a different charge) is set aside
+// without holding back the rest, and one that failed for now is tried again.
+func (c *books) settle(ctx context.Context, books map[string][]posting, order []string, logf func(string, ...any)) {
 	b, _ := finance.Current().(batcher)
 	for _, org := range order {
 		ps := books[org]
@@ -335,7 +378,7 @@ func (c *books) post(ctx context.Context, msgs []jetstream.Msg, logf func(string
 			}
 			if err := b.RecordUsages(ctx, ins); err == nil {
 				for _, p := range ps {
-					_ = p.msg.Ack()
+					p.ack()
 				}
 				continue
 			}
@@ -347,17 +390,17 @@ func (c *books) post(ctx context.Context, msgs []jetstream.Msg, logf func(string
 			_, err := c.Record(ctx, p.u)
 			switch {
 			case err == nil:
-				_ = p.msg.Ack()
+				p.ack()
 			case errors.Is(err, finance.ErrRefReused):
 				logf("metering: a debit whose ref names a different charge was set aside", "org", org, "ref", p.u.Ref, "err", err)
-				_ = p.msg.Term()
+				p.term()
 			default:
 				failedCount++
 				if firstErr == nil {
 					firstErr = err
 					firstRef = p.u.Ref
 				}
-				_ = p.msg.NakWithDelay(nakDelay(p.msg))
+				p.retry()
 			}
 		}
 		if failedCount > 0 {
@@ -421,4 +464,104 @@ func decode(data []byte) (meter.Usage, error) {
 		PromptTokens: d.Usage.PromptTokens, CompletionTokens: d.Usage.CompletionTokens, TotalTokens: d.Usage.TotalTokens,
 		Cash: d.Usage.Cash, Cost: money.FromDecimal(cost.Decimal()).Unwrap(), Class: d.Usage.Class, Units: d.Usage.Units, PaidBy: d.Usage.PaidBy, Key: d.Usage.Key,
 	}, nil
+}
+
+// drainQueue posts the shared queue's debits to the ledger until ctx ends. Before each
+// pass it moves into the queue whatever this pod's own bus still holds, so a debit
+// left there by an earlier run (or by a process that posts to the bus) is not lost to
+// this pod's disk.
+func (c *books) drainQueue(ctx context.Context, q *queue, logf func(string, ...any)) error {
+	for ctx.Err() == nil {
+		if err := shift(ctx, q, logf); err != nil && ctx.Err() == nil {
+			logf("metering: this pod's usage bus could not be moved to the shared queue", "err", err)
+		}
+		rows, err := q.claim(ctx, drainBatch)
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Second):
+			}
+			continue
+		}
+		c.postQueued(ctx, q, rows, logf)
+	}
+	return ctx.Err()
+}
+
+// shift moves the debits on this pod's bus into the shared queue, acking each once the
+// queue holds it. A pod with no bus, or none with debits, moves nothing.
+func shift(ctx context.Context, q *queue, logf func(string, ...any)) error {
+	js, err := usageBus(ctx)
+	if err != nil {
+		return nil // no bus on this pod, so nothing waits on it
+	}
+	cons, err := js.CreateOrUpdateConsumer(ctx, usageStream, jetstream.ConsumerConfig{
+		Durable:       ledgerDurable,
+		AckPolicy:     jetstream.AckExplicitPolicy,
+		AckWait:       time.Minute,
+		MaxDeliver:    -1,
+		MaxAckPending: 4 * drainBatch,
+	})
+	if err != nil {
+		return fmt.Errorf("consumer %s: %w", ledgerDurable, err)
+	}
+	for ctx.Err() == nil {
+		batch, err := cons.Fetch(drainBatch, jetstream.FetchMaxWait(250*time.Millisecond))
+		if err != nil {
+			return err
+		}
+		n := 0
+		for m := range batch.Messages() {
+			n++
+			if !signed(m) {
+				logf("metering: a usage message no cloud process signed was set aside", "data", string(m.Data()))
+				_ = m.Term()
+				continue
+			}
+			u, err := decode(m.Data())
+			if err != nil {
+				logf("metering: a usage message that is not a debit was set aside", "err", err, "data", string(m.Data()))
+				_ = m.Term()
+				continue
+			}
+			if err := q.enqueue(ctx, u.Ref, u.Org, m.Data()); err != nil {
+				_ = m.NakWithDelay(nakDelay(m))
+				return err
+			}
+			_ = m.Ack()
+		}
+		if err := batch.Error(); err != nil && !errors.Is(err, jetstream.ErrNoMessages) && !errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		if n == 0 {
+			return nil
+		}
+	}
+	return ctx.Err()
+}
+
+// postQueued posts claimed rows to the ledger, deleting each once the ledger holds it.
+func (c *books) postQueued(ctx context.Context, q *queue, rows []queued, logf func(string, ...any)) {
+	books := map[string][]posting{}
+	var order []string
+	for _, r := range rows {
+		u, err := decode(r.body)
+		if err != nil {
+			logf("metering: a queued usage row that is not a debit was set aside", "ref", r.ref, "err", err)
+			_ = q.done(r.ref)
+			continue
+		}
+		if books[u.Org] == nil {
+			order = append(order, u.Org)
+		}
+		books[u.Org] = append(books[u.Org], posting{u: u,
+			ack:   func() { _ = q.done(r.ref) },
+			term:  func() { _ = q.done(r.ref) },
+			retry: func() { _ = q.later(r.ref, nakDelayForDelivery(uint64(r.attempts))) },
+		})
+	}
+	c.settle(ctx, books, order, logf)
 }
