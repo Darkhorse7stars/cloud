@@ -91,6 +91,9 @@ var untypedByDesign = map[string]string{
 		"body — it is a delivery receipt, so a body that will not parse still proves delivery and a 400 " +
 		"would make Alertmanager retry forever. zip decodes a typed In before the handler runs, so " +
 		"typing it would turn that 200 into a 400.",
+	"POST /v1/o11y/poai/ingest": "delegates directly to hanzo.ai/o11y/pkg/poaireceipt.IngestHandler " +
+		"(poai_ingest.go), which accepts a polymorphic {\"table\",\"row\"} JSON envelope across three " +
+		"Datastore schemas and answers 202 Accepted with an empty body or plain-text 400/422 errors.",
 	// The upstream module's own hatches. hanzoai/o11y no longer registers a
 	// /v1/o11y/* catch-all — every route it serves is named — so the routes a
 	// wildcard used to hide are visible here, each with the wire fact that keeps

@@ -11,6 +11,7 @@ require (
 	github.com/ProtonMail/go-crypto v1.1.6
 	github.com/alicebob/miniredis/v2 v2.38.0
 	github.com/bradleyfalzon/ghinstallation/v2 v2.18.0
+	github.com/cloudflare/circl v1.6.3
 	github.com/coder/websocket v1.8.15
 	github.com/digitorus/pdf v0.1.2
 	github.com/digitorus/pdfsign v0.0.0-20260407063256-85ede6424a74
@@ -110,7 +111,7 @@ require (
 	hanzo.ai/iam v1.34.208
 	hanzo.ai/money v0.2.6
 	hanzo.ai/namespace v1.2.1
-	hanzo.ai/o11y v1.5.104
+	hanzo.ai/o11y v1.5.105-0.20261215100503-a4daabdcedbd
 	hanzo.ai/orm v0.6.49
 	hanzo.ai/outbound v1.0.1
 	hanzo.ai/reward v0.1.9
@@ -231,7 +232,6 @@ require (
 	github.com/chai2010/gettext-go v1.0.3 // indirect
 	github.com/clbanning/mxj/v2 v2.7.0 // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
-	github.com/cloudflare/circl v1.6.3 // indirect
 	github.com/cloudwego/base64x v0.1.6 // indirect
 	github.com/cockroachdb/errors v1.13.0 // indirect
 	github.com/cockroachdb/fifo v0.0.0-20240816210425-c5d0cb0b6fc0 // indirect

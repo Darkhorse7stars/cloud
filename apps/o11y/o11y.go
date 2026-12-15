@@ -519,9 +519,10 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	})
 
 	// READ/SERVE plane — specific routes before the wildcard.
-	mountScope(a)  // GET logs/metrics/status + vm/{query,query_range} + flat builder query + sessions
-	mountAlerts(a) // POST /v1/o11y/alerts/:receiver + GET /v1/o11y/alerts/last + GET /v1/o11y/alerts/heartbeat
-	exposeFiring() // plane: the platform's firing alerts, for the admin console
+	mountScope(a)      // GET logs/metrics/status + vm/{query,query_range} + flat builder query + sessions
+	mountAlerts(a)     // POST /v1/o11y/alerts/:receiver + GET /v1/o11y/alerts/last + GET /v1/o11y/alerts/heartbeat
+	mountPoAIIngest(a) // POST /v1/o11y/poai/ingest -> poaireceipt.IngestHandler (ML-DSA-65 verified)
+	exposeFiring()     // plane: the platform's firing alerts, for the admin console
 	// The sign-in failure route, before the wildcard like every other specific
 	// route: the module redirects a failed callback to a SAME-ORIGIN /v1/o11y/login
 	// and this deployment serves its console elsewhere, so without this the redirect
@@ -607,6 +608,7 @@ func ShutdownO11y(ctx context.Context) error {
 	// Idempotent and nil-safe.
 	clearErrorSink()
 	clearSpanSink()
+	clearPoAISink()
 	var firstErr error
 	if err := shutdownAnnotationQueues(); err != nil && firstErr == nil {
 		firstErr = err
