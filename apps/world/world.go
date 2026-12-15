@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/infer"
 	"hanzo.ai/cloud/sdk/secret"
 	luxlog "github.com/luxfi/log"
@@ -71,6 +72,8 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		ai:        deps.AI,
 		kms:       deps.KMS,
 	}
+	// A stream is held by the pod its client reached; a refresh on another pod reaches it.
+	s.bus.link(coord.Default())
 	// The HTTP client re-validates EVERY redirect hop against the same host
 	// allowlist (plus the fixed GDELT host), so a feed cannot 302 the pod onto an
 	// arbitrary internal host — closing the redirect-SSRF hole rss-proxy.js guards

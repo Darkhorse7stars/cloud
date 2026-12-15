@@ -554,6 +554,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	mounted = s
 	// This pod answers the others about the runs it executes (runs.go).
 	running.attach(s.Coord)
+	s.State.bus.link(s.Coord)
 	// The login-manager teardown, for the link process that has no session store
 	// in it — two endpoints onto the ONE StopSessions (sessions_rpc.go).
 	exposeSessions()

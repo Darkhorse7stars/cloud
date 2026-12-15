@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/principal"
 
 	"hanzo.ai/cloud/client"
@@ -57,6 +58,10 @@ type bus struct {
 	subs   map[int]*subscriber
 	nextID int
 	closed bool
+	// send tells the other pods of the deployment about an update, and leave stops
+	// hearing theirs. Both are set by link, and are no-ops until then.
+	send  func(streamUpdate)
+	leave func()
 }
 
 type subscriber struct {
@@ -71,7 +76,9 @@ const subBuffer = 256
 // clock that changes length when they are.
 const sandboxApp = "sandbox"
 
-func newBus() *bus { return &bus{subs: map[int]*subscriber{}} }
+func newBus() *bus {
+	return &bus{subs: map[int]*subscriber{}, send: func(streamUpdate) {}, leave: func() {}}
+}
 
 // subscribe registers a tenant-scoped subscriber and returns its channel plus a
 // cancel func. cancel is idempotent. After close(), subscribe returns a closed
@@ -102,10 +109,45 @@ func (b *bus) subscribe(org string) (<-chan streamUpdate, func()) {
 	return s.ch, cancel
 }
 
-// publish fans an update out to every subscriber of the update's org. Non-
+// publish delivers an update to this pod's subscribers and tells the other pods,
+// each of which delivers it to the subscribers it holds: a stream is held by the
+// pod its client reached, and the write that feeds it may land on another.
+func (b *bus) publish(u streamUpdate) {
+	b.deliver(u)
+	b.mu.Lock()
+	send := b.send
+	b.mu.Unlock()
+	send(u)
+}
+
+// relayed is an update as another pod receives it: the filter fields streamUpdate
+// keeps out of its frame travel with it.
+type relayed struct {
+	Org     string       `json:"org"`
+	RootID  string       `json:"root"`
+	Actor   string       `json:"actor"`
+	Channel string       `json:"channel"`
+	Type    string       `json:"type"`
+	Session *sessionView `json:"session,omitempty"`
+	Event   *eventView   `json:"event,omitempty"`
+}
+
+// link joins the bus to the other pods of the deployment on c, or to none: a coord
+// that answers for this process alone leaves it local.
+func (b *bus) link(c *coord.Coord) {
+	send, stop := coord.Relay(c, "agents.stream", func(r relayed) {
+		b.deliver(streamUpdate(r))
+	})
+	b.mu.Lock()
+	b.send = func(u streamUpdate) { send(relayed(u)) }
+	b.leave = stop
+	b.mu.Unlock()
+}
+
+// deliver fans an update out to every subscriber of the update's org on this pod. Non-
 // blocking: if a subscriber's buffer is full it is dropped (channel closed), so
 // one stuck dashboard can never back-pressure a session write.
-func (b *bus) publish(u streamUpdate) {
+func (b *bus) deliver(u streamUpdate) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
@@ -129,8 +171,8 @@ func (b *bus) publish(u streamUpdate) {
 // its SSE loop returns and the handler unblocks within the shutdown deadline.
 func (b *bus) close() {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.closed {
+		b.mu.Unlock()
 		return
 	}
 	b.closed = true
@@ -138,6 +180,9 @@ func (b *bus) close() {
 		delete(b.subs, id)
 		close(s.ch)
 	}
+	leave := b.leave
+	b.mu.Unlock()
+	leave()
 }
 
 // sessionsStream is GET /v1/agent/sessions/stream — a Server-Sent Events feed of
