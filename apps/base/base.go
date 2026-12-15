@@ -250,17 +250,6 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// caller. Absent the flag, site hosts serve only static files (unchanged).
 	if publicHostEnabled() {
 		sites.SetBaseHostHandler(p.serve)
-		serveSiteHost := func(c *zip.Ctx) error {
-			siteOrg := validSiteOrg(c.Header(principal.HeaderSiteOrg))
-			if siteOrg == "" {
-				return zip.ErrNotFound("site base not found")
-			}
-			return p.serve(siteOrg, c)
-		}
-		app.Raw(zip.MethodAll, "/_", serveSiteHost)
-		app.Raw(zip.MethodAll, "/_/*", serveSiteHost)
-		app.Raw(zip.MethodAll, "/v1/realtime", serveSiteHost)
-		app.Raw(zip.MethodAll, "/v1/realtime/*", serveSiteHost)
 		log.Info("base public-host routing enabled", "flag", publicHostEnv)
 	}
 

@@ -418,6 +418,16 @@ func run(addr, zapAddr string) (runErr error) {
 	// child OS processes unless explicitly overridden via CLOUD_<NAME>_ADDR/BIN.
 	embeddedSet, embeddedPlugins := activeEmbedded(manifest.Apps)
 
+	// THE PUBLISHED-SITE EDGE, AHEAD OF PLUGIN & EMBEDDED MOUNTS: zip visits an
+	// included App (and every spawned plugin prefix) with the middleware stack as
+	// it stood at the inclusion site. Mounting sites BEFORE the plugin loop and
+	// emb.Routes ensures a request addressed to `<slug>.hanzo.app/v1/base/*` (or
+	// `/v1/realtime/*`, `/_/`) reaches the org's Base via sites.Middleware()
+	// instead of falling into the authenticated `/v1/base/*` API lane with 401,
+	// while non-site hosts (api.hanzo.ai, hanzo.ai, hanzo.app, ...) call
+	// Continue() immediately and public storefront paths flow through to commerce.
+	mountSites(app)
+
 	// WHAT STARTS WITH THE HOST depends on the deployment, on purpose: the turn
 	// path is pinned where the reservation is production's and started on first
 	// use below it (manifest.TurnPinned). Said once, here, so a first turn that
@@ -538,8 +548,6 @@ func run(addr, zapAddr string) (runErr error) {
 	// volume may have signed one, and this is the one that answers. A deployment on a
 	// registered object store signs links to that store and nothing here matches.
 	app.Use(object.Middleware())
-
-	mountSites(app)
 
 	// THE AGENT'S DOOR — the API host's home page, robots.txt, sitemap, auth.md,
 	// API catalog and MCP card, /llms.txt and /skill.md on every host a brand

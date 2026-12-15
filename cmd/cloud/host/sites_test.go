@@ -1,6 +1,11 @@
 package host
 
 import (
+	"context"
+	"encoding/base64"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -8,6 +13,9 @@ import (
 	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/apps/sites"
+	inthost "hanzo.ai/cloud/internal/host"
+	"hanzo.ai/cloud/manifest"
+	"hanzo.ai/cloud/sdk/kit"
 )
 
 // The edge must be mounted in THIS binary, because this is the process that owns
@@ -57,6 +65,16 @@ func TestSitesEdgeIsMountedInTheRouter(t *testing.T) {
 	}
 	if console < mount {
 		t.Fatal("the console is mounted before the site edge — it owns \"/\" and would answer first for every site host")
+	}
+	// ...and BEFORE embedded routes (emb.Routes) and plugin mounts so a published
+	// site host (<slug>.hanzo.app/v1/base/*) hits sites.Middleware() first instead
+	// of landing on the authenticated /v1/base/* API lane with 401.
+	emb := strings.Index(run, "app.Use(emb.Routes)")
+	if emb < 0 {
+		t.Fatal("run() does not mount emb.Routes")
+	}
+	if emb < mount {
+		t.Fatal("emb.Routes is mounted before mountSites(app) — published-site /v1/base/* requests would hit authenticated /v1/base/* and 401")
 	}
 }
 
@@ -172,5 +190,101 @@ func TestAnUnreadableConsoleDoesNotStopTheEdge(t *testing.T) {
 			t.Fatalf("run() returns the console load error (%q) — exiting does not save the "+
 				"console, it only adds the API to what is lost", strings.TrimSpace(line))
 		}
+	}
+}
+
+type staticSiteResolver struct{ site sites.Site }
+
+func (r staticSiteResolver) Resolve(_ context.Context, slug string) (sites.Site, bool, error) {
+	if slug == r.site.Slug {
+		return r.site, true, nil
+	}
+	return sites.Site{}, false, nil
+}
+
+func (r staticSiteResolver) ResolveOrg(_ context.Context, org, slug string) (sites.Site, bool, error) {
+	if org == r.site.Org && slug == r.site.Slug {
+		return r.site, true, nil
+	}
+	return sites.Site{}, false, nil
+}
+
+// Proves both halves of the published-site Base contract in the light router:
+//  1. MountEmbedded(base) boots cleanly when CLOUD_BASE_EMBED=1 and CLOUD_BASE_PUBLIC_HOST=1
+//     (no routes registered outside /v1/base, /v1/waitlist).
+//  2. Mounting sites before emb.Routes routes <slug>.hanzo.app/v1/base/api/health
+//     to the site's org Base (200) instead of falling into the authenticated /v1/base/* lane (401),
+//     while api.hanzo.ai/v1/base/api/health remains authenticated (401).
+func TestEmbeddedBasePublicHostServesSiteBeforeAuth(t *testing.T) {
+	t.Setenv("CLOUD_BASE_EMBED", "1")
+	t.Setenv("CLOUD_BASE_PUBLIC_HOST", "1")
+	t.Setenv("CLOUD_BASE_ADDR", "")
+	t.Setenv("CLOUD_BASE_BIN", "")
+	t.Setenv("CLOUD_BRAND", "hanzo")
+	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
+	t.Setenv("ZIP_RUNTIME_DIR", kit.Sockets(t))
+	t.Setenv("CLOUD_MASTER_KEY", base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
+
+	_, embeddedPlugins := activeEmbedded(manifest.Apps)
+	filtered := embeddedPlugins[:0]
+	for _, p := range embeddedPlugins {
+		if p.Name == "base" {
+			filtered = append(filtered, p)
+		}
+	}
+	if len(filtered) != 1 {
+		t.Fatalf("expected embedded base plugin, found %d", len(filtered))
+	}
+
+	sites.SetResolver(staticSiteResolver{site: sites.Site{
+		Org: "sheroes", Slug: "sheroes", Status: "live",
+	}})
+	defer sites.SetResolver(nil)
+	defer sites.SetBaseHostHandler(nil)
+
+	app := zip.New(zip.Config{AppName: "cloud", DisableStartupMessage: true})
+	mountSites(app)
+	emb, err := inthost.MountEmbedded(filtered, inthost.EmbeddedOptions{Logger: app.Logger()})
+	if err != nil {
+		t.Fatalf("MountEmbedded(base) with CLOUD_BASE_PUBLIC_HOST=1 failed: %v", err)
+	}
+	defer func() { _ = emb.Shutdown(context.Background()) }()
+	app.Use(emb.Routes)
+
+	// 1. Published site host reaches sheroes's Base without a Bearer token:
+	//    BASE_API_PREFIX=/v1/base maps Base's /api/health to /v1/base/health -> 200 "API is healthy."
+	//    (and /v1/base/collections reaches Base's own authz, never cloud's principal gate).
+	reqSite := httptest.NewRequest(http.MethodGet, "http://sheroes.hanzo.app/v1/base/health", nil)
+	respSite, err := app.Test(reqSite)
+	if err != nil {
+		t.Fatalf("site health request failed: %v", err)
+	}
+	siteHealthBody, _ := io.ReadAll(respSite.Body)
+	respSite.Body.Close()
+	if respSite.StatusCode != http.StatusOK || !strings.Contains(string(siteHealthBody), "API is healthy") {
+		t.Fatalf("GET sheroes.hanzo.app/v1/base/health = %d %q, want 200 Base health", respSite.StatusCode, siteHealthBody)
+	}
+
+	reqCol := httptest.NewRequest(http.MethodGet, "http://sheroes.hanzo.app/v1/base/collections", nil)
+	respCol, err := app.Test(reqCol)
+	if err != nil {
+		t.Fatalf("site collections request failed: %v", err)
+	}
+	colBody, _ := io.ReadAll(respCol.Body)
+	respCol.Body.Close()
+	if strings.Contains(string(colBody), "a validated principal is required") {
+		t.Fatalf("GET sheroes.hanzo.app/v1/base/collections hit cloud principal gate instead of sheroes Base: %s", colBody)
+	}
+
+	// 2. API host still hits cloud's authenticated /v1/base/* lane -> 401 principal gate.
+	reqAPI := httptest.NewRequest(http.MethodGet, "http://api.hanzo.ai/v1/base/collections", nil)
+	respAPI, err := app.Test(reqAPI)
+	if err != nil {
+		t.Fatalf("api request failed: %v", err)
+	}
+	apiBody, _ := io.ReadAll(respAPI.Body)
+	respAPI.Body.Close()
+	if respAPI.StatusCode != http.StatusUnauthorized || !strings.Contains(string(apiBody), "a validated principal is required") {
+		t.Fatalf("GET api.hanzo.ai/v1/base/collections = %d %q, want 401 principal gate", respAPI.StatusCode, apiBody)
 	}
 }
