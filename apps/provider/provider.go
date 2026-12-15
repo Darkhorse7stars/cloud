@@ -6,12 +6,15 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"net"
 	"net/http"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"hanzo.ai/cloud/sdk/env"
@@ -1369,6 +1372,42 @@ func snapshotRegistry() map[string]*Provider {
 
 // ── handlers ───────────────────────────────────────────────────────────────────
 
+// storeErr classifies store failures for read handlers: transient SQL/proxy
+// disconnects (connection refused, connection reset, unexpected EOF, deadline
+// exceeded) answer 503 Service Unavailable without leaking the internal DSN or
+// loopback address into the HTTP response.
+func storeErr(s *cloud.Service[state], op string, err error) error {
+	if isTransientStoreErr(err) {
+		if s != nil && s.Log != nil {
+			s.Log.Warn("provider store temporarily unavailable", "op", op, "err", err)
+		}
+		return zip.Errorf(http.StatusServiceUnavailable, "%s: provider store temporarily unavailable", op)
+	}
+	return zip.Errorf(http.StatusInternalServerError, "%s: %v", op, err)
+}
+
+func isTransientStoreErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "connection refused") ||
+		strings.Contains(msg, "connection reset by peer") ||
+		strings.Contains(msg, "unexpected eof") ||
+		strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "closed network connection") ||
+		strings.Contains(msg, "database is closed")
+}
+
 // list returns every registered integration provider together with THIS org's
 // connection status for it — the catalog the console's Integrations page renders.
 // Org-authed: a caller with no validated principal is 403, because the status is
@@ -1386,7 +1425,7 @@ func (o ops) list(ctx context.Context, _ *cloud.Unit) (*listOut, error) {
 	// hundreds of cards.
 	conns, err := o.s.State.store.List(ctx, org, "")
 	if err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "list: %v", err)
+		return nil, storeErr(o.s, "list", err)
 	}
 	held := map[string]Connection{}
 	for _, c := range conns {
@@ -1424,7 +1463,7 @@ func (o ops) get(ctx context.Context, in *providerRef) (*providerView, error) {
 	}
 	v, err := providerViewFor(o.s, ctx, org, p)
 	if err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "get: %v", err)
+		return nil, storeErr(o.s, "get", err)
 	}
 	// One connector is read to use it, so its card says what each action
 	// takes: an agent reads this and then runs the action.

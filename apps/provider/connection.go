@@ -302,7 +302,7 @@ func (o ops) connectors(ctx context.Context, _ *cloud.Unit) (*connectionsOut, er
 	}
 	list, err := o.s.State.store.List(ctx, org, user)
 	if err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "list: %v", err)
+		return nil, storeErr(o.s, "list", err)
 	}
 	out := make([]connectionView, 0, len(list))
 	for _, conn := range list {

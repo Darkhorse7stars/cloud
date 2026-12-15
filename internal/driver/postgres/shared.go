@@ -27,11 +27,14 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -72,8 +75,47 @@ const (
 	// connection to the shared pool; exceeding it discards the backend.
 	resetTimeout = 500 * time.Millisecond
 
+	// maxStaleConnRetries bounds immediate retries when a borrowed idle physical
+	// connection was closed by the server/proxy before SET search_path ran.
+	maxStaleConnRetries = 2
+
 	isolationShared = "shared"
 )
+
+// sharedConnectBackoffs bounds short backoff retries inside schemaConnector.Connect
+// when dialing the shared pool hits a transient loopback proxy blip (e.g.
+// connection refused / connection reset / unexpected EOF during a brief writer
+// lease refresh or ingress reload). Package var so unit tests inject tiny waits.
+var sharedConnectBackoffs = []time.Duration{
+	50 * time.Millisecond,
+	150 * time.Millisecond,
+	350 * time.Millisecond,
+}
+
+// isTransientConnErr reports whether err is a transient network/proxy disconnect
+// or dial failure where discarding the broken connection and retrying a fresh
+// dial can recover without returning a 500. Context cancellation/deadlines are
+// never treated as transient retries.
+func isTransientConnErr(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if errors.Is(err, driver.ErrBadConn) ||
+		errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "unexpected eof") ||
+		strings.Contains(msg, "connection reset by peer") ||
+		strings.Contains(msg, "connection refused") ||
+		strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "closed network connection")
+}
 
 var (
 	sharedRegOnce sync.Once
@@ -302,18 +344,49 @@ type schemaConnector struct {
 }
 
 func (c *schemaConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	staleRetries := 0
+	backoffIdx := 0
+	for {
+		dc, stale, err := c.connectOnce(ctx)
+		if err == nil {
+			return dc, nil
+		}
+		if ctx.Err() != nil || !isTransientConnErr(err) {
+			return nil, err
+		}
+		if stale && staleRetries < maxStaleConnRetries {
+			staleRetries++
+			continue
+		}
+		if backoffIdx >= len(sharedConnectBackoffs) {
+			return nil, err
+		}
+		wait := sharedConnectBackoffs[backoffIdx]
+		backoffIdx++
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func (c *schemaConnector) connectOnce(ctx context.Context) (driver.Conn, bool, error) {
 	lease, err := c.shared.Acquire(ctx, c.schema, c.schema)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	conn, err := c.shared.DB().Conn(ctx)
 	if err != nil {
 		lease.Release()
-		return nil, err
+		return nil, false, err
 	}
 
 	var rawSlot *slotConn
 	var pgxConn *pgx.Conn
+	var stale bool
 	err = conn.Raw(func(driverConn any) error {
 		sc, ok := driverConn.(*slotConn)
 		if !ok {
@@ -325,6 +398,7 @@ func (c *schemaConnector) Connect(ctx context.Context) (driver.Conn, error) {
 		// not see driver-internal search_path plumbing.
 		if _, err := pgxConn.Exec(ctx, "SET search_path = "+c.quotedSchema); err != nil {
 			_ = sc.Close()
+			stale = true
 			return err
 		}
 		return nil
@@ -332,7 +406,7 @@ func (c *schemaConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	if err != nil {
 		_ = conn.Close()
 		lease.Release()
-		return nil, err
+		return nil, stale, err
 	}
 
 	return &schemaConn{
@@ -342,7 +416,7 @@ func (c *schemaConnector) Connect(ctx context.Context) (driver.Conn, error) {
 		lease:        lease,
 		schema:       c.schema,
 		quotedSchema: c.quotedSchema,
-	}, nil
+	}, false, nil
 }
 
 func (c *schemaConnector) Driver() driver.Driver { return stdlib.GetDefaultDriver() }
@@ -377,7 +451,7 @@ func (c *schemaConn) markDirtyIfBad(ctx context.Context, err error) {
 	if err == nil {
 		return
 	}
-	if ctx.Err() != nil || errors.Is(err, driver.ErrBadConn) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if ctx.Err() != nil || isTransientConnErr(err) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		c.dirty.Store(true)
 	}
 }
