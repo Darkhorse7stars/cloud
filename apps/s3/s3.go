@@ -54,6 +54,7 @@ const opFeeEnvPrefix = "CLOUD_S3_FEE_CENTS"
 // no-op.
 type state struct {
 	admin s3driver.Admin
+	lab   *labStore
 }
 
 // Mount wires /v1/s3/* onto app. The unconditional route set, each operation
@@ -63,7 +64,11 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	if app == nil {
 		return errors.New("s3: nil app")
 	}
-	s := &cloud.Service[state]{Base: cloud.NewBase(deps, "s3"), State: state{admin: s3driver.New()}}
+	lab, err := newLabStore(cloud.DataDir())
+	if err != nil {
+		return err
+	}
+	s := &cloud.Service[state]{Base: cloud.NewBase(deps, "s3"), State: state{admin: s3driver.New(), lab: lab}}
 
 	// Register the FULL surface unconditionally — even when S3 is unconfigured.
 	// admit fails each operation closed with 503 (s.State.admin.Configured() is
@@ -137,6 +142,14 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// is positional — {wildcard1} either way.
 	g.Get("/buckets/:bucket/objects/+", fare.Paid(s, o.presignDownload))
 	g.Delete("/buckets/:bucket/objects/+", fare.Paid(s, o.deleteObject))
+
+	// Lab backup targets (hanzod S3 archive nodes) — org-scoped IAM-native control plane.
+	g.Get("/lab-nodes", o.listLabNodes)
+	g.Post("/lab-nodes", o.registerLabNode, zip.WithStatus(http.StatusCreated))
+	g.Delete("/lab-nodes/:nodeId", o.deleteLabNode)
+	g.Post("/lab-nodes/:nodeId/probe", o.probeLabNode)
+	g.Get("/lab-backups", o.listLabBackups)
+	g.Post("/lab-backups", o.createLabBackup, zip.WithStatus(http.StatusCreated))
 
 	// The BYTES, at their own address. Raw rather than typed because a body is
 	// not a struct: zip's typed pair carries a value in and a value out, and an
