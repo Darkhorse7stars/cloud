@@ -6,30 +6,36 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 )
 
-// initStub answers the three routes Init touches: the create, the repository
-// PATCH that sets its units, and the branch-protection read of monotone.
+// initStub answers the two routes Init touches: the create, and the
+// branch-protection read of monotone. It records every call and every JSON body
+// sent, so a test can see what Init asked of the repository.
 type initStub struct {
 	*httptest.Server
-	mu      sync.Mutex
-	exists  bool // the repository is already there: the create answers 409
-	refuse  bool // the PATCH answers 403
-	calls   []string
-	patches []map[string]any
+	mu     sync.Mutex
+	exists bool // the repository is already there: the create answers 409
+	calls  []string
+	bodies []map[string]any
 }
 
-func newInitStub(t *testing.T, exists, refuse bool) *initStub {
+func newInitStub(t *testing.T, exists bool) *initStub {
 	t.Helper()
-	s := &initStub{exists: exists, refuse: refuse}
+	s := &initStub{exists: exists}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.calls = append(s.calls, r.Method+" "+r.URL.Path)
+		if len(body) > 0 {
+			var in map[string]any
+			_ = json.Unmarshal(body, &in)
+			s.bodies = append(s.bodies, in)
+		}
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/orgs/acme/repos"):
 			if s.exists {
@@ -37,15 +43,6 @@ func newInitStub(t *testing.T, exists, refuse bool) *initStub {
 				return
 			}
 			w.WriteHeader(http.StatusCreated)
-		case r.Method == http.MethodPatch && strings.HasSuffix(r.URL.Path, "/repos/acme/api"):
-			if s.refuse {
-				w.WriteHeader(http.StatusForbidden)
-				return
-			}
-			var in map[string]any
-			_ = json.Unmarshal(body, &in)
-			s.patches = append(s.patches, in)
-			_ = json.NewEncoder(w).Encode(in)
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/branch_protections"):
 			_ = json.NewEncoder(w).Encode([]map[string]any{{"rule_name": "**", "enable_push": true, "enable_force_push": false}})
 		default:
@@ -65,40 +62,38 @@ func (s *initStub) init(t *testing.T) error {
 	return c.Init(context.Background(), "acme", "api", "synced from github.com")
 }
 
-// A synced repository holds an upstream's workflows, which GitHub already runs.
-// Init turns the Actions unit off right after the create, before the first push
-// can land and start a run.
-func TestInit_TurnsActionsOff(t *testing.T) {
-	s := newInitStub(t, false, false)
+// leavesActions asserts Init made the create and read the branch rule, and sent
+// nothing that names the Actions unit.
+func (s *initStub) leavesActions(t *testing.T) {
+	t.Helper()
+	want := []string{"POST /v1/orgs/acme/repos", "GET /v1/repos/acme/api/branch_protections"}
+	if !slices.Equal(s.calls, want) {
+		t.Fatalf("calls=%v; want %v", s.calls, want)
+	}
+	for _, b := range s.bodies {
+		if _, ok := b["has_actions"]; ok {
+			t.Fatalf("body %v names has_actions; Init must leave the unit as the forge made it", b)
+		}
+	}
+}
+
+// An imported repository runs its workflows on the forge, so Init leaves the
+// Actions unit on: it creates the repository with the forge's default units and
+// sends no PATCH that turns the unit off.
+func TestInit_LeavesActionsOn(t *testing.T) {
+	s := newInitStub(t, false)
 	if err := s.init(t); err != nil {
 		t.Fatalf("Init: %v", err)
 	}
-	if len(s.patches) != 1 || s.patches[0]["has_actions"] != false {
-		t.Fatalf("patches=%v; want one PATCH with has_actions false", s.patches)
-	}
-	if s.calls[0] != "POST /v1/orgs/acme/repos" || s.calls[1] != "PATCH /v1/repos/acme/api" {
-		t.Fatalf("calls=%v; want the create, then the PATCH", s.calls)
-	}
+	s.leavesActions(t)
 }
 
-// A repository created before Init learned this is brought into line on its
-// next import: the 409 is the state wanted, and the unit is still turned off.
-func TestInit_TurnsActionsOffOnARepositoryAlreadyThere(t *testing.T) {
-	s := newInitStub(t, true, false)
+// A repository already there (409) is the state wanted; Init states the branch
+// rule and still leaves the Actions unit alone.
+func TestInit_LeavesActionsOnOnARepositoryAlreadyThere(t *testing.T) {
+	s := newInitStub(t, true)
 	if err := s.init(t); err != nil {
 		t.Fatalf("Init on an existing repository: %v", err)
 	}
-	if len(s.patches) != 1 || s.patches[0]["has_actions"] != false {
-		t.Fatalf("patches=%v; want one PATCH with has_actions false", s.patches)
-	}
-}
-
-// A repository whose unit could not be turned off would run the upstream's CI
-// on the first push, so Init fails rather than hand it to the sync.
-func TestInit_FailsWhenActionsCannotBeTurnedOff(t *testing.T) {
-	s := newInitStub(t, false, true)
-	err := s.init(t)
-	if err == nil || !strings.Contains(err.Error(), "quiet") {
-		t.Fatalf("Init = %v; want a refusal naming the unit", err)
-	}
+	s.leavesActions(t)
 }

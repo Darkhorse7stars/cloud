@@ -14,7 +14,7 @@ package forge
 // caller deriving either one itself is a second spelling of the one thing that
 // has to be right.
 //
-// # Born empty, born writable, born advance-only, born quiet
+// # Born empty, born writable, born advance-only
 //
 // [Client.Init] is deliberately not [Client.Ensure]. Ensure makes a repository
 // for a coding run: it auto-inits a first commit so a clone has a HEAD, and it
@@ -34,10 +34,6 @@ package forge
 // the push open and refuses the two things that lose history — a force and a
 // delete. The client that fills this repository never asks for either; the
 // server refusing them is what makes that true of every OTHER client too.
-//
-// Nor does it run anything ([Client.quiet]). Its workflows are the upstream's,
-// and GitHub already runs them at home; a synced push landing here would run
-// them a second time on our runners.
 
 import (
 	"context"
@@ -157,9 +153,9 @@ func Local(host string) bool {
 // created before this deployment learned to ask for it is brought into line by
 // the next import rather than staying open forever.
 //
-// QUIET before the first push lands: the Actions unit is off, so no push this
-// sync makes starts a run. The create call takes no units, so it is a second
-// write, restated on every Init like the rule below.
+// ACTIONS ON: an imported repository runs its workflows on the forge
+// (.hanzo/workflows, else .github/workflows), so Init leaves the Actions unit
+// on. The create call names no units, so the repository has the forge's defaults.
 //
 // ADVANCE-ONLY is the second half of the same sentence and not an extra: a
 // synced repository holds a canonical copy whose whole value is that it only
@@ -193,23 +189,7 @@ func (c *Client) Init(ctx context.Context, owner, repo, description string) erro
 	if err != nil && !errors.Is(err, ErrExists) {
 		return fmt.Errorf("forge: create %s/%s: %w", owner, repo, err)
 	}
-	if err := c.quiet(ctx, owner, repo); err != nil {
-		return err
-	}
 	return c.monotone(ctx, owner, repo)
-}
-
-// quiet turns the Actions unit off on owner/repo, so a push to it starts no run.
-func (c *Client) quiet(ctx context.Context, owner, repo string) error {
-	err := c.Machine().send(ctx, sendOpts{
-		method: http.MethodPatch,
-		path:   "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo),
-		body:   map[string]any{"has_actions": false},
-	})
-	if err != nil {
-		return fmt.Errorf("forge: keep %s/%s quiet: %w", owner, repo, err)
-	}
-	return nil
 }
 
 // Default points owner/repo's HEAD at branch, so a clone resolves the same

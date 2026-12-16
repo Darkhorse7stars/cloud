@@ -692,14 +692,14 @@ func TestSyncedRepositoriesAreBornAdvanceOnly(t *testing.T) {
 	}
 }
 
-// TestSyncedRepositoriesAreBornQuiet: a repository this client creates has its
-// Actions unit off, so the upstream's workflows, which GitHub already runs, do
-// not run again on our runners when the sync pushes.
-func TestSyncedRepositoriesAreBornQuiet(t *testing.T) {
+// TestSyncedRepositoriesKeepActions: a repository this client creates keeps its
+// Actions unit on, so a push the sync lands runs the repository's workflows on
+// the forge.
+func TestSyncedRepositoriesKeepActions(t *testing.T) {
 	_, fg, _, _ := imported(t)
 
-	if fg.hasActions(repoName) {
-		t.Fatal("the synced repository has Actions on; every push the sync makes would start a run")
+	if !fg.hasActions(repoName) {
+		t.Fatal("the synced repository has Actions off; no push the sync makes would start a run")
 	}
 }
 
