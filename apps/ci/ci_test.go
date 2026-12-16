@@ -343,9 +343,9 @@ func TestShutdownStopsThePollers(t *testing.T) {
 // claims, or that a caller without a validated principal is refused there
 // rather than only in the helper.
 //
-// build fails closed here because no CI_GIT_TOKEN is set, which is the state a
-// machine holding no secrets is in — so this exercises the honest-503 path end
-// to end, including the reason reaching the caller.
+// build fails closed here because no workload identity assertion (HANZO_SA_TOKEN)
+// is mounted, which is the state a machine holding no secrets is in — so this
+// exercises the honest-503 path end to end, including the reason reaching the caller.
 func mounted(t *testing.T) *zip.App {
 	t.Helper()
 	app := zip.New(zip.Config{Logger: luxlog.New("test")})
