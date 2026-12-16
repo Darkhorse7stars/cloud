@@ -200,6 +200,9 @@ type state struct {
 	// wakeReap activates the lease/orphan reaper on demand when a tenant store
 	// is touched so an idle process runs zero periodic sweep ticks.
 	wakeReap chan struct{}
+	// zt provisions and revokes ephemeral per-sandbox Hanzo Zero Trust
+	// identities and Dial policies for network="zt" leases.
+	zt ztProvisioner
 }
 
 // debit is the deployment's money sink: the runtime meter's debits, on the org's
@@ -269,6 +272,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		ai:       deps.AI,
 		quotas:   &quotas{},
 		wakeReap: make(chan struct{}, 1),
+		zt:       newZTClient(b.Log),
 	}}
 	Routes(app, s)
 	if err := dev.Routes(app); err != nil {
@@ -467,6 +471,7 @@ func New(deps cloud.Deps) (*Service, error) {
 		audit:   deps.Audit,
 		ai:      deps.AI,
 		quotas:  &quotas{},
+		zt:      newZTClient(b.Log),
 	}}, nil
 }
 

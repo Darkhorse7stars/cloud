@@ -28,6 +28,10 @@ var Pods = schema.GroupVersionResource{Version: "v1", Resource: "pods"}
 // copy of the tenant's data. Nothing here deletes one.
 var Volumes = schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"}
 
+// Secrets is the core/v1 Secret resource — used for per-sandbox ephemeral ZT
+// identity material mounted read-only onto the hardened zt-tunnel sidecar.
+var Secrets = schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
+
 // Nodes are the machines. The sandbox asks for one by name to learn whether a
 // project disk's node still exists: a local disk does not outlive its machine.
 // The runner placement reads them all for what each has: allocatable, arch,

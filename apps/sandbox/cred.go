@@ -37,6 +37,11 @@ type cred struct {
 	// exec channel and this file never writes the CLI's store format — the tool
 	// that owns the store writes it.
 	session iam.Session
+	// zt carries the ephemeral enrolled ZT identity JSON and loopback endpoints
+	// for a network="zt" lease in memory only, so the private key is written
+	// straight into the per-sandbox Kubernetes Secret and never persisted to
+	// the sandbox store.
+	zt *ztBinding
 }
 
 // sessionFor exchanges the caller's own token for one bound to this lease.

@@ -67,6 +67,14 @@ type Spec struct {
 	// files survive a park. It is small, billed as storage like any disk, and
 	// deleted with the lease (settle). A project lease has its project's disk.
 	Disk bool
+	// Network selects the sandbox's networking mode: "" (standard isolated
+	// sandbox) or "zt" (native Hanzo Zero Trust dark microVM). Empty falls back
+	// to SANDBOX_DEFAULT_NETWORK.
+	Network string
+	// ZTServices lists the org-scoped .zt service names (e.g. "api.myorg" or
+	// "api.myorg.zt") the sandbox is permitted to dial through its zt-tunnel
+	// sidecar. Refused 400 when Network is not "zt".
+	ZTServices []string
 }
 
 // Cmd is one command to run inside a sandbox. Argv is the honest form; Command is
@@ -189,6 +197,11 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 		if _, err := s.State.rt.runtimeFor(Sandbox{}, spec.Runtime, ""); err != nil {
 			return Sandbox{}, zip.ErrBadRequest(err.Error())
 		}
+		if spec.Network != "" || len(spec.ZTServices) > 0 {
+			if _, _, err := resolveNetwork(spec.Network, spec.ZTServices); err != nil {
+				return Sandbox{}, err
+			}
+		}
 		m, err := store.Get(ctx, org, id)
 		// Somebody else's sandbox is not resumed: it is ABSENT to this caller, the
 		// same answer find gives, so naming a colleague's id mints a sandbox of the
@@ -282,6 +295,10 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 	// field let one org's request fetch another org's private image.
 	if err := checkImage(org, spec.Image); err != nil {
 		return Sandbox{}, zip.ErrBadRequest(err.Error())
+	}
+	network, ztServices, err := resolveNetwork(spec.Network, spec.ZTServices)
+	if err != nil {
+		return Sandbox{}, err
 	}
 	// A sandbox with no project is SCRATCH: its disk is an emptyDir that dies with
 	// the pod — or, when it asked for one (Spec.Disk), a small disk of its own that
@@ -429,11 +446,33 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 		return Sandbox{}, zip.ErrBadRequest(err.Error())
 	}
 	m.ExpiresAt = now + int64(ttl)
+	m.Network = network
+	m.ZTServices = ztServices
+
+	// Native Hanzo Zero Trust provisioning runs BEFORE the row is written and
+	// BEFORE the pod is created so cross-org, platform, or unknown services are
+	// refused 403/400 with nothing left behind. The enrolled identity JSON
+	// rides cred (in-memory only) into the per-sandbox Kubernetes Secret; the
+	// store persists only the opaque cleanup handles.
+	if network == networkZT {
+		if s.State.zt == nil {
+			return Sandbox{}, zip.Errorf(http.StatusServiceUnavailable, "zt: zero-trust provisioner is not configured")
+		}
+		binding, zerr := s.State.zt.Provision(ctx, org, id, ztServices)
+		if zerr != nil {
+			return Sandbox{}, zerr
+		}
+		m.ZTIdentityID = binding.IdentityID
+		m.ZTPolicyID = binding.PolicyID
+		m.ZTSecret = ztSecretName(id)
+		cr.zt = binding
+	}
 
 	// Every gate has admitted it: from here a pod is started for a session that had
 	// none, which is a cold start whether or not the caller named an earlier one.
 	clock.Is(activation.Cold, false)
 	if err := store.Put(ctx, m); err != nil {
+		cleanupZT(s, ctx, m)
 		return Sandbox{}, zip.Errorf(http.StatusInternalServerError, "put: %v", err)
 	}
 	// A failure to start is RECORDED on the row and answered 503 — the row stays so
@@ -459,6 +498,7 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 			s.Log.Warn("the sandbox could not be started and its pod could not be stopped",
 				"sandbox", m.ID, "org", org, "start", err, "stop", serr)
 		}
+		cleanupZT(s, ctx, m)
 		m.Status, m.Error = statusError, err.Error()
 		_ = store.Put(ctx, m)
 		return Sandbox{}, unavailable(err, "start sandbox: %v", err)
@@ -482,6 +522,7 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 			s.Log.Warn("the sandbox changed while it started and its pod could not be stopped",
 				"sandbox", m.ID, "org", org, "err", serr)
 		}
+		cleanupZT(s, ctx, m)
 		if err != nil {
 			return Sandbox{}, zip.Errorf(http.StatusInternalServerError, "put: %v", err)
 		}

@@ -490,6 +490,11 @@ func orphans(ctx context.Context, s *cloud.Service[state]) {
 			s.Log.Warn("reap: delete orphan", "pod", p.GetName(), "err", err)
 			continue
 		}
+		if p.GetLabels()[labNetwork] == networkZT {
+			if serr := rt.deleteZTSecret(ctx, Sandbox{ID: id, Org: org, Network: networkZT, ZTSecret: ztSecretName(id)}); serr != nil {
+				s.Log.Warn("reap: delete orphan zt secret", "pod", p.GetName(), "id", id, "err", serr)
+			}
+		}
 		s.Log.Info("reaped orphan sandbox pod", "pod", p.GetName(), "id", id)
 	}
 }

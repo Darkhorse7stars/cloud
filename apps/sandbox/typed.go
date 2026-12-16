@@ -66,6 +66,15 @@ type sandboxIn struct {
 	// cluster. The named cluster must carry the sandbox namespace and the
 	// visor runtime class; a name the org has not attached is 404.
 	Cluster string `json:"cluster,omitempty" url:"-"`
+	// Network selects the sandbox's networking mode: "" for the standard
+	// isolated sandbox, or "zt" for a native Hanzo Zero Trust dark microVM
+	// mediated by an ephemeral zt-tunnel sidecar. Empty falls back to the
+	// deployment default.
+	Network string `json:"network,omitempty" url:"-"`
+	// ZTServices lists the org-scoped .zt service names (for example
+	// "api.myorg" or "api.myorg.zt") the sandbox is permitted to dial through
+	// its zt-tunnel sidecar. Refused when network is not "zt".
+	ZTServices []string `json:"ztServices,omitempty" url:"-"`
 }
 
 // CreateSandbox leases a sandbox — a real computer — for the caller's org.
@@ -87,7 +96,8 @@ func (o ops) create(ctx context.Context, in *sandboxIn) (*Sandbox, error) {
 	c, _ := cloud.Request(ctx)
 	m, err := Lease(o.s, ctx, org, cloud.PayerOf(ctx).Wallet, principal.Super(c), cloud.CallerBearer(c), Spec{
 		Class: in.Class, Project: in.Project, Image: in.Image,
-		Runtime: in.Runtime, TTLSec: in.TTLSec, Cluster: in.Cluster})
+		Runtime: in.Runtime, TTLSec: in.TTLSec, Cluster: in.Cluster,
+		Network: in.Network, ZTServices: in.ZTServices})
 	if err != nil {
 		return nil, err
 	}

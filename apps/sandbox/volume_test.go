@@ -53,6 +53,7 @@ func fakeRuntime(objs ...k8sruntime.Object) *runtime {
 				k8s.RuntimeClasses: "RuntimeClassList",
 				k8s.Volumes:        "PersistentVolumeClaimList",
 				k8s.Pods:           "PodList",
+				k8s.Secrets:        "SecretList",
 			}, objs...),
 		bound: Bound{Namespace: "hanzo-sandboxes", Selector: labSandbox},
 	}

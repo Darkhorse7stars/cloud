@@ -272,6 +272,9 @@ func settle(s *Service, ctx context.Context, st *Store, ns namespace.Namespace, 
 	if serr := s.State.rt.stop(ctx, m); serr != nil {
 		s.Log.Warn("stop sandbox", "id", m.ID, "err", serr)
 	}
+	// Revoke ephemeral ZT identity/policy and delete its k8s Secret on every
+	// retirement path (caller End and reaper end). Idempotent on 404.
+	cleanupZT(s, ctx, m)
 	// A disk with no project is the lease's OWN (diskName): nothing but this row
 	// names it, so once the row is gone nothing could, and it goes with it. A
 	// project's disk outlives every lease and goes only when purge is asked for.

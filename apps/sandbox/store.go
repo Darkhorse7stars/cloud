@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -97,6 +98,20 @@ type Sandbox struct {
 	// life of the lease, like the pod it locates: every later call into the
 	// sandbox reads it to reach the right apiserver.
 	Cluster string `json:"cluster,omitempty"`
+	// Network is the sandbox's networking mode: "" for a standard isolated
+	// sandbox, or "zt" for a native Hanzo Zero Trust dark microVM mediated by an
+	// ephemeral zt-tunnel sidecar.
+	Network string `json:"network,omitempty"`
+	// ZTServices lists the org-scoped .zt services this sandbox is permitted to
+	// dial through its zt-tunnel sidecar over loopback. Empty on a "zt" sandbox
+	// means a fully air-gapped dark microVM with no Dial policy.
+	ZTServices []string `json:"ztServices,omitempty"`
+	// Ephemeral ZT cleanup metadata persisted in the store so End() and the
+	// reaper can deterministically revoke the identity, policy and Kubernetes
+	// Secret without exposing internal controller IDs or secret names on the wire.
+	ZTIdentityID string `json:"-"`
+	ZTPolicyID   string `json:"-"`
+	ZTSecret     string `json:"-"`
 	// Error is why the sandbox could not come up, in plain words. Present only
 	// with status "error", and it is the field to read rather than inferring a
 	// cause from the absence of a pod.
@@ -187,7 +202,12 @@ CREATE TABLE IF NOT EXISTS sandbox (
   expires_at   BIGINT NOT NULL DEFAULT 0,
   payer        TEXT NOT NULL DEFAULT '',
   metered_at   BIGINT NOT NULL DEFAULT 0,
-  disk_metered_at BIGINT NOT NULL DEFAULT 0
+  disk_metered_at BIGINT NOT NULL DEFAULT 0,
+  network      TEXT NOT NULL DEFAULT '',
+  zt_services  TEXT NOT NULL DEFAULT '',
+  zt_identity_id TEXT NOT NULL DEFAULT '',
+  zt_policy_id TEXT NOT NULL DEFAULT '',
+  zt_secret    TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS ix_machines_org_project ON sandbox(org, project);
 CREATE INDEX IF NOT EXISTS ix_machines_org_status  ON sandbox(org, status);
@@ -247,6 +267,14 @@ CREATE INDEX IF NOT EXISTS ix_sandbox_ended_at ON sandbox_ended(ended_at);
 			// Older rows do not say whether the creator was privileged.
 			// Neither those rows nor writes from old binaries permit a crossover.
 			{"session_scope", "TEXT NOT NULL DEFAULT 'legacy'"},
+			// Native Zero Trust sandbox networking mode, allowed org services,
+			// and ephemeral cleanup metadata. Existing rows default to standard
+			// networking ("") with no ZT resources to clean up.
+			{"network", "TEXT NOT NULL DEFAULT ''"},
+			{"zt_services", "TEXT NOT NULL DEFAULT ''"},
+			{"zt_identity_id", "TEXT NOT NULL DEFAULT ''"},
+			{"zt_policy_id", "TEXT NOT NULL DEFAULT ''"},
+			{"zt_secret", "TEXT NOT NULL DEFAULT ''"},
 		} {
 			has, err := d.HasColumn(ctx, tx, "sandbox", add.column)
 			if err != nil {
@@ -267,14 +295,15 @@ func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) Put(ctx context.Context, m Sandbox) error {
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO sandbox (id,org,kind,actor,class,project,status,image,pod,runtime,volume,cluster,error,created_at,last_used_at,connected_at,expires_at,payer,metered_at,disk_metered_at,session_scope)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+INSERT INTO sandbox (id,org,kind,actor,class,project,status,image,pod,runtime,volume,cluster,error,created_at,last_used_at,connected_at,expires_at,payer,metered_at,disk_metered_at,session_scope,network,zt_services,zt_identity_id,zt_policy_id,zt_secret)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
 ON CONFLICT(id) DO UPDATE SET
   status=excluded.status, image=excluded.image, pod=excluded.pod, runtime=excluded.runtime,
   volume=excluded.volume,
   error=excluded.error, last_used_at=excluded.last_used_at, expires_at=excluded.expires_at`,
 		m.ID, m.Org, m.Kind, m.Actor, m.Class, m.Project, m.Status, m.Image, m.Pod, m.Runtime, m.Volume,
-		m.Cluster, m.Error, m.CreatedAt, m.LastUsedAt, m.ConnectedAt, m.ExpiresAt, m.Payer, m.MeteredAt, m.DiskMeteredAt, m.sessionScope)
+		m.Cluster, m.Error, m.CreatedAt, m.LastUsedAt, m.ConnectedAt, m.ExpiresAt, m.Payer, m.MeteredAt, m.DiskMeteredAt, m.sessionScope,
+		m.Network, encodeStrings(m.ZTServices), m.ZTIdentityID, m.ZTPolicyID, m.ZTSecret)
 	return err
 }
 
@@ -407,10 +436,8 @@ func (s *Store) List(ctx context.Context, org, project, status string, of holder
 	defer func() { _ = rows.Close() }()
 	out := []Sandbox{}
 	for rows.Next() {
-		var m Sandbox
-		if err := rows.Scan(&m.ID, &m.Org, &m.Kind, &m.Actor, &m.Class, &m.Project, &m.Status,
-			&m.Image, &m.Pod, &m.Runtime, &m.Volume, &m.Cluster, &m.Error, &m.CreatedAt, &m.LastUsedAt, &m.ConnectedAt,
-			&m.ExpiresAt, &m.Payer, &m.MeteredAt, &m.DiskMeteredAt, &m.sessionScope); err != nil {
+		m, err := scanRow(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -560,10 +587,8 @@ func (s *Store) rows(ctx context.Context, where string, args ...any) ([]Sandbox,
 	defer func() { _ = rows.Close() }()
 	out := []Sandbox{}
 	for rows.Next() {
-		var m Sandbox
-		if err := rows.Scan(&m.ID, &m.Org, &m.Kind, &m.Actor, &m.Class, &m.Project, &m.Status,
-			&m.Image, &m.Pod, &m.Runtime, &m.Volume, &m.Cluster, &m.Error, &m.CreatedAt, &m.LastUsedAt, &m.ConnectedAt,
-			&m.ExpiresAt, &m.Payer, &m.MeteredAt, &m.DiskMeteredAt, &m.sessionScope); err != nil {
+		m, err := scanRow(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -660,17 +685,55 @@ func (s *Store) Ended(ctx context.Context, org, id string, now int64) (tombstone
 	return e, err
 }
 
-const selectCols = `SELECT id,org,kind,actor,class,project,status,image,pod,runtime,volume,cluster,error,created_at,last_used_at,connected_at,expires_at,payer,metered_at,disk_metered_at,session_scope FROM sandbox`
+const selectCols = `SELECT id,org,kind,actor,class,project,status,image,pod,runtime,volume,cluster,error,created_at,last_used_at,connected_at,expires_at,payer,metered_at,disk_metered_at,session_scope,network,zt_services,zt_identity_id,zt_policy_id,zt_secret FROM sandbox`
+
+type scanner interface {
+	Scan(dest ...any) error
+}
+
+func scanRow(s scanner) (Sandbox, error) {
+	var m Sandbox
+	var ztSvcs string
+	err := s.Scan(&m.ID, &m.Org, &m.Kind, &m.Actor, &m.Class, &m.Project, &m.Status,
+		&m.Image, &m.Pod, &m.Runtime, &m.Volume, &m.Cluster, &m.Error, &m.CreatedAt, &m.LastUsedAt, &m.ConnectedAt,
+		&m.ExpiresAt, &m.Payer, &m.MeteredAt, &m.DiskMeteredAt, &m.sessionScope,
+		&m.Network, &ztSvcs, &m.ZTIdentityID, &m.ZTPolicyID, &m.ZTSecret)
+	if err != nil {
+		return Sandbox{}, err
+	}
+	m.ZTServices = decodeStrings(ztSvcs)
+	return m, nil
+}
 
 func scanMachine(row *sql.Row) (Sandbox, error) {
-	var m Sandbox
-	err := row.Scan(&m.ID, &m.Org, &m.Kind, &m.Actor, &m.Class, &m.Project, &m.Status,
-		&m.Image, &m.Pod, &m.Runtime, &m.Volume, &m.Cluster, &m.Error, &m.CreatedAt, &m.LastUsedAt, &m.ConnectedAt,
-		&m.ExpiresAt, &m.Payer, &m.MeteredAt, &m.DiskMeteredAt, &m.sessionScope)
+	m, err := scanRow(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Sandbox{}, errNotFound
 	}
 	return m, err
+}
+
+func encodeStrings(in []string) string {
+	if len(in) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(in)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func decodeStrings(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var out []string
+	if json.Unmarshal([]byte(raw), &out) != nil || len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func genID() (string, error) {

@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -622,6 +623,67 @@ func (r *runtime) pods() dynamic.ResourceInterface {
 	return r.dyn.Resource(k8s.Pods).Namespace(r.ns)
 }
 
+func (r *runtime) secrets() dynamic.ResourceInterface {
+	return r.dyn.Resource(k8s.Secrets).Namespace(r.ns)
+}
+
+// ensureZTSecret creates the per-sandbox Kubernetes Secret carrying the
+// enrolled ZT identity.json in r.ns. The Secret is labeled with labSandbox so
+// deleteZTSecret enforces the same namespace+label+UID deletion bound as pods.
+func (r *runtime) ensureZTSecret(ctx context.Context, m Sandbox, identityJSON []byte) error {
+	name := cmp.Or(m.ZTSecret, ztSecretName(m.ID))
+	sec := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1",
+		"kind":       "Secret",
+		"type":       "Opaque",
+		"metadata": map[string]any{
+			"name":      name,
+			"namespace": r.ns,
+			"labels": map[string]any{
+				labSandbox: m.ID,
+				labOrg:     orgKey(m.Org),
+				labNetwork: networkZT,
+			},
+		},
+		"data": map[string]any{
+			"identity.json": base64.StdEncoding.EncodeToString(identityJSON),
+		},
+	}}
+	if _, err := r.secrets().Create(ctx, sec, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("create zt secret: %w", err)
+	}
+	return nil
+}
+
+// deleteZTSecret idempotently removes a ZT sandbox's identity Secret after
+// verifying it sits in r.ns and carries labSandbox.
+func (r *runtime) deleteZTSecret(ctx context.Context, m Sandbox) error {
+	if m.ZTSecret == "" && m.Network != networkZT {
+		return nil
+	}
+	r, err := r.on(ctx, m)
+	if err != nil {
+		return err
+	}
+	name := cmp.Or(m.ZTSecret, ztSecretName(m.ID))
+	obj, err := r.secrets().Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("get zt secret: %w", err)
+	}
+	if !r.bound.covers(obj) {
+		return fmt.Errorf("refusing to delete %s/%s: it does not carry %s, so it is not a sandbox secret",
+			obj.GetNamespace(), obj.GetName(), labSandbox)
+	}
+	err = r.secrets().Delete(ctx, name, precondition(obj))
+	if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
+		return nil
+	}
+	return err
+}
+
 // start creates the sandbox's volume (if it has one) and its pod, and waits for
 // the pod to be running. A create that returns before the sandbox can answer is
 // a create that hands the caller a 502 on its very next call.
@@ -647,8 +709,8 @@ func (r *runtime) start(ctx context.Context, m Sandbox, cr cred) error {
 	return err
 }
 
-// place makes the sandbox's disk (if it has one) and its pod, and waits for the
-// pod to run.
+// place makes the sandbox's disk (if it has one), its ZT identity Secret (if
+// network=="zt"), and its pod, and waits for the pod to run.
 func (r *runtime) place(ctx context.Context, m Sandbox, cr cred) error {
 	if m.Runtime != shared || !r.installed(ctx, shared) {
 		return fmt.Errorf("sandbox requires runtime class %s with matching handler", shared)
@@ -658,8 +720,18 @@ func (r *runtime) place(ctx context.Context, m Sandbox, cr cred) error {
 			return err
 		}
 	}
+	createdSecret := false
+	if m.Network == networkZT && cr.zt != nil && len(cr.zt.IdentityJSON) > 0 {
+		if err := r.ensureZTSecret(ctx, m, cr.zt.IdentityJSON); err != nil {
+			return err
+		}
+		createdSecret = true
+	}
 	if _, err := r.pods().Create(ctx, r.podSpec(m, cr), metav1.CreateOptions{}); err != nil {
 		if !apierrors.IsAlreadyExists(err) {
+			if createdSecret {
+				_ = r.deleteZTSecret(context.WithoutCancel(ctx), m)
+			}
 			return fmt.Errorf("create pod: %w", err)
 		}
 	}
@@ -814,7 +886,7 @@ func (r *runtime) gone(ctx context.Context, name string) error {
 const reaper = `while :; do sleep infinity & wait $!; done`
 
 // podSpec is the sandbox, stated once.
-func (r *runtime) podSpec(m Sandbox, _ cred) *unstructured.Unstructured {
+func (r *runtime) podSpec(m Sandbox, cr cred) *unstructured.Unstructured {
 	k := classes[m.Class]
 	c := map[string]any{
 		"name":       container,
@@ -1050,17 +1122,98 @@ func (r *runtime) podSpec(m Sandbox, _ cred) *unstructured.Unstructured {
 			"emptyDir": map[string]any{"sizeLimit": workdirSize()},
 		}}
 	}
+	labels := map[string]any{
+		labSandbox: m.ID,
+		labOrg:     orgKey(m.Org),
+		labClass:   m.Class,
+	}
+	if m.Network == networkZT {
+		labels[labNetwork] = networkZT
+		if edgeIP := strings.TrimSpace(env.Or("SANDBOX_ZT_EDGE_IP", "")); edgeIP != "" {
+			spec["hostAliases"] = []any{
+				map[string]any{
+					"ip":        edgeIP,
+					"hostnames": []any{"zt-api.hanzo.ai", "edge.zt.hanzo.ai"},
+				},
+			}
+		}
+		endpoints := ztEndpoints(m.ZTServices)
+		if cr.zt != nil && len(cr.zt.Endpoints) > 0 {
+			endpoints = cr.zt.Endpoints
+		}
+		if len(endpoints) > 0 {
+			c["env"] = []any{
+				map[string]any{"name": "HANZO_ZT_ENDPOINTS", "value": formatZTEndpoints(endpoints)},
+			}
+		}
+		secretName := cmp.Or(m.ZTSecret, ztSecretName(m.ID))
+		// zt-identity is mounted ONLY on the hardened zt-tunnel sidecar at
+		// /run/zt (readOnly: true) — never on the untrusted sandbox container.
+		// defaultMode is 0444 because podSecurityContext.fsGroup is 1000 (for
+		// sandbox /work) while zt-tunnel runs as UID/GID 2171: a 0400/0440
+		// Secret volume is owned by root:1000 and unreadable by UID 2171.
+		spec["volumes"] = append(spec["volumes"].([]any),
+			map[string]any{
+				"name": "zt-identity",
+				"secret": map[string]any{
+					"secretName":  secretName,
+					"defaultMode": int64(0o444),
+				},
+			},
+			map[string]any{
+				"name":     "zt-tmp",
+				"emptyDir": map[string]any{"sizeLimit": "16Mi"},
+			},
+		)
+		tunnelArgs := []any{"tunnel", "proxy", "--identity", "/run/zt/identity.json"}
+		if len(endpoints) > 0 {
+			for _, ep := range endpoints {
+				tunnelArgs = append(tunnelArgs, fmt.Sprintf("%s:%d", ep.Service, ep.Port))
+			}
+		} else {
+			tunnelArgs = append(tunnelArgs, "--svcPollRate", "30")
+		}
+		ztTunnel := map[string]any{
+			"name":  ztTunnelContainer,
+			"image": env.Or("SANDBOX_ZT_IMAGE", defaultZTImage),
+			"args":  tunnelArgs,
+			"resources": map[string]any{
+				"requests": map[string]any{
+					"cpu":               "25m",
+					"memory":            "32Mi",
+					"ephemeral-storage": "32Mi",
+				},
+				"limits": map[string]any{
+					"cpu":               "250m",
+					"memory":            "128Mi",
+					"ephemeral-storage": "64Mi",
+				},
+			},
+			"securityContext": map[string]any{
+				"privileged":               false,
+				"runAsNonRoot":             true,
+				"runAsUser":                ztTunnelUID,
+				"runAsGroup":               ztTunnelGID,
+				"readOnlyRootFilesystem":   true,
+				"allowPrivilegeEscalation": false,
+				"capabilities":             map[string]any{"drop": []any{"ALL"}},
+				"seccompProfile":           map[string]any{"type": "RuntimeDefault"},
+				"appArmorProfile":          map[string]any{"type": "RuntimeDefault"},
+			},
+			"volumeMounts": []any{
+				map[string]any{"name": "zt-identity", "mountPath": "/run/zt", "readOnly": true},
+				map[string]any{"name": "zt-tmp", "mountPath": "/tmp"},
+			},
+		}
+		spec["containers"] = append(spec["containers"].([]any), ztTunnel)
+	}
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "v1",
 		"kind":       "Pod",
 		"metadata": map[string]any{
 			"name":      m.Pod,
 			"namespace": r.ns,
-			"labels": map[string]any{
-				labSandbox: m.ID,
-				labOrg:     orgKey(m.Org),
-				labClass:   m.Class,
-			},
+			"labels":    labels,
 		},
 		"spec": spec,
 	}}
