@@ -317,14 +317,11 @@ func notFound(err error) bool {
 	return ok && he.Status == http.StatusNotFound
 }
 
-// A SuperAdmin who resumes a member's parked sandbox gives it a pod, and the pod
-// holds nothing of the SuperAdmin's: no fleet kubeconfig, which the member could
-// read from their own shell. The control is the SuperAdmin's own parked sandbox,
-// which is handed the fleet on resume exactly as on the lease.
+// Neither a member's nor an operator's lease may receive fleet credentials.
 func TestResumingAnotherMembersSandboxHandsItNoCredential(t *testing.T) {
 	for _, c := range []struct {
 		name, lessee string
-		kube         bool
+		operator     bool
 	}{
 		{"a member's sandbox", "member", false},
 		{"the SuperAdmin's own sandbox", "dave", true},
@@ -357,6 +354,9 @@ func TestResumingAnotherMembersSandboxHandsItNoCredential(t *testing.T) {
 				m := Sandbox{ID: "m_parked", Org: "admin", Kind: KindSandbox, Actor: c.lessee, Class: "dev", Runtime: shared,
 					Project: "ops", Volume: volumeName("admin", "", "ops"), Status: statusParked, Pod: podName("m_parked"),
 					CreatedAt: now, LastUsedAt: now, ExpiresAt: now + 3600}
+				if c.operator {
+					m.sessionScope = platformScope
+				}
 				if err := store.Put(context.Background(), m); err != nil {
 					t.Fatalf("Put: %v", err)
 				}
@@ -365,8 +365,8 @@ func TestResumingAnotherMembersSandboxHandsItNoCredential(t *testing.T) {
 				if err != nil || got.ID != m.ID || got.Status != statusRunning {
 					t.Fatalf("resume = %+v, %v", got, err)
 				}
-				if wroteKube(rec) != c.kube {
-					t.Fatalf("the resumed pod was handed the fleet kubeconfig = %v, want %v", wroteKube(rec), c.kube)
+				if len(rec.argv) != 0 || len(rec.stdin) != 0 {
+					t.Fatal("resume unexpectedly wrote to the pod")
 				}
 			})
 		})

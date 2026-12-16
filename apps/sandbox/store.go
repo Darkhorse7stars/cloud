@@ -42,10 +42,13 @@ type Sandbox struct {
 	// act that took the lease, never a value a request supplied. A sandbox is its
 	// lessee's: it holds their session, and a coding run's holds a write key to a
 	// repository and the codebase's secrets. So the org gates which store a row is
-	// in, and this gates who in the org may act on it (holder.holds): the lessee,
-	// or an admin of the org, or a SuperAdmin. Empty is a lease taken by the org's
-	// own background work, which no person holds.
+	// in, and this gates who in the org may act on it (holder.holds).
 	Actor string `json:"actor,omitempty"`
+
+	// Set at creation from the verified principal. Immutable across restarts
+	// and never taken from the wire. A caller-supplied image says nothing
+	// about the credentials delivered to the lease.
+	sessionScope string
 	// Class is what the sandbox is FOR, and it decides the image, the working
 	// directory and the isolation: "exec" for a code-interpreter call (workdir
 	// /mnt/data, no project, bounded per org), "dev" for a workspace bound to a
@@ -168,6 +171,7 @@ CREATE TABLE IF NOT EXISTS sandbox (
   org          TEXT NOT NULL,
   kind         TEXT NOT NULL DEFAULT 'sandbox',
   actor        TEXT NOT NULL DEFAULT '',
+  session_scope TEXT NOT NULL DEFAULT 'legacy',
   class        TEXT NOT NULL DEFAULT 'exec',
   project      TEXT NOT NULL DEFAULT '',
   status       TEXT NOT NULL DEFAULT 'pending',
@@ -240,6 +244,9 @@ CREATE INDEX IF NOT EXISTS ix_sandbox_ended_at ON sandbox_ended(ended_at);
 			// org's own and no person's — so a member reaches it only as an admin, the
 			// closed answer for a lease nobody recorded the lessee of.
 			{"actor", "TEXT NOT NULL DEFAULT ''"},
+			// Older rows do not say whether the creator was privileged.
+			// Neither those rows nor writes from old binaries permit a crossover.
+			{"session_scope", "TEXT NOT NULL DEFAULT 'legacy'"},
 		} {
 			has, err := d.HasColumn(ctx, tx, "sandbox", add.column)
 			if err != nil {
@@ -260,14 +267,14 @@ func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) Put(ctx context.Context, m Sandbox) error {
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO sandbox (id,org,kind,actor,class,project,status,image,pod,runtime,volume,cluster,error,created_at,last_used_at,connected_at,expires_at,payer,metered_at,disk_metered_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+INSERT INTO sandbox (id,org,kind,actor,class,project,status,image,pod,runtime,volume,cluster,error,created_at,last_used_at,connected_at,expires_at,payer,metered_at,disk_metered_at,session_scope)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
 ON CONFLICT(id) DO UPDATE SET
   status=excluded.status, image=excluded.image, pod=excluded.pod, runtime=excluded.runtime,
   volume=excluded.volume,
   error=excluded.error, last_used_at=excluded.last_used_at, expires_at=excluded.expires_at`,
 		m.ID, m.Org, m.Kind, m.Actor, m.Class, m.Project, m.Status, m.Image, m.Pod, m.Runtime, m.Volume,
-		m.Cluster, m.Error, m.CreatedAt, m.LastUsedAt, m.ConnectedAt, m.ExpiresAt, m.Payer, m.MeteredAt, m.DiskMeteredAt)
+		m.Cluster, m.Error, m.CreatedAt, m.LastUsedAt, m.ConnectedAt, m.ExpiresAt, m.Payer, m.MeteredAt, m.DiskMeteredAt, m.sessionScope)
 	return err
 }
 
@@ -357,8 +364,8 @@ func ownedBy(q string, args []any, owner string) (string, []any) {
 	return q + ` AND actor=$` + strconv.Itoa(len(args)+1), append(args, owner)
 }
 
-// List is one page of the org's sandboxes that `of` holds, newest first: every
-// row for an admin, the caller's own otherwise. The narrowing is in the query and
+// List is one page of the org's sandboxes that `of` holds, newest first.
+// Apply the same session rules as holder.holds in the query and
 // not after it, so a member's page is a page of THEIR sandboxes rather than their
 // share of the org's first two hundred.
 func (s *Store) List(ctx context.Context, org, project, status string, of holder) ([]Sandbox, error) {
@@ -370,7 +377,20 @@ func (s *Store) List(ctx context.Context, org, project, status string, of holder
 	args := []any{org}
 	if !admin {
 		args = append(args, of.actor)
-		q += ` AND actor=$` + strconv.Itoa(len(args))
+		q += ` AND actor=$2`
+	}
+	if of.unkeyed || of.actor == "" {
+		q += ` AND session_scope=''`
+	} else {
+		if admin {
+			args = append(args, of.actor)
+		}
+		// $2 is always the caller's stable subject. Unknown scopes are hidden.
+		q += ` AND (session_scope='' OR (actor=$2 AND session_scope='legacy')`
+		if of.super {
+			q += ` OR (actor=$2 AND session_scope='platform')`
+		}
+		q += `)`
 	}
 	if project != "" {
 		args = append(args, project)
@@ -390,7 +410,7 @@ func (s *Store) List(ctx context.Context, org, project, status string, of holder
 		var m Sandbox
 		if err := rows.Scan(&m.ID, &m.Org, &m.Kind, &m.Actor, &m.Class, &m.Project, &m.Status,
 			&m.Image, &m.Pod, &m.Runtime, &m.Volume, &m.Cluster, &m.Error, &m.CreatedAt, &m.LastUsedAt, &m.ConnectedAt,
-			&m.ExpiresAt, &m.Payer, &m.MeteredAt, &m.DiskMeteredAt); err != nil {
+			&m.ExpiresAt, &m.Payer, &m.MeteredAt, &m.DiskMeteredAt, &m.sessionScope); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -543,7 +563,7 @@ func (s *Store) rows(ctx context.Context, where string, args ...any) ([]Sandbox,
 		var m Sandbox
 		if err := rows.Scan(&m.ID, &m.Org, &m.Kind, &m.Actor, &m.Class, &m.Project, &m.Status,
 			&m.Image, &m.Pod, &m.Runtime, &m.Volume, &m.Cluster, &m.Error, &m.CreatedAt, &m.LastUsedAt, &m.ConnectedAt,
-			&m.ExpiresAt, &m.Payer, &m.MeteredAt, &m.DiskMeteredAt); err != nil {
+			&m.ExpiresAt, &m.Payer, &m.MeteredAt, &m.DiskMeteredAt, &m.sessionScope); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -640,13 +660,13 @@ func (s *Store) Ended(ctx context.Context, org, id string, now int64) (tombstone
 	return e, err
 }
 
-const selectCols = `SELECT id,org,kind,actor,class,project,status,image,pod,runtime,volume,cluster,error,created_at,last_used_at,connected_at,expires_at,payer,metered_at,disk_metered_at FROM sandbox`
+const selectCols = `SELECT id,org,kind,actor,class,project,status,image,pod,runtime,volume,cluster,error,created_at,last_used_at,connected_at,expires_at,payer,metered_at,disk_metered_at,session_scope FROM sandbox`
 
 func scanMachine(row *sql.Row) (Sandbox, error) {
 	var m Sandbox
 	err := row.Scan(&m.ID, &m.Org, &m.Kind, &m.Actor, &m.Class, &m.Project, &m.Status,
 		&m.Image, &m.Pod, &m.Runtime, &m.Volume, &m.Cluster, &m.Error, &m.CreatedAt, &m.LastUsedAt, &m.ConnectedAt,
-		&m.ExpiresAt, &m.Payer, &m.MeteredAt, &m.DiskMeteredAt)
+		&m.ExpiresAt, &m.Payer, &m.MeteredAt, &m.DiskMeteredAt, &m.sessionScope)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Sandbox{}, errNotFound
 	}

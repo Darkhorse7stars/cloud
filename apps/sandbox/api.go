@@ -182,6 +182,9 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 	if h.unkeyed {
 		return Sandbox{}, zip.ErrForbidden("a sandbox is held by the person who leases it, and this credential names no subject to hold it by: sign in with a token that carries one")
 	}
+	if super && (h.actor == "" || !h.super) {
+		return Sandbox{}, zip.ErrForbidden("privileged leases require an identified platform administrator")
+	}
 	if id := strings.TrimSpace(spec.ID); id != "" {
 		if _, err := s.State.rt.runtimeFor(Sandbox{}, spec.Runtime, ""); err != nil {
 			return Sandbox{}, zip.ErrBadRequest(err.Error())
@@ -193,6 +196,11 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 		// disk carrying this caller's session.
 		if err == nil && !h.holds(m) {
 			err = errNotFound
+		}
+		// A lease open to an org administrator must never be upgraded in
+		// place by a subsequent privileged login, even by the same subject.
+		if err == nil && super && h.leased(m) && m.sessionScope != platformScope {
+			return Sandbox{}, zip.Errorf(http.StatusConflict, "start a new privileged lease")
 		}
 		// Existing pods cannot change RuntimeClass. Do not hand an old
 		// lease or its stored session back as if it met today's policy.
@@ -220,7 +228,6 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 			clock.Is(activation.Relocated, true)
 			cr := cred{}
 			if h.leased(m) {
-				cr = fleetCred(ctx, s, org, m.Class, super)
 				sess, serr := sessionFor(ctx, bearer, time.Until(time.Unix(m.ExpiresAt, 0)))
 				if serr != nil {
 					s.Log.Warn("no owner session to hand the restarted sandbox", "sandbox", m.ID, "err", serr)
@@ -375,16 +382,6 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 	// exactly this long and no longer.
 	ttl := s.State.clk.capTTL(lifetime(spec.TTLSec, class, admitted))
 
-	// THE CREDENTIALS, both resolved HERE — before the row and before the pod, for
-	// the reason runtimeFor is asked here: a lease that cannot be honoured must
-	// leave nothing behind, and an outage upstream should not strand a row and a
-	// PVC.
-	//
-	// The SESSION is every lease's: the caller's own identity, exchanged for a token
-	// that expires with this lease. The cluster credentials are one branch's, read
-	// from the org's fleet, and it is the same predicate that reached the image —
-	// see cred.go, where both live so they cannot drift apart.
-	cr := fleetCred(ctx, s, org, class, super)
 	// AN IDENTITY THAT CANNOT BE MINTED DOES NOT COST THE SANDBOX. The exchange
 	// reaches IAM, and a sandbox that starts without a session is exactly the
 	// sandbox everybody got before this existed — useful, and holding nothing.
@@ -395,7 +392,7 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 	if err != nil {
 		s.Log.Warn("no owner session to hand the sandbox", "org", org, "class", class, "err", err)
 	}
-	cr.session = sess
+	cr := cred{session: sess}
 
 	now := time.Now().Unix()
 	m := Sandbox{
@@ -424,6 +421,9 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 	// runtime and can only have another must be able to see which it got, or the
 	// two are indistinguishable from the outside and a comparison between them
 	// measures nothing.
+	if super || h.super {
+		m.sessionScope = platformScope
+	}
 	m.Runtime, err = rt.runtimeFor(m, spec.Runtime, rt.preference(ctx))
 	if err != nil {
 		return Sandbox{}, zip.ErrBadRequest(err.Error())
@@ -749,12 +749,23 @@ func holderOf(ctx context.Context) holder {
 	return holder{actor: actor, unkeyed: !keyed, super: who.Admin, orgAdmin: who.OrgAdmin}
 }
 
-// holds is the one rule: a sandbox is its lessee's, and an admin of its org's.
-// A member of the org who did not lease it holds nothing — not its shell, not its
-// files, not a ticket to its screen and not its end — because what it holds is the
-// lessee's own: their session, and for a coding run a write key to a repository,
-// the codebase's secrets and the deployment's gateway key.
-func (h holder) holds(m Sandbox) bool { return h.adminOf(m.Org) || h.leased(m) }
+const platformScope = "platform"
+
+// An operator's session is private even from other administrators. Existing
+// leases have no reliable privilege marker, so only their named owner can
+// use them. Store.List applies this rule before paginating.
+func (h holder) holds(m Sandbox) bool {
+	switch m.sessionScope {
+	case "":
+		return h.adminOf(m.Org) || h.leased(m)
+	case "legacy":
+		return h.actor != "" && h.leased(m)
+	case platformScope:
+		return h.super && h.actor != "" && h.leased(m)
+	default:
+		return false
+	}
+}
 
 // leased is whether the caller is the sandbox's lessee. A person with no subject
 // to key on is nobody's, so another person who shares their name is not them.

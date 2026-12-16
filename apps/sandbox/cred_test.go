@@ -1,20 +1,5 @@
 package sandbox
 
-// cred_test.go — THE HALF THAT WOULD BE A P0.
-//
-// One identity's pod is now handed cluster-admin credentials for the org's fleet.
-// The whole safety of that rests on a single predicate, and a predicate is one
-// character away from being wrong in a way nothing else notices: `super && class
-// == "dev"` becomes `super || class == "dev"` and every sandbox in the fleet — a
-// tool call running a model's code, a stranger's coding session — boots holding a
-// kubeconfig that can delete every cluster it names. The pod would still run. The
-// tests would still pass. Nobody would look.
-//
-// So the assertion here is not "the admin path works". It is "no other path gets
-// ANYTHING", stated against the object that actually reaches Kubernetes, for
-// every class and both answers to `super`. Same shape as trust_test.go and for
-// the same reason: the interesting case is the one that must never happen.
-
 import (
 	"context"
 	"encoding/json"
@@ -25,6 +10,7 @@ import (
 
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk/iam"
+	"zap-proto.io/zip"
 )
 
 // podWith renders the object this package would actually send to the apiserver,
@@ -50,21 +36,6 @@ func podWith(t *testing.T, class string, cr cred) (spec, container map[string]an
 	return spec, container
 }
 
-// adminCred is a stand-in for what credFor returns, in the shape credFor returns
-// it, with values that are unmistakable in a rendered object. It never reaches a
-// fleet: what is under test is who the value is GIVEN to, which is decided here
-// and not there.
-func adminCred() cred {
-	return cred{
-		env:  map[string]string{"KUBECONFIG": kubePath},
-		kube: []byte("apiVersion: v1\nkind: Config\nusers:\n- user:\n    token: TESTKUBETOKEN\n"),
-	}
-}
-
-// TestOnlyASuperAdminsDevSandboxIsAdmin is the predicate itself, exhaustively.
-// One function answers both which image a lease boots and which credentials it
-// holds, so this is the whole authorization decision for the feature, and it is
-// eight cases rather than an argument.
 func TestOnlyASuperAdminsDevSandboxIsAdmin(t *testing.T) {
 	for _, c := range []struct {
 		class string
@@ -90,19 +61,12 @@ func TestOnlyASuperAdminsDevSandboxIsAdmin(t *testing.T) {
 	}
 }
 
-// TestAnOrdinarySandboxIsHandedNothing is the assertion that matters.
-//
-// Every lease but a SuperAdmin's own carries the zero cred, and a zero cred must
-// produce a container with NO env key at all — absent, not present-and-empty,
-// because a present key is a place for a value to appear later without anyone
-// editing this test.
 func TestAnOrdinarySandboxIsHandedNothing(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		for _, class := range []string{"exec", "dev", "desktop", "browser", "android"} {
 			_, c := podWith(t, class, cred{})
 			if env, stated := c["env"]; stated {
-				t.Fatalf("%s: an ordinary sandbox states env %v — every sandbox but a "+
-					"SuperAdmin's own must be handed nothing", class, env)
+				t.Fatalf("%s: unexpected environment %v", class, env)
 			}
 		}
 	})
@@ -136,87 +100,33 @@ func TestNoCredentialSurvivesAFalseSuper(t *testing.T) {
 	})
 }
 
-// TestASuperAdminsSandboxCarriesItsOwnCredentials is the other direction: the
-// feature has to actually work, and it has to tell kubectl where to look. The
-// value here is a PATH — kubectl reads a file, and an exec session carries no
-// HOME to derive one from — so the spec states where, never what.
-func TestASuperAdminsSandboxCarriesItsOwnCredentials(t *testing.T) {
-	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		_, c := podWith(t, "dev", adminCred())
-		env, ok := c["env"].([]any)
-		if !ok {
-			t.Fatalf("a SuperAdmin's dev sandbox states no env: %v", c["env"])
-		}
-		got := map[string]string{}
-		for _, e := range env {
-			kv, ok := e.(map[string]any)
-			if !ok {
-				t.Fatalf("env entry is not an object: %v", e)
-			}
-			got[kv["name"].(string)] = kv["value"].(string)
-		}
-		for k, want := range adminCred().env {
-			if got[k] != want {
-				t.Fatalf("env %s = %q, want %q", k, got[k], want)
-			}
-		}
-		if got["KUBECONFIG"] != kubePath {
-			t.Fatalf("KUBECONFIG = %q, want the path start writes to (%q)", got["KUBECONFIG"], kubePath)
-		}
-		// Sorted, so the spec of one sandbox is the same bytes every time it is built
-		// and a diff between two pods means something.
-		var names []string
-		for _, e := range env {
-			names = append(names, e.(map[string]any)["name"].(string))
-		}
-		for i := 1; i < len(names); i++ {
-			if names[i-1] > names[i] {
-				t.Fatalf("env is unordered: %v", names)
-			}
-		}
-	})
+func TestOperatorSessionIsNotExchanged(t *testing.T) {
+	t.Setenv("IAM_SANDBOX_CLIENT_ID", "sandbox")
+	t.Setenv("IAM_SANDBOX_CLIENT_SECRET", "test")
+	ctx := zip.WithCaller(context.Background(), zip.Caller{Org: "acme", User: "operator", Admin: true})
+	s, err := sessionFor(ctx, "test-bearer", time.Minute)
+	if err != nil || s.Token != "" {
+		t.Fatal("an operator bearer must never enter the sandbox exchange")
+	}
 }
 
-// TestNoCredentialIsEverInAKubernetesObject states the design decision as a
-// property. A Pod spec is an object in etcd and is printed by every `kubectl
-// describe` of that pod, so a credential must appear NOWHERE in it — not in env,
-// not in a volume, not in a command line. Every one reaches the pod through the
-// exec channel instead, and the spec carries only the path each tool reads.
-func TestNoCredentialIsEverInAKubernetesObject(t *testing.T) {
-	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		spec, _ := podWith(t, "dev", adminCred())
-		rendered := renderedText(t, spec)
-
-		// The kubeconfig is cluster-admin, readable by anything that can get a pod in
-		// this namespace if it sits in the object.
-		if strings.Contains(rendered, "TESTKUBETOKEN") {
-			t.Fatal("the kubeconfig appears in the pod object — it must reach the pod " +
-				"through the exec channel and live in no Kubernetes object")
+func TestOperatorPodCarriesNoClusterCredentials(t *testing.T) {
+	r := &runtime{ns: "hanzo-sandboxes", image: "oci.hanzo.ai/hanzoai/sandbox", tag: "1.1.0"}
+	spec := r.podSpec(Sandbox{ID: "m_dev", Org: "acme", Class: "dev", Pod: "m-dev", Runtime: shared, Image: r.imageFor("dev", true)}, cred{}).Object["spec"].(map[string]any)
+	raw := renderedText(t, spec)
+	for _, field := range []string{"KUBECONFIG", ".kube/config", "serviceAccountToken"} {
+		if strings.Contains(raw, field) {
+			t.Fatalf("operator pod includes %s", field)
 		}
-
-		// The control. The spec DOES name the path, so the search above ran over a
-		// spec that really carries this lease's env rather than over an empty one.
-		if !strings.Contains(rendered, kubePath) {
-			t.Fatalf("the spec does not name %q — this test is asserting nothing", kubePath)
-		}
-
-		// It is the file start writes, so it must be reachable through the same
-		// mechanism the fs verb uses, at a path outside the project volume (a PVC
-		// outlives the lease; a credential must not).
-		if strings.HasPrefix(kubePath, workdir) || strings.HasPrefix(kubePath, execdir) {
-			t.Fatalf("%q is under a mounted workdir — a project PVC outlives the "+
-				"lease and would keep the credential", kubePath)
-		}
-	})
+	}
+	if spec["automountServiceAccountToken"] != false {
+		t.Fatal("operator pod may receive a service account token")
+	}
 }
 
-// TestAdminSandboxKeepsEveryOtherRefusal is the reconciliation. Handing one pod a
-// credential must not have relaxed anything else about it: no Kubernetes-minted
-// service-account token, no ambient service map, non-root, no privilege
-// escalation, no capabilities.
 func TestAdminSandboxKeepsEveryOtherRefusal(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		for _, cr := range []cred{{}, adminCred()} {
+		for _, cr := range []cred{{}, {session: iam.Session{Token: "ordinary-session"}}} {
 			spec, c := podWith(t, "dev", cr)
 			if spec["automountServiceAccountToken"] != false {
 				t.Fatalf("automountServiceAccountToken = %v, want false — a token minted "+

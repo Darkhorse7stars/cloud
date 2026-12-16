@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/activation"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/account"
 	"zap-proto.io/zip"
 )
 
@@ -245,14 +245,12 @@ func (o ops) resume(ctx context.Context, in *sandboxRef) (*Sandbox, error) {
 // resume bills from the resume, not from the park. The disk's watermark is left
 // where it is — the disk existed the whole time, and it is billed for all of it.
 //
-// A RESUME BY SOMEBODY ELSE HANDS THE POD NOTHING OF THEIRS. An admin may give a
-// member's parked sandbox a pod again, and that pod is the member's to exec in:
-// whatever credential it starts with, the member can read. So the resumer's own
-// session, and a SuperAdmin's fleet kubeconfig, go only into a sandbox they
-// leased themselves; into anybody else's the pod starts holding nothing.
+// Only the owner may refresh a session when a parked lease resumes.
 func unpark(s *Service, ctx context.Context, st *Store, m Sandbox, payer account.Account, super bool, bearer string, ttl int) (Sandbox, error) {
 	if !holderOf(ctx).leased(m) {
-		super, bearer = false, ""
+		bearer = ""
+	} else if super && m.sessionScope != platformScope {
+		return Sandbox{}, zip.Errorf(http.StatusConflict, "start a new privileged lease")
 	}
 	org, was := m.Org, m
 	if err := room(ctx, st, org, projectOwner(org, m.Actor), m.Project, m.ID); err != nil {
@@ -271,10 +269,6 @@ func unpark(s *Service, ctx context.Context, st *Store, m Sandbox, payer account
 	if err := budgeted(s, ctx, admitted, m.Class, diskSize(m)); err != nil {
 		return Sandbox{}, err
 	}
-	// THE CREDENTIALS, resolved the way a lease resolves them (api.go). The
-	// cluster ones are one branch's and read on the SAME predicate the image is,
-	// so a resume hands out exactly what a lease of this class would.
-	cr := fleetCred(ctx, s, org, m.Class, super)
 	ttl = s.State.clk.capTTL(lifetime(ttl, m.Class, admitted))
 	// An identity that cannot be minted does not cost the resume, for the reason a
 	// lease gives: the pod holds nothing either way.
@@ -282,7 +276,7 @@ func unpark(s *Service, ctx context.Context, st *Store, m Sandbox, payer account
 	if serr != nil {
 		s.Log.Warn("no owner session to hand the resumed sandbox", "sandbox", m.ID, "err", serr)
 	}
-	cr.session = sess
+	cr := cred{session: sess}
 
 	pod, err := genID()
 	if err != nil {

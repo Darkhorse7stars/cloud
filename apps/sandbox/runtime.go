@@ -187,13 +187,9 @@ type runtime struct {
 	remote map[string]*runtime
 }
 
-// attached is what this package needs from the fleet registry, stated as an
-// interface so a test can stand in for KMS: the org's clusters, and one of them
-// by name — as the kubeconfig it was attached with, and as the REST config that
-// reaches it.
+// Only the control plane may resolve an attached cluster, for placement.
+// Sandbox code has no path to list or export its stored kubeconfigs.
 type attached interface {
-	List(ctx context.Context, org, project string) ([]fleet.Cluster, error)
-	Kubeconfig(ctx context.Context, org, project, name string) ([]byte, error)
 	RESTForOrgCluster(ctx context.Context, org, project, name string) (*rest.Config, error)
 }
 
@@ -378,21 +374,7 @@ func (r *runtime) forSession(ctx context.Context, m Sandbox) (*runtime, error) {
 // would put a bigger image behind every function invocation this identity makes
 // — and `desktop` keeps the screen `admin` has no X server for.
 //
-// THE ADMIN IMAGE CARRIES NO CREDENTIAL, which is what keeps this one line
-// rather than a gate. kubectl with no kubeconfig and doctl with no token are
-// argument parsers; they reach nothing until a POD is handed something, and what
-// a pod is handed is decided by the identity that leased it, not by the bytes it
-// booted. So there is nothing here to defend against a caller who names the
-// admin image by hand — which checkImage already permits for every platform
-// image, for precisely this reason.
-//
-// THAT INVARIANT IS NOW LOAD-BEARING RATHER THAN ANTICIPATED. The kubeconfig
-// exists, and it arrives at the POD from the identity that leased it: a path in
-// the env of one pod, and one file written through the exec channel, both built
-// by cred.go on the SAME predicate this line reads. So naming the admin image by
-// hand still gets a caller exactly what it always did — kubectl and doctl with
-// nothing to reach — because nothing a caller can spell makes them a SuperAdmin,
-// and the credential was never in the layer to begin with.
+// The operator image adds tools. Cluster credentials stay in the control plane.
 func (r *runtime) imageFor(class string, super bool) string {
 	if admin(class, super) {
 		class = "admin"
@@ -662,36 +644,7 @@ func (r *runtime) start(ctx context.Context, m Sandbox, cr cred) error {
 		}
 		err = r.place(ctx, m, cr)
 	}
-	if err != nil {
-		return err
-	}
-	// THE POD IS RUNNING; SAY SO ON THE COPY WE HOLD. The row still reads pending
-	// because the API layer flips it only after start() returns, and `m` came in
-	// by value — so every read below sees the state this sandbox was in BEFORE it
-	// came up. exec refuses a sandbox that is not running, which made the write
-	// below fail itself with "sandbox is pending" on every SuperAdmin lease, every
-	// time. Not flaky: waitRunning had already proven the pod was up, and the only
-	// thing that disagreed was a stale field in a local struct.
-	m.Status = statusRunning
-	// THE ADMIN KUBECONFIG ARRIVES LAST AND THROUGH THE EXEC CHANNEL, so it exists
-	// in the pod and in no Kubernetes object — see cred.go. It is empty for every
-	// lease but a SuperAdmin's own, so this is one comparison for everybody else.
-	//
-	// A kubeconfig that could not be BUILT never reaches here (fleetCred leases
-	// without one). A failure to WRITE one fails the lease, because the write is
-	// the exec channel into a running pod — the same channel the shell is — and a
-	// pod that refuses it has no shell to hand anybody.
-	if len(cr.kube) == 0 {
-		return nil
-	}
-	res, err := r.put(ctx, m, kubePath, cr.kube)
-	if err != nil {
-		return fmt.Errorf("write kubeconfig: %w", err)
-	}
-	if res.ExitCode != 0 {
-		return fmt.Errorf("write kubeconfig: %s", strings.TrimSpace(res.Stderr))
-	}
-	return nil
+	return err
 }
 
 // place makes the sandbox's disk (if it has one) and its pod, and waits for the
@@ -734,18 +687,7 @@ func (r *runtime) signIn(ctx context.Context, m Sandbox, s iam.Session) error {
 	return nil
 }
 
-// put writes one file into the pod. It is the mechanism UNDER the fs write verb —
-// `cat >` over the exec subresource, which is how `kubectl cp` has always worked —
-// stated once at the level where the path may be ours rather than a caller's.
-//
-// umask 077 because one of its two callers writes a credential and the other
-// cannot tell the difference: every process in a sandbox is uid 1000, so 0600 and
-// 0644 are indistinguishable from inside one, and only the stricter of the two is
-// also right for a kubeconfig.
-//
-// It answers the RESULT and not just an error, because its callers need different
-// halves of it: a transport failure is a bad gateway, a non-zero exit is a bad
-// path, and collapsing them would make the fs API blame the wrong side.
+// put writes a caller's file over exec, preserving its exit status.
 func (r *runtime) put(ctx context.Context, m Sandbox, path string, data []byte) (ExecResult, error) {
 	q := shellQuote(path)
 	return r.exec(ctx, m, []string{"sh", "-c",
@@ -872,7 +814,7 @@ func (r *runtime) gone(ctx context.Context, name string) error {
 const reaper = `while :; do sleep infinity & wait $!; done`
 
 // podSpec is the sandbox, stated once.
-func (r *runtime) podSpec(m Sandbox, cr cred) *unstructured.Unstructured {
+func (r *runtime) podSpec(m Sandbox, _ cred) *unstructured.Unstructured {
 	k := classes[m.Class]
 	c := map[string]any{
 		"name":       container,
@@ -914,28 +856,6 @@ func (r *runtime) podSpec(m Sandbox, cr cred) *unstructured.Unstructured {
 			"allowPrivilegeEscalation": false,
 			"capabilities":             map[string]any{"drop": []any{"ALL"}},
 		},
-	}
-	// NO CREDENTIAL IS EVER PUT IN A POD, and on most leases nothing is. cr.env is
-	// non-empty only on the `admin` branch — a SuperAdmin's own dev sandbox,
-	// cred.go — so this key is ABSENT, not empty, from every other sandbox's spec.
-	// Absent is the point: "a sandbox is handed nothing" stays a readable fact
-	// about the OBJECT rather than a claim about the code that built it.
-	//
-	// What the admin branch does put here is one PATH — where kubectl finds the
-	// kubeconfig the exec channel delivered — because an exec session carries no
-	// HOME and a tool that cannot find its own file is a tool that silently reaches
-	// nothing. A value in the spec is a value in etcd and in every `kubectl
-	// describe` of that pod, so a path is the most that may travel this way.
-	//
-	// Sorted, because a Go map ranges in random order and a pod spec that differs
-	// run to run is one nothing can diff.
-	if len(cr.env) > 0 {
-		names := slices.Sorted(maps.Keys(cr.env))
-		env := make([]any, 0, len(names))
-		for _, k := range names {
-			env = append(env, map[string]any{"name": k, "value": cr.env[k]})
-		}
-		c["env"] = env
 	}
 	// `sleep infinity` and nothing else — the pod is a place to run commands, not
 	// a program. Every lifetime, from a one-shot invoke to a week-long session, is
@@ -984,15 +904,6 @@ func (r *runtime) podSpec(m Sandbox, cr cred) *unstructured.Unstructured {
 		// service-account token in its filesystem is an API credential handed to
 		// that code. This is also why nothing else needs to strip credentials on
 		// the way in — there are none to strip.
-		//
-		// THIS STAYS TRUE NOW THAT ONE POD IS HANDED SOMETHING. What this line
-		// refuses is a token minted by KUBERNETES, for THIS namespace's service
-		// account, which the cluster would honour and which every sandbox would
-		// carry — an ambient credential nobody chose. A SuperAdmin's own shell
-		// carries a kubeconfig for the org's attached clusters (cred.go): a
-		// credential the person already holds, in a pod running only what they
-		// type, chosen by their identity at the moment they leased it. Different
-		// thing, and this one is still refused for every pod including that one.
 		//
 		// THE POD RUNS AS uid 1000, and fsGroup is why it can WRITE.
 		//

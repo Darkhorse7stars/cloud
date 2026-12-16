@@ -17,8 +17,8 @@ import (
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
-	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/client-go/tools/remotecommand"
+	"zap-proto.io/zip"
 )
 
 // recorder is a streamer that answers every exec successfully and remembers what
@@ -55,46 +55,6 @@ func runningPod(name string) *unstructured.Unstructured {
 	}}
 }
 
-// A SANDBOX THAT HAS COME UP MUST BE ABLE TO USE ITS OWN EXEC CHANNEL.
-//
-// The row says `pending` until the API layer flips it, and start() takes its
-// Sandbox BY VALUE — so for the whole of start(), the copy in hand describes the
-// sandbox as it was before the pod existed. exec refuses anything that is not
-// running, so the kubeconfig write at the end of start() refused ITSELF, on every
-// SuperAdmin lease, every time: `write kubeconfig: sandbox is pending`, answered
-// to the caller as a 503.
-//
-// waitRunning had already proven the pod was up. The only thing that disagreed
-// was a stale field, which is why this is a test about a value and not a cluster.
-func TestStartWritesTheKubeconfigOnceThePodIsRunning(t *testing.T) {
-	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		pod := podName("m_admin")
-		rec := &recorder{}
-		r := fakeRuntime(runningPod(pod))
-		r.str = rec
-		r.startTimeout = 2 * time.Second
-		r.execTimeout = 2 * time.Second
-
-		m := Sandbox{ID: "m_admin", Org: "admin", Class: "admin", Runtime: shared, Pod: pod, Status: "pending"}
-		if err := r.start(context.Background(), m, cred{kube: []byte("apiVersion: v1\nkind: Config\n")}); err != nil {
-			t.Fatalf("start: %v", err)
-		}
-
-		var wrote bool
-		for _, a := range rec.argv {
-			if strings.Contains(strings.Join(a, " "), kubePath) {
-				wrote = true
-			}
-		}
-		if !wrote {
-			t.Fatalf("start() never wrote the kubeconfig; exec saw %v", rec.argv)
-		}
-	})
-}
-
-// CONTROL: a lease with no kubeconfig must not touch the exec channel at all.
-// Without this, the test above would still pass if start() started writing an
-// empty file for everybody — which would put a credential path in every pod.
 func TestStartWritesNothingWhenThereIsNoKubeconfig(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		pod := podName("m_plain")
@@ -113,61 +73,14 @@ func TestStartWritesNothingWhenThereIsNoKubeconfig(t *testing.T) {
 	})
 }
 
-// A SUPERADMIN'S DEV LEASE IS HANDED THE ORG'S FLEET. With no DigitalOcean token
-// anywhere, the lease still reaches its pod with a kubeconfig built from the
-// cluster the org attached: one context, under the cluster's fleet name, pointing
-// where the attached kubeconfig points.
-func TestAnAdminDevLeaseTakesItsKubeconfigFromTheFleet(t *testing.T) {
+func TestOperatorLeaseNeverReceivesFleetCredentials(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		away(t)
-		t.Setenv("CLOUD_DATA_DIR", t.TempDir())
-		t.Setenv("DO_API_TOKEN", "")
-		s, err := New(cloud.Deps{})
+		rec, err := adminLease(t, &fakeAttached{org: "admin", name: "lab", kube: []byte(labKube)})
 		if err != nil {
-			t.Fatalf("New: %v", err)
+			t.Fatal(err)
 		}
-		rec := &recorder{}
-		r := fakeRuntime()
-		r.str = rec
-		r.startTimeout, r.execTimeout = 2*time.Second, 2*time.Second
-		r.attached = &fakeAttached{org: "admin", name: "lab", kube: []byte(`apiVersion: v1
-kind: Config
-clusters:
-- name: default
-  cluster: {server: "https://8.8.8.8:6443"}
-contexts:
-- name: default
-  context: {cluster: default, user: default}
-current-context: default
-users:
-- name: default
-  user: {token: LABTOKEN}
-`)}
-		// Every pod the fake apiserver is asked to create comes up Running.
-		r.dyn.(*dynamicfake.FakeDynamicClient).PrependReactor("create", "pods",
-			func(a k8stesting.Action) (bool, k8sruntime.Object, error) {
-				pod := a.(k8stesting.CreateAction).GetObject().(*unstructured.Unstructured)
-				_ = unstructured.SetNestedField(pod.Object, "Running", "status", "phase")
-				return false, nil, nil
-			})
-		s.State.rt = r
-
-		if _, err := Lease(s, context.Background(), "admin", account.Org("admin"), true, "", Spec{Class: "dev", Project: "ops"}); err != nil {
-			t.Fatalf("Lease: %v", err)
-		}
-		var kube []byte
-		for i, a := range rec.argv {
-			if strings.Contains(strings.Join(a, " "), kubePath) {
-				kube = rec.stdin[i]
-			}
-		}
-		cfg, err := clientcmd.Load(kube)
-		if err != nil || len(cfg.Contexts) != 1 {
-			t.Fatalf("the pod was not handed a one-cluster kubeconfig (%v): %q", err, kube)
-		}
-		lab, user := cfg.Clusters["lab"], cfg.AuthInfos["lab"]
-		if cfg.CurrentContext != "lab" || lab == nil || lab.Server != "https://8.8.8.8:6443" || user == nil || user.Token != "LABTOKEN" {
-			t.Fatalf("the kubeconfig is not the fleet's lab cluster:\n%s", kube)
+		if len(rec.argv) != 0 || len(rec.stdin) != 0 {
+			t.Fatal("operator lease unexpectedly wrote to its pod")
 		}
 	})
 }
@@ -194,13 +107,13 @@ func adminLease(t *testing.T, fleet attached) (*recorder, error) {
 			return false, nil, nil
 		})
 	s.State.rt = r
-	_, err = Lease(s, context.Background(), "admin", account.Org("admin"), true, "", Spec{Class: "dev", Project: "ops"})
+	_, err = Lease(s, zip.WithCaller(context.Background(), zip.Caller{Org: "admin", User: "dave", Admin: true}), "admin", account.Org("admin"), true, "", Spec{Class: "dev", Project: "ops"})
 	return rec, err
 }
 
 func wroteKube(rec *recorder) bool {
 	for _, a := range rec.argv {
-		if strings.Contains(strings.Join(a, " "), kubePath) {
+		if strings.Contains(strings.Join(a, " "), ".kube/config") {
 			return true
 		}
 	}
@@ -221,8 +134,6 @@ func TestAnAdminLeaseWithNoFleetIsAShell(t *testing.T) {
 	})
 }
 
-// AN UNREADABLE FLEET IS LOUD AND COSTS NOTHING ELSE. A cluster is attached but
-// its kubeconfig cannot be had: the lease still starts, holding no credential.
 func TestAnAdminLeaseWithAnUnreadableFleetIsAShell(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		rec, err := adminLease(t, &fakeAttached{org: "admin", name: "lab"})
