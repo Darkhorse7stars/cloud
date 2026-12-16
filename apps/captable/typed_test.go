@@ -13,9 +13,9 @@ import (
 	"zap-proto.io/zip"
 )
 
-// typedReads pairs each typed op's HTTP path with the bundle route it dispatches.
-// It is the SAME pairing routes() declares; the tests below run both sides of
-// every pair, so a route added to one and not the other fails here.
+// typedReads pairs each typed read op's HTTP path with the engine route it runs.
+// It is the SAME pairing the ops declare; the tests below run both sides of every
+// pair, so a route added to one and not the other fails here.
 var typedReads = map[string]string{
 	"/v1/captable/company":      "company.get",
 	"/v1/captable/stakeholders": "stakeholders.list",
@@ -30,43 +30,43 @@ var typedReads = map[string]string{
 	"/v1/captable/summary":      "captable",
 }
 
-// bundleBytes runs a bundle route straight on the tenant's store — the RELAY the
-// typed op replaced — and returns its status and body verbatim.
-func bundleBytes(t *testing.T, org, route string, params map[string]string) (int, []byte) {
+// engineBytes runs an engine route straight on the tenant's store and returns its
+// status and body verbatim.
+func engineBytes(t *testing.T, org, route string, params map[string]string) (int, []byte) {
 	t.Helper()
 	resp, err := mounted.State.host.Dispatch(context.Background(), org, goja.BaseRequest{Route: route, Params: params})
 	if err != nil {
-		t.Fatalf("bundle dispatch %s: %v", route, err)
+		t.Fatalf("engine dispatch %s: %v", route, err)
 	}
 	return resp.Status, resp.Body
 }
 
-// TestTypedReadsAreByteIdenticalToTheBundle proves the typed read plane preserved
-// the wire EXACTLY. Each op decodes the bundle's JSON into a Go model and zip
-// re-marshals it; this pins that round trip against the bundle's own bytes, on a
+// TestTypedReadsAreByteIdenticalToTheEngine proves the typed read plane preserves
+// the wire EXACTLY. Each op decodes the engine's JSON into a Go model and zip
+// re-marshals it; this pins that round trip against the engine's own bytes, on a
 // populated tenant (every nullable column exercised both ways) AND on an empty
 // one (where a nil slice would render null instead of []).
-func TestTypedReadsAreByteIdenticalToTheBundle(t *testing.T) {
+func TestTypedReadsAreByteIdenticalToTheEngine(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := mountApp(t)
 
 		// An EMPTY tenant first: every list is [] or {"data":[]}, the summary has
 		// zero totals, and the seeded company row is present.
 		for path, route := range typedReads {
-			wantStatus, want := bundleBytes(t, "empty", route, nil)
+			wantStatus, want := engineBytes(t, "empty", route, nil)
 			if wantStatus != http.StatusOK {
-				t.Fatalf("%s on an empty tenant: bundle answered %d (%s)", route, wantStatus, want)
+				t.Fatalf("%s on an empty tenant: engine answered %d (%s)", route, wantStatus, want)
 			}
 			gotStatus, got := req(t, app, http.MethodGet, path, "empty", nil)
 			if gotStatus != http.StatusOK {
 				t.Fatalf("GET %s (empty tenant) want 200, got %d (%s)", path, gotStatus, got)
 			}
 			if string(got) != string(want) {
-				t.Fatalf("GET %s (empty tenant) is not byte-identical to the bundle\n typed:  %s\n bundle: %s", path, got, want)
+				t.Fatalf("GET %s (empty tenant) is not byte-identical to the engine\n typed:  %s\n engine: %s", path, got, want)
 			}
 		}
 
-		// Now a POPULATED tenant, written through the UNTYPED relays (the real path),
+		// Now a POPULATED tenant, written through the HTTP routes (the real path),
 		// covering every nullable column with and without a value.
 		seedTenant(t, app, "acme")
 
@@ -84,23 +84,23 @@ func TestTypedReadsAreByteIdenticalToTheBundle(t *testing.T) {
 		}
 
 		for path, route := range typedReads {
-			wantStatus, want := bundleBytes(t, "acme", route, nil)
+			wantStatus, want := engineBytes(t, "acme", route, nil)
 			if wantStatus != http.StatusOK {
-				t.Fatalf("%s on a populated tenant: bundle answered %d (%s)", route, wantStatus, want)
+				t.Fatalf("%s on a populated tenant: engine answered %d (%s)", route, wantStatus, want)
 			}
 			gotStatus, got := req(t, app, http.MethodGet, path, "acme", nil)
 			if gotStatus != http.StatusOK {
 				t.Fatalf("GET %s want 200, got %d (%s)", path, gotStatus, got)
 			}
 			if string(got) != string(want) {
-				t.Fatalf("GET %s is not byte-identical to the bundle\n typed:  %s\n bundle: %s", path, got, want)
+				t.Fatalf("GET %s is not byte-identical to the engine\n typed:  %s\n engine: %s", path, got, want)
 			}
 		}
 	})
 }
 
-// TestTypedReadsAreOrgScoped proves the typed plane gates exactly like the
-// untyped one it replaced: no validated principal is 401, and one tenant never
+// TestTypedReadsAreOrgScoped proves the typed reads gate exactly like the raw
+// stakeholder route: no validated principal is 401, and one tenant never
 // sees another's rows. The org comes from cloud.Bridge, never from the request
 // body or an In field.
 func TestTypedReadsAreOrgScoped(t *testing.T) {
@@ -108,11 +108,11 @@ func TestTypedReadsAreOrgScoped(t *testing.T) {
 		app := mountApp(t)
 		seedTenant(t, app, "acme")
 
-		// The refusal is byte-for-byte the one a still-UNTYPED captable route gives,
-		// so typing did not move the gate's answer either.
-		wantCode, wantBody := req(t, app, http.MethodGet, "/v1/captable/rounds/any", "", nil)
+		// The refusal is byte-for-byte the one the raw POST /stakeholders route gives,
+		// so the typed ops and the raw route share one gate.
+		wantCode, wantBody := req(t, app, http.MethodPost, "/v1/captable/stakeholders", "", map[string]any{"name": "x"})
 		if wantCode != http.StatusUnauthorized {
-			t.Fatalf("untyped relay with no principal want 401, got %d (%s)", wantCode, wantBody)
+			t.Fatalf("the raw route with no principal want 401, got %d (%s)", wantCode, wantBody)
 		}
 		for path := range typedReads {
 			code, body := req(t, app, http.MethodGet, path, "", nil)
@@ -120,7 +120,7 @@ func TestTypedReadsAreOrgScoped(t *testing.T) {
 				t.Fatalf("GET %s with no principal want 401, got %d (%s)", path, code, body)
 			}
 			if string(body) != string(wantBody) {
-				t.Fatalf("GET %s refusal moved\n typed:  %s\n untyped: %s", path, body, wantBody)
+				t.Fatalf("GET %s refusal moved\n typed: %s\n raw:   %s", path, body, wantBody)
 			}
 		}
 
@@ -151,12 +151,10 @@ func TestTypedReadsAreOrgScoped(t *testing.T) {
 	})
 }
 
-// TestEveryRouteIsTypedOrNamed closes the migration: /v1/captable has 31 routes,
-// 20 typed — every route with NO request body, plus the three whose bodies are
-// made only of fields the bundle reads as strings (writes.go) — and 11
-// body-carrying relays that each name the coerced NUMBER keeping them untyped at
-// their registration in routes(). A new route here is typed by default, or it
-// takes a deliberate edit to this count with the reason written beside it.
+// TestEveryRouteIsTypedOrNamed counts the table: /v1/captable has 31 routes, 30 of
+// them typed ops (typed.go and writes.go) and one raw — POST /stakeholders, whose
+// body is an object OR an array. A new route here is typed by default, or it takes
+// a deliberate edit to this count with the reason written beside it.
 func TestEveryRouteIsTypedOrNamed(t *testing.T) {
 	app := mountApp(t)
 	var total, typed int
@@ -183,20 +181,15 @@ func TestEveryRouteIsTypedOrNamed(t *testing.T) {
 	if total != 31 {
 		t.Fatalf("/v1/captable has %d routes, expected 31 — type the new one or record why it cannot be", total)
 	}
-	// 22, and it rises as the OWED writes are written. It was 20 until the bundle's
-	// route source turned out to be readable — it is a Go module dependency, so it
-	// sits in the module cache at the version go.mod pins — which is what unblocked
-	// the eleven writes that were listed as owed rather than refused.
 	// 30 of 31. The one that is not is POST /stakeholders, whose body is an object
-	// OR an array — the polymorphic-body class, and the only one of the eleven owed
-	// writes that turned out to be genuinely refusable rather than unwritten.
+	// OR an array: a typed op declares ONE In shape.
 	if typed != 30 {
 		t.Fatalf("/v1/captable has %d typed ops, expected 30", typed)
 	}
 }
 
-// seedTenant writes one of every cap-table entity through the UNTYPED relay
-// routes — the real HTTP path — so the typed reads below see populated rows with
+// seedTenant writes one of every cap-table entity through the HTTP routes — the
+// real path — so the typed reads below see populated rows with
 // every nullable column exercised BOTH ways.
 func seedTenant(t *testing.T, app *zip.App, org string) {
 	t.Helper()

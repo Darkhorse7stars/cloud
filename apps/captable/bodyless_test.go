@@ -1,22 +1,22 @@
 package captable
 
-// bodyless_test.go is the wire proof for the six routes typed in this pass — the
-// round detail read and the five deletes. Every one of them is BODYLESS, which is
-// what made it typeable: its whole input is one path segment, so a Go In cannot
-// accept less than the route always did.
+// bodyless_test.go is the wire proof for the six routes with no request body — the
+// round detail read and the five deletes. Every one of them is BODYLESS, so its
+// whole input is one path segment and a Go In cannot accept less than the route
+// does.
 //
-// The proof does not trust a recorded golden. It re-derives the pre-typing answer
-// on every run by dispatching the SAME bundle route with the SAME params straight
-// on the tenant's store — which is exactly what the untyped relay these ops
-// replaced wrote — and compares status, Content-Type and body bytes.
+// The proof does not trust a recorded golden. It re-derives the engine's answer on
+// every run by dispatching the SAME engine route with the SAME params straight on
+// the tenant's store, and compares status, Content-Type and body bytes with what
+// the typed route sends over HTTP.
 //
 // Both arms matter and they are different mechanisms:
 //
 //   - the 2xx arm goes through zip's typed JSON writer, so it proves the Go model
-//     round-trips the bundle's bytes unchanged;
-//   - the non-2xx arm goes through bundleErr → bundleEnvelope, so it proves the
-//     bundle's OWN envelope still reaches the client — including the `errors` list
-//     zip's {status,code,error} has nowhere to put.
+//     round-trips the engine's bytes unchanged;
+//   - the non-2xx arm goes through goja.BundleErr and goja.Envelope, so it proves
+//     the engine's OWN envelope still reaches the client — including the `errors`
+//     list zip's {status,code,error} has nowhere to put.
 
 import (
 	"encoding/json"
@@ -28,15 +28,15 @@ import (
 	"zap-proto.io/zip"
 )
 
-// bundleJSON is the Content-Type the untyped relay sent and bundleEnvelope keeps:
-// dispatch() sets the bare form, with no charset.
-const bundleJSON = "application/json"
+// envelopeJSON is the Content-Type of an engine refusal: goja.Envelope writes the
+// bare form, with no charset.
+const envelopeJSON = "application/json"
 
-// TestRoundDetailIsByteIdenticalToTheBundle pins GET /v1/captable/rounds/:id — the
+// TestRoundDetailMatchesTheEngine pins GET /v1/captable/rounds/:id — the
 // only parameterised READ — on both arms: a round that exists (a PRICED round with
 // a cheque, so every nullable column in the detail is exercised) and one that does
 // not.
-func TestRoundDetailIsByteIdenticalToTheBundle(t *testing.T) {
+func TestRoundDetailMatchesTheEngine(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := mountApp(t)
 		seedTenant(t, app, "acme")
@@ -57,16 +57,16 @@ func TestRoundDetailIsByteIdenticalToTheBundle(t *testing.T) {
 
 		var withCheque bool
 		for _, r := range rounds.Data {
-			wantStatus, want := bundleBytes(t, "acme", "rounds.get", map[string]string{"id": r.ID})
+			wantStatus, want := engineBytes(t, "acme", "rounds.get", map[string]string{"id": r.ID})
 			if wantStatus != http.StatusOK {
-				t.Fatalf("bundle rounds.get %s: %d (%s)", r.ID, wantStatus, want)
+				t.Fatalf("engine rounds.get %s: %d (%s)", r.ID, wantStatus, want)
 			}
 			gotStatus, got, ct := probe(t, app, http.MethodGet, "/v1/captable/rounds/"+r.ID, "acme", nil)
 			if gotStatus != http.StatusOK {
 				t.Fatalf("GET rounds/%s want 200, got %d (%s)", r.ID, gotStatus, got)
 			}
 			if string(got) != string(want) {
-				t.Fatalf("GET rounds/%s (%s) is not byte-identical to the bundle\n typed:  %s\n bundle: %s", r.ID, r.Name, got, want)
+				t.Fatalf("GET rounds/%s (%s) is not byte-identical to the engine\n typed:  %s\n engine: %s", r.ID, r.Name, got, want)
 			}
 			if ct == "" {
 				t.Fatalf("GET rounds/%s sent no Content-Type", r.ID)
@@ -87,30 +87,30 @@ func TestRoundDetailIsByteIdenticalToTheBundle(t *testing.T) {
 			t.Fatalf("no seeded round carried an investment — the detail's investments arm was never compared")
 		}
 
-		// The 404 arm: the BUNDLE's own envelope, byte for byte, under the bare
-		// application/json the relay sent.
-		wantStatus, want := bundleBytes(t, "acme", "rounds.get", map[string]string{"id": "nope"})
+		// The 404 arm: the ENGINE's own envelope, byte for byte, under the bare
+		// application/json.
+		wantStatus, want := engineBytes(t, "acme", "rounds.get", map[string]string{"id": "nope"})
 		if wantStatus != http.StatusNotFound {
-			t.Fatalf("bundle rounds.get on a missing id want 404, got %d (%s)", wantStatus, want)
+			t.Fatalf("engine rounds.get on a missing id want 404, got %d (%s)", wantStatus, want)
 		}
 		gotStatus, got, ct := probe(t, app, http.MethodGet, "/v1/captable/rounds/nope", "acme", nil)
 		if gotStatus != http.StatusNotFound {
 			t.Fatalf("GET rounds/nope want 404, got %d (%s)", gotStatus, got)
 		}
 		if string(got) != string(want) {
-			t.Fatalf("the typed 404 is not the bundle's\n typed:  %s\n bundle: %s", got, want)
+			t.Fatalf("the typed 404 is not the engine's\n typed:  %s\n engine: %s", got, want)
 		}
-		if ct != bundleJSON {
-			t.Fatalf("the typed 404 moved Content-Type: %q, want %q", ct, bundleJSON)
+		if ct != envelopeJSON {
+			t.Fatalf("the typed 404 moved Content-Type: %q, want %q", ct, envelopeJSON)
 		}
 	})
 }
 
-// deletable pairs a delete route's HTTP path prefix with its bundle route and with
+// deletable pairs a delete route's HTTP path prefix with its engine route and with
 // the read that lists the rows it removes, so one table drives all five.
 var deletable = []struct {
 	prefix string // /v1/captable/<collection>
-	route  string // the bundle route the relay dispatched
+	route  string // the engine route the typed op runs
 	list   string // the typed read that enumerates the collection
 	envel  bool   // true when the list answers {"data":[…]} rather than a bare array
 }{
@@ -151,18 +151,18 @@ func ids(t *testing.T, app *zip.App, org, path string, enveloped bool) []string 
 	return out
 }
 
-// TestDeletesAreByteIdenticalToTheBundle drives every typed DELETE on both arms
+// TestDeletesMatchTheEngine drives every typed DELETE on both arms
 // against TWO identically-seeded tenants: the typed HTTP route removes acme's row
-// while a direct bundle dispatch removes bravo's matching row, so the two answers
+// while a direct engine dispatch removes bravo's matching row, so the two answers
 // are comparable without either one having to be recorded.
-func TestDeletesAreByteIdenticalToTheBundle(t *testing.T) {
+func TestDeletesMatchTheEngine(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := mountApp(t)
 		seedTenant(t, app, "acme")
 		seedTenant(t, app, "bravo")
 
 		// A holder with NO securities, in both tenants — the only stakeholder a delete
-		// is allowed to remove, since the bundle refuses to orphan issued equity.
+		// is allowed to remove, since the engine refuses to orphan issued equity.
 		for _, org := range []string{"acme", "bravo"} {
 			code, body := req(t, app, http.MethodPost, "/v1/captable/stakeholders", org, map[string]any{
 				"name": "Grace Hopper", "email": "grace@example.com",
@@ -176,23 +176,23 @@ func TestDeletesAreByteIdenticalToTheBundle(t *testing.T) {
 		for _, d := range deletable {
 			// The 404 arm first: an id neither tenant holds. No mutation, so both sides
 			// see the same state.
-			wantStatus, want := bundleBytes(t, "bravo", d.route, map[string]string{"id": "nope"})
+			wantStatus, want := engineBytes(t, "bravo", d.route, map[string]string{"id": "nope"})
 			if wantStatus != http.StatusNotFound {
-				t.Fatalf("bundle %s on a missing id want 404, got %d (%s)", d.route, wantStatus, want)
+				t.Fatalf("engine %s on a missing id want 404, got %d (%s)", d.route, wantStatus, want)
 			}
 			gotStatus, got, ct := probe(t, app, http.MethodDelete, d.prefix+"/nope", "acme", nil)
 			if gotStatus != http.StatusNotFound {
 				t.Fatalf("DELETE %s/nope want 404, got %d (%s)", d.prefix, gotStatus, got)
 			}
 			if string(got) != string(want) {
-				t.Fatalf("DELETE %s/nope 404 is not the bundle's\n typed:  %s\n bundle: %s", d.prefix, got, want)
+				t.Fatalf("DELETE %s/nope 404 is not the engine's\n typed:  %s\n engine: %s", d.prefix, got, want)
 			}
-			if ct != bundleJSON {
-				t.Fatalf("DELETE %s/nope moved Content-Type: %q, want %q", d.prefix, ct, bundleJSON)
+			if ct != envelopeJSON {
+				t.Fatalf("DELETE %s/nope moved Content-Type: %q, want %q", d.prefix, ct, envelopeJSON)
 			}
 
 			// The success arm: acme's row through the typed route, bravo's matching row
-			// straight through the bundle.
+			// straight through the engine.
 			target := func(org string) string {
 				t.Helper()
 				rows := ids(t, app, org, d.list, d.envel)
@@ -221,16 +221,16 @@ func TestDeletesAreByteIdenticalToTheBundle(t *testing.T) {
 			}
 
 			acmeID, bravoID := target("acme"), target("bravo")
-			wantStatus, want = bundleBytes(t, "bravo", d.route, map[string]string{"id": bravoID})
+			wantStatus, want = engineBytes(t, "bravo", d.route, map[string]string{"id": bravoID})
 			if wantStatus != http.StatusOK {
-				t.Fatalf("bundle %s on %s want 200, got %d (%s)", d.route, bravoID, wantStatus, want)
+				t.Fatalf("engine %s on %s want 200, got %d (%s)", d.route, bravoID, wantStatus, want)
 			}
 			gotStatus, got = req(t, app, http.MethodDelete, d.prefix+"/"+acmeID, "acme", nil)
 			if gotStatus != http.StatusOK {
 				t.Fatalf("DELETE %s/%s want 200, got %d (%s)", d.prefix, acmeID, gotStatus, got)
 			}
 			if string(got) != string(want) {
-				t.Fatalf("DELETE %s success body is not the bundle's\n typed:  %s\n bundle: %s", d.prefix, got, want)
+				t.Fatalf("DELETE %s success body is not the engine's\n typed:  %s\n engine: %s", d.prefix, got, want)
 			}
 
 			// It really deleted: the row is gone from the typed list.
@@ -243,11 +243,11 @@ func TestDeletesAreByteIdenticalToTheBundle(t *testing.T) {
 	})
 }
 
-// TestDeleteStakeholderRelaysTheValidationList is the arm that MOTIVATES
-// bundleEnvelope: refusing to orphan issued equity is a 400 whose body carries an
+// TestDeleteStakeholderKeepsTheValidationList is the arm that MOTIVATES
+// goja.Envelope: refusing to orphan issued equity is a 400 whose body carries an
 // `errors` LIST, and zip's {status,code,error} envelope has nowhere to put it. The
-// typed op must send the bundle's bytes, list and all.
-func TestDeleteStakeholderRelaysTheValidationList(t *testing.T) {
+// typed op must send the engine's bytes, list and all.
+func TestDeleteStakeholderKeepsTheValidationList(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := mountApp(t)
 		seedTenant(t, app, "acme")
@@ -272,19 +272,19 @@ func TestDeleteStakeholderRelaysTheValidationList(t *testing.T) {
 			return ""
 		}
 
-		wantStatus, want := bundleBytes(t, "bravo", "stakeholders.delete", map[string]string{"id": holder("bravo")})
+		wantStatus, want := engineBytes(t, "bravo", "stakeholders.delete", map[string]string{"id": holder("bravo")})
 		if wantStatus != http.StatusBadRequest {
-			t.Fatalf("bundle refusal want 400, got %d (%s)", wantStatus, want)
+			t.Fatalf("engine refusal want 400, got %d (%s)", wantStatus, want)
 		}
 		gotStatus, got, ct := probe(t, app, http.MethodDelete, "/v1/captable/stakeholders/"+holder("acme"), "acme", nil)
 		if gotStatus != http.StatusBadRequest {
 			t.Fatalf("DELETE an encumbered holder want 400, got %d (%s)", gotStatus, got)
 		}
 		if string(got) != string(want) {
-			t.Fatalf("the typed 400 is not the bundle's\n typed:  %s\n bundle: %s", got, want)
+			t.Fatalf("the typed 400 is not the engine's\n typed:  %s\n engine: %s", got, want)
 		}
-		if ct != bundleJSON {
-			t.Fatalf("the typed 400 moved Content-Type: %q, want %q", ct, bundleJSON)
+		if ct != envelopeJSON {
+			t.Fatalf("the typed 400 moved Content-Type: %q, want %q", ct, envelopeJSON)
 		}
 
 		// The list is the whole point: a client renders it, so it must survive.
@@ -297,7 +297,7 @@ func TestDeleteStakeholderRelaysTheValidationList(t *testing.T) {
 			t.Fatalf("decode the refusal: %v (%s)", err, got)
 		}
 		if env.Success || len(env.Errors) != 1 {
-			t.Fatalf("the bundle's validation list did not survive typing: %s", got)
+			t.Fatalf("the engine's validation list did not survive typing: %s", got)
 		}
 
 		// And the holder is still there — a refused delete removes nothing.
@@ -310,20 +310,19 @@ func TestDeleteStakeholderRelaysTheValidationList(t *testing.T) {
 	})
 }
 
-// TestBodylessOpsAreOrgScoped proves the six ops typed in this pass gate exactly
-// like the relays they replaced: no validated principal is 401 with the SAME body a
-// still-untyped captable route sends, and one tenant's id never resolves in
-// another's cap table.
+// TestBodylessOpsAreOrgScoped proves the six bodyless ops gate exactly like the raw
+// route: no validated principal is 401 with the SAME body the PUT /company op
+// sends, and one tenant's id never resolves in another's cap table.
 func TestBodylessOpsAreOrgScoped(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := mountApp(t)
 		seedTenant(t, app, "acme")
 
-		// The reference refusal comes from a route that is STILL untyped, so this
-		// measures the typed ops against the untyped plane rather than against itself.
+		// The reference refusal comes from a body-carrying op, so this measures the
+		// bodyless ops against the write plane rather than against themselves.
 		wantCode, wantBody := req(t, app, http.MethodPut, "/v1/captable/company", "", map[string]any{"name": "x"})
 		if wantCode != http.StatusUnauthorized {
-			t.Fatalf("untyped relay with no principal want 401, got %d (%s)", wantCode, wantBody)
+			t.Fatalf("PUT /company with no principal want 401, got %d (%s)", wantCode, wantBody)
 		}
 		for _, tc := range []struct{ method, path string }{
 			{http.MethodGet, "/v1/captable/rounds/any"},
@@ -338,7 +337,7 @@ func TestBodylessOpsAreOrgScoped(t *testing.T) {
 				t.Fatalf("%s %s with no principal want 401, got %d (%s)", tc.method, tc.path, code, body)
 			}
 			if string(body) != string(wantBody) {
-				t.Fatalf("%s %s refusal moved\n typed:  %s\n untyped: %s", tc.method, tc.path, body, wantBody)
+				t.Fatalf("%s %s refusal moved\n bodyless: %s\n write:    %s", tc.method, tc.path, body, wantBody)
 			}
 		}
 

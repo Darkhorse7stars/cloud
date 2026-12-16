@@ -12,17 +12,17 @@ import (
 
 // facade.go is the in-process cap-table client: it lets a sibling subsystem (Hanzo
 // Company's formation + import + fundraising flows) write to a tenant's cap table
-// WITHOUT an HTTP hop, dispatching the SAME goja bundle routes the /v1/captable/*
-// handlers do (one transaction per call, per-tenant Base). Every function is
-// org-scoped — the caller MUST pass an already-validated org, which selects the
-// tenant DB file and scopes every row. The route bodies match the captable bundle
-// contracts exactly (schema.go + the bundle route handlers).
+// WITHOUT an HTTP hop, running the SAME engine routes the /v1/captable/* handlers
+// do (one transaction per call, per-tenant store). Every function is org-scoped —
+// the caller MUST pass an already-validated org, which selects the tenant store and
+// scopes every row. The bodies carry the same JSON fields the HTTP routes accept
+// (see the In types in writes.go).
 
 // ErrNotMounted is returned when captable has not been mounted. A caller treats it
 // as "cap table unavailable".
 var ErrNotMounted = errors.New("captable: subsystem not mounted")
 
-// StakeholderInput mirrors the stakeholders.add bundle contract.
+// StakeholderInput is the body of the stakeholders.add route.
 type StakeholderInput struct {
 	Name                string `json:"name"`
 	Email               string `json:"email"`
@@ -31,7 +31,7 @@ type StakeholderInput struct {
 	InstitutionName     string `json:"institutionName,omitempty"`
 }
 
-// ShareClassInput mirrors the shareClasses.create bundle contract.
+// ShareClassInput is the body of the shareClasses.create route.
 type ShareClassInput struct {
 	Name                          string  `json:"name"`
 	ClassType                     string  `json:"classType"` // COMMON | PREFERRED
@@ -47,7 +47,7 @@ type ShareClassInput struct {
 	ParticipationCapMultiple      float64 `json:"participationCapMultiple"`
 }
 
-// ShareInput mirrors the shares.add bundle contract.
+// ShareInput is the body of the shares.add route.
 type ShareInput struct {
 	StakeholderID     string `json:"stakeholderId"`
 	ShareClassID      string `json:"shareClassId"`
@@ -60,7 +60,7 @@ type ShareInput struct {
 	BoardApprovalDate string `json:"boardApprovalDate"`
 }
 
-// RoundInput mirrors the rounds.create bundle contract.
+// RoundInput is the body of the rounds.create route.
 type RoundInput struct {
 	Name              string  `json:"name"`
 	RoundType         string  `json:"roundType"` // PRICED | SAFE | CONVERTIBLE_NOTE
@@ -70,10 +70,10 @@ type RoundInput struct {
 	ShareClassID      string  `json:"shareClassId,omitempty"`
 }
 
-// facadeDispatch runs one bundle route on the tenant's store and returns the raw
-// response. The body is round-tripped through JSON to a generic value so the goja
-// bundle sees the SAME wire shape (lower-case json keys) the HTTP path produces —
-// passing a typed Go struct straight to goja would expose Go field names instead.
+// facadeDispatch runs one engine route on the tenant's store and returns the raw
+// response. The body is round-tripped through JSON to a generic value so the engine
+// sees the SAME wire shape (the json keys) the HTTP path produces — a typed Go
+// struct handed over directly would expose Go field names instead.
 func facadeDispatch(ctx context.Context, org, route string, params map[string]string, body any) (*goja.Response, error) {
 	if mounted == nil || mounted.State.host == nil {
 		return nil, ErrNotMounted
@@ -106,7 +106,7 @@ func toWire(body any) (any, error) {
 }
 
 // okBody checks the response is 2xx and returns the body bytes, else a descriptive
-// error carrying the bundle's own message.
+// error carrying the engine's own message.
 func okBody(resp *goja.Response, route string) ([]byte, error) {
 	if resp.Status/100 != 2 {
 		return nil, fmt.Errorf("captable %s: status %d: %s", route, resp.Status, string(resp.Body))
@@ -116,7 +116,7 @@ func okBody(resp *goja.Response, route string) ([]byte, error) {
 
 // SetIncorporation records the entity kind on the tenant's canonical company row —
 // the cap-table-layer "org is now a company" fact. companyName is required by the
-// bundle's company.update contract.
+// company.update route.
 func SetIncorporation(ctx context.Context, org, companyName, incType, country, state string) error {
 	resp, err := facadeDispatch(ctx, org, "company.update", nil, map[string]any{
 		"name":                 companyName,
@@ -131,7 +131,7 @@ func SetIncorporation(ctx context.Context, org, companyName, incType, country, s
 	return err
 }
 
-// AddStakeholders adds one or more stakeholders (dedup by email in the bundle) and
+// AddStakeholders adds one or more stakeholders (a repeated email is skipped) and
 // returns how many rows were inserted.
 func AddStakeholders(ctx context.Context, org string, holders []StakeholderInput) (int, error) {
 	if len(holders) == 0 {
@@ -177,9 +177,8 @@ func StakeholderIDsByEmail(ctx context.Context, org string) (map[string]string, 
 	return out, nil
 }
 
-// EnsureShareClass creates a share class and returns its id (resolved via the list
-// route, since shareClasses.create does not echo the id). If a class with the same
-// name already exists it returns that existing id (idempotent seed).
+// EnsureShareClass creates a share class and returns its id. If a class with the
+// same name already exists it returns that existing id (idempotent seed).
 func EnsureShareClass(ctx context.Context, org string, in ShareClassInput) (string, error) {
 	if id, _ := shareClassIDByName(ctx, org, in.Name); id != "" {
 		return id, nil
@@ -190,7 +189,7 @@ func EnsureShareClass(ctx context.Context, org string, in ShareClassInput) (stri
 	if in.ClassType == "" {
 		in.ClassType = "COMMON"
 	}
-	// The bundle requires the approval dates and the preference/participation
+	// The engine requires the approval dates and the preference/participation
 	// multiples on every class. Default them for a plain founding common class
 	// (approved today, 1x non-participating) so a caller need only name the class.
 	if in.BoardApprovalDate == "" {
@@ -203,10 +202,17 @@ func EnsureShareClass(ctx context.Context, org string, in ShareClassInput) (stri
 	if err != nil {
 		return "", err
 	}
-	if _, err := okBody(resp, "shareClasses.create"); err != nil {
+	body, err := okBody(resp, "shareClasses.create")
+	if err != nil {
 		return "", err
 	}
-	return shareClassIDByName(ctx, org, in.Name)
+	var out struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil || out.ID == "" {
+		return "", fmt.Errorf("captable shareClasses.create: malformed response: %s", string(body))
+	}
+	return out.ID, nil
 }
 
 func shareClassIDByName(ctx context.Context, org, name string) (string, error) {

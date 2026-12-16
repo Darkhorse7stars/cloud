@@ -19158,8 +19158,9 @@ components:
           type: integer
         defaultCancellatonBehavior:
           description: |-
-            DefaultCancellatonBehavior is what happens to cancelled grants, RETIRE or
-            RETURN_TO_POOL. The key is spelled as the cap-table wire spells it.
+            DefaultCancellatonBehavior is what happens to cancelled grants: RETIRE,
+            RETURN_TO_POOL, HOLD_AS_CAPITAL_STOCK or DEFINED_PER_PLAN_SECURITY. The key is
+            spelled as the cap-table wire spells it.
           type: string
         id:
           description: ID is the equity plan id.
@@ -19264,6 +19265,12 @@ components:
             carries a price per share. Null when the round prices later, which is a
             recorded investment and not a failure.
           type: string
+        sharesIssued:
+          description: |-
+            SharesIssued is the whole share count issued by a priced round investment
+            (0 for a non-priced round).
+          format: int64
+          type: integer
         success:
           description: Success is true when the investment was recorded.
           type: boolean
@@ -19425,7 +19432,7 @@ components:
             CANCELLED. Only non-terminal grants dilute the cap table.
           type: string
         type:
-          description: Type is the grant kind, ISO or NSO.
+          description: 'Type is the grant kind: ISO, NSO or RSU.'
           type: string
         vestingYears:
           description: VestingYears is the total vesting period in years.
@@ -19508,7 +19515,7 @@ components:
           format: double
           type: number
         roundType:
-          description: RoundType is PRICED, SAFE or CONVERTIBLE_NOTE.
+          description: RoundType is PRICED, SAFE, CONVERTIBLE or CONVERTIBLE_NOTE.
           type: string
         shareClassId:
           description: ShareClassID is the class a priced round issues into.
@@ -19561,7 +19568,8 @@ components:
             into a round with a price ISSUES the shares it buys; one into a round
             priced later records the money alone.
         roundType:
-          description: RoundType is PRICED, SAFE or CONVERTIBLE.
+          description: RoundType is PRICED, SAFE, CONVERTIBLE or CONVERTIBLE_NOTE.
+            Only PRICED takes a share class and a price.
         shareClassId:
           description: ShareClassID is the class investors receive. It must name a
             class of THIS company.
@@ -19743,7 +19751,7 @@ components:
           description: StakeholderName is that holder's name.
           type: string
         status:
-          description: Status is ACTIVE or DRAFT.
+          description: Status is ACTIVE, DRAFT, SIGNED or PENDING.
           type: string
       type: object
     captable.captableShareClass:
@@ -19799,8 +19807,8 @@ components:
           format: double
           type: number
         seniority:
-          description: Seniority orders classes in a liquidation waterfall; higher
-            is more senior.
+          description: Seniority is the class's rank in the liquidation order. The
+            cap table records it; it does not compute a waterfall.
           format: int64
           type: integer
         votesPerShare:
@@ -19845,8 +19853,8 @@ components:
           description: PricePerShare is the issue price for this class, in the company's
             currency.
         seniority:
-          description: 'Seniority orders liquidation preference: LOWER is more senior,
-            so 1 is paid before 2.'
+          description: Seniority is the class's rank in the liquidation order. The
+            cap table records it; it does not compute a waterfall.
         stockholderApprovalDate:
           description: StockholderApprovalDate is when the stockholders approved it,
             YYYY-MM-DD.
@@ -19885,8 +19893,8 @@ components:
           description: PricePerShare is the issue price for this class, in the company's
             currency.
         seniority:
-          description: 'Seniority orders liquidation preference: LOWER is more senior,
-            so 1 is paid before 2.'
+          description: Seniority is the class's rank in the liquidation order. The
+            cap table records it; it does not compute a waterfall.
         stockholderApprovalDate:
           description: StockholderApprovalDate is when the stockholders approved it,
             YYYY-MM-DD.
@@ -19911,7 +19919,7 @@ components:
           description: |-
             CompanyLegends are the restrictive legends printed on the certificate.
 
-            A LIST, and it must be sent as one: the bundle substitutes an EMPTY list for
+            A LIST, and it must be sent as one: the engine substitutes an EMPTY list for
             anything that is not an array, so a single string would be accepted and
             silently discarded — the certificate issued with no legends and nothing
             reporting it.
@@ -117447,7 +117455,7 @@ paths:
     get:
       description: |-
         Returns the caller org's investments, newest first. It spans
-        every round, so it is the flat ledger of cheques written into the company,
+        every round, so it is the flat list of cheques written into the company,
         each naming its investor and the round it went into.
 
         Only a SuperAdmin or an admin of the org may call it; a member who is neither is
@@ -118110,7 +118118,7 @@ paths:
 
         The body is ONE stakeholder object or an ARRAY of them, and the array is the point: a whole roster loads in a single call. Email is the identity within the company, so a stakeholder whose email is already on the table is SKIPPED rather than duplicated or rejected — the 201 reports how many rows were actually inserted, which is what makes re-running an import safe. Validation is all-or-nothing across the batch: one bad entry refuses the whole array.
 
-        Writes the caller's OWN cap table: the org resolved from the validated principal selects the tenant's store and scopes every row, so there is no field by which a caller can write into another company's table; a request with no validated org is refused 401, and one from a member who is neither a SuperAdmin nor an admin of the org is refused 403. The whole write runs in one transaction, so a refusal leaves nothing behind. Validation is the cap-table bundle's and so is its refusal: a bad body comes back as {success:false, message, errors:[…]} with the failing fields listed, and numeric fields accept a number OR a numeric string. Bodies are capped at 1 MiB.
+        Writes the caller's OWN cap table: the org resolved from the validated principal selects the tenant's store and scopes every row, so there is no field by which a caller can write into another company's table; a request with no validated org is refused 401, and one from a member who is neither a SuperAdmin nor an admin of the org is refused 403. The whole write runs in one transaction, so a refusal leaves nothing behind. A bad body comes back as {success:false, message, errors:[…]} with the failing fields listed. Bodies are capped at 1 MiB.
       operationId: post_captable_stakeholders
       summary: Add stakeholders to the cap table
       tags:
@@ -212106,8 +212114,10 @@ tags:
 - description: Package campaign is one go-to-market push across paid, organic and
     email at once.
   name: campaign
-- description: 'Package captable is your cap table: stakeholders, share classes, grants,
-    SAFEs, rounds, and who owns what.'
+- description: 'Package captable is Hanzo Cloud''s cap table service: stakeholders,
+    share classes, share certificates and transfers, equity plans and option grants,
+    SAFEs and convertible notes, funding rounds and investments, and the deterministic
+    ownership and fully-diluted summary computed from them.'
   name: captable
 - description: Package catalog is one place to browse every project, app and site
     built here.

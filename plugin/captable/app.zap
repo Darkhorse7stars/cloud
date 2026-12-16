@@ -64,10 +64,11 @@ struct captableEquityPlans {
 }
 
 struct captableInvested {
-    ID         text       @0
-    Message    text       @8
-    NewShareID list<text> @16
-    Success    bool       @24
+    ID           text       @0
+    Message      text       @8
+    NewShareID   list<text> @16
+    SharesIssued i64        @24
+    Success      bool       @32
 }
 
 struct captableInvestmentIn {
@@ -332,7 +333,7 @@ interface captable {
     # refused 403.
     get_captable_convertibles() returns (rep: captableNotes)
     # Returns the caller org's investments, newest first. It spans
-    # every round, so it is the flat ledger of cheques written into the company,
+    # every round, so it is the flat list of cheques written into the company,
     # each naming its investor and the round it went into.
     # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
     # refused 403.

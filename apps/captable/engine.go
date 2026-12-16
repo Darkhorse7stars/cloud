@@ -16,11 +16,12 @@ import (
 	"hanzo.ai/cloud/sdk/dialect"
 )
 
-// engine is captable's clean-room native Go execution engine over Hanzo's
-// per-tenant SQLite / hanzo-sql store pool. It embeds a store-only goja.BaseHost
-// (Bundle: nil — zero JS runtime) so every tenant gets isolated storage, lazy
-// migration, company seeding, LRU handle pooling, and single-writer transactions
-// via dialect.BeginWrite on both SQLite and PostgreSQL.
+// engine is captable's native Go engine: every route is a Go handler that reads
+// and writes the tenant's tables inside one transaction. It runs over a store-only
+// goja.BaseHost, which carries no script runtime and only gives each tenant
+// isolated storage (a SQLite file, or a schema on hanzo-sql), lazy migration,
+// company seeding, pooled handles and single-writer transactions via
+// dialect.BeginWrite.
 type engine struct {
 	base *goja.BaseHost
 }
@@ -47,9 +48,9 @@ func (e *engine) Close() error {
 	return e.base.Close()
 }
 
-// Dispatch executes one cap-table operation against org's isolated tenant store
-// inside a single serialized transaction. Responses with status < 400 commit;
-// 4xx refusals and errors roll back atomically.
+// Dispatch executes one named cap-table route against org's tenant store inside a
+// single serialized transaction. A response with status < 400 commits; a 4xx
+// refusal or an error rolls back, leaving the store untouched.
 func (e *engine) Dispatch(ctx context.Context, org string, req goja.BaseRequest) (*goja.Response, error) {
 	body, err := normalizeBody(req.Body)
 	if err != nil {
@@ -163,7 +164,7 @@ func (e *engine) handle(ctx context.Context, tx *sql.Tx, org, route string, para
 	}
 }
 
-// ---- response structs used only by untyped / extended create responses ----
+// ---- answers that only the raw stakeholder route and the investment route carry ----
 
 type captableStakeholdersAdded struct {
 	Inserted int    `json:"inserted"`

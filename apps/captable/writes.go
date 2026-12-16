@@ -1,32 +1,25 @@
 package captable
 
-// writes.go is the BODY-CARRYING half of captable's typed plane. typed.go types
-// the routes whose whole input is a path segment; these three carry a request
-// body and are typed anyway, because their bodies are made only of fields the
-// bundle reads as STRINGS.
+// writes.go is the BODY-CARRYING half of captable's typed plane: the thirteen
+// writes whose request carries a JSON body.
 //
-// WHY THE OTHER ELEVEN WRITES ARE STILL RELAYS, AND WHY THESE THREE ARE NOT.
-// The bundle validates with coercing helpers (goja/src/validate.ts), and the
-// coercion that blocks typing is `num`/`intNum`/`optNum`: each takes a number OR
-// a numeric string (z.coerce.number), so `{"parValue":"1.5"}` is a 201 today. A
-// Go float64 field refuses that string with a 400 the route has never sent, and a
-// float64 CANNOT carry the rejected token onward either — it has eight bytes and
-// nowhere to put `"abc"` — so a typed numeric field also moves the bundle's
-// {success,message,errors} envelope to zip's {status,code,error}. Both are
-// changes to what the route accepts and answers, so those eleven stay relays and
-// each names its own coerced field at its registration in captable.go.
+// Every body field is declared as a goja.Scalar (or a goja.ScalarList), which keeps
+// the caller's JSON token exactly as sent. The engine is the ONLY validator: it
+// accepts a number or a numeric string wherever it reads a number, and answers its
+// own {success, message, errors} envelope for a bad one. A Go float64 field would
+// refuse a numeric string with a 400 the route has never sent, and has nowhere to
+// carry a rejected token onward, so a typed numeric field would change both what
+// the route accepts and how it says no.
 //
-// These three have NO numeric field. Every field they carry goes to `reqString`,
-// `optString` or `optDateString`, and `scalar` below carries any of those to the
-// bundle byte for byte — so the bundle remains the ONLY validator, the one that
-// decides both what is accepted and which envelope says no.
+// goja.Body assembles ONLY the fields an In type declares, so a field the engine
+// reads but the type omits is dropped silently and the write is accepted as a
+// smaller one. Every field an engine route reads is therefore declared on its In.
 //
-// WHAT IS STILL NOT IDENTICAL. Two orderings move, both for requests that carry
-// no valid tenant, because zip decodes the body before the handler runs while
-// the relay resolved the org first: a caller with no org whose body is malformed
-// JSON, or whose body exceeds maxBody, now sees zip's 400 or the 413 instead of
-// the 403 it saw. Every request that HAS a tenant is answered exactly as before,
-// which sizedIn keeps true for the 413 (see below).
+// One ordering differs from a handler that reads the raw body: zip decodes the
+// body before the op runs, so a caller with no org whose body is malformed JSON, or
+// whose body exceeds maxBody, sees zip's 400 or the 413 rather than the 403.
+// A request that HAS a tenant is answered in the order below: CSRF, tenant,
+// body size, engine.
 
 import (
 	"context"
@@ -39,10 +32,10 @@ import (
 
 // write is the ONE response path for a body-carrying typed op: refuse a change a
 // page carried with the caller's cookie (cloud.CSRF), resolve the tenant for a
-// caller who manages it, refuse an oversized body with the relay's 413, run
-// the bundle route on the caller's tenant with the assembled body, and decode the
-// 2xx answer into out. A non-2xx is the BUNDLE's, relayed through goja.BundleErr
-// exactly as the reads do.
+// caller who manages it, refuse an oversized body with a 413, run the engine route
+// on the caller's tenant with the assembled body, and decode the 2xx answer into
+// out. A non-2xx is the engine's own, returned through goja.BundleErr exactly as
+// the reads do.
 func (o ops) write(ctx context.Context, route string, size goja.SizedIn, params map[string]string, fields map[string]goja.BodyField, out any) error {
 	if err := cloud.CSRF(ctx); err != nil {
 		return err
@@ -51,7 +44,7 @@ func (o ops) write(ctx context.Context, route string, size goja.SizedIn, params 
 	if err != nil {
 		return err
 	}
-	// After the tenant, before the work — the order the relay used.
+	// After the tenant, before the work.
 	if size.Oversize() {
 		return zip.Errorf(http.StatusRequestEntityTooLarge, "request body too large")
 	}
@@ -63,9 +56,9 @@ func (o ops) write(ctx context.Context, route string, size goja.SizedIn, params 
 	return o.run(ctx, org, route, params, body, out)
 }
 
-// captableUpdated is the answer to a successful cap-table update: the bundle's
+// captableUpdated is the answer to a successful cap-table update: the engine's
 // {success, message} envelope, whose fields are declared in alphabetical json
-// order because the answer is re-marshalled by encoding/json, which sorts them.
+// order so the typed answer matches the engine's bytes.
 type captableUpdated struct {
 	// Message is the human sentence the cap table wrote, e.g. "Company updated".
 	Message string `json:"message"`
@@ -98,7 +91,7 @@ type captableCompanyUpdate struct {
 }
 
 // UnmarshalJSON keeps the caller's tokens and records the body size; it refuses
-// nothing, leaving every judgement to the cap table. See sizedIn.fill.
+// nothing, leaving every judgement to the engine. See goja.SizedIn.Fill.
 func (in *captableCompanyUpdate) UnmarshalJSON(b []byte) error {
 	type body captableCompanyUpdate // sheds the method, so this does not recurse
 	var v body
@@ -170,7 +163,7 @@ type captableStakeholderPatch struct {
 }
 
 // UnmarshalJSON keeps the caller's tokens and records the body size; it refuses
-// nothing, leaving every judgement to the cap table. See sizedIn.fill.
+// nothing, leaving every judgement to the engine. See goja.SizedIn.Fill.
 func (in *captableStakeholderPatch) UnmarshalJSON(b []byte) error {
 	type body captableStakeholderPatch // sheds the method, so this does not recurse
 	var v body
@@ -228,7 +221,7 @@ type captableRoundCloseRequest struct {
 }
 
 // UnmarshalJSON keeps the caller's tokens and records the body size; it refuses
-// nothing, leaving every judgement to the cap table. See sizedIn.fill.
+// nothing, leaving every judgement to the engine. See goja.SizedIn.Fill.
 func (in *captableRoundCloseRequest) UnmarshalJSON(b []byte) error {
 	type body captableRoundCloseRequest // sheds the method, so this does not recurse
 	var v body
@@ -258,21 +251,9 @@ func (o ops) closeRound(ctx context.Context, in *captableRoundCloseRequest) (*ca
 
 // ---- a share transfer, and an investment into an open round ----
 //
-// THE DEBT THESE PAY, and how it was paid. Eleven writes here were listed in
-// `typingOwed` rather than in `untypedByDesign`, because nothing about them is
-// unexpressible — the mechanism below already existed and three ops already used
-// it. What blocked them was that `goja.Body` assembles ONLY the fields declared,
-// so a name that does not match the bundle's is dropped SILENTLY: a share issuance
-// missing its price is accepted as a smaller write rather than refused, and wrong
-// equity data nothing reports is worse than an untyped route.
-//
-// The field names below match the native Go cap-table engine contracts in
-// engine.go; goja.Body assembles only declared fields, so every accepted field
-// is declared explicitly on each input struct.
-//
-// It also closes an asymmetry that was worse than either extreme: the DELETES on
-// this plane were already typed, so an agent could delete a share issuance through
-// the fleet's MCP server and not create one.
+// Each In below declares every field its engine route reads, under the name the
+// engine reads it by. goja.Body assembles only declared fields, so a name that does
+// not match the engine's is dropped silently rather than refused.
 
 // captableShareTransfer moves shares from the holder of one certificate to another
 // stakeholder.
@@ -306,8 +287,8 @@ type captableShareTransfer struct {
 	CertificateID goja.Scalar `json:"certificateId,omitempty"`
 }
 
-// UnmarshalJSON records the body without judging it, so the relay's own 413 is
-// still decided on SIZE before the shape is considered.
+// UnmarshalJSON records the body without judging it, so the 413 is decided on SIZE
+// before the shape is considered.
 func (in *captableShareTransfer) UnmarshalJSON(b []byte) error {
 	type v captableShareTransfer
 	var out v
@@ -432,21 +413,13 @@ type captableInvested struct {
 
 // ---- the remaining equity writes ----
 //
-// Eight ops, every field transcribed from the bundle's own route source at the
-// version go.mod pins. They were listed as OWED rather than refused, and the thing
-// that blocked them was a belief rather than a wire: that the accepted field names
-// were not readable here. The bundle is a Go module dependency; its source is in
-// the module cache.
-//
-// The statuses are the bundle's and are DECLARED rather than inherited, because a
-// typed op writes its own: every create answers created() -> 201, and the share
-// class AMEND answers okRes() -> 200, because replacing terms mints nothing.
+// Eight ops, each answering the status its route declares in captable.go: a create
+// answers 201, and amending a share class answers 200 because replacing terms mints
+// nothing.
 
 // captableShareClassIn is the body of createShareClass.
 //
-// Every field matches the native Go handler ("shareClasses.create") — goja.Body
-// assembles ONLY what is declared here, so a name that does not match is
-// dropped silently rather than refused.
+// Every field is one the "shareClasses.create" engine route reads.
 type captableShareClassIn struct {
 	goja.SizedIn
 	// ClassType is COMMON or PREFERRED.
@@ -465,7 +438,7 @@ type captableShareClassIn struct {
 	ParValue goja.Scalar `json:"parValue"`
 	// PricePerShare is the issue price for this class, in the company's currency.
 	PricePerShare goja.Scalar `json:"pricePerShare"`
-	// Seniority orders liquidation preference: LOWER is more senior, so 1 is paid before 2.
+	// Seniority is the class's rank in the liquidation order. The cap table records it; it does not compute a waterfall.
 	Seniority goja.Scalar `json:"seniority"`
 	// ConversionRights is CONVERTS_TO_FUTURE_ROUND or CONVERTS_TO_SHARE_CLASS_ID. The second requires convertsToShareClassId.
 	ConversionRights goja.Scalar `json:"conversionRights"`
@@ -477,8 +450,8 @@ type captableShareClassIn struct {
 	ParticipationCapMultiple goja.Scalar `json:"participationCapMultiple"`
 }
 
-// UnmarshalJSON records the body without judging it, so the relay's 413 stays a
-// decision about SIZE rather than about shape.
+// UnmarshalJSON records the body without judging it, so the 413 stays a decision
+// about SIZE rather than about shape.
 func (in *captableShareClassIn) UnmarshalJSON(b []byte) error {
 	type v captableShareClassIn
 	var out v
@@ -522,9 +495,7 @@ func (o ops) createShareClass(ctx context.Context, in *captableShareClassIn) (*c
 
 // captableShareClassAmend is the body of amendShareClass.
 //
-// Every field matches the native Go handler ("shareClasses.update") — goja.Body
-// assembles ONLY what is declared here, so a name that does not match is
-// dropped silently rather than refused.
+// Every field is one the "shareClasses.update" engine route reads.
 type captableShareClassAmend struct {
 	goja.SizedIn
 	// ID addresses the resource. The URL is the addressing authority — a path
@@ -547,7 +518,7 @@ type captableShareClassAmend struct {
 	ParValue goja.Scalar `json:"parValue"`
 	// PricePerShare is the issue price for this class, in the company's currency.
 	PricePerShare goja.Scalar `json:"pricePerShare"`
-	// Seniority orders liquidation preference: LOWER is more senior, so 1 is paid before 2.
+	// Seniority is the class's rank in the liquidation order. The cap table records it; it does not compute a waterfall.
 	Seniority goja.Scalar `json:"seniority"`
 	// ConversionRights is CONVERTS_TO_FUTURE_ROUND or CONVERTS_TO_SHARE_CLASS_ID. The second requires convertsToShareClassId.
 	ConversionRights goja.Scalar `json:"conversionRights"`
@@ -559,8 +530,8 @@ type captableShareClassAmend struct {
 	ParticipationCapMultiple goja.Scalar `json:"participationCapMultiple"`
 }
 
-// UnmarshalJSON records the body without judging it, so the relay's 413 stays a
-// decision about SIZE rather than about shape.
+// UnmarshalJSON records the body without judging it, so the 413 stays a decision
+// about SIZE rather than about shape.
 func (in *captableShareClassAmend) UnmarshalJSON(b []byte) error {
 	type v captableShareClassAmend
 	var out v
@@ -605,9 +576,7 @@ func (o ops) amendShareClass(ctx context.Context, in *captableShareClassAmend) (
 
 // captableEquityPlanIn is the body of createEquityPlan.
 //
-// Every field matches the native Go handler ("equityPlans.create") — goja.Body
-// assembles ONLY what is declared here, so a name that does not match is
-// dropped silently rather than refused.
+// Every field is one the "equityPlans.create" engine route reads.
 type captableEquityPlanIn struct {
 	goja.SizedIn
 	// Name is the plan's name, e.g. "2026 Stock Option Plan".
@@ -629,8 +598,8 @@ type captableEquityPlanIn struct {
 	Comments goja.Scalar `json:"comments,omitempty"`
 }
 
-// UnmarshalJSON records the body without judging it, so the relay's 413 stays a
-// decision about SIZE rather than about shape.
+// UnmarshalJSON records the body without judging it, so the 413 stays a decision
+// about SIZE rather than about shape.
 func (in *captableEquityPlanIn) UnmarshalJSON(b []byte) error {
 	type v captableEquityPlanIn
 	var out v
@@ -663,9 +632,7 @@ func (o ops) createEquityPlan(ctx context.Context, in *captableEquityPlanIn) (*c
 
 // captableShareIn is the body of issueShares.
 //
-// Every field matches the native Go handler ("shares.add") — goja.Body
-// assembles ONLY what is declared here, so a name that does not match is
-// dropped silently rather than refused.
+// Every field is one the "shares.add" engine route reads.
 type captableShareIn struct {
 	goja.SizedIn
 	// StakeholderID is who receives the shares. It must name a stakeholder of THIS company.
@@ -694,7 +661,7 @@ type captableShareIn struct {
 	VestingYears goja.Scalar `json:"vestingYears"`
 	// CompanyLegends are the restrictive legends printed on the certificate.
 	//
-	// A LIST, and it must be sent as one: the bundle substitutes an EMPTY list for
+	// A LIST, and it must be sent as one: the engine substitutes an EMPTY list for
 	// anything that is not an array, so a single string would be accepted and
 	// silently discarded — the certificate issued with no legends and nothing
 	// reporting it.
@@ -709,8 +676,8 @@ type captableShareIn struct {
 	BoardApprovalDate goja.Scalar `json:"boardApprovalDate"`
 }
 
-// UnmarshalJSON records the body without judging it, so the relay's 413 stays a
-// decision about SIZE rather than about shape.
+// UnmarshalJSON records the body without judging it, so the 413 stays a decision
+// about SIZE rather than about shape.
 func (in *captableShareIn) UnmarshalJSON(b []byte) error {
 	type v captableShareIn
 	var out v
@@ -758,9 +725,7 @@ func (o ops) issueShares(ctx context.Context, in *captableShareIn) (*captableCre
 
 // captableOptionIn is the body of grantOptions.
 //
-// Every field matches the native Go handler ("options.add") — goja.Body
-// assembles ONLY what is declared here, so a name that does not match is
-// dropped silently rather than refused.
+// Every field is one the "options.add" engine route reads.
 type captableOptionIn struct {
 	goja.SizedIn
 	// GrantID is the grant's identifier. It must be UNIQUE within the company; reusing one is refused 409.
@@ -795,8 +760,8 @@ type captableOptionIn struct {
 	Notes goja.Scalar `json:"notes,omitempty"`
 }
 
-// UnmarshalJSON records the body without judging it, so the relay's 413 stays a
-// decision about SIZE rather than about shape.
+// UnmarshalJSON records the body without judging it, so the 413 stays a decision
+// about SIZE rather than about shape.
 func (in *captableOptionIn) UnmarshalJSON(b []byte) error {
 	type v captableOptionIn
 	var out v
@@ -837,9 +802,7 @@ func (o ops) grantOptions(ctx context.Context, in *captableOptionIn) (*captableC
 
 // captableSafeIn is the body of recordSafe.
 //
-// Every field matches the native Go handler ("safes.create") — goja.Body
-// assembles ONLY what is declared here, so a name that does not match is
-// dropped silently rather than refused.
+// Every field is one the "safes.create" engine route reads.
 type captableSafeIn struct {
 	goja.SizedIn
 	// PublicID is the SAFE's identifier. It must be UNIQUE within the company; reusing one is refused 409.
@@ -864,8 +827,8 @@ type captableSafeIn struct {
 	AdditionalTerms goja.Scalar `json:"additionalTerms,omitempty"`
 }
 
-// UnmarshalJSON records the body without judging it, so the relay's 413 stays a
-// decision about SIZE rather than about shape.
+// UnmarshalJSON records the body without judging it, so the 413 stays a decision
+// about SIZE rather than about shape.
 func (in *captableSafeIn) UnmarshalJSON(b []byte) error {
 	type v captableSafeIn
 	var out v
@@ -901,9 +864,7 @@ func (o ops) recordSafe(ctx context.Context, in *captableSafeIn) (*captableCreat
 
 // captableConvertibleIn is the body of recordConvertible.
 //
-// Every field matches the native Go handler ("convertibles.create") — goja.Body
-// assembles ONLY what is declared here, so a name that does not match is
-// dropped silently rather than refused.
+// Every field is one the "convertibles.create" engine route reads.
 type captableConvertibleIn struct {
 	goja.SizedIn
 	// PublicID is the note's identifier. It must be UNIQUE within the company; reusing one is refused 409.
@@ -930,8 +891,8 @@ type captableConvertibleIn struct {
 	AdditionalTerms goja.Scalar `json:"additionalTerms,omitempty"`
 }
 
-// UnmarshalJSON records the body without judging it, so the relay's 413 stays a
-// decision about SIZE rather than about shape.
+// UnmarshalJSON records the body without judging it, so the 413 stays a decision
+// about SIZE rather than about shape.
 func (in *captableConvertibleIn) UnmarshalJSON(b []byte) error {
 	type v captableConvertibleIn
 	var out v
@@ -968,14 +929,12 @@ func (o ops) recordConvertible(ctx context.Context, in *captableConvertibleIn) (
 
 // captableRoundIn is the body of openRound.
 //
-// Every field matches the native Go handler ("rounds.create") — goja.Body
-// assembles ONLY what is declared here, so a name that does not match is
-// dropped silently rather than refused.
+// Every field is one the "rounds.create" engine route reads.
 type captableRoundIn struct {
 	goja.SizedIn
 	// Name is the round's name, e.g. "Series A".
 	Name goja.Scalar `json:"name"`
-	// RoundType is PRICED, SAFE or CONVERTIBLE.
+	// RoundType is PRICED, SAFE, CONVERTIBLE or CONVERTIBLE_NOTE. Only PRICED takes a share class and a price.
 	RoundType goja.Scalar `json:"roundType"`
 	// TargetAmount is how much the round aims to raise, in the company's currency.
 	TargetAmount goja.Scalar `json:"targetAmount"`
@@ -987,8 +946,8 @@ type captableRoundIn struct {
 	PreMoneyValuation goja.Scalar `json:"preMoneyValuation,omitempty"`
 }
 
-// UnmarshalJSON records the body without judging it, so the relay's 413 stays a
-// decision about SIZE rather than about shape.
+// UnmarshalJSON records the body without judging it, so the 413 stays a decision
+// about SIZE rather than about shape.
 func (in *captableRoundIn) UnmarshalJSON(b []byte) error {
 	type v captableRoundIn
 	var out v

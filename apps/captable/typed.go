@@ -1,59 +1,38 @@
 package captable
 
 // typed.go is captable's TYPED plane — the ops that carry In/Out types, and
-// therefore the only captable routes that reach the published document, the MCP
-// tool list, the CLI and the generated SDKs. An untyped route contributes a path
-// and a method and nothing else.
+// therefore the routes that reach the published document, the MCP tool list, the
+// CLI and the generated SDKs. A raw route contributes a path and a method and
+// nothing else.
 //
-// WHAT IS TYPED, AND WHAT THE REMAINING ROUTES ARE WAITING ON. Every
-// /v1/captable/* route relays the goja bundle's own (status, body): the bundle
-// decides the answer, the Go host carries it. Two things about a relay have to be
-// reproduced before an op can replace one, and they are independent:
+// This file types the routes with NO request body: the twelve reads (the company,
+// the collections, the computed summary and the round detail) and the five
+// deletes. A bodyless route has nothing to coerce — its whole input is one path
+// segment — so its In is faithful by construction. The body-carrying routes are
+// typed in writes.go.
 //
-//   - THE ANSWER. The bundle AUTHORS four envelopes cloud does not — 400
-//     {success,message,errors} for a validation failure, 404/409
-//     {success,message}, and the top-level catch's 500. A typed op's error path
-//     renders zip's {status,code,error} instead, which would drop the `errors`
-//     list a client renders. goja.BundleErr + goja.Envelope close that: the
-//     op returns the bundle's status and BYTES, and the group middleware writes
-//     them back verbatim. So a reachable non-2xx is no longer a reason to stay
-//     untyped.
+// Every op runs an engine route by name and decodes its 2xx answer into Out. A
+// non-2xx is the engine's own envelope — 400 {success, message, errors} for a
+// validation failure, 404/409/500 {success, message} otherwise — and comes back as
+// a goja.BundleErr carrying that status and those bytes, which goja.Envelope writes
+// to the client verbatim. So a refusal keeps the `errors` list a client renders,
+// where zip's own {status, code, error} would drop it.
 //
-//   - WHAT IT ACCEPTS. This is the reason the eleven remaining relays are still
-//     relays, and it is about the REQUEST, not the response. The bundle validates
-//     with coercing helpers (goja/src/validate.ts): `num` takes a number OR a
-//     numeric string (z.coerce.number), and addStakeholders takes a single object
-//     OR an array. A Go float64 field refuses `{"parValue":"1.5"}` with a 400 the
-//     route has never sent — typing would make the route accept LESS — and eight
-//     bytes cannot carry the refused token onward to keep the bundle's own
-//     envelope either. Each such route names its own reason at its registration
-//     in captable.go.
+// The company row is seeded when a tenant's store first opens (seedCompany, under
+// OnOpen) and no route deletes it, so getCompany and getSummary never find it
+// missing; each still answers a 404 for it rather than assume.
 //
-// So the typed ops BELOW are the routes with NO REQUEST BODY: the eleven
-// org-scoped collection reads, the one round detail read, and the five deletes.
-// A bodyless route has nothing to coerce — its whole input is one path segment —
-// so its In is faithful by construction and its answer relays through goja.BundleErr.
-//
-// The three body-carrying routes that ARE typed live in writes.go: `optString`
-// leniency is carried, not narrowed, by a verbatim scalar, which is what a
-// float64 cannot do for `num`.
-//
-// (getCompany and capTable each carry a defensive notFound("company not found");
-// it is DEAD by construction — seedCompany INSERTs the row under OnOpen, which
-// basestore.openLocked runs before any dispatch can reach the bundle, and no
-// route ever deletes it.)
-//
-// FIELD ORDER IS LOAD-BEARING, ONCE. The bundle's rows cross the goja boundary as
-// map[string]any and are serialised by encoding/json, which sorts object keys.
-// Every model below therefore declares its fields in ALPHABETICAL json-tag order,
-// so the typed response is BYTE-identical to the relay it replaces — not merely
-// equal as JSON. TestTypedReadsAreByteIdenticalToTheBundle pins that against the
-// bundle's own bytes, so a field added out of order fails rather than drifting.
+// FIELD ORDER IS LOAD-BEARING. A response is built by encoding/json, which writes
+// a struct's fields in declaration order, while the engine marshals its rows with
+// the same package; every model below declares its fields in ALPHABETICAL json-tag
+// order so a typed answer is byte-identical to the engine's own, not merely equal
+// as JSON. TestTypedReadsAreByteIdenticalToTheEngine pins that, so a field added
+// out of order fails rather than drifting.
 //
 // NULLABILITY IS THE SCHEMA'S. A column the DDL (schema.go) leaves nullable
 // arrives as JSON null, so it is a POINTER here; a NOT NULL column is a value. An
 // INTEGER column is int64 and a REAL column float64, matching what the driver
-// hands the bridge.
+// hands the engine.
 
 import (
 	"context"
@@ -71,11 +50,11 @@ import (
 // method value — also the only bound form cmd/zipdoc can lift prose from.
 type ops struct{ s *cloud.Service[state] }
 
-// bundleMessage is the human sentence in a bundle envelope, for the Error() string
-// an off-HTTP caller sees. A validation failure appends its list, because "Validation
-// failed" alone tells a caller nothing. A body that is not an envelope falls back to
-// the status text, so the error is never empty.
-func bundleMessage(status int, body []byte) string {
+// envelopeMessage is the human sentence in an engine envelope, for the Error()
+// string an off-HTTP caller sees. A validation failure appends its list, because
+// "Validation failed" alone tells a caller nothing. A body that is not an envelope
+// falls back to the status text, so the error is never empty.
+func envelopeMessage(status int, body []byte) string {
 	var env struct {
 		Message string   `json:"message"`
 		Errors  []string `json:"errors"`
@@ -92,15 +71,13 @@ func bundleMessage(status int, body []byte) string {
 	return "captable dispatch failed"
 }
 
-// call is the ONE response path for every typed captable op: resolve the tenant
-// for a caller who manages it, run the bundle route on that tenant's store, and
-// decode a 2xx body into out. A
-// non-2xx is the BUNDLE's answer and comes back as a goja.BundleErr, so the client gets
-// the same bytes under the same status the untyped relay wrote.
+// call is the ONE response path for every typed read: resolve the tenant for a
+// caller who manages it, run the engine route on that tenant's store, and decode a
+// 2xx body into out. A non-2xx is the engine's answer and comes back as a
+// goja.BundleErr, so the client gets the engine's bytes under the engine's status.
 //
 // Only a failure of the HOST itself — the engine never ran, or it answered
-// something that is not the out shape — becomes cloud's own 500, which is the
-// answer the untyped dispatch already gives in exactly that case.
+// something that is not the out shape — becomes cloud's own 500.
 func (o ops) call(ctx context.Context, route string, params map[string]string, out any) error {
 	org, err := tenant(ctx)
 	if err != nil {
@@ -118,11 +95,11 @@ func (o ops) drop(ctx context.Context, route string, params map[string]string, o
 	return o.call(ctx, route, params, out)
 }
 
-// run is the shared tail of BOTH typed planes — the bodyless reads above and the
-// body-carrying writes in writes.go, which resolve the tenant on their own path
-// (a write refuses an oversized body between the two). It runs the bundle route
-// on the tenant's store and decodes the answer, so there is ONE place that turns
-// a bundle response into either an out value or a goja.BundleErr.
+// run is the shared tail of the bodyless reads above and the body-carrying writes
+// in writes.go, which resolve the tenant on their own path (a write refuses an
+// oversized body between the two). It runs the engine route on the tenant's store
+// and decodes the answer, so there is ONE place that turns an engine response into
+// either an out value or a goja.BundleErr.
 func (o ops) run(ctx context.Context, org, route string, params map[string]string, body any, out any) error {
 	resp, err := o.s.State.host.Dispatch(ctx, org, goja.BaseRequest{Route: route, Params: params, Body: body})
 	if err != nil {
@@ -130,7 +107,7 @@ func (o ops) run(ctx context.Context, org, route string, params map[string]strin
 		return zip.Errorf(http.StatusInternalServerError, "captable dispatch failed")
 	}
 	if resp.Status/100 != 2 {
-		return &goja.BundleErr{Status: resp.Status, Body: resp.Body, Msg: bundleMessage(resp.Status, resp.Body)}
+		return &goja.BundleErr{Status: resp.Status, Body: resp.Body, Msg: envelopeMessage(resp.Status, resp.Body)}
 	}
 	if err := json.Unmarshal(resp.Body, out); err != nil {
 		o.s.Log.Error("captable response decode failed", "route", route, "err", err)
@@ -258,7 +235,7 @@ type captableShareClass struct {
 	Prefix string `json:"prefix"`
 	// PricePerShare is the issue price per share.
 	PricePerShare float64 `json:"pricePerShare"`
-	// Seniority orders classes in a liquidation waterfall; higher is more senior.
+	// Seniority is the class's rank in the liquidation order. The cap table records it; it does not compute a waterfall.
 	Seniority int64 `json:"seniority"`
 	// VotesPerShare is how many votes one share of this class carries.
 	VotesPerShare int64 `json:"votesPerShare"`
@@ -292,8 +269,9 @@ type captableEquityPlan struct {
 	Comments *string `json:"comments"`
 	// CreatedAt is when the plan was recorded, in unix milliseconds.
 	CreatedAt int64 `json:"createdAt"`
-	// DefaultCancellatonBehavior is what happens to cancelled grants, RETIRE or
-	// RETURN_TO_POOL. The key is spelled as the cap-table wire spells it.
+	// DefaultCancellatonBehavior is what happens to cancelled grants: RETIRE,
+	// RETURN_TO_POOL, HOLD_AS_CAPITAL_STOCK or DEFINED_PER_PLAN_SECURITY. The key is
+	// spelled as the cap-table wire spells it.
 	DefaultCancellatonBehavior string `json:"defaultCancellatonBehavior"`
 	// ID is the equity plan id.
 	ID string `json:"id"`
@@ -355,7 +333,7 @@ type captableShare struct {
 	StakeholderID string `json:"stakeholderId"`
 	// StakeholderName is that holder's name.
 	StakeholderName string `json:"stakeholderName"`
-	// Status is ACTIVE or DRAFT.
+	// Status is ACTIVE, DRAFT, SIGNED or PENDING.
 	Status string `json:"status"`
 }
 
@@ -408,7 +386,7 @@ type captableOption struct {
 	// Status is the grant's state, e.g. DRAFT, ACTIVE, EXERCISED, EXPIRED or
 	// CANCELLED. Only non-terminal grants dilute the cap table.
 	Status string `json:"status"`
-	// Type is the grant kind, ISO or NSO.
+	// Type is the grant kind: ISO, NSO or RSU.
 	Type string `json:"type"`
 	// VestingYears is the total vesting period in years.
 	VestingYears int64 `json:"vestingYears"`
@@ -550,7 +528,7 @@ type captableRound struct {
 	PricePerShare *float64 `json:"pricePerShare"`
 	// RaisedAmount is how much has been invested so far.
 	RaisedAmount float64 `json:"raisedAmount"`
-	// RoundType is PRICED, SAFE or CONVERTIBLE_NOTE.
+	// RoundType is PRICED, SAFE, CONVERTIBLE or CONVERTIBLE_NOTE.
 	RoundType string `json:"roundType"`
 	// ShareClassID is the class a priced round issues into.
 	ShareClassID *string `json:"shareClassId"`
@@ -591,7 +569,7 @@ type roundRef struct {
 }
 
 // captableRoundInvestment is one cheque into a round, as the round detail carries
-// it. It is a NARROWER row than the flat ledger's: the round is already known from
+// it. It is a NARROWER row than the flat investment list's: the round is already known from
 // the URL, so it names no roundId or shareClassId, and it does carry the comment
 // recorded with the cheque.
 type captableRoundInvestment struct {
@@ -666,7 +644,7 @@ type captableInvestments struct {
 }
 
 // ListInvestments returns the caller org's investments, newest first. It spans
-// every round, so it is the flat ledger of cheques written into the company,
+// every round, so it is the flat list of cheques written into the company,
 // each naming its investor and the round it went into.
 //
 // Only a SuperAdmin or an admin of the org may call it; a member who is neither is
@@ -804,10 +782,9 @@ func (o ops) getSummary(ctx context.Context, _ *cloud.Unit) (*captableSummary, e
 // each op below takes exactly the one path segment its route matched on. That is
 // also why they are typed while the creates are not: there is no body to coerce.
 //
-// Every one answers the same {"success":true} the bundle writes, and refuses
-// through goja.BundleErr — 404 {success,message} for an id this org does not hold, and
-// for a stakeholder also 400 {success,message,errors} when the holder still holds
-// equity. The bytes are the bundle's own either way.
+// Every one answers {"success":true}, and refuses through goja.BundleErr — 404
+// {success,message} for an id this org does not hold, and for a stakeholder also
+// 400 {success,message,errors} when the holder still holds equity.
 
 // captableDeleted is the answer to a successful delete.
 type captableDeleted struct {
@@ -916,8 +893,8 @@ func (o ops) deleteConvertible(ctx context.Context, in *noteRef) (*captableDelet
 	return &out, nil
 }
 
-// The ops above are REGISTERED in captable.go's routes(), beside the untyped
-// relays, so one function shows the whole /v1/captable table and whether each
-// route is typed. cmd/zipdoc resolves a group's prefix by finding its assignment
+// The ops above are REGISTERED in captable.go's routes(), beside the one raw
+// route, so one function shows the whole /v1/captable table and whether each route
+// is typed. cmd/zipdoc resolves a group's prefix by finding its assignment
 // in the SAME file as the registration, which is the other reason the whole table
 // lives there.

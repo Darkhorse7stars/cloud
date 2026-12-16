@@ -57,7 +57,7 @@ func init() {
 			"captableShareClass.participationCapMultiple":      "ParticipationCapMultiple caps participation on liquidation; 0 is uncapped.",
 			"captableShareClass.prefix":                        "Prefix is the certificate prefix, CS for common and PS for preferred.",
 			"captableShareClass.pricePerShare":                 "PricePerShare is the issue price per share.",
-			"captableShareClass.seniority":                     "Seniority orders classes in a liquidation waterfall; higher is more senior.",
+			"captableShareClass.seniority":                     "Seniority is the class's rank in the liquidation order. The cap table records it; it does not compute a waterfall.",
 			"captableShareClass.votesPerShare":                 "VotesPerShare is how many votes one share of this class carries.",
 		},
 	})
@@ -92,7 +92,7 @@ func init() {
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/captable GET /v1/captable/investments", zip.Doc{
-		Description: "Returns the caller org's investments, newest first. It spans\nevery round, so it is the flat ledger of cheques written into the company,\neach naming its investor and the round it went into.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+		Description: "Returns the caller org's investments, newest first. It spans\nevery round, so it is the flat list of cheques written into the company,\neach naming its investor and the round it went into.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
 		Fields: map[string]string{
 			"captableInvestment.amount":          "Amount is the cash invested.",
 			"captableInvestment.date":            "Date is the ISO date of the investment.",
@@ -120,7 +120,7 @@ func init() {
 			"captableOption.stakeholderId":   "StakeholderID is the grantee.",
 			"captableOption.stakeholderName": "StakeholderName is that grantee's name.",
 			"captableOption.status":          "Status is the grant's state, e.g. DRAFT, ACTIVE, EXERCISED, EXPIRED or\nCANCELLED. Only non-terminal grants dilute the cap table.",
-			"captableOption.type":            "Type is the grant kind, ISO or NSO.",
+			"captableOption.type":            "Type is the grant kind: ISO, NSO or RSU.",
 			"captableOption.vestingYears":    "VestingYears is the total vesting period in years.",
 			"captableOptions.data":           "Data is every option grant, newest first.",
 		},
@@ -131,7 +131,7 @@ func init() {
 			"captableEquityPlan.boardApprovalDate":          "BoardApprovalDate is the ISO date the board approved the plan.",
 			"captableEquityPlan.comments":                   "Comments is free-form notes on the plan.",
 			"captableEquityPlan.createdAt":                  "CreatedAt is when the plan was recorded, in unix milliseconds.",
-			"captableEquityPlan.defaultCancellatonBehavior": "DefaultCancellatonBehavior is what happens to cancelled grants, RETIRE or\nRETURN_TO_POOL. The key is spelled as the cap-table wire spells it.",
+			"captableEquityPlan.defaultCancellatonBehavior": "DefaultCancellatonBehavior is what happens to cancelled grants: RETIRE,\nRETURN_TO_POOL, HOLD_AS_CAPITAL_STOCK or DEFINED_PER_PLAN_SECURITY. The key is\nspelled as the cap-table wire spells it.",
 			"captableEquityPlan.id":                         "ID is the equity plan id.",
 			"captableEquityPlan.initialSharesReserved":      "InitialSharesReserved is how many shares the plan reserves.",
 			"captableEquityPlan.name":                       "Name is the plan name, e.g. \"2026 Stock Option Plan\".",
@@ -150,7 +150,7 @@ func init() {
 			"captableRound.preMoneyValuation": "PreMoneyValuation is the pre-money valuation, for a priced round.",
 			"captableRound.pricePerShare":     "PricePerShare is the price per share, for a priced round.",
 			"captableRound.raisedAmount":      "RaisedAmount is how much has been invested so far.",
-			"captableRound.roundType":         "RoundType is PRICED, SAFE or CONVERTIBLE_NOTE.",
+			"captableRound.roundType":         "RoundType is PRICED, SAFE, CONVERTIBLE or CONVERTIBLE_NOTE.",
 			"captableRound.shareClassId":      "ShareClassID is the class a priced round issues into.",
 			"captableRound.status":            "Status is OPEN or CLOSED.",
 			"captableRound.targetAmount":      "TargetAmount is how much the round set out to raise.",
@@ -167,7 +167,7 @@ func init() {
 			"captableRound.preMoneyValuation":         "PreMoneyValuation is the pre-money valuation, for a priced round.",
 			"captableRound.pricePerShare":             "PricePerShare is the price per share, for a priced round.",
 			"captableRound.raisedAmount":              "RaisedAmount is how much has been invested so far.",
-			"captableRound.roundType":                 "RoundType is PRICED, SAFE or CONVERTIBLE_NOTE.",
+			"captableRound.roundType":                 "RoundType is PRICED, SAFE, CONVERTIBLE or CONVERTIBLE_NOTE.",
 			"captableRound.shareClassId":              "ShareClassID is the class a priced round issues into.",
 			"captableRound.status":                    "Status is OPEN or CLOSED.",
 			"captableRound.targetAmount":              "TargetAmount is how much the round set out to raise.",
@@ -216,7 +216,7 @@ func init() {
 			"captableShare.shareClassType":      "ShareClassType is that class's type, COMMON or PREFERRED.",
 			"captableShare.stakeholderId":       "StakeholderID is the holder of the certificate.",
 			"captableShare.stakeholderName":     "StakeholderName is that holder's name.",
-			"captableShare.status":              "Status is ACTIVE or DRAFT.",
+			"captableShare.status":              "Status is ACTIVE, DRAFT, SIGNED or PENDING.",
 			"captableShares.data":               "Data is every issued share certificate, newest first.",
 		},
 	})
@@ -288,7 +288,7 @@ func init() {
 			"captableShareClassAmend.parValue":                      "ParValue is the nominal per-share value on the certificate, in the company's currency.",
 			"captableShareClassAmend.participationCapMultiple":      "ParticipationCapMultiple caps participation after the preference is paid, as a multiple of invested capital. 0 for no cap.",
 			"captableShareClassAmend.pricePerShare":                 "PricePerShare is the issue price for this class, in the company's currency.",
-			"captableShareClassAmend.seniority":                     "Seniority orders liquidation preference: LOWER is more senior, so 1 is paid before 2.",
+			"captableShareClassAmend.seniority":                     "Seniority is the class's rank in the liquidation order. The cap table records it; it does not compute a waterfall.",
 			"captableShareClassAmend.stockholderApprovalDate":       "StockholderApprovalDate is when the stockholders approved it, YYYY-MM-DD.",
 			"captableShareClassAmend.votesPerShare":                 "VotesPerShare is how many votes one share of this class carries. A whole number; 0 for non-voting.",
 			"captableUpdated.message":                               "Message is the human sentence the cap table wrote, e.g. \"Company updated\".",
@@ -329,7 +329,7 @@ func init() {
 			"captableShareClassIn.parValue":                      "ParValue is the nominal per-share value on the certificate, in the company's currency.",
 			"captableShareClassIn.participationCapMultiple":      "ParticipationCapMultiple caps participation after the preference is paid, as a multiple of invested capital. 0 for no cap.",
 			"captableShareClassIn.pricePerShare":                 "PricePerShare is the issue price for this class, in the company's currency.",
-			"captableShareClassIn.seniority":                     "Seniority orders liquidation preference: LOWER is more senior, so 1 is paid before 2.",
+			"captableShareClassIn.seniority":                     "Seniority is the class's rank in the liquidation order. The cap table records it; it does not compute a waterfall.",
 			"captableShareClassIn.stockholderApprovalDate":       "StockholderApprovalDate is when the stockholders approved it, YYYY-MM-DD.",
 			"captableShareClassIn.votesPerShare":                 "VotesPerShare is how many votes one share of this class carries. A whole number; 0 for non-voting.",
 		},
@@ -400,7 +400,7 @@ func init() {
 			"captableRoundIn.name":              "Name is the round's name, e.g. \"Series A\".",
 			"captableRoundIn.preMoneyValuation": "PreMoneyValuation is the company's valuation before the new money. Optional.",
 			"captableRoundIn.pricePerShare":     "PricePerShare is the price investors pay per share. An investment into a round with a price ISSUES the shares it buys; one into a round priced later records the money alone.",
-			"captableRoundIn.roundType":         "RoundType is PRICED, SAFE or CONVERTIBLE.",
+			"captableRoundIn.roundType":         "RoundType is PRICED, SAFE, CONVERTIBLE or CONVERTIBLE_NOTE. Only PRICED takes a share class and a price.",
 			"captableRoundIn.shareClassId":      "ShareClassID is the class investors receive. It must name a class of THIS company.",
 			"captableRoundIn.targetAmount":      "TargetAmount is how much the round aims to raise, in the company's currency.",
 		},
@@ -457,7 +457,7 @@ func init() {
 			"captableShareIn.capitalContribution": "CapitalContribution is cash paid for the shares. Optional.",
 			"captableShareIn.certificateId":       "CertificateID is the certificate number. It must be UNIQUE within the company; reusing one is refused 409.",
 			"captableShareIn.cliffYears":          "CliffYears is how long before ANY of the grant vests. A whole number; 0 for no cliff.",
-			"captableShareIn.companyLegends":      "CompanyLegends are the restrictive legends printed on the certificate.\n\nA LIST, and it must be sent as one: the bundle substitutes an EMPTY list for\nanything that is not an array, so a single string would be accepted and\nsilently discarded — the certificate issued with no legends and nothing\nreporting it.",
+			"captableShareIn.companyLegends":      "CompanyLegends are the restrictive legends printed on the certificate.\n\nA LIST, and it must be sent as one: the engine substitutes an EMPTY list for\nanything that is not an array, so a single string would be accepted and\nsilently discarded — the certificate issued with no legends and nothing\nreporting it.",
 			"captableShareIn.debtCancelled":       "DebtCancelled is debt forgiven as consideration. Optional.",
 			"captableShareIn.ipContribution":      "IPContribution is intellectual property assigned as consideration, valued in the company's currency. Optional.",
 			"captableShareIn.issueDate":           "IssueDate is when the shares were issued, YYYY-MM-DD.",
@@ -486,7 +486,7 @@ func init() {
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/captable POST /v1/captable/stakeholders", zip.Doc{
-		Description: "Builds a zip handler that dispatches a fixed bundle route. readBody\ncontrols whether the JSON request body is decoded and passed as req.body.",
+		Description: "Builds a zip handler that runs one named engine route. readBody controls\nwhether the JSON request body is decoded and passed to it.",
 	})
 	zip.Describe("hanzo.ai/cloud/apps/captable PUT /v1/captable/company", zip.Doc{
 		Description: "Sets the caller org's company name and incorporation details.\nThe name is required; the three incorporation fields are optional and each is\nstored as empty when omitted, so a call that sends only a name CLEARS them.\nThe company row itself is seeded when the tenant's store first opens, so this\nnever creates one.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",

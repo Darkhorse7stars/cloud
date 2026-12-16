@@ -1,32 +1,31 @@
 package captable
 
-// writes_test.go is the wire proof for the three BODY-CARRYING routes typed in
-// this pass: PUT /company, PATCH /stakeholders/:id and POST /rounds/:id/close.
+// writes_test.go is the wire proof for the three BODY-CARRYING routes whose bodies
+// are made only of text fields: PUT /company, PATCH /stakeholders/:id and
+// POST /rounds/:id/close.
 //
 // The proof does not trust a recorded golden. Each case is sent BOTH ways in the
 // same order — through the typed HTTP route on one tenant, and by dispatching the
-// same bundle route with the same body straight on ANOTHER tenant's store, which
-// is byte for byte what the untyped relay's dispatch() did — and the two answers
-// are compared on status, Content-Type and body. Two tenants rather than one
-// because closing a round is not idempotent: the second attempt is a 404, so the
-// two arms need their own copies of the state.
+// same engine route with the same body straight on ANOTHER tenant's store — and the
+// two answers are compared on status, Content-Type and body. Two tenants rather
+// than one because closing a round is not idempotent: the second attempt is a 404,
+// so the two arms need their own copies of the state.
 //
 // The cases are chosen to be exactly the ones a NARROWER Go type would have got
 // wrong:
 //
-//   - a JSON number where the bundle reads an optString (`{"incorporationType":5}`)
-//     is a 200 that stores "5"; a *string field would have refused it with a 400,
-//     which is the route accepting LESS;
-//   - a JSON number where the bundle reads a reqString (`{"name":123}`) is the
-//     BUNDLE's 400 {success,message,errors}; a *string field would have failed in
-//     zip's decoder and answered {status,code,error} instead, losing the `errors`
-//     list a client renders;
-//   - `null` versus an absent key on a partial update: the bundle clears the
+//   - a JSON number where the engine reads an optional string
+//     (`{"incorporationType":5}`) is a 200 that stores "5"; a *string field would
+//     have refused it with a 400, which is the route accepting LESS;
+//   - a JSON number where the engine reads a required string (`{"name":123}`) is
+//     the engine's 400 {success,message,errors}; a *string field would have failed
+//     in zip's decoder and answered {status,code,error} instead, losing the
+//     `errors` list a client renders;
+//   - `null` versus an absent key on a partial update: the engine clears the
 //     column for one and leaves it alone for the other, a distinction a pointer
 //     field cannot carry (encoding/json nils a pointer for null WITHOUT calling
 //     UnmarshalJSON);
-//   - a body that is not an object at all, which the relay handed to the bundle's
-//     asObj as `{}`.
+//   - a body that is not an object at all, which the engine reads as `{}`.
 
 import (
 	"context"
@@ -45,56 +44,56 @@ import (
 	"zap-proto.io/zip"
 )
 
-// bundleWrite runs a bundle route WITH a body straight on the tenant's store,
-// decoding the caller's bytes exactly as the untyped relay's dispatch() did, so
-// it re-derives the pre-typing answer on every run.
-func bundleWrite(t *testing.T, org, route string, params map[string]string, raw string) (int, []byte) {
+// engineWrite runs an engine route WITH a body straight on the tenant's store,
+// decoding the caller's bytes as the raw route does, so it re-derives the engine's
+// own answer on every run.
+func engineWrite(t *testing.T, org, route string, params map[string]string, raw string) (int, []byte) {
 	t.Helper()
 	var body any
 	if raw != "" {
-		// The relay refused malformed JSON before the bundle ever saw it, so a
-		// case that is not JSON is a bug in the case, not a wire fact.
+		// A body that is not JSON never reaches the engine, so a case that is not
+		// JSON is a bug in the case, not a wire fact.
 		if err := json.Unmarshal([]byte(raw), &body); err != nil {
-			t.Fatalf("bundleWrite %s: case body is not JSON: %v", route, err)
+			t.Fatalf("engineWrite %s: case body is not JSON: %v", route, err)
 		}
 	}
 	resp, err := mounted.State.host.Dispatch(context.Background(), org, goja.BaseRequest{
 		Route: route, Params: params, Body: body,
 	})
 	if err != nil {
-		t.Fatalf("bundle dispatch %s: %v", route, err)
+		t.Fatalf("engine dispatch %s: %v", route, err)
 	}
 	return resp.Status, resp.Body
 }
 
 // bothWays sends one raw body through the typed route on typedOrg and through the
-// bundle on bundleOrg, and reports the typed answer after proving the two agree.
+// engine on engineOrg, and reports the typed answer after proving the two agree.
 func bothWays(t *testing.T, app *zip.App, method, path, typedOrg string,
-	route string, params map[string]string, bundleOrg, raw string) (int, []byte) {
+	route string, params map[string]string, engineOrg, raw string) (int, []byte) {
 	t.Helper()
-	wantStatus, want := bundleWrite(t, bundleOrg, route, params, raw)
+	wantStatus, want := engineWrite(t, engineOrg, route, params, raw)
 	gotStatus, got, ct := probe(t, app, method, path, typedOrg, json.RawMessage(raw))
 	if gotStatus != wantStatus {
-		t.Fatalf("%s %s with %s: typed answered %d, the relay answered %d\n typed:  %s\n relay:  %s",
+		t.Fatalf("%s %s with %s: typed answered %d, the engine answered %d\n typed:  %s\n engine: %s",
 			method, path, raw, gotStatus, wantStatus, got, want)
 	}
 	if string(got) != string(want) {
-		t.Fatalf("%s %s with %s is not byte-identical to the relay\n typed:  %s\n relay:  %s",
+		t.Fatalf("%s %s with %s is not byte-identical to the engine\n typed:  %s\n engine: %s",
 			method, path, raw, got, want)
 	}
 	if ct == "" {
 		t.Fatalf("%s %s sent no Content-Type", method, path)
 	}
-	// A refusal is the bundle's own envelope under the bare application/json the
-	// relay sent; a 2xx goes out through zip's typed writer, which adds a charset.
-	if gotStatus/100 != 2 && ct != bundleJSON {
-		t.Fatalf("%s %s moved the refusal Content-Type: %q, want %q", method, path, ct, bundleJSON)
+	// A refusal is the engine's own envelope under the bare application/json; a 2xx
+	// goes out through zip's typed writer, which adds a charset.
+	if gotStatus/100 != 2 && ct != envelopeJSON {
+		t.Fatalf("%s %s moved the refusal Content-Type: %q, want %q", method, path, ct, envelopeJSON)
 	}
 	return gotStatus, got
 }
 
-// TestTypedCompanyUpdateIsByteIdenticalToTheRelay pins PUT /v1/captable/company.
-func TestTypedCompanyUpdateIsByteIdenticalToTheRelay(t *testing.T) {
+// TestTypedCompanyUpdateIsByteIdenticalToTheEngine pins PUT /v1/captable/company.
+func TestTypedCompanyUpdateIsByteIdenticalToTheEngine(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := mountApp(t)
 
@@ -104,15 +103,15 @@ func TestTypedCompanyUpdateIsByteIdenticalToTheRelay(t *testing.T) {
 			want int
 		}{
 			{"every field", `{"name":"Renamed Inc","incorporationType":"C_CORP","incorporationCountry":"US","incorporationState":"DE"}`, http.StatusOK},
-			{"a number where the bundle reads an optString", `{"name":"Coerced","incorporationType":5}`, http.StatusOK},
-			{"a bool where the bundle reads an optString", `{"name":"Coerced","incorporationState":true}`, http.StatusOK},
+			{"a number where the engine reads an optional string", `{"name":"Coerced","incorporationType":5}`, http.StatusOK},
+			{"a bool where the engine reads an optional string", `{"name":"Coerced","incorporationState":true}`, http.StatusOK},
 			{"only the required name, which clears the rest", `{"name":"Only Name"}`, http.StatusOK},
 			{"explicit nulls on the optional fields", `{"name":"Nulled","incorporationType":null,"incorporationState":null}`, http.StatusOK},
 			{"an unknown key is ignored", `{"name":"Extra","unknownKey":{"deep":1}}`, http.StatusOK},
 			{"no name at all", `{}`, http.StatusBadRequest},
 			{"an empty name", `{"name":""}`, http.StatusBadRequest},
-			{"a number where the bundle reads a reqString", `{"name":123}`, http.StatusBadRequest},
-			{"a bool where the bundle reads a reqString", `{"name":true}`, http.StatusBadRequest},
+			{"a number where the engine reads a required string", `{"name":123}`, http.StatusBadRequest},
+			{"a bool where the engine reads a required string", `{"name":true}`, http.StatusBadRequest},
 			{"a null name", `{"name":null}`, http.StatusBadRequest},
 			{"a body that is not an object", `[1,2]`, http.StatusBadRequest},
 			{"a bare scalar body", `"nope"`, http.StatusBadRequest},
@@ -125,10 +124,10 @@ func TestTypedCompanyUpdateIsByteIdenticalToTheRelay(t *testing.T) {
 				if code != c.want {
 					t.Fatalf("want %d, got %d (%s)", c.want, code, body)
 				}
-				// Non-vacuity: a 400 here must be the bundle's validation envelope,
+				// Non-vacuity: a 400 here must be the engine's validation envelope,
 				// which carries the `errors` list zip's own has nowhere to put.
 				if code == http.StatusBadRequest && !strings.Contains(string(body), `"errors"`) {
-					t.Fatalf("the 400 is not the bundle's validation envelope: %s", body)
+					t.Fatalf("the 400 is not the engine's validation envelope: %s", body)
 				}
 			})
 		}
@@ -155,7 +154,7 @@ func TestTypedCompanyUpdateIsByteIdenticalToTheRelay(t *testing.T) {
 	})
 }
 
-// addHolder writes one stakeholder through the UNTYPED relay and returns its id.
+// addHolder writes one stakeholder through the raw route and returns its id.
 func addHolder(t *testing.T, app *zip.App, org, email string) string {
 	t.Helper()
 	code, body := req(t, app, http.MethodPost, "/v1/captable/stakeholders", org, map[string]any{
@@ -183,9 +182,9 @@ func addHolder(t *testing.T, app *zip.App, org, email string) string {
 	return ""
 }
 
-// TestTypedStakeholderPatchIsByteIdenticalToTheRelay pins
+// TestTypedStakeholderPatchIsByteIdenticalToTheEngine pins
 // PATCH /v1/captable/stakeholders/:id.
-func TestTypedStakeholderPatchIsByteIdenticalToTheRelay(t *testing.T) {
+func TestTypedStakeholderPatchIsByteIdenticalToTheEngine(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := mountApp(t)
 		const email = "ada@example.com"
@@ -235,8 +234,8 @@ func TestTypedStakeholderPatchIsByteIdenticalToTheRelay(t *testing.T) {
 }
 
 // TestStakeholderPatchDistinguishesNullFromAbsent is the semantic proof of the
-// scalar carrier: on a PARTIAL update the bundle keys on `!== undefined`, so an
-// absent key must leave the column alone while an explicit null must clear it.
+// scalar carrier: on a PARTIAL update the engine keys on whether the key is
+// present, so an absent key must leave the column alone while an explicit null must clear it.
 // A pointer field would collapse the two — encoding/json nils a pointer for a
 // JSON null without calling UnmarshalJSON — and this is the test that fails if
 // anyone makes these fields pointers.
@@ -285,7 +284,7 @@ func TestStakeholderPatchDistinguishesNullFromAbsent(t *testing.T) {
 	})
 }
 
-// addOpenRound writes one OPEN round through the UNTYPED relay and returns its id.
+// addOpenRound writes one OPEN round through the raw route and returns its id.
 func addOpenRound(t *testing.T, app *zip.App, org, name string) string {
 	t.Helper()
 	code, body := req(t, app, http.MethodPost, "/v1/captable/rounds", org, map[string]any{
@@ -303,10 +302,10 @@ func addOpenRound(t *testing.T, app *zip.App, org, name string) string {
 	return created.ID
 }
 
-// TestTypedRoundCloseIsByteIdenticalToTheRelay pins
+// TestTypedRoundCloseIsByteIdenticalToTheEngine pins
 // POST /v1/captable/rounds/:id/close. Each case needs a FRESH open round in both
 // tenants, because closing one is not idempotent.
-func TestTypedRoundCloseIsByteIdenticalToTheRelay(t *testing.T) {
+func TestTypedRoundCloseIsByteIdenticalToTheEngine(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := mountApp(t)
 
@@ -319,7 +318,7 @@ func TestTypedRoundCloseIsByteIdenticalToTheRelay(t *testing.T) {
 			{"no date at all, which means today", `{}`, http.StatusOK},
 			{"an empty date, which also means today", `{"closeDate":""}`, http.StatusOK},
 			{"a null date, which also means today", `{"closeDate":null}`, http.StatusOK},
-			{"a number where the bundle reads an optDateString", `{"closeDate":20260101}`, http.StatusOK},
+			{"a number where the engine reads an optional date", `{"closeDate":20260101}`, http.StatusOK},
 			{"an unparsed string is stored as sent", `{"closeDate":"not-a-date"}`, http.StatusOK},
 			{"a body that is not an object", `[1,2]`, http.StatusOK},
 			{"a null body", `null`, http.StatusOK},
@@ -334,7 +333,7 @@ func TestTypedRoundCloseIsByteIdenticalToTheRelay(t *testing.T) {
 				if code != c.want {
 					t.Fatalf("case %d: want %d, got %d (%s)", i, c.want, code, body)
 				}
-				// Closing the SAME round again is the bundle's 404, both ways.
+				// Closing the SAME round again is the engine's 404, both ways.
 				code, body = bothWays(t, app, http.MethodPost, "/v1/captable/rounds/"+acme+"/close", "acme",
 					"rounds.close", map[string]string{"id": globex}, "globex", c.body)
 				if code != http.StatusNotFound {
@@ -362,11 +361,10 @@ func TestTypedRoundCloseIsByteIdenticalToTheRelay(t *testing.T) {
 	})
 }
 
-// TestTypedWritesKeepTheBodyCap pins the 413 the relay answered for a body over
-// maxBody. A typed op never sees the request, so the size is recorded in the
-// input's own UnmarshalJSON and read back AFTER the tenant is resolved — which is
-// what keeps a 403 ahead of a 413 for a caller that has both problems, the order
-// the relay used.
+// TestTypedWritesKeepTheBodyCap pins the 413 answered for a body over maxBody. A
+// typed op never sees the request, so the size is recorded in the input's own
+// UnmarshalJSON and read back AFTER the tenant is resolved — which is what keeps a
+// 403 ahead of a 413 for a caller that has both problems.
 func TestTypedWritesKeepTheBodyCap(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := mountApp(t)
@@ -423,11 +421,11 @@ func TestScalarCarriesEveryJSONToken(t *testing.T) {
 		"nulled":  goja.Scalar(`null`),
 	})
 	if err != nil {
-		t.Fatalf("bundleBody: %v", err)
+		t.Fatalf("Body: %v", err)
 	}
 	obj, ok := body.(map[string]any)
 	if !ok {
-		t.Fatalf("bundleBody should build an object, got %T", body)
+		t.Fatalf("Body should build an object, got %T", body)
 	}
 	if _, found := obj["absent"]; found {
 		t.Fatalf("a zero scalar must contribute no key: %v", obj)
@@ -587,7 +585,7 @@ func TestTypedWritesAddressThroughArgumentsAlone(t *testing.T) {
 		t.Fatalf("%s with no id must not resolve a round — the discriminator is dead", closer)
 	}
 
-	// The body reached the bundle too, not just the address: the patch above set
+	// The body reached the engine too, not just the address: the patch above set
 	// Paris through the arguments object alone.
 	_, body := req(t, app, http.MethodGet, "/v1/captable/stakeholders", "acme", nil)
 	var rows []captableStakeholder

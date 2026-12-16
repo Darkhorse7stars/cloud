@@ -227,8 +227,8 @@ func migrate(ctx context.Context, tx *sql.Tx, _ dialect.Dialect) error {
 }
 
 // seedCompany is the NewBase OnOpen hook: it ensures the tenant's cap-table
-// company row exists (id == the validated tenant), so the bundle's companyId
-// always resolves. The name defaults to the tenant and is renamed via
+// company row exists (id == the validated tenant), so every company_id foreign
+// reference resolves. The name defaults to the tenant and is renamed via
 // PUT /v1/captable/company. ON CONFLICT DO NOTHING makes it idempotent across
 // reopens.
 func seedCompany(ctx context.Context, tenant string, db *sql.DB) error {

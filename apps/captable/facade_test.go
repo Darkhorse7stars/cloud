@@ -11,8 +11,8 @@ import (
 )
 
 // mountForFacade mounts captable on a bare app so the package global `mounted` is
-// set and the in-proc facade can dispatch against the real goja bundle + per-tenant
-// Base — the same host the HTTP handlers use.
+// set and the in-proc facade can dispatch against the real engine + per-tenant
+// store — the same host the HTTP handlers use.
 func mountForFacade(t *testing.T) {
 	t.Helper()
 	app := zip.New(zip.Config{Logger: luxlog.New("test")})
@@ -24,7 +24,7 @@ func mountForFacade(t *testing.T) {
 	t.Cleanup(func() { _ = Shutdown(nil) })
 }
 
-// TestFacadeSeedAndRound proves the in-proc facade drives the real bundle: set
+// TestFacadeSeedAndRound proves the in-proc facade drives the real engine: set
 // incorporation, add founders, create a share class, issue shares, record a round —
 // and that the computed cap table reflects the issuance. This is the exact path
 // Hanzo Company's genesis + fundraising flows take.

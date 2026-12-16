@@ -25,7 +25,7 @@ func compose(app *zip.App) { app.Use(cloud.Bridge()) }
 // mountApp builds a bare zip.App (no SanitizeIdentity middleware, so X-Org-Id +
 // X-User-Id are trusted verbatim — the standard cloud leaf test harness) and
 // mounts the captable leaf on it. This exercises the REAL HTTP path: routing →
-// body decode → principal gate → NewBase dispatch → per-tenant Base → response,
+// body decode → principal gate → engine → per-tenant store → response,
 // the same path the live binary serves under CLOUD_ENABLE=captable.
 func mountApp(t *testing.T) *zip.App {
 	t.Helper()
@@ -45,10 +45,10 @@ func req(t *testing.T, app *zip.App, method, path, org string, body any) (int, [
 	return code, b
 }
 
-// probe is req plus the response's Content-Type. The relay wire includes that
-// header — the bundle's own envelopes go out under the bare `application/json`,
-// fiber's typed JSON writer adds `; charset=utf-8` — so a test that pins the
-// refusal wire has to be able to read it.
+// probe is req plus the response's Content-Type. The wire includes that header —
+// the engine's own envelopes go out under the bare `application/json`, fiber's
+// typed JSON writer adds `; charset=utf-8` — so a test that pins the refusal wire
+// has to be able to read it.
 func probe(t *testing.T, app *zip.App, method, path, org string, body any) (int, []byte, string) {
 	t.Helper()
 	var r io.Reader
@@ -66,7 +66,7 @@ func probe(t *testing.T, app *zip.App, method, path, org string, body any) (int,
 		rq.Header.Set("X-User-IsOrgAdmin", "true") // the org's owner administers it
 	}
 	// A generous timeout: fiber's 1s default is too tight for the in-memory harness
-	// under an occasional GC / cold-sqlite pause (the goja dispatch does real DB
+	// under an occasional GC / cold-sqlite pause (the engine does real DB
 	// work), which would flake this suite.
 	resp, err := app.Test(rq, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
 	if err != nil {
@@ -79,7 +79,7 @@ func probe(t *testing.T, app *zip.App, method, path, org string, body any) (int,
 
 // TestHTTPEndToEnd is the wire proof of the full captable fold over Base: the
 // principal gate, stakeholder create→read-back, security issuance reflected in
-// the computed cap table, the bundle's OWN 404 (not a proxy 502), and
+// the computed cap table, the engine's OWN 404 (not a proxy 502), and
 // cross-tenant isolation.
 func TestHTTPEndToEnd(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
@@ -90,13 +90,13 @@ func TestHTTPEndToEnd(t *testing.T) {
 			t.Fatalf("no-org GET want 401, got %d", code)
 		}
 
-		// A missing round → the BUNDLE's own 404 JSON (a proxy would 502).
+		// A missing round → the engine's own 404 JSON (a proxy would 502).
 		code, body := req(t, app, http.MethodGet, "/v1/captable/rounds/does-not-exist", "acme", nil)
 		if code != http.StatusNotFound {
 			t.Fatalf("missing round want 404, got %d (%s)", code, body)
 		}
 		if !strings.Contains(string(body), "round not found") {
-			t.Fatalf("expected the bundle's own 404 body, got %s", body)
+			t.Fatalf("expected the engine's own 404 body, got %s", body)
 		}
 
 		// Create a stakeholder, then read it back.
