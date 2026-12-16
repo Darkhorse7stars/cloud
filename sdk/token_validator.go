@@ -134,10 +134,14 @@ func (t *TokenValidator) Validate(raw string) (VerifiedIdentity, error) {
 	if err != nil {
 		return VerifiedIdentity{}, err
 	}
-	// A confined token (confined.go) is never a session: every caller of this
-	// mints or admits one, and a session reaches far more than model calls.
+	// A confined token (confined.go) or forge-reader token (forge_reader.go) is
+	// never a session: every caller of this mints or admits one, and a session
+	// reaches far more than model calls or read-only git/artifact reads.
 	if claims.confined {
 		return VerifiedIdentity{}, fmt.Errorf("a token delegated for model calls is not a session")
+	}
+	if claims.forgeReader {
+		return VerifiedIdentity{}, fmt.Errorf("a forge-reader token is not a session")
 	}
 	id := VerifiedIdentity{
 		Owner:     claims.Owner,

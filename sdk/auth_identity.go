@@ -97,6 +97,11 @@ type idClaims struct {
 	// (confined.go): a delegated token, which reaches model calls and nothing else.
 	// Read like acted, from the verified claims; nothing decodes into it.
 	confined bool
+	// forgeReader is whether the verified token is a restricted read-only Forge
+	// source/package identity (forge_reader.go), which reaches only read-only
+	// git/artifact routes and is denied everywhere else (billing, CI, KMS, IAM,
+	// doors). Read from verified claims; nothing decodes into it.
+	forgeReader bool
 	// agent is who acts FOR the subject when nobody is impersonating them: act.sub
 	// of a delegated token (the deployment that runs the person's work) or of an
 	// org key's as() token. Recorded beside the subject wherever the act is, never
@@ -613,7 +618,7 @@ func appPrincipal(c *idClaims) bool {
 // admin mints exercise that member's grants. A confined token (confined.go) holds
 // nothing either: it was delegated for model calls, and a secret is not one.
 func holderOf(c *idClaims) (holder, client string) {
-	if c == nil || c.acted || c.confined || c.TokenType != "access-token" || c.subjectOrg != "" {
+	if c == nil || c.acted || c.confined || c.forgeReader || c.TokenType != "access-token" || c.subjectOrg != "" {
 		return "", ""
 	}
 	client = strings.TrimSpace(c.Azp)
@@ -822,6 +827,7 @@ func (v *Boundary) validate(raw string) (*idClaims, error) {
 	}
 	a := actorOf(raw)
 	c := &idClaims{Claims: *claims, acted: a.acted}
+	c.forgeReader = isForgeReader(c)
 	if a.acted && !a.imp {
 		c.agent = a.sub
 	}
