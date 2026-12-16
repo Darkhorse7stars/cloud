@@ -1,0 +1,116 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestClassify(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		denied     []string
+		reviewed   []string
+		permitted  []string
+	}{
+		{"agpl", "GNU AFFERO GENERAL PUBLIC LICENSE\nVersion 3, 19 November 2007", []string{"AGPL"}, nil, nil},
+		{"gpl", "GNU GENERAL PUBLIC LICENSE\nVersion 3", []string{"GPL"}, nil, nil},
+		{"lgpl names itself and not the gpl", "GNU LESSER GENERAL PUBLIC LICENSE\n... the GNU General Public License ...", []string{"LGPL"}, nil, nil},
+		{"sspl", "Server Side Public License\nVERSION 1", []string{"SSPL"}, nil, nil},
+		{"busl", "Business Source License 1.1", []string{"BUSL"}, nil, nil},
+		{"lux is reviewed, not denied", "Lux Ecosystem License\nVersion 1.2", nil, []string{"Lux"}, nil},
+		{"mit", "MIT License\n\nPermission is hereby granted, free of charge, to any person", nil, nil, []string{"MIT"}},
+		{"apache", "Apache License\n Version 2.0, January 2004", nil, nil, []string{"Apache-2.0"}},
+		{"bsd", "Redistribution and use in source and binary forms, with or without", nil, nil, []string{"BSD"}},
+		{"dual", "Licensed under either of Apache License, Version 2.0 or Permission is hereby granted, free of charge", nil, nil, []string{"Apache-2.0", "MIT"}},
+		{"isc wrapped across a line", "Permission to use, copy, modify, and distribute this software for any\npurpose with or without fee", nil, nil, []string{"ISC"}},
+		{"short dual statement", "Licensed under either of MIT (https://opensource.org/licenses/MIT) or\nApache-2.0 (https://www.apache.org/licenses/LICENSE-2.0) at your option.", nil, nil, []string{"MIT-or-Apache-2.0"}},
+		{"nothing", "all rights reserved", nil, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, r, p := classify([]byte(tc.text))
+			if !slices.Equal(d, tc.denied) || !slices.Equal(r, tc.reviewed) || !slices.Equal(p, tc.permitted) {
+				t.Fatalf("denied %v reviewed %v permitted %v; want %v %v %v", d, r, p, tc.denied, tc.reviewed, tc.permitted)
+			}
+		})
+	}
+}
+
+func TestReadModule(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m, err := read("x/none", "v1", dir)
+	if err != nil || m.verdict() != "" || m.note() != "no license file" {
+		t.Fatalf("empty module: verdict %q note %q %v; a missing license is reviewed, not denied", m.verdict(), m.note(), err)
+	}
+	write("LICENSE", "custom terms nobody recognizes")
+	if m, _ = read("x/odd", "v1", dir); m.verdict() != "" || m.note() != "unrecognized license" {
+		t.Fatalf("odd license: verdict %q note %q", m.verdict(), m.note())
+	}
+	write("LICENSE-MIT", "Permission is hereby granted, free of charge")
+	write("LICENSE-APACHE", "Apache License\nVersion 2.0")
+	if m, _ = read("x/dual", "v1", dir); m.verdict() != "" || m.note() != "" || !slices.Equal(m.Permitted, []string{"Apache-2.0", "MIT"}) {
+		t.Fatalf("dual license: verdict %q note %q %v", m.verdict(), m.note(), m.Permitted)
+	}
+	write("COPYING", "GNU AFFERO GENERAL PUBLIC LICENSE")
+	if m, _ = read("x/agpl", "v1", dir); m.verdict() != "AGPL" {
+		t.Fatalf("a module carrying the AGPL must be denied even beside a permissive file: %q", m.verdict())
+	}
+}
+
+func TestAllowFile(t *testing.T) {
+	got, err := parseAllow(strings.NewReader("# standing exceptions\n\nx/mod a reason\n"), "license.allow")
+	if err != nil || got["x/mod"] != "a reason" {
+		t.Fatalf("parseAllow: %v %v", got, err)
+	}
+	if _, err := parseAllow(strings.NewReader("x/mod\n"), "license.allow"); err == nil {
+		t.Fatal("an exception without a reason must be refused")
+	}
+}
+
+func TestSources(t *testing.T) {
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	put := func(rel, text string) {
+		t.Helper()
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("init", "-q")
+	put("a/clean.go", "package a\n")
+	put("b/COPYING", "GNU AFFERO GENERAL PUBLIC LICENSE\nVersion 3")
+	put("c/header.ts", "// SPDX-License-Identifier: AGPL-3.0-or-later\n")
+	put("cmd/license/fixture.txt", "GNU AFFERO GENERAL PUBLIC LICENSE")
+	put("untracked/x.txt", "GNU AFFERO GENERAL PUBLIC LICENSE")
+	run("add", "a", "b", "c", "cmd")
+
+	hits, scanned, err := sources(dir, []string{"cmd/license"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"b/COPYING", "c/header.ts"}
+	if !slices.Equal(hits, want) || scanned != 3 {
+		t.Fatalf("hits %v scanned %d; want %v and 3 (skipped and untracked files are not read)", hits, scanned, want)
+	}
+}

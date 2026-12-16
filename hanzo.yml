@@ -20,6 +20,12 @@ test:
         GONOSUMDB='github.com/luxfi/*,github.com/zap-proto/*,zap-proto.io/*,github.com/hanzoai/*,hanzo.ai/*,github.com/hanzozt/*' \
         CGO_ENABLED=0 go build ./...
       GOENV=off GOWORK=off CGO_ENABLED=0 go vet ./...
+  - name: license
+    run: |
+      set -euo pipefail
+      export GOWORK=off CGO_ENABLED=0
+      go test ./cmd/license
+      go run ./cmd/license ./cmd/cloud ./plugin/...
   - name: generated-current
     run: |
       set -euo pipefail

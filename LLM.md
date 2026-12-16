@@ -51,6 +51,8 @@ make hooks    # git config core.hooksPath .githooks (public-only pre-push guard)
 4. **Fail-Closed External Integrations**: Optional sibling services (`S3_*`, `HANZO_DNS_URL`, `CODE_EXEC_UPSTREAM`, `CLOUD_AI_BASE_URL`, `CLOUD_AI_ZAP_ADDR`) report 503 clearly when unconfigured rather than faking success.
 5. **Public-Only Repository Guard**: `.githooks/pre-push` enforces that `github.com/hanzoai/cloud` carries zero commits from non-public remotes and zero non-public Go module imports (`Apache-2.0 OR MIT`).
 
+6. **License Gate**: `go run ./cmd/license ./cmd/cloud ./plugin/...` (the `license` step of `hanzo.yml`) reads the license text at the root of every module the shipped binaries link and scans tracked files for the AGPL. AGPL, SSPL, BUSL, GPL and LGPL fail the build; a module with no license, an unreadable one, or the Lux Ecosystem License is printed as REVIEW on every run. `license.allow` excuses a denied module by name with a reason and prints it marked ALLOWED; there is no entry for the AGPL. Cap Table, Data Room and eSign (`apps/captable`, `apps/dataroom`, `apps/esign`) are native Go over `goja.NewBase` with no bundle (a store-only host: `Tx` on the tenant's own store); no module of the closure is AGPL.
+
 ## sdk: the shared framework
 
 `sdk/` (package `cloud`, import `github.com/hanzoai/cloud/sdk`) is the framework every app is built on: the identity boundary, the op-invoke rule, metering, audit, the per-org stores, `Plugin`/`Router`/`Deps`. It names an interface for each fact a host supplies and ships a local default; the host registers its answers once, at start, through `cloud.SetHooks`, and a process that registers nothing is a standalone process with no host. The private build imports this package: one framework, one source.
