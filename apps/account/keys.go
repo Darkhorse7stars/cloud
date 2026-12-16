@@ -48,6 +48,7 @@ import (
 	aipeer "hanzo.ai/cloud/client/ai"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
+	"hanzo.ai/cloud/sdk/iam"
 	"hanzo.ai/cloud/sdk/plane"
 	"zap-proto.io/zip"
 )
@@ -648,6 +649,13 @@ func (o ops) editKey(ctx context.Context, in *keyEdit) (*apiKey, error) {
 	return &out, nil
 }
 
+// revokeBackoffs bounds transient retry waits when IAM answers 5xx or drops the
+// connection during API key revocation. Var so tests can override to fast waits.
+var revokeBackoffs = []time.Duration{
+	150 * time.Millisecond,
+	300 * time.Millisecond,
+}
+
 // RevokeKey revokes exactly one API key, by id. Every other key keeps working.
 // The key stays listed as revoked, with who revoked it and when, and can never be
 // used again. IAM refuses it at once; cloud caches a resolved key for up to 60
@@ -678,12 +686,65 @@ func (o ops) revokeKey(ctx context.Context, in *keyRef) (*apiKey, error) {
 			return nil, err
 		}
 	}
-	got, err := o.s.State.iam.putKey(t.c.Context(), k.Owner, k.Name, row)
+	got, err := o.putRevokeWithRetry(t, k, row, now)
 	if err != nil {
 		return nil, iamFailed(err, "could not revoke API key "+k.Name)
 	}
 	out := view(got, now)
 	return &out, nil
+}
+
+// putRevokeWithRetry retries transient IAM 5xx / transport failures on an
+// idempotent key revocation. If a retry receives 409 Conflict (because an earlier
+// attempt committed before its response was lost, or a concurrent revoke won), it
+// re-reads the key from IAM and succeeds if the row is already revoked.
+func (o ops) putRevokeWithRetry(t keyTeam, k userKey, row map[string]any, now time.Time) (userKey, error) {
+	reqCtx := t.c.Context()
+	var lastErr error
+	for attempt := 0; ; attempt++ {
+		got, err := o.s.State.iam.putKey(reqCtx, k.Owner, k.Name, row)
+		if err == nil {
+			return got, nil
+		}
+		lastErr = err
+
+		// A 409 Conflict on a revoke can mean a previous attempt committed before
+		// returning 5xx/EOF, or a concurrent revoke succeeded. Verify in IAM and
+		// treat an already-revoked row as success.
+		if errors.Is(err, iam.ErrConflict) {
+			if fresh, ferr := o.recheckRevoked(t, k.Owner, k.Name, now); ferr == nil {
+				return fresh, nil
+			}
+			return userKey{}, err
+		}
+
+		// Other 4xx refusals are permanent; do not retry.
+		var r refusal
+		if errors.As(err, &r) {
+			return userKey{}, err
+		}
+		if attempt >= len(revokeBackoffs) {
+			return userKey{}, fmt.Errorf("retryable: %w", lastErr)
+		}
+		select {
+		case <-reqCtx.Done():
+			return userKey{}, fmt.Errorf("retryable: %w", lastErr)
+		case <-time.After(revokeBackoffs[attempt]):
+		}
+	}
+}
+
+func (o ops) recheckRevoked(t keyTeam, owner, name string, now time.Time) (userKey, error) {
+	keys, err := o.s.State.iam.orgKeys(t.c.Context(), owner, cloud.CallerBearer(t.c))
+	if err != nil {
+		return userKey{}, err
+	}
+	for _, k := range keys {
+		if k.Name == name && statusOf(k, now) == statusRevoked {
+			return k, nil
+		}
+	}
+	return userKey{}, iam.ErrNotFound
 }
 
 // audited records an admin revoking key k, which belongs to someone else.

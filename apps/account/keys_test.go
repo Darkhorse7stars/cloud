@@ -5,8 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -829,4 +833,114 @@ func TestKeys_RevokingAnotherPersonsKeyNeedsTheAuditTrail(t *testing.T) {
 	if code, _ := call(t, app, http.MethodDelete, "/v1/account/keys/"+bob.ID, "bob", "acme", ""); code != http.StatusOK || f.works(bob.Key) {
 		t.Fatalf("bob revoking his own key: %d", code)
 	}
+}
+
+// Transient IAM 500s during revocation are retried; if a prior attempt committed
+// before its response was lost and the retry sees 409, cloud verifies the key is
+// revoked and answers 200. Persistent 500s surface IAM's zip detail clearly.
+func TestKeys_RevokeRetriesTransientIAM500AndReconcilesCommit(t *testing.T) {
+	prev := revokeBackoffs
+	revokeBackoffs = []time.Duration{time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { revokeBackoffs = prev })
+
+	t.Run("recovers after transient 500", func(t *testing.T) {
+		f := newFakeIAM()
+		upstream := f.server(t)
+		u, _ := url.Parse(upstream.URL)
+		proxy := httputil.NewSingleHostReverseProxy(u)
+		var putCalls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+				if putCalls.Add(1) == 1 {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusInternalServerError)
+					_, _ = w.Write([]byte(`{"code":"internal","detail":"sql: connection reset by peer"}`))
+					return
+				}
+			}
+			proxy.ServeHTTP(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		app := mountApp(t, srv.URL, "hanzo-console", "s3cr3t")
+		k := created(t)(call(t, app, http.MethodPost, "/v1/account/keys", "alice", "acme", `{"name":"ci"}`))
+		code, body := call(t, app, http.MethodDelete, "/v1/account/keys/"+k.ID, "alice", "acme", "")
+		if code != http.StatusOK {
+			t.Fatalf("expected retry to succeed, got %d (%s)", code, body)
+		}
+		if putCalls.Load() != 2 {
+			t.Fatalf("expected 2 PUT attempts, got %d", putCalls.Load())
+		}
+		if f.works(k.Key) {
+			t.Fatal("revoked key still works")
+		}
+	})
+
+	t.Run("reconciles when first attempt committed before 500", func(t *testing.T) {
+		f := newFakeIAM()
+		upstream := f.server(t)
+		u, _ := url.Parse(upstream.URL)
+		proxy := httputil.NewSingleHostReverseProxy(u)
+		var putCalls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+				if putCalls.Add(1) == 1 {
+					// Forward to upstream so IAM commits the revoke, then drop the response with 500.
+					rec := httptest.NewRecorder()
+					proxy.ServeHTTP(rec, r)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+			}
+			proxy.ServeHTTP(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		app := mountApp(t, srv.URL, "hanzo-console", "s3cr3t")
+		k := created(t)(call(t, app, http.MethodPost, "/v1/account/keys", "alice", "acme", `{"name":"ci"}`))
+		code, body := call(t, app, http.MethodDelete, "/v1/account/keys/"+k.ID, "alice", "acme", "")
+		if code != http.StatusOK {
+			t.Fatalf("expected 409 reconcile to succeed, got %d (%s)", code, body)
+		}
+		var got apiKey
+		mustJSON(t, body, &got)
+		if got.Status != statusRevoked {
+			t.Fatalf("expected status revoked, got %+v", got)
+		}
+		if f.works(k.Key) {
+			t.Fatal("revoked key still works")
+		}
+	})
+
+	t.Run("surfaces zip detail and retryable hint on persistent 500", func(t *testing.T) {
+		f := newFakeIAM()
+		upstream := f.server(t)
+		u, _ := url.Parse(upstream.URL)
+		proxy := httputil.NewSingleHostReverseProxy(u)
+		var putCalls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+				putCalls.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"code":"internal","detail":"sql: remaining connection slots are reserved"}`))
+				return
+			}
+			proxy.ServeHTTP(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		app := mountApp(t, srv.URL, "hanzo-console", "s3cr3t")
+		k := created(t)(call(t, app, http.MethodPost, "/v1/account/keys", "alice", "acme", `{"name":"ci"}`))
+		code, body := call(t, app, http.MethodDelete, "/v1/account/keys/"+k.ID, "alice", "acme", "")
+		if code != http.StatusServiceUnavailable {
+			t.Fatalf("want 503, got %d (%s)", code, body)
+		}
+		if putCalls.Load() != 3 {
+			t.Fatalf("expected 3 PUT attempts, got %d", putCalls.Load())
+		}
+		if !strings.Contains(string(body), "remaining connection slots are reserved") || !strings.Contains(string(body), "retryable") {
+			t.Fatalf("expected IAM zip detail and retryable hint, got %s", body)
+		}
+	})
 }

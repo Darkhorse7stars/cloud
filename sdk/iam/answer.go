@@ -63,9 +63,11 @@ func Answer(status int, raw []byte) (json.RawMessage, error) {
 // bare status only when it said nothing.
 func message(env envelope, raw []byte, status int) string {
 	var alt struct {
-		Error string `json:"error"`
-		Msg   string `json:"msg"`
+		Error   string `json:"error"`
+		Detail  string `json:"detail"`
+		Message string `json:"message"`
+		Msg     string `json:"msg"`
 	}
 	_ = json.Unmarshal(raw, &alt)
-	return cmp.Or(env.Msg, alt.Error, alt.Msg, fmt.Sprintf("iam status %d", status))
+	return cmp.Or(env.Msg, alt.Error, alt.Detail, alt.Message, alt.Msg, fmt.Sprintf("iam status %d", status))
 }
