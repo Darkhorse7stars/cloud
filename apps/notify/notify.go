@@ -392,10 +392,17 @@ func deliverWith(ctx context.Context, n notifier, channel, subject, body, text s
 // sendReal resolves the provider, constructs it from credentials, and delivers
 // synchronously. Returns the provider service name it used (for the audit log).
 //
+// With no provider pinned, a message to one recipient goes to the org's next account
+// when one refuses it (sendNext). A pinned send uses the account it names, and one to
+// several recipients a single account, since some may already have received it.
+//
 // text is an email's plain-text part, sent beside the HTML body by a provider that
 // carries one (every email provider wired here does); empty sends the body alone.
 // A provider that carries none still delivers the HTML, which holds every word.
 func (s *service) sendReal(ctx context.Context, org, channel, provider string, to []string, subject, body, text string, headers map[string]string) (svc, id string, err error) {
+	if provider == "" && len(to) == 1 {
+		return s.sendNext(ctx, org, channel, to[0], subject, body, text, headers)
+	}
 	svc, n, err := s.openProvider(ctx, org, channel, provider, to)
 	if err != nil {
 		return svc, "", err
@@ -431,13 +438,13 @@ type numbered interface {
 // channel whose providers are all unconfigured for this org, are both refused
 // rather than attempted.
 func (s *service) pick(ctx context.Context, org, channel string) (string, error) {
-	candidates := forChannel(ntypes.Channel(channel))
+	candidates := accounts(ntypes.Channel(channel))
 	if len(candidates) == 0 {
 		return "", fmt.Errorf("notify: channel %q is not served by any provider in the cloud fold", channel)
 	}
-	for _, p := range candidates {
-		if hasKeys(s.creds(ctx, org, p.ID), p.Needs...) {
-			return p.ID, nil
+	for _, addr := range candidates {
+		if hasKeys(s.creds(ctx, org, addr), providerOf(addr).Needs...) {
+			return addr, nil
 		}
 	}
 	return "", fmt.Errorf("notify: no %s provider configured for org %q", channel, org)

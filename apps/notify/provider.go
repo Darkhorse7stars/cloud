@@ -74,7 +74,7 @@ func register(p *provider) {
 // keysFor is the KMS key set for one provider — empty for a name nobody registered,
 // so an unknown provider reads no credentials at all.
 func keysFor(svc string) []string {
-	if p, ok := providers[svc]; ok {
+	if p := providerOf(svc); p != nil {
 		return p.Keys
 	}
 	return nil
@@ -96,8 +96,8 @@ func forChannel(channel ntypes.Channel) []*provider {
 // open builds the delivering client for one send. It fails CLOSED twice: a provider
 // nobody registered, and one whose required credentials are not all present.
 func open(svc string, c map[string]string, to []string) (notifier, error) {
-	p, ok := providers[svc]
-	if !ok {
+	p := providerOf(svc)
+	if p == nil {
 		return nil, fmt.Errorf("notify: provider %q not wired in the cloud fold", svc)
 	}
 	if !hasKeys(c, p.Needs...) {

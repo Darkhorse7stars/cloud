@@ -12,6 +12,9 @@ package notify
 // sets one here, where the key is held to the set its provider reads, and never
 // through /v1/kms/secrets.
 //
+// :provider is an account address: the provider's id for the org's first account
+// with it, and twilio-2 or twilio-3 for the next ones (account.go).
+//
 // Neither op answers a value. Which keys are set is a name listing, and
 // GET /v1/kms/secrets?path=/notify/<provider> answers it to an admin of the org.
 
@@ -140,14 +143,14 @@ func (s *service) steward(ctx context.Context) (string, error) {
 // send will look for it.
 func credentialOf(provider, key string) (string, string, error) {
 	provider, key = strings.TrimSpace(provider), strings.TrimSpace(key)
-	p, ok := providers[provider]
-	if !ok {
+	p := providerOf(provider)
+	if p == nil {
 		return "", "", zip.ErrNotFound(fmt.Sprintf("notify: no provider %q", provider))
 	}
 	if !slices.Contains(p.Keys, key) {
 		return "", "", zip.ErrBadRequest(fmt.Sprintf("notify: %s reads %s", p.ID, strings.Join(p.Keys, ", ")))
 	}
-	return p.ID, key, nil
+	return provider, key, nil
 }
 
 // credentialRef is where one credential is sealed — the ref creds reads it from.
