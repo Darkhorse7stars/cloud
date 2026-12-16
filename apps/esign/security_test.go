@@ -359,9 +359,9 @@ func TestHealthOnlyWhenBlobsOrMasterMissing(t *testing.T) {
 			var b = tc.blobs
 			var err error
 			if b == nil {
-				err = useWith(app, cloud.Deps{MasterKey: tc.master}, nil)
+				err = useWith(app, cloud.Deps{MasterKey: tc.master}, nil, nil)
 			} else {
-				err = useWith(app, cloud.Deps{MasterKey: tc.master}, b)
+				err = useWith(app, cloud.Deps{MasterKey: tc.master}, b, nil)
 			}
 			if err != nil {
 				t.Fatalf("useWith: %v", err)

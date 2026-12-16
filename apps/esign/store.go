@@ -984,12 +984,17 @@ func (o ops) doSendDocument(ctx context.Context, org string, in *esignSendIn) (*
 		return nil, errResp(http.StatusBadRequest, err.Error())
 	}
 
-	var out esignLinks
+	var (
+		out     esignLinks
+		sent    *docRow
+		signers []recipientRow // the signing recipients, in the order of out.Recipients
+	)
 	err := o.tx(ctx, org, func(tx *sql.Tx) error {
 		doc, err := loadDocRow(ctx, tx, in.ID)
 		if err != nil {
 			return err
 		}
+		sent = doc
 		if doc.status != "DRAFT" && doc.status != "PENDING" {
 			return errResp(http.StatusConflict, "document cannot be sent in status "+doc.status)
 		}
@@ -1036,6 +1041,7 @@ func (o ops) doSendDocument(ctx context.Context, org string, in *esignSendIn) (*
 				SigningPath: "/v1/esign/o/" + org + "/sign/" + r.token,
 				Token:       r.token,
 			})
+			signers = append(signers, r)
 		}
 
 		now := time.Now().UnixMilli()
@@ -1074,6 +1080,8 @@ func (o ops) doSendDocument(ctx context.Context, org string, in *esignSendIn) (*
 	if err != nil {
 		return nil, err
 	}
+	// The send is committed. Delivery reports on each link and changes nothing.
+	o.deliver(ctx, org, sent, signers, out.Recipients)
 	return &out, nil
 }
 

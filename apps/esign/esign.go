@@ -23,6 +23,8 @@ type state struct {
 	blobs  object.Blobs   // PDF byte storage (tenant-scoped under esign/<TenantSegment>/)
 	signer *signer        // pdfcpu stamping + x509/PKCS#7 PDF sealing
 	index  *tokenIndex    // cross-tenant blinded signing-token routing index
+	mail   mailer         // delivers each signer's invitation; nil when the deployment sends no mail
+	page   string         // the signing page a signer's link opens; "" when the deployment has none
 }
 
 // mounted is the active service so shutdown can release the per-tenant stores.
@@ -42,14 +44,14 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	if app == nil {
 		return errors.New("esign: nil app")
 	}
-	return useWith(app, deps, cloud.S3(luxlog.Default()))
+	return useWith(app, deps, cloud.S3(luxlog.Default()), notifyMail)
 }
 
 // useWith wires the /v1/esign/* surface onto app per HIP-0106. Constructs the
 // value directly (cloud.NewBase) — this subsystem keeps a package global for the
 // Shutdown hook and opens a per-tenant SQL store pool + PKI signer from
 // cloud.DataDir().
-func useWith(app cloud.Router, deps cloud.Deps, s3 object.Blobs) error {
+func useWith(app cloud.Router, deps cloud.Deps, s3 object.Blobs, mail mailer) error {
 	if cloud.DataDir() == "" {
 		return fmt.Errorf("esign.Use:  empty DataDir")
 	}
@@ -68,7 +70,7 @@ func useWith(app cloud.Router, deps cloud.Deps, s3 object.Blobs) error {
 	// registered on the second. Health therefore cannot be registered on its own
 	// group ahead of the rest — it is declared with them, and declare serves it
 	// ALONE when the document plane could not be opened.
-	s, err := open(deps, s3)
+	s, err := open(deps, s3, mail)
 	if err != nil {
 		return err
 	}
@@ -93,7 +95,7 @@ func useWith(app cloud.Router, deps cloud.Deps, s3 object.Blobs) error {
 //   - no token index. It is what resolves a signing token to its tenant, and
 //     resolving is what has to happen before any per-tenant store is touched.
 //     Without it the only alternative is trusting the caller's own org segment.
-func open(deps cloud.Deps, s3 object.Blobs) (*cloud.Service[state], error) {
+func open(deps cloud.Deps, s3 object.Blobs, mail mailer) (*cloud.Service[state], error) {
 	if s3 == nil {
 		luxlog.Default().Error("no object store — PDF byte storage unavailable; serving /v1/esign/health only")
 		return nil, nil
@@ -101,6 +103,10 @@ func open(deps cloud.Deps, s3 object.Blobs) (*cloud.Service[state], error) {
 	sg, err := newSigner(cloud.DataDir(), cloud.Env())
 	if err != nil {
 		return nil, fmt.Errorf("esign.Use:  signer: %w", err)
+	}
+	page, err := signingPage()
+	if err != nil {
+		return nil, fmt.Errorf("esign.Use:  %w", err)
 	}
 	// The per-tenant store pool: an encrypted SQLite file per org, or a schema on
 	// hanzo-sql when CLOUD_SQL_DSN is set, opened lazily and migrated with schema.go
@@ -121,13 +127,14 @@ func open(deps cloud.Deps, s3 object.Blobs) (*cloud.Service[state], error) {
 	}
 	s := &cloud.Service[state]{
 		Base:  cloud.NewBase(deps, "esign"),
-		State: state{host: host, blobs: s3, signer: sg, index: index},
+		State: state{host: host, blobs: s3, signer: sg, index: index, mail: mail, page: page},
 	}
 	s.Log.Info("esign mounted in-process (native Go + per-tenant Base)",
 		"prefix", "/v1/esign",
 		"brand", cloud.Brand(),
 		"env", cloud.Env(),
 		"signer_cn", sg.cert.Subject.CommonName,
+		"signing_page", page,
 	)
 	return s, nil
 }

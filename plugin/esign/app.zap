@@ -253,15 +253,19 @@ interface esign {
     # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
     # refused 403.
     post_esign_documents_by_id_recipients(req: esignRecipientIn) returns (rep: esignInvite)
-    # Sends the document out and answers each signer's link.
-    # It moves the document from DRAFT to PENDING and answers the signing tokens — one
-    # per signing recipient, with the path to hand them — which is how the links reach
-    # the people who must sign. Nothing is emailed by this call; delivering the links
-    # is the caller's.
+    # Sends the document out, mails each signer their link, and answers
+    # every link.
+    # It moves the document from DRAFT to PENDING, emails each signing recipient an
+    # invitation to their signing page on the org's own mail provider, and answers the
+    # signing tokens — one per signing recipient — with whether each mail was
+    # delivered. Delivery is best effort: a mail that fails is reported on its
+    # recipient (delivered false, error saying why) and never undoes the send or holds
+    # back a link, so the answer always carries every link to pass on yourself.
     # It refuses to send an unsignable document: no recipients at all is a 400, and so
     # is any signing recipient with no fields to fill, named in the error. Re-sending
-    # an already-pending document is allowed and re-issues the same links rather than
-    # restarting anything; a completed document is a 409, and an unknown one a 404.
+    # an already-pending document is allowed and re-issues the same links, mailing
+    # each signer who has not yet signed again, rather than restarting anything; a
+    # completed document is a 409, and an unknown one a 404.
     # The send is recorded on the audit trail.
     # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
     # refused 403.

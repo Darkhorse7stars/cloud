@@ -28737,8 +28737,8 @@ components:
           type: string
         message:
           description: |-
-            Message is the covering message stored with the document; null when none was
-            given. Nothing in this surface sends it.
+            Message is the covering message stored with the document and mailed in each
+            signer's invitation; null when none was given.
           type: string
         recipients:
           description: |-
@@ -28965,8 +28965,23 @@ components:
       type: object
     esign.esignLink:
       properties:
+        delivered:
+          description: |-
+            Delivered is whether the invitation email was handed to the org's mail
+            provider for this signer. It says the provider took it, not that it was
+            read. False when the mail failed or was not attempted, and error says why;
+            the link is still valid and yours to pass on.
+          type: boolean
         email:
-          description: Email is the address this link is meant for.
+          description: Email is the address this link is meant for, and the one it
+            was mailed to.
+          type: string
+        error:
+          description: |-
+            Error is why the invitation was not delivered — no mail provider configured
+            for the org, the provider's refusal, no signing page for the deployment, or
+            the signer having already signed. Null when it was delivered. A failure here
+            never undoes the send.
           type: string
         recipientId:
           description: RecipientID is the recipient the link identifies.
@@ -28978,8 +28993,15 @@ components:
           type: string
         signingPath:
           description: |-
-            SigningPath is the tail of the address to send them, relative to wherever the
-            signing page is served.
+            SigningPath is the signer's API path: the address the signing page itself
+            calls, relative to the API host.
+          type: string
+        signingUrl:
+          description: |-
+            SigningURL is the address of the signing page for this signer — the link that
+            is mailed. It is the deployment's signing page (CLOUD_SIGN_URL, else the
+            brand console's /sign) with the org and the token as the o and t parameters.
+            Null when the deployment has no signing page.
           type: string
         token:
           description: |-
@@ -28994,8 +29016,8 @@ components:
           type: string
         recipients:
           description: |-
-            Recipients is one link per signing recipient. Nothing is emailed by this
-            call; delivering the links is the caller's.
+            Recipients is one link per signing recipient, each with whether its
+            invitation email was delivered.
           items:
             $ref: '#/components/schemas/esign.esignLink'
           type: array
@@ -29097,8 +29119,8 @@ components:
       properties:
         email:
           description: |-
-            Email is where the signing link is meant to go, lower-cased on the way in.
-            Required.
+            Email is where the signing link is mailed when the document is sent,
+            lower-cased on the way in. Required.
         name:
           description: |-
             Name is the recipient's display name, also the fallback a NAME field is
@@ -29206,8 +29228,8 @@ components:
             so a document here can be matched to a record in your system. Optional.
         message:
           description: |-
-            Message is the covering message carried with the document. Optional, and like
-            the subject it is stored rather than sent.
+            Message is the covering note in the invitation email, above the link.
+            Optional. It is set as text, never as markup.
         pdfBase64:
           description: |-
             PdfBase64 is the document itself, base64-encoded; a `data:` URL prefix is
@@ -29221,9 +29243,8 @@ components:
             else reads as PARALLEL, and the choice is fixed for the document's life.
         subject:
           description: |-
-            Subject is the covering subject line carried with the document. Optional, and
-            nothing in this surface emails it — delivering the signing links is the
-            caller's.
+            Subject is the subject line of the invitation email each signer is sent when
+            the document goes out. Optional; the default is "Please sign:" and the title.
         title:
           description: |-
             Title is the document's name, shown to every recipient and used to build the
@@ -131462,17 +131483,21 @@ paths:
   /v1/esign/documents/{id}/send:
     post:
       description: |-
-        Sends the document out and answers each signer's link.
+        Sends the document out, mails each signer their link, and answers
+        every link.
 
-        It moves the document from DRAFT to PENDING and answers the signing tokens — one
-        per signing recipient, with the path to hand them — which is how the links reach
-        the people who must sign. Nothing is emailed by this call; delivering the links
-        is the caller's.
+        It moves the document from DRAFT to PENDING, emails each signing recipient an
+        invitation to their signing page on the org's own mail provider, and answers the
+        signing tokens — one per signing recipient — with whether each mail was
+        delivered. Delivery is best effort: a mail that fails is reported on its
+        recipient (delivered false, error saying why) and never undoes the send or holds
+        back a link, so the answer always carries every link to pass on yourself.
 
         It refuses to send an unsignable document: no recipients at all is a 400, and so
         is any signing recipient with no fields to fill, named in the error. Re-sending
-        an already-pending document is allowed and re-issues the same links rather than
-        restarting anything; a completed document is a 409, and an unknown one a 404.
+        an already-pending document is allowed and re-issues the same links, mailing
+        each signer who has not yet signed again, rather than restarting anything; a
+        completed document is a 409, and an unknown one a 404.
         The send is recorded on the audit trail.
 
         Only a SuperAdmin or an admin of the org may call it; a member who is neither is
@@ -131498,7 +131523,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/problem-details'
           description: refused
-      summary: Sends the document out and answers each signer's link.
+      summary: Sends the document out, mails each signer their link, and answers every
+        link.
       tags:
       - esign
       x-app: esign

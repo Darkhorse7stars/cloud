@@ -99,12 +99,19 @@ func mountAt(t *testing.T, dataDir string) *zip.App {
 	return mountOn(t, dataDir, newMemVFS())
 }
 
+// mountOn mounts with a mailer that only records, so no test reaches a mail
+// provider. The tests of delivery itself mount with their own (mountWith).
 func mountOn(t *testing.T, dataDir string, vfs *memVFS) *zip.App {
+	t.Helper()
+	return mountWith(t, dataDir, vfs, (&outbox{}).mail)
+}
+
+func mountWith(t *testing.T, dataDir string, vfs *memVFS, mail mailer) *zip.App {
 	t.Helper()
 	_ = Shutdown(nil) // reset process-global state between tests
 	app := zip.New(zip.Config{Logger: luxlog.New("test")})
 	t.Setenv("CLOUD_DATA_DIR", dataDir)
-	if err := useWith(app, cloud.Deps{MasterKey: testMaster}, vfs); err != nil {
+	if err := useWith(app, cloud.Deps{MasterKey: testMaster}, vfs, mail); err != nil {
 		t.Fatalf("Use:  %v", err)
 	}
 	t.Cleanup(func() { _ = Shutdown(nil) })

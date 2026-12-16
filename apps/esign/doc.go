@@ -21,6 +21,13 @@
 // The audit trail records who did what, when, and from which address (the one the
 // platform's proxy-trust rules resolve, never a header the caller wrote).
 //
+// DELIVERY. Sending a document mails each signing recipient their link on the org's
+// own notify credential (deliver.go): the platform's signing page — the brand
+// console's /sign, or CLOUD_SIGN_URL — with the org and the token as the o and t
+// parameters. It is best effort: the send is committed before any mail is attempted,
+// a mail that fails is reported on its recipient (delivered, error) and undoes
+// nothing, and every link is in the answer either way.
+//
 // TENANCY. Owner routes (/v1/esign/documents/*) resolve the tenant from the
 // validated cloud principal, never a client header, and admit only the platform's
 // Admin scope (cloud.Admin: a SuperAdmin, or an admin of that org) — a member who

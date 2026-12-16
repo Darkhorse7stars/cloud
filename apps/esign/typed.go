@@ -194,12 +194,11 @@ type esignUploadIn struct {
 	// ExternalID is your own identifier for this document, stored and echoed back
 	// so a document here can be matched to a record in your system. Optional.
 	ExternalID goja.Scalar `json:"externalId,omitempty" url:"-"`
-	// Subject is the covering subject line carried with the document. Optional, and
-	// nothing in this surface emails it — delivering the signing links is the
-	// caller's.
+	// Subject is the subject line of the invitation email each signer is sent when
+	// the document goes out. Optional; the default is "Please sign:" and the title.
 	Subject goja.Scalar `json:"subject,omitempty" url:"-"`
-	// Message is the covering message carried with the document. Optional, and like
-	// the subject it is stored rather than sent.
+	// Message is the covering note in the invitation email, above the link.
+	// Optional. It is set as text, never as markup.
 	Message goja.Scalar `json:"message,omitempty" url:"-"`
 	// SigningOrder chooses PARALLEL — the default, where everyone may sign at once
 	// — or SEQUENTIAL, where each signer waits for the ones ahead of them. Anything
@@ -222,8 +221,8 @@ type esignRecipientIn struct {
 	// ID is the draft to add them to. It is the path segment, kept out of the body
 	// so a body naming another document cannot redirect the write.
 	ID string `json:"-" url:"id"`
-	// Email is where the signing link is meant to go, lower-cased on the way in.
-	// Required.
+	// Email is where the signing link is mailed when the document is sent,
+	// lower-cased on the way in. Required.
 	Email goja.Scalar `json:"email,omitempty" url:"-"`
 	// Name is the recipient's display name, also the fallback a NAME field is
 	// filled with when they leave it blank. Optional.
@@ -471,8 +470,8 @@ type esignDocument struct {
 	Fields []esignField `json:"fields"`
 	// ID is the document id.
 	ID string `json:"id"`
-	// Message is the covering message stored with the document; null when none was
-	// given. Nothing in this surface sends it.
+	// Message is the covering message stored with the document and mailed in each
+	// signer's invitation; null when none was given.
 	Message *string `json:"message"`
 	// Recipients is everyone on the document, ordered by signing order and then by
 	// when they were added — which is also the order a SEQUENTIAL document enforces.
@@ -532,18 +531,34 @@ type esignPlacement struct {
 	Type string `json:"type"`
 }
 
-// esignLink is one signer's way in: the token, and the path to hand them.
+// esignLink is one signer's way in: the token, the address of their signing page,
+// and whether the invitation reached them.
 type esignLink struct {
-	// Email is the address this link is meant for.
+	// Delivered is whether the invitation email was handed to the org's mail
+	// provider for this signer. It says the provider took it, not that it was
+	// read. False when the mail failed or was not attempted, and error says why;
+	// the link is still valid and yours to pass on.
+	Delivered bool `json:"delivered"`
+	// Email is the address this link is meant for, and the one it was mailed to.
 	Email string `json:"email"`
+	// Error is why the invitation was not delivered — no mail provider configured
+	// for the org, the provider's refusal, no signing page for the deployment, or
+	// the signer having already signed. Null when it was delivered. A failure here
+	// never undoes the send.
+	Error *string `json:"error"`
 	// RecipientID is the recipient the link identifies.
 	RecipientID string `json:"recipientId"`
 	// Role is their role — only a SIGNER or an APPROVER gets a link, because only
 	// they are asked to act.
 	Role string `json:"role"`
-	// SigningPath is the tail of the address to send them, relative to wherever the
-	// signing page is served.
+	// SigningPath is the signer's API path: the address the signing page itself
+	// calls, relative to the API host.
 	SigningPath string `json:"signingPath"`
+	// SigningURL is the address of the signing page for this signer — the link that
+	// is mailed. It is the deployment's signing page (CLOUD_SIGN_URL, else the
+	// brand console's /sign) with the org and the token as the o and t parameters.
+	// Null when the deployment has no signing page.
+	SigningURL *string `json:"signingUrl"`
 	// Token is the crypto-random signing capability. It is the entire credential,
 	// so treat it as a secret and give each one only to the recipient it names.
 	Token string `json:"token"`
@@ -553,8 +568,8 @@ type esignLink struct {
 type esignLinks struct {
 	// ID is the document that went out.
 	ID string `json:"id"`
-	// Recipients is one link per signing recipient. Nothing is emailed by this
-	// call; delivering the links is the caller's.
+	// Recipients is one link per signing recipient, each with whether its
+	// invitation email was delivered.
 	Recipients []esignLink `json:"recipients"`
 	// Status is PENDING — the state a sent document is in until every signer has
 	// finished.
@@ -812,17 +827,21 @@ func (o ops) addField(ctx context.Context, in *esignFieldIn) (*esignPlacement, e
 	return o.doAddField(ctx, org, in)
 }
 
-// SendDocument sends the document out and answers each signer's link.
+// SendDocument sends the document out, mails each signer their link, and answers
+// every link.
 //
-// It moves the document from DRAFT to PENDING and answers the signing tokens — one
-// per signing recipient, with the path to hand them — which is how the links reach
-// the people who must sign. Nothing is emailed by this call; delivering the links
-// is the caller's.
+// It moves the document from DRAFT to PENDING, emails each signing recipient an
+// invitation to their signing page on the org's own mail provider, and answers the
+// signing tokens — one per signing recipient — with whether each mail was
+// delivered. Delivery is best effort: a mail that fails is reported on its
+// recipient (delivered false, error saying why) and never undoes the send or holds
+// back a link, so the answer always carries every link to pass on yourself.
 //
 // It refuses to send an unsignable document: no recipients at all is a 400, and so
 // is any signing recipient with no fields to fill, named in the error. Re-sending
-// an already-pending document is allowed and re-issues the same links rather than
-// restarting anything; a completed document is a 409, and an unknown one a 404.
+// an already-pending document is allowed and re-issues the same links, mailing
+// each signer who has not yet signed again, rather than restarting anything; a
+// completed document is a 409, and an unknown one a 404.
 // The send is recorded on the audit trail.
 //
 // Only a SuperAdmin or an admin of the org may call it; a member who is neither is
