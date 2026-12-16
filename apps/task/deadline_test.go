@@ -62,7 +62,7 @@ func mountAt(t *testing.T, forgeURL string, b time.Duration) *zip.App {
 
 	identity = map[string]client.Email{}
 	serveIdentity(t)
-	t.Setenv("CLOUD_FORGE_HOST", forgeURL)
+	t.Setenv("CLOUD_FACTORY_HOST", forgeURL)
 	app := zip.New(zip.Config{Logger: luxlog.New("test")})
 	compose(app)
 	sharedKey(t)

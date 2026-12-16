@@ -226,22 +226,23 @@ func (s *Source) Client(ctx context.Context, kms Secrets, domain string) (*Clien
 	return c, nil
 }
 
-// Host is the forge a deployment with this API host talks to.
+// Host is the Factory API host a deployment with this API host talks to.
 //
 // It is the SIBLING of the deployment's own API host, through the one derivation
-// of it. A literal "git.hanzo.ai" at a call site is what makes a white-labelled
-// deployment (lux.network, zoo.ngo) read another brand's forge.
+// of it (factory.<apex>, e.g. factory.hanzo.ai). A literal "factory.hanzo.ai"
+// at a call site is what makes a white-labelled deployment (lux.network, zoo.ngo)
+// read another brand's Factory.
 //
-// CLOUD_FORGE_HOST overrides it for the deployment whose forge genuinely is not
-// that sibling — a developer box, or a migration running against a staging
-// forge. An override, not the source.
+// CLOUD_FACTORY_HOST overrides it for the deployment whose Factory genuinely is
+// not that sibling — a developer box, or a migration running against a staging
+// Factory. An override, not the source.
 //
-// Exported because the host is a fact about the forge that outlived the client:
-// a receiver of the forge's own deliveries has no client to ask, and it needs
+// Exported because the host is a fact about Factory that outlived the client:
+// a receiver of Factory's own deliveries has no client to ask, and it needs
 // the host to say where a push arrived FROM. Two derivations of one host is how
 // a mirror ends up unable to recognise its own echo.
 func Host(domain string) string {
-	if h := strings.TrimSpace(os.Getenv("CLOUD_FORGE_HOST")); h != "" {
+	if h := strings.TrimSpace(os.Getenv("CLOUD_FACTORY_HOST")); h != "" {
 		return h
 	}
 	return brand.Sibling(domain, Name)

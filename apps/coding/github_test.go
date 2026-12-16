@@ -125,7 +125,7 @@ func (r *rig) serve(t *testing.T) {
 		}
 	}))
 	t.Cleanup(fg.Close)
-	t.Setenv("CLOUD_FORGE_HOST", fg.URL)
+	t.Setenv("CLOUD_FACTORY_HOST", fg.URL)
 	forge.Invalidate()
 	t.Cleanup(forge.Invalidate)
 

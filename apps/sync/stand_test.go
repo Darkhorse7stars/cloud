@@ -303,7 +303,7 @@ func newStand(t *testing.T, owner string) *stand {
 	}))
 	t.Cleanup(srv.Close)
 	s.URL = srv.URL
-	t.Setenv("CLOUD_FORGE_HOST", srv.URL)
+	t.Setenv("CLOUD_FACTORY_HOST", srv.URL)
 	// The upstream stand and this one both live on loopback, which the SSRF gate
 	// refuses.
 	admitHosts(t, "127.0.0.1")

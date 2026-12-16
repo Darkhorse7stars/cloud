@@ -89,11 +89,11 @@ func servesForge(t *testing.T, h http.Handler) string {
 	t.Helper()
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	// CLOUD_FORGE_HOST is the documented override for a deployment whose forge is
-	// not the sibling of its own domain — a developer box, a staging forge, and
+	// CLOUD_FACTORY_HOST is the documented override for a deployment whose Factory is
+	// not the sibling of its own domain — a developer box, a staging Factory, and
 	// this. The held credential is dropped either side so no test is answered by
-	// the forge another one stood up.
-	t.Setenv("CLOUD_FORGE_HOST", srv.URL)
+	// the Factory another one stood up.
+	t.Setenv("CLOUD_FACTORY_HOST", srv.URL)
 	forge.Invalidate()
 	t.Cleanup(forge.Invalidate)
 

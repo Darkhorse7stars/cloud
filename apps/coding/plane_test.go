@@ -97,11 +97,11 @@ func serveForge(t *testing.T, p *peers) {
 	// A fresh Source per test: the production one holds its credential for five
 	// minutes, and a test that inherited another test's forge would pass for the
 	// wrong reason.
-	// CLOUD_FORGE_HOST is the documented override for a deployment whose forge is
-	// not the sibling of its own domain — a developer box, a staging forge, and
+	// CLOUD_FACTORY_HOST is the documented override for a deployment whose Factory is
+	// not the sibling of its own domain — a developer box, a staging Factory, and
 	// this. The held credential is dropped either side so no test is answered by
-	// the forge another one stood up.
-	t.Setenv("CLOUD_FORGE_HOST", srv.URL)
+	// the Factory another one stood up.
+	t.Setenv("CLOUD_FACTORY_HOST", srv.URL)
 	forge.Invalidate()
 	t.Cleanup(forge.Invalidate)
 }

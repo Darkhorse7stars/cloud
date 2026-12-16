@@ -21,12 +21,12 @@ import (
 // re-derives it from upstream docs.
 const API = "/v1"
 
-// Name is what the forge answers to among the sibling hosts a deployment owns,
-// for brand.Sibling(domain, forge.Name) — the ONE derivation of the forge host
-// from the deployment's own domain. Spelling "git.hanzo.ai" into a config is
-// what makes a white-labelled deployment (lux.network, zoo.ngo) talk to another
-// brand's forge.
-const Name = "git"
+// Name is what Factory answers to among the sibling hosts a deployment owns,
+// for brand.Sibling(domain, forge.Name) — the ONE derivation of the Factory host
+// from the deployment's own domain (e.g. factory.hanzo.ai). Spelling
+// "factory.hanzo.ai" into a config is what makes a white-labelled deployment
+// (lux.network, zoo.ngo) talk to another brand's Factory.
+const Name = "factory"
 
 // page is the forge's max page size for a paginated list. Fixed by the server;
 // asking for more returns this many anyway.

@@ -50,7 +50,7 @@ func mountMinted(t *testing.T, f *stubForge, kind principal.Kind) *zip.App {
 	t.Helper()
 	identity = map[string]client.Email{}
 	serveIdentity(t)
-	t.Setenv("CLOUD_FORGE_HOST", f.URL)
+	t.Setenv("CLOUD_FACTORY_HOST", f.URL)
 	app := zip.New(zip.Config{Logger: luxlog.New("test")})
 	app.Use(zip.H(func(c *zip.Ctx) error {
 		if u := c.Header("X-User-Id"); u != "" {

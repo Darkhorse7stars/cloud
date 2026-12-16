@@ -537,7 +537,7 @@ func TestStart_AMadeWorkspaceFallsBackToGitHubWhenOwnerMatches(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(emptyForge.Close)
-	t.Setenv("CLOUD_FORGE_HOST", emptyForge.URL)
+	t.Setenv("CLOUD_FACTORY_HOST", emptyForge.URL)
 	forge.Invalidate()
 
 	ctx := zip.WithCaller(context.Background(), zip.Caller{Org: "valerypetrov", User: "sub-valery"})

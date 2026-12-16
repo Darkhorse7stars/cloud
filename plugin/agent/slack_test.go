@@ -186,7 +186,7 @@ func bringUp(t *testing.T) *deployment {
 	t.Cleanup(cloud.ResetPlane)
 
 	d := &deployment{slack: &room{}, sandbox: newPods(t), forge: newForge(t)}
-	t.Setenv("CLOUD_FORGE_HOST", d.forge.srv.URL)
+	t.Setenv("CLOUD_FACTORY_HOST", d.forge.srv.URL)
 	forge.Invalidate()
 	t.Cleanup(forge.Invalidate)
 

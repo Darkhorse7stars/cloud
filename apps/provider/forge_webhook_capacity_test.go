@@ -43,7 +43,7 @@ func deliverQueued(t *testing.T, launch func(context.Context, cloud.JobEvent) (s
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	t.Setenv("CLOUD_FORGE_HOST", srv.URL)
+	t.Setenv("CLOUD_FACTORY_HOST", srv.URL)
 	forge.Invalidate()
 	t.Cleanup(forge.Invalidate)
 	cloud.RegisterRunner(launch)

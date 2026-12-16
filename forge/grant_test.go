@@ -718,30 +718,30 @@ func TestOwnerAndOrgAreTheSameTable(t *testing.T) {
 	}
 }
 
-// The forge is the SIBLING of the deployment's own API host, through one
-// derivation. A literal git.hanzo.ai at a call site is what makes a white-labelled
-// deployment read another brand's forge — and this host is also the origin an
-// inbound delivery is stamped with, so two derivations of it is how a mirror
-// stops recognising its own echo.
+// Factory is the SIBLING of the deployment's own API host, through one
+// derivation. A literal factory.hanzo.ai at a call site is what makes a
+// white-labelled deployment read another brand's Factory — and this host is also
+// the origin an inbound delivery is stamped with, so two derivations of it is
+// how a mirror stops recognising its own echo.
 func TestHost_IsTheSiblingOfTheDeploymentsOwnAPI(t *testing.T) {
 	for api, want := range map[string]string{
-		"api.hanzo.ai":    "git.hanzo.ai",
-		"api.lux.network": "git.lux.network",
-		"api.zoo.ngo":     "git.zoo.ngo",
+		"api.hanzo.ai":    "factory.hanzo.ai",
+		"api.lux.network": "factory.lux.network",
+		"api.zoo.ngo":     "factory.zoo.ngo",
 	} {
 		if got := Host(api); got != want {
 			t.Fatalf("Host(%q) = %q, want %q", api, got, want)
 		}
 	}
-	// An override for the deployment whose forge genuinely is not that sibling —
-	// a developer box, a staging forge. An override, not the source.
-	t.Setenv("CLOUD_FORGE_HOST", "forge.dev.local")
-	if got := Host("api.hanzo.ai"); got != "forge.dev.local" {
-		t.Fatalf("CLOUD_FORGE_HOST did not override: %q", got)
+	// An override for the deployment whose Factory genuinely is not that sibling —
+	// a developer box, a staging Factory. An override, not the source.
+	t.Setenv("CLOUD_FACTORY_HOST", "factory.dev.local")
+	if got := Host("api.hanzo.ai"); got != "factory.dev.local" {
+		t.Fatalf("CLOUD_FACTORY_HOST did not override: %q", got)
 	}
 	// A Source's own Host still wins over the environment, which is the one
 	// precedence a caller can set in code.
-	if got := (&Source{Host: "forge.test"}).host("api.hanzo.ai"); got != "forge.test" {
+	if got := (&Source{Host: "factory.test"}).host("api.hanzo.ai"); got != "factory.test" {
 		t.Fatalf("Source.Host did not win: %q", got)
 	}
 }

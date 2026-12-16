@@ -256,7 +256,7 @@ func mountForking(t *testing.T) (*zip.App, *workshop) {
 	t.Helper()
 	listen(t)
 	w := newWorkshop(t)
-	t.Setenv("CLOUD_FORGE_HOST", w.URL)
+	t.Setenv("CLOUD_FACTORY_HOST", w.URL)
 	app := zip.New(zip.Config{Logger: luxlog.New("test")})
 	compose(app)
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())

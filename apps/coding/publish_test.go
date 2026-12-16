@@ -377,7 +377,7 @@ func publishWorld(t *testing.T) (*world, *siteDesk, *pod, *[]map[string]any) {
 	}))
 	t.Cleanup(srv.Close)
 	w.host = strings.TrimPrefix(srv.URL, "http://")
-	t.Setenv("CLOUD_FORGE_HOST", srv.URL)
+	t.Setenv("CLOUD_FACTORY_HOST", srv.URL)
 	forge.Invalidate()
 	t.Cleanup(forge.Invalidate)
 

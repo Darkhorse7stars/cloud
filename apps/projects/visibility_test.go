@@ -515,7 +515,7 @@ func mountShared(t *testing.T) (*zip.App, *forgery, *scribe) {
 	t.Helper()
 	sc := listen(t)
 	f := newForgery(t)
-	t.Setenv("CLOUD_FORGE_HOST", f.URL)
+	t.Setenv("CLOUD_FACTORY_HOST", f.URL)
 	app := zip.New(zip.Config{Logger: luxlog.New("test")})
 	compose(app)
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
@@ -1230,7 +1230,7 @@ func TestNoCredentialPublishesNothing(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 		f := newForgery(t)
-		t.Setenv("CLOUD_FORGE_HOST", f.URL)
+		t.Setenv("CLOUD_FACTORY_HOST", f.URL)
 		app := zip.New(zip.Config{Logger: luxlog.New("test")})
 		compose(app)
 		if err := Use(app, cloud.Deps{MasterKey: testMaster, KMS: testKMS}); err != nil {
@@ -1707,7 +1707,7 @@ func TestMountStartsTheBootAudit(t *testing.T) {
 		f.repos[community+"/stray"] = &repo{mark: f.made}
 		f.mu.Unlock()
 
-		t.Setenv("CLOUD_FORGE_HOST", f.URL)
+		t.Setenv("CLOUD_FACTORY_HOST", f.URL)
 		t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 		app := zip.New(zip.Config{Logger: luxlog.New("test")})
 		compose(app)

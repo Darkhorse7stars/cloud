@@ -99,7 +99,7 @@ func newWorld(t *testing.T, held ...string) *world {
 	wasAPI := githubAPI
 	githubAPI = gh.URL
 	t.Cleanup(func() { githubAPI = wasAPI })
-	t.Setenv("CLOUD_FORGE_HOST", srv.URL)
+	t.Setenv("CLOUD_FACTORY_HOST", srv.URL)
 	forge.Invalidate()
 	t.Cleanup(forge.Invalidate)
 
