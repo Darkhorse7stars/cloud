@@ -41,8 +41,6 @@ func TestAnswerSurfacesIAMsOwnWords(t *testing.T) {
 		// yields nothing and the message lives under `error`.
 		{"typed refusal", `{"status":400,"error":"exactly one of name or email is required"}`, 400, "exactly one of name or email"},
 		{"typed not found", `{"status":404,"error":"user acme/dana not found"}`, 404, "acme/dana not found"},
-		{"zip internal detail", `{"code":"internal","detail":"sql: connection reset by peer"}`, 500, "connection reset by peer"},
-		{"json message field", `{"message":"store temporarily unavailable"}`, 503, "store temporarily unavailable"},
 		{"legacy refusal", `{"status":"error","msg":"auth:Unauthorized operation","data":null}`, 200, "Unauthorized operation"},
 		{"denial", `{"status":403,"error":"forbidden"}`, 403, "iam denied (403)"},
 		{"silence", ``, 500, "iam status 500"},

@@ -649,17 +649,24 @@ func (o ops) editKey(ctx context.Context, in *keyEdit) (*apiKey, error) {
 	return &out, nil
 }
 
-// revokeBackoffs bounds transient retry waits when IAM answers 5xx or drops the
-// connection during API key revocation. Var so tests can override to fast waits.
+// revokeBackoffs bounds transient retry waits when IAM answers 5xx, drops the
+// connection, or returns an unverified 2xx payload during API key revocation.
+// Var so tests can override to fast waits.
 var revokeBackoffs = []time.Duration{
 	150 * time.Millisecond,
 	300 * time.Millisecond,
 }
 
+var (
+	errUnverifiedRevoke  = errors.New("iam response did not confirm revoked key identity")
+	errRevokeUnconfirmed = errors.New("revocation status could not be confirmed")
+)
+
 // RevokeKey revokes exactly one API key, by id. Every other key keeps working.
 // The key stays listed as revoked, with who revoked it and when, and can never be
 // used again. IAM refuses it at once; cloud caches a resolved key for up to 60
-// seconds, so a request inside that window may still be served.
+// seconds, so a request inside that window may still be served (an IAM readback
+// verifies authoritative IAM state, not fleet-wide cache invalidation).
 //
 // A member revokes their own keys; an org admin revokes any of the org's, and
 // revoking someone else's is recorded on the audit trail.
@@ -677,8 +684,6 @@ func (o ops) revokeKey(ctx context.Context, in *keyRef) (*apiKey, error) {
 		out := view(k, now)
 		return &out, nil
 	}
-	row := maps.Clone(k.row)
-	row["state"], row["revoker"] = keyRevoked, t.cr.holder()
 	if !t.mine(k) {
 		// Revoking someone else's key is an act of authority over their credential:
 		// it is on the audit trail before it happens, or it does not happen.
@@ -686,65 +691,150 @@ func (o ops) revokeKey(ctx context.Context, in *keyRef) (*apiKey, error) {
 			return nil, err
 		}
 	}
-	got, err := o.putRevokeWithRetry(t, k, row, now)
+	got, err := o.putRevokeWithRetry(t, k, now)
 	if err != nil {
-		return nil, iamFailed(err, "could not revoke API key "+k.Name)
+		return nil, revokeFailed(t, k, err)
 	}
 	out := view(got, now)
 	return &out, nil
 }
 
-// putRevokeWithRetry retries transient IAM 5xx / transport failures on an
-// idempotent key revocation. If a retry receives 409 Conflict (because an earlier
-// attempt committed before its response was lost, or a concurrent revoke won), it
-// re-reads the key from IAM and succeeds if the row is already revoked.
-func (o ops) putRevokeWithRetry(t keyTeam, k userKey, row map[string]any, now time.Time) (userKey, error) {
+// matchesRevokedKey verifies that an IAM response or readback row matches the
+// exact authorized (owner, name) identity and reports terminal revoked state.
+func matchesRevokedKey(got userKey, owner, name string, now time.Time) bool {
+	return got.Owner == owner && got.Name == name && statusOf(got, now) == statusRevoked
+}
+
+// putRevokeWithRetry retries transient IAM 5xx / transport / unverified-2xx
+// failures on key revocation while preserving authoritative state:
+//   - Every 2xx PUT reply is validated against exact (owner, name) and status=Revoked.
+//   - Before each retry, cloud re-reads the authoritative row from IAM (enforcing
+//     exact owner+name and caller visibility): if already revoked, it returns the
+//     authoritative row (preserving revoker/revokeTime); if still active, it builds
+//     the retry payload from the fresh row so concurrent policy edits are never
+//     overwritten by a stale snapshot.
+//   - After the final ambiguous failure, one final authoritative readback runs
+//     before returning a sanitized retryable 503 stating revocation is unconfirmed.
+func (o ops) putRevokeWithRetry(t keyTeam, k userKey, now time.Time) (userKey, error) {
 	reqCtx := t.c.Context()
+	current := k
+	haveFresh := true
 	var lastErr error
+
 	for attempt := 0; ; attempt++ {
-		got, err := o.s.State.iam.putKey(reqCtx, k.Owner, k.Name, row)
-		if err == nil {
-			return got, nil
-		}
-		lastErr = err
-
-		// A 409 Conflict on a revoke can mean a previous attempt committed before
-		// returning 5xx/EOF, or a concurrent revoke succeeded. Verify in IAM and
-		// treat an already-revoked row as success.
-		if errors.Is(err, iam.ErrConflict) {
-			if fresh, ferr := o.recheckRevoked(t, k.Owner, k.Name, now); ferr == nil {
-				return fresh, nil
+		if haveFresh {
+			row := maps.Clone(current.row)
+			row["state"], row["revoker"] = keyRevoked, t.cr.holder()
+			got, err := o.s.State.iam.putKey(reqCtx, k.Owner, k.Name, row)
+			if err == nil {
+				if matchesRevokedKey(got, k.Owner, k.Name, now) {
+					return got, nil
+				}
+				err = errUnverifiedRevoke
 			}
-			return userKey{}, err
+			lastErr = err
+
+			// A 409 Conflict can mean an earlier attempt committed before its
+			// response was lost, or a concurrent revoke succeeded. Verify the
+			// exact key identity in IAM; succeed only when revoked.
+			if errors.Is(err, iam.ErrConflict) {
+				if fresh, found, rerr := o.recheckKey(t, k.Owner, k.Name); rerr == nil && found && matchesRevokedKey(fresh, k.Owner, k.Name, now) {
+					return fresh, nil
+				}
+				return userKey{}, err
+			}
+
+			// Permanent 4xx refusals are returned immediately without retrying.
+			var r refusal
+			if errors.As(err, &r) {
+				return userKey{}, err
+			}
 		}
 
-		// Other 4xx refusals are permanent; do not retry.
-		var r refusal
-		if errors.As(err, &r) {
-			return userKey{}, err
-		}
 		if attempt >= len(revokeBackoffs) {
-			return userKey{}, fmt.Errorf("retryable: %w", lastErr)
+			break
 		}
 		select {
 		case <-reqCtx.Done():
-			return userKey{}, fmt.Errorf("retryable: %w", lastErr)
+			return userKey{}, fmt.Errorf("%w: %w", errRevokeUnconfirmed, lastErr)
 		case <-time.After(revokeBackoffs[attempt]):
 		}
+
+		// Re-read authoritative state before retrying so we never replay a stale
+		// full-row snapshot over concurrent policy edits or misattribute revoker.
+		fresh, found, rerr := o.recheckKey(t, k.Owner, k.Name)
+		if rerr != nil {
+			lastErr = rerr
+			haveFresh = false
+			continue
+		}
+		if !found {
+			return userKey{}, fmt.Errorf("%w: %w", errRevokeUnconfirmed, lastErr)
+		}
+		if matchesRevokedKey(fresh, k.Owner, k.Name, now) {
+			return fresh, nil
+		}
+		current = fresh
+		haveFresh = true
 	}
+
+	// Final authoritative readback after all ambiguous attempts failed.
+	if fresh, found, rerr := o.recheckKey(t, k.Owner, k.Name); rerr == nil && found && matchesRevokedKey(fresh, k.Owner, k.Name, now) {
+		return fresh, nil
+	}
+	return userKey{}, fmt.Errorf("%w: %w", errRevokeUnconfirmed, lastErr)
 }
 
-func (o ops) recheckRevoked(t keyTeam, owner, name string, now time.Time) (userKey, error) {
+// recheckKey reads the caller's visible keys for owner from IAM and returns the
+// exact (owner, name) row only if it belongs to owner and passes original visibility.
+func (o ops) recheckKey(t keyTeam, owner, name string) (userKey, bool, error) {
 	keys, err := o.s.State.iam.orgKeys(t.c.Context(), owner, cloud.CallerBearer(t.c))
 	if err != nil {
-		return userKey{}, err
+		return userKey{}, false, err
 	}
 	for _, k := range keys {
-		if k.Name == name && statusOf(k, now) == statusRevoked {
-			return k, nil
+		if k.Owner == owner && k.Name == name && t.sees(k) {
+			return k, true, nil
 		}
 	}
-	return userKey{}, iam.ErrNotFound
+	return userKey{}, false, nil
+}
+
+// revokeFailed maps revoke errors to HTTP answers: 4xx refusals preserve their
+// status via iamFailed; all ambiguous/5xx failures log structured, redacted
+// diagnostics internally and return a stable, sanitized retryable 503 with
+// correlation ID and zero arbitrary upstream body text.
+func revokeFailed(t keyTeam, k userKey, err error) error {
+	var r refusal
+	if errors.As(err, &r) {
+		return iamFailed(err, "could not revoke API key "+k.Name)
+	}
+	reqID := strings.TrimSpace(t.c.Header("X-Request-Id"))
+	var uf upstreamFault
+	upStatus, upCode := 0, ""
+	if errors.As(err, &uf) {
+		upStatus, upCode = uf.status, uf.code
+	}
+	reason := "upstream_error"
+	switch {
+	case errors.Is(err, errUnverifiedRevoke):
+		reason = "unverified_response"
+	case upStatus >= 500:
+		reason = "upstream_5xx"
+	}
+	slog.Warn("api key revoke unconfirmed",
+		"org", k.Owner,
+		"key", k.Name,
+		"request_id", reqID,
+		"upstream_status", upStatus,
+		"upstream_code", upCode,
+		"reason", reason,
+	)
+	msg := "could not revoke API key " + k.Name + ": revocation status could not be confirmed; key may still be active (retryable)"
+	if reqID != "" {
+		msg += " [request_id=" + reqID + "]"
+	}
+	return zip.Errorf(http.StatusServiceUnavailable, "%s", msg)
 }
 
 // audited records an admin revoking key k, which belongs to someone else.

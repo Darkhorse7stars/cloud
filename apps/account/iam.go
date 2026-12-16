@@ -146,9 +146,41 @@ func (c *iamClient) send(ctx context.Context, auth, method, path string, q url.V
 		if resp.StatusCode < http.StatusInternalServerError {
 			return iamEnvelope{}, refusal{err, resp.StatusCode}
 		}
-		return iamEnvelope{}, err
+		return iamEnvelope{}, upstreamFault{status: resp.StatusCode, code: extractSafeCode(raw)}
 	}
 	return iamEnvelope{Data: data}, nil
+}
+
+// upstreamFault records a 5xx from IAM with only its HTTP status and an optional
+// short machine code (never arbitrary upstream body text, SQL diagnostics, or
+// tenant/credential strings) so internal logs keep structured context while
+// client-facing errors stay sanitized.
+type upstreamFault struct {
+	status int
+	code   string
+}
+
+func (u upstreamFault) Error() string {
+	if u.code != "" {
+		return fmt.Sprintf("iam status %d (%s)", u.status, u.code)
+	}
+	return fmt.Sprintf("iam status %d", u.status)
+}
+
+func extractSafeCode(raw []byte) string {
+	var body struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(raw, &body) != nil || len(body.Code) == 0 || len(body.Code) > 40 {
+		return ""
+	}
+	for i := 0; i < len(body.Code); i++ {
+		c := body.Code[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') {
+			return ""
+		}
+	}
+	return body.Code
 }
 
 // refusal is an answer below 500 that declined the request: IAM, or its Guard in
