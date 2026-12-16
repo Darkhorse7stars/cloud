@@ -5,8 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -829,4 +833,308 @@ func TestKeys_RevokingAnotherPersonsKeyNeedsTheAuditTrail(t *testing.T) {
 	if code, _ := call(t, app, http.MethodDelete, "/v1/account/keys/"+bob.ID, "bob", "acme", ""); code != http.StatusOK || f.works(bob.Key) {
 		t.Fatalf("bob revoking his own key: %d", code)
 	}
+}
+
+// Qualification suite for API key revocation resilience & sanitization:
+//   - Never leaks arbitrary upstream 5xx bodies, SQL diagnostics, credentials, or
+//     foreign-tenant identifiers into client responses.
+//   - Never accepts empty, still-active, or wrong-owner 2xx PUT responses as revoked.
+//   - Reconciles committed revokes across repeated 5xx via authoritative readback,
+//     and preserves unconfirmed/retryable 503 when readback is also unavailable.
+//   - Preserves concurrent policy edits and authoritative revoker on retries.
+//   - Enforces exact (owner, name) identity and visibility (cross-tenant same name).
+func TestKeys_RevokeQualification_SanitizedAndVerified(t *testing.T) {
+	prev := revokeBackoffs
+	revokeBackoffs = []time.Duration{time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { revokeBackoffs = prev })
+
+	t.Run("recovers after transient 500", func(t *testing.T) {
+		f := newFakeIAM()
+		upstream := f.server(t)
+		u, _ := url.Parse(upstream.URL)
+		proxy := httputil.NewSingleHostReverseProxy(u)
+		var putCalls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+				if putCalls.Add(1) == 1 {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusInternalServerError)
+					_, _ = w.Write([]byte(`{"code":"internal","detail":"sql: connection reset by peer"}`))
+					return
+				}
+			}
+			proxy.ServeHTTP(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		app := mountApp(t, srv.URL, "hanzo-console", "s3cr3t")
+		k := created(t)(call(t, app, http.MethodPost, "/v1/account/keys", "alice", "acme", `{"name":"ci"}`))
+		code, body := call(t, app, http.MethodDelete, "/v1/account/keys/"+k.ID, "alice", "acme", "")
+		if code != http.StatusOK {
+			t.Fatalf("expected retry to succeed, got %d (%s)", code, body)
+		}
+		if putCalls.Load() != 2 {
+			t.Fatalf("expected 2 PUT attempts, got %d", putCalls.Load())
+		}
+		if f.works(k.Key) {
+			t.Fatal("revoked key still works")
+		}
+	})
+
+	t.Run("sanitizes upstream 5xx with dummy sensitive canaries and includes correlation id", func(t *testing.T) {
+		f := newFakeIAM()
+		upstream := f.server(t)
+		u, _ := url.Parse(upstream.URL)
+		proxy := httputil.NewSingleHostReverseProxy(u)
+		const (
+			sqlCanary    = "pq: remaining connection slots are reserved for SUPERUSER"
+			secretCanary = "sk-live-canary-do-not-echo-9999"
+			tenantCanary = "foreign-tenant-canary-xyz"
+		)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"code":"internal","detail":"` + sqlCanary + `","error":"` + secretCanary + `","message":"` + tenantCanary + `"}`))
+				return
+			}
+			proxy.ServeHTTP(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		app := mountApp(t, srv.URL, "hanzo-console", "s3cr3t")
+		k := created(t)(call(t, app, http.MethodPost, "/v1/account/keys", "alice", "acme", `{"name":"ci"}`))
+		headers := map[string]string{
+			"X-User-Id":    "alice",
+			"X-Org-Id":     "acme",
+			"X-Request-Id": "req-corr-1327",
+		}
+		code, body := callH(t, app, http.MethodDelete, "/v1/account/keys/"+k.ID, headers, "")
+		if code != http.StatusServiceUnavailable {
+			t.Fatalf("want 503, got %d (%s)", code, body)
+		}
+		s := string(body)
+		for _, forbidden := range []string{sqlCanary, secretCanary, tenantCanary, "SUPERUSER"} {
+			if strings.Contains(s, forbidden) {
+				t.Fatalf("client 503 leaked upstream canary %q in %s", forbidden, s)
+			}
+		}
+		for _, want := range []string{"retryable", "could not be confirmed", "req-corr-1327"} {
+			if !strings.Contains(s, want) {
+				t.Fatalf("expected sanitized retryable 503 with %q, got %s", want, s)
+			}
+		}
+	})
+
+	t.Run("rejects 2xx active, empty, or wrong-owner PUT responses", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			body func(id string) string
+		}{
+			{"empty object", func(string) string { return `{}` }},
+			{"still active", func(id string) string { return `{"owner":"acme","name":"` + id + `","state":"Active"}` }},
+			{"wrong owner", func(id string) string { return `{"owner":"other-org","name":"` + id + `","state":"Revoked"}` }},
+			{"wrong name", func(string) string { return `{"owner":"acme","name":"different-key","state":"Revoked"}` }},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := newFakeIAM()
+				upstream := f.server(t)
+				u, _ := url.Parse(upstream.URL)
+				proxy := httputil.NewSingleHostReverseProxy(u)
+				var keyID string
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(http.StatusOK)
+						_, _ = w.Write([]byte(tc.body(keyID)))
+						return
+					}
+					proxy.ServeHTTP(w, r)
+				}))
+				t.Cleanup(srv.Close)
+
+				app := mountApp(t, srv.URL, "hanzo-console", "s3cr3t")
+				k := created(t)(call(t, app, http.MethodPost, "/v1/account/keys", "alice", "acme", `{"name":"ci"}`))
+				keyID = k.ID
+				code, body := call(t, app, http.MethodDelete, "/v1/account/keys/"+k.ID, "alice", "acme", "")
+				if code != http.StatusServiceUnavailable {
+					t.Fatalf("%s: want 503 (never treat unverified 2xx as revoked), got %d (%s)", tc.name, code, body)
+				}
+			})
+		}
+	})
+
+	t.Run("commit followed by repeated 5xx reconciles via authoritative readback", func(t *testing.T) {
+		f := newFakeIAM()
+		upstream := f.server(t)
+		u, _ := url.Parse(upstream.URL)
+		proxy := httputil.NewSingleHostReverseProxy(u)
+		var putCalls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+				if putCalls.Add(1) == 1 {
+					// Commit to IAM, then drop response with 500.
+					rec := httptest.NewRecorder()
+					proxy.ServeHTTP(rec, r)
+				}
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			proxy.ServeHTTP(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		app := mountApp(t, srv.URL, "hanzo-console", "s3cr3t")
+		k := created(t)(call(t, app, http.MethodPost, "/v1/account/keys", "alice", "acme", `{"name":"ci"}`))
+		code, body := call(t, app, http.MethodDelete, "/v1/account/keys/"+k.ID, "alice", "acme", "")
+		if code != http.StatusOK {
+			t.Fatalf("expected authoritative readback to confirm revoke, got %d (%s)", code, body)
+		}
+		var got apiKey
+		mustJSON(t, body, &got)
+		if got.Status != statusRevoked || got.ID != k.ID {
+			t.Fatalf("expected verified revoked key, got %+v", got)
+		}
+		if f.works(k.Key) {
+			t.Fatal("revoked key still works")
+		}
+	})
+
+	t.Run("commit followed by unavailable readback preserves unconfirmed retryable 503", func(t *testing.T) {
+		f := newFakeIAM()
+		upstream := f.server(t)
+		u, _ := url.Parse(upstream.URL)
+		proxy := httputil.NewSingleHostReverseProxy(u)
+		var failReads atomic.Bool
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+				failReads.Store(true)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			if r.Method == http.MethodGet && failReads.Load() {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			proxy.ServeHTTP(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		app := mountApp(t, srv.URL, "hanzo-console", "s3cr3t")
+		k := created(t)(call(t, app, http.MethodPost, "/v1/account/keys", "alice", "acme", `{"name":"ci"}`))
+		code, body := call(t, app, http.MethodDelete, "/v1/account/keys/"+k.ID, "alice", "acme", "")
+		if code != http.StatusServiceUnavailable || !strings.Contains(string(body), "could not be confirmed") {
+			t.Fatalf("want unconfirmed 503 when readback is unavailable, got %d (%s)", code, body)
+		}
+	})
+
+	t.Run("concurrent policy edit is preserved across retry rather than overwritten by stale row", func(t *testing.T) {
+		f := newFakeIAM()
+		upstream := f.server(t)
+		u, _ := url.Parse(upstream.URL)
+		proxy := httputil.NewSingleHostReverseProxy(u)
+		var putCalls atomic.Int32
+		var keyID string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+				if putCalls.Add(1) == 1 {
+					// Simulate a concurrent policy edit landing in IAM before the retry.
+					f.mu.Lock()
+					if fk := f.keys["acme/"+keyID]; fk != nil {
+						fk.row["displayName"] = "concurrently-renamed"
+					}
+					f.mu.Unlock()
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+			}
+			proxy.ServeHTTP(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		app := mountApp(t, srv.URL, "hanzo-console", "s3cr3t")
+		k := created(t)(call(t, app, http.MethodPost, "/v1/account/keys", "alice", "acme", `{"name":"initial"}`))
+		keyID = k.ID
+		code, body := call(t, app, http.MethodDelete, "/v1/account/keys/"+k.ID, "alice", "acme", "")
+		if code != http.StatusOK {
+			t.Fatalf("expected retry to succeed, got %d (%s)", code, body)
+		}
+		var got apiKey
+		mustJSON(t, body, &got)
+		if got.Status != statusRevoked || got.Name != "concurrently-renamed" {
+			t.Fatalf("retry overwrote concurrent policy edit: got %+v", got)
+		}
+	})
+
+	t.Run("concurrent revoke by another admin preserves authoritative revoker", func(t *testing.T) {
+		f := newFakeIAM()
+		upstream := f.server(t)
+		u, _ := url.Parse(upstream.URL)
+		proxy := httputil.NewSingleHostReverseProxy(u)
+		var putCalls atomic.Int32
+		var keyID string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+				if putCalls.Add(1) == 1 {
+					f.mu.Lock()
+					if fk := f.keys["acme/"+keyID]; fk != nil {
+						fk.row["state"] = keyRevoked
+						fk.row["revoker"] = "acme/carol"
+						fk.row["revokeTime"] = "2026-12-16T00:00:00Z"
+					}
+					f.mu.Unlock()
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+			}
+			proxy.ServeHTTP(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		app := mountApp(t, srv.URL, "hanzo-console", "s3cr3t")
+		k := created(t)(call(t, app, http.MethodPost, "/v1/account/keys", "alice", "acme", `{"name":"ci"}`))
+		keyID = k.ID
+		code, body := call(t, app, http.MethodDelete, "/v1/account/keys/"+k.ID, "alice", "acme", "")
+		if code != http.StatusOK {
+			t.Fatalf("expected authoritative reconcile, got %d (%s)", code, body)
+		}
+		var got apiKey
+		mustJSON(t, body, &got)
+		if got.Status != statusRevoked || got.Revoker != "acme/carol" {
+			t.Fatalf("expected authoritative revoker acme/carol, got %+v", got)
+		}
+	})
+
+	t.Run("cross-tenant same key name never satisfies readback reconciliation", func(t *testing.T) {
+		f := newFakeIAM()
+		upstream := f.server(t)
+		u, _ := url.Parse(upstream.URL)
+		proxy := httputil.NewSingleHostReverseProxy(u)
+		var keyID string
+		var injectForeign atomic.Bool
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+				injectForeign.Store(true)
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			if r.Method == http.MethodGet && injectForeign.Load() {
+				// Return ONLY a foreign tenant's revoked row with the same key name.
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"status":"ok","data":{"keys":[{"owner":"other-org","name":"` + keyID + `","user":"alice","state":"Revoked"}]}}`))
+				return
+			}
+			proxy.ServeHTTP(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		app := mountApp(t, srv.URL, "hanzo-console", "s3cr3t")
+		k := created(t)(call(t, app, http.MethodPost, "/v1/account/keys", "alice", "acme", `{"name":"ci"}`))
+		keyID = k.ID
+		code, body := call(t, app, http.MethodDelete, "/v1/account/keys/"+k.ID, "alice", "acme", "")
+		if code != http.StatusServiceUnavailable {
+			t.Fatalf("foreign tenant's revoked row must never confirm acme's revoke, got %d (%s)", code, body)
+		}
+	})
 }
