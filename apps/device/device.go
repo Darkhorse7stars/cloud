@@ -39,9 +39,12 @@ const (
 	maxZap       = 512
 	maxProv      = 32
 	maxPlan      = 64
-	maxModels    = 128
-	maxModelName = 128
-	appSubject   = "app:"
+	maxModels           = 128
+	maxModelName        = 128
+	maxAccelerator      = 128
+	maxExecutionClasses = 16
+	maxMemoryGB         = 1048576
+	appSubject          = "app:"
 )
 
 type state struct {
@@ -303,6 +306,12 @@ type Source struct {
 	Zap string `json:"zap,omitempty"`
 	// ShareScope controls opt-in sharing visibility (`private`, `devices`, `team`, `org`). Omitted when `private`.
 	ShareScope string `json:"share_scope,omitempty"`
+	// ExecutionClasses lists supported hardware/workload execution classes (e.g. `cpu`, `cuda`, `rocm`, `metal`, `vulkan`, `inference`, `train`).
+	ExecutionClasses []string `json:"execution_classes,omitempty"`
+	// Accelerator names the primary hardware accelerator (e.g. "NVIDIA GB10", "AMD Strix Halo", "Apple M3 Ultra").
+	Accelerator string `json:"accelerator,omitempty"`
+	// MemoryGB is the device's unified or accelerator memory capacity in GiB, when reported.
+	MemoryGB int `json:"memory_gb,omitempty"`
 	// Providers is the provider state from the last heartbeat.
 	Providers []SourceProvider `json:"providers"`
 }
@@ -335,10 +344,15 @@ func (o ops) viewFor(r row, callerSubject string) Source {
 	if scope != sharePrivate {
 		wireScope = scope
 	}
+	var execClasses []string
+	if len(r.ExecutionClasses) > 0 {
+		execClasses = append([]string(nil), r.ExecutionClasses...)
+	}
 	d := Source{
 		ID: r.ID, Kind: r.Kind, Name: r.Name, OS: r.OS, Arch: r.Arch, Version: r.Version,
 		LastSeen: stamp(r.LastSeen), LinkedAt: stamp(r.LinkedAt), Zap: r.Zap,
-		ShareScope: wireScope, Providers: []SourceProvider{}, State: "offline",
+		ShareScope: wireScope, ExecutionClasses: execClasses, Accelerator: r.Accelerator, MemoryGB: r.MemoryGB,
+		Providers: []SourceProvider{}, State: "offline",
 	}
 	switch {
 	case r.RevokedAt != 0:
@@ -467,6 +481,12 @@ type SourceBeat struct {
 	Providers []SourceProvider `json:"providers"`
 	// Busy is how many runs the source is executing.
 	Busy int `json:"busy"`
+	// ExecutionClasses optionally updates supported execution classes (`cpu`, `cuda`, `rocm`, `metal`, `vulkan`, `inference`, `train`).
+	ExecutionClasses []string `json:"execution_classes,omitempty"`
+	// Accelerator optionally updates the primary hardware accelerator (up to 128 chars).
+	Accelerator string `json:"accelerator,omitempty"`
+	// MemoryGB optionally updates device memory in GiB (non-negative).
+	MemoryGB int `json:"memory_gb,omitempty"`
 	// Sig is the ed25519 signature by the device key over the beat, unpadded base64url.
 	// The signed message is `hanzo-source-heartbeat/1`, then one line each (LF
 	// terminated) for id, at, version, zap, busy, and per provider in order
@@ -510,6 +530,57 @@ func zapURL(v string) error {
 	u, err := url.Parse(v)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "wss") || u.Host == "" || u.User != nil {
 		return zip.ErrBadRequest("zap must be an https or wss URL")
+	}
+	return nil
+}
+
+var validExecutionClasses = map[string]bool{
+	"cpu":       true,
+	"cuda":      true,
+	"rocm":      true,
+	"metal":     true,
+	"vulkan":    true,
+	"inference": true,
+	"train":     true,
+}
+
+func normalizeExecutionClasses(in []string) ([]string, error) {
+	if in == nil {
+		return nil, nil
+	}
+	if len(in) > maxExecutionClasses {
+		return nil, zip.ErrBadRequest("too many execution_classes")
+	}
+	out := make([]string, 0, len(in))
+	seen := make(map[string]struct{}, len(in))
+	for _, raw := range in {
+		tok := strings.ToLower(strings.TrimSpace(raw))
+		if !validExecutionClasses[tok] {
+			return nil, zip.ErrBadRequest("execution_classes must be from: cpu, cuda, rocm, metal, vulkan, inference, train")
+		}
+		if _, dup := seen[tok]; dup {
+			continue
+		}
+		seen[tok] = struct{}{}
+		out = append(out, tok)
+	}
+	return out, nil
+}
+
+func normalizeAccelerator(v string) (string, error) {
+	v = strings.TrimSpace(v)
+	if len(v) > maxAccelerator {
+		return "", zip.ErrBadRequest("accelerator is too long")
+	}
+	if strings.IndexFunc(v, unicode.IsControl) >= 0 {
+		return "", zip.ErrBadRequest("accelerator contains invalid characters")
+	}
+	return v, nil
+}
+
+func validateMemoryGB(v int) error {
+	if v < 0 || v > maxMemoryGB {
+		return zip.ErrBadRequest("memory_gb must be a non-negative integer up to 1048576")
 	}
 	return nil
 }
@@ -748,7 +819,23 @@ func (o ops) heartbeat(ctx context.Context, in *SourceBeat) (*SourceBeatReply, e
 	if err != nil {
 		return nil, err
 	}
-	err = sto.Beat(ctx, subject, in.ID, beat{At: at.Unix(), Version: strings.TrimSpace(in.Version), Zap: in.Zap, Providers: ps}, now)
+	ecs, err := normalizeExecutionClasses(in.ExecutionClasses)
+	if err != nil {
+		return nil, err
+	}
+	accel, err := normalizeAccelerator(in.Accelerator)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateMemoryGB(in.MemoryGB); err != nil {
+		return nil, err
+	}
+	err = sto.Beat(ctx, subject, in.ID, beat{
+		At: at.Unix(), Version: strings.TrimSpace(in.Version), Zap: in.Zap,
+		ExecutionClasses: ecs, HasExecClasses: in.ExecutionClasses != nil,
+		Accelerator: accel, MemoryGB: in.MemoryGB,
+		Providers: ps,
+	}, now)
 	switch {
 	case errors.Is(err, errRevoked):
 		return nil, zip.Errorf(http.StatusGone, "source revoked")

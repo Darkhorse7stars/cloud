@@ -59,9 +59,12 @@ type row struct {
 	LastSeen   int64 // unix seconds of the last accepted heartbeat; 0 = never
 	BeatAt     int64 // the `at` of the last accepted heartbeat, unix seconds
 	LinkedAt   int64
-	RevokedAt  int64  // 0 = active
-	ShareScope string // private | devices | team | org; default private
-	Providers  []prov
+	RevokedAt        int64  // 0 = active
+	ShareScope       string // private | devices | team | org; default private
+	ExecutionClasses []string
+	Accelerator      string
+	MemoryGB         int
+	Providers        []prov
 }
 
 // prov is the reported state of one provider instance on a source.
@@ -78,10 +81,14 @@ type prov struct {
 
 // beat is what a heartbeat changes.
 type beat struct {
-	At        int64
-	Version   string
-	Zap       string
-	Providers []prov
+	At               int64
+	Version          string
+	Zap              string
+	ExecutionClasses []string
+	HasExecClasses   bool
+	Accelerator      string
+	MemoryGB         int
+	Providers        []prov
 }
 
 func openStore(db *sql.DB) (*Store, error) {
@@ -104,8 +111,11 @@ CREATE TABLE IF NOT EXISTS sources (
   last_seen   BIGINT NOT NULL DEFAULT 0,
   beat_at     BIGINT NOT NULL DEFAULT 0,
   linked_at   BIGINT NOT NULL,
-  revoked_at  BIGINT NOT NULL DEFAULT 0,
-  share_scope TEXT NOT NULL DEFAULT 'private'
+  revoked_at             BIGINT NOT NULL DEFAULT 0,
+  share_scope            TEXT NOT NULL DEFAULT 'private',
+  execution_classes_json TEXT NOT NULL DEFAULT '[]',
+  accelerator            TEXT NOT NULL DEFAULT '',
+  memory_gb              BIGINT NOT NULL DEFAULT 0
 )`, `
 CREATE INDEX IF NOT EXISTS ix_sources_subject ON sources(subject, last_seen)`, `
 CREATE TABLE IF NOT EXISTS source_providers (
@@ -171,6 +181,9 @@ CREATE INDEX IF NOT EXISTS ix_provider_accounts_subject ON provider_accounts(sub
 		}{
 			{"sources", "usage_at", `ALTER TABLE sources ADD COLUMN usage_at BIGINT NOT NULL DEFAULT 0`},
 			{"sources", "share_scope", `ALTER TABLE sources ADD COLUMN share_scope TEXT NOT NULL DEFAULT 'private'`},
+			{"sources", "execution_classes_json", `ALTER TABLE sources ADD COLUMN execution_classes_json TEXT NOT NULL DEFAULT '[]'`},
+			{"sources", "accelerator", `ALTER TABLE sources ADD COLUMN accelerator TEXT NOT NULL DEFAULT ''`},
+			{"sources", "memory_gb", `ALTER TABLE sources ADD COLUMN memory_gb BIGINT NOT NULL DEFAULT 0`},
 			{"source_providers", "shared", `ALTER TABLE source_providers ADD COLUMN shared BIGINT NOT NULL DEFAULT 0`},
 			{"source_providers", "models_json", `ALTER TABLE source_providers ADD COLUMN models_json TEXT NOT NULL DEFAULT '[]'`},
 			{"source_providers", "share_scope", `ALTER TABLE source_providers ADD COLUMN share_scope TEXT NOT NULL DEFAULT ''`},
@@ -198,15 +211,22 @@ CREATE INDEX IF NOT EXISTS ix_provider_accounts_subject ON provider_accounts(sub
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
-const cols = `id, subject, kind, name, os, arch, version, key, zap, last_seen, beat_at, linked_at, revoked_at, share_scope`
+const cols = `id, subject, kind, name, os, arch, version, key, zap, last_seen, beat_at, linked_at, revoked_at, share_scope, execution_classes_json, accelerator, memory_gb`
 
 type scanner interface{ Scan(...any) error }
 
 func scan(r scanner) (row, error) {
 	var d row
+	var execClassesJSON string
 	err := r.Scan(&d.ID, &d.Subject, &d.Kind, &d.Name, &d.OS, &d.Arch, &d.Version, &d.Key, &d.Zap,
-		&d.LastSeen, &d.BeatAt, &d.LinkedAt, &d.RevokedAt, &d.ShareScope)
+		&d.LastSeen, &d.BeatAt, &d.LinkedAt, &d.RevokedAt, &d.ShareScope, &execClassesJSON, &d.Accelerator, &d.MemoryGB)
 	d.ShareScope = normalizeShareScope(d.ShareScope)
+	if execClassesJSON != "" && execClassesJSON != "[]" {
+		var ecs []string
+		if json.Unmarshal([]byte(execClassesJSON), &ecs) == nil && len(ecs) > 0 {
+			d.ExecutionClasses = ecs
+		}
+	}
 	return d, err
 }
 
@@ -242,11 +262,26 @@ func providers(ctx context.Context, q query, d *row) error {
 	return rows.Err()
 }
 
+func encodeExecutionClasses(ecs []string) (string, error) {
+	if len(ecs) == 0 {
+		return "[]", nil
+	}
+	b, err := json.Marshal(ecs)
+	if err != nil {
+		return "", fmt.Errorf("source: execution_classes: %w", err)
+	}
+	return string(b), nil
+}
+
 // Link registers d for its subject, or refreshes the active source that already
 // holds the same device key (idempotent on subject+key) and reports created=false.
 // A revoked source's key may link again as a new source.
 func (s *Store) Link(ctx context.Context, owner string, d row, id string, now time.Time) (row, bool, error) {
-	if err := dialect.Text(d.Subject, d.Kind, d.Name, d.OS, d.Arch, d.Version, d.Key, d.Zap); err != nil {
+	execClassesJSON, err := encodeExecutionClasses(d.ExecutionClasses)
+	if err != nil {
+		return row{}, false, err
+	}
+	if err := dialect.Text(d.Subject, d.Kind, d.Name, d.OS, d.Arch, d.Version, d.Key, d.Zap, execClassesJSON, d.Accelerator); err != nil {
 		return row{}, false, fmt.Errorf("source: %w", err)
 	}
 	tx, err := s.d.BeginWrite(ctx, s.db)
@@ -262,9 +297,25 @@ func (s *Store) Link(ctx context.Context, owner string, d row, id string, now ti
 		if got.Kind != d.Kind {
 			return row{}, false, errKind
 		}
+		ecs := got.ExecutionClasses
+		if d.ExecutionClasses != nil {
+			ecs = d.ExecutionClasses
+		}
+		ecsJSON, err := encodeExecutionClasses(ecs)
+		if err != nil {
+			return row{}, false, err
+		}
+		accel := got.Accelerator
+		if d.Accelerator != "" {
+			accel = d.Accelerator
+		}
+		memGB := got.MemoryGB
+		if d.MemoryGB > 0 {
+			memGB = d.MemoryGB
+		}
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE sources SET name=$1, os=$2, arch=$3, version=$4, zap=$5 WHERE id=$6 AND subject=$7`,
-			d.Name, d.OS, d.Arch, d.Version, d.Zap, got.ID, d.Subject); err != nil {
+			`UPDATE sources SET name=$1, os=$2, arch=$3, version=$4, zap=$5, execution_classes_json=$6, accelerator=$7, memory_gb=$8 WHERE id=$9 AND subject=$10`,
+			d.Name, d.OS, d.Arch, d.Version, d.Zap, ecsJSON, accel, memGB, got.ID, d.Subject); err != nil {
 			return row{}, false, fmt.Errorf("relink: %w", err)
 		}
 		if err := providers(ctx, tx, &got); err != nil {
@@ -274,6 +325,7 @@ func (s *Store) Link(ctx context.Context, owner string, d row, id string, now ti
 			return row{}, false, fmt.Errorf("commit: %w", err)
 		}
 		got.Name, got.OS, got.Arch, got.Version, got.Zap = d.Name, d.OS, d.Arch, d.Version, d.Zap
+		got.ExecutionClasses, got.Accelerator, got.MemoryGB = ecs, accel, memGB
 		return got, false, nil
 	case !errors.Is(err, sql.ErrNoRows):
 		return row{}, false, fmt.Errorf("lookup: %w", err)
@@ -298,9 +350,9 @@ func (s *Store) Link(ctx context.Context, owner string, d row, id string, now ti
 	d.ID, d.LinkedAt = id, now.Unix()
 	d.ShareScope = normalizeShareScope(d.ShareScope)
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO sources (owner, subject, kind, id, name, os, arch, version, key, zap, linked_at, share_scope)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-		owner, d.Subject, d.Kind, d.ID, d.Name, d.OS, d.Arch, d.Version, d.Key, d.Zap, d.LinkedAt, d.ShareScope); err != nil {
+		`INSERT INTO sources (owner, subject, kind, id, name, os, arch, version, key, zap, linked_at, share_scope, execution_classes_json, accelerator, memory_gb)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+		owner, d.Subject, d.Kind, d.ID, d.Name, d.OS, d.Arch, d.Version, d.Key, d.Zap, d.LinkedAt, d.ShareScope, execClassesJSON, d.Accelerator, d.MemoryGB); err != nil {
 		return row{}, false, fmt.Errorf("insert: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -460,7 +512,7 @@ func (s *Store) Revoke(ctx context.Context, subject, id string, now time.Time) (
 // whose signed `at` is not newer than the last accepted (errStale), so a captured
 // beat cannot be replayed.
 func (s *Store) Beat(ctx context.Context, subject, id string, b beat, now time.Time) error {
-	if err := dialect.Text(b.Version, b.Zap); err != nil {
+	if err := dialect.Text(b.Version, b.Zap, b.Accelerator); err != nil {
 		return fmt.Errorf("source: %w", err)
 	}
 	tx, err := s.d.BeginWrite(ctx, s.db)
@@ -483,9 +535,28 @@ func (s *Store) Beat(ctx context.Context, subject, id string, b beat, now time.T
 	case b.At <= d.BeatAt:
 		return errStale
 	}
+	ecs := d.ExecutionClasses
+	if b.HasExecClasses {
+		ecs = b.ExecutionClasses
+	}
+	ecsJSON, err := encodeExecutionClasses(ecs)
+	if err != nil {
+		return err
+	}
+	if err := dialect.Text(ecsJSON); err != nil {
+		return fmt.Errorf("source: %w", err)
+	}
+	accel := d.Accelerator
+	if b.Accelerator != "" {
+		accel = b.Accelerator
+	}
+	memGB := d.MemoryGB
+	if b.MemoryGB > 0 {
+		memGB = b.MemoryGB
+	}
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE sources SET version=$1, zap=$2, last_seen=$3, beat_at=$4 WHERE id=$5 AND subject=$6`,
-		b.Version, b.Zap, now.Unix(), b.At, id, subject); err != nil {
+		`UPDATE sources SET version=$1, zap=$2, last_seen=$3, beat_at=$4, execution_classes_json=$5, accelerator=$6, memory_gb=$7 WHERE id=$8 AND subject=$9`,
+		b.Version, b.Zap, now.Unix(), b.At, ecsJSON, accel, memGB, id, subject); err != nil {
 		return fmt.Errorf("beat: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM source_providers WHERE id=$1`, id); err != nil {

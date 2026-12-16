@@ -58,9 +58,18 @@ type Device struct {
 	Owned bool `json:"owned"`
 	// OwnerLabel is a safe non-secret display handle identifying the teammate who owns a shared device.
 	OwnerLabel string `json:"owner_label,omitempty"`
+	// ExecutionClasses lists supported hardware/workload execution classes (e.g. `cpu`, `cuda`, `rocm`, `metal`, `vulkan`, `inference`, `train`).
+	ExecutionClasses []string `json:"execution_classes,omitempty"`
+	// Accelerator names the primary hardware accelerator (e.g. "NVIDIA GB10", "AMD Strix Halo", "Apple M3 Ultra").
+	Accelerator string `json:"accelerator,omitempty"`
+	// MemoryGB is the device's unified or accelerator memory capacity in GiB, when reported.
+	MemoryGB int `json:"memory_gb,omitempty"`
 	// Providers is the optional provider state reported by the device (state only, never secrets).
 	Providers []SourceProvider `json:"providers,omitempty"`
 }
+
+// DeviceHeartbeat is the signed device heartbeat payload accepted by POST /v1/devices/{id}/heartbeat.
+type DeviceHeartbeat = SourceBeat
 
 // DeviceLink registers a personal device for the signed-in person, or refreshes
 // the existing device holding the same ed25519 device key.
@@ -79,6 +88,12 @@ type DeviceLink struct {
 	Key string `json:"key"`
 	// Zap is the device's reachable ZAP endpoint (https or wss URL, up to 512 chars). Optional.
 	Zap string `json:"zap"`
+	// ExecutionClasses optionally declares supported execution classes (`cpu`, `cuda`, `rocm`, `metal`, `vulkan`, `inference`, `train`).
+	ExecutionClasses []string `json:"execution_classes,omitempty"`
+	// Accelerator optionally names the primary hardware accelerator (up to 128 chars).
+	Accelerator string `json:"accelerator,omitempty"`
+	// MemoryGB optionally reports device memory in GiB (non-negative).
+	MemoryGB int `json:"memory_gb,omitempty"`
 }
 
 // DeviceLinked acknowledges linking a personal device.
@@ -99,6 +114,8 @@ type DeviceQuery struct {
 	State string `json:"-" url:"state"`
 	// Scope selects visibility: empty or `mine` returns only the caller's own devices; `team` or `all` also includes active org-shared devices (`share_scope` in `team`, `org`).
 	Scope string `json:"-" url:"scope"`
+	// ExecutionClass filters by declared execution class (`cpu`, `cuda`, `rocm`, `metal`, `vulkan`, `inference`, `train`).
+	ExecutionClass string `json:"-" url:"execution_class"`
 }
 
 // DeviceShare updates the opt-in sharing scope of a linked device.
@@ -182,21 +199,24 @@ func (o ops) deviceView(r row, callerSubject string) Device {
 		ownerLbl = ownerLabel(r.Subject)
 	}
 	return Device{
-		ID:         s.ID,
-		Kind:       s.Kind,
-		Name:       s.Name,
-		OS:         s.OS,
-		Arch:       s.Arch,
-		Version:    s.Version,
-		State:      s.State,
-		Routable:   s.State == "online" && strings.TrimSpace(s.Zap) != "",
-		LastSeen:   s.LastSeen,
-		LinkedAt:   s.LinkedAt,
-		Zap:        s.Zap,
-		ShareScope: normalizeShareScope(r.ShareScope),
-		Owned:      owned,
-		OwnerLabel: ownerLbl,
-		Providers:  s.Providers,
+		ID:               s.ID,
+		Kind:             s.Kind,
+		Name:             s.Name,
+		OS:               s.OS,
+		Arch:             s.Arch,
+		Version:          s.Version,
+		State:            s.State,
+		Routable:         s.State == "online" && strings.TrimSpace(s.Zap) != "",
+		LastSeen:         s.LastSeen,
+		LinkedAt:         s.LinkedAt,
+		Zap:              s.Zap,
+		ShareScope:       normalizeShareScope(r.ShareScope),
+		Owned:            owned,
+		OwnerLabel:       ownerLbl,
+		ExecutionClasses: s.ExecutionClasses,
+		Accelerator:      s.Accelerator,
+		MemoryGB:         s.MemoryGB,
+		Providers:        s.Providers,
 	}
 }
 
@@ -228,9 +248,21 @@ func (o ops) linkDevice(ctx context.Context, in *DeviceLink) (*DeviceLinked, err
 	if err := zapURL(in.Zap); err != nil {
 		return nil, err
 	}
+	ecs, err := normalizeExecutionClasses(in.ExecutionClasses)
+	if err != nil {
+		return nil, err
+	}
+	accel, err := normalizeAccelerator(in.Accelerator)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateMemoryGB(in.MemoryGB); err != nil {
+		return nil, err
+	}
 	r, created, err := sto.Link(ctx, org, row{
 		Subject: subject, Kind: kind, Name: strings.TrimSpace(in.Name), OS: strings.TrimSpace(in.OS),
 		Arch: strings.TrimSpace(in.Arch), Version: strings.TrimSpace(in.Version), Key: in.Key, Zap: in.Zap,
+		ExecutionClasses: ecs, Accelerator: accel, MemoryGB: in.MemoryGB,
 	}, mint.ID("dev"), o.s.State.now())
 	switch {
 	case errors.Is(err, errKind):
@@ -263,10 +295,12 @@ func (o ops) listDevices(ctx context.Context, in *DeviceQuery) (*DeviceList, err
 	kindFilter := ""
 	stateFilter := ""
 	scopeFilter := ""
+	execClassFilter := ""
 	if in != nil {
 		kindFilter = strings.ToLower(strings.TrimSpace(in.Kind))
 		stateFilter = strings.ToLower(strings.TrimSpace(in.State))
 		scopeFilter = strings.ToLower(strings.TrimSpace(in.Scope))
+		execClassFilter = strings.ToLower(strings.TrimSpace(in.ExecutionClass))
 	}
 
 	var rows []row
@@ -289,6 +323,9 @@ func (o ops) listDevices(ctx context.Context, in *DeviceQuery) (*DeviceList, err
 			continue
 		}
 		if stateFilter != "" && stateFilter != "all" && !strings.EqualFold(dev.State, stateFilter) {
+			continue
+		}
+		if execClassFilter != "" && execClassFilter != "all" && !has(dev.ExecutionClasses, execClassFilter) {
 			continue
 		}
 		if dev.State == "online" {

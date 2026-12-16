@@ -56,6 +56,12 @@ type Machine struct {
 	Mem string `json:"mem,omitempty"`
 	// GPU names the accelerator(s) attached to this machine (`H100`, `NVIDIA GB10`).
 	GPU string `json:"gpu,omitempty"`
+	// ExecutionClasses lists supported hardware/workload execution classes (`cpu`, `cuda`, `rocm`, `metal`, `vulkan`, `inference`, `train`).
+	ExecutionClasses []string `json:"execution_classes,omitempty"`
+	// Accelerator names the primary hardware accelerator reported by the device.
+	Accelerator string `json:"accelerator,omitempty"`
+	// MemoryGB is the device's memory capacity in GiB, when reported.
+	MemoryGB int `json:"memory_gb,omitempty"`
 	// PublicIP is the internet-facing IPv4 address for cloud compute machines.
 	PublicIP string `json:"public_ip,omitempty"`
 	// PrivateIP is the private VPC IPv4 address for cloud compute machines.
@@ -111,23 +117,27 @@ func (o ops) machineFromRow(r row, callerSubject string) Machine {
 		ownerLbl = ownerLabel(r.Subject)
 	}
 	return Machine{
-		ID:         s.ID,
-		Kind:       s.Kind,
-		Origin:     origin,
-		Name:       s.Name,
-		OS:         s.OS,
-		Arch:       s.Arch,
-		Version:    s.Version,
-		State:      s.State,
-		LastSeen:   s.LastSeen,
-		LinkedAt:   s.LinkedAt,
-		Zap:        s.Zap,
-		Providers:  s.Providers,
-		Provider:   "local",
-		Region:     "local",
-		ShareScope: normalizeShareScope(r.ShareScope),
-		Owned:      owned,
-		OwnerLabel: ownerLbl,
+		ID:               s.ID,
+		Kind:             s.Kind,
+		Origin:           origin,
+		Name:             s.Name,
+		OS:               s.OS,
+		Arch:             s.Arch,
+		Version:          s.Version,
+		State:            s.State,
+		LastSeen:         s.LastSeen,
+		LinkedAt:         s.LinkedAt,
+		Zap:              s.Zap,
+		Providers:        s.Providers,
+		Provider:         "local",
+		Region:           "local",
+		GPU:              s.Accelerator,
+		ExecutionClasses: s.ExecutionClasses,
+		Accelerator:      s.Accelerator,
+		MemoryGB:         s.MemoryGB,
+		ShareScope:       normalizeShareScope(r.ShareScope),
+		Owned:            owned,
+		OwnerLabel:       ownerLbl,
 	}
 }
 
