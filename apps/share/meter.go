@@ -3,8 +3,8 @@ package share
 // meter.go — who pays for a tunnel account.
 //
 // Listing shares is a read and stays free. Provisioning is not: POST
-// /v1/share/enable creates an account on the share fabric using the PLATFORM's
-// admin credential (ZROK_ADMIN_TOKEN) and hands the caller the token their CLI
+// /v1/share/enable creates an account on the share fabric using cloud's
+// Hanzo IAM machine identity and hands the caller the token their CLI
 // enables tunnels with. Any validated tenant reaches it — there is no admin gate
 // here, and there should not be, because self-service is the product. What was
 // missing is that the surface declared cloud.Free, so a tenant could mint

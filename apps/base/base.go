@@ -296,9 +296,10 @@ func validSiteOrg(raw string) string {
 // newPlatformApp builds the single platform Base app carrying the waitlist
 // plugin and returns its handler (the FULL base mux; only /v1/waitlist/* is
 // mounted from it). Every waitlist knob resolves from the environment at boot
-// (see waitlist Config.resolve): TURNSTILE_SECRET_KEY, WAITLIST_ADMIN_SECRET,
-// WAITLIST_AWARD_SECRET, WAITLIST_DEFAULT_SLUGS, WAITLIST_ACCESS_CAPACITY,
-// WAITLIST_OPEN — secrets injected from KMS, never in code.
+// (see waitlist Config.resolve): TURNSTILE_SECRET_KEY, WAITLIST_AWARD_SECRET,
+// WAITLIST_DEFAULT_SLUGS, WAITLIST_ACCESS_CAPACITY, WAITLIST_OPEN — secrets
+// injected from KMS, never in code; admin operations authenticate natively via
+// Hanzo IAM.
 func newPlatformApp(dir string) (*baseapp.Base, zip.Handler, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, nil, fmt.Errorf("mkdir %s: %w", dir, err)

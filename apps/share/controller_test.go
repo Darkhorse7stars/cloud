@@ -38,7 +38,7 @@ func zrokAt(t *testing.T, status int) (*httpController, *int) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	return &httpController{base: srv.URL, adminToken: "admin", secret: []byte("k"), cc: srv.Client()}, &creates
+	return &httpController{base: srv.URL, iam: testIAMToken("iam-jwt"), secret: []byte("k"), cc: srv.Client()}, &creates
 }
 
 // unreachable is a controller at an address nothing listens on, as one that is
@@ -48,7 +48,7 @@ func unreachable(t *testing.T) *httpController {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	base := srv.URL
 	srv.Close()
-	return &httpController{base: base, adminToken: "admin", secret: []byte("k"), cc: http.DefaultClient}
+	return &httpController{base: base, iam: testIAMToken("iam-jwt"), secret: []byte("k"), cc: http.DefaultClient}
 }
 
 func TestARefusedLoginIsNoAccount(t *testing.T) {
@@ -118,7 +118,7 @@ func TestEnableWithAHangingControllerIsUnavailable(t *testing.T) {
 		}
 	}))
 	t.Cleanup(func() { close(release); srv.Close() })
-	c := &httpController{base: srv.URL, adminToken: "admin", secret: []byte("k"), cc: &http.Client{Timeout: 300 * time.Millisecond}}
+	c := &httpController{base: srv.URL, iam: testIAMToken("iam-jwt"), secret: []byte("k"), cc: &http.Client{Timeout: 300 * time.Millisecond}}
 
 	l := planetest.Money(t, 100000)
 	start := time.Now()
@@ -159,7 +159,7 @@ func TestAProvisionTheControllerRefusesIsReadableAndUnbilled(t *testing.T) {
 // advances deterministically to generation 1, subsequent enable calls read
 // generation 1 back for free, and rotate rotates generation 1 cleanly.
 func TestABurnedPrimaryEmailProvisionsOnNextGenerationAndReadsBackFree(t *testing.T) {
-	c := &httpController{adminToken: "admin", secret: []byte("k")}
+	c := &httpController{iam: testIAMToken("iam-jwt"), secret: []byte("k")}
 	h := holding{org: "acme"}
 	burnedEmail, _ := c.credentialGen(h, 0)
 
@@ -270,9 +270,56 @@ func TestATransientLoginDropRecovers(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	c := &httpController{base: srv.URL, adminToken: "admin", secret: []byte("k"), cc: srv.Client()}
+	c := &httpController{base: srv.URL, iam: testIAMToken("iam-jwt"), secret: []byte("k"), cc: srv.Client()}
 	tok, err := c.token(context.Background(), holding{org: "acme"}, false)
 	if err != nil || tok != "acct-tok" {
 		t.Fatalf("transient drop login = %q, %v, want acct-tok", tok, err)
+	}
+}
+
+// Admin calls (/v1/account and /v1/grants) authenticate exclusively with a
+// Hanzo IAM bearer token in Authorization, never with a static admin x-token.
+func TestAdminCallsUseIAMBearerNeverStaticToken(t *testing.T) {
+	const legacySecret = "legacy-static-token-must-never-be-sent"
+	t.Setenv("ZROK_"+"ADMIN_TOKEN", legacySecret)
+
+	var gotAccountAuth, gotAccountXTok string
+	var gotGrantsAuth, gotGrantsXTok string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/account":
+			gotAccountAuth = r.Header.Get("Authorization")
+			gotAccountXTok = r.Header.Get(accountHeader)
+			w.WriteHeader(http.StatusCreated)
+		case "/v1/grants":
+			gotGrantsAuth = r.Header.Get("Authorization")
+			gotGrantsXTok = r.Header.Get(accountHeader)
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c := &httpController{base: srv.URL, iam: testIAMToken("iam-machine-jwt"), secret: []byte("k"), cc: srv.Client()}
+	if err := c.createAccount(context.Background(), "share-acme@hanzo.ai", "pw"); err != nil {
+		t.Fatalf("createAccount: %v", err)
+	}
+	if gotAccountAuth != "Bearer iam-machine-jwt" {
+		t.Fatalf("/v1/account Authorization = %q, want Bearer iam-machine-jwt", gotAccountAuth)
+	}
+	if gotAccountXTok != "" {
+		t.Fatalf("/v1/account must not send x-token, got %q", gotAccountXTok)
+	}
+
+	exists, err := c.exists(context.Background(), "share-acme@hanzo.ai")
+	if err != nil || exists {
+		t.Fatalf("exists = (%v, %v), want (false, nil)", exists, err)
+	}
+	if gotGrantsAuth != "Bearer iam-machine-jwt" {
+		t.Fatalf("/v1/grants Authorization = %q, want Bearer iam-machine-jwt", gotGrantsAuth)
+	}
+	if gotGrantsXTok != "" {
+		t.Fatalf("/v1/grants must not send x-token, got %q", gotGrantsXTok)
 	}
 }

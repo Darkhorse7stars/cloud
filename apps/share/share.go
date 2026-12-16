@@ -41,7 +41,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	return cloud.Use(app, deps, "share", func(b cloud.Base) (state, error) {
 		cl := newController()
 		if !cl.configured() {
-			b.Log.Warn("share surface mounted fail-closed: ZROK_ADMIN_TOKEN not set (all ops 503 until configured)",
+			b.Log.Warn("share surface mounted fail-closed: IAM machine identity or SHARE_ACCOUNT_SECRET not set (all ops 503 until configured)",
 				"controller", cl.base)
 		} else {
 			b.Log.Info("share surface mounted", "controller", cl.base, "brand", b.Brand, "env", b.Env)

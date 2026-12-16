@@ -16,6 +16,7 @@
 // store. Idempotent: creating an existing account is ignored; login always
 // returns the current account token.
 //
-// FAIL-CLOSED. Absent the admin credential (ZROK_ADMIN_TOKEN, KMS-injected)
-// every op returns an honest 503; it never fabricates a share or token.
+// FAIL-CLOSED. Absent cloud's IAM machine identity (IAM_CLIENT_ID /
+// IAM_CLIENT_SECRET) or SHARE_ACCOUNT_SECRET (KMS-injected), every op returns
+// an honest 503; it never fabricates a share or token.
 package share

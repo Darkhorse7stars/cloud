@@ -54,7 +54,7 @@ func (z *zrok) serve(t *testing.T) *httpController {
 			_ = json.NewEncoder(w).Encode(z.token)
 		case "/v1/grants":
 			z.probed++
-			if r.Header.Get(adminHeader) != "admin" {
+			if r.Header.Get("Authorization") != "Bearer iam-jwt" || r.Header.Get(accountHeader) != "" {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
@@ -94,7 +94,7 @@ func (z *zrok) serve(t *testing.T) *httpController {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	return &httpController{base: srv.URL, adminToken: "admin", secret: []byte("k"), cc: srv.Client()}
+	return &httpController{base: srv.URL, iam: testIAMToken("iam-jwt"), secret: []byte("k"), cc: srv.Client()}
 }
 
 // A ROTATED ACCOUNT'S OLD CREDENTIAL OPENS NOTHING. The token every member who
@@ -342,7 +342,7 @@ func TestOnlyZroksOwnNotFoundSaysNoAccount(t *testing.T) {
 				_, _ = io.WriteString(w, body)
 			}
 		}))
-		c := &httpController{base: srv.URL, adminToken: "admin", secret: []byte("k"), cc: srv.Client()}
+		c := &httpController{base: srv.URL, iam: testIAMToken("iam-jwt"), secret: []byte("k"), cc: srv.Client()}
 		_, err := c.rotate(context.Background(), holding{org: "acme"})
 		srv.Close()
 		switch {

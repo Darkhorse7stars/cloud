@@ -197,8 +197,10 @@ var paidVendor = map[string]string{
 	// to key on — it authenticates by IAM principal now and reads no env at all —
 	// and this walk finds cost by finding credentials. What keeps exec honest is
 	// its meter (cloud.NewMeter(deps, "exec")), which prices the run directly
-	// rather than inferring the price from a secret lying nearby.
-	"ZROK_ADMIN_TOKEN": "the share fabric — a public ingress tunnel held open per share",
+	// rather than inferring the price from a secret lying nearby. Same for
+	// apps/share: it now authenticates to the share controller with cloud's IAM
+	// machine identity rather than a static admin token, so its marker lives in
+	// capacity below ("zrok-controller.hanzo-zt.svc").
 
 	// NOT S3_ADMIN_*, and it is the useful counter-example. Object storage costs
 	// real money, but that credential builds the SHARED client every subsystem
@@ -232,6 +234,7 @@ var paidVendor = map[string]string{
 // carried on an env default is caught the same way as a bare constant.
 var capacity = map[string]string{
 	"crawl.hanzo.svc": "the render pod — a headless browser per page",
+	"zrok-controller.hanzo-zt.svc": "the share fabric — a public ingress tunnel held open per share",
 	// A peer reached over the plane BY NAME has no address literal; the import of
 	// its typed client is the literal. client/auto's one op runs a connector
 	// action in auto's runtime.

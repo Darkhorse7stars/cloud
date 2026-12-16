@@ -5,8 +5,13 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/oauth2"
 	"zap-proto.io/zip"
 )
+
+func testIAMToken(tok string) oauth2.TokenSource {
+	return oauth2.StaticTokenSource(&oauth2.Token{AccessToken: tok})
+}
 
 // fakeController is an in-memory controller: no network, records the accounts
 // it was asked for and asked to rotate.
@@ -75,13 +80,38 @@ func TestAccountDeterminism(t *testing.T) {
 }
 
 // TestConfiguredGate — an unconfigured controller reports not-configured, so the
-// gate can fail closed.
+// gate can fail closed. Both cloud's IAM machine identity and SHARE_ACCOUNT_SECRET
+// are required; a legacy static admin token env var alone never configures it.
 func TestConfiguredGate(t *testing.T) {
-	if (&httpController{adminToken: ""}).configured() {
-		t.Error("empty admin token must be unconfigured")
+	if (&httpController{}).configured() {
+		t.Error("empty controller must be unconfigured")
 	}
-	if !(&httpController{adminToken: "x"}).configured() {
-		t.Error("present admin token must be configured")
+	if (&httpController{iam: testIAMToken("iam-jwt")}).configured() {
+		t.Error("missing SHARE_ACCOUNT_SECRET must be unconfigured")
+	}
+	if (&httpController{secret: []byte("k")}).configured() {
+		t.Error("missing IAM identity must be unconfigured")
+	}
+	if !(&httpController{iam: testIAMToken("iam-jwt"), secret: []byte("k")}).configured() {
+		t.Error("present IAM identity and SHARE_ACCOUNT_SECRET must be configured")
+	}
+
+	// Even when legacy static token env var is set, newController() must stay
+	// unconfigured without IAM_CLIENT_ID / IAM_CLIENT_SECRET + SHARE_ACCOUNT_SECRET.
+	t.Setenv("ZROK_"+"ADMIN_TOKEN", "legacy-static-must-be-ignored")
+	t.Setenv("IAM_CLIENT_ID", "")
+	t.Setenv("IAM_CLIENT_SECRET", "")
+	t.Setenv("SHARE_ACCOUNT_SECRET", "")
+	if cl := newController(); cl.configured() || len(cl.secret) != 0 {
+		t.Fatalf("legacy env var must not configure share controller or seed secret")
+	}
+
+	t.Setenv("IAM_URL", "http://127.0.0.1:8000")
+	t.Setenv("IAM_CLIENT_ID", "hanzo-cloud")
+	t.Setenv("IAM_CLIENT_SECRET", "client-secret")
+	t.Setenv("SHARE_ACCOUNT_SECRET", "hmac-key")
+	if cl := newController(); !cl.configured() {
+		t.Fatalf("IAM machine identity + SHARE_ACCOUNT_SECRET must configure share controller")
 	}
 }
 

@@ -2,7 +2,6 @@ package share
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -16,7 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/oauth2"
 	"hanzo.ai/cloud/sdk/env"
+	"hanzo.ai/cloud/sdk/iam"
 )
 
 // defaultController is the in-cluster zrok controller admin+account API.
@@ -26,9 +27,6 @@ const defaultController = "http://zrok-controller.hanzo-zt.svc.cluster.local:180
 // defaultURLTemplate is the public share URL shape the frontend serves; only
 // used to render the caller a friendly hint (the real host is the fabric's).
 const defaultURLTemplate = "https://share-{token}.hanzo.app"
-
-// adminHeader is the zrok admin apiKey header (specs/zrok.yml securityDefinitions).
-const adminHeader = "x-token"
 
 // apiBase is the zrok controller API base path: /v1, overridable by ZROK_API_BASE.
 func apiBase() string {
@@ -97,13 +95,15 @@ type controller interface {
 // deleted emails in its unique index forever — or left under a prior secret).
 const maxAccountGen = 2
 
-// httpController talks to the real zrok controller.
+// httpController talks to the real zrok controller. Admin calls authenticate
+// natively via cloud's Hanzo IAM machine identity (Authorization: Bearer),
+// never a static admin token.
 type httpController struct {
-	base       string
-	fallback   string // public controller URL when default in-cluster DNS/dial is unreachable
-	adminToken string
-	secret     []byte // HMAC key for the deterministic per-org password
-	cc         *http.Client
+	base     string
+	fallback string             // public controller URL when default in-cluster DNS/dial is unreachable
+	iam      oauth2.TokenSource // cloud's own IAM identity (iam.Machine()); nil when unconfigured
+	secret   []byte             // HMAC key for the deterministic per-org password (SHARE_ACCOUNT_SECRET)
+	cc       *http.Client
 }
 
 func newController() *httpController {
@@ -115,10 +115,10 @@ func newController() *httpController {
 		}
 	}
 	return &httpController{
-		base:       base,
-		fallback:   fallback,
-		adminToken: envTrim("ZROK_ADMIN_TOKEN"),
-		secret:     []byte(cmp.Or(envTrim("SHARE_ACCOUNT_SECRET"), envTrim("ZROK_ADMIN_TOKEN"))),
+		base:     base,
+		fallback: fallback,
+		iam:      iam.Machine(),
+		secret:   []byte(envTrim("SHARE_ACCOUNT_SECRET")),
 		cc: &http.Client{
 			Timeout: 20 * time.Second,
 			Transport: &http.Transport{
@@ -132,9 +132,26 @@ func newController() *httpController {
 	}
 }
 
-// configured reports whether the admin credential is present. Absent it every
-// handler returns an honest 503 (never a fabricated share/token).
-func (c *httpController) configured() bool { return c.adminToken != "" }
+// configured reports whether both cloud's IAM machine identity and
+// SHARE_ACCOUNT_SECRET are present. Absent either, every handler returns an
+// honest 503 (never a fabricated share/token).
+func (c *httpController) configured() bool { return c.iam != nil && len(c.secret) > 0 }
+
+// adminAuthHeader mints a short-lived Hanzo IAM bearer token for admin calls to
+// the share controller. Never sends a static admin token or x-token bypass.
+func (c *httpController) adminAuthHeader(ctx context.Context) (string, error) {
+	if c.iam == nil {
+		return "", errors.New("zrok admin: cloud IAM machine identity not configured")
+	}
+	tok, err := iam.TokenWithin(ctx, c.iam)
+	if err != nil {
+		return "", fmt.Errorf("zrok admin: mint IAM token: %w", err)
+	}
+	if tok == nil || tok.AccessToken == "" {
+		return "", errors.New("zrok admin: IAM returned empty token")
+	}
+	return "Bearer " + tok.AccessToken, nil
+}
 
 // accountEmail / accountPassword derive the per-org credential deterministically,
 // so provisioning is stateless and idempotent: the same org always resolves to
@@ -293,7 +310,7 @@ var errNoAccount = errors.New("no share account for org")
 
 // createStatusErr records an HTTP rejection from zrok's createAccount endpoint
 // so token can tell a burned email row (duplicate unique key → 500/409/400) from
-// an unreachable controller or bad ZROK_ADMIN_TOKEN (401).
+// an unreachable controller or rejected IAM bearer (401).
 type createStatusErr struct {
 	code int
 }
@@ -361,14 +378,18 @@ func (c *httpController) token(ctx context.Context, h holding, create bool) (str
 // duplicate means a soft-deleted/mispassworded row) — it surfaces honestly so
 // token can advance to the next deterministic generation.
 func (c *httpController) createAccount(ctx context.Context, email, password string) error {
+	auth, err := c.adminAuthHeader(ctx)
+	if err != nil {
+		return err
+	}
 	code, err := c.do(ctx, http.MethodPost, apiBase()+"/account",
 		map[string]string{"email": email, "password": password},
-		map[string]string{adminHeader: c.adminToken}, nil)
+		map[string]string{"Authorization": auth}, nil)
 	if err != nil {
 		return err
 	}
 	if code == http.StatusUnauthorized {
-		return fmt.Errorf("zrok admin unauthorized (ZROK_ADMIN_TOKEN)")
+		return fmt.Errorf("zrok admin unauthorized (IAM bearer)")
 	}
 	if code/100 != 2 {
 		return createStatusErr{code: code}
@@ -507,8 +528,12 @@ var errForeign = errors.New("the share controller holds this account under a cre
 // interstitial on when it cannot read the setting. So it is asked only after the
 // account's own login was refused — never of an account a rotation can reach.
 func (c *httpController) exists(ctx context.Context, email string) (bool, error) {
+	auth, err := c.adminAuthHeader(ctx)
+	if err != nil {
+		return false, err
+	}
 	code, raw, err := c.send(ctx, http.MethodPost, apiBase()+"/grants",
-		map[string]string{"email": email}, map[string]string{adminHeader: c.adminToken})
+		map[string]string{"email": email}, map[string]string{"Authorization": auth})
 	switch {
 	case err != nil:
 		return false, err
