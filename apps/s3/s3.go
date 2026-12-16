@@ -226,7 +226,7 @@ func orgPrefix(org string) string { return object.BucketPrefix(org) }
 // skips other tenants' buckets — an existence-oracle guard). The recovered name
 // is RE-VALIDATED against the friendly-name shape (RED LOW defense-in-depth): a
 // bucket that carries the org prefix but a non-conforming name — one that could
-// only exist via an out-of-band route (a manual `mc mb`, a future admin tool),
+// only exist via an out-of-band route (a manual S3 API call or admin tool),
 // never through createBucket — is treated as not-owned rather than echoed raw to
 // the UI. So listBuckets always returns names a subsequent request can address.
 func friendlyBucket(org, physical string) (string, bool) {

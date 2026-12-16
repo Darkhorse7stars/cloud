@@ -5,16 +5,14 @@
 // over Qdrant while owning no store of its own. An app with no store has no
 // boundary to split along (HIP-0139 §7.2), so its four operations went to the two
 // capabilities that own the roots they already sat under: /v1/search is this
-// one's, so /v1/search/{indexes,stats} are too, and the vector pair went to
-// provisioning, which manages that backend. THE ADDRESSES DID NOT MOVE. Only the
-// owner did.
+// one's, so /v1/admin/search/{indexes,stats} are too, and the vector pair went to
+// provisioning, which manages that backend.
 //
-// AUTH IS THE UPSTREAM'S OWN KEY, not a tenant's. These reads span the whole
-// deployment's index set, and the console's Search panel calls them with
-// HANZO_SEARCH_API_KEY; the gateway bypasses these paths (AUTH_PUBLIC_PATHS)
-// because that bearer is an opaque service key and not a JWT. So the key is
-// checked here, constant-time, and an unconfigured deployment fails closed at 503
-// rather than serving an open endpoint.
+// THE GATE IS THE FLEET'S. Both routes span the whole deployment's index set, so
+// they sit under /v1/admin/search and require platform SuperAdmin
+// (principal.Super — IAM owner == "admin"), matching /v1/admin/provisioning/vector/*.
+// The Meilisearch master key is strictly an outbound database credential resolved
+// from KMS via CLOUD_SEARCH_ADMIN_KEY_REF and is never accepted as inbound HTTP auth.
 //
 // It answers 200-with-nothing when Meilisearch is unreachable, which is the
 // opposite of what Query does one file over, and the difference is the caller.
@@ -27,32 +25,33 @@ package search
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"fmt"
-	"hanzo.ai/cloud/sdk"
 	"io"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
+	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/env"
+	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/text"
 	"zap-proto.io/zip"
 )
 
-// config is resolved once from env at Mount. The endpoint defaults to the
-// in-cluster service DNS; the key comes from the search secret already mounted on
-// the cloud-api deployment.
+// config is resolved once from env and KMS at Mount. The endpoint defaults to the
+// in-cluster service DNS; the outbound Meilisearch credential comes strictly from
+// KMS via CLOUD_SEARCH_ADMIN_KEY_REF (the same ref apps/provisioning reads).
 type config struct {
 	url string
 	key string
 }
 
-func loadConfig() config {
+func loadConfig(deps cloud.Deps) config {
 	return config{
-		url: env.Or("searchEndpoint", "http://search.hanzo.svc.cluster.local:7700"),
-		key: env.Or("searchApiKey", ""),
+		url: strings.TrimRight(env.Or("CLOUD_SEARCH_ADMIN_URL", env.Or("searchEndpoint", "http://search.hanzo.svc.cluster.local:7700")), "/"),
+		key: string(deps.SecretFromEnv(context.Background(), "CLOUD_SEARCH_ADMIN_KEY_REF")),
 	}
 }
 
@@ -78,47 +77,27 @@ type inventory struct{ cfg config }
 // put its shared-backend reads at /v1/admin/provisioning/vector/* for exactly this
 // reason. Two literal segments also stop squatting where a per-corpus search would
 // address, which is what kept /v1/search from being one prefix with one meaning.
-func mountInventory(z cloud.Router) {
-	o := inventory{cfg: loadConfig()}
+func mountInventory(z cloud.Router, deps cloud.Deps) {
+	o := inventory{cfg: loadConfig(deps)}
 	search := z.Group("/v1/admin/search")
 	search.Get("/indexes", o.searchIndexes)
 	search.Get("/stats", o.searchStats)
 }
 
-// keyedIn is the input of both reads: no body, no path or query parameter — just
-// the bearer that authorizes it. The header is a typed input field because that
-// is how a typed op sees a request header, and it puts the credential in the op's
-// contract: a header parameter in the document, a flag on the command, a property
-// in the MCP tool schema.
-type keyedIn struct {
-	// Authorization carries the surface's bearer key (`Bearer <key>`); the bare
-	// key is accepted too. It is not `validate:"required"` on purpose: requireKey
-	// answers absence itself, so an unconfigured surface 503s and a missing bearer
-	// 401s — a validation refusal would rewrite both statuses.
-	Authorization string `json:"authorization" header:"Authorization"`
-}
-
-// requireKey enforces the bearer against the configured upstream key with a
-// constant-time compare. It is the first call of both handlers and returns a
-// *zip.HTTPError (which zip's errorHandler renders as a JSON body with the right
-// status) on rejection. An unset key fails closed (503) so a mis-provisioned
-// deploy never silently serves an open endpoint.
-func requireKey(auth, want string) error {
-	if want == "" {
-		return zip.Errorf(http.StatusServiceUnavailable, "search inventory not configured")
+// operatorOf refuses anyone who is not platform sudo. Fails closed off the HTTP
+// path: no request, no attested principal, no operator.
+func operatorOf(ctx context.Context) error {
+	c, ok := cloud.Request(ctx)
+	if !ok {
+		return principal.RefusedFrom(ctx)
 	}
-	if subtle.ConstantTimeCompare([]byte(bearer(auth)), []byte(want)) != 1 {
-		return zip.ErrUnauthorized("invalid api key")
+	if !principal.Validated(c) {
+		return principal.Refused(c)
+	}
+	if !principal.Super(c) {
+		return zip.ErrForbidden("platform sudo required")
 	}
 	return nil
-}
-
-func bearer(h string) string {
-	const p = "Bearer "
-	if len(h) > len(p) && h[:len(p)] == p {
-		return h[len(p):]
-	}
-	return h
 }
 
 // searchIndexList is the GET /v1/admin/search/indexes envelope.
@@ -136,16 +115,16 @@ type searchIndexList struct {
 // EMPTY list, so the panel shows an honest empty state instead of an error.
 // createdAt falls back to now and lastIndexedAt to null when the index list is
 // unavailable.
-func (o inventory) searchIndexes(ctx context.Context, in *keyedIn) (*searchIndexList, error) {
-	if err := requireKey(in.Authorization, o.cfg.key); err != nil {
+func (o inventory) searchIndexes(ctx context.Context, _ *cloud.Unit) (*searchIndexList, error) {
+	if err := operatorOf(ctx); err != nil {
 		return nil, err
 	}
-	stats, err := meiliStats(o.cfg)
+	stats, err := meiliStats(ctx, o.cfg)
 	if err != nil {
 		log.Warn("search indexes: meili stats unreachable", "err", err)
 		return &searchIndexList{Indexes: []searchIndex{}}, nil
 	}
-	created := meiliIndexCreatedAt(o.cfg) // best-effort; may be empty
+	created := meiliIndexCreatedAt(ctx, o.cfg) // best-effort; may be empty
 	out := make([]searchIndex, 0, len(stats.Indexes))
 	for name, ix := range stats.Indexes {
 		ts := created[name]
@@ -167,11 +146,11 @@ func (o inventory) searchIndexes(ctx context.Context, in *keyedIn) (*searchIndex
 // query-history counters, so searches, sessions and the per-day series are not
 // derivable from the index and this surface reports the honest zero instead of a
 // fabricated number. An unreachable Meilisearch answers 200 with all zeros.
-func (o inventory) searchStats(ctx context.Context, in *keyedIn) (*searchStats, error) {
-	if err := requireKey(in.Authorization, o.cfg.key); err != nil {
+func (o inventory) searchStats(ctx context.Context, _ *cloud.Unit) (*searchStats, error) {
+	if err := operatorOf(ctx); err != nil {
 		return nil, err
 	}
-	stats, err := meiliStats(o.cfg)
+	stats, err := meiliStats(ctx, o.cfg)
 	if err != nil {
 		log.Warn("search stats: meili unreachable", "err", err)
 		return &searchStats{SearchesPerDay: []dayCount{}}, nil
@@ -237,9 +216,9 @@ type meiliStatsResp struct {
 	} `json:"indexes"`
 }
 
-func meiliStats(cfg config) (*meiliStatsResp, error) {
+func meiliStats(ctx context.Context, cfg config) (*meiliStatsResp, error) {
 	var out meiliStatsResp
-	if err := getJSON(cfg.url+"/stats", "Bearer "+cfg.key, &out); err != nil {
+	if err := getJSON(ctx, cfg.url+"/stats", cfg.key, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -249,7 +228,7 @@ type indexTimes struct{ createdAt, updatedAt string }
 
 // meiliIndexCreatedAt fetches the index list for createdAt/updatedAt. Best
 // effort: if it fails the caller falls back to now() / null.
-func meiliIndexCreatedAt(cfg config) map[string]indexTimes {
+func meiliIndexCreatedAt(ctx context.Context, cfg config) map[string]indexTimes {
 	out := map[string]indexTimes{}
 	var resp struct {
 		Results []struct {
@@ -258,7 +237,7 @@ func meiliIndexCreatedAt(cfg config) map[string]indexTimes {
 			UpdatedAt string `json:"updatedAt"`
 		} `json:"results"`
 	}
-	if err := getJSON(cfg.url+"/indexes?limit=1000", "Bearer "+cfg.key, &resp); err != nil {
+	if err := getJSON(ctx, cfg.url+"/indexes?limit=1000", cfg.key, &resp); err != nil {
 		return out
 	}
 	for _, r := range resp.Results {
@@ -269,12 +248,14 @@ func meiliIndexCreatedAt(cfg config) map[string]indexTimes {
 
 // ── http helper ───────────────────────────────────────────────────────
 
-func getJSON(url, auth string, into any) error {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+func getJSON(ctx context.Context, url, key string, into any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", auth)
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return err

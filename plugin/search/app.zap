@@ -22,10 +22,6 @@ struct Request {
     Offset   i64        @48
 }
 
-struct keyedIn {
-    Authorization text @0
-}
-
 struct searchIndexList {
     Indexes list<bytes> @0
 }
@@ -45,14 +41,14 @@ interface search {
     # EMPTY list, so the panel shows an honest empty state instead of an error.
     # createdAt falls back to now and lastIndexedAt to null when the index list is
     # unavailable.
-    get_admin_search_indexes(req: keyedIn) returns (rep: searchIndexList)
+    get_admin_search_indexes() returns (rep: searchIndexList)
     # Totals the documents across every search index.
     # totalDocuments is summed from Meilisearch's own per-index counts. The other
     # three fields are structurally zero rather than estimated: Meilisearch keeps no
     # query-history counters, so searches, sessions and the per-day series are not
     # derivable from the index and this surface reports the honest zero instead of a
     # fabricated number. An unreachable Meilisearch answers 200 with all zeros.
-    get_admin_search_stats(req: keyedIn) returns (rep: searchStats)
+    get_admin_search_stats() returns (rep: searchStats)
     # Is the typed op behind POST /v1/search. It does exactly two things the
     # in-process entry point must not do: resolve the tenant from the validated
     # principal, and refuse when there is none. Everything else is ForOrg.

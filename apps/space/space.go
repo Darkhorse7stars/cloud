@@ -161,7 +161,7 @@ func spacePrefix(org string) string { return object.BucketPrefix(org) }
 // every other org's buckets rather than refusing them, which would turn the
 // listing into an existence oracle. The recovered name is RE-VALIDATED: a bucket
 // carrying the org prefix but a name this API could never have created (a manual
-// `mc mb`, some future admin tool) is treated as not-ours rather than echoed back
+// S3 API call or admin tool) is treated as not-ours rather than echoed back
 // as a space a later request cannot address.
 func spaceOf(org, physical string) (string, bool) {
 	pfx := spacePrefix(org)

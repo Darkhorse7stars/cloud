@@ -228,7 +228,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		zip.WithOperationID("search"),
 		zip.WithSummary("Hybrid search over the org's own corpora"),
 		zip.WithTags("search"))
-	mountInventory(app)
+	mountInventory(app, deps)
 	b.Log.Info("search surface mounted")
 	return nil
 }

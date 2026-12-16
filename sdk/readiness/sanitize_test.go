@@ -10,9 +10,9 @@ func TestSanitizeErrorRedactsSecretsAndBoundsLength(t *testing.T) {
 	resetDegradedForTest()
 	t.Cleanup(resetDegradedForTest)
 
-	raw := errors.New("Head https://minioadmin:supersecret123@s3.internal:9000/base?X-Amz-Signature=deadbeef&token=tok_live_999: Authorization: Bearer eyJhbGciOi.payload.sig failed\nnewline")
+	raw := errors.New("Head https://s3admin:supersecret123@s3.internal:9000/base?X-Amz-Signature=deadbeef&token=tok_live_999: Authorization: Bearer eyJhbGciOi.payload.sig failed\nnewline")
 	got := SanitizeError(raw)
-	for _, leak := range []string{"minioadmin", "supersecret123", "deadbeef", "tok_live_999", "eyJhbGciOi"} {
+	for _, leak := range []string{"s3admin", "supersecret123", "deadbeef", "tok_live_999", "eyJhbGciOi"} {
 		if strings.Contains(got, leak) {
 			t.Fatalf("SanitizeError leaked %q in %q", leak, got)
 		}
