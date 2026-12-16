@@ -340,6 +340,10 @@ type aiReceipt struct {
 	// Usage is where that class stands for the payer: ok, near or limited
 	// (X-Hanzo-Usage).
 	Usage string `json:"usage,omitempty"`
+	// JinShadow is the validated non-mutating hanzo.enso.shadow_decision.v1
+	// observation (X-Hanzo-Jin-Shadow), present only when shadow mode ran with
+	// route_override == false.
+	JinShadow string `json:"jin_shadow,omitempty"`
 }
 
 // Searches the model catalog — the one GET /v1/models lists, every OpenRouter model
@@ -636,8 +640,9 @@ func (o callOps) ask(ctx context.Context, method, path string, body []byte) (*an
 			Fallback: string(h.Peek("X-Hanzo-Fallback")),
 			Reason:   string(h.Peek("X-Hanzo-Usage-Reason")),
 			PaidBy:   string(h.Peek("X-Hanzo-Paid-By")),
-			Class:    string(h.Peek("X-Hanzo-Usage-Class")),
-			Usage:    string(h.Peek("X-Hanzo-Usage")),
+			Class:     string(h.Peek("X-Hanzo-Usage-Class")),
+			Usage:     string(h.Peek("X-Hanzo-Usage")),
+			JinShadow: sanitizeJinShadowHeader(string(h.Peek(HeaderJinShadow))),
 		},
 	}, nil
 }
