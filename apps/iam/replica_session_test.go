@@ -44,6 +44,10 @@ import (
 // pods must not do. NewApp takes the store as its argument, so what these two share
 // is exactly what a real pair of pods shares and nothing else.
 func TestASessionMintedOnOnePodIsAcceptedByTheNext(t *testing.T) {
+	// Mandatory 2FA defaults fail-closed to "admin,hanzo" (iam v1.34.211).
+	// This test isolates cross-pod session cookie verification via the shared
+	// store rather than MFA enrollment, so disable the org 2FA default here.
+	t.Setenv("IAM_REQUIRE_2FA_ORGS", "")
 	signingKeys(t)
 	shared := identityStore(t)
 

@@ -313,12 +313,12 @@ func newPlatformApp(dir string) (*baseapp.Base, zip.Handler, error) {
 		return nil, nil, fmt.Errorf("bootstrap: %w", err)
 	}
 	if err := bapp.RunAllMigrations(); err != nil {
-		_ = bapp.ResetBootstrapState()
+		_ = closeBaseApp(bapp)
 		return nil, nil, fmt.Errorf("migrations: %w", err)
 	}
 	h, _, err := handler(bapp)
 	if err != nil {
-		_ = bapp.ResetBootstrapState()
+		_ = closeBaseApp(bapp)
 		return nil, nil, fmt.Errorf("build handler: %w", err)
 	}
 	return bapp, h, nil
@@ -458,11 +458,24 @@ func Shutdown(context.Context) error {
 	s.platformHandler = nil
 	s.platformMu.Unlock()
 	if platform != nil {
-		if err := platform.ResetBootstrapState(); err != nil && firstErr == nil {
+		if err := closeBaseApp(platform); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
 	return firstErr
+}
+
+// closeBaseApp runs Base's OnTerminate hooks (stopping the batch logger ticker
+// goroutine registered in core.BaseApp.initLogger) before ResetBootstrapState
+// clears the DB handles, avoiding a shutdown data race on IsBootstrapped().
+func closeBaseApp(app core.App) error {
+	if app == nil {
+		return nil
+	}
+	ev := &core.TerminateEvent{App: app}
+	return app.OnTerminate().Trigger(ev, func(e *core.TerminateEvent) error {
+		return e.App.ResetBootstrapState()
+	})
 }
 
 // zipdoc lifts the doc comment off each typed op and each In/Out field into

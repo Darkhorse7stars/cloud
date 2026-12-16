@@ -125,6 +125,22 @@ var issuerDocs = map[string]bool{
 	"GET /{org}/.well-known/openid-configuration": true,
 }
 
+// mfaChallenge is the held-sign-in second-factor choice and on-demand OTP send
+// handshake added in iam v1.34.213–v1.34.215 (#73, #74, #76, #77). Like ceremony,
+// these four are named rather than absorbed into the backlog ceiling: they
+// authenticate strictly from the HttpOnly __Host-hanzo_challenge cookie, renew
+// that cookie on send, set Cache-Control: no-store, and return IAM's
+// {status, msg, code} envelope (with code="login_required") rather than RFC 9457
+// problem errors. Naming them keeps untypedOps at 66 so any unremarked raw
+// handler still trips the ratchet, and removes each allowance automatically if
+// iam retires or types the route.
+var mfaChallenge = map[string]bool{
+	"GET /v1/iam/login/factors":  true,
+	"POST /v1/iam/login/factors": true,
+	"GET /v1/iam/mfa/challenge":  true,
+	"POST /v1/iam/mfa/send":      true,
+}
+
 // mountApp mounts iam the way plugin/iam does — the whole Mount, so the ledgers below
 // read the surface a deployed binary serves and not a test-only subset.
 func mountApp(t *testing.T) *zip.App {
@@ -201,7 +217,7 @@ func TestComposingRecoveredTheNestedRegistry(t *testing.T) {
 	// so an address that goes away takes its allowance with it instead of leaving
 	// slack for the next raw handler.
 	backlog := len(served) - len(typed)
-	for _, allowed := range []map[string]bool{ceremony, issuerDocs} {
+	for _, allowed := range []map[string]bool{ceremony, issuerDocs, mfaChallenge} {
 		for op := range allowed {
 			if served[op] {
 				backlog--

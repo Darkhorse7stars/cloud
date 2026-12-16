@@ -234,7 +234,7 @@ func collectionsOf(dir string) ([]byte, error) {
 	if err := open(app); err != nil {
 		return nil, err
 	}
-	defer func() { _ = app.ResetBootstrapState() }()
+	defer func() { _ = closeBaseApp(app) }()
 	cols, err := app.FindAllCollections()
 	if err != nil {
 		return nil, fmt.Errorf("read the collections: %w", err)
@@ -252,7 +252,7 @@ func open(app *baseapp.Base) error {
 		return err
 	}
 	if err := app.RunAllMigrations(); err != nil {
-		_ = app.ResetBootstrapState()
+		_ = closeBaseApp(app)
 		return err
 	}
 	return nil
@@ -279,7 +279,7 @@ func makeData(dial dialer, collections []byte) error {
 	if err := open(app); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
-	defer func() { _ = app.ResetBootstrapState() }()
+	defer func() { _ = closeBaseApp(app) }()
 	if err := app.ImportCollectionsByMarshaledJSON(collections, false); err != nil {
 		return fmt.Errorf("create the collections: %w", err)
 	}
@@ -298,7 +298,7 @@ func makeAux(dial dialer) error {
 	if err := open(app); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
-	return app.ResetBootstrapState()
+	return closeBaseApp(app)
 }
 
 // sweep moves every Base that is still a file, smallest first, one at a time across

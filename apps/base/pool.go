@@ -341,16 +341,16 @@ func (p *pool) open(org, seg string) (*appEntry, error) {
 		return nil, fmt.Errorf("base[%s]: bootstrap: %w", org, err)
 	}
 	if err := app.RunAllMigrations(); err != nil {
-		_ = app.ResetBootstrapState()
+		_ = closeBaseApp(app)
 		return nil, fmt.Errorf("base[%s]: migrations: %w", org, err)
 	}
 	if err := trustStamp(app); err != nil {
-		_ = app.ResetBootstrapState()
+		_ = closeBaseApp(app)
 		return nil, fmt.Errorf("base[%s]: client address: %w", org, err)
 	}
 	h, mux, err := handler(app)
 	if err != nil {
-		_ = app.ResetBootstrapState()
+		_ = closeBaseApp(app)
 		return nil, fmt.Errorf("base[%s]: build handler: %w", org, err)
 	}
 
@@ -398,9 +398,9 @@ func (p *pool) oldestClosableLocked() *appEntry {
 }
 
 // closeEntryLocked closes an app's stores + removes it from the pool. Caller
-// holds p.mu. ResetBootstrapState closes the app's DB connections.
+// holds p.mu. closeBaseApp runs OnTerminate before ResetBootstrapState.
 func (p *pool) closeEntryLocked(e *appEntry) {
-	_ = e.app.ResetBootstrapState()
+	_ = closeBaseApp(e.app)
 	p.lru.Remove(e.el)
 	delete(p.m, e.seg)
 }
@@ -415,7 +415,7 @@ func (p *pool) closeAll() error {
 	defer p.mu.Unlock()
 	var firstErr error
 	for _, e := range p.m {
-		if err := e.app.ResetBootstrapState(); err != nil && firstErr == nil {
+		if err := closeBaseApp(e.app); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
