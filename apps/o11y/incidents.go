@@ -417,17 +417,31 @@ func (s *incidentStore) list() IncidentsOut {
 
 // claimCrossPeerNotify prevents multiple Cloud replicas evaluating the same
 // alert rule from emitting duplicate external pages for the same transition.
+//
+// Both "open" and "reminder" share one cluster-wide firing budget sized to
+// reminderInterval() (default 4h) and omit the process-local openGeneration,
+// so HA replicas restarting or rolling across a 5-minute clock boundary never
+// storm external channels for an already-firing alert. "resolved" and
+// "escalated" stay on crossPeerDedupWindow so recoveries and escalations are
+// never suppressed by a prior "open".
 func claimCrossPeerNotify(ctx context.Context, path string, inc Incident, transition string) bool {
 	if inc.Fingerprint == "" || transition == "raw" {
 		return true
 	}
-	win := crossPeerDedupWindow
-	bucket := incidentNow().UTC().Truncate(win).Unix()
-	if transition == "reminder" {
+	var (
+		win time.Duration
+		key string
+	)
+	switch transition {
+	case "open", "reminder":
 		win = reminderInterval()
-		bucket = incidentNow().UTC().Truncate(win).Unix()
+		bucket := incidentNow().UTC().Truncate(win).Unix()
+		key = fmt.Sprintf("%s:%s:firing:%d", path, inc.Fingerprint, bucket)
+	default:
+		win = crossPeerDedupWindow
+		bucket := incidentNow().UTC().Truncate(win).Unix()
+		key = fmt.Sprintf("%s:%s:%s:%d:%d", path, inc.Fingerprint, transition, inc.openGeneration, bucket)
 	}
-	key := fmt.Sprintf("%s:%s:%s:%d:%d", path, inc.Fingerprint, transition, inc.openGeneration, bucket)
 	won, err := crossPeerOnceFn(ctx, key, win)
 	if err != nil {
 		// Fail-open on KV outage so genuine alerts are never silently dropped.

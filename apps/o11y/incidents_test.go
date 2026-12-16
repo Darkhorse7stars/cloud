@@ -195,6 +195,109 @@ func TestCrossPeerDedupPreventsDuplicateExternalPages(t *testing.T) {
 	}
 }
 
+func TestCrossPeerDedupAcrossRestartsAndTransitions(t *testing.T) {
+	a := alertsApp(t)
+	var sent atomic.Int32
+	swapEgress(t, egress{name: "test", send: func(context.Context, string) error {
+		sent.Add(1)
+		return nil
+	}})
+
+	now := time.Date(2026, 12, 16, 20, 0, 0, 0, time.UTC)
+	prevNow := incidentNow
+	incidentNow = func() time.Time { return now }
+	t.Cleanup(func() { incidentNow = prevNow })
+
+	prevOnce := crossPeerOnceFn
+	var kvMu sync.Mutex
+	kv := make(map[string]time.Time)
+	var lastTTL time.Duration
+	crossPeerOnceFn = func(_ context.Context, key string, ttl time.Duration) (bool, error) {
+		kvMu.Lock()
+		defer kvMu.Unlock()
+		lastTTL = ttl
+		if exp, ok := kv[key]; ok && now.Before(exp) {
+			return false, nil
+		}
+		kv[key] = now.Add(ttl)
+		return true, nil
+	}
+	t.Cleanup(func() { crossPeerOnceFn = prevOnce })
+
+	critPayload := `{"receiver":"hanzo-critical","status":"firing","alerts":[{"status":"firing","labels":{"alertname":"BackupStale","severity":"critical","entry":"cron-sql-backup"},"annotations":{"summary":"sql backup stale"}}]}`
+	resolvedPayload := `{"receiver":"hanzo-critical","status":"resolved","alerts":[{"status":"resolved","labels":{"alertname":"BackupStale","severity":"critical","entry":"cron-sql-backup"},"annotations":{"summary":"sql backup recovered"}}]}`
+
+	// 1. Peer A fires critical alert at 20:00 -> notifies once with 4h reminderInterval TTL.
+	if code, _ := post(t, a, "/v1/o11y/alerts/hanzo-email", critPayload); code != http.StatusOK {
+		t.Fatalf("peer A open: %d", code)
+	}
+	if sent.Load() != 1 {
+		t.Fatalf("after peer A open: sent=%d want 1", sent.Load())
+	}
+	kvMu.Lock()
+	openTTL := lastTTL
+	kvMu.Unlock()
+	if openTTL != defaultReminderInterval {
+		t.Fatalf("open dedup TTL=%v want %v", openTTL, defaultReminderInterval)
+	}
+
+	// 2. Peer B restarts with an empty in-memory incidentStore across a 6-minute
+	//    boundary (past the old 5m crossPeerDedupWindow) -> must NOT re-notify.
+	now = now.Add(6 * time.Minute)
+	resetIncidents()
+	if code, _ := post(t, a, "/v1/o11y/alerts/hanzo-email", critPayload); code != http.StatusOK {
+		t.Fatalf("peer B restart open: %d", code)
+	}
+	if sent.Load() != 1 {
+		t.Fatalf("peer restart across 6m boundary spammed: sent=%d want 1", sent.Load())
+	}
+
+	// 3. A resolved transition still notifies promptly even within the 4h window of "open".
+	now = now.Add(2 * time.Minute)
+	if code, _ := post(t, a, "/v1/o11y/alerts/hanzo-email", resolvedPayload); code != http.StatusOK {
+		t.Fatalf("resolved: %d", code)
+	}
+	if sent.Load() != 2 {
+		t.Fatalf("resolved within 4h window suppressed: sent=%d want 2", sent.Load())
+	}
+
+	// 4. An escalated transition (warning -> critical) still notifies promptly within the 4h window.
+	warnPayload := `{"receiver":"hanzo-warning","status":"firing","alerts":[{"status":"firing","labels":{"alertname":"DiskFilling","severity":"warning","entry":"storage-0"},"annotations":{"summary":"disk 85%"}}]}`
+	escalatedPayload := `{"receiver":"hanzo-critical","status":"firing","alerts":[{"status":"firing","labels":{"alertname":"DiskFilling","severity":"critical","entry":"storage-0"},"annotations":{"summary":"disk 95%"}}]}`
+	now = now.Add(2 * time.Minute)
+	if code, _ := post(t, a, "/v1/o11y/alerts/hanzo-email", warnPayload); code != http.StatusOK {
+		t.Fatalf("warning open: %d", code)
+	}
+	if sent.Load() != 3 {
+		t.Fatalf("warning open: sent=%d want 3", sent.Load())
+	}
+	now = now.Add(3 * time.Minute)
+	if code, _ := post(t, a, "/v1/o11y/alerts/hanzo-email", escalatedPayload); code != http.StatusOK {
+		t.Fatalf("escalated: %d", code)
+	}
+	if sent.Load() != 4 {
+		t.Fatalf("escalated within 4h window suppressed: sent=%d want 4", sent.Load())
+	}
+
+	// 5. After the 4h reminder bucket rolls over, a reminder notifies once and a
+	//    subsequent peer restart 6m later shares the same firing budget and does not re-page.
+	now = now.Add(4*time.Hour + time.Minute)
+	if code, _ := post(t, a, "/v1/o11y/alerts/hanzo-email", escalatedPayload); code != http.StatusOK {
+		t.Fatalf("reminder after 4h: %d", code)
+	}
+	if sent.Load() != 5 {
+		t.Fatalf("reminder after 4h missed: sent=%d want 5", sent.Load())
+	}
+	now = now.Add(6 * time.Minute)
+	resetIncidents()
+	if code, _ := post(t, a, "/v1/o11y/alerts/hanzo-email", escalatedPayload); code != http.StatusOK {
+		t.Fatalf("restart after reminder: %d", code)
+	}
+	if sent.Load() != 5 {
+		t.Fatalf("restart after reminder broke shared firing budget: sent=%d want 5", sent.Load())
+	}
+}
+
 func TestIncidentAggregationConcurrentRace(t *testing.T) {
 	a := alertsApp(t)
 	var wg sync.WaitGroup

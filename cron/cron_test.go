@@ -326,6 +326,94 @@ func TestReconcileConverges(t *testing.T) {
 	}
 }
 
+// TestReconcileAndUpsertPreserveHistoryAcrossSpecEdit proves that editing a
+// schedule's cron expression preserves Info.ActionCount and Info.UpdateTime so
+// hanzo_cron_last_action_timestamp_seconds never drops to absent/zero and never
+// triggers false BackupStale alerts.
+func TestReconcileAndUpsertPreserveHistoryAcrossSpecEdit(t *testing.T) {
+	fk := &fakeKube{entries: map[string]entry{
+		"sql-backup": {
+			Name: "sql-backup", Schedule: "0 1 * * *", Kind: kindJob,
+			JobYAML: []byte("apiVersion: batch/v1\nkind: Job\n"),
+		},
+	}}
+	_, view := newTestEngine(t, fk)
+	log := luxlog.NewNoOpLogger()
+
+	if err := reconcile(context.Background(), view, fk, log); err != nil {
+		t.Fatalf("reconcile 1: %v", err)
+	}
+	if _, err := view.TriggerSchedule(namespace, idPrefix+"sql-backup", "req-backup-1"); err != nil {
+		t.Fatalf("TriggerSchedule: %v", err)
+	}
+	waitStatus(t, view, "JobWorkflow", "WORKFLOW_EXECUTION_STATUS_COMPLETED")
+
+	before, ok, err := view.DescribeSchedule(namespace, idPrefix+"sql-backup")
+	if err != nil || !ok {
+		t.Fatalf("DescribeSchedule before edit: ok=%v err=%v", ok, err)
+	}
+	if before.Info.ActionCount < 1 || before.Info.UpdateTime == "" {
+		t.Fatalf("expected firing history before edit, got count=%d updateTime=%q",
+			before.Info.ActionCount, before.Info.UpdateTime)
+	}
+	beforeStamp, ok := stamp(before.Info.UpdateTime)
+	if !ok {
+		t.Fatalf("unparseable UpdateTime before edit: %q", before.Info.UpdateTime)
+	}
+
+	// Edit schedule cron time in ConfigMap and reconcile.
+	fk.mu.Lock()
+	fk.entries["sql-backup"] = entry{
+		Name: "sql-backup", Schedule: "30 2 * * *", Kind: kindJob,
+		JobYAML: []byte("apiVersion: batch/v1\nkind: Job\n"),
+	}
+	fk.mu.Unlock()
+	if err := reconcile(context.Background(), view, fk, log); err != nil {
+		t.Fatalf("reconcile 2: %v", err)
+	}
+
+	after, ok, err := view.DescribeSchedule(namespace, idPrefix+"sql-backup")
+	if err != nil || !ok {
+		t.Fatalf("DescribeSchedule after reconcile edit: ok=%v err=%v", ok, err)
+	}
+	if len(after.Spec.CronString) != 1 || after.Spec.CronString[0] != "30 2 * * *" {
+		t.Fatalf("schedule spec not updated: %v", after.Spec.CronString)
+	}
+	if after.Info.ActionCount != before.Info.ActionCount {
+		t.Fatalf("ActionCount wiped across reconcile spec edit: got %d want %d",
+			after.Info.ActionCount, before.Info.ActionCount)
+	}
+	if after.Info.UpdateTime != before.Info.UpdateTime {
+		t.Fatalf("UpdateTime wiped across reconcile spec edit: got %q want %q",
+			after.Info.UpdateTime, before.Info.UpdateTime)
+	}
+	if afterStamp, ok := stamp(after.Info.UpdateTime); !ok || afterStamp != beforeStamp {
+		t.Fatalf("last-action timestamp lost across reconcile spec edit: got (%v,%v) want (%v,true)",
+			afterStamp, ok, beforeStamp)
+	}
+
+	// upsertSchedule must also preserve ActionCount and UpdateTime when drifted.
+	drifted := scheduleFor(entry{
+		Name: "sql-backup", Schedule: "45 3 * * *", Kind: kindJob,
+		JobYAML: []byte("apiVersion: batch/v1\nkind: Job\n"),
+	})
+	if err := upsertSchedule(view, drifted); err != nil {
+		t.Fatalf("upsertSchedule: %v", err)
+	}
+	afterUpsert, ok, err := view.DescribeSchedule(namespace, idPrefix+"sql-backup")
+	if err != nil || !ok {
+		t.Fatalf("DescribeSchedule after upsertSchedule: ok=%v err=%v", ok, err)
+	}
+	if len(afterUpsert.Spec.CronString) != 1 || afterUpsert.Spec.CronString[0] != "45 3 * * *" {
+		t.Fatalf("upsertSchedule spec not updated: %v", afterUpsert.Spec.CronString)
+	}
+	if afterUpsert.Info.ActionCount != before.Info.ActionCount || afterUpsert.Info.UpdateTime != before.Info.UpdateTime {
+		t.Fatalf("upsertSchedule wiped history: got count=%d update=%q want count=%d update=%q",
+			afterUpsert.Info.ActionCount, afterUpsert.Info.UpdateTime,
+			before.Info.ActionCount, before.Info.UpdateTime)
+	}
+}
+
 // TestParseEntry pins the ConfigMap contract.
 func TestParseEntry(t *testing.T) {
 	if _, err := parseEntry("x", map[string]string{}); err == nil {

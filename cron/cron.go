@@ -322,7 +322,14 @@ func reconcile(ctx context.Context, view tasksengine.View, k kube, log luxlog.Lo
 		if !scheduleDrifted(s, want) {
 			unchanged++
 			delete(desired, s.ScheduleId)
+			continue
 		}
+		// Preserve firing history across spec edits so changing a schedule's
+		// cron expression never wipes ActionCount or UpdateTime (which backs
+		// hanzo_cron_last_action_timestamp_seconds and BackupStale alerts).
+		want.Info.ActionCount = s.Info.ActionCount
+		want.Info.UpdateTime = s.Info.UpdateTime
+		desired[s.ScheduleId] = want
 	}
 	for id, s := range desired {
 		if err := view.CreateSchedule(s); err != nil {
@@ -383,10 +390,14 @@ func scheduleDrifted(have, want tasksengine.Schedule) bool {
 }
 
 // upsertSchedule writes s only when absent or drifted (same anchor-reset
-// rationale as reconcile).
+// rationale as reconcile), preserving prior firing history across spec edits.
 func upsertSchedule(view tasksengine.View, s tasksengine.Schedule) error {
-	if cur, ok, _ := view.DescribeSchedule(s.Namespace, s.ScheduleId); ok && cur != nil && !scheduleDrifted(*cur, s) {
-		return nil
+	if cur, ok, _ := view.DescribeSchedule(s.Namespace, s.ScheduleId); ok && cur != nil {
+		if !scheduleDrifted(*cur, s) {
+			return nil
+		}
+		s.Info.ActionCount = cur.Info.ActionCount
+		s.Info.UpdateTime = cur.Info.UpdateTime
 	}
 	return view.CreateSchedule(s)
 }
