@@ -49,7 +49,7 @@ func migrate(ctx context.Context, tx *sql.Tx, d dialect.Dialect) error {
 //
 // Booleans are stored as BIGINT 0/1, timestamps as BIGINT unix milliseconds, and
 // document storage references as opaque object-storage keys (bytes live in object
-// storage via deps.VFS, never in the relational store). Tenant isolation is enforced
+// storage on cloud.S3, never in the relational store). Tenant isolation is enforced
 // by the per-tenant store selected from the validated org.
 const schema = `
 CREATE TABLE IF NOT EXISTS document (

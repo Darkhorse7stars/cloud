@@ -606,7 +606,7 @@ func (o ops) publish(ctx context.Context, in *trustPublish) (*trustItemView, err
 	var c center
 	if in.Document != "" {
 		var doc dataroomDocumentOne
-		if err := o.bundle(ctx, org, "documents.get", map[string]string{"id": in.Document}, nil, &doc); err != nil {
+		if err := o.run(ctx, org, "documents.get", map[string]string{"id": in.Document}, nil, &doc); err != nil {
 			return nil, err
 		}
 	}
@@ -620,7 +620,7 @@ func (o ops) publish(ctx context.Context, in *trustPublish) (*trustItemView, err
 		}
 		// Already in the room is not a failure — the room is a set, and the item
 		// being in it is the state this is reaching for.
-		if err := o.bundle(ctx, org, "datarooms.addDocument", map[string]string{"id": room},
+		if err := o.run(ctx, org, "datarooms.addDocument", map[string]string{"id": room},
 			map[string]any{"documentId": in.Document}, nil); err != nil {
 			var be *goja.BundleErr
 			if !errors.As(err, &be) || be.Status != http.StatusConflict {
@@ -714,7 +714,7 @@ func (o ops) amend(ctx context.Context, in *trustEdit) (*trustItemView, error) {
 	}
 	if in.Document != nil && *in.Document != "" {
 		var doc dataroomDocumentOne
-		if err := o.bundle(ctx, org, "documents.get", map[string]string{"id": *in.Document}, nil, &doc); err != nil {
+		if err := o.run(ctx, org, "documents.get", map[string]string{"id": *in.Document}, nil, &doc); err != nil {
 			return nil, err
 		}
 	}

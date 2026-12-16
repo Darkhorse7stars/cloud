@@ -29,8 +29,8 @@ const maxBody = 1 << 20 // 1 MiB
 // maxUpload caps a document upload. Datarooms hold decks/PDFs, not media libraries.
 const maxUpload = 64 << 20 // 64 MiB
 
-// blobStore is the object-storage client the leaf stores/reads document bytes on.
-// deps.VFS (the S3 data plane) satisfies it — not local FS.
+// blobStore is the object-storage client the data room stores and reads document
+// bytes on. cloud.S3 (Hanzo's S3 data plane) satisfies it — never the local disk.
 type blobStore interface {
 	Put(ctx context.Context, key string, payload []byte) error
 	Get(ctx context.Context, key string) ([]byte, error)
@@ -69,7 +69,8 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	return useWith(app, deps, cloud.S3(luxlog.Default()))
 }
 
-// Mount wires the /v1/dataroom/* surface onto app per HIP-0106.
+// useWith wires the /v1/dataroom/* surface onto app (HIP-0106) over the object
+// store it is given.
 func useWith(app cloud.Router, deps cloud.Deps, s3 object.Blobs) error {
 	// A local child logger for the fallible pre-construction setup (the health-only
 	// degrade paths return before the Service value exists). NewBase derives the
@@ -80,16 +81,12 @@ func useWith(app cloud.Router, deps cloud.Deps, s3 object.Blobs) error {
 	}
 
 	dataroom := app.Group("/v1/dataroom")
-	// Native /v1/dataroom/health — always answers (HealthOwner), no auth, BEFORE any
-	// fallible setup, so liveness never depends on the bundle, the index or storage.
-	//
-	// A TYPED op, declared ABSOLUTELY on the app rather than on the group the rest
-	// of the surface hangs off. That is what "before any fallible setup" means in
-	// code: the group is built after the bundle loads, and a bundle that fails to
-	// load returns early — so a probe registered there would not exist in exactly
-	// the case an operator is probing for. It was raw only because of WHERE it is
-	// registered, never because of its wire, which is why its own ledger carried it
-	// as a DEBT rather than a refusal.
+	// /v1/dataroom/health always answers, with no auth, and is registered BEFORE any
+	// fallible setup, so liveness never depends on the store, the link index or
+	// object storage. It is a typed op on this group; the rest of the surface is
+	// mounted by routes once all three are open, and an open that fails returns
+	// early — so a probe registered after them would not exist in exactly the case
+	// an operator is probing for.
 	dataroom.Get("/health", probeOps{}.health)
 
 	host, err := newEngine(cloud.DataDir())
@@ -124,21 +121,21 @@ func useWith(app cloud.Router, deps cloud.Deps, s3 object.Blobs) error {
 //
 //go:generate go run zap-proto.io/zip/cmd/zipdoc
 
-// routes wires the /v1/dataroom/* route table → bundle route names, in TWO planes
-// over one dispatch.
+// routes wires the /v1/dataroom/* route table onto the engine's route names, in
+// TWO planes over one dispatch.
 //
-// TEN routes are TYPED ops, so they carry In/Out types and reach the document, the
-// MCP tool list, the CLI and the generated SDKs (typed.go, which holds the models
-// and the prose): every JSON route on the admin surface. Each relays the bundle's
-// own refusal bytes through goja.BundleErr, so what a client sees is unchanged.
+// Every JSON route on the admin surface is a TYPED op, so it carries In/Out types
+// and reaches the document, the MCP tool list, the CLI and the generated SDKs
+// (typed.go holds the models and the prose). A refusal keeps the data room's own
+// {"error": …} bytes, carried by the shared goja.BundleErr.
 //
-// SEVEN stay untyped relays, and each has a reason in the WIRE. The upload takes
-// the file itself as the raw body and the two /file routes answer with a byte
-// stream, which no In/Out pair describes. The three /view/* viewer routes carry no
+// The rest stay untyped, and each has a reason in the WIRE. The upload takes the
+// file itself as the raw body and the /file routes answer with a byte stream,
+// which no In/Out pair describes. The three /view/* viewer routes carry no
 // principal — their tenant comes from the public link index — so they have no
 // validated org a typed op could read, and they are the surface a visitor's
-// browser drives rather than one an agent calls. Health is native and answers
-// before any of this exists.
+// browser drives rather than one an agent calls. Health answers before any of
+// this exists.
 func routes(app cloud.Router, s *cloud.Service[state]) {
 	g := app.Group("/v1/dataroom")
 	// Bridge FIRST: a typed op receives only a context, so the validated org
@@ -147,9 +144,10 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	// itself. fiber runs middleware in registration order, so this must precede
 	// the leaves below.
 	g.Use(cloud.Bridge())
-	// Then the bundle's own envelope: a typed op that must answer the bundle's
-	// {"error": …} returns a goja.BundleErr, and this writes those bytes back
-	// verbatim. Also before the leaves, for the same registration-order reason.
+	// Then the data room's own envelope: a typed op that must answer the engine's
+	// {"error": …} returns a goja.BundleErr (the kit shared with the other native
+	// planes), and this writes those bytes back verbatim. Also before the leaves,
+	// for the same registration-order reason.
 	g.Use(goja.Envelope())
 	// Then what every answer here says about being kept. See held.
 	g.Use(held())
@@ -242,7 +240,7 @@ func init() {
 	spec.Describe("/v1/dataroom/health", http.MethodGet,
 		"Liveness of the dataroom subsystem",
 		"Answers {service, status} unconditionally — no principal, no tenant. It is registered "+
-			"BEFORE the bundle, the link index and the object-storage client are wired, so it keeps "+
+			"BEFORE the store, the link index and the object-storage client are opened, so it keeps "+
 			"answering when any of those fail and the subsystem degrades to health-only. That is "+
 			"the point, and the limit: a 200 here says the process is alive, never that a data "+
 			"room can be read or written.")
@@ -414,8 +412,9 @@ func viewer(s *cloud.Service[state], route string, readBody bool) zip.Handler {
 // === object-storage client (document bytes) ====================================
 
 // uploadDocument stores the request body (the file bytes) on the object-storage
-// client, then records the metadata row via the bundle. The file is the raw request
-// body; ?name= names it, Content-Type carries the mime type, ?numPages= is optional.
+// client, then records the metadata row through the engine's documents.create
+// route. The file is the raw request body; ?name= names it, Content-Type carries
+// the mime type, ?numPages= is optional.
 func uploadDocument(s *cloud.Service[state], c *zip.Ctx) error {
 	if err := cloud.CSRF(c.Context()); err != nil {
 		return err
@@ -493,8 +492,8 @@ func viewerDownload(s *cloud.Service[state], c *zip.Ctx) error {
 	return streamFile(s, c, resp)
 }
 
-// streamFile turns a {fileKey,name} bundle result into a byte stream from object
-// storage. A non-200 bundle result (404/403) passes through as JSON.
+// streamFile turns a {fileKey,name} engine result into a byte stream from object
+// storage. A non-200 result (404/403) passes through as JSON.
 //
 // The served type is the one magic reads out of the STORED BYTES, never the
 // contentType recorded at upload — that is the uploader's own word, and this origin
@@ -546,8 +545,8 @@ func disposition(name string) string {
 	return "attachment"
 }
 
-// write dispatches one bundle route on the tenant's Base store (one transaction
-// per request) and writes {status, body}.
+// write dispatches one engine route on the tenant's store (one transaction per
+// request) and writes {status, body}.
 func write(s *cloud.Service[state], c *zip.Ctx, org, route string, params, query map[string]string, body any) error {
 	resp, err := s.State.host.Dispatch(c.Context(), org, goja.BaseRequest{
 		Route: route, Params: params, Query: query, Body: body,
@@ -654,13 +653,13 @@ func Shutdown(context.Context) error {
 }
 
 // probeOps carries the liveness probe. It holds NOTHING, which is the point: the
-// probe must answer before the bundle, the index and the object store exist, so it
+// probe must answer before the store, the index and the object store exist, so it
 // can depend on none of them.
 type probeOps struct{}
 
 // dataroomLiveness is what the probe answers. It is a constant shape — the route
 // reports that this process is up and serving, and deliberately reports nothing
-// about the bundle or the store, because a probe that failed on a dependency would
+// about the engine or the store, because a probe that failed on a dependency would
 // take the whole subsystem out of rotation over a data room nobody is reading.
 type dataroomLiveness struct {
 	// Service names the subsystem answering, so a probe response is attributable
@@ -673,7 +672,7 @@ type dataroomLiveness struct {
 
 // Health reports that the data room subsystem is up.
 //
-// It answers before the bundle loads, holds no state and touches no store, so it
+// It answers before the store opens, holds no state and touches no store, so it
 // stays true in exactly the situation an operator is probing for. It says nothing
 // about whether a room can be OPENED — that is what the room operations answer —
 // because a liveness probe that fails on a dependency takes a working process out

@@ -99,7 +99,7 @@ func TestTextTheStoreCannotHoldIsRefused(t *testing.T) {
 		app, _ := mountTrust(t)
 		const org = "acme"
 
-		// The bundle's own routes: refused at the bridge, whatever the bundle does with it.
+		// The engine's own routes: refused at dispatch, before any statement runs.
 		code, body := jsonReq(t, app, http.MethodPost, "/v1/dataroom/datarooms", org, map[string]any{"name": "bad\x00name"})
 		if code != http.StatusBadRequest {
 			t.Fatalf("a NUL in a room's name: want 400, got %d %v", code, body)

@@ -6,7 +6,7 @@ package dataroom
 // Each dataroom may be linked to a dedicated Google Shared Drive (with automatic
 // fallback to a named Drive folder when the caller's Google account lacks Workspace
 // Shared Drive creation permission) or to an existing Drive folder/Shared Drive.
-// Sync pulls remote folders and files into VFS + dataroom memberships (auto-exporting
+// Sync pulls remote folders and files into object storage + dataroom memberships (auto-exporting
 // Google Docs/Slides/Sheets to PDF) and pushes local-only dataroom files up to Drive,
 // preserving folder hierarchies in both directions.
 //

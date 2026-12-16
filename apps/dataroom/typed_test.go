@@ -1,7 +1,7 @@
 package dataroom
 
 // typed_test.go pins the two things the typed plane exists to guarantee: that it
-// did not change the wire (byte-identity against the bundle the relay carried),
+// did not change the wire (byte-identity against the engine's own answer),
 // and that it DID reach the agent surface (the ops are MCP tools with schemas).
 //
 // The second is the point of the exercise. An untyped route reaches no MCP tool
@@ -101,10 +101,10 @@ func TestDataroomOpsAreMCPTools(t *testing.T) {
 }
 
 // TestGrantAccessSchemaDescribesItsLists pins the one field shape that a wrong
-// type would break SILENTLY. The bundle substitutes an EMPTY list for anything
-// that is not an array, so an agent told `allowList` is a string sends one, the
-// data room discards it, and the call SUCCEEDS having ignored the access control.
-// A link that was meant to admit one investor would admit everyone.
+// type would break SILENTLY. An agent told `allowList` is a string sends one, and
+// a link that was meant to admit one investor must never be created as one that
+// admits everyone: the schema declares the array so the wrong call is not made,
+// and the engine refuses it if it is made anyway.
 func TestGrantAccessSchemaDescribesItsLists(t *testing.T) {
 	app, _ := mountMCPApp(t)
 	for _, tool := range app.MCPTools() {
@@ -247,12 +247,12 @@ func TestGrantAccessStillWritesTheCrossTenantIndex(t *testing.T) {
 	})
 }
 
-// TestTypedReadsAreByteIdenticalToTheBundle pins that typing changed no answer.
+// TestTypedReadsAreByteIdenticalToTheEngine pins that typing changed no answer.
 // The models declare their fields in alphabetical json-tag order for exactly this
-// reason: the bundle's rows are re-marshalled by encoding/json, which sorts keys,
+// reason: the engine's rows are marshalled by encoding/json, which sorts map keys,
 // so a field added out of order shows up HERE rather than as drift a client
 // notices later.
-func TestTypedReadsAreByteIdenticalToTheBundle(t *testing.T) {
+func TestTypedReadsAreByteIdenticalToTheEngine(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app, _ := mountFlowApp(t)
 		const org = "acme"
@@ -281,10 +281,10 @@ func TestTypedReadsAreByteIdenticalToTheBundle(t *testing.T) {
 			resp, err := mounted.State.host.Dispatch(context.Background(), org,
 				goja.BaseRequest{Route: c.route, Params: c.params})
 			if err != nil {
-				t.Fatalf("%s: bundle dispatch: %v", c.route, err)
+				t.Fatalf("%s: engine dispatch: %v", c.route, err)
 			}
 			if !jsonEqualBytes(t, typed, resp.Body) {
-				t.Errorf("%s is NOT byte-identical to the bundle it relays:\n typed:  %s\n bundle: %s",
+				t.Errorf("%s is NOT byte-identical to the engine's own answer:\n typed:  %s\n engine: %s",
 					c.path, typed, resp.Body)
 			}
 		}
@@ -319,7 +319,7 @@ func TestTypedOpsAreOrgScoped(t *testing.T) {
 }
 
 // TestRefusalKeepsTheDataRoomsOwnEnvelope pins that a typed op did NOT replace
-// the bundle's refusal with zip's. The data room says {"error": …}; a client
+// the engine's refusal with zip's. The data room says {"error": …}; a client
 // reading that key must keep reading it.
 func TestRefusalKeepsTheDataRoomsOwnEnvelope(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {

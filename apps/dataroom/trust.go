@@ -17,14 +17,11 @@ package dataroom
 // it is READ from there rather than logged somewhere new, and the two can never
 // disagree about who saw a report.
 //
-// WHAT IS NEW HERE, AND WHY IT IS GO. Three tables (schema.go) have no counterpart
-// in the bundle's upstream: the centre, the artifact and the ask. The bundle is a
-// faithful port of that upstream's handlers, so inventing routes inside it would
-// fork a fork — new logic in JavaScript, untyped, with nothing upstream to merge
-// against. These live in Go instead, in this package, on the SAME per-tenant store
-// the bundle writes (goja.BaseHost.Tx), so it is still one store, one schema and
-// one home. Where the data room already answers — minting a link, recording a
-// document, opening a room — this dispatches the bundle rather than restating it.
+// WHAT IS HERE. Three tables (schema.go) — the centre, the artifact and the ask —
+// live in this file's ops, on the SAME per-tenant store the engine writes
+// (goja.BaseHost.Tx), so it is one store, one schema and one home. Where the data
+// room already answers — minting a link, recording a document, opening a room —
+// this runs the engine's route rather than restating it.
 //
 // TENANCY. Every managed read and write takes its org from the validated bearer
 // and nothing else, so the store a caller reaches is decided before any input is
@@ -39,7 +36,6 @@ package dataroom
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -321,36 +317,14 @@ func oneAsk(tx *sql.Tx, id string) (ask, bool, error) {
 
 // ---- composition with the data room ------------------------------------------
 
-// mintID is the id shape for this plane's own rows, prefixed like the bundle's so
-// an id says what it addresses on sight.
+// mintID is the id shape for every row the data room mints: a short prefix naming
+// what it addresses, then 128 random bits.
 func mintID(prefix string) (string, error) {
 	k, err := randKey()
 	if err != nil {
 		return "", err
 	}
 	return prefix + k, nil
-}
-
-// bundle runs one data-room route on the tenant's store and decodes its answer. A
-// non-2xx is the data room's own refusal and is relayed with its status and bytes
-// intact, so a caller sees what it would have seen calling the data room directly.
-func (o ops) bundle(ctx context.Context, org, route string, params map[string]string, body any, out any) error {
-	resp, err := o.s.State.host.Dispatch(ctx, org, goja.BaseRequest{Route: route, Params: params, Body: body})
-	if err != nil {
-		o.s.Log.Error("dataroom dispatch failed", "route", route, "err", err)
-		return zip.Errorf(http.StatusInternalServerError, "dataroom dispatch failed")
-	}
-	if resp.Status/100 != 2 {
-		return &goja.BundleErr{Status: resp.Status, Body: resp.Body, Msg: bundleMessage(resp.Status, resp.Body)}
-	}
-	if out == nil {
-		return nil
-	}
-	if err := json.Unmarshal(resp.Body, out); err != nil {
-		o.s.Log.Error("dataroom response decode failed", "route", route, "err", err)
-		return zip.Errorf(http.StatusInternalServerError, "dataroom dispatch failed")
-	}
-	return nil
 }
 
 // vault returns the id of the room every gated document sits in, opening it on
@@ -372,7 +346,7 @@ func (o ops) vault(ctx context.Context, org string, c center) (string, error) {
 	if name == "" {
 		name = "Trust centre"
 	}
-	if err := o.bundle(ctx, org, "datarooms.create", nil, map[string]any{
+	if err := o.run(ctx, org, "datarooms.create", nil, map[string]any{
 		"name":        name,
 		"description": "Documents released on request.",
 	}, &made); err != nil {
@@ -430,7 +404,7 @@ func (o ops) release(ctx context.Context, org string, c center, a ask, until int
 			ID string `json:"id"`
 		} `json:"link"`
 	}
-	if err := o.bundle(ctx, org, "links.create", nil, body, &made); err != nil {
+	if err := o.run(ctx, org, "links.create", nil, body, &made); err != nil {
 		return "", err
 	}
 	if made.Link.ID == "" {

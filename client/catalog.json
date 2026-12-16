@@ -2206,6 +2206,11 @@
    "read": true
   },
   {
+   "id": "get_dataroom_datarooms_by_id_drive",
+   "doc": "Returns the Google Drive link metadata, Shared Drive URL, and\nsync status for one data room.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+   "read": true
+  },
+  {
    "id": "get_dataroom_documents",
    "doc": "Returns every document in the caller org's own store, newest\nfirst — name, opaque storage key, content type, page count, size and\ntimestamps.\n\nTenant isolation is the per-org store itself: there is one SQLite file per org\nand the org is never a parameter, so no input the caller controls can address\nanother tenant's documents. Metadata only — the bytes come from the file route.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
    "read": true
@@ -2217,7 +2222,7 @@
   },
   {
    "id": "get_dataroom_health",
-   "doc": "Reports that the data room subsystem is up.\n\nIt answers before the bundle loads, holds no state and touches no store, so it\nstays true in exactly the situation an operator is probing for. It says nothing\nabout whether a room can be OPENED — that is what the room operations answer —\nbecause a liveness probe that fails on a dependency takes a working process out\nof rotation.",
+   "doc": "Reports that the data room subsystem is up.\n\nIt answers before the store opens, holds no state and touches no store, so it\nstays true in exactly the situation an operator is probing for. It says nothing\nabout whether a room can be OPENED — that is what the room operations answer —\nbecause a liveness probe that fails on a dependency takes a working process out\nof rotation.",
    "read": true
   },
   {
@@ -2246,6 +2251,14 @@
   {
    "id": "post_dataroom_datarooms_by_id_documents",
    "doc": "Puts an already-uploaded document into one of the caller\norg's data rooms and answers with the new membership id.\n\nIt ATTACHES, it never uploads: the bytes must already be stored, so the usual\norder is upload the document, then add it to the room. Both the room and the\ndocument must exist in the caller's own store — either missing is not found —\nand a document already in the room is refused as a conflict rather than\nduplicated.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
+  },
+  {
+   "id": "post_dataroom_datarooms_by_id_drive_link",
+   "doc": "Provisions a dedicated Google Shared Drive for the data room\n(falling back cleanly to a named Drive folder if the account cannot create Shared\nDrives) or links an existing Drive folder/Shared Drive, mirrors any existing\ndataroom folders and files up to Drive, and returns the Drive link metadata.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
+  },
+  {
+   "id": "post_dataroom_datarooms_by_id_drive_sync",
+   "doc": "Runs bidirectional folder-preserving sync between a data room\nand its linked Google Shared Drive or folder.\n\nPulling lists the full remote Drive folder tree, auto-exports Google Docs, Slides,\nand Sheets to PDF, stores bytes in object storage, and records dataroom memberships\nwith preserved folder paths (skipping unchanged files idempotently). Pushing uploads\nlocal-only dataroom files up to Drive inside their matching subfolders.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
   },
   {
    "id": "post_dataroom_links",

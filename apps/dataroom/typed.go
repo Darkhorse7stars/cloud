@@ -3,48 +3,39 @@ package dataroom
 // typed.go is dataroom's TYPED plane — the ops that carry In/Out types, and
 // therefore the only dataroom routes that reach the published document, the MCP
 // tool list, the CLI and the generated SDKs. An untyped route contributes a path
-// and a method and nothing else, so before this file an agent asking the fleet
-// MCP server what it could do was told about company, captable and esign, and never
-// that a data room could be opened at all.
+// and a method and nothing else.
 //
-// WHAT IS TYPED. Every JSON route on the ADMIN surface: the four collection and
-// detail reads, the two analytics rollups, and the four writes. Each relays the
-// goja bundle's own (status, body) exactly as the untyped handler beside it did —
-// the bundle decides the answer, the Go host carries it — through the shared
-// bundle-backed kit in apps/goja (Scalar, ScalarList, SizedIn, BundleErr,
-// Envelope), which is the same kit captable's typed plane runs on.
+// WHAT IS TYPED. Every JSON route on the ADMIN surface: the collection and detail
+// reads, the analytics rollups, the audit trail, and the writes. Each runs one
+// engine route (engine.go) on the caller's own tenant store and answers that
+// route's (status, body) exactly — through the kit in apps/goja that the other
+// native planes share (Scalar, ScalarList, SizedIn, BundleErr, Envelope). A
+// refusal is the engine's own {"error": …} bytes carried as a goja.BundleErr, and
+// goja.Envelope writes them back verbatim, so a typed op answers a refusal in the
+// same envelope an untyped route would.
 //
-// The package doc's claim that "NONE of the routes above can be a typed op"
-// described the FIRST cut and is retired by this file. It rested on two premises
-// that the kit answers: that a relayed answer is opaque (it is not — the bundle's
-// shapers are total and the DDL types them, which is what the models below are),
-// and that a typed error path would overwrite the bundle's own envelope (it does
-// not — goja.BundleErr carries the bundle's status and BYTES, and goja.Envelope
-// writes them back verbatim).
+// WHAT IS NOT TYPED, AND WHY. A few routes stay untyped, and each has a reason in
+// the WIRE rather than in effort:
 //
-// WHAT IS NOT TYPED, AND WHY. Four routes remain relays, and each has a reason
-// in the WIRE rather than in effort:
-//
-//   - POST /documents takes the file ITSELF as the raw request body, and the two
-//     /file routes answer with a byte stream off object storage. No In/Out pair
+//   - POST /documents takes the file ITSELF as the raw request body, and the /file
+//     routes answer with a byte stream off object storage. No In/Out pair
 //     describes bytes; typing them would mean inventing a base64 envelope the
 //     route has never spoken.
-//   - The three /view/* viewer routes carry NO principal — their tenant is
-//     resolved from the public link index, not from the caller — so they have no
-//     validated org for tenantOf to read. They are also the surface a visitor's
-//     BROWSER drives, not the surface an agent calls.
+//   - The /view/* viewer routes carry NO principal — their tenant is resolved from
+//     the public link index, not from the caller — so they have no validated org
+//     for tenantOf to read. They are also the surface a visitor's BROWSER drives,
+//     not the surface an agent calls.
 //
-// FIELD ORDER IS LOAD-BEARING, ONCE. The bundle's rows cross the goja boundary as
-// map[string]any and are serialised by encoding/json, which sorts object keys.
-// Every model below therefore declares its fields in ALPHABETICAL json-tag order,
-// so the typed response is BYTE-identical to the relay it replaces — not merely
-// equal as JSON. TestTypedReadsAreByteIdenticalToTheBundle pins that against the
-// bundle's own bytes, so a field added out of order fails rather than drifting.
+// FIELD ORDER IS LOAD-BEARING, ONCE. The engine marshals each row with
+// encoding/json, and a typed Out is the same struct, so a model declares its
+// fields in ALPHABETICAL json-tag order: the wire then reads the same under every
+// path that produces it, and TestTypedReadsAreByteIdenticalToTheEngine pins that
+// against the engine's own bytes, so a field added out of order fails rather than
+// drifting.
 //
 // NULLABILITY IS THE SCHEMA'S. A column schema.go leaves nullable arrives as JSON
-// null, so it is a POINTER here; a NOT NULL column is a value. The booleans are
-// real JS booleans by the time they cross (the bundle's truthy() shapes them from
-// INTEGER 0/1), so they are bool and not *bool.
+// null, so it is a POINTER here; a NOT NULL column is a value. Flags are stored as
+// INTEGER 0/1 and cross as real booleans, so they are bool and not *bool.
 
 import (
 	"context"
@@ -62,13 +53,12 @@ import (
 // method value — also the only bound form cmd/zipdoc can lift prose from.
 type ops struct{ s *cloud.Service[state] }
 
-// bundleMessage is the human sentence in a dataroom refusal, for the Error()
-// string an off-HTTP caller sees. The bundle's envelope is a single `error` key
-// (its err() helper, and its top-level catch), which is a SHAPE OF ITS OWN — this
-// is why the message extractor stays with the app while the carrier is shared. A
-// body that is not an envelope falls back to the status text, so the error is
-// never empty.
-func bundleMessage(status int, body []byte) string {
+// refusalText is the human sentence in a dataroom refusal, for the Error()
+// string an off-HTTP caller sees. The data room's envelope is a single `error` key
+// (errResp), which is a SHAPE OF ITS OWN — this is why the message extractor stays
+// with the app while the carrier (goja.BundleErr) is shared. A body that is not an
+// envelope falls back to the status text, so the error is never empty.
+func refusalText(status int, body []byte) string {
 	var env struct {
 		Error string `json:"error"`
 	}
@@ -82,10 +72,9 @@ func bundleMessage(status int, body []byte) string {
 }
 
 // call is the response path for a BODYLESS typed op: resolve the tenant for a
-// caller who manages it, run the bundle route on that tenant's store, and decode a
-// 2xx body into out. A non-2xx is the BUNDLE's answer and comes back as a
-// goja.BundleErr, so the client gets the same bytes under the same status the
-// untyped relay wrote.
+// caller who manages it, run the engine route on that tenant's store, and decode a
+// 2xx body into out. A non-2xx is the engine's own refusal and comes back as a
+// goja.BundleErr, so the client gets the engine's bytes under its status.
 func (o ops) call(ctx context.Context, route string, params map[string]string, out any) error {
 	org, err := manage(ctx)
 	if err != nil {
@@ -95,9 +84,9 @@ func (o ops) call(ctx context.Context, route string, params map[string]string, o
 }
 
 // write is the response path for a BODY-CARRYING typed op: resolve the tenant for
-// a caller who manages it and asked for the change (change), refuse an oversized body with the relay's 413 — after
-// the tenant, before the work, the order the relay used — then assemble the
-// caller's verbatim tokens and dispatch.
+// a caller who manages it and asked for the change (change), refuse an oversized
+// body with 413 — after the tenant, before the work — then assemble the caller's
+// verbatim tokens and dispatch.
 func (o ops) write(ctx context.Context, route string, size goja.SizedIn, params map[string]string, fields map[string]goja.BodyField, out any) error {
 	org, err := change(ctx)
 	if err != nil {
@@ -114,13 +103,14 @@ func (o ops) write(ctx context.Context, route string, size goja.SizedIn, params 
 	return o.run(ctx, org, route, params, body, out)
 }
 
-// run is the shared tail of BOTH typed paths. It runs the bundle route on the
-// tenant's store and decodes the answer, so there is ONE place that turns a
-// bundle response into either an out value or a goja.BundleErr.
+// run is the shared tail of every op that reaches the engine, the trust centre's
+// included. It runs one engine route on the tenant's store and decodes the answer
+// into out (nil out discards a 2xx body), so there is ONE place that turns an
+// engine response into either an out value or a goja.BundleErr.
 //
 // Only a failure of the HOST itself — the engine never ran, or it answered
 // something that is not the out shape — becomes cloud's own 500, which is the
-// answer the untyped dispatch already gives in exactly that case.
+// answer the untyped dispatch gives in exactly that case.
 func (o ops) run(ctx context.Context, org, route string, params map[string]string, body any, out any) error {
 	resp, err := o.s.State.host.Dispatch(ctx, org, goja.BaseRequest{Route: route, Params: params, Body: body})
 	if err != nil {
@@ -128,7 +118,10 @@ func (o ops) run(ctx context.Context, org, route string, params map[string]strin
 		return zip.Errorf(http.StatusInternalServerError, "dataroom dispatch failed")
 	}
 	if resp.Status/100 != 2 {
-		return &goja.BundleErr{Status: resp.Status, Body: resp.Body, Msg: bundleMessage(resp.Status, resp.Body)}
+		return &goja.BundleErr{Status: resp.Status, Body: resp.Body, Msg: refusalText(resp.Status, resp.Body)}
+	}
+	if out == nil {
+		return nil
 	}
 	if err := json.Unmarshal(resp.Body, out); err != nil {
 		o.s.Log.Error("dataroom response decode failed", "route", route, "err", err)
@@ -665,7 +658,7 @@ func (o ops) createDataroomLink(ctx context.Context, in *dataroomLinkCreate) (*d
 
 // orgOf re-reads the validated org for the link-index write. The op has already
 // passed tenantOf by the time it is called — the dispatch could not have run
-// otherwise — so the answer is the same org the bundle wrote under, and an empty
+// otherwise — so the answer is the same org the engine wrote under, and an empty
 // string is unreachable rather than handled.
 func orgOf(ctx context.Context) string {
 	org, _ := principal.OrgFrom(ctx)

@@ -152,7 +152,7 @@ func init() {
 		Description: "Streams a document's bytes to an authenticated owner.",
 	})
 	zip.Describe("hanzo.ai/cloud/apps/dataroom GET /v1/dataroom/health", zip.Doc{
-		Description: "Reports that the data room subsystem is up.\n\nIt answers before the bundle loads, holds no state and touches no store, so it\nstays true in exactly the situation an operator is probing for. It says nothing\nabout whether a room can be OPENED — that is what the room operations answer —\nbecause a liveness probe that fails on a dependency takes a working process out\nof rotation.",
+		Description: "Reports that the data room subsystem is up.\n\nIt answers before the store opens, holds no state and touches no store, so it\nstays true in exactly the situation an operator is probing for. It says nothing\nabout whether a room can be OPENED — that is what the room operations answer —\nbecause a liveness probe that fails on a dependency takes a working process out\nof rotation.",
 		Fields: map[string]string{
 			"dataroomLiveness.service": "Service names the subsystem answering, so a probe response is attributable\nwhen several are collected together.",
 			"dataroomLiveness.status":  "Status is `ok`. This probe has no degraded answer by design: it reports\nprocess liveness and nothing that could be false while the process serves.",
@@ -331,7 +331,7 @@ func init() {
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/dataroom POST /v1/dataroom/documents", zip.Doc{
-		Description: "Stores the request body (the file bytes) on the object-storage\nclient, then records the metadata row via the bundle. The file is the raw request\nbody; ?name= names it, Content-Type carries the mime type, ?numPages= is optional.",
+		Description: "Stores the request body (the file bytes) on the object-storage\nclient, then records the metadata row through the engine's documents.create\nroute. The file is the raw request body; ?name= names it, Content-Type carries\nthe mime type, ?numPages= is optional.",
 	})
 	zip.Describe("hanzo.ai/cloud/apps/dataroom POST /v1/dataroom/links", zip.Doc{
 		Description: "Grants access: it mints a public share link over one data\nroom (`dataroomId`) or one document (`documentId`) — one of the two is\nrequired — and answers with the link, whose `id` is the token a visitor opens\nit with.\n\nThis is how a party is let in. The controls are declared HERE and enforced on\nthe viewer surface: `password` is hashed with bcrypt before storage and is\nnever readable back, `emailProtected` (on by default) makes a visitor state an\naddress, `allowList`/`denyList` narrow which addresses pass, `allowDownload`\n(off by default) governs downloads, and `expiresAt` closes the link. The target\nroom or document must exist in the caller's own store or it is not found.\n\nCreating a link also writes dataroom's ONE cross-tenant row: the link id to\nowning org mapping an anonymous visitor is routed through. That write is part\nof the operation — if it fails the call is 500 — so a link that no visitor\ncould open is never handed back as usable.\n\nThe address a visitor later states is recorded UNVERIFIED, so a link gated only\nby email is openable by anyone the link reaches. Use a password for a link that\nmust not travel.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",

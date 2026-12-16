@@ -1,8 +1,8 @@
 // The link index is the ONE cross-tenant provider of dataroom: a public share link
 // is opened anonymously by a visitor who supplies only the link id, so the leaf
 // must map that id back to the owning org BEFORE it can select the tenant's
-// store. That mapping is pure routing/infra (Go's job), kept out of the
-// per-tenant domain bundle. It is one small database in the system namespace,
+// store. That mapping is routing, not tenant data, so it lives outside every
+// per-tenant store. It is one small database in the system namespace,
 // "link_index": a schema on hanzo-sql, or a file under the data root when there is
 // no DSN. It is written when a link is created and read on every viewer request,
 // by whichever replica serves the visitor, so every replica must read the same one.

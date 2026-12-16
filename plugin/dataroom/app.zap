@@ -7,8 +7,9 @@ package dataroom
 struct dataroomAddDocument {
     SizedIn    bytes @0
     DocumentId text  @8
-    ID         text  @16
-    OrderIndex text  @24
+    FolderPath text  @16
+    ID         text  @24
+    OrderIndex text  @32
 }
 
 struct dataroomCreate {
@@ -25,17 +26,67 @@ struct dataroomDocuments {
     Documents list<bytes> @0
 }
 
+struct dataroomDriveLinkIn {
+    SizedIn  bytes @0
+    DriveId  text  @8
+    FolderId text  @16
+    ID       text  @24
+    Name     text  @32
+    SyncMode text  @40
+}
+
+struct dataroomDriveLinkOut {
+    DriveId       text @0
+    FolderId      text @8
+    IsSharedDrive bool @16
+    MirroredFiles i64  @24
+    SyncMode      text @32
+    WebViewLink   text @40
+}
+
+struct dataroomDriveStatusOut {
+    DataroomId    text      @0
+    DriveId       text      @8
+    FolderId      text      @16
+    IsSharedDrive bool      @24
+    LastSyncedAt  list<i64> @32
+    Linked        bool      @40
+    SyncMode      text      @48
+    SyncedDocs    i64       @56
+    TotalDocs     i64       @64
+    WebViewLink   text      @72
+}
+
+struct dataroomDriveSyncIn {
+    SizedIn   bytes @0
+    Direction text  @8
+    ID        text  @16
+}
+
+struct dataroomDriveSyncOut {
+    DataroomId   text @0
+    DriveId      text @8
+    FolderId     text @16
+    LastSyncedAt i64  @24
+    Pulled       i64  @32
+    Pushed       i64  @40
+    Skipped      i64  @48
+    Updated      i64  @56
+    WebViewLink  text @64
+}
+
 struct dataroomLinkCreate {
-    SizedIn        bytes      @0
-    AllowDownload  text       @8
-    AllowList      list<text> @16
-    DataroomId     text       @24
-    DenyList       list<text> @32
-    DocumentId     text       @40
-    EmailProtected text       @48
-    ExpiresAt      text       @56
-    Name           text       @64
-    Password       text       @72
+    SizedIn         bytes      @0
+    AllowDownload   text       @8
+    AllowList       list<text> @16
+    DataroomId      text       @24
+    DenyList        list<text> @32
+    DocumentId      text       @40
+    EmailProtected  text       @48
+    EnableWatermark text       @56
+    ExpiresAt       text       @64
+    Name            text       @72
+    Password        text       @80
 }
 
 struct dataroomLinkOne {
@@ -59,17 +110,14 @@ struct dataroomLiveness {
 }
 
 struct dataroomMembership {
-    DataroomDocumentId text @0
-    DataroomId         text @8
-    DocumentId         text @16
+    DataroomDocumentId text       @0
+    DataroomId         text       @8
+    DocumentId         text       @16
+    FolderPath         list<text> @24
 }
 
 struct dataroomRef {
     ID text @0
-}
-
-struct dataroomRoomDetailOne {
-    Dataroom bytes @0
 }
 
 struct dataroomRoomOne {
@@ -241,15 +289,11 @@ interface dataroom {
     # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
     # refused 403.
     get_dataroom_datarooms() returns (rep: dataroomRooms)
-    # Reads one of the caller org's data rooms together with every
-    # document in it, each carrying its membership id and order index.
-    # The documents are sorted by that index with unordered ones last and creation
-    # time breaking ties — the SAME order a link's visitor sees, so this is what the
-    # room looks like from the outside. A room id outside the caller's own tenant
-    # store is not found.
+    # Returns the Google Drive link metadata, Shared Drive URL, and
+    # sync status for one data room.
     # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
     # refused 403.
-    get_dataroom_datarooms_by_id(req: dataroomRef) returns (rep: dataroomRoomDetailOne)
+    get_dataroom_datarooms_by_id_drive(req: dataroomRef) returns (rep: dataroomDriveStatusOut)
     # Returns every document in the caller org's own store, newest
     # first — name, opaque storage key, content type, page count, size and
     # timestamps.
@@ -268,7 +312,7 @@ interface dataroom {
     # refused 403.
     get_dataroom_documents_by_id(req: documentRef) returns (rep: dataroomDocumentOne)
     # Reports that the data room subsystem is up.
-    # It answers before the bundle loads, holds no state and touches no store, so it
+    # It answers before the store opens, holds no state and touches no store, so it
     # stays true in exactly the situation an operator is probing for. It says nothing
     # about whether a room can be OPENED — that is what the room operations answer —
     # because a liveness probe that fails on a dependency takes a working process out
@@ -336,6 +380,22 @@ interface dataroom {
     # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
     # refused 403.
     post_dataroom_datarooms_by_id_documents(req: dataroomAddDocument) returns (rep: dataroomMembership)
+    # Provisions a dedicated Google Shared Drive for the data room
+    # (falling back cleanly to a named Drive folder if the account cannot create Shared
+    # Drives) or links an existing Drive folder/Shared Drive, mirrors any existing
+    # dataroom folders and files up to Drive, and returns the Drive link metadata.
+    # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
+    # refused 403.
+    post_dataroom_datarooms_by_id_drive_link(req: dataroomDriveLinkIn) returns (rep: dataroomDriveLinkOut)
+    # Runs bidirectional folder-preserving sync between a data room
+    # and its linked Google Shared Drive or folder.
+    # Pulling lists the full remote Drive folder tree, auto-exports Google Docs, Slides,
+    # and Sheets to PDF, stores bytes in object storage, and records dataroom memberships
+    # with preserved folder paths (skipping unchanged files idempotently). Pushing uploads
+    # local-only dataroom files up to Drive inside their matching subfolders.
+    # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
+    # refused 403.
+    post_dataroom_datarooms_by_id_drive_sync(req: dataroomDriveSyncIn) returns (rep: dataroomDriveSyncOut)
     # Grants access: it mints a public share link over one data
     # room (`dataroomId`) or one document (`documentId`) — one of the two is
     # required — and answers with the link, whose `id` is the token a visitor opens
@@ -421,11 +481,13 @@ interface dataroom {
 }
 
 # ---------------------------------------------------------------------
-# 20 op(s) here. What follows is what this schema does not carry.
+# 22 op(s) here. What follows is what this schema does not carry.
 #
-# dropped (8) — the value does not cross, and nothing fails:
+# dropped (10) — the value does not cross, and nothing fails:
 #   dataroomAddDocument.SizedIn  goja.SizedIn  (empty message)
 #   dataroomCreate.SizedIn  goja.SizedIn  (empty message)
+#   dataroomDriveLinkIn.SizedIn  goja.SizedIn  (empty message)
+#   dataroomDriveSyncIn.SizedIn  goja.SizedIn  (empty message)
 #   dataroomLinkCreate.SizedIn  goja.SizedIn  (empty message)
 #   trustAsk.SizedIn  goja.SizedIn  (empty message)
 #   trustDecision.SizedIn  goja.SizedIn  (empty message)
@@ -433,16 +495,20 @@ interface dataroom {
 #   trustPublish.SizedIn  goja.SizedIn  (empty message)
 #   trustSettings.SizedIn  goja.SizedIn  (empty message)
 #
-# opaque (22) — crosses, arrives without its name:
+# blocked (1) — the op is absent; the field has no wire form:
+#   get_dataroom_datarooms_by_id  dataroomRoomDetailOne.Dataroom  dataroom.dataroomRoomDetail  (reaches one)
+#
+# opaque (23) — crosses, arrives without its name:
 #   dataroomAddDocument.SizedIn  goja.SizedIn
 #   dataroomCreate.SizedIn  goja.SizedIn
 #   dataroomDocumentOne.Document  dataroom.dataroomDocument
 #   dataroomDocuments.Documents  dataroom.dataroomDocument (list element)
+#   dataroomDriveLinkIn.SizedIn  goja.SizedIn
+#   dataroomDriveSyncIn.SizedIn  goja.SizedIn
 #   dataroomLinkCreate.SizedIn  goja.SizedIn
 #   dataroomLinkOne.Link  dataroom.dataroomLink
 #   dataroomLinkStats.Pages  dataroom.dataroomPageStat (list element)
 #   dataroomLinks.Links  dataroom.dataroomLink (list element)
-#   dataroomRoomDetailOne.Dataroom  dataroom.dataroomRoomDetail
 #   dataroomRoomOne.Dataroom  dataroom.dataroomRoom
 #   dataroomRooms.Datarooms  dataroom.dataroomRoom (list element)
 #   dataroomStats.Links  dataroom.dataroomLinkStats (list element)

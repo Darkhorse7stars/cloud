@@ -149,7 +149,7 @@ func TestOnlyAnAdminManagesTheDataRoom(t *testing.T) {
 			} else if !strings.Contains(string(b), cloud.Admin.Refusal().Error()) {
 				t.Errorf("%s %s refused a member without the admin refusal: %s", rt.method, rt.path, b)
 			}
-			// Admitted means the room answered: a repeat attach is the bundle's own 409.
+			// Admitted means the room answered: a repeat attach is the room's own 409.
 			for _, r := range []role{orgAdmin, superUser} {
 				if code, b := send(t, app, r, rt.method, rt.path, rt.contentType, rt.body); code == http.StatusUnauthorized || code == http.StatusForbidden || code >= 500 {
 					t.Errorf("%s %s as %s answered %d, want the room's answer: %s", rt.method, rt.path, r.name, code, b)
