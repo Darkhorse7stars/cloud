@@ -370,11 +370,7 @@ func SanitizeIdentity(v *Boundary) zip.Handler {
 				// when the caller selected another org.
 				req.Header.Set(HeaderKey, cmp.Or(claims.keyOrg, claims.subjectOrg)+"/"+claims.key)
 			}
-			billingAccount := claims.renderBillingAccount()
-			if claims.forgeReader {
-				billingAccount = ""
-			}
-			sanitizeSubScopes(c, effOrg, claims.renderProject(), cliApp, billingAccount)
+			sanitizeSubScopes(c, effOrg, claims.renderProject(), cliApp, claims.renderBillingAccount())
 			// The boundary's own attestation, parked where no client can reach it
 			// (principal.Mint). The headers above are the contract everything
 			// DOWNSTREAM reads; this is the fact a middleware reads when it cannot
@@ -760,16 +756,6 @@ func (c *idClaims) admits(z *zip.Ctx) error {
 				"sub", c.Subject, "org", c.Home(), "agent", c.agent, "method", z.Method(), "path", path)
 		}
 		return err
-	}
-	// A forge-reader token reaches read-only git/artifact endpoints and nothing
-	// else, doors included (forge_reader.go).
-	if c.forgeReader {
-		if err := forgeReaderAllowed(path, z.Method(), strings.TrimSpace(z.Query("service"))); err != nil {
-			slog.Warn("identity: a forge-reader token reached past read-only git/artifact scope",
-				"sub", c.Subject, "org", c.homeOrg(), "azp", c.Azp, "method", z.Method(), "path", path)
-			return err
-		}
-		return nil
 	}
 	if len(c.grant) == 0 || isDoor(path) {
 		return nil

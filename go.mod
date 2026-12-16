@@ -108,7 +108,7 @@ require (
 	hanzo.ai/doctype v0.1.6
 	hanzo.ai/form v0.1.5
 	hanzo.ai/framework v0.1.14
-	hanzo.ai/iam v1.34.208
+	hanzo.ai/iam v1.34.209
 	hanzo.ai/money v0.2.6
 	hanzo.ai/namespace v1.2.1
 	hanzo.ai/o11y v1.5.105-0.20261215100503-a4daabdcedbd
@@ -336,6 +336,7 @@ require (
 	github.com/go-webauthn/x v0.2.6 // indirect
 	github.com/gobwas/glob v0.2.3 // indirect
 	github.com/goccy/go-json v0.10.6 // indirect
+	github.com/goccy/go-yaml v1.19.2 // indirect
 	github.com/gofiber/schema v1.7.1 // indirect
 	github.com/gofiber/utils/v2 v2.0.4 // indirect
 	github.com/gofrs/uuid v4.4.0+incompatible // indirect

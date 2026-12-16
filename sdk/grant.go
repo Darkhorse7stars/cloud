@@ -54,6 +54,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"hanzo.ai/cloud/sdk/principal"
 	"zap-proto.io/zip"
@@ -91,13 +92,16 @@ func GrantOf(c *zip.Ctx) Grant {
 	return Grant(p.Limit)
 }
 
-// ParseGrant reads a key's scope. Comma-separated, blanks dropped, order
-// irrelevant — it is a set.
+// ParseGrant reads a credential's scope — comma-separated (API key rows) or
+// whitespace-separated (RFC 6749 / RFC 9068 OAuth JWT `scope` claims). Blanks
+// are dropped and order is irrelevant — it is a set.
 func ParseGrant(scope string) Grant {
 	var g Grant
-	for part := range strings.SplitSeq(scope, ",") {
-		if p := strings.TrimSpace(part); p != "" {
-			g = append(g, p)
+	for _, part := range strings.FieldsFunc(scope, func(r rune) bool {
+		return r == ',' || unicode.IsSpace(r)
+	}) {
+		if part != "" {
+			g = append(g, part)
 		}
 	}
 	return g
