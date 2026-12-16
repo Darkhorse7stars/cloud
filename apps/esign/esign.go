@@ -19,7 +19,7 @@ const maxBody = 32 << 20
 
 // state is esign's own data; shared deps live in the embedded cloud.Base.
 type state struct {
-	host   *goja.BaseHost // store-only (no JS bundle): pooled per-tenant SQLite / hanzo-sql
+	host   *goja.BaseHost // the per-tenant store pool: one SQLite file per org, or a schema on hanzo-sql
 	blobs  object.Blobs   // PDF byte storage (tenant-scoped under esign/<TenantSegment>/)
 	signer *signer        // pdfcpu stamping + x509/PKCS#7 PDF sealing
 	index  *tokenIndex    // cross-tenant blinded signing-token routing index
@@ -102,8 +102,9 @@ func open(deps cloud.Deps, s3 object.Blobs) (*cloud.Service[state], error) {
 	if err != nil {
 		return nil, fmt.Errorf("esign.Use:  signer: %w", err)
 	}
-	// Store-only host (empty Bundle): uses the shared per-tenant SQLite / hanzo-sql
-	// pool and transaction discipline without compiling or running any JS runtime.
+	// The per-tenant store pool: an encrypted SQLite file per org, or a schema on
+	// hanzo-sql when CLOUD_SQL_DSN is set, opened lazily and migrated with schema.go
+	// under the transaction discipline every per-tenant app shares (Tx).
 	host, err := goja.NewBase(goja.BaseConfig{
 		Name:    "esign",
 		Migrate: migrate,

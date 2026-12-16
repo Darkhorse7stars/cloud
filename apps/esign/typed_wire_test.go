@@ -27,15 +27,11 @@ import (
 
 // untypedByDesign is the CLOSED list of operations here that are NOT typed ops,
 // each with the wire fact that keeps it out. It is EMPTY: every one of the
-// fourteen operations esign serves is a typed op.
-//
-// That is worth stating rather than leaving as an absence, because HIP-1125 §3 is
-// titled "Why nothing here is typed" and the package doc said the same. Both
-// rested on one premise — every route was built by a handler FACTORY closing over
-// a bundle route name, and a closure has no doc comment to lift — which is a fact
-// about the FACTORY and not about the routes. Writing the ops as methods over the
-// same bundle client, on the shared apps/goja kit, retired it; the HIP is wrong and
-// should be corrected rather than worked around.
+// fourteen operations esign serves is a typed op, so each reaches OpenAPI, the MCP
+// tool list, the CLI and the generated SDKs. That is a property of how the ops are
+// written — as methods on ops, whose doc comments cmd/zipdoc can lift, where a
+// closure registered on a route has none — and this list is where an exception
+// would have to be argued for.
 var untypedByDesign = map[string]string{}
 
 // mountTyped mounts ONLY this subsystem and hands back the app, for the gates
@@ -342,11 +338,12 @@ func TestTypedAnswersAreByteIdentical(t *testing.T) {
 // TestGeometryKeepsTheCallersNumber is the reason a field's page and position are
 // float64 rather than int.
 //
-// The bundle coerces with num() and does NOT round, so a fractional page is stored
-// and answered as one. An int field would fail to decode that answer, and
-// declaring `integer` in the schema would publish a constraint this route does not
-// enforce. The value also has to survive the round trip BYTE for byte, which is
-// what catches a Go float encoder disagreeing with what goja exported.
+// A page and a position are stored as the number the caller sent, with no
+// rounding, so a fractional page is stored and answered as one. An int field would
+// fail to decode that answer, and declaring `integer` in the schema would publish a
+// constraint this route does not enforce. The value also has to survive the round
+// trip BYTE for byte, which is what catches a float encoder writing exponent
+// notation for a large integral coordinate.
 func TestGeometryKeepsTheCallersNumber(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := mountTyped(t)
@@ -365,14 +362,14 @@ func TestGeometryKeepsTheCallersNumber(t *testing.T) {
 
 		// A fractional page and a large integral coordinate: the first is the value an
 		// int field could not hold, the second is where a float encoder would reach for
-		// exponent notation the bundle never wrote.
+		// exponent notation.
 		code, body := do(t, app, http.MethodPost, "/v1/esign/documents/"+docID+"/fields", org,
 			map[string]any{"recipientId": recID, "type": "TEXT", "page": 1.5, "positionX": 1000000})
 		if code != http.StatusCreated {
 			t.Fatalf("add field: want 201, got %d (%s)", code, body)
 		}
 		if got := decode(t, body)["page"]; got != 1.5 {
-			t.Fatalf("page came back %v, want 1.5 — the bundle does not round and neither may the type", got)
+			t.Fatalf("page came back %v, want 1.5 — a page is not rounded and neither may the type", got)
 		}
 
 		_, typed := do(t, app, http.MethodGet, "/v1/esign/documents/"+docID, org, nil)
@@ -398,7 +395,7 @@ func TestGeometryKeepsTheCallersNumber(t *testing.T) {
 // A Scalar carries the same bytes but is a string KIND, so every projection would
 // describe an OBJECT field as `string` — and a caller who believed that would send
 // a quoted, double-encoded string. The published schema must say "any JSON", and
-// the value must arrive at the bundle as the object the caller wrote.
+// the value must be stored as the object the caller wrote.
 func TestFieldMetaStaysTheCallersJSON(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app, org, docID, _ := seeded(t)
@@ -449,22 +446,22 @@ func TestFieldMetaStaysTheCallersJSON(t *testing.T) {
 	})
 }
 
-// TestRefusalKeepsTheBundlesOwnEnvelope pins that a typed op does not replace the
-// bundle's vocabulary for failure with zip's. The bundle authors `{"error": …}`
-// under its own status; goja.BundleErr carries both and goja.Envelope writes them
-// back verbatim, so a 409 still reads exactly as it did.
-func TestRefusalKeepsTheBundlesOwnEnvelope(t *testing.T) {
+// TestRefusalKeepsEsignsOwnEnvelope pins that a typed op does not replace esign's
+// vocabulary for failure with zip's. esign authors `{"error": …}` under its own
+// status; goja.BundleErr carries both and goja.Envelope writes them back verbatim,
+// so a 409 reads as one line of JSON with one key.
+func TestRefusalKeepsEsignsOwnEnvelope(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app, org, docID, _ := seeded(t)
 
-		// The document is PENDING, so adding a recipient is the bundle's own 409.
+		// The document is PENDING, so adding a recipient is esign's own 409.
 		code, body := do(t, app, http.MethodPost, "/v1/esign/documents/"+docID+"/recipients", org,
 			map[string]any{"email": "late@example.com"})
 		if code != http.StatusConflict {
 			t.Fatalf("want 409, got %d (%s)", code, body)
 		}
 		if string(body) != `{"error":"recipients can only be added while DRAFT"}` {
-			t.Errorf("the bundle's envelope was replaced: %s", body)
+			t.Errorf("esign's envelope was replaced: %s", body)
 		}
 	})
 }
@@ -553,21 +550,20 @@ func TestTenantIsNeverAnInputField(t *testing.T) {
 	})
 }
 
-// TestUnreadableBodiesKeepTheRelaysRefusal pins the parse refusal the relay made
-// before the bundle saw anything, and the tolerance it made alongside it.
+// TestUnreadableBodiesAreRefusedAndOtherJSONIsNot pins how a body is parsed: bytes
+// that are not JSON are refused with a 400, and JSON of any other shape — an array,
+// a bare number — reaches the op, which reads it as an object with no keys and
+// answers with its own validation.
 //
-// The relay decoded into `any`, so it refused BYTES THAT ARE NOT JSON with a 400
-// and accepted every other shape — an array, a bare number — which the bundle then
-// read as an object with no keys and answered for itself. A typed op is entered
-// AFTER zip has decoded, and zip's decoder refuses both, so the tolerant half is
-// restated in each input's own UnmarshalJSON. Getting this wrong is not cosmetic:
-// POST …/complete reads no field at all, so a decoder that refused a non-object
-// body would turn today's completed signature into a 400.
-func TestUnreadableBodiesKeepTheRelaysRefusal(t *testing.T) {
+// A typed op is entered AFTER zip has decoded, and zip's decoder refuses both, so
+// the tolerant half is restated in each input's own UnmarshalJSON. Getting this
+// wrong is not cosmetic: POST …/complete reads no field at all, so a decoder that
+// refused a non-object body would turn a completed signature into a 400.
+func TestUnreadableBodiesAreRefusedAndOtherJSONIsNot(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app, org, docID, token := seeded(t)
 
-		// Bytes that are not JSON: the relay's 400, on every body-carrying route.
+		// Bytes that are not JSON: a 400, on every body-carrying route.
 		for _, path := range []string{
 			"/v1/esign/documents",
 			"/v1/esign/documents/" + docID + "/recipients",
@@ -577,11 +573,11 @@ func TestUnreadableBodiesKeepTheRelaysRefusal(t *testing.T) {
 				t.Errorf("%s with unreadable bytes: want 400, got %d (%s)", path, code, body)
 			}
 		}
-		// A body that IS JSON but not an object must still reach the bundle, which
+		// A body that IS JSON but not an object must still reach the op, which
 		// answers its own refusal in its own envelope.
 		code, body := doRaw(t, app, http.MethodPost, "/v1/esign/documents", org, []byte(`[1,2]`))
 		if code != http.StatusBadRequest || !strings.Contains(string(body), "title required") {
-			t.Errorf("a JSON array body must reach the bundle, which answers its own refusal; got %d (%s)", code, body)
+			t.Errorf("a JSON array body must reach the op, which answers its own refusal; got %d (%s)", code, body)
 		}
 		// And on the route with no body fields at all, a non-object body is IGNORED,
 		// exactly as it was — the completion still happens.
@@ -605,40 +601,38 @@ func TestUnreadableBodiesKeepTheRelaysRefusal(t *testing.T) {
 	})
 }
 
-// TestTheBodyCapIsTheEdgesRatherThanEsigns records a live defect that typing found
-// and did NOT change, because changing it is a behaviour decision and this was a
-// description task.
+// TestTheBodyCapIsTheEdgesRatherThanEsigns records that the cap a request meets is
+// the deployment's, not esign's.
 //
 // esign's maxBody is 32 MiB and the deployment's own ceiling is 16 MiB
 // (sdk/edge.BodyLimit, GATEWAY_BODY_LIMIT), which zip hands to fasthttp as
 // MaxRequestBodySize (transport.go:594). fasthttp refuses a larger body before any
 // handler runs, so esign's cap can never fire: every body it would refuse has
 // already been refused, and every body it sees is under half its limit. The
-// SizedIn machinery is kept anyway and kept faithful — the relay measured before it
-// parsed, and reproducing that order is what makes this a typing pass rather than a
-// redesign — but the number is dead, and the product consequence is real: the
-// largest PDF this API accepts is what 16 MiB of base64 holds, roughly 12 MiB, not
-// the 32 MiB the constant advertises.
+// SizedIn measuring is kept anyway — it runs before the parse, so the 413 is in
+// place the day the cap becomes reachable — but today the number is dead, and the
+// product consequence is real: the largest PDF this API accepts is what 16 MiB of
+// base64 holds, roughly 12 MiB, not the 32 MiB the constant advertises.
 //
 // This fails the day someone lowers maxBody under the edge, which is the day the
 // cap becomes reachable and the 413-before-400 order starts to matter again.
 func TestTheBodyCapIsTheEdgesRatherThanEsigns(t *testing.T) {
 	if maxBody <= edge.BodyLimit() {
 		t.Fatalf("esign's maxBody (%d) is now at or under the edge ceiling (%d), so it can fire. "+
-			"The order the relay used — tenant, then 413, then the bundle — is live again: "+
-			"re-read TestUnreadableBodiesKeepTheRelaysRefusal and add the 413 case back.",
+			"The order — tenant, then 413, then the op's own validation — is live again: "+
+			"re-read TestUnreadableBodiesAreRefusedAndOtherJSONIsNot and add the 413 case back.",
 			maxBody, edge.BodyLimit())
 	}
 }
 
-// TestBundleCoercionSurvivesTyping is the reason every caller-supplied field is a
+// TestCoercionSurvivesTyping is the reason every caller-supplied field is a
 // goja.Scalar rather than a Go string or number.
 //
-// The bundle's validators are LENIENT — str() turns a number into its digits,
-// num() reads a numeric string — so a typed field of the "right" Go type would
-// refuse input this route accepts today and make it accept LESS. The token is
-// carried byte for byte, which leaves the bundle the only judge of it.
-func TestBundleCoercionSurvivesTyping(t *testing.T) {
+// esign's validators are LENIENT — a number is read as its digits, a numeric string
+// as a number — so a typed field of the "right" Go type would refuse input these
+// routes accept and make them accept LESS. The token is carried byte for byte,
+// which leaves store.go the only judge of it.
+func TestCoercionSurvivesTyping(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := mountTyped(t)
 		const org = "acme"
@@ -647,7 +641,7 @@ func TestBundleCoercionSurvivesTyping(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read testdata: %v", err)
 		}
-		// A NUMERIC title, which the bundle stores as its digits.
+		// A NUMERIC title, which is stored as its digits.
 		code, body := doRaw(t, app, http.MethodPost, "/v1/esign/documents", org,
 			[]byte(`{"title":12345,"pdfBase64":"`+base64.StdEncoding.EncodeToString(pdf)+`"}`))
 		if code != http.StatusCreated {
@@ -655,11 +649,11 @@ func TestBundleCoercionSurvivesTyping(t *testing.T) {
 		}
 		doc := decode(t, body)
 		if doc["title"] != "12345" {
-			t.Errorf("the bundle's coercion did not survive typing: title=%v", doc["title"])
+			t.Errorf("the coercion did not survive typing: title=%v", doc["title"])
 		}
 		docID, _ := doc["id"].(string)
 
-		// A numeric-STRING page, which num() reads and an int field would have zeroed.
+		// A numeric-STRING page, which is read as a number and an int field would have zeroed.
 		_, body = do(t, app, http.MethodPost, "/v1/esign/documents/"+docID+"/recipients", org,
 			map[string]any{"email": "a@b.c"})
 		recID, _ := decode(t, body)["id"].(string)

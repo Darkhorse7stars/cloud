@@ -28,9 +28,9 @@ import (
 // the token index keys its rows by a blind index derived from it.
 var testMaster = bytes.Repeat([]byte{0x5a}, 32)
 
-// memVFS is an in-memory object.Blobs standing in for the S3 data
-// plane. sign now routes PDF bytes through the object-storage client (__blob), so the
-// test drives that exact path (Put on create/seal, Get on view/download).
+// memVFS is an in-memory object.Blobs standing in for the S3 data plane. esign puts
+// PDF bytes there (on create and on seal) and reads them back (on view and download),
+// never in the tenant database, so the tests drive that exact path.
 type memVFS struct {
 	mu sync.Mutex
 	m  map[string][]byte
@@ -62,7 +62,7 @@ func (v *memVFS) Delete(_ context.Context, key string) error {
 }
 
 // signaturePNG draws a small opaque signature-like image and returns it base64,
-// so the __pdf.stamp host-fn has genuine PNG bytes to decode and render.
+// so stamping has genuine PNG bytes to decode and render.
 func signaturePNG(t *testing.T) string {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 200, 60))
@@ -82,10 +82,10 @@ func signaturePNG(t *testing.T) string {
 	return base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
-// mountApp builds a zip.App with the sign subsystem mounted and NO identity
+// mountApp builds a zip.App with the esign subsystem mounted and NO identity
 // middleware — so X-Org-Id/X-User-Id headers are trusted verbatim (principal.Org
-// gates on c.User()). This is the same trusted-header harness the other Base-backed
-// subsystems (captable) use for their end-to-end wire proofs.
+// gates on c.User()). It is the trusted-header harness every per-tenant app uses
+// for its end-to-end wire proofs.
 func mountApp(t *testing.T) (*zip.App, *memVFS) {
 	t.Helper()
 	vfs := newMemVFS()
@@ -152,11 +152,10 @@ func decode(t *testing.T, b []byte) map[string]any {
 	return m
 }
 
-// TestFullSigningFlow is the end-to-end wire proof of the COMPLETE e-sign flow on
-// the reusable NewBase RW-Base host: create document → add recipient → add
-// fields → send → recipient signs each field → complete → the document seals to
-// COMPLETED with a REAL x509/PKCS#7 signed PDF, and the audit trail records every
-// step. All per-tenant Base/SQLite-backed.
+// TestFullSigningFlow is the end-to-end wire proof of the COMPLETE e-sign flow:
+// create document → add recipient → add fields → send → recipient signs each field
+// → complete → the document seals to COMPLETED with a REAL x509/PKCS#7 signed PDF,
+// and the audit trail records every step. All on the per-tenant store.
 func TestFullSigningFlow(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app, vfs := mountApp(t)
@@ -186,9 +185,9 @@ func TestFullSigningFlow(t *testing.T) {
 			t.Fatalf("bad create response: %s", body)
 		}
 
-		// M8: the PDF BYTES went to the object-storage client (__blob), NOT the tenant
-		// SQLite. The VFS holds the original blob under the tenant-scoped key, and the
-		// stored bytes equal the uploaded PDF (not base64) — proof it is off-DB.
+		// The PDF BYTES went to the object store, NOT the tenant SQLite. The VFS holds
+		// the original blob under the tenant-scoped key, and the stored bytes equal the
+		// uploaded PDF (not base64) — proof it is off-DB.
 		vfs.mu.Lock()
 		var foundOriginal bool
 		for k, v := range vfs.m {
@@ -201,7 +200,7 @@ func TestFullSigningFlow(t *testing.T) {
 		}
 		vfs.mu.Unlock()
 		if !foundOriginal {
-			t.Fatal("uploaded PDF bytes were not stored on the object-storage client (M8)")
+			t.Fatal("uploaded PDF bytes were not stored on the object store")
 		}
 
 		// 3. add a SIGNER recipient
@@ -337,7 +336,7 @@ func TestFullSigningFlow(t *testing.T) {
 
 // TestTenantIsolation proves two orgs never see each other's documents (the DB is
 // per-tenant; a wrong token/org combination cannot resolve) and that a validation
-// error rolls the request transaction back (NewBase atomicity).
+// error rolls the request transaction back.
 func TestTenantIsolation(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app, _ := mountApp(t)

@@ -58,7 +58,7 @@ func openTokenIndex(dataDir string, master []byte) (*tokenIndex, error) {
 	if err != nil {
 		return nil, fmt.Errorf("esign: init token index: %w", err)
 	}
-	// The SYSTEM namespace, distinct from NewBase's per-tenant tree
+	// The SYSTEM namespace, distinct from the per-tenant tree
 	// ({dataDir}/esign/): this global routing table belongs to no org, and the
 	// platform partition is one no tenant name can render.
 	return locus.Use(context.Background(), nil, namespace.System(), subsystem, dataDir, func(db *sql.DB) (*tokenIndex, error) {

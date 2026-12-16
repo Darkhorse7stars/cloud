@@ -215,11 +215,11 @@ func (manualKYC) Check(_ context.Context, ref string) (string, error) {
 
 // ---- Esign: the honest stub ----
 
-// stubEsign records a signature request reference but performs NO real signing —
-// the clients/esign subsystem is a goja bundle whose create→recipients→fields→send
-// sequence has no in-process Go client today (see company.go docs / the gap list).
-// Completion arrives via /v1/company/esign/complete (a manual/webhook signal). It
-// never reports a request complete on its own.
+// stubEsign records a signature request reference but performs NO signing: it is
+// wired to no e-signature backend (the engine is apps/esign, served at /v1/esign,
+// and this client does not call it). Completion arrives via
+// /v1/company/esign/complete (a manual/webhook signal). It never reports a request
+// complete on its own.
 type stubEsign struct{}
 
 func (stubEsign) Name() string { return "stub" }

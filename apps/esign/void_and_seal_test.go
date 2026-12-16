@@ -12,7 +12,7 @@ import (
 	"hanzo.ai/cloud/internal/sqltest"
 )
 
-// TestTwoRecipientSealAndPKCS7AuditFlow exercises the full clean-room e-sign
+// TestTwoRecipientSealAndPKCS7AuditFlow exercises the full e-sign
 // lifecycle end to end:
 //  1. Upload a real minimal valid PDF.
 //  2. Add 2 signing recipients.

@@ -5,11 +5,14 @@ package esign
 // SDKs. Every op delegates directly to the native Go domain engine in store.go
 // over the per-tenant SQL store, object storage, and PDF signer.
 //
-// WIRE COMPATIBILITY:
-//   - Error responses use {"error":"..."} via goja.BundleErr + goja.Envelope.
-//   - Caller-supplied scalar inputs use goja.Scalar (and goja.Raw for arbitrary
-//     JSON fieldMeta) with lenient coercion in store.go, preserving wire
-//     compatibility for numeric strings and numeric titles.
+// WIRE SHAPE:
+//   - A refusal is {"error":"..."} under its own status: errResp builds it as a
+//     goja.BundleErr and goja.Envelope writes the status and bytes back verbatim,
+//     where zip's own error path would render {status,code,error} instead.
+//   - Caller-supplied scalars are goja.Scalar (and goja.Raw for arbitrary JSON
+//     fieldMeta): the JSON token as it arrived, coerced leniently in store.go, so a
+//     number sent as a title is stored as its digits and a numeric string sent as
+//     a page is a number.
 //   - Every response model declares its fields in ALPHABETICAL json-tag order so
 //     serialized JSON is canonical and deterministic.
 //   - Timestamps are int64 unix milliseconds; page, signingOrder, and field
@@ -140,14 +143,16 @@ type esignRef struct {
 
 // esignSendIn addresses the document to send. It carries no body of its own — the
 // recipients and fields were fixed when they were added — but it measures the body
-// anyway, because the relay it replaces capped one.
+// anyway: a body past maxBody is refused with 413, after the tenant is resolved.
 type esignSendIn struct {
 	goja.SizedIn
 	// ID is the document to send. The URL is the addressing authority.
 	ID string `json:"id"`
 }
 
-// UnmarshalJSON measures the body and refuses only what the relay refused.
+// UnmarshalJSON measures the body against maxBody and refuses bytes that are not
+// JSON with 400. JSON of any other shape is accepted and read as an object with no
+// fields set, so a route that reads no body ignores one.
 func (in *esignSendIn) UnmarshalJSON(b []byte) error {
 	type alias esignSendIn
 	in.Fill(maxBody, b, (*alias)(in))
@@ -165,7 +170,9 @@ type esignVoidIn struct {
 	Reason goja.Scalar `json:"reason,omitempty" url:"-"`
 }
 
-// UnmarshalJSON measures the body and refuses only what the relay refused.
+// UnmarshalJSON measures the body against maxBody and refuses bytes that are not
+// JSON with 400. JSON of any other shape is accepted and read as an object with no
+// fields set, so a route that reads no body ignores one.
 func (in *esignVoidIn) UnmarshalJSON(b []byte) error {
 	type alias esignVoidIn
 	in.Fill(maxBody, b, (*alias)(in))
@@ -200,7 +207,9 @@ type esignUploadIn struct {
 	SigningOrder goja.Scalar `json:"signingOrder,omitempty" url:"-"`
 }
 
-// UnmarshalJSON measures the body and refuses only what the relay refused.
+// UnmarshalJSON measures the body against maxBody and refuses bytes that are not
+// JSON with 400. JSON of any other shape is accepted and read as an object with no
+// fields set, so a route that reads no body ignores one.
 func (in *esignUploadIn) UnmarshalJSON(b []byte) error {
 	type alias esignUploadIn
 	in.Fill(maxBody, b, (*alias)(in))
@@ -230,7 +239,9 @@ type esignRecipientIn struct {
 	SigningOrder goja.Scalar `json:"signingOrder,omitempty" url:"-"`
 }
 
-// UnmarshalJSON measures the body and refuses only what the relay refused.
+// UnmarshalJSON measures the body against maxBody and refuses bytes that are not
+// JSON with 400. JSON of any other shape is accepted and read as an object with no
+// fields set, so a route that reads no body ignores one.
 func (in *esignRecipientIn) UnmarshalJSON(b []byte) error {
 	type alias esignRecipientIn
 	in.Fill(maxBody, b, (*alias)(in))
@@ -269,7 +280,9 @@ type esignFieldIn struct {
 	FieldMeta goja.Raw `json:"fieldMeta,omitempty" url:"-"`
 }
 
-// UnmarshalJSON measures the body and refuses only what the relay refused.
+// UnmarshalJSON measures the body against maxBody and refuses bytes that are not
+// JSON with 400. JSON of any other shape is accepted and read as an object with no
+// fields set, so a route that reads no body ignores one.
 func (in *esignFieldIn) UnmarshalJSON(b []byte) error {
 	type alias esignFieldIn
 	in.Fill(maxBody, b, (*alias)(in))
@@ -311,7 +324,9 @@ type esignValueIn struct {
 	IsBase64 goja.Scalar `json:"isBase64,omitempty" url:"-"`
 }
 
-// UnmarshalJSON measures the body and refuses only what the relay refused.
+// UnmarshalJSON measures the body against maxBody and refuses bytes that are not
+// JSON with 400. JSON of any other shape is accepted and read as an object with no
+// fields set, so a route that reads no body ignores one.
 func (in *esignValueIn) UnmarshalJSON(b []byte) error {
 	type alias esignValueIn
 	in.Fill(maxBody, b, (*alias)(in))
@@ -327,7 +342,9 @@ type esignRejectIn struct {
 	Reason goja.Scalar `json:"reason,omitempty" url:"-"`
 }
 
-// UnmarshalJSON measures the body and refuses only what the relay refused.
+// UnmarshalJSON measures the body against maxBody and refuses bytes that are not
+// JSON with 400. JSON of any other shape is accepted and read as an object with no
+// fields set, so a route that reads no body ignores one.
 func (in *esignRejectIn) UnmarshalJSON(b []byte) error {
 	type alias esignRejectIn
 	in.Fill(maxBody, b, (*alias)(in))
@@ -335,7 +352,8 @@ func (in *esignRejectIn) UnmarshalJSON(b []byte) error {
 }
 
 // esignCompletionIn finishes this signer's part. It carries no body of its own but
-// measures one, because the relay it replaces capped one.
+// measures one all the same: a body past maxBody is refused with 413, after the
+// tenant is resolved.
 //
 // It is NOT esignCompleteIn, which apps/company already publishes with a different
 // shape ({signed: bool}, for POST /v1/company/esign/complete). The name is free
@@ -350,7 +368,9 @@ type esignCompletionIn struct {
 	esignTokenRef
 }
 
-// UnmarshalJSON measures the body and refuses only what the relay refused.
+// UnmarshalJSON measures the body against maxBody and refuses bytes that are not
+// JSON with 400. JSON of any other shape is accepted and read as an object with no
+// fields set, so a route that reads no body ignores one.
 func (in *esignCompletionIn) UnmarshalJSON(b []byte) error {
 	type alias esignCompletionIn
 	in.Fill(maxBody, b, (*alias)(in))
@@ -985,9 +1005,9 @@ func (o ops) rejectSigning(ctx context.Context, in *esignRejectIn) (*esignReject
 // group", and it fails the same silent way.
 //
 // Bridge FIRST: a typed op receives only a context, so the validated org reaches
-// it by being parked there, never as an In field. Then the bundle's own envelope,
-// which writes a goja.BundleErr's status and BYTES back verbatim — without it a
-// bundle refusal is rendered in zip's vocabulary instead of its own. Middleware
+// it by being parked there, never as an In field. Then the refusal envelope, which
+// writes a goja.BundleErr's status and BYTES back verbatim — without it a refusal
+// is rendered in zip's vocabulary instead of esign's own. Middleware
 // runs in registration order, so both precede every leaf.
 //
 // s is nil when the document plane could not be opened, and then health is the

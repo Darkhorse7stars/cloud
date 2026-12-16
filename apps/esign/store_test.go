@@ -13,7 +13,7 @@ import (
 	"hanzo.ai/cek"
 )
 
-// TestRowsKeepTheOrderTheyWereWritten proves the two orderings the bundle depends on
+// TestRowsKeepTheOrderTheyWereWritten proves the two orderings the store depends on
 // read alike on both engines: a recipient with no signing order sorts BEFORE every
 // numbered one (SQLite's NULLs first; PostgreSQL's last unless asked), and rows that
 // tie on time come back in the order they were written (a file's rowid; a seq on
