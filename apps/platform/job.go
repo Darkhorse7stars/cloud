@@ -118,7 +118,7 @@ const (
 // It is NOT the Kubernetes alphabet, which is the mistake the old comment here
 // invited by calling it "the same alphabet a hostname allows": a hostname has no
 // underscore, and neither does an object name. Composing a name straight from
-// this alphabet produced `runner-forge-hanzoai_extension-3903`, which the API
+// this alphabet produced `runner-factory-hanzoai_extension-3903`, which the API
 // server refuses outright — so every repository with `_` in its name could never
 // launch a runner and 500'd its webhook. [cloud.RunnerName] maps the repository
 // onto the object alphabet — mapping rather than refusing, because the name is an
@@ -226,21 +226,15 @@ func exposeJob() {
 		zip.WithSummary("Run one queued workflow job on a runner that lives for it"))
 }
 
-// runnerRuntime is the boundary each job runs in: visor, our fork of gVisor,
-// and the boundary the sandbox app runs on — so a runner and a sandbox ask for
-// the same thing. The sandbox is the boundary (steps run on the host executor
-// inside it), so nothing nests. NOT kata-fc, whose shim resolves to
-// qemu-system-x86_64: 9,048M of QEMU where runsc took 43M for the same fleet.
-const runnerRuntime = "visor"
-
-// visorInstalled refuses a launch on a cluster without visor. A Job naming a
-// class the cluster lacks never gets a pod, and holds a runner slot until its
-// deadline while every queued job waits behind it.
-func visorInstalled(ctx context.Context, k *k8sClient) error {
-	if _, err := k.dyn.Resource(k8s.RuntimeClasses).Get(ctx, runnerRuntime, metav1.GetOptions{}); err != nil {
-		return fmt.Errorf("runner: this cluster does not install %s: %w", runnerRuntime, err)
+// runnerRuntime resolves the non-QEMU isolation boundary for a CI runner pod
+// (microVM-first: kata-clh / microvm over KVM, falling back to visor only when
+// hardware virtualization is unavailable; never unprotected runc or QEMU).
+func runnerRuntimeClass(ctx context.Context, k *k8sClient) (string, error) {
+	rc, err := resolveSandboxRuntime(ctx, k, runnerRuntimeEnv)
+	if err != nil {
+		return "", fmt.Errorf("runner: %w", err)
 	}
-	return nil
+	return rc, nil
 }
 
 // The registration is a credential: whoever holds it can register a runner and
@@ -317,7 +311,8 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 	if err := k.admitRunner(ctx, ns, ev.Provider, arch, class); err != nil {
 		return "", err
 	}
-	if err := visorInstalled(ctx, k); err != nil {
+	runtimeClass, err := runnerRuntimeClass(ctx, k)
+	if err != nil {
 		return "", err
 	}
 	owner, repo, ok := strings.Cut(ev.Repo, "/")
@@ -335,7 +330,7 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 	name := cloud.RunnerName(ev.Provider, repo, ev.ID, ev.Try)
 	var env []any
 	switch ev.Provider {
-	case "forge":
+	case "factory", "forge":
 		if len(ev.Labels) == 0 || !strings.HasPrefix(ev.URL, "https://") {
 			return "", fmt.Errorf("runner: a forge job needs labels and the forge's URL")
 		}
@@ -423,7 +418,11 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 				},
 				"spec": map[string]any{
 					"restartPolicy":    "Never",
-					"runtimeClassName": runnerRuntime,
+					"runtimeClassName": runtimeClass,
+					"hostNetwork":      false,
+					"hostPID":          false,
+					"hostIPC":          false,
+					"securityContext":  hardenedPodSecurityContext(runnerUID, runnerGID, true),
 					"topologySpreadConstraints": []any{map[string]any{
 						"maxSkew":           skew,
 						"topologyKey":       "kubernetes.io/hostname",
@@ -438,9 +437,10 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 						map[string]any{"name": ociPullSecret},
 					},
 					"containers": []any{map[string]any{
-						"name":  "runner",
-						"image": image,
-						"env":   env,
+						"name":            "runner",
+						"image":           image,
+						"env":             env,
+						"securityContext": hardenedContainerSecurityContext(runnerUID, runnerGID),
 						// The request admits the job; the limit caps it. gVisor reserves
 						// neither at boot.
 						//

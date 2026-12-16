@@ -38,7 +38,7 @@ func runnerService(t *testing.T, classes ...string) *cloud.Service[state] {
 			"metadata": map[string]any{"name": c}, "handler": c,
 		}})
 	}
-	return &cloud.Service[state]{Log: log.New("test"), Brand: "hanzo", State: state{k8s: fakeK8s(objs...)}}
+	return &cloud.Service[state]{Log: log.New("test"), Brand: "hanzo", State: state{k8s: fakeK8sRaw(objs...)}}
 }
 
 // A runner runs in visor, and a cluster without visor gets no Job at all — a Job
@@ -89,7 +89,7 @@ func TestLaunchRendersAForgeRunner(t *testing.T) {
 	if err != nil {
 		t.Fatalf("launch: %v", err)
 	}
-	if name != "runner-forge-gui-42" {
+	if name != "runner-factory-gui-42" {
 		t.Fatalf("name %q", name)
 	}
 	job, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(context.Background(), name, metav1.GetOptions{})
@@ -697,7 +697,7 @@ func TestRunnerNode(t *testing.T) {
 // alphabets differ, and the Job name has to be composed in Kubernetes's. It was
 // composed in the repository's instead, which the API server refuses:
 //
-//	Job.batch "runner-forge-hanzoai_extension-3903" is invalid: metadata.name:
+//	Job.batch "runner-factory-hanzoai_extension-3903" is invalid: metadata.name:
 //	a lowercase RFC 1123 subdomain must consist of lowercase alphanumeric
 //	characters, '-' or '.'
 //
@@ -716,7 +716,7 @@ func TestRunnerNameIsAValidObjectName(t *testing.T) {
 		{"weird__name__", "weird--name"},
 		{"_leading", "leading"},
 	} {
-		if got, want := cloud.RunnerName("forge", tc.in, 3903, 0), "runner-forge-"+tc.want+"-3903"; got != want {
+		if got, want := cloud.RunnerName("forge", tc.in, 3903, 0), "runner-factory-"+tc.want+"-3903"; got != want {
 			t.Errorf("RunnerName(%q) = %q, want %q", tc.in, got, want)
 		}
 	}

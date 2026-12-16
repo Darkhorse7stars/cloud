@@ -88,7 +88,7 @@ func TestQueuedStartsWhatTheDeliveriesDidNot(t *testing.T) {
 		names = append(names, j.GetName())
 	}
 	slices.Sort(names)
-	if want := []string{"runner-forge-app-5", "runner-forge-chat-2", "runner-forge-gui-1", "runner-forge-web-6"}; !slices.Equal(names, want) {
+	if want := []string{"runner-factory-app-5", "runner-factory-chat-2", "runner-factory-gui-1", "runner-factory-web-6"}; !slices.Equal(names, want) {
 		t.Fatalf("runners %v, want %v", names, want)
 	}
 	if tokens != 1 {
@@ -130,7 +130,7 @@ func TestAFullArm64ShareDoesNotHoldBackAnAmd64Job(t *testing.T) {
 	if n := queued(s, ctx, fc.Machine()); n != 1 {
 		t.Fatalf("started %d, want 1 (the amd64 job)", n)
 	}
-	if _, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(ctx, "runner-forge-cloud-5", metav1.GetOptions{}); err != nil {
+	if _, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(ctx, "runner-factory-cloud-5", metav1.GetOptions{}); err != nil {
 		t.Fatalf("the amd64 job got no runner: %v", err)
 	}
 }

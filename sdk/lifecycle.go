@@ -240,7 +240,11 @@ func RunnerName(provider, repo string, id int64, try int) string {
 		}
 		i = j
 	}
-	head, tail := "runner-"+provider+"-", "-"+strconv.FormatInt(id, 10)
+	prefix := provider
+	if prefix == "forge" {
+		prefix = "factory"
+	}
+	head, tail := "runner-"+prefix+"-", "-"+strconv.FormatInt(id, 10)
 	if try > 0 {
 		tail += "-r" + strconv.Itoa(try)
 	}

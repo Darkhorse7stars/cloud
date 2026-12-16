@@ -246,6 +246,11 @@ func (k *k8sClient) admitBuild(ctx context.Context, org string) error {
 // next tick, is what lets a build that finds the cluster idle start with no wait. A
 // dispatch that fails here is the next tick's to retry: the build is already in the line.
 func (k *k8sClient) createBuildJob(ctx context.Context, job *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+	runtimeClass, err := resolveSandboxRuntime(ctx, k, buildRuntimeEnv)
+	if err != nil {
+		return nil, fmt.Errorf("build: %w", err)
+	}
+	podSpec(job.Object)["runtimeClassName"] = runtimeClass
 	created, err := k.dyn.Resource(jobsGVR).Namespace(k.buildNS).Create(ctx, job, metav1.CreateOptions{})
 	if err != nil {
 		return nil, err

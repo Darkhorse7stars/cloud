@@ -514,8 +514,11 @@ func recipeEnv(repoURL, ref string, b binarySpec) []any {
 // uid it starts as is the uid it keeps, whatever the image ships.
 func confined() map[string]any {
 	return map[string]any{
+		"privileged":               false,
 		"allowPrivilegeEscalation": false,
+		"runAsNonRoot":             true,
 		"capabilities":             map[string]any{"drop": []any{"ALL"}},
+		"seccompProfile":           map[string]any{"type": "RuntimeDefault"},
 	}
 }
 

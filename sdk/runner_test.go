@@ -27,6 +27,16 @@ func TestRunnerNameIsAnObjectName(t *testing.T) {
 			t.Errorf("RunnerName(%q) = %q, want %q", repo, got, want)
 		}
 	}
+	// Factory runners (including legacy "forge" provider events) always use the
+	// canonical runner-factory- pod prefix.
+	for _, provider := range []string{"factory", "forge"} {
+		if got, want := RunnerName(provider, "cloud", 42, 0), "runner-factory-cloud-42"; got != want {
+			t.Errorf("RunnerName(%q, cloud, 42, 0) = %q, want %q", provider, got, want)
+		}
+		if got, want := RunnerName(provider, "cloud", 42, 2), "runner-factory-cloud-42-r2"; got != want {
+			t.Errorf("RunnerName(%q, cloud, 42, 2) = %q, want %q", provider, got, want)
+		}
+	}
 }
 
 func FuzzRunnerName(f *testing.F) {

@@ -1618,16 +1618,20 @@ func buildPushSecret(image string) (string, error) {
 
 // buildJobSpec is the shared build Job for both the tenant build (launchBuildJob)
 // and the direct build (launchDirectBuild) — one spec, one place. It is ROOTLESS
-// and defense-in-depth hardened (H2):
+// and zero-trust hardened (H2):
 //
-//   - moby/buildkit:*-rootless as uid/gid 1000, runAsNonRoot, privileged=false,
-//     seccomp/AppArmor Unconfined + --oci-worker-no-process-sandbox — it
-//     user-namespaces the build instead of relying on host privilege, the
-//     documented moby/buildkit k8s rootless posture with NO host-root escape.
-//     allowPrivilegeEscalation and the default capability set are LEFT at k8s
-//     defaults on purpose: rootlesskit's setuid newuidmap/newgidmap need them
-//     (dropping ALL caps or no-new-privs breaks the sub-uid mapping — proven by
-//     an on-cluster canary). See the container securityContext below.
+//   - moby/buildkit:*-rootless as uid/gid 1000, runAsNonRoot=true, privileged=false,
+//     allowPrivilegeEscalation=false, capabilities.drop=["ALL"],
+//     seccompProfile=RuntimeDefault, hostNetwork/hostPID/hostIPC=false, and a
+//     mandatory non-QEMU sandbox RuntimeClass (microVM-first: kata-clh / microvm
+//     over KVM, falling back to visor only when hardware virtualization is
+//     unavailable; never unprotected runc).
+//     NOTE (rootless BuildKit compatibility): moby/buildkit:*-rootless invokes
+//     rootlesskit with setuid newuidmap/newgidmap by default; under
+//     allowPrivilegeEscalation=false + capabilities.drop=["ALL"] + RuntimeDefault
+//     seccomp, subordinate-UID mapping is unavailable and builds rely on single-UID
+//     rootless execution (--oci-worker-no-process-sandbox) inside the microVM/visor
+//     isolation boundary. Verify on canary before rolling to visor-only nodes.
 //   - pushSecret is the caller-resolved push credential for push's registry
 //     namespace (push-<namespace>), mounted read-only as the only registry
 //     credential in the pod. It writes that WHOLE namespace — push-hanzoai
@@ -1693,28 +1697,21 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 					// credential, so its build has no use for the object store and its pod
 					// keeps no path to it.
 					"labels": podLabels(l),
-					// AppArmor unconfined for the rootless worker. The beta annotation is
-					// honored on older nodes; securityContext.appArmorProfile (below) is the
-					// GA form on k8s ≥1.30 — both set so ONE spec is correct across versions.
-					"annotations": map[string]any{
-						"container.apparmor.security.beta.kubernetes.io/buildkit": "unconfined",
-					},
 				},
 				"spec": map[string]any{
 					"restartPolicy": "Never",
+					"hostNetwork":   false,
+					"hostPID":       false,
+					"hostIPC":       false,
 					// Builds yield. hanzo-ci sits below hanzo-infra-critical and
 					// hanzo-money-critical, so a queue of them can never push a serving
 					// workload off a node, and raising a single run's class is how one
 					// build gets moved to the front without stopping the others.
 					"priorityClassName":            "hanzo-ci",
 					"automountServiceAccountToken": false,
-					// Pod-level: run the whole pod as the non-root buildkit user.
-					"securityContext": map[string]any{
-						"runAsUser":      int64(1000),
-						"runAsGroup":     int64(1000),
-						"runAsNonRoot":   true,
-						"seccompProfile": map[string]any{"type": "Unconfined"},
-					},
+					// Pod-level: run the whole pod as the non-root buildkit user under
+					// the runtime's default seccomp profile.
+					"securityContext": hardenedPodSecurityContext(buildkitUID, buildkitGID, false),
 					"containers": []any{map[string]any{
 						"name":    "buildkit",
 						"image":   buildkitRootlessImage,
@@ -1779,14 +1776,7 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 							"requests": map[string]any{"cpu": "2", "memory": "4Gi", "ephemeral-storage": "12Gi"},
 							"limits":   map[string]any{"cpu": "8", "memory": "16Gi", "ephemeral-storage": "80Gi"},
 						},
-						"securityContext": map[string]any{
-							"privileged":      false,
-							"runAsUser":       int64(1000),
-							"runAsGroup":      int64(1000),
-							"runAsNonRoot":    true,
-							"seccompProfile":  map[string]any{"type": "Unconfined"},
-							"appArmorProfile": map[string]any{"type": "Unconfined"},
-						},
+						"securityContext": hardenedContainerSecurityContext(buildkitUID, buildkitGID),
 						"env": []any{
 							// --oci-worker-no-process-sandbox lets buildkitd run rootless with
 							// no privileged process sandbox (it user-namespaces the build).
@@ -2013,6 +2003,10 @@ const ciPool = "hanzo.ai/visor"
 // And never on a node under disk pressure (k8s.AvoidPressure): a build writes its
 // layers to the node's disk.
 func placeBuild(pod map[string]any, arch string) {
+	pod["runtimeClassName"] = defaultBuildRuntime()
+	pod["hostNetwork"] = false
+	pod["hostPID"] = false
+	pod["hostIPC"] = false
 	selector := map[string]any{ciPool: "true"}
 	if arch != "" {
 		selector["kubernetes.io/arch"] = arch
@@ -2395,7 +2389,8 @@ func (k *k8sClient) admitRunner(ctx context.Context, ns, provider, arch, class s
 	if r.bound.total() >= max {
 		return errTooManyRunners
 	}
-	if provider == "forge" && max > 1 && r.lane["forge"][runnerLane(arch, class)] >= max-max/2 {
+	lane := runnerLane(arch, class)
+	if (provider == "forge" || provider == "factory") && max > 1 && r.lane["forge"][lane]+r.lane["factory"][lane] >= max-max/2 {
 		return errForgeShareFull
 	}
 	return nil

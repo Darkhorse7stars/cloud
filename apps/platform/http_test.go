@@ -89,8 +89,29 @@ func mountApp(t *testing.T) *zip.App {
 
 // fakeK8s returns a k8s client backed by an in-memory fake dynamic client so the
 // deploy SUCCESS path (Service CR create in tenant-<org>) is exercised
-// deterministically without a real cluster.
+// deterministically without a real cluster. Seeds RuntimeClass/kata-clh when the
+// caller passes no explicit RuntimeClass so build launch tests model a KVM
+// microVM-capable cluster; tests that assert missing-runtime refusal use fakeK8sRaw.
 func fakeK8s(objs ...runtime.Object) *k8sClient {
+	hasRC := false
+	for _, o := range objs {
+		if u, ok := o.(*unstructured.Unstructured); ok && u.GetKind() == "RuntimeClass" {
+			hasRC = true
+			break
+		}
+	}
+	if !hasRC {
+		objs = append(objs, &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "node.k8s.io/v1", "kind": "RuntimeClass",
+			"metadata": map[string]any{"name": microVMRuntime}, "handler": microVMRuntime,
+		}})
+	}
+	return fakeK8sRaw(objs...)
+}
+
+// fakeK8sRaw creates the fake k8s client with the exact objects supplied (no
+// default RuntimeClass seeded).
+func fakeK8sRaw(objs ...runtime.Object) *k8sClient {
 	scheme := runtime.NewScheme()
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, map[schema.GroupVersionResource]string{
 		k8s.Apps:           "AppList",
