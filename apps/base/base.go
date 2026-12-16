@@ -311,6 +311,7 @@ func newPlatformApp(dir string) (*baseapp.Base, zip.Handler, error) {
 	bapp := baseapp.NewWithConfig(cfg)
 	waitlist.MustRegister(bapp, waitlist.Config{Enabled: true})
 	if err := bapp.Bootstrap(); err != nil {
+		_ = closeBaseApp(bapp)
 		return nil, nil, fmt.Errorf("bootstrap: %w", err)
 	}
 	if err := bapp.RunAllMigrations(); err != nil {

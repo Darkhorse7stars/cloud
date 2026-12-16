@@ -249,6 +249,7 @@ func collectionsOf(dir string) ([]byte, error) {
 // open bootstraps a Base and brings its schema up to this binary's.
 func open(app *baseapp.Base) error {
 	if err := app.Bootstrap(); err != nil {
+		_ = closeBaseApp(app)
 		return err
 	}
 	if err := app.RunAllMigrations(); err != nil {

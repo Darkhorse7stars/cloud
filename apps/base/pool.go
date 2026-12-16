@@ -338,6 +338,7 @@ func (p *pool) open(org, seg string) (*appEntry, error) {
 	}
 
 	if err := app.Bootstrap(); err != nil {
+		_ = closeBaseApp(app)
 		return nil, fmt.Errorf("base[%s]: bootstrap: %w", org, err)
 	}
 	if err := app.RunAllMigrations(); err != nil {
