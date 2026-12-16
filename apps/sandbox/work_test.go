@@ -78,7 +78,7 @@ func seed(t *testing.T, s *Service, org, id string) Sandbox {
 	if err != nil {
 		t.Fatalf("storeFor(%s): %v", org, err)
 	}
-	m := Sandbox{ID: id, Org: org, Kind: KindSandbox, Class: "exec", Status: "running",
+	m := Sandbox{ID: id, Org: org, Kind: KindSandbox, Class: "exec", Runtime: shared, Status: "running",
 		Pod: podName(id), CreatedAt: 1, LastUsedAt: 1, ExpiresAt: time.Now().Unix() + 3600}
 	if err := store.Put(context.Background(), m); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -123,7 +123,7 @@ func TestOutputLeavesTheSandboxWhileTheCommandIsStillRunning(t *testing.T) {
 
 		done := make(chan ExecResult, 1)
 		go func() {
-			r, _ := s.State.rt.exec(context.Background(), Sandbox{ID: "m_1", Status: "running", Pod: "m-1"},
+			r, _ := s.State.rt.exec(context.Background(), Sandbox{ID: "m_1", Runtime: shared, Status: "running", Pod: "m-1"},
 				[]string{"npm", "install"}, nil, 60, say)
 			done <- r
 		}()

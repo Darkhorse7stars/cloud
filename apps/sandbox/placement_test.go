@@ -147,7 +147,7 @@ func TestAPodRefusedForCapacityStillWaits(t *testing.T) {
 // STARTS: one more placement, on a fresh claim, instead of a five-minute 503.
 func TestStartMovesASandboxWhoseDiskNodeWentWhileItWaited(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		m := Sandbox{ID: "m_1", Org: "acme", Class: "dev", Project: "p", Volume: "m-acme-p-abc",
+		m := Sandbox{ID: "m_1", Org: "acme", Class: "dev", Runtime: shared, Project: "p", Volume: "m-acme-p-abc",
 			Pod: podName("m_1"), Image: "oci.hanzo.ai/hanzoai/sandbox:dev"}
 		r := fakeRuntime(boundDisk(m.Volume, "i-a"), node("i-a"))
 		r.startTimeout, r.pullTimeout = 20*time.Second, 20*time.Second

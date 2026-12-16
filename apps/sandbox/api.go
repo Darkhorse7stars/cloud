@@ -35,12 +35,12 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/activation"
 	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/account"
 
 	"zap-proto.io/zip"
 )
@@ -56,16 +56,7 @@ type Spec struct {
 	Class   string
 	Project string
 	Image   string
-	// Runtime is the isolation boundary the caller ASKS FOR, per sandbox. It was
-	// deployment-wide (one env var read at startup), which made it impossible to
-	// run the same task on two runtimes and compare — and impossible for a caller
-	// to choose. Empty means the deployment's default.
-	//
-	// Asking is not getting. The server decides, in runtimeFor, and it answers a
-	// request it cannot honour with a refusal rather than with a different
-	// runtime — so what the sandbox got comes back on Sandbox.Runtime and the two
-	// can be compared. `RuntimeClass` is the Kubernetes spelling and it stays in
-	// runtime.go, where Kubernetes is spoken.
+	// Runtime accepts kata-clh or the empty default. Other values are rejected.
 	Runtime string
 	TTLSec  int
 	// Cluster names one of the org's ATTACHED clusters to run the lease on,
@@ -192,6 +183,9 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 		return Sandbox{}, zip.ErrForbidden("a sandbox is held by the person who leases it, and this credential names no subject to hold it by: sign in with a token that carries one")
 	}
 	if id := strings.TrimSpace(spec.ID); id != "" {
+		if _, err := s.State.rt.runtimeFor(Sandbox{}, spec.Runtime, ""); err != nil {
+			return Sandbox{}, zip.ErrBadRequest(err.Error())
+		}
 		m, err := store.Get(ctx, org, id)
 		// Somebody else's sandbox is not resumed: it is ABSENT to this caller, the
 		// same answer find gives, so naming a colleague's id mints a sandbox of the
@@ -199,6 +193,11 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 		// disk carrying this caller's session.
 		if err == nil && !h.holds(m) {
 			err = errNotFound
+		}
+		// Existing pods cannot change RuntimeClass. Do not hand an old
+		// lease or its stored session back as if it met today's policy.
+		if err == nil && (m.Status == statusRunning || parked(m)) && m.Runtime != shared {
+			return Sandbox{}, zip.Errorf(http.StatusConflict, "sandbox uses an obsolete runtime, end it and request a new lease")
 		}
 		// An admin taking back a sandbox somebody else leased reaches their session
 		// and whatever the run armed into it, so the resume is on the trail before
@@ -294,7 +293,7 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 	// THE CLUSTER, before anything is built or billed. A lease may name one of
 	// the org's ATTACHED clusters and run there; empty is the home cluster,
 	// exactly as every lease has always run. Resolving here is what makes an
-	// unknown name a clean 404 and a cluster without the gvisor floor a clean
+	// unknown name a clean 404 and a cluster without the kata-clh handler a clean
 	// refusal — with no row, no PVC and no charge behind either.
 	cluster := strings.ToLower(strings.TrimSpace(spec.Cluster))
 	rt, err := s.State.rt.at(ctx, org, cluster)

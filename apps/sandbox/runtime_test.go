@@ -16,14 +16,14 @@ import (
 	"strings"
 	"testing"
 
+	luxlog "github.com/luxfi/log"
+	"hanzo.ai/account"
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/account"
-	"hanzo.ai/authz"
-	luxlog "github.com/luxfi/log"
-	"zap-proto.io/zip"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"zap-proto.io/zip"
 )
 
 func TestRuntimeForAsksTheVolumeNotTheClass(t *testing.T) {
@@ -48,41 +48,15 @@ func TestRuntimeForAsksTheVolumeNotTheClass(t *testing.T) {
 			want    string
 			wantErr string
 		}{
-			// The deployment states a preference, so it is derived DOWN. Refusing a
-			// dev sandbox on a fleet set to kata-fc would make the setting unusable.
-			{"volumeless takes the fast runtime", "kata-fc", "", keeps, "kata-fc", ""},
-			{"a volume forces the shared one", "kata-fc", "", dev, "visor", ""},
-			{"an exec WITH a project is a volume", "kata-fc", "", execVol, "visor", ""},
-
-			// Rollback is one string: everything lands on gvisor, nothing derives.
-			{"rollback: volumeless", "visor", "", keeps, "visor", ""},
-			{"rollback: volume", "visor", "", dev, "visor", ""},
-
-			// An UNCONFIGURED fleet gets the boundary that isolates, not the node's
-			// own runtime. Empty meant the node default while runsc still had to be
-			// installed; it is installed, and an unset field putting a tenant's
-			// sandbox on the node's kernel is a downgrade nobody would see.
-			{"unset isolates, volumeless", "", "", keeps, "visor", ""},
-			{"unset isolates, with a volume", "", "", dev, "visor", ""},
-
-			// kata-clh DOES share a filesystem (configuration-clh.toml sets
-			// shared_fs = "virtio-fs"), so it holds a volume and is not derived away.
-			{"clh shares a filesystem", "kata-clh", "", dev, "kata-clh", ""},
-
-			// A CALLER states a request, so a contradiction is refused rather than
-			// corrected — answering with a runtime nobody asked for is the same
-			// silence this table exists to end.
-			{"forcing fc onto a volume is refused", "visor", "kata-fc", dev, "",
-				"cannot mount project volume"},
-			{"forcing fc onto an exec volume is refused", "kata-fc", "kata-fc", execVol, "",
-				"cannot mount project volume"},
-			{"a caller may still choose fc for a volumeless sandbox", "visor", "kata-fc", keeps, "kata-fc", ""},
-			{"a caller may choose the shared one", "kata-fc", "visor", dev, "visor", ""},
-
-			// A runtimeClassName the cluster never heard of is a pod that waits
-			// Pending with no explanation, so a typo stops here.
-			{"an unknown runtime is refused", "visor", "runsc", keeps, "", "is not one we run"},
-			{"case matters — the apiserver's does", "visor", "gVisor", keeps, "", "is not one we run"},
+			{"empty preference", "", "", keeps, shared, ""},
+			{"legacy preference", "visor", "", dev, shared, ""},
+			{"legacy preference with project", "kata-fc", "", execVol, shared, ""},
+			{"explicit clh", "visor", "kata-clh", dev, shared, ""},
+			{"invalid volume boundary", "", "kata-fc", dev, "", "cannot mount project volume"},
+			{"no fc even without a volume", "", "kata-fc", keeps, "", "is not one we run"},
+			{"no alternative kernel", "", "visor", keeps, "", "is not one we run"},
+			{"unknown runtime", "", "runsc", keeps, "", "is not one we run"},
+			{"case matters", "", "KATA-CLH", keeps, "", "is not one we run"},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				r := &runtime{pools: everywhere()}

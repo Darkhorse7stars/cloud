@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/authz"
+	"hanzo.ai/cloud/internal/sqltest"
 )
 
 // everywhere pools every boundary, for tests about a fact other than placement.
@@ -43,7 +43,7 @@ func TestAFleetSettingOffTheSandboxPoolLeasesOnThePool(t *testing.T) {
 		for _, c := range []struct{ fleet, want string }{
 			{"gvisor", shared},
 			{"kata-clh", "kata-clh"},
-			{"visor", "visor"},
+			{"visor", shared},
 			{"", shared},
 		} {
 			got, err := r.runtimeFor(dev, "", c.fleet)
@@ -53,7 +53,7 @@ func TestAFleetSettingOffTheSandboxPoolLeasesOnThePool(t *testing.T) {
 		}
 
 		// A caller naming the class is refused, not placed there.
-		if got, err := r.runtimeFor(dev, "gvisor", ""); err == nil || !strings.Contains(err.Error(), "not kept") {
+		if got, err := r.runtimeFor(dev, "gvisor", ""); err == nil || !strings.Contains(err.Error(), "is not one we run") {
 			t.Fatalf("asking for gvisor gave %q (err %v), want a refusal", got, err)
 		}
 		if got, err := r.runtimeFor(dev, shared, "gvisor"); err != nil || got != shared {

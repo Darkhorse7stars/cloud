@@ -19,18 +19,18 @@ import (
 	"testing"
 	"time"
 
+	luxlog "github.com/luxfi/log"
+	"hanzo.ai/account"
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/account"
-	"hanzo.ai/authz"
-	luxlog "github.com/luxfi/log"
-	"zap-proto.io/zip"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"zap-proto.io/zip"
 )
 
 // leased is a sandbox as api.go builds one: the org is the CALLER's, the volume
@@ -40,107 +40,31 @@ func leased(org, volume string) Sandbox {
 	return Sandbox{ID: "m_1", Org: org, Class: "dev", Project: "p", Volume: volume}
 }
 
-// TestRuntimeForAsksWhoOwnsTheCodeAndWhatItKeeps is the two-axis derivation,
-// stated as the cases that reach it. `contained` is whether the cluster keeps
-// our own boundary to nodes of its own — see confine; without it there is no
-// such boundary to take and our code lands where everybody else's does.
-func TestRuntimeForAsksWhoOwnsTheCodeAndWhatItKeeps(t *testing.T) {
-	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		const other = "acme"
-		for _, c := range []struct {
-			name      string
-			deploy    string // the fleet's own setting
-			contained bool
-			ask       string // what a caller asked for, empty for none
-			m         Sandbox
-			want      string
-			wantErr   string
-		}{
-			// OURS, on a pool of its own. Both facts are read at once: the volume
-			// does not cost us the fast boundary, because runc shares a filesystem.
-			{"ours, contained, volumeless", "visor", true, "", leased(authz.AdminOrg, ""), "runc", ""},
-			{"ours, contained, with a volume", "visor", true, "", leased(authz.AdminOrg, "v"), "runc", ""},
-
-			// OURS, with nowhere to put it. Fail to gvisor rather than run a model's
-			// output on a kernel shared with whatever else the scheduler chose.
-			{"ours, uncontained, volumeless", "visor", false, "", leased(authz.AdminOrg, ""), "visor", ""},
-			{"ours, uncontained, with a volume", "visor", false, "", leased(authz.AdminOrg, "v"), "visor", ""},
-
-			// EVERYBODY ELSE, whatever the topology. A pool of our own does not make
-			// a stranger's code ours.
-			{"another org, contained", "visor", true, "", leased(other, ""), "visor", ""},
-			{"another org, contained, with a volume", "visor", true, "", leased(other, "v"), "visor", ""},
-
-			// THE SETTING CANNOT HAND THE FLEET AWAY. A deployment that names runc
-			// still gets a kernel for everybody who is not us — one env var was the
-			// whole boundary, and now it is not.
-			{"the deployment names runc: ours takes it", "runc", true, "", leased(authz.AdminOrg, ""), "runc", ""},
-			{"the deployment names runc: a tenant does not", "runc", true, "", leased(other, ""), "visor", ""},
-			{"the deployment names runc: a tenant with a volume does not", "runc", true, "", leased(other, "v"), "visor", ""},
-
-			// A CALLER states a request, so a contradiction is refused rather than
-			// corrected — a runtime nobody asked for is the same silence one level up.
-			{"a tenant asking for runc is refused", "visor", true, "runc", leased(other, ""), "",
-				"only for code of ours"},
-			{"a tenant asking for runc with a volume is refused", "visor", true, "runc", leased(other, "v"), "",
-				"only for code of ours"},
-			{"we may ask for runc", "visor", true, "runc", leased(authz.AdminOrg, ""), "runc", ""},
-			{"we may ask for more than we need", "visor", true, "kata-clh", leased(authz.AdminOrg, "v"), "kata-clh", ""},
-			{"even we cannot put a volume on kata-fc", "visor", true, "kata-fc", leased(authz.AdminOrg, "v"), "",
-				"cannot mount project volume"},
-
-			// AN UNCONTAINED runc IS NOT ONE WE RUN, FOR US EITHER. The name is in
-			// the table; the topology is not, so neither path selects it — and the
-			// path that lets us NAME it is the one that would otherwise put it on a
-			// pool it does not own.
-			{"asking for runc with nowhere to put it", "visor", false, "runc", leased(authz.AdminOrg, ""), "",
-				"does not keep it to a pool"},
-			{"deriving runc with nowhere to put it", "visor", false, "", leased(authz.AdminOrg, ""), "visor", ""},
-		} {
-			t.Run(c.name, func(t *testing.T) {
-				r := &runtime{pools: everywhere()}
-				if c.contained {
-					r.bare = bare()
-				}
-				got, err := r.runtimeFor(c.m, c.ask, c.deploy)
-				if c.wantErr != "" {
-					if err == nil {
-						t.Fatalf("runtimeFor(%+v, %q) = %q, want a refusal", c.m, c.ask, got)
+// The reserved org receives the same restrictions as every tenant,
+// including clusters that still advertise a dedicated runc pool.
+func TestOnlyKataCLHCanBeLeased(t *testing.T) {
+	for _, org := range []string{"acme", authz.AdminOrg} {
+		for _, volume := range []string{"", "project"} {
+			for _, fleet := range append([]string{""}, sorted()...) {
+				r := &runtime{pools: everywhere(), bare: "runc", fast: "visor"}
+				for _, want := range append([]string{"", "unknown"}, sorted()...) {
+					got, err := r.runtimeFor(leased(org, volume), want, fleet)
+					if want == "" || want == "kata-clh" {
+						if err != nil || got != "kata-clh" {
+							t.Fatalf("org=%q fleet=%q request=%q: got %q, %v", org, fleet, want, got, err)
+						}
+					} else if err == nil || got != "" {
+						t.Fatalf("org=%q fleet=%q request=%q: accepted %q", org, fleet, want, got)
 					}
-					if !strings.Contains(err.Error(), c.wantErr) {
-						t.Fatalf("refusal %q does not say %q", err, c.wantErr)
-					}
-					return
 				}
-				if err != nil {
-					t.Fatalf("runtimeFor(%+v, %q): %v", c.m, c.ask, err)
-				}
-				if got != c.want {
-					t.Fatalf("runtimeFor(%+v, %q) = %q, want %q", c.m, c.ask, got, c.want)
-				}
-			})
+			}
 		}
-	})
+	}
 }
 
-// NEGATIVE CONTROL (b): a caller who is not us can never obtain a boundary that
-// shares the node's kernel.
-//
-// Exhaustive over every input runtimeFor has — the deployment's setting, the
-// caller's request, whether the sandbox keeps anything, and whether the cluster
-// contains our boundary — for an org that is not the reserved one. Stated as a
-// property rather than as rows, because the interesting case is the combination
-// nobody thought to write down.
-//
-// The carve-out is honest and it is the one residual: an EMPTY answer is the
-// node's default runtime, which the deployment declined to name at all. That is
-// a deployment fact rather than a derivation fact — production pins
-// a fleet set to gvisor — and the property below is the exact one the
-// derivation owns: it never NAMES a kernel-sharing boundary for code that is
-// not ours.
-func TestOnlyOurOwnCodeReachesTheNodesKernel(t *testing.T) {
+func TestNoOrgReachesTheNodesKernel(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		orgs := []string{"acme", "hanzo", "zoo", "Admin", "admin ", "admin\n", ""}
+		orgs := []string{authz.AdminOrg, "acme", "hanzo", "zoo", "Admin", "admin ", "admin\n", ""}
 		asks := append([]string{""}, sorted()...)
 		for _, org := range orgs {
 			for _, deploy := range append([]string{""}, sorted()...) {
@@ -155,17 +79,7 @@ func TestOnlyOurOwnCodeReachesTheNodesKernel(t *testing.T) {
 							if err != nil {
 								continue // refused, which is the other acceptable answer
 							}
-							if got == "" {
-								// The node's default, and ONLY when the deployment
-								// named no boundary of its own. Anything else is a
-								// silent downgrade out from under a setting.
-								if deploy != "" {
-									t.Fatalf("org=%q deploy=%q ask=%q answered the node default, which the deployment did not ask for",
-										org, deploy, ask)
-								}
-								continue
-							}
-							if !runtimes[got].kernel {
+							if got != shared || !runtimes[got].kernel {
 								t.Fatalf("org=%q deploy=%q ask=%q vol=%q contained=%v answered %q, "+
 									"which is the node's own kernel", org, deploy, ask, vol, contained, got)
 							}
@@ -287,7 +201,8 @@ func TestAskingForTheNodesKernelOverHTTPDoesNotGetIt(t *testing.T) {
 			// so 503 is "the request was fine", and it is what makes every 400 above
 			// a statement about the runtime rather than about the request at large.
 			{"the control: no runtime named", "acme", `{"class":"exec"}`, http.StatusServiceUnavailable},
-			{"the control: a boundary anyone may take", "acme", `{"class":"exec","runtime":"visor"}`, http.StatusServiceUnavailable},
+			{"a legacy runtime", "acme", `{"class":"exec","runtime":"visor"}`, http.StatusBadRequest},
+			{"the explicit allowed boundary", "acme", `{"class":"exec","runtime":"kata-clh"}`, http.StatusServiceUnavailable},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				if code := ask(t, app, c.org, "u-"+c.org, c.body); code != c.want {
@@ -353,7 +268,7 @@ func TestResumeCannotCrossTheTrustBoundary(t *testing.T) {
 			t.Fatalf("storeFor: %v", err)
 		}
 		m := Sandbox{ID: "m_ours", Org: authz.AdminOrg, Kind: KindSandbox, Class: "exec",
-			Status: "running", Pod: podName("m_ours"), CreatedAt: time.Now().Unix()}
+			Runtime: shared, Status: "running", Pod: podName("m_ours"), CreatedAt: time.Now().Unix()}
 		if err := store.Put(ctx, m); err != nil {
 			t.Fatalf("Put: %v", err)
 		}

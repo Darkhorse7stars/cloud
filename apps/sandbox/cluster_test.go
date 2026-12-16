@@ -5,7 +5,7 @@ package sandbox
 // The CLUSTER half of a lease: a sandbox may run on one of the org's ATTACHED
 // clusters (apps/fleet) instead of the home one, and the seams that make that
 // safe are the ones proved here — the registry is the only resolver, an
-// absence is a 404 with nothing behind it, and the gvisor floor is asked of
+// absence is a 404 with nothing behind it, and the kata-clh handler is asked of
 // the attached cluster rather than assumed of it.
 
 import (
@@ -16,12 +16,12 @@ import (
 	"strings"
 	"testing"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/fleet"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/account"
-	"zap-proto.io/zip"
 	"k8s.io/client-go/rest"
+	"zap-proto.io/zip"
 )
 
 // fakeAttached is the fleet registry with one org's one cluster in it,
@@ -87,7 +87,7 @@ func TestLeaseOnAnAttachedClusterResolvesTheRegistry(t *testing.T) {
 		if err != nil {
 			t.Fatalf("New: %v", err)
 		}
-		srv := apiserver(t, "visor")
+		srv := apiserver(t, shared)
 		fa := &fakeAttached{org: "acme", name: "lab", cfg: &rest.Config{Host: srv.URL}}
 		s.State.rt.attached = fa
 		ctx := context.Background()
@@ -112,7 +112,7 @@ func TestLeaseOnAnAttachedClusterResolvesTheRegistry(t *testing.T) {
 			t.Fatalf("row cluster = %q, want lab", out[0].Cluster)
 		}
 		// The floor holds off home exactly as on it: the attached cluster installs
-		// gvisor and nothing stronger, so that is what the sandbox got.
+		// kata-clh and no alternate runtime.
 		if out[0].Runtime != shared {
 			t.Fatalf("row runtime = %q, want %q", out[0].Runtime, shared)
 		}

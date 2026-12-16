@@ -25,15 +25,8 @@ import (
 // over a unix socket is not the cost here. It also keeps the honest property that
 // what an operator sees in the field is what the next sandbox gets.
 //
-// A PREFERENCE IS NOT A GRANT. What comes back still goes through runtimeFor's
-// table like anything else: a name that cannot serve this sandbox's two facts
-// falls to the boundary that can, and an unknown name fits nothing at all. So the
-// worst an operator can do by mistyping here is get visor.
-//
-// Unreachable answers the same as unset — empty, the node's own default — because
-// a sandbox that refused to start when the settings app was down would trade a
-// configurable boundary for an outage, and the boundary it would be protecting is
-// the one it already had before anyone configured it.
+// This field remains readable for older installations. Lease admission
+// always pins kata-clh, including when settings are absent or stale.
 func (r *runtime) preference(ctx context.Context) string {
 	out, err := settings.SettingsFleet(ctx, &client.Product{Product: product})
 	if err != nil || out == nil {

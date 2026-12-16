@@ -44,13 +44,15 @@ import (
 // fakeRuntime is a runtime whose apiserver is in memory. Only the disk paths are
 // exercised, so nothing here needs a pod, a stream, or a cluster.
 func fakeRuntime(objs ...k8sruntime.Object) *runtime {
+	objs = append(objs, runtimeClass(shared, nil, nil))
 	return &runtime{
 		ns: "hanzo-sandboxes",
 		dyn: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
 			k8sruntime.NewScheme(),
 			map[schema.GroupVersionResource]string{
-				k8s.Volumes: "PersistentVolumeClaimList",
-				k8s.Pods:    "PodList",
+				k8s.RuntimeClasses: "RuntimeClassList",
+				k8s.Volumes:        "PersistentVolumeClaimList",
+				k8s.Pods:           "PodList",
 			}, objs...),
 		bound: Bound{Namespace: "hanzo-sandboxes", Selector: labSandbox},
 	}

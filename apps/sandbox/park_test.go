@@ -20,10 +20,9 @@ import (
 	"hanzo.ai/cloud/sdk/kit"
 	"hanzo.ai/cloud/sdk/meter"
 
-	"hanzo.ai/cloud/internal/sqltest"
-	"hanzo.ai/account"
 	luxlog "github.com/luxfi/log"
-	"zap-proto.io/zip"
+	"hanzo.ai/account"
+	"hanzo.ai/cloud/internal/sqltest"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
@@ -31,6 +30,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/remotecommand"
 	utilexec "k8s.io/client-go/util/exec"
+	"zap-proto.io/zip"
 )
 
 // files is an exec channel over files that live where a pod's files live: on the
@@ -180,7 +180,7 @@ func TestAParkedSandboxIsNeverBilledForCompute(t *testing.T) {
 			t.Fatal(err)
 		}
 		day := time.Now().Unix() - 20*3600
-		m := Sandbox{ID: "m_kept", Org: "acme", Kind: KindSandbox, Class: "dev", Status: statusParked,
+		m := Sandbox{ID: "m_kept", Org: "acme", Kind: KindSandbox, Class: "dev", Runtime: shared, Status: statusParked,
 			Volume: diskName("m_kept"), Pod: podName("m_kept"), Payer: "acme",
 			MeteredAt: day, DiskMeteredAt: day, CreatedAt: day, LastUsedAt: day, ExpiresAt: day + 900}
 		if err := st.Put(ctx, m); err != nil {

@@ -1,27 +1,9 @@
 // runtime.go — the Kubernetes half: what a sandbox IS in the cluster, and the
 // one channel into it.
 //
-// A sandbox is a Pod, and its isolation boundary is the RUNTIME that pod names
-// — one field, whose value comes from `runtimes` and nowhere else. It is the
-// ONLY boundary claimed here: no uid juggling, no process groups, no daemon
-// inside the pod deciding what it is allowed to run. Everything the predecessor
-// built to approximate that boundary in Go is deleted rather than kept "for
-// defence in depth", because a second half-boundary is a second thing to keep
-// true.
-//
-// WHICH boundary is a derivation and not a setting — see runtimeFor, which is
-// the one place that decides it, over two facts a sandbox already states about
-// itself: whose code it runs, and whether it keeps anything.
-// A deployment states its preference among them as the `runtime` field of the
-// platform's own sandbox settings — see preference — and the table checks it at
-// the read, because a value an operator can change under a running fleet has no
-// boot to be checked at.
-//
-// An unconfigured fleet gets gVisor, not the node's own runtime. Empty meant the
-// node default while runsc still had to be installed — a cluster without it must
-// not be handed a class it does not have — and that has been true for long enough
-// that the accommodation now only hides a downgrade. See runtimeFor.
-//
+// Every lease runs on kata-clh. Each placement verifies the RuntimeClass
+// handler on the selected cluster before creating any pod or project disk.
+// The installer's inventory is separate from the lease policy.
 // There is no os/exec in this file and there must never be. It creates
 // Kubernetes objects and streams bytes to the apiserver.
 
@@ -48,7 +30,6 @@ import (
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/iam"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 
 	corev1 "k8s.io/api/core/v1"
@@ -181,21 +162,10 @@ type runtime struct {
 	// a sandbox's credential is scoped to. Read once here rather than per lease so
 	// the answer cannot differ between two pods of the same fleet.
 	brand string
-	// bare is the boundary our OWN code takes — the one with no kernel of its
-	// own — and it is empty until the cluster keeps that boundary to nodes of its
-	// own. Resolved once, against the cluster, because containment is the
-	// cluster's fact and a setting that claimed it would be the one thing here
-	// worth lying about. See confine.
-	bare string
-	// fast is the boundary a sandbox takes when nobody chose one and it CAN take
-	// it — a microVM, which is the strongest isolation we run. It is empty until
-	// the cluster is seen to install it, for the same reason `bare` is: a class
-	// the apiserver has never heard of is a pod that waits Pending with no
-	// explanation, and the floor below is always installed.
-	fast string
-	// pools are the classes this cluster keeps to nodes set aside for sandboxes:
-	// a RuntimeClass whose scheduling both selects nodes and tolerates their
-	// taint. Read once from the cluster, like bare and fast. See placed.
+	// Startup inventory is for diagnostics only. No discovery result may
+	// authorize a different runtime for a sandbox.
+	bare         string
+	fast         string
 	pools        map[string]bool
 	startTimeout time.Duration
 	pullTimeout  time.Duration
@@ -285,16 +255,9 @@ func newRuntime() *runtime {
 		return r
 	}
 	r.dyn, r.str = dyn, &spdy{cfg: cfg}
-	// Asked once, at startup, and only ever able to REMOVE a boundary from what
-	// this deployment offers — so a cluster that cannot answer costs a little
-	// speed and never an outage.
 	if n := bare(); r.confine(context.Background(), n) {
 		r.bare = n
 	}
-	// Same shape, weaker question. `bare` needs a pool of its own because it
-	// SHARES the node's kernel; this one has a kernel of its own, so all it needs
-	// is to exist — and asking is what keeps a deployment that does not install
-	// it on the floor instead of on Pending.
 	if r.installed(context.Background(), preferred) {
 		r.fast = preferred
 	}
@@ -316,11 +279,8 @@ func (r *runtime) ready() error {
 // org's attached cluster of that name — resolved through the fleet registry,
 // probed once, and kept for every later call into every sandbox leased there.
 //
-// The probes are the SAME RuntimeClass rules the home cluster answered at
-// startup. The floor every tenant sandbox stands on (shared) must be installed,
-// or the lease is refused with the reason instead of a pod that waits Pending;
-// the microVM default, our own bare boundary and every other class are offered
-// only where the cluster is seen to install, confine and pool them.
+// Attached clusters must expose the same class and handler as the home
+// cluster. The live mapping is rechecked on every placement.
 //
 // A failure is answered, never kept: a cluster mid-provisioning gets asked
 // again by the next lease rather than being remembered broken.
@@ -385,6 +345,15 @@ func (r *runtime) on(ctx context.Context, m Sandbox) (*runtime, error) {
 		return nil, err
 	}
 	return rt, rt.ready()
+}
+
+// Reject new connections to pre-policy leases, including their web
+// previews. Cleanup must still be able to stop and purge these rows.
+func (r *runtime) forSession(ctx context.Context, m Sandbox) (*runtime, error) {
+	if m.Runtime != shared {
+		return nil, fmt.Errorf("sandbox requires %s, end the old lease and request a new one", shared)
+	}
+	return r.on(ctx, m)
 }
 
 // imageFor is the tag chain: one image, four tags. The deployment pins the
@@ -519,31 +488,8 @@ func (r *runtime) archOf(image string) []string {
 	return nil
 }
 
-// runtimes are the isolation boundaries we run, and for each the TWO facts that
-// decide which sandboxes may take it.
-//
-//	kernel — the sandbox gets a kernel of its own, so a process that breaks out
-//	         of its container has not broken out onto the node.
-//	shares — the sandbox can back a PERSISTENT VOLUME.
-//
-// Firecracker has no virtio-fs. Read it on the node rather than take it on
-// faith: `configuration-fc.toml` carries no `shared_fs` key at all, where
-// `configuration-clh.toml:130` sets `shared_fs = "virtio-fs"`. A kata-fc guest
-// therefore cannot mount a directory from the host — and Kubernetes does not
-// fail that mount. The sandbox gets a ~599M tmpfs standing exactly where the
-// volume should be, every write SUCCEEDS into it, and the VM takes the bytes
-// with it when it exits. A `dev` sandbox would look perfect and lose the
-// checkout.
-//
-// runc has no kernel of its own because it IS the node's kernel, which is both
-// why it is the fastest thing here and why only code of ours may take it. See
-// runtimeFor for who that is, and confine for the topology that has to hold
-// before it is offered at all.
-//
-// That is why this is a table and not a comment: neither failure has a symptom
-// at the point it happens — a lost volume looks like a successful write, and a
-// shared kernel looks like a fast sandbox — so both are refused here, where the
-// facts are written down once.
+// The node installer's inventory includes legacy handlers for diagnostics.
+// Lease admission uses only the class pinned below.
 var runtimes = map[string]struct{ kernel, shares bool }{
 	"runc":     {shares: true},
 	"gvisor":   {kernel: true, shares: true},
@@ -552,82 +498,12 @@ var runtimes = map[string]struct{ kernel, shares bool }{
 	"kata-fc":  {kernel: true},
 }
 
-// shared is the boundary that meets BOTH facts at once, and so the answer
-// whenever the one a deployment stated does not. visor isolates and shares a
-// filesystem, and it is already what the fleet runs, so this names the existing
-// behaviour rather than adding one.
-const shared = "visor"
-
-// preferred is the boundary to reach for when nothing else decided.
-//
-// It names gVisor, and the reason is that ASKING FOR kata-fc DOES NOT GET ONE.
-// Kata derives its config from the name the shim was invoked as, so
-// `containerd-shim-kata-fc-v2` looks for `configuration-fc.toml`; the package
-// ships `configuration-rs-fc.toml`, the lookup misses, and the shim falls back
-// to `configuration.toml`, whose path is qemu-system-x86_64. Measured on evo:
-// sixteen sandboxes asking for kata-fc, sixteen QEMU q35 machines, and the kata
-// log naming QemuInner. So the boundary this constant used to name was not a
-// microVM at all — it was the heaviest hypervisor present, chosen by accident.
-//
-// The cost of that accident is why it is not worth reaching for even once it is
-// fixed: 9,048M of QEMU, 4,763M of virtiofsd and 2,918M of shims against 43M of
-// runsc for the same fleet, plus a whole vCPU reserved per sandbox — a 10m
-// request is admitted as 1010m, so on a busy node no sandbox starts at all and
-// the error reads OutOfcpu rather than anything about isolation.
-//
-// gVisor has a kernel of its own and shares a filesystem, so unlike the old
-// default it is also a floor: `runtimes` records shares:true and a sandbox
-// carrying a project volume fits without falling anywhere. One boundary answers
-// both cases, which is what makes this a default rather than a first guess.
+// Kata Cloud Hypervisor supports project volumes as well as ephemeral
+// leases. The node default and legacy handlers are never lease options.
+const shared = "kata-clh"
 const preferred = shared
 
-// fits reports whether this deployment may put a sandbox on a boundary — the
-// ONE predicate, asked by all three paths into runtimeFor.
-//
-// It is one and not three because it was two, briefly, and the third path was
-// the bug: the derivation consulted the topology, the by-name request did not,
-// and the deployment's own setting did not either — so a fleet preference of runc
-// put our sandboxes on the node's kernel wherever the scheduler felt like,
-// which is the entire thing confine exists to prevent. A fact that only some
-// callers consult is a fact that has already drifted.
-//
-// An unknown name fits nothing, which is what makes an answer fall to `shared`
-// rather than to a string the apiserver has never heard of.
-func (r *runtime) fits(name string, kernel, shares bool) bool {
-	b, ok := runtimes[name]
-	if !ok || (shares && !b.shares) {
-		return false
-	}
-	// A boundary with a kernel of its own suits anybody, on the sandbox nodes.
-	// The one without suits only code of ours, and only where the cluster keeps
-	// it to nodes of its own.
-	if b.kernel {
-		return r.placed(name)
-	}
-	return !kernel && name == r.bare
-}
-
-// placed reports whether a sandbox under this class lands on nodes set aside for
-// sandboxes: the floor, or a class the cluster keeps to a pool (pools).
-//
-// A kernel of its own says what a sandbox can reach; the class's scheduling says
-// WHERE it runs, and that decides two things the kernel does not. Capacity: a
-// class pinned to one node that serves everything else refuses every lease the
-// moment that node is busy, and no autoscaled pool can grow for it. Blast
-// radius: untrusted code belongs on nodes tainted against everything else, not
-// beside the control plane. So a setting or a request naming such a class gets
-// the floor, or a refusal — never the node it pins.
-//
-// The floor is exempt because it is what every sandbox gets when nothing else
-// fits; placing it is the deployment's declaration (universe's visor class).
-func (r *runtime) placed(name string) bool {
-	return name == shared || r.pools[name]
-}
-
-// bare names the boundary with NO KERNEL OF ITS OWN — a container on the node's
-// kernel, which is the fastest thing we run and the only one reserved to code of
-// ours. Derived from the table rather than written down a second time, so adding
-// or removing a boundary stays a table entry.
+// bare identifies the node-owned kernel for inventory reporting only.
 func bare() string {
 	for _, name := range sorted() {
 		if !runtimes[name].kernel {
@@ -637,117 +513,17 @@ func bare() string {
 	return ""
 }
 
-// runtimeFor is the ONE place that decides a sandbox's isolation boundary. Not
-// a fork in the code and not a knob per class — ONE LOOKUP over two facts the
-// sandbox already states about itself:
-//
-//	WHO OWNS THE CODE decides how much isolation is needed. Ours runs on our own
-//	kernel; everybody else's gets a kernel of its own.
-//	WHETHER IT KEEPS ANYTHING decides which boundaries can serve it. A project
-//	volume needs a boundary that can share a filesystem.
-//
-// NEITHER FACT CAN BE HANDED IN, and that is the whole security of it. The org
-// is the caller's identity — api.go takes it from principal.Org, which refuses
-// an org that arrived without a validated principal, and no body field reaches
-// it — while the volume was set two lines earlier from the project. A caller
-// that could name its own org could name its own kernel.
-//
-// Keying on m.Volume and not on m.Class is the same point made about the other
-// fact. CLASS DOES NOT DECIDE THIS — `project` does (api.go). `dev` and
-// `desktop` are refused without one so they always carry a volume, but `exec`
-// is optional: an exec sandbox NAMING A PROJECT gets a volume too. A table of
-// class→runtime would have read `exec → the fast one` and silently thrown that
-// org's project away. The volume is the thing that matters, so the volume is
-// what is asked.
-//
-// The two callers are answered differently ON PURPOSE:
-//
-//   - The DEPLOYMENT states a preference, so it is derived down. A fleet set to
-//     the fast runtime still has to run dev sandboxes, and refusing them would
-//     make the setting unusable. It arrives as an argument because it is now a
-//     LIVE value an operator edits at admin.hanzo.ai (see preference) rather than
-//     an environment variable frozen at boot, and because a decision that is a
-//     pure function of its facts can be tested over all of them.
-//   - A CALLER states a request, so a contradiction is refused rather than
-//     corrected. Handing back a runtime nobody asked for is the same silence
-//     this table exists to end, one level up.
-func (r *runtime) runtimeFor(m Sandbox, want, fleet string) (string, error) {
-	// THE TWO FACTS. authz.AdminOrg is the reserved platform org — the issuer's
-	// own constant, the same predicate admin-guard and the audit trail read, so
-	// there is no second notion of "ours" here to drift from IAM's.
-	kernel, shares := m.Org != authz.AdminOrg, m.Volume != ""
-
-	if want = strings.TrimSpace(want); want != "" {
-		b, known := runtimes[want]
-		switch {
-		case !known:
-			// A runtimeClassName the cluster has never heard of is a pod that
-			// waits Pending with no explanation, so a typo stops here instead.
-			return "", fmt.Errorf("runtime %q is not one we run (%s)", want, runtimeNames())
-		case kernel && !b.kernel:
-			return "", fmt.Errorf(
-				"runtime %q is the node's own kernel, which is a boundary only for code of ours — "+
-					"ask for %s", want, shared)
-		case !b.kernel && want != r.bare:
-			// EVEN FOR US. Asking by name must go through the same topology the
-			// derivation does, or the one caller allowed to name runc is the one
-			// caller who can put it on a pool it does not own — and on a cluster
-			// with no such class at all, on a pod that waits Pending forever.
-			return "", fmt.Errorf(
-				"runtime %q is the node's own kernel and this cluster does not keep it to a pool "+
-					"of its own, so nothing may take it — ask for %s", want, shared)
-		case shares && !b.shares:
-			return "", fmt.Errorf(
-				"runtime %q has no shared filesystem, so it cannot mount project volume %q — "+
-					"the write would succeed into a tmpfs and be lost when the sandbox ends; "+
-					"ask for %s, or drop the project for a sandbox that keeps nothing",
-				want, m.Volume, shared)
-		case b.kernel && !r.placed(want):
-			// The same fact the derivation asks through fits, so naming a class
-			// is not the way onto the nodes it pins.
-			return "", fmt.Errorf(
-				"runtime %q is not kept to this cluster's sandbox nodes, so a sandbox under it "+
-					"would run beside whatever else it pins — ask for %s", want, shared)
-		}
-		return want, nil
+// A caller can request kata-clh or leave the field empty. Fleet preferences,
+// administrator status and volume placement cannot weaken this rule.
+func (r *runtime) runtimeFor(m Sandbox, want, _ string) (string, error) {
+	want = strings.TrimSpace(want)
+	if want == "" || want == shared {
+		return shared, nil
 	}
-	// OUR OWN CODE takes the boundary the cluster keeps to itself. There is no
-	// test for who the caller is here, and there does not need to be: the
-	// boundary has no kernel of its own, so it fits nothing that needs one and
-	// the table refuses it to everybody else. r.bare is empty until the topology
-	// holds (confine), and an empty name fits nothing at all.
-	if r.fits(r.bare, kernel, shares) {
-		return r.bare, nil
+	if b, known := runtimes[want]; known && !b.shares && m.Volume != "" {
+		return "", fmt.Errorf("runtime %q cannot mount project volume %q, use %s", want, m.Volume, shared)
 	}
-	// Empty stays empty: that is the node's default runtime, which is a
-	// different request from any named class, and a cluster with no gVisor
-	// installed must not be handed one. Every named value has been through the
-	// table at startup, so what reaches a pod spec here is a name we run.
-	// GVISOR IS THE FLOOR, and it is one line because it is one rule: whatever the
-	// fleet says, what comes back can hold this sandbox.
-	//
-	// Unset used to mean the node's own runtime — the containment an ordinary pod
-	// gets — which was honest while runsc was not yet installed on the nodes and a
-	// cluster without it must not be handed a class it does not have. It is
-	// installed, the fleet runs it, and the setting moved somewhere an operator can
-	// change it live: an unconfigured deployment putting somebody's model output on
-	// the node's kernel is no longer a bootstrap accommodation, it is a downgrade
-	// that nobody asked for and nobody would see.
-	//
-	// So unset, unknown and known-but-unfit all land in the same place, and it is
-	// the boundary that isolates. Our own code took r.bare above; nothing that
-	// needs a kernel of its own ever reaches here without one.
-	if fleet = strings.TrimSpace(fleet); fleet != "" && r.fits(fleet, kernel, shares) {
-		return fleet, nil
-	}
-	// Nobody chose, so take the strongest boundary this sandbox can hold. `fast`
-	// is empty unless the cluster installs it, and `fits` refuses it for anything
-	// carrying a volume, so the two facts that would make this wrong both answer
-	// before it is reached.
-	if r.fits(r.fast, kernel, shares) {
-		return r.fast, nil
-	}
-	return shared, nil
+	return "", fmt.Errorf("runtime %q is not one we run for sandbox leases, use %s", want, shared)
 }
 
 // sorted is the closed set, in one order. A Go map range would give a different
@@ -755,54 +531,11 @@ func (r *runtime) runtimeFor(m Sandbox, want, fleet string) (string, error) {
 // their own are ones nobody can grep for or reproduce.
 func sorted() []string { return slices.Sorted(maps.Keys(runtimes)) }
 
-func runtimeNames() string { return strings.Join(sorted(), ", ") }
-
-// Boundaries names every isolation boundary this cloud runs, in one order —
-// the same closed set runtimeFor decides over. A node installer reads it so
-// what a machine INSTALLS and what the scheduler will ACCEPT cannot drift into
-// two lists: a handler nobody schedules is dead weight, and a class the node
-// cannot run is a pod that waits Pending with no explanation.
+// Boundaries returns the installer inventory. Lease admission is narrower.
 func Boundaries() []string { return sorted() }
 
-// confine asks the CLUSTER whether it keeps a boundary to NODES OF ITS OWN, and
-// it is what stands between "runc is the fastest thing we run" and "somebody's
-// model output is on the node's kernel next to another tenant".
-//
-// Our own agent is not our own binary. Its commands are written by a model that
-// just read a repository, a web page or a user's prompt, so the realistic threat
-// is that somebody else wrote them — and the node's kernel is one bug away. That
-// is survivable only if the blast radius is drawn by TOPOLOGY rather than by the
-// runtime: nothing else on the pool, and nothing on the pool worth taking.
-//
-// A RuntimeClass already draws it. `scheduling.nodeSelector` and
-// `scheduling.tolerations` are merged into every pod that names the class, so
-// the selector says which pool our sandboxes go to and the toleration says that
-// pool is tainted against everything else. BOTH are required, because either
-// alone is half a pool: a selector with no taint puts our sandboxes on nodes
-// anything may join, and a taint with no selector leaves them free to land
-// anywhere. And the pool must be the boundary's OWN — sharing one with a
-// boundary other tenants take would put a kernel-sharing sandbox on the same
-// node as their gVisor ones, which is the radius we just went to the trouble of
-// drawing.
-//
-// It is READ and never configured. A boundary that merely says it is contained
-// is not, and this is precisely the fact an attacker would like taken on faith.
-// Every no-answer is a NO — no such class, no client, no permission — so the
-// boundary is simply not offered and our code takes the same one as everybody
-// else's. That is the failure this can afford to have.
-// installed reports whether the cluster serves this RuntimeClass at all.
-//
-// A WEAKER QUESTION THAN confine, deliberately. confine asks whether a boundary
-// is kept to nodes of its own, which is what a kernel-SHARING boundary needs
-// before our code may take it. A boundary with a kernel of its own needs no pool
-// — it is a boundary wherever it runs — so all that is left to ask is whether
-// the class exists.
-//
-// Asked once, at startup, and only ever able to REMOVE a boundary from what this
-// deployment offers: every no-answer — no class, no client, no permission —
-// leaves the name unset, and an unset name fits nothing, so the answer falls to
-// the floor. A cluster that cannot answer costs a little isolation and never an
-// outage, which is the same trade confine takes.
+// A class name alone says nothing about the handler it selects. Use the
+// existing list permission and fail closed on missing or unreadable data.
 func (r *runtime) installed(ctx context.Context, name string) bool {
 	if r.dyn == nil || name == "" {
 		return false
@@ -815,7 +548,11 @@ func (r *runtime) installed(ctx context.Context, name string) bool {
 	}
 	for _, rc := range all.Items {
 		if rc.GetName() == name {
-			return true
+			if rc.GetDeletionTimestamp() != nil {
+				return false
+			}
+			handler, _, err := unstructured.NestedString(rc.Object, "handler")
+			return err == nil && handler == name
 		}
 	}
 	return false
@@ -960,6 +697,9 @@ func (r *runtime) start(ctx context.Context, m Sandbox, cr cred) error {
 // place makes the sandbox's disk (if it has one) and its pod, and waits for the
 // pod to run.
 func (r *runtime) place(ctx context.Context, m Sandbox, cr cred) error {
+	if m.Runtime != shared || !r.installed(ctx, shared) {
+		return fmt.Errorf("sandbox requires runtime class %s with matching handler", shared)
+	}
 	if m.Volume != "" {
 		if err := r.ensureVolume(ctx, m); err != nil {
 			return err
@@ -1167,6 +907,10 @@ func (r *runtime) podSpec(m Sandbox, cr cred) *unstructured.Unstructured {
 			},
 		},
 		"securityContext": map[string]any{
+			"privileged":               false,
+			"runAsNonRoot":             true,
+			"seccompProfile":           map[string]any{"type": "RuntimeDefault"},
+			"appArmorProfile":          map[string]any{"type": "RuntimeDefault"},
 			"allowPrivilegeEscalation": false,
 			"capabilities":             map[string]any{"drop": []any{"ALL"}},
 		},
@@ -1269,10 +1013,12 @@ func (r *runtime) podSpec(m Sandbox, cr cred) *unstructured.Unstructured {
 		// fixed by the securityContext". It was not fixed by anything until now, and
 		// the live proof missed it only because a stock node:22 runs as root.
 		"securityContext": map[string]any{
-			"runAsUser":    int64(1000),
-			"runAsGroup":   int64(1000),
-			"fsGroup":      int64(1000),
-			"runAsNonRoot": true,
+			"runAsUser":       int64(1000),
+			"runAsGroup":      int64(1000),
+			"fsGroup":         int64(1000),
+			"runAsNonRoot":    true,
+			"seccompProfile":  map[string]any{"type": "RuntimeDefault"},
+			"appArmorProfile": map[string]any{"type": "RuntimeDefault"},
 		},
 		"automountServiceAccountToken": false,
 		// The account is NAMED, and naming it is the fix for a real outage rather
@@ -1329,40 +1075,9 @@ func (r *runtime) podSpec(m Sandbox, cr cred) *unstructured.Unstructured {
 			},
 		}},
 	}
-	// THE ISOLATION BOUNDARY, and the one field that picks it. OMITTED when empty
-	// rather than sent as "", because those are different requests: an absent
-	// runtimeClassName means the node's default runtime, while an empty string is
-	// a named class that does not exist.
-	//
-	// That distinction is what makes the runtime a deployment decision instead of
-	// a code change. gVisor cannot schedule until runsc is installed on the nodes,
-	// and installing it restarts containerd on 8 worker nodes carrying 204 pods —
-	// scheduled maintenance, not something a release does on its way past. So the
-	// sandbox ships first under the default runtime and MACHINE_RUNTIME_CLASS is
-	// set to `gvisor` afterwards, with no rebuild. The same field takes `kata-fc`
-	// or `kata-clh` the day either is installed, which is the whole reason the
-	// runtime is a string here and not a fork in the code.
-	//
-	// NO nodeSelector and no tolerations, on purpose. Where a sandboxed pod may
-	// land is the RuntimeClass's business — `scheduling.nodeSelector` and
-	// `scheduling.tolerations` on the RuntimeClass are merged into every pod that
-	// names it — so stating it again here would be a second copy that goes stale
-	// the day the runsc node pool moves, and a wrong copy pins pods Pending
-	// forever with a message that blames the wrong object.
-	// PER SANDBOX, and read from the sandbox rather than passed beside it. It was
-	// deployment-wide, which meant the same task could not be run on two runtimes
-	// and compared without a rollout — and a caller could not choose.
-	//
-	// m.Runtime is what runtimeFor ANSWERED, resolved once in Lease. There is no
-	// second fallback here on purpose: a `rc == "" then use r.runtimeClass` line
-	// stood here, and it is precisely how the row and the pod come to disagree —
-	// the row would say "the node default" while the pod ran gvisor, and the
-	// person comparing two runtimes would be reading the wrong label on the right
-	// experiment. One derivation, one place, and the field the row reports is the
-	// same field the pod is built from.
-	if m.Runtime != "" {
-		spec["runtimeClassName"] = m.Runtime
-	}
+	// Pin the class on the pod itself, including retries and replacements.
+	spec["runtimeClassName"] = shared
+	spec["nodeSelector"] = map[string]any{"hanzo.ai/kata-clh": "true"}
 	// WHICH POOL is the RuntimeClass's; WHICH ARCHITECTURE is the image's. The
 	// two compose: the RuntimeClass merges its nodeSelector, this adds a node
 	// affinity on kubernetes.io/arch, and a node must satisfy both. An affinity
@@ -1457,6 +1172,11 @@ func (r *runtime) waitRunning(ctx context.Context, m Sandbox) error {
 		phase, _, _ := unstructured.NestedString(obj.Object, "status", "phase")
 		switch phase {
 		case "Running":
+			// Never deliver credentials to a pre-existing or mutated pod on
+			// a weaker runtime, even when its name and phase match.
+			if name, _, _ := unstructured.NestedString(obj.Object, "spec", "runtimeClassName"); name != shared {
+				return fmt.Errorf("sandbox pod %s is missing required runtime %s", m.Pod, shared)
+			}
 			return nil
 		case "Failed", "Succeeded":
 			return fmt.Errorf("pod %s is %s: %s", m.Pod, phase, podMessage(obj))
@@ -1698,7 +1418,7 @@ func (r *runtime) purge(ctx context.Context, m Sandbox) error {
 // written. It is a pass-through and never a second read: a tap that re-ran the
 // command to observe it would be observing a different command.
 func (r *runtime) exec(ctx context.Context, m Sandbox, argv []string, stdin io.Reader, timeoutSec int, say *tell) (ExecResult, error) {
-	r, err := r.on(ctx, m)
+	r, err := r.forSession(ctx, m)
 	if err != nil {
 		return ExecResult{}, err
 	}
@@ -1753,7 +1473,7 @@ func (r *runtime) exec(ctx context.Context, m Sandbox, argv []string, stdin io.R
 // merges them onto the same device — and asking the apiserver for a second one on
 // a TTY session is rejected outright.
 func (r *runtime) tty(ctx context.Context, m Sandbox, argv []string, stdin io.Reader, stdout io.Writer, size remotecommand.TerminalSizeQueue) error {
-	r, err := r.on(ctx, m)
+	r, err := r.forSession(ctx, m)
 	if err != nil {
 		return err
 	}
@@ -1784,7 +1504,7 @@ func (r *runtime) tty(ctx context.Context, m Sandbox, argv []string, stdin io.Re
 // without this the person watching gets a blank rectangle and a close frame that
 // says the command exited. With it, they get "connection refused".
 func (r *runtime) screen(ctx context.Context, m Sandbox, in io.Reader, out io.Writer) error {
-	r, err := r.on(ctx, m)
+	r, err := r.forSession(ctx, m)
 	if err != nil {
 		return err
 	}

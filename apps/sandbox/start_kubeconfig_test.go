@@ -10,8 +10,8 @@ import (
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk"
 
-	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/account"
+	"hanzo.ai/cloud/internal/sqltest"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
@@ -50,6 +50,7 @@ func runningPod(name string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "v1", "kind": "Pod",
 		"metadata": map[string]any{"name": name, "namespace": "hanzo-sandboxes"},
+		"spec":     map[string]any{"runtimeClassName": shared},
 		"status":   map[string]any{"phase": "Running"},
 	}}
 }
@@ -74,7 +75,7 @@ func TestStartWritesTheKubeconfigOnceThePodIsRunning(t *testing.T) {
 		r.startTimeout = 2 * time.Second
 		r.execTimeout = 2 * time.Second
 
-		m := Sandbox{ID: "m_admin", Org: "admin", Class: "admin", Pod: pod, Status: "pending"}
+		m := Sandbox{ID: "m_admin", Org: "admin", Class: "admin", Runtime: shared, Pod: pod, Status: "pending"}
 		if err := r.start(context.Background(), m, cred{kube: []byte("apiVersion: v1\nkind: Config\n")}); err != nil {
 			t.Fatalf("start: %v", err)
 		}
@@ -102,7 +103,7 @@ func TestStartWritesNothingWhenThereIsNoKubeconfig(t *testing.T) {
 		r.str = rec
 		r.startTimeout = 2 * time.Second
 
-		m := Sandbox{ID: "m_plain", Org: "acme", Class: "exec", Pod: pod, Status: "pending"}
+		m := Sandbox{ID: "m_plain", Org: "acme", Class: "exec", Runtime: shared, Pod: pod, Status: "pending"}
 		if err := r.start(context.Background(), m, cred{}); err != nil {
 			t.Fatalf("start: %v", err)
 		}

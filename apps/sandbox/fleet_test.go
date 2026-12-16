@@ -88,14 +88,14 @@ func TestAMistypedSettingFallsToTheBoundaryThatServes(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		m := Sandbox{ID: "m_1", Org: "acme", Volume: "m-acme-p-abc"}
 		for _, c := range []struct{ set, want string }{
-			{"visor", "visor"},
-			{"kata-clh", shared}, // known, but this cluster keeps it to no pool of sandbox nodes
-			{"", shared},         // unconfigured isolates; it does not fall to the node
-			{"visor ", "visor"},  // trimmed on the way in
-			{"runsc", shared},    // the HANDLER's name, not the class's
-			{"gVisor", shared},   // case matters — the apiserver's does
-			{"default", shared},  // a plausible guess, and wrong
-			{"kata-fc", shared},  // known, but it cannot hold this volume
+			{"visor", shared},
+			{"kata-clh", shared},
+			{"", shared}, // unconfigured isolates; it does not fall to the node
+			{"visor ", shared},
+			{"runsc", shared},   // the HANDLER's name, not the class's
+			{"gVisor", shared},  // case matters — the apiserver's does
+			{"default", shared}, // a plausible guess, and wrong
+			{"kata-fc", shared}, // known, but it cannot hold this volume
 		} {
 			t.Run(c.set, func(t *testing.T) {
 				serveFleet(t, c.set)

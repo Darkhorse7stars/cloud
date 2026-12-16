@@ -18,18 +18,18 @@ import (
 	"testing"
 	"time"
 
+	luxlog "github.com/luxfi/log"
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/account"
-	luxlog "github.com/luxfi/log"
-	"zap-proto.io/zip"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"zap-proto.io/zip"
 )
 
 // member is one caller of the org acme: a subject, and the two admin bits the
@@ -354,7 +354,7 @@ func TestResumingAnotherMembersSandboxHandsItNoCredential(t *testing.T) {
 					t.Fatalf("storeFor: %v", err)
 				}
 				now := time.Now().Unix()
-				m := Sandbox{ID: "m_parked", Org: "admin", Kind: KindSandbox, Actor: c.lessee, Class: "dev",
+				m := Sandbox{ID: "m_parked", Org: "admin", Kind: KindSandbox, Actor: c.lessee, Class: "dev", Runtime: shared,
 					Project: "ops", Volume: volumeName("admin", "", "ops"), Status: statusParked, Pod: podName("m_parked"),
 					CreatedAt: now, LastUsedAt: now, ExpiresAt: now + 3600}
 				if err := store.Put(context.Background(), m); err != nil {

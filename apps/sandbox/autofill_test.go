@@ -75,7 +75,7 @@ func seedDesktop(t *testing.T, s *Service, org, id string) Sandbox {
 		t.Fatalf("storeFor(%s): %v", org, err)
 	}
 	m := Sandbox{
-		ID: id, Org: org, Kind: KindSandbox, Class: "desktop", Status: "running",
+		ID: id, Org: org, Kind: KindSandbox, Class: "desktop", Runtime: shared, Status: "running",
 		Pod: podName(id), CreatedAt: 1, LastUsedAt: 1, ExpiresAt: time.Now().Unix() + 3600,
 	}
 	if err := store.Put(context.Background(), m); err != nil {

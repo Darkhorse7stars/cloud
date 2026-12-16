@@ -657,7 +657,7 @@ func pipeWS(ctx context.Context, down, up *websocket.Conn, attend func()) {
 // done is called once when it ends, however it ends.
 func (r *runtime) join(m Sandbox, to string, until time.Time, done func()) (net.Conn, error) {
 	ctx, cancel := context.WithDeadline(context.Background(), until)
-	rt, err := r.on(ctx, m)
+	rt, err := r.forSession(ctx, m)
 	if err != nil {
 		cancel()
 		done()

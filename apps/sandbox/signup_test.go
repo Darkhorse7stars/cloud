@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/account"
 	"zap-proto.io/zip"
 )
 
@@ -151,7 +151,7 @@ func TestAttachAndResumeInTheSignupOrgFindTheirOwn(t *testing.T) {
 
 		now := time.Now().Unix()
 		for _, who := range []string{"carol", "dave"} {
-			m := Sandbox{ID: "m_" + who, Org: org, Kind: KindSandbox, Actor: who, Class: "dev",
+			m := Sandbox{ID: "m_" + who, Org: org, Kind: KindSandbox, Actor: who, Class: "dev", Runtime: shared,
 				Project: "cloud-2", Volume: volumeName(org, who, "cloud-2"), Status: statusParked, Pod: podName("m_" + who),
 				CreatedAt: now, LastUsedAt: now, ExpiresAt: now + 3600}
 			if err := st.Put(context.Background(), m); err != nil {
