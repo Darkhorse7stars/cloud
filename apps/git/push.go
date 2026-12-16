@@ -111,6 +111,9 @@ func (o ops) pushFiles(ctx context.Context, in *pushReq) (*pushResp, error) {
 		return nil, zip.ErrBadRequest("invalid repo name")
 	}
 	commit, branch, err := corePush(o.s, ctx, t.org, t.project, t.admin, *in)
+	if herr := policyHTTPError(err); herr != nil {
+		return nil, herr
+	}
 	var he *zip.HTTPError
 	switch {
 	case errors.Is(err, errCI):
@@ -163,6 +166,10 @@ func corePush(s *cloud.Service[state], ctx context.Context, org, project string,
 	if err != nil {
 		return "", "", err
 	}
+	var pushBytes int64
+	for _, b := range blobs {
+		pushBytes += int64(len(b.content))
+	}
 	if !admin {
 		for _, b := range blobs {
 			if ci(b.path) {
@@ -171,6 +178,9 @@ func corePush(s *cloud.Service[state], ctx context.Context, org, project string,
 		}
 	}
 
+	user, _ := actorFrom(ctx)
+	q, qerr := resolveQuota(s, ctx, org, user, admin)
+
 	// Ensure the repo exists (create on first push, composing the ONE provision).
 	store, err := storeFor(s, org)
 	if err != nil {
@@ -178,8 +188,13 @@ func corePush(s *cloud.Service[state], ctx context.Context, org, project string,
 	}
 	r, gerr := store.Get(ctx, org, project, name)
 	if errors.Is(gerr, errNotFound) {
+		if cerr := checkRepoCount(ctx, store, org, q); cerr != nil {
+			return "", "", cerr
+		}
+		// Auto-created repos on free tier are public OSS; paid/estate default private.
+		autoPublic := !q.paid
 		now := time.Now().Unix()
-		r = Repo{ID: mint.ID("repo"), Org: org, Project: project, Name: name, DefaultBranch: branch, CreatedAt: now, UpdatedAt: now}
+		r = Repo{ID: mint.ID("repo"), Org: org, Project: project, Name: name, DefaultBranch: branch, Public: autoPublic, CreatedAt: now, UpdatedAt: now}
 		if perr := provision(s, ctx, store, r); perr != nil && !errors.Is(perr, errConflict) {
 			return "", "", fmt.Errorf("provision: %w", perr)
 		}
@@ -187,6 +202,14 @@ func corePush(s *cloud.Service[state], ctx context.Context, org, project string,
 	}
 	if gerr != nil {
 		return "", "", fmt.Errorf("get: %w", gerr)
+	}
+	if !r.Public {
+		if perr := requirePaidPrivate(q, qerr, "pushing to a private repository"); perr != nil {
+			return "", "", perr
+		}
+	}
+	if serr := checkPushSize(ctx, store, r, pushBytes, q); serr != nil {
+		return "", "", serr
 	}
 	// A linked repository's commit is built on its host's tip, read through the
 	// cache as the caller may read it, and goes up to the host (send below).

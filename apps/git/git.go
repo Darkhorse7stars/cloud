@@ -618,6 +618,9 @@ func (o ops) setVisibility(ctx context.Context, in *patchIn) (*repoView, error) 
 	if errors.Is(err, errNotFound) {
 		return nil, zip.ErrNotFound("repo not found")
 	}
+	if herr := policyHTTPError(err); herr != nil {
+		return nil, herr
+	}
 	if err != nil {
 		return nil, internalErr(err)
 	}
@@ -628,6 +631,9 @@ func (o ops) setVisibility(ctx context.Context, in *patchIn) (*repoView, error) 
 // adapter applies; the ZAP adapter (zapErr) maps the SAME sentinels to its own
 // wire shape.
 func createErr(err error) error {
+	if herr := policyHTTPError(err); herr != nil {
+		return herr
+	}
 	switch {
 	case errors.Is(err, errBadInput):
 		return zip.ErrBadRequest(strings.TrimPrefix(err.Error(), "git: invalid input: "))

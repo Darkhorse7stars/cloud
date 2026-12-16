@@ -1219,6 +1219,12 @@ func (o ops) startRun(ctx context.Context, in *runStart) (*workflowRuns, error) 
 	if err != nil {
 		return nil, zip.ErrNotFound("repo not found")
 	}
+	if !r.Public {
+		q, qerr := resolveQuota(o.s, ctx, t.org, t.user, t.admin)
+		if perr := requirePaidPrivate(q, qerr, "running workflows on a private repository"); perr != nil {
+			return nil, policyHTTPError(perr)
+		}
+	}
 	repo, done, err := open(ctx, o.s, r)
 	if err != nil {
 		return nil, unheld(err)

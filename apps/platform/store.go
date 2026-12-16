@@ -1172,6 +1172,17 @@ func (s *Store) ListBuildsByOrg(ctx context.Context, org string) ([]Build, error
 	return out, rows.Err()
 }
 
+// CountBuildsSince returns how many builds org has started at or after sinceUnix.
+// Used by the free-tier hourly/daily build rate limiter.
+func (s *Store) CountBuildsSince(ctx context.Context, org string, sinceUnix int64) (int, error) {
+	var n int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM platform_builds WHERE org=$1 AND created_at>=$2`, org, sinceUnix).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count builds since: %w", err)
+	}
+	return n, nil
+}
+
 // ── domains (custom BYO hosts) ─────────────────────────────────────────────────
 
 const domainCols = `host,org,project_id,app_id,app_slug,status,token,created_at,verified_at`

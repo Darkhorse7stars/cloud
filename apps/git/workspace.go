@@ -217,6 +217,10 @@ func madeCreate(s *cloud.Service[state], ctx context.Context, t tenant, in creat
 	if in.Public {
 		return nil, true, zip.ErrBadRequest("a repository in this organization's code workspace is private")
 	}
+	q, qerr := resolveQuota(s, ctx, t.org, t.user, t.admin)
+	if perr := requirePaidPrivate(q, qerr, "creating a private workspace repository"); perr != nil {
+		return nil, true, policyHTTPError(perr)
+	}
 	if strings.TrimSpace(in.Project) != "" || t.project != "" {
 		return nil, true, zip.ErrBadRequest("a repository in this organization's code workspace has no project scope")
 	}

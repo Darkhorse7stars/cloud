@@ -66,7 +66,13 @@ func buildFromPush(s *cloud.Service[state], ctx context.Context, ev cloud.GitPus
 			continue
 		}
 		depID := genID("dep")
-		_, jobName, _, berr := startGitBuild(s, ctx, pushLane(ev.Org, a.RepoURL), ev.Org, a, depID, version, now, ev.Commit, s.State.k8s.ready())
+		l := pushLane(ev.Org, a.RepoURL)
+		tier, _ := resolveBuildTier(s, ctx, l, ev.Org, "")
+		if rerr := checkFreeBuildRate(s, ctx, ev.Org, tier); rerr != nil {
+			s.Log.Info("push build skipped by free build rate limit", "org", ev.Org, "app", a.Slug, "err", rerr)
+			continue
+		}
+		_, jobName, _, berr := startGitBuildForTier(s, ctx, l, tier, ev.Org, a, depID, version, now, ev.Commit, s.State.k8s.ready())
 		if berr != nil {
 			s.Log.Warn("push build failed", "org", ev.Org, "app", a.Slug, "err", berr)
 			continue

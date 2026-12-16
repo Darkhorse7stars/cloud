@@ -854,6 +854,10 @@ func (k *k8sClient) observeDomains(ctx context.Context, org, name string) (endpo
 // success. l is whose build it is (laneOf), decided by the caller that
 // authorized it.
 func (k *k8sClient) launchBuildJob(ctx context.Context, l lane, org string, a Application, image, gitRef, buildID string) (string, error) {
+	return k.launchBuildJobForTier(ctx, l, defaultTierForLane(l), org, a, image, gitRef, buildID)
+}
+
+func (k *k8sClient) launchBuildJobForTier(ctx context.Context, l lane, tier buildTier, org string, a Application, image, gitRef, buildID string) (string, error) {
 	if err := k.ready(); err != nil {
 		return "", err
 	}
@@ -881,7 +885,7 @@ func (k *k8sClient) launchBuildJob(ctx context.Context, l lane, org string, a Ap
 
 	// (MED-3) An org's line is bounded, so a tenant cannot fill the apiserver with
 	// Jobs in the shared build namespace; a build past its concurrency waits (dispatch.go).
-	if err := k.admitBuild(ctx, org); err != nil {
+	if err := k.admitBuildForTier(ctx, org, tier); err != nil {
 		return "", err
 	}
 
@@ -909,6 +913,7 @@ func (k *k8sClient) launchBuildJob(ctx context.Context, l lane, org string, a Ap
 	}
 	job := k.buildJobSpec(l, jobName, buildID, org, a.Slug, pushSecret, image, command, defaultArch,
 		solveSecrets(l, buildCtx, l == estate && githubRead(ctx, org, cleanURL, cleanRef)))
+	applyBuildTierBounds(job, tier)
 	if _, err := k.createBuildJob(ctx, job); err != nil {
 		return "", err
 	}
@@ -1658,9 +1663,10 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 		"spec": map[string]any{
 			// Created suspended: the Job is its place in the line, and dispatchBuilds
 			// resumes it when the org and the cluster have room (dispatch.go).
-			"suspend":          true,
-			"backoffLimit":     int64(0),
-			"podFailurePolicy": lostNodeRetries(),
+			"suspend":               true,
+			"backoffLimit":          int64(0),
+			"activeDeadlineSeconds": buildDeadlineForTier(defaultTierForLane(l)),
+			"podFailurePolicy":      lostNodeRetries(),
 			// A finished build holds its buildkitd emptyDir until the POD is deleted,
 			// so this TTL is disk time, not just record-keeping. At an hour, with a
 			// build every few minutes, six finished pods sat on tens of gigabytes
@@ -2020,6 +2026,17 @@ func (k *k8sClient) launchDirectBuild(ctx context.Context, l lane, org, member, 
 // whose GitHub credential is the standing one githubRead admits, and for any
 // context but the repository it was minted for.
 func (k *k8sClient) launchCheckedBuild(ctx context.Context, l lane, org, member, repoURL, ref, image, dockerfile, target, dir, buildID string, checkout *gitCheckout, args map[string]string, platforms []string, tags ...string) (string, error) {
+	return k.launchTieredBuild(ctx, l, defaultTierForLane(l), org, member, repoURL, ref, image, dockerfile, target, dir, buildID, checkout, args, platforms, tags...)
+}
+
+func defaultTierForLane(l lane) buildTier {
+	if l == estate {
+		return tierEstate
+	}
+	return tierPaid
+}
+
+func (k *k8sClient) launchTieredBuild(ctx context.Context, l lane, tier buildTier, org, member, repoURL, ref, image, dockerfile, target, dir, buildID string, checkout *gitCheckout, args map[string]string, platforms []string, tags ...string) (string, error) {
 	if strings.TrimSpace(org) == "" {
 		return "", fmt.Errorf("a build must be attributed to an org")
 	}
@@ -2058,7 +2075,7 @@ func (k *k8sClient) launchCheckedBuild(ctx context.Context, l lane, org, member,
 	if checkout != nil && l == estate && (ghStanding || !repoOwnerInOrg(cleanURL, org)) {
 		return "", fmt.Errorf("a checkout credential on the estate lane is only for an org-owned repository without a standing credential")
 	}
-	if err := k.admitBuild(ctx, org); err != nil {
+	if err := k.admitBuildForTier(ctx, org, tier); err != nil {
 		return "", err
 	}
 	// The build's credentials are decided here, once, and passed down to every Job
@@ -2078,27 +2095,12 @@ func (k *k8sClient) launchCheckedBuild(ctx context.Context, l lane, org, member,
 			arch = nativeArch[platforms[0]]
 		}
 		builder := k.builderFor(ctx, l, org, cleanURL, cleanRef, cleanDockerfile, target, dir, args, platforms)
-		return k.launchBuild(ctx, l, org, member, buildID, "", image, image, buildCtx, cleanDockerfile, target, dir, cleanRef, args, platforms, arch, builder, secrets, checkout, tags...)
+		return k.launchBuild(ctx, l, tier, org, member, buildID, "", image, image, buildCtx, cleanDockerfile, target, dir, cleanRef, args, platforms, arch, builder, secrets, checkout, tags...)
 	}
 
-	// SEVERAL PLATFORMS, ONE JOB EACH, EACH ON A NODE OF ITS OWN ARCHITECTURE.
-	// The alternative — one solve naming both platforms — builds the foreign half
-	// under qemu, and measured on our own images that is not a tax worth paying:
-	// cloud, iam, ci, team, sql and base declare no $BUILDPLATFORM stage, and
-	// cloud's plugin stage is CGO_ENABLED=1 against libsqlcipher, so its foreign
-	// half is 118 emulated C-linked compiles rather than a cross-compile. We own a
-	// machine of each architecture; this spends them.
-	//
-	// Each half publishes at its own tag and is a real, pullable image. The index
-	// that joins them is composed FROM those tags (launchIndexBuild) once both have
-	// landed, which is also why a failed join leaves two working images behind
-	// instead of nothing.
-	//
-	// One admission, several Jobs: the line counts BUILDS and a fan-out is one build
-	// asked for once, so its Jobs start together (dispatch.go).
 	for _, p := range platforms {
 		arch := nativeArch[p]
-		if _, err := k.launchBuild(ctx, l, org, member, buildID, arch, image, archTag(image, arch), buildCtx, cleanDockerfile, target, dir, cleanRef, args, []string{p}, arch, "", secrets, checkout); err != nil {
+		if _, err := k.launchBuild(ctx, l, tier, org, member, buildID, arch, image, archTag(image, arch), buildCtx, cleanDockerfile, target, dir, cleanRef, args, []string{p}, arch, "", secrets, checkout); err != nil {
 			return "", err
 		}
 	}
@@ -2118,7 +2120,7 @@ func (k *k8sClient) launchCheckedBuild(ctx context.Context, l lane, org, member,
 // owned by it (checkoutSecret), written once the Job exists because the owner
 // reference needs its uid. Until then the pod waits in CreateContainerConfigError
 // and the kubelet retries; a Secret that cannot be written takes the Job with it.
-func (k *k8sClient) launchBuild(ctx context.Context, l lane, org, member, buildID, nameSuffix, image, push, buildCtx, dockerfile, target, dir, revision string, args map[string]string, platforms []string, arch, builder string, secrets []solveSecret, checkout *gitCheckout, tags ...string) (string, error) {
+func (k *k8sClient) launchBuild(ctx context.Context, l lane, tier buildTier, org, member, buildID, nameSuffix, image, push, buildCtx, dockerfile, target, dir, revision string, args map[string]string, platforms []string, arch, builder string, secrets []solveSecret, checkout *gitCheckout, tags ...string) (string, error) {
 	jobName := buildJobName(buildID, nameSuffix)
 	if checkout != nil {
 		secrets = append(slices.Clone(secrets), checkoutSecret(jobName))
@@ -2135,6 +2137,7 @@ func (k *k8sClient) launchBuild(ctx context.Context, l lane, org, member, buildI
 		command, arch = onBuilder(command, builder, k.buildNS), ""
 	}
 	job := k.buildJobSpec(l, jobName, buildID, org, "runner", pushSecret, push, command, arch, secrets)
+	applyBuildTierBounds(job, tier)
 	if nameSuffix != "" {
 		// A half's Job is how the join learns it landed, so it outlives the other
 		// half (a build is stuck at stuckAfter); releasePods frees its disk.

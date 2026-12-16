@@ -34,10 +34,10 @@ import (
 	"time"
 
 	"github.com/go-git/go-git/v5/plumbing/format/packfile"
+	"golang.org/x/crypto/ssh"
 	"hanzo.ai/cloud/apps/git/objects"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/env"
-	"golang.org/x/crypto/ssh"
 )
 
 const (
@@ -434,6 +434,15 @@ func (v *sshServer) receivePack(ctx context.Context, ch ssh.Channel, in *bufio.R
 	if err != nil {
 		return fmt.Errorf("unreadable push: %w", err)
 	}
+	org, project, name := row.Org, row.Project, row.Name
+	q, qerr := resolveQuota(v.s, ctx, org, pusher, false)
+	if !row.Public {
+		if perr := requirePaidPrivate(q, qerr, "pushing to a private repository"); perr != nil {
+			v.s.Log.Warn("git ssh push refused by plan policy", "org", org, "repo", name, "reason", perr.Error())
+			_, werr := ch.Write(refusalReport(cmds, caps, perr.Error()))
+			return werr
+		}
+	}
 	writes := false
 	for _, c := range cmds {
 		if !c.Deletes() {
@@ -441,11 +450,23 @@ func (v *sshServer) receivePack(ctx context.Context, ch ssh.Channel, in *bufio.R
 		}
 	}
 	if writes {
-		if err := readPack(in, &raw); err != nil {
+		if err := readPack(in, &raw, q.maxPushBytes); err != nil {
+			if errors.Is(err, errPushTooLarge) {
+				v.s.Log.Warn("git ssh push refused by size limit", "org", org, "repo", name, "reason", err.Error())
+				_, werr := ch.Write(refusalReport(cmds, caps, err.Error()))
+				return werr
+			}
 			return fmt.Errorf("unreadable pack: %w", err)
 		}
 	}
-	org, project, name := row.Org, row.Project, row.Name
+	if store, serr := storeFor(v.s, org); serr == nil {
+		packBytes := int64(max(0, raw.Len()-n))
+		if serr := checkPushSize(ctx, store, row, packBytes, q); serr != nil {
+			v.s.Log.Warn("git ssh push refused by storage quota", "org", org, "repo", name, "reason", serr.Error())
+			_, werr := ch.Write(refusalReport(cmds, caps, serr.Error()))
+			return werr
+		}
+	}
 	if verr := checkRefPolicy(cmds, headBranch(objs.Repo(ctx, row.ID)), ""); verr != nil {
 		v.s.Log.Warn("git push refused by ref policy", "org", org, "repo", name, "reason", verr.Error())
 		_, err := ch.Write(refusalReport(cmds, caps, verr.Error()))
@@ -465,10 +486,46 @@ func (v *sshServer) receivePack(ctx context.Context, ch ssh.Channel, in *bufio.R
 	return err
 }
 
-// readPack copies one pack from r to dst and stops at its own end. A pack carries
-// its object count and a trailing checksum, so its end is known without waiting for
-// the client to close; walking the objects is how the end is found.
-func readPack(r io.Reader, dst *bytes.Buffer) error {
+// readPack copies one pack from r to dst and stops at its own end, refusing any
+// stream exceeding maxBytes so a hostile SSH push cannot exhaust process memory.
+func readPack(r io.Reader, dst *bytes.Buffer, maxBytes int64) error {
+	if maxBytes > 0 {
+		lr := &io.LimitedReader{R: r, N: maxBytes + 1}
+		start := dst.Len()
+		tee := io.TeeReader(lr, dst)
+		sc := packfile.NewScanner(tee)
+		_, count, err := sc.Header()
+		if err != nil {
+			if int64(dst.Len()-start) > maxBytes {
+				return fmt.Errorf("%w: push exceeds %s limit", errPushTooLarge, formatBytes(maxBytes))
+			}
+			return err
+		}
+		for i := uint32(0); i < count; i++ {
+			if _, err := sc.NextObjectHeader(); err != nil {
+				if int64(dst.Len()-start) > maxBytes {
+					return fmt.Errorf("%w: push exceeds %s limit", errPushTooLarge, formatBytes(maxBytes))
+				}
+				return err
+			}
+			if _, _, err := sc.NextObject(io.Discard); err != nil {
+				if int64(dst.Len()-start) > maxBytes {
+					return fmt.Errorf("%w: push exceeds %s limit", errPushTooLarge, formatBytes(maxBytes))
+				}
+				return err
+			}
+		}
+		if _, err := sc.Checksum(); err != nil {
+			if int64(dst.Len()-start) > maxBytes {
+				return fmt.Errorf("%w: push exceeds %s limit", errPushTooLarge, formatBytes(maxBytes))
+			}
+			return err
+		}
+		if int64(dst.Len()-start) > maxBytes {
+			return fmt.Errorf("%w: push exceeds %s limit", errPushTooLarge, formatBytes(maxBytes))
+		}
+		return nil
+	}
 	tee := io.TeeReader(r, dst)
 	sc := packfile.NewScanner(tee)
 	_, count, err := sc.Header()

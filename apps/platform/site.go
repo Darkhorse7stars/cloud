@@ -85,7 +85,7 @@ func workspaceOf(org string) (forge.Workspace, error) {
 // workspace record is keyed by the IAM org, so an act-as is not published here;
 // and it may not hand a customer's workspace to the lane below either, so an
 // act-as naming a forge namespace that is not the estate's is refused.
-func declareSite(c *zip.Ctx, org, dir string, req declareReq) (bool, error) {
+func declareSite(s *cloud.Service[state], c *zip.Ctx, org, dir string, req declareReq) (bool, error) {
 	owner, name, onForge := forgeAddress(req.Repo)
 	if !onForge {
 		return false, nil
@@ -120,6 +120,11 @@ func declareSite(c *zip.Ctx, org, dir string, req declareReq) (bool, error) {
 	}
 	if !build {
 		return true, shipped(c, org, project, req)
+	}
+	// Customer made workspaces on Factory are private; building one requires paid standing.
+	tier, tierErr := resolveBuildTier(s, c.Context(), customer, org, strings.TrimSpace(c.User()))
+	if perr := requirePaidPrivateBuild(tier, tierErr, "building a private workspace repository"); perr != nil {
+		return true, perr
 	}
 	// The person publishing rides the call (cloud.Detach): the build's sandbox is
 	// leased as theirs and paid from their wallet, and a call naming only the

@@ -105,6 +105,16 @@ func buildOnPush(s *cloud.Service[state], ctx context.Context, ev cloud.Lifecycl
 	if !nativeCICDEnabled() || ev.Kind != cloud.LifecyclePushLanded || ev.Org == "" || ev.Repo == "" || ev.Branch == "" {
 		return
 	}
+	// Private-repo native CI/CD requires paid standing; free tier builds public OSS only.
+	if st, serr := storeFor(s, ev.Org); serr == nil {
+		if row, rerr := st.Get(ctx, ev.Org, ev.Project, normalizeName(ev.Repo)); rerr == nil && !row.Public {
+			q, qerr := resolveQuota(s, ctx, ev.Org, ev.Pusher, false)
+			if perr := requirePaidPrivate(q, qerr, "native CI/CD on a private repository"); perr != nil {
+				s.Log.Info("native ci/cd: skipped private repo on free tier", "org", ev.Org, "repo", ev.Repo)
+				return
+			}
+		}
+	}
 	repo, err := openRepository(ctx, s, Repo{Org: ev.Org, Project: ev.Project, Name: ev.Repo})
 	if err != nil {
 		s.Log.Warn("native ci/cd: open repo", "org", ev.Org, "repo", ev.Repo, "err", err)

@@ -67,6 +67,17 @@ func coreCreate(s *cloud.Service[state], ctx context.Context, org, headerProject
 		return repoView{}, badInput("description too large (max 4KiB)")
 	}
 
+	user, admin := actorFrom(ctx)
+	q, qerr := resolveQuota(s, ctx, org, user, admin)
+	if !in.Public {
+		if perr := requirePaidPrivate(q, qerr, "creating a private repository"); perr != nil {
+			return repoView{}, perr
+		}
+	}
+	if cerr := checkRepoCount(ctx, store, org, q); cerr != nil {
+		return repoView{}, cerr
+	}
+
 	now := time.Now().Unix()
 	r := Repo{
 		ID: mint.ID("repo"), Org: org, Project: project, Name: name,
@@ -94,6 +105,13 @@ func coreSetVisibility(s *cloud.Service[state], ctx context.Context, org, projec
 		return repoView{}, fmt.Errorf("open store: %w", err)
 	}
 	name = normalizeName(name)
+	if !public {
+		user, admin := actorFrom(ctx)
+		q, qerr := resolveQuota(s, ctx, org, user, admin)
+		if perr := requirePaidPrivate(q, qerr, "making a repository private"); perr != nil {
+			return repoView{}, perr
+		}
+	}
 	if err := store.SetPublic(ctx, org, project, name, public, time.Now().Unix()); err != nil {
 		if errors.Is(err, errNotFound) {
 			return repoView{}, errNotFound

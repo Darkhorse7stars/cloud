@@ -226,7 +226,11 @@ func deployGit(s *cloud.Service[state], ctx context.Context, c *zip.Ctx, org str
 	// administers it (laneOf): any member may deploy here, and a member of an
 	// estate org builds as a customer.
 	l := laneOf(org, cloud.Admin.Admits(cloud.AuthorityOf(c)))
-	d, jobName, status, err := startGitBuild(s, ctx, l, org, a, depID, version, now, body.Commit, clusterErr)
+	tier, _ := resolveBuildTier(s, ctx, l, org, strings.TrimSpace(c.User()))
+	if rerr := checkFreeBuildRate(s, ctx, org, tier); rerr != nil {
+		return nil, rerr
+	}
+	d, jobName, status, err := startGitBuildForTier(s, ctx, l, tier, org, a, depID, version, now, body.Commit, clusterErr)
 	if err != nil {
 		return nil, zip.Errorf(status, "%s", err.Error())
 	}
@@ -236,16 +240,11 @@ func deployGit(s *cloud.Service[state], ctx context.Context, c *zip.Ctx, org str
 	return &v, nil
 }
 
-// startGitBuild is the ctx-only core of a git deploy: persist the build +
-// deployment "building", launch the in-cluster BuildKit Job, and flip the app to
-// "building". The phase-2 reconciler applies the Service CR once the Job succeeds.
-//
-// It is the ONE build-launch path — shared by the HTTP deploy (deployGit) and the
-// git-push-to-deploy trigger (buildFromPush in push.go). No *zip.Ctx: every failure
-// is recorded in its honest terminal state via failDeploymentCtx and returned as a
-// pre-formatted (message, HTTP status) pair the caller maps to its own surface.
-// Each caller decides the build's lane from what it knows of who asked.
 func startGitBuild(s *cloud.Service[state], ctx context.Context, l lane, org string, a Application, depID string, version int, now int64, commit string, clusterErr error) (Deployment, string, int, error) {
+	return startGitBuildForTier(s, ctx, l, defaultTierForLane(l), org, a, depID, version, now, commit, clusterErr)
+}
+
+func startGitBuildForTier(s *cloud.Service[state], ctx context.Context, l lane, tier buildTier, org string, a Application, depID string, version int, now int64, commit string, clusterErr error) (Deployment, string, int, error) {
 	if strings.TrimSpace(a.RepoURL) == "" {
 		return Deployment{}, "", http.StatusBadRequest, fmt.Errorf("git application has no repo URL")
 	}
@@ -279,7 +278,7 @@ func startGitBuild(s *cloud.Service[state], ctx context.Context, l lane, org str
 		return d, "", http.StatusServiceUnavailable, fmt.Errorf("deploy failed: %s", msg)
 	}
 
-	jobName, err := s.State.k8s.launchBuildJob(ctx, l, org, a, image, ref, bldID)
+	jobName, err := s.State.k8s.launchBuildJobForTier(ctx, l, tier, org, a, image, ref, bldID)
 	if err != nil {
 		b.Status, b.UpdatedAt = "failed", time.Now().Unix()
 		_ = s.State.store.UpdateBuild(ctx, b)

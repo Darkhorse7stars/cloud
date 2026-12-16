@@ -51,6 +51,7 @@ type buildLine struct {
 	id      string
 	org     string
 	member  bool      // a member's build, which starts after the org's admins'
+	free    bool      // free-tier build, held to freeMaxConcurrentBuilds
 	created time.Time // its oldest Job's
 	waiting []string  // its Jobs not yet resumed
 	begun   bool      // one of its Jobs has been resumed, and is running or finished
@@ -78,7 +79,7 @@ func (k *k8sClient) buildLines(ctx context.Context, org string) ([]buildLine, er
 		}
 		l := byID[id]
 		if l == nil {
-			l = &buildLine{id: id, org: labels["hanzo.ai/org"], member: labels[memberLabel] != "", created: j.GetCreationTimestamp().Time}
+			l = &buildLine{id: id, org: labels["hanzo.ai/org"], member: labels[memberLabel] != "", free: labels[tierLabelKey] == string(tierFree), created: j.GetCreationTimestamp().Time}
 			byID[id] = l
 		}
 		if t := j.GetCreationTimestamp().Time; t.Before(l.created) {
@@ -178,7 +179,11 @@ func resumable(lines []buildLine, perOrg, total int) []buildLine {
 		if all >= total {
 			break
 		}
-		if running[l.org] >= perOrg {
+		orgCap := perOrg
+		if l.free {
+			orgCap = min(orgCap, freeMaxConcurrentBuilds())
+		}
+		if running[l.org] >= orgCap {
 			continue
 		}
 		out = append(out, l)
@@ -228,9 +233,19 @@ var errBuildQueueFull = errors.New("platform: this org's build queue is full")
 // line is already queueFactor times its concurrency, and that bound is what keeps an org
 // that asks without end from filling the apiserver.
 func (k *k8sClient) admitBuild(ctx context.Context, org string) error {
+	return k.admitBuildForTier(ctx, org, tierPaid)
+}
+
+func (k *k8sClient) admitBuildForTier(ctx context.Context, org string, tier buildTier) error {
 	lines, err := k.buildLines(ctx, org)
 	if err != nil {
 		return fmt.Errorf("read the build line: %w", err)
+	}
+	if tier == tierFree {
+		if len(lines) >= freeMaxQueuedBuilds() {
+			return errBuildQueueFull
+		}
+		return nil
 	}
 	perOrg, _ := ceilings(ctx)
 	if len(lines) >= queueFactor*perOrg {

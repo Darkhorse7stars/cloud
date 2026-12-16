@@ -674,8 +674,13 @@ func projectLive(s *cloud.Service[state], ctx context.Context, org, project stri
 // in that org's own `tenant-<org>` namespace.
 func (o ops) createApp(ctx context.Context, body *createAppReq) (*appOut, error) {
 	s := o.s
-	_, org, err := o.caller(ctx)
+	c, org, err := o.caller(ctx)
 	if err != nil {
+		return nil, err
+	}
+	l := laneOf(org, cloud.Admin.Admits(cloud.AuthorityOf(c)))
+	tier, _ := resolveBuildTier(s, ctx, l, org, strings.TrimSpace(c.User()))
+	if err := checkFreeAppLimit(s, ctx, org, tier); err != nil {
 		return nil, err
 	}
 	project, err := requireProject(s, ctx, org, body.Project)

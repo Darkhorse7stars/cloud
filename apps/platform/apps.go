@@ -244,7 +244,7 @@ func declareApp(s *cloud.Service[state], c *zip.Ctx) error {
 	}
 	// A repository in the org's own code workspace is published as its
 	// project's site, built in a sandbox — never by the lane below (site.go).
-	if handled, err := declareSite(c, org, dir, req); handled {
+	if handled, err := declareSite(s, c, org, dir, req); handled {
 		return err
 	}
 	mode, err := declareModeFor(req.Mode, admin)
@@ -258,6 +258,20 @@ func declareApp(s *cloud.Service[state], c *zip.Ctx) error {
 		return err
 	}
 	req.Repo, req.Ref = src.url, src.ref
+	l := laneOf(dir, cloud.Admin.Admits(cloud.AuthorityOf(c)))
+	tier, tierErr := resolveBuildTier(s, c.Context(), l, dir, strings.TrimSpace(c.User()))
+	// Private-repository builds require paid standing; free tier builds public OSS
+	// repositories only and is subject to hourly/daily build rate caps.
+	if req.builds() && l == customer {
+		if src.private {
+			if perr := requirePaidPrivateBuild(tier, tierErr, "building a private repository"); perr != nil {
+				return perr
+			}
+		}
+		if rerr := checkFreeBuildRate(s, c.Context(), dir, tier); rerr != nil {
+			return rerr
+		}
+	}
 	// A PRIVATE GITHUB REPOSITORY'S BUILD IS HANDED A TOKEN THAT READS IT (#766).
 	// A customer's build holds no fabric credential (solveSecrets hands those to
 	// the estate's builds only), so it is minted one of its own, as the caller,
@@ -266,7 +280,7 @@ func declareApp(s *cloud.Service[state], c *zip.Ctx) error {
 	// call that does not launch the build revokes it; a launched build's revoker
 	// owns it from then on (launchDeclareBuild).
 	var checkout *gitCheckout
-	if src.private && req.builds() && laneOf(dir, cloud.Admin.Admits(cloud.AuthorityOf(c))) == customer {
+	if src.private && req.builds() && l == customer {
 		if checkout, err = mintCheckout(cloud.As(c, ""), src.owner, src.repo); err != nil {
 			return err
 		}
@@ -421,7 +435,7 @@ func declareApp(s *cloud.Service[state], c *zip.Ctx) error {
 		}()
 	}
 	if build {
-		b, err := launchDeclareBuild(s, c, req, dir, spec.Repository, name, id, member, checkout)
+		b, err := launchDeclareBuild(s, c, req, dir, spec.Repository, name, id, member, tier, checkout)
 		if err != nil {
 			return err
 		}
@@ -472,7 +486,7 @@ func declareApp(s *cloud.Service[state], c *zip.Ctx) error {
 // revoker ends it when the Job is done. A build that does not launch leaves it
 // to the caller to revoke. The estate lane keeps its standing credential
 // (githubRead) and is handed none.
-func launchDeclareBuild(s *cloud.Service[state], c *zip.Ctx, req declareReq, org, repository, name, id, member string, checkout *gitCheckout) (*buildRef, error) {
+func launchDeclareBuild(s *cloud.Service[state], c *zip.Ctx, req declareReq, org, repository, name, id, member string, tier buildTier, checkout *gitCheckout) (*buildRef, error) {
 	image := repository + ":" + id
 	url, dockerfile, ref, image, err := validateBuildInputs(req.Repo, req.Dockerfile, req.Ref, image)
 	if err != nil {
@@ -492,7 +506,7 @@ func launchDeclareBuild(s *cloud.Service[state], c *zip.Ctx, req declareReq, org
 	// Built on the estate lane only when org is an estate org AND the caller
 	// administers it (laneOf); a member's build is a customer's wherever it lands.
 	l := laneOf(org, cloud.Admin.Admits(cloud.AuthorityOf(c)))
-	job, err := s.State.k8s.launchCheckedBuild(c.Context(), l, org, member, url, ref, image, dockerfile, "", "", id, checkout, nil, nil)
+	job, err := s.State.k8s.launchTieredBuild(c.Context(), l, tier, org, member, url, ref, image, dockerfile, "", "", id, checkout, nil, nil)
 	if err != nil {
 		s.Log.Error("declare build failed to launch", "app", name, "err", err)
 		if errors.Is(err, errNoCheckout) {

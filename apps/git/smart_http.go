@@ -293,6 +293,21 @@ func receivePack(s *cloud.Service[state], c *zip.Ctx) error {
 		return c.Bytes(http.StatusOK, refusalReport(cmds, caps, verr.Error()))
 	}
 
+	// Free-tier private-repo gate + push/repo/org storage quotas, checked BEFORE
+	// any object is unpacked or indexed.
+	q, qerr := resolveQuota(s, who.ctx, org, strings.TrimSpace(c.User()), cloud.Admin.Admits(cloud.AuthorityOf(c)))
+	if !who.row.Public {
+		if perr := requirePaidPrivate(q, qerr, "pushing to a private repository"); perr != nil {
+			return refuse(perr)
+		}
+	}
+	if store, serr := storeFor(s, org); serr == nil {
+		packBytes := int64(max(0, len(raw)-n))
+		if serr := checkPushSize(c.Context(), store, who.row, packBytes, q); serr != nil {
+			return refuse(serr)
+		}
+	}
+
 	// A linked repository's push goes to its host, judged by the same policy
 	// first, and nothing of it lands here. The cache reads it on its next fetch,
 	// which is the next read.
