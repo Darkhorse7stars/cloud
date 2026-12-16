@@ -200,7 +200,7 @@ func forgeWebhook(s *cloud.Service[state], c *zip.Ctx) error {
 		s.Log.Error("forge webhook: no forge credential", "err", err)
 		return zip.Errorf(http.StatusServiceUnavailable, "forge credential unavailable")
 	}
-	token, err := fc.Machine().RunnerToken(c.Context())
+	token, err := fc.Machine().RunnerToken(c.Context(), owner)
 	if err != nil {
 		s.Log.Error("forge webhook: registration token", "err", err)
 		return zip.Errorf(http.StatusBadGateway, "the forge refused a runner registration; redeliver")

@@ -178,13 +178,65 @@ func runnerRuntimeClass(ctx context.Context, k *k8sClient) (string, error) {
 }
 
 // The registration is a credential: whoever holds it can register a runner and
-// take the org's jobs. So it rides a Secret named for the Job and owned by it —
+// take the owner's jobs. So it rides a Secret named for the Job and owned by it —
 // garbage-collected with the Job — and the pod reads it by reference. Nothing in
 // the Job object carries it, so `get job` shows no credential.
 func registration(name, secret string) map[string]any {
 	return map[string]any{"name": name, "valueFrom": map[string]any{
 		"secretKeyRef": map[string]any{"name": secret, "key": "token"},
 	}}
+}
+
+// runnerState is where a forge runner's state file (.runner) lives between its
+// two containers: the image's working directory, an emptyDir only the pod holds.
+// The state file is the runner's own credential, good for the one task an
+// ephemeral runner takes, not the registration.
+const runnerState = "/data"
+
+// registerScript registers a forge runner for one job, as an ephemeral runner,
+// and leaves its state file in runnerState.
+const registerScript = `exec git-runner register --no-interactive --ephemeral --instance "$GIT_RUNNER_URL" --token "$GIT_RUNNER_TOKEN" --name "$RUNNER_NAME" --labels "$RUNNER_LABELS"`
+
+// daemonScript runs a registered forge runner for its one job. A job runs as the
+// daemon's children, so ten minutes with none is a runner with nothing left to
+// do — the job went to another runner, or its task ended and the forge dropped
+// the ephemeral registration — and it exits rather than poll until the deadline.
+const daemonScript = `git-runner daemon --once &
+daemon=$!
+( idle=0
+  while kill -0 "$daemon" 2>/dev/null; do
+    sleep 30
+    if pgrep -P "$daemon" >/dev/null 2>&1; then idle=0; else idle=$((idle + 30)); fi
+    [ "$idle" -lt 600 ] || kill "$daemon" 2>/dev/null
+  done
+) &
+wait "$daemon"`
+
+// registerContainer is a forge runner's init container: the only place its
+// registration token reaches. The token registers runners for every job of its
+// owner, and a job's steps run as the daemon's children under the daemon's user.
+// So the token is read here, the runner registered, and this container exits
+// before the job's container starts, which runs the daemon from the state file
+// alone.
+func registerContainer(image, name, url, labels string) map[string]any {
+	return map[string]any{
+		"name":    "register",
+		"image":   image,
+		"command": []any{"/bin/sh", "-c", registerScript},
+		"env": []any{
+			map[string]any{"name": "GIT_RUNNER_URL", "value": url},
+			registration("GIT_RUNNER_TOKEN", name),
+			map[string]any{"name": "RUNNER_NAME", "value": name},
+			map[string]any{"name": "RUNNER_LABELS", "value": labels},
+			map[string]any{"name": "GIT_TERMINAL_PROMPT", "value": "0"},
+		},
+		"volumeMounts":    []any{map[string]any{"name": "state", "mountPath": runnerState}},
+		"securityContext": hardenedContainerSecurityContext(runnerUID, runnerGID),
+		"resources": map[string]any{
+			"requests": map[string]any{"cpu": "100m", "memory": "64Mi", "ephemeral-storage": "16Mi"},
+			"limits":   map[string]any{"cpu": "1", "memory": "256Mi", "ephemeral-storage": "64Mi"},
+		},
+	}
 }
 
 // runnerSecret writes the registration beside its Job. It is created after the
@@ -255,6 +307,7 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 	}
 	name := cloud.RunnerName(ev.Provider, repo, ev.ID, ev.Try)
 	var env []any
+	var register map[string]any // a forge runner's init container
 	switch ev.Provider {
 	case "factory", "forge":
 		if len(ev.Labels) == 0 || !strings.HasPrefix(ev.URL, "https://") {
@@ -264,10 +317,8 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 		for i, l := range ev.Labels {
 			labels[i] = l + ":host"
 		}
+		register = registerContainer(image, name, ev.URL, strings.Join(labels, ","))
 		env = []any{
-			map[string]any{"name": "GIT_RUNNER_URL", "value": ev.URL},
-			registration("GIT_RUNNER_TOKEN", name),
-			map[string]any{"name": "RUNNER_LABELS", "value": strings.Join(labels, ",")},
 			map[string]any{"name": "GIT_TERMINAL_PROMPT", "value": "0"},
 			// A forge that answers a poll after the runner stopped waiting has already assigned
 			// the task the runner then never hears of. These stop the runner giving up early
@@ -370,6 +421,13 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 		},
 	}}
 	pod := podSpec(job.Object)
+	if register != nil {
+		pod["initContainers"] = []any{register}
+		pod["volumes"] = []any{map[string]any{"name": "state", "emptyDir": map[string]any{"sizeLimit": "64Mi"}}}
+		runner := pod["containers"].([]any)[0].(map[string]any)
+		runner["command"] = []any{"/usr/bin/tini", "--", "/bin/sh", "-c", daemonScript}
+		runner["volumeMounts"] = []any{map[string]any{"name": "state", "mountPath": runnerState}}
+	}
 	selector := map[string]any{microVMNodeLabel: "true"}
 	if arch != "" {
 		selector["kubernetes.io/arch"] = arch

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -30,8 +31,8 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
-// A job the forge still holds queued gets a runner, oldest first, on one
-// registration token for the pass. A job that has its runner, a namespace no org
+// A job the forge still holds queued gets a runner, oldest first, on its owner's
+// registration token, asked once a pass. A job that has its runner, a namespace no org
 // owns and a platform no node serves are passed over, and the forge's half of the
 // quota refuses the rest — eight pods, four of them the forge's across every
 // architecture.
@@ -54,8 +55,13 @@ func TestQueuedStartsWhatTheDeliveriesDidNot(t *testing.T) {
 		{6, "hanzoai", "web", "linux-amd64"},     // started, and the forge's half is full
 		{7, "hanzoai", "site", "linux-amd64"},    // refused: the rest is GitHub's
 	}
-	tokens := 0
+	tokens := map[string]int{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if owner, ok := ownerToken(r); ok {
+			tokens[owner]++
+			_ = json.NewEncoder(w).Encode(map[string]any{"token": "reg-" + owner})
+			return
+		}
 		switch r.Method + " " + r.URL.Path {
 		case "GET /v1/admin/actions/jobs":
 			jobs := []map[string]any{}
@@ -64,9 +70,6 @@ func TestQueuedStartsWhatTheDeliveriesDidNot(t *testing.T) {
 					"url": fmt.Sprintf("https://git.hanzo.ai/v1/repos/%s/%s/actions/jobs/%d", j.owner, j.repo, j.id)})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"jobs": jobs, "total_count": len(jobs)})
-		case "POST /v1/admin/actions/runners/registration-token":
-			tokens++
-			_ = json.NewEncoder(w).Encode(map[string]any{"token": "reg"})
 		default:
 			http.NotFound(w, r)
 		}
@@ -92,9 +95,30 @@ func TestQueuedStartsWhatTheDeliveriesDidNot(t *testing.T) {
 	if want := []string{"runner-factory-app-5", "runner-factory-chat-2", "runner-factory-gui-1", "runner-factory-web-6"}; !slices.Equal(names, want) {
 		t.Fatalf("runners %v, want %v", names, want)
 	}
-	if tokens != 1 {
-		t.Fatalf("%d registration tokens, want one for the pass", tokens)
+	// Each runner registers with its owner's token, never the site's: a runner of
+	// one owner's pool takes only that owner's jobs.
+	if want := map[string]int{"hanzoai": 1, "hanzo-apps": 1, "charts": 1}; !maps.Equal(tokens, want) {
+		t.Fatalf("registration tokens asked %v, want %v: one per owner for the pass", tokens, want)
 	}
+	for name, owner := range map[string]string{"runner-factory-chat-2": "hanzo-apps", "runner-factory-app-5": "charts", "runner-factory-web-6": "hanzoai"} {
+		sec, err := s.State.k8s.dyn.Resource(secretsGVR).Namespace("hanzo").Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tok := sec.Object["stringData"].(map[string]any)["token"]; tok != "reg-"+owner {
+			t.Fatalf("%s registers with %v, want %s's token", name, tok, owner)
+		}
+	}
+}
+
+// ownerToken reports whether r asks the forge for an owner's runner
+// registration token, and whose.
+func ownerToken(r *http.Request) (string, bool) {
+	rest, ok := strings.CutPrefix(r.URL.Path, "/v1/orgs/")
+	if !ok || r.Method != http.MethodPost {
+		return "", false
+	}
+	return strings.CutSuffix(rest, "/actions/runners/registration-token")
 }
 
 // A full arm64 node does not end the pass. The older arm64 job waits, and so
@@ -119,7 +143,7 @@ func TestAFullArm64NodeDoesNotHoldBackAnAmd64Job(t *testing.T) {
 				{"id": 5, "labels": []string{"linux-arm64"}, "url": "https://git.hanzo.ai/v1/repos/hanzo-inc/cloud/actions/jobs/5"},
 				{"id": 6, "labels": []string{"linux-amd64"}, "url": "https://git.hanzo.ai/v1/repos/hanzo-inc/cloud/actions/jobs/6"},
 			}})
-		case "POST /v1/admin/actions/runners/registration-token":
+		case "POST /v1/orgs/hanzo-inc/actions/runners/registration-token", "POST /v1/orgs/hanzoai/actions/runners/registration-token":
 			_ = json.NewEncoder(w).Encode(map[string]any{"token": "reg"})
 		default:
 			http.NotFound(w, r)
@@ -252,7 +276,7 @@ func TestQueuedReclaimsASpentRunner(t *testing.T) {
 				"id": 7, "labels": []string{"linux-amd64"},
 				"url": "https://git.hanzo.ai/v1/repos/hanzoai/gui/actions/jobs/7",
 			}}})
-		case "POST /v1/admin/actions/runners/registration-token":
+		case "POST /v1/orgs/hanzo-inc/actions/runners/registration-token", "POST /v1/orgs/hanzoai/actions/runners/registration-token":
 			_ = json.NewEncoder(w).Encode(map[string]any{"token": "reg"})
 		default:
 			http.NotFound(w, r)

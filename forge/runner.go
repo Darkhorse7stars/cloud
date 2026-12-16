@@ -11,22 +11,28 @@ import (
 	"time"
 )
 
-// RunnerToken mints a registration token for one Actions runner. The forge
-// hands the same kind of token to a person on its runner page; this is the
-// machine asking for it, because the runner it registers is the one the cloud
-// launches for a job the forge has just queued, and it lives exactly that long.
+// RunnerToken answers a registration token for one Actions runner of owner's
+// pool. The forge hands the same kind of token to a person on the owner's runner
+// page; this is the machine asking for it, because the runner it registers is
+// the one the cloud launches for a job the forge has just queued in one of the
+// owner's repositories, and it lives exactly that long.
 //
-// Global, not scoped to an owner: the job's labels decide which runner takes
-// it, and a runner registered under one namespace cannot take another's job
-// even when the labels match. The forge answers its current global token and
-// mints one only when none is active, so every runner may register with it.
-func (c *Client) RunnerToken(ctx context.Context) (string, error) {
+// Scoped to the owner, never the site: a runner registered with it takes only
+// the owner's jobs, and the oldest of them its labels match, so a runner launched
+// for one tenant's job never runs another's or reads its secrets. The forge
+// answers the owner's latest active token and mints one only when none is
+// active. Platform hands it to the pod's init container alone
+// (registerContainer).
+func (c *Client) RunnerToken(ctx context.Context, owner string) (string, error) {
+	if strings.TrimSpace(owner) == "" {
+		return "", errors.New("forge: a runner registration needs the job's owner")
+	}
 	var out struct {
 		Token string `json:"token"`
 	}
 	if err := c.send(ctx, sendOpts{
 		method: http.MethodPost,
-		path:   "/admin/actions/runners/registration-token",
+		path:   "/orgs/" + url.PathEscape(owner) + "/actions/runners/registration-token",
 		out:    &out,
 	}); err != nil {
 		return "", err
@@ -149,8 +155,8 @@ type Runner struct {
 const runnerPage = 50
 
 // Runners lists every runner registered on the forge. The fleet's runners
-// register site-wide ([Client.RunnerToken]), so the listing is the site
-// administrator's and answers on the machine client.
+// register under their owners ([Client.RunnerToken]), so the listing of all of
+// them is the site administrator's and answers on the machine client.
 func (c *Client) Runners(ctx context.Context) ([]Runner, error) {
 	var out []Runner
 	for p := 1; p <= maxPages; p++ {

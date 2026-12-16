@@ -60,6 +60,16 @@ Two things this cost that are worth knowing before the next conversion:
   read identity straight off the `*zip.Ctx` and broke the moment they read it off a
   context — 403 to a genuine admin, in tests only.
 
+## A forge runner's registration never reaches its job
+
+A forge runner registers with its owner's token (`forge.Client.RunnerToken`, `POST
+/orgs/{owner}/actions/runners/registration-token`), never the site's: the runner takes only that
+owner's jobs. The token is a credential for the owner's whole pool, so the pod splits in two: the init container `register` reads the token from the Job's Secret,
+registers an ephemeral runner and writes `.runner` to an emptyDir at `/data`; the runner container
+runs `git-runner daemon --once` from that file (`daemonScript`, with the 10-minute idle exit) and
+carries no registration in its environment, which a job's steps can read. The queue asks each
+owner's token once a pass. GitHub runners are unchanged: a just-in-time configuration is single-use.
+
 ## A queued GitHub job is counted against the runners that will take it
 
 A job's runners are named try 0 (the delivery's) and `-r1`…`-r9` (the

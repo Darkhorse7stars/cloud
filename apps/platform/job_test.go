@@ -190,7 +190,10 @@ func TestARunnerRequiresKata(t *testing.T) {
 
 // A forge job becomes one Job in this namespace: the runner image, the guest
 // runtime, the forge's URL and registration, and the labels the job asked for
-// as host-executor labels.
+// as host-executor labels. The registration reaches only the init container that
+// registers the runner; the container the job runs in starts the daemon from the
+// state file the two share and carries no registration, because a job's steps
+// can read their daemon's environment.
 func TestLaunchRendersAForgeRunner(t *testing.T) {
 	s := jobService(t)
 	name, err := launch(s, context.Background(), cloud.JobEvent{
@@ -215,19 +218,43 @@ func TestLaunchRendersAForgeRunner(t *testing.T) {
 	if c["image"] != "oci.hanzo.ai/hanzoai/git-runner:4" {
 		t.Fatalf("image %v", c["image"])
 	}
-	env := map[string]string{}
-	var ref map[string]any
-	for _, e := range c["env"].([]any) {
-		m := e.(map[string]any)
-		if v, ok := m["value"].(string); ok {
-			env[m["name"].(string)] = v
+	read := func(c map[string]any) (map[string]string, map[string]any) {
+		env, refs := map[string]string{}, map[string]any{}
+		for _, e := range c["env"].([]any) {
+			m := e.(map[string]any)
+			if v, ok := m["value"].(string); ok {
+				env[m["name"].(string)] = v
+			}
+			if from, ok := m["valueFrom"].(map[string]any); ok {
+				refs[m["name"].(string)] = from["secretKeyRef"]
+			}
 		}
-		if m["name"] == "GIT_RUNNER_TOKEN" {
-			ref, _ = m["valueFrom"].(map[string]any)["secretKeyRef"].(map[string]any)
-		}
+		return env, refs
 	}
-	if env["GIT_RUNNER_URL"] != "https://git.hanzo.ai" {
-		t.Fatalf("registration env %v", env)
+	env, refs := read(c)
+	if len(refs) != 0 || env["GIT_RUNNER_TOKEN"] != "" || env["GIT_RUNNER_URL"] != "" {
+		t.Fatalf("the job's container carries %v and %v: no registration may reach it", refs, env)
+	}
+	inits, _ := spec["initContainers"].([]any)
+	if len(inits) != 1 {
+		t.Fatalf("init containers %v, want the one that registers", inits)
+	}
+	reg := inits[0].(map[string]any)
+	if reg["image"] != c["image"] || !slices.Equal(reg["command"].([]any), []any{"/bin/sh", "-c", registerScript}) {
+		t.Fatalf("register container %v", reg)
+	}
+	regEnv, regRefs := read(reg)
+	if regEnv["GIT_RUNNER_URL"] != "https://git.hanzo.ai" || regEnv["RUNNER_LABELS"] != "hanzo-build-linux-amd64:host" || regEnv["RUNNER_NAME"] != name {
+		t.Fatalf("registration env %v", regEnv)
+	}
+	ref, _ := regRefs["GIT_RUNNER_TOKEN"].(map[string]any)
+	if !slices.Equal(c["command"].([]any), []any{"/usr/bin/tini", "--", "/bin/sh", "-c", daemonScript}) || strings.Contains(daemonScript, "TOKEN") {
+		t.Fatalf("the job's container runs %v, want the daemon from its state file", c["command"])
+	}
+	mounts := func(c map[string]any) any { return c["volumeMounts"].([]any)[0].(map[string]any)["mountPath"] }
+	vols, _ := spec["volumes"].([]any)
+	if len(vols) != 1 || vols[0].(map[string]any)["emptyDir"] == nil || mounts(reg) != runnerState || mounts(c) != runnerState {
+		t.Fatalf("volumes %v: the state file goes from the init container to the runner through one emptyDir at %s", vols, runnerState)
 	}
 	// The registration is read from a Secret the Job owns; the Job itself
 	// carries no credential anywhere.
@@ -248,9 +275,6 @@ func TestLaunchRendersAForgeRunner(t *testing.T) {
 	owners := secret.GetOwnerReferences()
 	if len(owners) != 1 || owners[0].Kind != "Job" || owners[0].Name != name || owners[0].UID != job.GetUID() {
 		t.Fatalf("the secret must be owned by its Job, so it goes when the Job does: %+v", owners)
-	}
-	if env["RUNNER_LABELS"] != "hanzo-build-linux-amd64:host" {
-		t.Fatalf("labels %q", env["RUNNER_LABELS"])
 	}
 	if env["RUNNER_FETCH_TIMEOUT"] != runnerFetchTimeout || env["RUNNER_FETCH_INTERVAL"] != runnerFetchInterval || env["RUNNER_FETCH_INTERVAL_MAX"] != runnerFetchIntervalMax {
 		t.Fatalf("a forge runner polls with %q/%q/%q, want %s/%s/%s", env["RUNNER_FETCH_TIMEOUT"], env["RUNNER_FETCH_INTERVAL"], env["RUNNER_FETCH_INTERVAL_MAX"], runnerFetchTimeout, runnerFetchInterval, runnerFetchIntervalMax)

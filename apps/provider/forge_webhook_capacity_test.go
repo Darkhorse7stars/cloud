@@ -36,7 +36,7 @@ func (refKMS) Sign(context.Context, string, []byte) ([]byte, error) {
 func deliverQueued(t *testing.T, launch func(context.Context, cloud.JobEvent) (string, error)) (int, map[string]any) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.URL.Path == forge.API+"/admin/actions/runners/registration-token" {
+		if r.Method == http.MethodPost && r.URL.Path == forge.API+"/orgs/hanzoai/actions/runners/registration-token" {
 			_, _ = w.Write([]byte(`{"token":"reg"}`))
 			return
 		}

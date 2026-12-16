@@ -265,8 +265,8 @@ func queued(s *cloud.Service[state], ctx context.Context, fc *forge.Client) int 
 		s.Log.Warn("runner queue: forge queue", "err", err)
 		return 0
 	}
-	started, token := 0, ""
-	full := map[string]bool{}
+	started, full := 0, map[string]bool{}
+	tokens := map[string]string{} // each owner's registration, asked once a pass; "" when refused
 	for _, j := range fairOrder(jobs) {
 		org, err := forge.Org(j.Owner)
 		if err != nil {
@@ -280,11 +280,15 @@ func queued(s *cloud.Service[state], ctx context.Context, fc *forge.Client) int 
 		if full[lane] {
 			continue
 		}
-		if token == "" {
-			if token, err = fc.RunnerToken(ctx); err != nil {
-				s.Log.Warn("runner queue: forge registration token", "err", err)
-				return started
+		token, asked := tokens[j.Owner]
+		if !asked {
+			if token, err = fc.RunnerToken(ctx, j.Owner); err != nil {
+				s.Log.Warn("runner queue: forge registration token", "owner", j.Owner, "err", err)
 			}
+			tokens[j.Owner] = token
+		}
+		if token == "" {
+			continue // the owner's jobs wait for a pass the forge answers
 		}
 		repo := j.Owner + "/" + j.Repo
 		name, err := launch(s, ctx, cloud.JobEvent{

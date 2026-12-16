@@ -120,3 +120,31 @@ func TestRunnersReadsTheRegistry(t *testing.T) {
 		t.Fatalf("an offline runner the forge said nothing about = %+v", rs[1])
 	}
 }
+
+// A runner's registration is its owner's, never the site's: a runner registered
+// with it takes only that owner's jobs.
+func TestRunnerTokenIsTheOwners(t *testing.T) {
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.Method+" "+r.URL.Path)
+		if r.Method != http.MethodPost || r.URL.Path != API+"/orgs/hanzoai/actions/runners/registration-token" {
+			http.Error(w, "not the owner's registration", http.StatusBadRequest)
+			return
+		}
+		writeJSON(w, map[string]any{"token": "reg-hanzoai"})
+	}))
+	t.Cleanup(srv.Close)
+	c, err := New(srv.URL, "tok")
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if tok, err := c.Machine().RunnerToken(context.Background(), "hanzoai"); err != nil || tok != "reg-hanzoai" {
+		t.Fatalf("RunnerToken(hanzoai) = %q, %v", tok, err)
+	}
+	if _, err := c.Machine().RunnerToken(context.Background(), " "); err == nil {
+		t.Fatal("a registration with no owner must be refused, not asked of the site")
+	}
+	if want := []string{"POST " + API + "/orgs/hanzoai/actions/runners/registration-token"}; !slices.Equal(asked, want) {
+		t.Fatalf("asked %v, want %v", asked, want)
+	}
+}
