@@ -388,6 +388,23 @@ CREATE TABLE IF NOT EXISTS grants (
   expires_at   BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_grants_expires ON grants(expires_at);
+
+-- forge_sync_links maps GitHub and Factory issues, pull requests and comments
+-- 1:1 across a repository and records the last synced content+state fingerprint
+-- so bidirectional webhooks never ping-pong or create duplicates.
+CREATE TABLE IF NOT EXISTS forge_sync_links (
+  owner       TEXT NOT NULL,
+  repo        TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  github_id   BIGINT NOT NULL,
+  factory_id  BIGINT NOT NULL,
+  last_hash   TEXT NOT NULL DEFAULT '',
+  last_origin TEXT NOT NULL DEFAULT '',
+  updated_at  BIGINT NOT NULL,
+  PRIMARY KEY (owner, repo, kind, github_id),
+  UNIQUE (owner, repo, kind, factory_id)
+);
+CREATE INDEX IF NOT EXISTS ix_forge_sync_factory ON forge_sync_links(owner, repo, kind, factory_id);
 `
 
 // alignNonces adds `back` to an oauth_nonces created before it. CREATE TABLE IF

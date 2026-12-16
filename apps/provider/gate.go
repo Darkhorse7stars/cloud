@@ -128,25 +128,47 @@ func gateOpen(ctx context.Context, s *cloud.Service[state], owner, repo string, 
 	if err != nil {
 		return err
 	}
-	held, found, err := fc.PullFor(ctx, owner, repo, base, head)
-	if err != nil || found && held.State == "open" {
+	held, found, err := fc.OpenPullFor(ctx, owner, repo, base, head)
+	if err != nil || found {
 		return err
 	}
-	_, err = fc.Propose(ctx, owner, repo, base, head, fmt.Sprintf("GitHub #%d: %s", p.Number, p.Title), "")
-	return err
+	hash := syncContentHash(syncKindPR, p.Title, "", "open", base, nil)
+	body := stampSyncMarker("", syncMarker{
+		Origin: syncOriginGitHub, Repo: owner + "/" + repo, Kind: syncKindPR,
+		GH: int64(p.Number), Hash: hash,
+	})
+	opened, err := fc.OpenPull(ctx, owner, repo, base, head, fmt.Sprintf("GitHub #%d: %s", p.Number, p.Title), body)
+	if err != nil {
+		return err
+	}
+	if opened.Number > 0 {
+		_ = syncStore(s).UpsertSyncLink(ctx, ForgeSyncLink{
+			Owner: owner, Repo: repo, Kind: syncKindPR,
+			GitHubID: int64(p.Number), FactoryID: opened.Number,
+			LastHash: hash, LastOrigin: syncOriginGitHub,
+		})
+	}
+	_ = held
+	return nil
 }
 
-// gateClosed lets the forge's pull request go when GitHub closed its own.
+// gateClosed lets the forge's pull request go when GitHub closed its own,
+// scanning all open pull requests by link, marker, legacy "GitHub #N:" title,
+// and head branch so pagination or a deleted head branch never leaves a stale PR.
 func gateClosed(ctx context.Context, s *cloud.Service[state], owner, repo string, p gatePull) error {
 	fc, err := gateForge(ctx, s)
 	if err != nil {
 		return err
 	}
-	held, found, err := fc.PullFor(ctx, owner, repo, p.Base.Ref, p.Head.Ref)
-	if err != nil || !found || held.State != "open" {
-		return err
+	gp := ghPullSync{
+		Number: int64(p.Number), Title: p.Title, State: "closed",
+		Head: p.Head.Ref, HeadSHA: p.Head.SHA, Base: p.Base.Ref, Action: "closed",
 	}
-	return fc.Withdraw(ctx, owner, repo, held.Number)
+	if p.Head.Repo != nil {
+		gp.HeadRepo = p.Head.Repo.FullName
+	}
+	hash := syncContentHash(syncKindPR, gp.Title, "", "closed", gp.Base, nil)
+	return closeFactoryPullsForGitHub(ctx, syncStore(s), fc, owner, repo, gp, hash)
 }
 
 // gateLanded is the forge's word that a branch landed: the open pull request

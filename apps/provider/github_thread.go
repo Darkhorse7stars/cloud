@@ -187,13 +187,18 @@ type githubPullEvent struct {
 		State   string `json:"state"`
 		HTMLURL string `json:"html_url"`
 		Merged  bool   `json:"merged"`
-		User    *struct {
+		Draft   bool   `json:"draft"`
+		Labels  []struct {
+			Name string `json:"name"`
+		} `json:"labels"`
+		User *struct {
 			Login string `json:"login"`
 		} `json:"user"`
 	} `json:"pull_request"`
 	Repository struct {
 		Name     string `json:"name"`
 		FullName string `json:"full_name"`
+		Private  bool   `json:"private"`
 	} `json:"repository"`
 	Installation struct {
 		ID int64 `json:"id"`
@@ -229,7 +234,7 @@ func handleGitHubPullEvent(s *cloud.Service[state], c *zip.Ctx, body []byte) err
 	if err := json.Unmarshal(body, &ev); err != nil {
 		return zip.ErrBadRequest("invalid pull request payload")
 	}
-	if ev.Action != "opened" && ev.Action != "edited" && ev.Action != "reopened" && ev.Action != "synchronize" && ev.Action != "closed" {
+	if ev.Action != "opened" && ev.Action != "edited" && ev.Action != "reopened" && ev.Action != "synchronize" && ev.Action != "closed" && ev.Action != "labeled" && ev.Action != "unlabeled" {
 		return c.JSON(http.StatusOK, map[string]any{"ignored": "pull request " + ev.Action})
 	}
 	if ev.Installation.ID == 0 || ev.Repository.FullName == "" {
@@ -266,17 +271,35 @@ func handleGitHubPullEvent(s *cloud.Service[state], c *zip.Ctx, body []byte) err
 		})
 		mcancel()
 	}
-	if ev.Action == "edited" {
-		return c.JSON(http.StatusOK, map[string]any{"mirrored": ev.Pull.Number > 0, "action": ev.Action})
-	}
-	// Whoever opened it, the App included: an agent's pull request is judged like a
-	// person's, and a status written here opens no pull request event.
+	// Whoever opened it, the App included: sync PR lifecycle (open/edit/label/
+	// reopen/sync/close/merge) to Factory with strict loop & privacy guards.
 	if owner, repo, _ := strings.Cut(ev.Repository.FullName, "/"); owner != "" && repo != "" {
-		if ev.Action == "closed" {
-			gateRun(s, owner, "closing the forge's pull request", func(ctx context.Context) error { return gateClosed(ctx, s, owner, repo, ev.Pull.gatePull) })
-		} else {
-			gateRun(s, owner, "opening the forge's pull request", func(ctx context.Context) error { return gateOpen(ctx, s, owner, repo, ev.Pull.gatePull) })
+		labels := make([]string, 0, len(ev.Pull.Labels))
+		for _, l := range ev.Pull.Labels {
+			labels = append(labels, l.Name)
 		}
+		gp := ghPullSync{
+			Number:      int64(ev.Pull.Number),
+			Title:       ev.Pull.Title,
+			Body:        ev.Pull.Body,
+			State:       ev.Pull.State,
+			Merged:      ev.Pull.Merged,
+			Head:        ev.Pull.Head.Ref,
+			HeadSHA:     ev.Pull.Head.SHA,
+			Base:        ev.Pull.Base.Ref,
+			Labels:      labels,
+			RepoPrivate: ev.Repository.Private,
+			Action:      ev.Action,
+		}
+		if ev.Pull.Head.Repo != nil {
+			gp.HeadRepo = ev.Pull.Head.Repo.FullName
+		}
+		syncRun(s, owner, "syncing github pull request to factory", func(ctx context.Context) error {
+			return syncGitHubPullToFactory(ctx, s, owner, repo, gp)
+		})
+	}
+	if ev.Action == "edited" || ev.Action == "labeled" || ev.Action == "unlabeled" {
+		return c.JSON(http.StatusOK, map[string]any{"mirrored": ev.Pull.Number > 0, "action": ev.Action})
 	}
 	if self(ev.Sender) || (ev.Action == "closed" && !ev.Pull.Merged) {
 		return c.JSON(http.StatusOK, map[string]any{"ignored": "pull request"})

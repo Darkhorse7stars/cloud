@@ -315,3 +315,64 @@ func TestReviews_OnePageWithBoundedBodies(t *testing.T) {
 		t.Fatalf("a review past the total = %+v, want its verdict and no body", last)
 	}
 }
+
+// TestOpenPullForPaginatesAndPrefersOpen proves OpenPullFor scans past page 1
+// (50 items) and ignores closed PRs so a busy repository's open PR is never
+// missed when closing or updating a synced pull request.
+func TestOpenPullForPaginatesAndPrefersOpen(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/repos/hanzoai/node/pulls" {
+			http.NotFound(w, r)
+			return
+		}
+		pg := r.URL.Query().Get("page")
+		w.Header().Set("Content-Type", "application/json")
+		switch pg {
+		case "1", "":
+			batch := make([]map[string]any, 0, page)
+			for i := 1; i <= page; i++ {
+				batch = append(batch, map[string]any{
+					"number": i, "state": "open", "title": fmt.Sprintf("PR %d", i),
+					"head": map[string]any{"ref": fmt.Sprintf("b-%d", i), "repo": map[string]any{"full_name": "hanzoai/node"}},
+					"base": map[string]any{"ref": "main"},
+				})
+			}
+			_ = json.NewEncoder(w).Encode(batch)
+		case "2":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"number": 99, "state": "open", "title": "GitHub #42: On page 2",
+					"body": "<!-- hanzo-sync:v1 origin=github gh=42 -->",
+					"head": map[string]any{"ref": "target-branch", "repo": map[string]any{"full_name": "hanzoai/node"}},
+					"base": map[string]any{"ref": "main"},
+				},
+			})
+		default:
+			_, _ = w.Write([]byte("[]"))
+		}
+	}))
+	defer srv.Close()
+
+	c, err := New(srv.URL, "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, found, err := c.Machine().OpenPullFor(context.Background(), "hanzoai", "node", "main", "target-branch")
+	if err != nil || !found || got.Number != 99 || !strings.Contains(got.Body, "gh=42") {
+		t.Fatalf("OpenPullFor = %+v, %v, %v; want #99 on page 2", got, found, err)
+	}
+}
+
+func TestAccountOrgCoversEstateAndRefusesUnknown(t *testing.T) {
+	for owner, want := range map[string]string{
+		"hanzoai": "hanzo", "hanzo-inc": "hanzo", "zenlm": "hanzo", "zap-proto": "hanzo",
+		"luxfi": "lux", "zooai": "zoo",
+	} {
+		if got, err := AccountOrg(owner); err != nil || got != want {
+			t.Fatalf("AccountOrg(%q) = %q, %v; want %q", owner, got, err, want)
+		}
+	}
+	if _, err := AccountOrg("random-customer-org"); err == nil {
+		t.Fatal("AccountOrg accepted an unmapped namespace")
+	}
+}

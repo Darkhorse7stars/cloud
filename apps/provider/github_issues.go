@@ -58,6 +58,7 @@ type githubIssueEvent struct {
 	Repository struct {
 		Name     string `json:"name"`
 		FullName string `json:"full_name"`
+		Private  bool   `json:"private"`
 	} `json:"repository"`
 	Installation struct {
 		ID int64 `json:"id"`
@@ -148,6 +149,17 @@ func handleGitHubIssueEvent(s *cloud.Service[state], c *zip.Ctx, body []byte) er
 		return zip.ErrBadRequest("invalid issue payload")
 	}
 	if ev.Issue.PullRequest != nil {
+		// PR conversation comments still sync GitHub -> Factory even though PRs
+		// are not mirrored into the native todo as issues.
+		if ev.Comment.ID != 0 && ev.Installation.ID != 0 && ev.Repository.FullName != "" {
+			if _, ok := OrgForExternalID("github", strconv.FormatInt(ev.Installation.ID, 10)); ok {
+				if owner, repo, _ := strings.Cut(ev.Repository.FullName, "/"); owner != "" && repo != "" {
+					syncRun(s, owner, "syncing github pull request comment to factory", func(ctx context.Context) error {
+						return syncGitHubIssueToFactory(ctx, s, owner, repo, ev)
+					})
+				}
+			}
+		}
 		return c.JSON(http.StatusOK, map[string]any{"ignored": "pull request"})
 	}
 	if ev.Installation.ID == 0 {
@@ -175,6 +187,13 @@ func handleGitHubIssueEvent(s *cloud.Service[state], c *zip.Ctx, body []byte) er
 	// the agent, handed (github_thread.go). Off the delivery: GitHub waits ten
 	// seconds for an answer, and a run's admission alone can take longer.
 	go follow(s, org, ev, res.Channel)
+	// Bidirectional issue/comment sync to Factory (forge_sync.go), off the
+	// delivery so Factory latency never blocks GitHub's webhook timeout.
+	if owner, repo, _ := strings.Cut(ev.Repository.FullName, "/"); owner != "" && repo != "" {
+		syncRun(s, owner, "syncing github issue to factory", func(ctx context.Context) error {
+			return syncGitHubIssueToFactory(ctx, s, owner, repo, ev)
+		})
+	}
 	// A comment that addresses the App is a turn: the issue is the room, the
 	// commenter the sender, the installation the account (github.go in transport).
 	if in, ok := githubMentionInbound(ev); ok {

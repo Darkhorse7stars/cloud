@@ -1079,22 +1079,71 @@ func (c *Client) PatchIssue(ctx context.Context, org, repo string, number int64,
 	})
 }
 
-// Comment posts one comment on an issue as the actor.
-func (c *Client) Comment(ctx context.Context, org, repo string, number int64, body string) error {
+// RepoIssues lists non-PR issues on one repository, paginated up to [maxPages].
+// state is "open", "closed", or "all" (empty defaults to "open").
+func (c *Client) RepoIssues(ctx context.Context, org, repo, state string) ([]Issue, error) {
 	if err := validSegment(org); err != nil {
-		return err
+		return nil, err
 	}
 	if err := validSegment(repo); err != nil {
-		return fmt.Errorf("forge: repo: %w", err)
+		return nil, fmt.Errorf("forge: repo: %w", err)
+	}
+	path := "/repos/" + url.PathEscape(org) + "/" + url.PathEscape(repo) + "/issues"
+	var all []Issue
+	for p := 1; p <= maxPages; p++ {
+		q := url.Values{
+			"type":  {"issues"},
+			"limit": {strconv.Itoa(page)},
+			"page":  {strconv.Itoa(p)},
+		}
+		if state != "" {
+			q.Set("state", state)
+		}
+		var batch []Issue
+		if err := c.do(ctx, path, q, &batch); err != nil {
+			return nil, err
+		}
+		for _, is := range batch {
+			if is.PullRequest == nil {
+				all = append(all, is)
+			}
+		}
+		if len(batch) < page {
+			break
+		}
+	}
+	return all, nil
+}
+
+// Comment posts one comment on an issue as the actor.
+func (c *Client) Comment(ctx context.Context, org, repo string, number int64, body string) error {
+	_, err := c.CreateComment(ctx, org, repo, number, body)
+	return err
+}
+
+// CreateComment posts one comment on an issue or pull request as the actor and
+// returns the created comment (including its forge ID).
+func (c *Client) CreateComment(ctx context.Context, org, repo string, number int64, body string) (Note, error) {
+	if err := validSegment(org); err != nil {
+		return Note{}, err
+	}
+	if err := validSegment(repo); err != nil {
+		return Note{}, fmt.Errorf("forge: repo: %w", err)
+	}
+	if number <= 0 {
+		return Note{}, fmt.Errorf("forge: comment: bad number %d", number)
 	}
 	if strings.TrimSpace(body) == "" {
-		return errors.New("forge: empty comment")
+		return Note{}, errors.New("forge: empty comment")
 	}
-	return c.send(ctx, sendOpts{
+	var out Note
+	err := c.send(ctx, sendOpts{
 		method: http.MethodPost,
 		path:   fmt.Sprintf("/repos/%s/%s/issues/%d/comments", url.PathEscape(org), url.PathEscape(repo), number),
 		body:   map[string]string{"body": body},
+		out:    &out,
 	})
+	return out, err
 }
 
 // SetLabels REPLACES an issue's label set, which is how a card moves between

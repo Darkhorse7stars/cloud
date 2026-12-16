@@ -30,7 +30,7 @@ import (
 //	Target URL   https://api.hanzo.ai/v1/provider/forge/webhook
 //	Content type application/json
 //	Secret       the value at KMS forge.WebhookRef
-//	Trigger      Workflow job, Push
+//	Trigger      Workflow job, Push, Pull request, Issues, Issue comment
 const (
 	// forgeWebhookLeaf is the leaf the receiver registers on the app's group.
 	forgeWebhookLeaf = "/forge/webhook"
@@ -159,8 +159,15 @@ func forgeWebhook(s *cloud.Service[state], c *zip.Ctx) error {
 	if !signed(key, body, sigs...) {
 		return zip.Errorf(http.StatusUnauthorized, "invalid signature")
 	}
-	if forgeEvent(c) == "push" {
+	switch forgeEvent(c) {
+	case "push":
 		return forgePush(s, c, body)
+	case "pull_request":
+		return forgePullEvent(s, c, body)
+	case "issues":
+		return forgeIssueEvent(s, c, body)
+	case "issue_comment":
+		return forgeCommentEvent(s, c, body)
 	}
 	var ev forgeJob
 	if err := json.Unmarshal(body, &ev); err != nil {

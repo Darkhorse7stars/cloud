@@ -37,24 +37,37 @@ import (
 // re-proposal is the same proposal — reporting the forge's 422 to a person who
 // asked for a link would be technically true and useless.
 func (c *Client) Propose(ctx context.Context, owner, repo, base, head, title, body string) (string, error) {
-	if err := validSegment(owner); err != nil {
+	p, err := c.OpenPull(ctx, owner, repo, base, head, title, body)
+	if err != nil {
 		return "", err
 	}
+	return p.URL, nil
+}
+
+// OpenPull opens a pull request for head into base and returns the created (or
+// already-open) pull request. It has the same default-branch resolution and
+// same-repo idempotency as [Client.Propose], while also surfacing the pull
+// request's number so callers can persist cross-forge links without a second
+// round trip.
+func (c *Client) OpenPull(ctx context.Context, owner, repo, base, head, title, body string) (Pull, error) {
+	if err := validSegment(owner); err != nil {
+		return Pull{}, err
+	}
 	if err := validSegment(repo); err != nil {
-		return "", fmt.Errorf("forge: repo: %w", err)
+		return Pull{}, fmt.Errorf("forge: repo: %w", err)
 	}
 	head = strings.TrimSpace(head)
 	if head == "" {
-		return "", fmt.Errorf("forge: a proposal needs a head branch")
+		return Pull{}, fmt.Errorf("forge: a proposal needs a head branch")
 	}
 	if strings.TrimSpace(base) == "" {
 		r, err := c.Repo(ctx, owner, repo)
 		if err != nil {
-			return "", err
+			return Pull{}, err
 		}
 		base = r.Branch
 		if base == "" {
-			return "", fmt.Errorf("forge: %s/%s names no default branch", owner, repo)
+			return Pull{}, fmt.Errorf("forge: %s/%s names no default branch", owner, repo)
 		}
 	}
 	if strings.TrimSpace(title) == "" {
@@ -62,44 +75,40 @@ func (c *Client) Propose(ctx context.Context, owner, repo, base, head, title, bo
 	}
 	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/pulls"
 
-	var made struct {
-		URL string `json:"html_url"`
-	}
+	var made pullJSON
 	err := c.send(ctx, sendOpts{
 		method: http.MethodPost, path: path,
 		body: map[string]any{"head": head, "base": base, "title": title, "body": body},
 		out:  &made,
 	})
 	if err == nil {
-		return made.URL, nil
+		return made.pull(), nil
 	}
-	if open, ferr := c.openPull(ctx, owner, repo, head); ferr == nil && open != "" {
+	if open, found, ferr := c.openPull(ctx, owner, repo, head); ferr == nil && found {
 		return open, nil
 	}
-	return "", fmt.Errorf("forge: propose %s into %s on %s/%s: %w", head, base, owner, repo, err)
+	return Pull{}, fmt.Errorf("forge: propose %s into %s on %s/%s: %w", head, base, owner, repo, err)
 }
 
 // openPull finds the open pull request whose head is this branch OF THIS
-// REPOSITORY, empty if there is none. It exists only to make a re-proposal
+// REPOSITORY, false if there is none. It exists only to make a re-proposal
 // idempotent, so a failure to find one is not itself an error worth surfacing —
 // the caller reports the original refusal instead.
 //
 // The repository is half the head. A branch name is anybody's to choose, so a
 // fork's pull request from a branch of the same name is somebody else's proposal,
 // and answering it would hand a run's person a stranger's link as their own.
-func (c *Client) openPull(ctx context.Context, owner, repo, head string) (string, error) {
-	var pulls []pullJSON
-	q := url.Values{"state": {"open"}, "limit": {"50"}}
-	if err := c.do(ctx, "/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/pulls",
-		q, &pulls); err != nil {
-		return "", err
+func (c *Client) openPull(ctx context.Context, owner, repo, head string) (Pull, bool, error) {
+	pulls, err := c.Pulls(ctx, owner, repo, "open", "")
+	if err != nil {
+		return Pull{}, false, err
 	}
 	for _, p := range pulls {
-		if p.pull().From(owner, repo, head) {
-			return p.URL, nil
+		if p.From(owner, repo, head) {
+			return p, true, nil
 		}
 	}
-	return "", nil
+	return Pull{}, false, nil
 }
 
 // Pull is a pull request as a reader of the work it proposes is shown it.
@@ -107,6 +116,8 @@ type Pull struct {
 	Number int64
 	URL    string
 	Title  string
+	Body   string
+	Labels []Label
 	// State is open, closed or merged. The forge says closed for a merged pull
 	// request and merged beside it; a reader wants the one word.
 	State string
@@ -152,12 +163,14 @@ const (
 
 // pullJSON is a pull request as the forge sends it, the fields read of it.
 type pullJSON struct {
-	Number    int64  `json:"number"`
-	URL       string `json:"html_url"`
-	Title     string `json:"title"`
-	State     string `json:"state"`
-	Merged    bool   `json:"merged"`
-	Mergeable bool   `json:"mergeable"`
+	Number    int64   `json:"number"`
+	URL       string  `json:"html_url"`
+	Title     string  `json:"title"`
+	Body      string  `json:"body"`
+	Labels    []Label `json:"labels"`
+	State     string  `json:"state"`
+	Merged    bool    `json:"merged"`
+	Mergeable bool    `json:"mergeable"`
 	Head      struct {
 		Ref string `json:"ref"`
 		SHA string `json:"sha"`
@@ -177,8 +190,8 @@ func (p pullJSON) pull() Pull {
 	if p.Merged {
 		state = "merged"
 	}
-	out := Pull{Number: p.Number, URL: p.URL, Title: p.Title, State: state, Mergeable: p.Mergeable,
-		Head: p.Head.Ref, Tip: p.Head.SHA, Base: p.Base.Ref}
+	out := Pull{Number: p.Number, URL: p.URL, Title: p.Title, Body: p.Body, Labels: p.Labels,
+		State: state, Mergeable: p.Mergeable, Head: p.Head.Ref, Tip: p.Head.SHA, Base: p.Base.Ref}
 	if p.Head.Repo != nil {
 		out.HeadRepo = p.Head.Repo.FullName
 	}
@@ -198,15 +211,49 @@ func (c *Client) Pull(ctx context.Context, owner, repo string, number int64) (Pu
 	return p.pull(), nil
 }
 
+// Pulls lists pull requests of owner/repo matching state ("open", "closed" or
+// "all") and optional base branch, paginating up to [maxPages] so a repository
+// with more than one page of pull requests is never silently truncated.
+func (c *Client) Pulls(ctx context.Context, owner, repo, state, base string) ([]Pull, error) {
+	if err := validSegment(owner); err != nil {
+		return nil, err
+	}
+	if err := validSegment(repo); err != nil {
+		return nil, fmt.Errorf("forge: repo: %w", err)
+	}
+	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/pulls"
+	var all []Pull
+	for p := 1; p <= maxPages; p++ {
+		q := url.Values{"limit": {strconv.Itoa(page)}, "page": {strconv.Itoa(p)}}
+		if state != "" {
+			q.Set("state", state)
+		}
+		if base != "" {
+			q.Set("base_branch", base)
+		}
+		q.Set("sort", "recentupdate")
+		var batch []pullJSON
+		if err := c.do(ctx, path, q, &batch); err != nil {
+			return nil, err
+		}
+		for _, x := range batch {
+			all = append(all, x.pull())
+		}
+		if len(batch) < page {
+			break
+		}
+	}
+	return all, nil
+}
+
 // PullFor finds the pull request proposing head of owner/repo itself into base,
 // in any state, as this client's actor; found is false when there is none.
 //
-// It reads the base's pull requests most recently touched first, one page, and
-// matches the head there: a run's branch is its own and proposed once, so the one
-// it has is among the latest into its base, and the forge's lookup by base and
-// head takes the base as one path segment, which a slashed base is not. The head
-// is matched with its repository (Pull.From), so a fork's pull request from a
-// branch of the same name is never taken for the run's.
+// It paginates through the base's pull requests most recently touched first and
+// prefers an open pull request when both an open and an older closed pull request
+// share the same branch name. The head is matched with its repository (Pull.From),
+// so a fork's pull request from a branch of the same name is never taken for the
+// run's.
 func (c *Client) PullFor(ctx context.Context, owner, repo, base, head string) (p Pull, found bool, err error) {
 	if err := validSegment(owner); err != nil {
 		return Pull{}, false, err
@@ -214,13 +261,42 @@ func (c *Client) PullFor(ctx context.Context, owner, repo, base, head string) (p
 	if err := validSegment(repo); err != nil {
 		return Pull{}, false, fmt.Errorf("forge: repo: %w", err)
 	}
-	var pulls []pullJSON
-	q := url.Values{"state": {"all"}, "base_branch": {base}, "sort": {"recentupdate"}, "limit": {strconv.Itoa(page)}}
-	if err := c.do(ctx, "/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/pulls", q, &pulls); err != nil {
+	path := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/pulls"
+	var fallback Pull
+	hasFallback := false
+	for pg := 1; pg <= maxPages; pg++ {
+		var pulls []pullJSON
+		q := url.Values{"state": {"all"}, "base_branch": {base}, "sort": {"recentupdate"}, "limit": {strconv.Itoa(page)}, "page": {strconv.Itoa(pg)}}
+		if err := c.do(ctx, path, q, &pulls); err != nil {
+			return Pull{}, false, err
+		}
+		for _, x := range pulls {
+			if cand := x.pull(); cand.From(owner, repo, head) {
+				if cand.State == "open" {
+					return cand, true, nil
+				}
+				if !hasFallback {
+					fallback, hasFallback = cand, true
+				}
+			}
+		}
+		if len(pulls) < page {
+			break
+		}
+	}
+	return fallback, hasFallback, nil
+}
+
+// OpenPullFor finds an open pull request proposing head of owner/repo itself
+// (optionally restricted to base), scanning all pages of open pull requests so
+// closed pull request history can never push an open pull request off page 1.
+func (c *Client) OpenPullFor(ctx context.Context, owner, repo, base, head string) (Pull, bool, error) {
+	pulls, err := c.Pulls(ctx, owner, repo, "open", base)
+	if err != nil {
 		return Pull{}, false, err
 	}
-	for _, x := range pulls {
-		if p := x.pull(); p.From(owner, repo, head) {
+	for _, p := range pulls {
+		if p.State == "open" && p.From(owner, repo, head) {
 			return p, true, nil
 		}
 	}
@@ -315,14 +391,29 @@ func (c *Client) Merge(ctx context.Context, owner, repo string, number int64, he
 	return p, nil
 }
 
-// Withdraw closes pull request number of owner/repo without merging it, as this
-// client's actor.
-func (c *Client) Withdraw(ctx context.Context, owner, repo string, number int64) error {
+// PullPatch edits a pull request's mutable fields. Nil fields are omitted so
+// the forge leaves them unchanged.
+type PullPatch struct {
+	Title *string `json:"title,omitempty"`
+	Body  *string `json:"body,omitempty"`
+	State *string `json:"state,omitempty"`
+	Base  *string `json:"base,omitempty"`
+}
+
+// EditPull updates pull request number of owner/repo as this client's actor.
+func (c *Client) EditPull(ctx context.Context, owner, repo string, number int64, p PullPatch) error {
 	path, err := pullPath(owner, repo, number)
 	if err != nil {
 		return err
 	}
-	return c.send(ctx, sendOpts{method: http.MethodPatch, path: path, body: map[string]any{"state": "closed"}})
+	return c.send(ctx, sendOpts{method: http.MethodPatch, path: path, body: p})
+}
+
+// Withdraw closes pull request number of owner/repo without merging it, as this
+// client's actor.
+func (c *Client) Withdraw(ctx context.Context, owner, repo string, number int64) error {
+	closed := "closed"
+	return c.EditPull(ctx, owner, repo, number, PullPatch{State: &closed})
 }
 
 // PullOf is the number of the pull request an address names on owner/repo of

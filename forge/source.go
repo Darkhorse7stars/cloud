@@ -25,10 +25,10 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/oauth2"
 	"hanzo.ai/cloud/internal/cluster"
 	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/plane"
-	"golang.org/x/oauth2"
 )
 
 // TokenRef is the KMS coordinate of the forge machine credential.
@@ -464,6 +464,22 @@ func Namespaces(org string) []string {
 // tenant rebuilds would take a signup and a push.
 func Org(owner string) (string, error) {
 	if o, ok := orgs[strings.ToLower(strings.TrimSpace(owner))]; ok {
+		return o, nil
+	}
+	return "", fmt.Errorf("%w: %q", ErrNoOrg, owner)
+}
+
+// AccountOrg is the IAM org that owns a verified estate namespace across both
+// [orgs] and [estateAccounts], or [ErrNoOrg]. Unlike [Org], it covers the full
+// estate GitHub/Factory account catalog for bidirectional issue/PR sync while
+// staying strictly closed — unmapped customer or third-party namespaces are
+// refused.
+func AccountOrg(owner string) (string, error) {
+	k := strings.ToLower(strings.TrimSpace(owner))
+	if o, ok := orgs[k]; ok {
+		return o, nil
+	}
+	if o, ok := estateAccounts[k]; ok {
 		return o, nil
 	}
 	return "", fmt.Errorf("%w: %q", ErrNoOrg, owner)
