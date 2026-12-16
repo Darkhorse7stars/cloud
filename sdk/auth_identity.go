@@ -613,7 +613,7 @@ func appPrincipal(c *idClaims) bool {
 // admin mints exercise that member's grants. A confined token (confined.go) holds
 // nothing either: it was delegated for model calls, and a secret is not one.
 func holderOf(c *idClaims) (holder, client string) {
-	if c == nil || c.acted || c.confined || c.TokenType != "access-token" || c.subjectOrg != "" {
+	if c == nil || c.acted || c.confined || isForgeReader(c) || c.TokenType != "access-token" || c.subjectOrg != "" {
 		return "", ""
 	}
 	client = strings.TrimSpace(c.Azp)

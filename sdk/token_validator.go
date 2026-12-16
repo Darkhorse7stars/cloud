@@ -139,6 +139,10 @@ func (t *TokenValidator) Validate(raw string) (VerifiedIdentity, error) {
 	if claims.confined {
 		return VerifiedIdentity{}, fmt.Errorf("a token delegated for model calls is not a session")
 	}
+	// A general session would discard the workload's route restriction.
+	if isForgeReader(claims) {
+		return VerifiedIdentity{}, fmt.Errorf("a forge-reader token is not a session")
+	}
 	id := VerifiedIdentity{
 		Owner:     claims.Owner,
 		Super:     sudo(&claims.Claims),
