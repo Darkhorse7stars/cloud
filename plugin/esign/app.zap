@@ -175,9 +175,10 @@ interface esign {
     # Returns the document's full audit trail, oldest first.
     # It answers every recorded event for the document in order — created, recipient
     # added, field created, sent, opened, each field inserted, each recipient
-    # completed or rejected, and completion — with the actor and timestamp on each.
-    # This is the evidence record behind a signature, so it is append-only and nothing
-    # in the surface edits it.
+    # completed or rejected, completion and the seal — with the actor, the timestamp
+    # and the address the request came from on each. This is the evidence record behind
+    # a signature, so it is append-only and nothing in the surface edits it. The same
+    # trail, up to completion, is printed on the sealed PDF's certificate page.
     # The id is resolved in the caller's OWN tenant store, so another org's document
     # id is a 404.
     # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
@@ -186,8 +187,11 @@ interface esign {
     # Returns the document — the sealed PDF once it is complete.
     # It answers the document's current PDF as base64 with a sealed flag and a
     # filename. Before completion that is the original upload; once every signer has
-    # finished it is the SEALED artifact, with the field values rendered onto the page
-    # and a real x509 PKCS#7 digital signature applied. There is one pdfBase64 field
+    # finished it is the SEALED artifact: the field values rendered onto the page, a
+    # final page — the certificate of completion — listing the document, the SHA-256 of
+    # the original upload, the sender, every signer with when and from where they
+    # signed, and the audit trail with UTC timestamps, and a real x509 PKCS#7 digital
+    # signature over the whole file, that page included. There is one pdfBase64 field
     # either way, so sealed is what tells you which you are holding.
     # The id is resolved in the caller's OWN tenant store, so another org's document
     # id is a 404.
@@ -278,8 +282,9 @@ interface esign {
     # last.
     # It marks this recipient as done and answers whether the DOCUMENT sealed with it.
     # When every signing recipient has completed, sealing happens right here in the
-    # same call: the collected values are rendered onto the PDF, a real x509 PKCS#7
-    # signature is applied, the sealed bytes are stored beside the untouched original,
+    # same call: the collected values are rendered onto the PDF, a certificate of
+    # completion is appended as its final page, a real x509 PKCS#7 signature is applied
+    # over the whole file, the sealed bytes are stored beside the untouched original,
     # and the document moves to COMPLETED. Until then the answer is the recipient's
     # own completion with the document still pending.
     # It refuses to complete a half-filled signature: a recipient with any unfilled

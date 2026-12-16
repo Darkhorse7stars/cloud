@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"hanzo.ai/cek"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/cek"
 )
 
 // TestRowsKeepTheOrderTheyWereWritten proves the two orderings the store depends on

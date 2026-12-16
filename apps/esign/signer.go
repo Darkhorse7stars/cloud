@@ -168,8 +168,10 @@ func generateSelfSigned() (*signer, []byte, []byte, error) {
 }
 
 // signPDF applies a real PKCS#7/CMS certification signature to pdf, returning the
-// signed bytes — the actual cryptographic seal, in-memory (no temp files).
-func (s *signer) signPDF(in []byte) ([]byte, error) {
+// signed bytes — the actual cryptographic seal, in-memory (no temp files). at is the
+// signing time written into the signature, which is the seal time the certificate
+// of completion states.
+func (s *signer) signPDF(in []byte, at time.Time) ([]byte, error) {
 	rs := bytes.NewReader(in)
 	rdr, err := pdf.NewReader(rs, int64(len(in)))
 	if err != nil {
@@ -182,7 +184,7 @@ func (s *signer) signPDF(in []byte) ([]byte, error) {
 				Name:     "Hanzo Sign",
 				Location: "Hanzo Cloud",
 				Reason:   "Document execution",
-				Date:     time.Now(),
+				Date:     at,
 			},
 			CertType:   pdfsign.CertificationSignature,
 			DocMDPPerm: pdfsign.DoNotAllowAnyChangesPerms,

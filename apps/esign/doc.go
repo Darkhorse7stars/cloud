@@ -13,6 +13,14 @@
 // sealing uses digitorus/pdfsign (x509/PKCS#7 detached certification signatures,
 // signer.go).
 //
+// SEALING. When the last signer completes, one transaction stamps every filled
+// field onto the uploaded PDF, appends the certificate of completion (certificate.go:
+// the document, the SHA-256 of the upload, the sender, every signer with when and
+// from where they signed, and the audit trail in UTC), and applies the PKCS#7
+// signature over the whole file, so the signature covers the certificate page too.
+// The audit trail records who did what, when, and from which address (the one the
+// platform's proxy-trust rules resolve, never a header the caller wrote).
+//
 // TENANCY. Owner routes (/v1/esign/documents/*) resolve the tenant from the
 // validated cloud principal, never a client header, and admit only the platform's
 // Admin scope (cloud.Admin: a SuperAdmin, or an admin of that org) — a member who

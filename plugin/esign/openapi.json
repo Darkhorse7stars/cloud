@@ -151,7 +151,7 @@
       "get": {
         "operationId": "get_esign_documents_by_id_audit",
         "summary": "Returns the document's full audit trail, oldest first.",
-        "description": "Returns the document's full audit trail, oldest first.\n\nIt answers every recorded event for the document in order — created, recipient\nadded, field created, sent, opened, each field inserted, each recipient\ncompleted or rejected, and completion — with the actor and timestamp on each.\nThis is the evidence record behind a signature, so it is append-only and nothing\nin the surface edits it.\n\nThe id is resolved in the caller's OWN tenant store, so another org's document\nid is a 404.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+        "description": "Returns the document's full audit trail, oldest first.\n\nIt answers every recorded event for the document in order — created, recipient\nadded, field created, sent, opened, each field inserted, each recipient\ncompleted or rejected, completion and the seal — with the actor, the timestamp\nand the address the request came from on each. This is the evidence record behind\na signature, so it is append-only and nothing in the surface edits it. The same\ntrail, up to completion, is printed on the sealed PDF's certificate page.\n\nThe id is resolved in the caller's OWN tenant store, so another org's document\nid is a 404.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
         "tags": [
           "esign"
         ],
@@ -196,7 +196,7 @@
       "get": {
         "operationId": "get_esign_documents_by_id_download",
         "summary": "Returns the document — the sealed PDF once it is complete.",
-        "description": "Returns the document — the sealed PDF once it is complete.\n\nIt answers the document's current PDF as base64 with a sealed flag and a\nfilename. Before completion that is the original upload; once every signer has\nfinished it is the SEALED artifact, with the field values rendered onto the page\nand a real x509 PKCS#7 digital signature applied. There is one pdfBase64 field\neither way, so sealed is what tells you which you are holding.\n\nThe id is resolved in the caller's OWN tenant store, so another org's document\nid is a 404.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+        "description": "Returns the document — the sealed PDF once it is complete.\n\nIt answers the document's current PDF as base64 with a sealed flag and a\nfilename. Before completion that is the original upload; once every signer has\nfinished it is the SEALED artifact: the field values rendered onto the page, a\nfinal page — the certificate of completion — listing the document, the SHA-256 of\nthe original upload, the sender, every signer with when and from where they\nsigned, and the audit trail with UTC timestamps, and a real x509 PKCS#7 digital\nsignature over the whole file, that page included. There is one pdfBase64 field\neither way, so sealed is what tells you which you are holding.\n\nThe id is resolved in the caller's OWN tenant store, so another org's document\nid is a 404.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
         "tags": [
           "esign"
         ],
@@ -549,7 +549,7 @@
       "post": {
         "operationId": "post_esign_o_by_org_sign_by_token_complete",
         "summary": "Finishes your signing — and seals the document if you were the last.",
-        "description": "Finishes your signing — and seals the document if you were the\nlast.\n\nIt marks this recipient as done and answers whether the DOCUMENT sealed with it.\nWhen every signing recipient has completed, sealing happens right here in the\nsame call: the collected values are rendered onto the PDF, a real x509 PKCS#7\nsignature is applied, the sealed bytes are stored beside the untouched original,\nand the document moves to COMPLETED. Until then the answer is the recipient's\nown completion with the document still pending.\n\nIt refuses to complete a half-filled signature: a recipient with any unfilled\nfield is a 400 naming how many remain. A document not out for signature is a\n409, as is a recipient who has already completed, and under SEQUENTIAL order a\nsigner out of turn is a 403. The token is the whole credential — no account, and\na token that does not resolve under the org segment is a 404. Sealing and\ncompletion are one transaction, so a failure anywhere leaves the document\nexactly as it was.",
+        "description": "Finishes your signing — and seals the document if you were the\nlast.\n\nIt marks this recipient as done and answers whether the DOCUMENT sealed with it.\nWhen every signing recipient has completed, sealing happens right here in the\nsame call: the collected values are rendered onto the PDF, a certificate of\ncompletion is appended as its final page, a real x509 PKCS#7 signature is applied\nover the whole file, the sealed bytes are stored beside the untouched original,\nand the document moves to COMPLETED. Until then the answer is the recipient's\nown completion with the document still pending.\n\nIt refuses to complete a half-filled signature: a recipient with any unfilled\nfield is a 400 naming how many remain. A document not out for signature is a\n409, as is a recipient who has already completed, and under SEQUENTIAL order a\nsigner out of turn is a 403. The token is the whole credential — no account, and\na token that does not resolve under the org segment is a 404. Sealing and\ncompletion are one transaction, so a failure anywhere leaves the document\nexactly as it was.",
         "tags": [
           "esign"
         ],
@@ -750,7 +750,7 @@
             "type": "string"
           },
           "sealed": {
-            "description": "Sealed is whether the document sealed on this call — the field values\nrendered onto the PDF and a real x509 PKCS#7 signature applied.",
+            "description": "Sealed is whether the document sealed on this call — the field values\nrendered onto the PDF, a certificate of completion appended, and a real x509\nPKCS#7 signature applied over the whole file.",
             "type": "boolean"
           }
         },
@@ -845,11 +845,15 @@
             "description": "Data is the event's own detail, whose shape depends on the type — the field\nand recipient a signature was inserted for, the reason a document was\nrejected. Null when the event carried none."
           },
           "email": {
-            "description": "Email is the email of whoever caused it, null for an event with no actor —\nthe sender's own calls are recorded without one.",
+            "description": "Email is the email of whoever caused it, null for an event with no actor —\nthe platform's own completion of a document, for one. A sender's call carries\nthe email of the principal that made it when its token states one.",
             "type": "string"
           },
           "id": {
             "description": "ID is the entry id.",
+            "type": "string"
+          },
+          "ipAddress": {
+            "description": "IPAddress is the address the request came from, as the platform's proxy-trust\nrules resolve it — never a header the caller wrote. Null for an event with no\nrequest behind it.",
             "type": "string"
           },
           "name": {
@@ -857,7 +861,11 @@
             "type": "string"
           },
           "type": {
-            "description": "Type is what happened: DOCUMENT_CREATED, RECIPIENT_CREATED, FIELD_CREATED,\nDOCUMENT_SENT, DOCUMENT_VOIDED, DOCUMENT_OPENED, DOCUMENT_FIELD_INSERTED,\nDOCUMENT_RECIPIENT_COMPLETED, DOCUMENT_RECIPIENT_REJECTED or\nDOCUMENT_COMPLETED.",
+            "description": "Type is what happened: DOCUMENT_CREATED, RECIPIENT_CREATED, FIELD_CREATED,\nDOCUMENT_SENT, DOCUMENT_VOIDED, DOCUMENT_OPENED, DOCUMENT_FIELD_INSERTED,\nDOCUMENT_RECIPIENT_COMPLETED, DOCUMENT_RECIPIENT_REJECTED,\nDOCUMENT_COMPLETED or DOCUMENT_SEALED.",
+            "type": "string"
+          },
+          "userAgent": {
+            "description": "UserAgent is the browser or client the request came from, as it said, cut to\n512 bytes. Null for an event with no request behind it.",
             "type": "string"
           }
         },
@@ -1056,7 +1064,7 @@
             "type": "string"
           },
           "sealed": {
-            "description": "Sealed is whether this is the SEALED artifact — the field values rendered\nonto the page and a real x509 PKCS#7 signature applied — rather than the\noriginal upload.",
+            "description": "Sealed is whether this is the SEALED artifact — the field values rendered\nonto the page, a final page certifying how the document was signed, and a\nreal x509 PKCS#7 signature over all of it — rather than the original upload.",
             "type": "boolean"
           },
           "status": {

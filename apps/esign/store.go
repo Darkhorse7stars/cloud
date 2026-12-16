@@ -17,7 +17,9 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/goja"
+	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/dialect"
+	"hanzo.ai/cloud/sdk/geo"
 	"zap-proto.io/zip"
 )
 
@@ -385,7 +387,40 @@ type fieldRow struct {
 	fieldMeta   sql.NullString
 }
 
-func appendAudit(ctx context.Context, tx *sql.Tx, docID, eventType string, data any, name, email *string, now int64) error {
+// actor is whoever caused an audit entry: the name and email recorded for them, and
+// the address and browser the request came from when it carries them.
+type actor struct{ name, email, ip, agent string }
+
+// at fills in where the request came from. The address is the one geo.IP derives
+// under the platform's proxy-trust rules, never a header the caller wrote.
+func (a actor) at(ctx context.Context) actor {
+	if c, ok := cloud.Request(ctx); ok {
+		a.ip = geo.IP(c)
+		a.agent = c.Header("User-Agent")
+		if len(a.agent) > 512 {
+			a.agent = a.agent[:512]
+		}
+		a.agent = strings.ToValidUTF8(strings.ReplaceAll(a.agent, "\x00", ""), "")
+	}
+	return a
+}
+
+// sender is the authenticated caller making a sender-side change.
+func sender(ctx context.Context) actor {
+	who := zip.CallerOf(ctx)
+	a := actor{name: who.Name, email: who.Email}
+	if a.name == "" {
+		a.name = who.User
+	}
+	return a.at(ctx)
+}
+
+// signing is the recipient a token identifies, at the address they came from.
+func signing(ctx context.Context, rec *recipientRow) actor {
+	return actor{name: rec.name, email: rec.email}.at(ctx)
+}
+
+func appendAudit(ctx context.Context, tx *sql.Tx, docID, eventType string, data any, who actor, now int64) error {
 	id, err := newID()
 	if err != nil {
 		return err
@@ -400,9 +435,43 @@ func appendAudit(ctx context.Context, tx *sql.Tx, docID, eventType string, data 
 		dataStr = &s
 	}
 	_, err = tx.ExecContext(ctx,
-		`INSERT INTO audit_logs (id, document_id, type, data, name, email, created_at, seq) VALUES ($1, $2, $3, $4, $5, $6, $7, `+dialect.NextSeq("audit_logs")+`)`,
-		id, docID, eventType, dataStr, name, email, now)
+		`INSERT INTO audit_logs (id, document_id, type, data, name, email, ip_address, user_agent, created_at, seq)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, `+dialect.NextSeq("audit_logs")+`)`,
+		id, docID, eventType, dataStr, optStr(who.name), optStr(who.email), optStr(who.ip), optStr(who.agent), now)
 	return err
+}
+
+// loadAudit is a document's trail, oldest first, rows that tie on time in the order
+// they were written.
+func loadAudit(ctx context.Context, tx *sql.Tx, docID string) ([]esignEvent, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, type, data, name, email, ip_address, user_agent, created_at
+		 FROM audit_logs
+		 WHERE document_id = $1
+		 ORDER BY created_at ASC, seq ASC`,
+		docID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []esignEvent{}
+	for rows.Next() {
+		var (
+			ev                           esignEvent
+			data, name, email, ip, agent sql.NullString
+		)
+		if err := rows.Scan(&ev.ID, &ev.Type, &data, &name, &email, &ip, &agent, &ev.CreatedAt); err != nil {
+			return nil, err
+		}
+		ev.Data = nullableJSON(data)
+		ev.Name = nullableString(name)
+		ev.Email = nullableString(email)
+		ev.IPAddress = nullableString(ip)
+		ev.UserAgent = nullableString(agent)
+		out = append(out, ev)
+	}
+	return out, rows.Err()
 }
 
 func loadDocRow(ctx context.Context, tx *sql.Tx, docID string) (*docRow, error) {
@@ -651,7 +720,7 @@ func (o ops) doCreateDocument(ctx context.Context, org string, in *esignUploadIn
 		); err != nil {
 			return err
 		}
-		return appendAudit(ctx, tx, docID, "DOCUMENT_CREATED", map[string]any{"title": title}, nil, nil, now)
+		return appendAudit(ctx, tx, docID, "DOCUMENT_CREATED", map[string]any{"title": title, "sha256": digest(pdfBytes)}, sender(ctx), now)
 	})
 	if err != nil {
 		o.deleteBlob(ctx, org, relKey)
@@ -795,7 +864,7 @@ func (o ops) doAddRecipient(ctx context.Context, org string, in *esignRecipientI
 			"recipientEmail": email,
 			"recipientId":    recID,
 			"role":           role,
-		}, nil, nil, now); err != nil {
+		}, sender(ctx), now); err != nil {
 			return err
 		}
 		if err := o.s.State.index.put(token, org); err != nil {
@@ -890,7 +959,7 @@ func (o ops) doAddField(ctx context.Context, org string, in *esignFieldIn) (*esi
 			"fieldId":     fieldID,
 			"recipientId": recipientID,
 			"type":        fieldType,
-		}, nil, nil, now); err != nil {
+		}, sender(ctx), now); err != nil {
 			return err
 		}
 		out = esignPlacement{
@@ -984,7 +1053,7 @@ func (o ops) doSendDocument(ctx context.Context, org string, in *esignSendIn) (*
 		}
 		if err := appendAudit(ctx, tx, in.ID, "DOCUMENT_SENT", map[string]any{
 			"recipientCount": len(links),
-		}, nil, nil, now); err != nil {
+		}, sender(ctx), now); err != nil {
 			return err
 		}
 
@@ -1022,10 +1091,6 @@ func (o ops) doVoidDocument(ctx context.Context, org string, in *esignVoidIn) (*
 	}
 
 	caller := zip.CallerOf(ctx)
-	actorName := caller.Name
-	if actorName == "" {
-		actorName = caller.User
-	}
 
 	var out esignDocument
 	err := o.tx(ctx, org, func(tx *sql.Tx) error {
@@ -1059,7 +1124,7 @@ func (o ops) doVoidDocument(ctx context.Context, org string, in *esignVoidIn) (*
 		if reason != nil {
 			auditData["reason"] = *reason
 		}
-		if err := appendAudit(ctx, tx, doc.id, "DOCUMENT_VOIDED", auditData, optStr(actorName), optStr(caller.Email), now); err != nil {
+		if err := appendAudit(ctx, tx, doc.id, "DOCUMENT_VOIDED", auditData, sender(ctx), now); err != nil {
 			return err
 		}
 		out, err = hydrateDocument(ctx, tx, doc)
@@ -1119,33 +1184,9 @@ func (o ops) doAuditDocument(ctx context.Context, org, docID string) (*esignTrai
 		if _, err := loadDocRow(ctx, tx, docID); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx,
-			`SELECT id, type, data, name, email, created_at
-			 FROM audit_logs
-			 WHERE document_id = $1
-			 ORDER BY created_at ASC, seq ASC`,
-			docID,
-		)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var (
-				ev    esignEvent
-				data  sql.NullString
-				name  sql.NullString
-				email sql.NullString
-			)
-			if err := rows.Scan(&ev.ID, &ev.Type, &data, &name, &email, &ev.CreatedAt); err != nil {
-				return err
-			}
-			ev.Data = nullableJSON(data)
-			ev.Name = nullableString(name)
-			ev.Email = nullableString(email)
-			out.Entries = append(out.Entries, ev)
-		}
-		return rows.Err()
+		var err error
+		out.Entries, err = loadAudit(ctx, tx, docID)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -1181,7 +1222,7 @@ func (o ops) doViewSigning(ctx context.Context, org, token string) (*esignSessio
 			rec.readStatus = "OPENED"
 			if err := appendAudit(ctx, tx, doc.id, "DOCUMENT_OPENED", map[string]any{
 				"recipientId": rec.id,
-			}, optStr(rec.name), &rec.email, now); err != nil {
+			}, signing(ctx, rec), now); err != nil {
 				return err
 			}
 		}
@@ -1334,7 +1375,7 @@ func (o ops) doSignField(ctx context.Context, org string, in *esignValueIn) (*es
 			"fieldId":     f.id,
 			"recipientId": rec.id,
 			"type":        f.fieldType,
-		}, optStr(rec.name), &rec.email, now)
+		}, signing(ctx, rec), now)
 	})
 	if err != nil {
 		return nil, err
@@ -1396,7 +1437,7 @@ func (o ops) doCompleteSigning(ctx context.Context, org string, in *esignComplet
 		}
 		if err := appendAudit(ctx, tx, doc.id, "DOCUMENT_RECIPIENT_COMPLETED", map[string]any{
 			"recipientId": rec.id,
-		}, optStr(rec.name), &rec.email, now); err != nil {
+		}, signing(ctx, rec), now); err != nil {
 			return err
 		}
 
@@ -1420,9 +1461,17 @@ func (o ops) doCompleteSigning(ctx context.Context, org string, in *esignComplet
 			return nil
 		}
 
-		// All signing recipients have finished: stamp every inserted field onto
-		// the original PDF, apply the PKCS#7/x509 certification signature, and
-		// store the sealed PDF alongside the untouched original.
+		// All signing recipients have finished. The document is complete, and sealing
+		// it is the rest of this transaction: stamp every inserted field onto the
+		// original PDF, set the certificate of completion after its last page, and
+		// apply the PKCS#7/x509 certification signature over the whole of it. The
+		// sealed PDF is stored beside the untouched original.
+		if err := appendAudit(ctx, tx, doc.id, "DOCUMENT_COMPLETED", map[string]any{
+			"sealed": true,
+		}, actor{}, now); err != nil {
+			return err
+		}
+
 		var dataKey, initialKey string
 		if err := tx.QueryRowContext(ctx,
 			`SELECT data, initial_data FROM document_data WHERE id = $1`,
@@ -1447,7 +1496,16 @@ func (o ops) doCompleteSigning(ctx context.Context, org string, in *esignComplet
 		if err != nil {
 			return fmt.Errorf("esign: stamp PDF: %w", err)
 		}
-		sealedPDF, err := o.s.State.signer.signPDF(stamped)
+		sg := o.s.State.signer
+		cert, err := gather(ctx, tx, doc, org, origPDF, time.UnixMilli(now), sg.cert.Subject.CommonName)
+		if err != nil {
+			return fmt.Errorf("esign: certificate of completion: %w", err)
+		}
+		certified, err := cert.appendTo(stamped)
+		if err != nil {
+			return fmt.Errorf("esign: %w", err)
+		}
+		sealedPDF, err := sg.signPDF(certified, time.UnixMilli(now))
 		if err != nil {
 			return fmt.Errorf("esign: seal PDF: %w", err)
 		}
@@ -1465,9 +1523,12 @@ func (o ops) doCompleteSigning(ctx context.Context, org string, in *esignComplet
 		); err != nil {
 			return err
 		}
-		if err := appendAudit(ctx, tx, doc.id, "DOCUMENT_COMPLETED", map[string]any{
-			"sealed": true,
-		}, nil, nil, now); err != nil {
+		// The seal is the last entry, so the certificate (which is inside the file
+		// the seal covers) lists the trail up to completion and states the seal time
+		// itself; the digest of what was sealed is recorded here, beside it.
+		if err := appendAudit(ctx, tx, doc.id, "DOCUMENT_SEALED", map[string]any{
+			"sha256": digest(sealedPDF),
+		}, actor{name: sg.cert.Subject.CommonName}, now); err != nil {
 			return err
 		}
 		out = esignCompletion{
@@ -1606,7 +1667,7 @@ func (o ops) doRejectSigning(ctx context.Context, org string, in *esignRejectIn)
 		if reason != nil {
 			auditData["reason"] = *reason
 		}
-		if err := appendAudit(ctx, tx, doc.id, "DOCUMENT_RECIPIENT_REJECTED", auditData, optStr(rec.name), &rec.email, now); err != nil {
+		if err := appendAudit(ctx, tx, doc.id, "DOCUMENT_RECIPIENT_REJECTED", auditData, signing(ctx, rec), now); err != nil {
 			return err
 		}
 		out = esignRejection{

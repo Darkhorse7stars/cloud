@@ -572,8 +572,8 @@ type esignPDF struct {
 	// so Sealed is what tells you which artifact you are holding.
 	PdfBase64 string `json:"pdfBase64"`
 	// Sealed is whether this is the SEALED artifact — the field values rendered
-	// onto the page and a real x509 PKCS#7 signature applied — rather than the
-	// original upload.
+	// onto the page, a final page certifying how the document was signed, and a
+	// real x509 PKCS#7 signature over all of it — rather than the original upload.
 	Sealed bool `json:"sealed"`
 	// Status is the document's state at the moment it was read.
 	Status string `json:"status"`
@@ -588,17 +588,25 @@ type esignEvent struct {
 	// rejected. Null when the event carried none.
 	Data json.RawMessage `json:"data"`
 	// Email is the email of whoever caused it, null for an event with no actor —
-	// the sender's own calls are recorded without one.
+	// the platform's own completion of a document, for one. A sender's call carries
+	// the email of the principal that made it when its token states one.
 	Email *string `json:"email"`
 	// ID is the entry id.
 	ID string `json:"id"`
+	// IPAddress is the address the request came from, as the platform's proxy-trust
+	// rules resolve it — never a header the caller wrote. Null for an event with no
+	// request behind it.
+	IPAddress *string `json:"ipAddress"`
 	// Name is the name of whoever caused it, null when it was not recorded.
 	Name *string `json:"name"`
 	// Type is what happened: DOCUMENT_CREATED, RECIPIENT_CREATED, FIELD_CREATED,
 	// DOCUMENT_SENT, DOCUMENT_VOIDED, DOCUMENT_OPENED, DOCUMENT_FIELD_INSERTED,
-	// DOCUMENT_RECIPIENT_COMPLETED, DOCUMENT_RECIPIENT_REJECTED or
-	// DOCUMENT_COMPLETED.
+	// DOCUMENT_RECIPIENT_COMPLETED, DOCUMENT_RECIPIENT_REJECTED,
+	// DOCUMENT_COMPLETED or DOCUMENT_SEALED.
 	Type string `json:"type"`
+	// UserAgent is the browser or client the request came from, as it said, cut to
+	// 512 bytes. Null for an event with no request behind it.
+	UserAgent *string `json:"userAgent"`
 }
 
 // esignTrail is a document's evidence record — the whole history behind its
@@ -677,7 +685,8 @@ type esignCompletion struct {
 	// RecipientID is the recipient who finished.
 	RecipientID string `json:"recipientId"`
 	// Sealed is whether the document sealed on this call — the field values
-	// rendered onto the PDF and a real x509 PKCS#7 signature applied.
+	// rendered onto the PDF, a certificate of completion appended, and a real x509
+	// PKCS#7 signature applied over the whole file.
 	Sealed bool `json:"sealed"`
 }
 
@@ -854,8 +863,11 @@ func (o ops) voidDocument(ctx context.Context, in *esignVoidIn) (*esignDocument,
 //
 // It answers the document's current PDF as base64 with a sealed flag and a
 // filename. Before completion that is the original upload; once every signer has
-// finished it is the SEALED artifact, with the field values rendered onto the page
-// and a real x509 PKCS#7 digital signature applied. There is one pdfBase64 field
+// finished it is the SEALED artifact: the field values rendered onto the page, a
+// final page — the certificate of completion — listing the document, the SHA-256 of
+// the original upload, the sender, every signer with when and from where they
+// signed, and the audit trail with UTC timestamps, and a real x509 PKCS#7 digital
+// signature over the whole file, that page included. There is one pdfBase64 field
 // either way, so sealed is what tells you which you are holding.
 //
 // The id is resolved in the caller's OWN tenant store, so another org's document
@@ -875,9 +887,10 @@ func (o ops) downloadDocument(ctx context.Context, in *esignRef) (*esignPDF, err
 //
 // It answers every recorded event for the document in order — created, recipient
 // added, field created, sent, opened, each field inserted, each recipient
-// completed or rejected, and completion — with the actor and timestamp on each.
-// This is the evidence record behind a signature, so it is append-only and nothing
-// in the surface edits it.
+// completed or rejected, completion and the seal — with the actor, the timestamp
+// and the address the request came from on each. This is the evidence record behind
+// a signature, so it is append-only and nothing in the surface edits it. The same
+// trail, up to completion, is printed on the sealed PDF's certificate page.
 //
 // The id is resolved in the caller's OWN tenant store, so another org's document
 // id is a 404.
@@ -947,8 +960,9 @@ func (o ops) signField(ctx context.Context, in *esignValueIn) (*esignInsertion, 
 //
 // It marks this recipient as done and answers whether the DOCUMENT sealed with it.
 // When every signing recipient has completed, sealing happens right here in the
-// same call: the collected values are rendered onto the PDF, a real x509 PKCS#7
-// signature is applied, the sealed bytes are stored beside the untouched original,
+// same call: the collected values are rendered onto the PDF, a certificate of
+// completion is appended as its final page, a real x509 PKCS#7 signature is applied
+// over the whole file, the sealed bytes are stored beside the untouched original,
 // and the document moves to COMPLETED. Until then the answer is the recipient's
 // own completion with the document still pending.
 //

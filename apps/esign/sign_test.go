@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
+	luxlog "github.com/luxfi/log"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
 	"zap-proto.io/zip"
 )
 
@@ -115,6 +115,14 @@ func mountOn(t *testing.T, dataDir string, vfs *memVFS) *zip.App {
 // (owner routes); org=="" is anonymous (token routes carry their own capability).
 func do(t *testing.T, app *zip.App, method, path, org string, body any) (int, []byte) {
 	t.Helper()
+	return doWith(t, app, method, path, org, nil, body)
+}
+
+// doWith is do with headers a proxy in front would have set. The harness peer is
+// 0.0.0.0, which the platform's proxy-trust rules (sdk/geo) count as a hop of its own,
+// so the right-most address in X-Forwarded-For is the client.
+func doWith(t *testing.T, app *zip.App, method, path, org string, headers map[string]string, body any) (int, []byte) {
+	t.Helper()
 	var r io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
@@ -127,7 +135,12 @@ func do(t *testing.T, app *zip.App, method, path, org string, body any) (int, []
 	if org != "" {
 		req.Header.Set("X-Org-Id", org)
 		req.Header.Set("X-User-Id", "u_"+org)
+		req.Header.Set("X-User-Name", "Ada Admin")
+		req.Header.Set("X-User-Email", "ada@"+org+".test")
 		req.Header.Set("X-User-IsOrgAdmin", "true") // the org's owner administers it
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
 	}
 	// A budget only a HANG can exceed. zip's Test defaults to one second, and
 	// creating a document decodes and stores a real PDF inside that second — so on a
