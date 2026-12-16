@@ -255,7 +255,7 @@ func TestEmbeddedBasePublicHostServesSiteBeforeAuth(t *testing.T) {
 	//    BASE_API_PREFIX=/v1/base maps Base's /api/health to /v1/base/health -> 200 "API is healthy."
 	//    (and /v1/base/collections reaches Base's own authz, never cloud's principal gate).
 	reqSite := httptest.NewRequest(http.MethodGet, "http://sheroes.hanzo.app/v1/base/health", nil)
-	respSite, err := app.Test(reqSite)
+	respSite, err := app.Test(reqSite, deadline)
 	if err != nil {
 		t.Fatalf("site health request failed: %v", err)
 	}
@@ -266,7 +266,7 @@ func TestEmbeddedBasePublicHostServesSiteBeforeAuth(t *testing.T) {
 	}
 
 	reqCol := httptest.NewRequest(http.MethodGet, "http://sheroes.hanzo.app/v1/base/collections", nil)
-	respCol, err := app.Test(reqCol)
+	respCol, err := app.Test(reqCol, deadline)
 	if err != nil {
 		t.Fatalf("site collections request failed: %v", err)
 	}
@@ -278,7 +278,7 @@ func TestEmbeddedBasePublicHostServesSiteBeforeAuth(t *testing.T) {
 
 	// 2. API host still hits cloud's authenticated /v1/base/* lane -> 401 principal gate.
 	reqAPI := httptest.NewRequest(http.MethodGet, "http://api.hanzo.ai/v1/base/collections", nil)
-	respAPI, err := app.Test(reqAPI)
+	respAPI, err := app.Test(reqAPI, deadline)
 	if err != nil {
 		t.Fatalf("api request failed: %v", err)
 	}
