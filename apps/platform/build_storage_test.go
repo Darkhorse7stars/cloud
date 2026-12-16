@@ -363,3 +363,60 @@ func TestAnArm64BuildCanLandOnTheSandboxNode(t *testing.T) {
 	}
 	t.Fatalf("tolerations %v do not admit the hanzo.ai/visor taint, so an arm64 half cannot schedule", ts)
 }
+
+func TestRegistryCacheEnvFlag(t *testing.T) {
+	t.Setenv("BUILD_CACHE_S3_ENDPOINT", "")
+	t.Setenv("CLOUD_BUILD_REGISTRY_CACHE", "1")
+
+	got := cacheArgs("ghcr.io/hanzo-inc/cloud", "arm64")
+	if len(got) != 2 {
+		t.Fatalf("got %d args (%v), want 2", len(got), got)
+	}
+	if got[0] != "--import-cache=type=registry,ref=ghcr.io/hanzo-inc/cloud:buildcache-arm64" {
+		t.Fatalf("import arg = %q", got[0])
+	}
+	if got[1] != "--export-cache=type=registry,ref=ghcr.io/hanzo-inc/cloud:buildcache-arm64,mode=max,ignore-error=true" {
+		t.Fatalf("export arg = %q", got[1])
+	}
+}
+
+func TestConfigurableBuildLimitsAndPluginJobs(t *testing.T) {
+	t.Setenv("CLOUD_BUILD_CPU_LIMIT", "4")
+	t.Setenv("CLOUD_BUILD_MEM_LIMIT", "10Gi")
+	t.Setenv("CLOUD_BUILD_PLUGIN_JOBS", "2")
+
+	k := fakeK8s()
+	cmd := buildFrontendCmdRev(estate, "https://git.hanzo.ai/hanzo-inc/cloud.git#main", "Dockerfile", "ghcr.io/hanzo-inc/cloud:v1", "ghcr.io/hanzo-inc/cloud:v1", "", []string{"linux/arm64"})
+	var joined []string
+	for _, a := range cmd {
+		if s, ok := a.(string); ok {
+			joined = append(joined, s)
+		}
+	}
+	if !strings.Contains(strings.Join(joined, " "), "build-arg:PLUGIN_JOBS=2") {
+		t.Fatalf("missing build-arg:PLUGIN_JOBS=2 in %v", joined)
+	}
+
+	job := k.buildJobSpec(estate, "pf-runner-t", "bld_t", "hanzo", "runner", "push-hanzoai", "", cmd, "arm64", nil)
+	cs, _, _ := unstructured.NestedSlice(job.Object, "spec", "template", "spec", "containers")
+	res := cs[0].(map[string]any)["resources"].(map[string]any)
+	lim := res["limits"].(map[string]any)
+	req := res["requests"].(map[string]any)
+	if lim["cpu"] != "4" || lim["memory"] != "10Gi" {
+		t.Fatalf("limits = %v, want cpu=4 memory=10Gi", lim)
+	}
+	if req["cpu"] != "2" || req["memory"] != "4Gi" {
+		t.Fatalf("requests = %v, want cpu=2 memory=4Gi", req)
+	}
+
+	// Small limits clamp requests so requests never exceed limits.
+	t.Setenv("CLOUD_BUILD_CPU_LIMIT", "1")
+	t.Setenv("CLOUD_BUILD_MEM_LIMIT", "2Gi")
+	small := k.buildJobSpec(estate, "pf-runner-s", "bld_s", "hanzo", "runner", "push-hanzoai", "", cmd, "arm64", nil)
+	scs, _, _ := unstructured.NestedSlice(small.Object, "spec", "template", "spec", "containers")
+	sres := scs[0].(map[string]any)["resources"].(map[string]any)
+	sreq := sres["requests"].(map[string]any)
+	if sreq["cpu"] != "1" || sreq["memory"] != "2Gi" {
+		t.Fatalf("clamped requests = %v, want cpu=1 memory=2Gi", sreq)
+	}
+}

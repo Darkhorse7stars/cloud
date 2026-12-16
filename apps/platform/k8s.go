@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,6 +39,7 @@ import (
 	"hanzo.ai/namespace"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -1079,6 +1081,9 @@ func buildFrontendCmdRev(l lane, buildCtx, dockerfile, image, push, revision str
 	if l != estate {
 		return append(cmd, "--output", customerExport)
 	}
+	if jobs := buildPluginJobs(); jobs != "" {
+		cmd = append(cmd, "--opt", "build-arg:PLUGIN_JOBS="+jobs)
+	}
 	// REGISTRY LAYER CACHE, both directions. Every build job is a fresh pod with an
 	// empty local cache, so without this each one re-resolves and re-downloads its
 	// whole dependency set from the network — for studio that is the entire torch
@@ -1224,6 +1229,12 @@ func cacheArgs(repo, arch string) []string {
 		return []string{"--import-cache", common, "--export-cache", common + ",mode=min,compression=zstd"}
 	}
 	ref := repo + ":buildcache" + suffix(arch)
+	if env.Or("CLOUD_BUILD_REGISTRY_CACHE", "") == "1" {
+		return []string{
+			"--import-cache=type=registry,ref=" + ref,
+			"--export-cache=type=registry,ref=" + ref + ",mode=max,ignore-error=true",
+		}
+	}
 	// mode=min. The claim this used to carry — that max keeps the Go compiles warm
 	// — is not what the builds do. Two independent cloud builds imported this cache
 	// and got the SAME eight cached steps: `apk add`, `adduser`, the libsqlcipher
@@ -1254,6 +1265,37 @@ func cacheArgs(repo, arch string) []string {
 		"--import-cache", "type=registry,ref=" + ref,
 		"--export-cache", "type=registry,ref=" + ref + ",mode=min,compression=zstd",
 	}
+}
+
+func buildPluginJobs() string {
+	v := strings.TrimSpace(env.Or("CLOUD_BUILD_PLUGIN_JOBS", ""))
+	if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		return strconv.Itoa(n)
+	}
+	return ""
+}
+
+func buildResourceLimits() (cpuReq, memReq, cpuLim, memLim string) {
+	cpuLim = strings.TrimSpace(env.Or("CLOUD_BUILD_CPU_LIMIT", "8"))
+	if _, err := resource.ParseQuantity(cpuLim); err != nil || cpuLim == "" {
+		cpuLim = "8"
+	}
+	memLim = strings.TrimSpace(env.Or("CLOUD_BUILD_MEM_LIMIT", "16Gi"))
+	if _, err := resource.ParseQuantity(memLim); err != nil || memLim == "" {
+		memLim = "16Gi"
+	}
+	cpuReq = clampQuantity("2", cpuLim)
+	memReq = clampQuantity("4Gi", memLim)
+	return cpuReq, memReq, cpuLim, memLim
+}
+
+func clampQuantity(req, lim string) string {
+	rq, err1 := resource.ParseQuantity(req)
+	lq, err2 := resource.ParseQuantity(lim)
+	if err1 == nil && err2 == nil && rq.Cmp(lq) > 0 {
+		return lim
+	}
+	return req
 }
 
 // cacheKey names one repository's cache inside the shared bucket, so a new repo
@@ -1642,6 +1684,7 @@ func buildPushSecret(image string) (string, error) {
 // push is the ref a customer Job's push container publishes; an estate solve
 // names its own in command.
 func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret, push string, command []any, arch string, secrets []solveSecret) *unstructured.Unstructured {
+	cpuReq, memReq, cpuLim, memLim := buildResourceLimits()
 	spec := map[string]any{
 		"apiVersion": "batch/v1",
 		"kind":       "Job",
@@ -1756,8 +1799,8 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 							// two-platform build in fifteen minutes. Requests sit well under the
 							// limits because CPU is compressible — a build bursts into an idle
 							// node and yields when one is busy.
-							"requests": map[string]any{"cpu": "2", "memory": "4Gi", "ephemeral-storage": "12Gi"},
-							"limits":   map[string]any{"cpu": "8", "memory": "16Gi", "ephemeral-storage": "80Gi"},
+							"requests": map[string]any{"cpu": cpuReq, "memory": memReq, "ephemeral-storage": "12Gi"},
+							"limits":   map[string]any{"cpu": cpuLim, "memory": memLim, "ephemeral-storage": "80Gi"},
 						},
 						"securityContext": hardenedContainerSecurityContext(buildkitUID, buildkitGID),
 						// Credentials are added below only for authorized builds.

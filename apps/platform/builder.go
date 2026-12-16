@@ -83,6 +83,16 @@ func builderName(repoURL string) string {
 	return "builder-" + strings.ReplaceAll(repoSlug("https://"+repoKey(repoURL)), "/", "-")
 }
 
+// builderNameForArch names the per-architecture builder of one repository:
+// builder-<owner>-<repo>-<arch> (or builder-<owner>-<repo> when arch is empty).
+func builderNameForArch(repoURL, arch string) string {
+	base := builderName(repoURL)
+	if arch == "" {
+		return base
+	}
+	return base + "-" + arch
+}
+
 // builderAddr is a builder's gRPC address, by its Service in ns.
 func builderAddr(name, ns string) string {
 	return "tcp://" + name + "." + ns + ".svc.cluster.local:" + builderPort
@@ -112,8 +122,16 @@ func (k *k8sClient) builderFor(ctx context.Context, l lane, org, repoURL, ref, d
 	if l != estate || dockerfile == "" || target != "" || dir != "" || len(args) > 0 {
 		return ""
 	}
-	if len(platforms) > 1 || len(platforms) == 1 && nativeArch[platforms[0]] != defaultArch {
+	if len(platforms) > 1 {
 		return ""
+	}
+	arch := defaultArch
+	if len(platforms) == 1 {
+		var ok bool
+		arch, ok = nativeArch[platforms[0]]
+		if !ok {
+			return ""
+		}
 	}
 	key := repoKey(repoURL)
 	if !slices.ContainsFunc(builders(), func(b string) bool { return repoKey(b) == key }) {
@@ -122,11 +140,28 @@ func (k *k8sClient) builderFor(ctx context.Context, l lane, org, repoURL, ref, d
 	if !refTrusted(ctx, org, repoURL, ref) {
 		return ""
 	}
-	name := builderName(repoURL)
-	if !k.wakeBuilder(ctx, name) {
-		return ""
+	name := builderNameForArch(repoURL, arch)
+	if k.hasBuilder(ctx, name) {
+		if !k.wakeBuilder(ctx, name) {
+			return ""
+		}
+		return name
 	}
-	return name
+	if arch == defaultArch {
+		fallback := builderName(repoURL)
+		if k.wakeBuilder(ctx, fallback) {
+			return fallback
+		}
+	}
+	return ""
+}
+
+func (k *k8sClient) hasBuilder(ctx context.Context, name string) bool {
+	if k.dyn == nil {
+		return false
+	}
+	_, err := k.dyn.Resource(k8s.Deployments).Namespace(k.buildNS).Get(ctx, name, metav1.GetOptions{})
+	return err == nil
 }
 
 // builders is the repositories CLOUD_PLATFORM_BUILDERS names, by clone URL.
@@ -196,23 +231,35 @@ func (k *k8sClient) sleepBuilders(ctx context.Context) {
 	}
 	deps := k.dyn.Resource(k8s.Deployments).Namespace(k.buildNS)
 	for _, repo := range builders() {
-		name := builderName(repo)
-		d, err := deps.Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			continue
+		for _, name := range []string{
+			builderName(repo),
+			builderNameForArch(repo, "amd64"),
+			builderNameForArch(repo, "arm64"),
+		} {
+			k.sleepBuilder(ctx, deps, name)
 		}
-		if n, _, _ := unstructured.NestedInt64(d.Object, "spec", "replicas"); n == 0 {
-			continue
-		}
-		if used, err := time.Parse(time.RFC3339, d.GetAnnotations()[builderUsed]); err == nil && time.Since(used) < builderIdle {
-			continue
-		}
-		jobs, err := k.dyn.Resource(jobsGVR).Namespace(k.buildNS).List(ctx, metav1.ListOptions{LabelSelector: builderLabel + "=" + name})
-		if err != nil || slices.ContainsFunc(jobs.Items, func(j unstructured.Unstructured) bool { return !jobFinished(&j) }) {
-			continue
-		}
-		_, _ = deps.Patch(ctx, name, k8stypes.MergePatchType, []byte(`{"spec":{"replicas":0}}`), metav1.PatchOptions{FieldManager: "cloud-platform"})
 	}
+}
+
+func (k *k8sClient) sleepBuilder(ctx context.Context, deps interface {
+	Get(context.Context, string, metav1.GetOptions, ...string) (*unstructured.Unstructured, error)
+	Patch(context.Context, string, k8stypes.PatchType, []byte, metav1.PatchOptions, ...string) (*unstructured.Unstructured, error)
+}, name string) {
+	d, err := deps.Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return
+	}
+	if n, _, _ := unstructured.NestedInt64(d.Object, "spec", "replicas"); n == 0 {
+		return
+	}
+	if used, err := time.Parse(time.RFC3339, d.GetAnnotations()[builderUsed]); err == nil && time.Since(used) < builderIdle {
+		return
+	}
+	jobs, err := k.dyn.Resource(jobsGVR).Namespace(k.buildNS).List(ctx, metav1.ListOptions{LabelSelector: builderLabel + "=" + name})
+	if err != nil || slices.ContainsFunc(jobs.Items, func(j unstructured.Unstructured) bool { return !jobFinished(&j) }) {
+		return
+	}
+	_, _ = deps.Patch(ctx, name, k8stypes.MergePatchType, []byte(`{"spec":{"replicas":0}}`), metav1.PatchOptions{FieldManager: "cloud-platform"})
 }
 
 // builderPods is a builder's pods that are not being deleted.
@@ -243,6 +290,8 @@ func onBuilder(cmd []any, builder, ns string) []any {
 	for i := 1; i < len(cmd); i++ {
 		if s, _ := cmd[i].(string); s == "--import-cache" || s == "--export-cache" {
 			i++
+			continue
+		} else if strings.HasPrefix(s, "--import-cache=") || strings.HasPrefix(s, "--export-cache=") {
 			continue
 		}
 		out = append(out, cmd[i])

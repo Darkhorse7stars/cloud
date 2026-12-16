@@ -11,6 +11,7 @@ import (
 	"hanzo.ai/cloud/k8s"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 const cloudRepo = "https://git.hanzo.ai/hanzo-inc/cloud"
@@ -219,5 +220,82 @@ func TestABuilderThatNeverAnswersIsNamed(t *testing.T) {
 	log := "error: builder tcp://b:1234 did not answer within 600s: error: failed to list workers: connection refused"
 	if got := solveError(log); !strings.Contains(got, "tcp://b:1234") || !strings.Contains(got, "connection refused") {
 		t.Fatalf("reason %q", got)
+	}
+}
+
+func withArchBuilders(t *testing.T, names ...string) *k8sClient {
+	t.Helper()
+	self, fh := selfGitHost, forgeHost
+	selfGitHost, forgeHost = "hanzo.ai", "git.hanzo.ai"
+	t.Cleanup(func() { selfGitHost, forgeHost = self, fh })
+	t.Setenv("CLOUD_PLATFORM_BUILDERS", cloudRepo)
+	serveGitHubPeer(t, &githubPeer{trusted: func(owner, repo, ref string) string {
+		if owner == "hanzo-inc" && repo == "cloud" && ref == mainSHA {
+			return "branch"
+		}
+		return ""
+	}})
+	var objs []runtime.Object
+	for _, name := range names {
+		objs = append(objs,
+			&unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": "apps/v1", "kind": "Deployment",
+				"metadata": map[string]any{"name": name, "namespace": "hanzo"},
+				"spec":     map[string]any{"replicas": int64(1)},
+			}},
+			&unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": "v1", "kind": "Pod",
+				"metadata": map[string]any{
+					"name": name + "-0", "namespace": "hanzo",
+					"labels":            map[string]any{"app.kubernetes.io/name": name},
+					"creationTimestamp": time.Now().Add(-2 * builderWake).UTC().Format(time.RFC3339),
+				},
+				"status": map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "True"}}},
+			}},
+		)
+	}
+	return fakeK8s(objs...)
+}
+
+func TestPerArchWarmBuilderResolutionAndFallback(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		k := withArchBuilders(t, "builder-hanzo-inc-cloud-arm64", "builder-hanzo-inc-cloud-amd64")
+
+		labels, _, c := cloudBuild(t, k, estate, cloudRepo, mainSHA, "", nil, "linux/arm64")
+		if got := labels[builderLabel]; got != "builder-hanzo-inc-cloud-arm64" {
+			t.Fatalf("arm64 builder = %q, want builder-hanzo-inc-cloud-arm64", got)
+		}
+		if cmd := argv(c); !strings.Contains(cmd, builderAddr("builder-hanzo-inc-cloud-arm64", k.buildNS)) {
+			t.Fatalf("arm64 client cmd = %s", cmd)
+		}
+
+		labels, _, c = cloudBuild(t, k, estate, cloudRepo, mainSHA, "", nil, "linux/amd64")
+		if got := labels[builderLabel]; got != "builder-hanzo-inc-cloud-amd64" {
+			t.Fatalf("amd64 builder = %q, want builder-hanzo-inc-cloud-amd64", got)
+		}
+
+		// When -amd64 is absent, linux/amd64 falls back to builder-<owner>-<repo>;
+		// linux/arm64 does not fall back to the un-suffixed builder.
+		kFallback := withArchBuilders(t, "builder-hanzo-inc-cloud")
+		labels, _, _ = cloudBuild(t, kFallback, estate, cloudRepo, mainSHA, "", nil, "linux/amd64")
+		if got := labels[builderLabel]; got != "builder-hanzo-inc-cloud" {
+			t.Fatalf("amd64 fallback builder = %q, want builder-hanzo-inc-cloud", got)
+		}
+		_, _, c = cloudBuild(t, kFallback, estate, cloudRepo, mainSHA, "", nil, "linux/arm64")
+		if cmd := argv(c); !strings.HasPrefix(cmd, "buildctl-daemonless.sh build") {
+			t.Fatalf("arm64 without -arm64 builder should run on private daemon, got %s", cmd)
+		}
+	})
+}
+
+func TestOnBuilderStripsEqualsCacheFlags(t *testing.T) {
+	t.Setenv("CLOUD_BUILD_REGISTRY_CACHE", "1")
+	cmd := buildFrontendCmdRev(estate, cloudRepo+".git#"+mainSHA, "Dockerfile", "ghcr.io/hanzo-inc/cloud:v1", "ghcr.io/hanzo-inc/cloud:v1", mainSHA, []string{"linux/arm64"})
+	on := onBuilder(cmd, "builder-hanzo-inc-cloud-arm64", "hanzo-build")
+	for _, a := range on {
+		s, _ := a.(string)
+		if strings.Contains(s, "--import-cache") || strings.Contains(s, "--export-cache") || strings.Contains(s, "buildcache") {
+			t.Fatalf("warm builder argv leaked cache flag %q: %v", s, on)
+		}
 	}
 }
