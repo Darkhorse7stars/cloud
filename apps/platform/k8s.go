@@ -1621,17 +1621,15 @@ func buildPushSecret(image string) (string, error) {
 // and zero-trust hardened (H2):
 //
 //   - moby/buildkit:*-rootless as uid/gid 1000, runAsNonRoot=true, privileged=false,
-//     allowPrivilegeEscalation=false, capabilities.drop=["ALL"],
-//     seccompProfile=RuntimeDefault, hostNetwork/hostPID/hostIPC=false, and a
-//     mandatory non-QEMU sandbox RuntimeClass (microVM-first: kata-clh / microvm
-//     over KVM, falling back to visor only when hardware virtualization is
-//     unavailable; never unprotected runc).
-//     NOTE (rootless BuildKit compatibility): moby/buildkit:*-rootless invokes
-//     rootlesskit with setuid newuidmap/newgidmap by default; under
-//     allowPrivilegeEscalation=false + capabilities.drop=["ALL"] + RuntimeDefault
-//     seccomp, subordinate-UID mapping is unavailable and builds rely on single-UID
-//     rootless execution (--oci-worker-no-process-sandbox) inside the microVM/visor
-//     isolation boundary. Verify on canary before rolling to visor-only nodes.
+//     hostNetwork/hostPID/hostIPC=false, and a mandatory non-QEMU sandbox
+//     RuntimeClass (microVM-first: kata-clh / microvm over KVM, falling back to
+//     visor only when hardware virtualization is unavailable; never unprotected
+//     runc). On the buildkit container itself, seccompProfile/appArmorProfile are
+//     Unconfined and allowPrivilegeEscalation/default caps are left unset so
+//     rootlesskit's newuidmap file capabilities work over virtiofs (--xattr)
+//     inside the KVM microVM (verified by live kata-clh canary). All companion
+//     containers (forge-identity, crane push) enforce strict RuntimeDefault +
+//     allowPrivilegeEscalation=false + capabilities.drop=["ALL"].
 //   - pushSecret is the caller-resolved push credential for push's registry
 //     namespace (push-<namespace>), mounted read-only as the only registry
 //     credential in the pod. It writes that WHOLE namespace — push-hanzoai
@@ -1709,9 +1707,10 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 					// build gets moved to the front without stopping the others.
 					"priorityClassName":            "hanzo-ci",
 					"automountServiceAccountToken": false,
-					// Pod-level: run the whole pod as the non-root buildkit user under
-					// the runtime's default seccomp profile.
-					"securityContext": hardenedPodSecurityContext(buildkitUID, buildkitGID, false),
+					// Pod-level: run as the non-root buildkit user inside the mandatory
+					// microVM/visor sandbox with Unconfined seccomp so rootlesskit can
+					// create user/mount namespaces inside the guest kernel.
+					"securityContext": buildkitRootlessPodSecurityContext(),
 					"containers": []any{map[string]any{
 						"name":    "buildkit",
 						"image":   buildkitRootlessImage,
@@ -1776,7 +1775,7 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 							"requests": map[string]any{"cpu": "2", "memory": "4Gi", "ephemeral-storage": "12Gi"},
 							"limits":   map[string]any{"cpu": "8", "memory": "16Gi", "ephemeral-storage": "80Gi"},
 						},
-						"securityContext": hardenedContainerSecurityContext(buildkitUID, buildkitGID),
+						"securityContext": buildkitRootlessContainerSecurityContext(),
 						"env": []any{
 							// --oci-worker-no-process-sandbox lets buildkitd run rootless with
 							// no privileged process sandbox (it user-namespaces the build).

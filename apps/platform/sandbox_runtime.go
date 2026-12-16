@@ -128,7 +128,7 @@ func hardenedPodSecurityContext(uid, gid int64, withFSGroup bool) map[string]any
 }
 
 // hardenedContainerSecurityContext returns the zero-trust container-level
-// securityContext enforced on CI runner and BuildKit containers.
+// securityContext enforced on CI runner containers.
 func hardenedContainerSecurityContext(uid, gid int64) map[string]any {
 	return map[string]any{
 		"privileged":               false,
@@ -138,5 +138,43 @@ func hardenedContainerSecurityContext(uid, gid int64) map[string]any {
 		"runAsGroup":               gid,
 		"capabilities":             map[string]any{"drop": []any{"ALL"}},
 		"seccompProfile":           map[string]any{"type": "RuntimeDefault"},
+	}
+}
+
+// buildkitRootlessPodSecurityContext returns the pod-level securityContext for
+// rootless BuildKit pods (moby/buildkit:*-rootless) running inside a mandatory
+// non-QEMU isolation sandbox (kata-clh KVM microVM or visor fallback).
+//
+// Rootless BuildKit creates user and mount namespaces inside the microVM guest
+// via rootlesskit + newuidmap, which requires seccompProfile Unconfined on the
+// pod and buildkit container (verified by live kata-clh Cloud Hypervisor +
+// virtiofs --xattr canary: buildctl-daemonless.sh debug workers -> Succeeded).
+// Every non-buildkit container in the pod (forge-identity, crane push) keeps
+// strict RuntimeDefault + allowPrivilegeEscalation=false + drop ALL.
+func buildkitRootlessPodSecurityContext() map[string]any {
+	return map[string]any{
+		"runAsNonRoot":   true,
+		"runAsUser":      buildkitUID,
+		"runAsGroup":     buildkitGID,
+		"seccompProfile": map[string]any{"type": "Unconfined"},
+	}
+}
+
+// buildkitRootlessContainerSecurityContext returns the container-level
+// securityContext for the moby/buildkit:*-rootless container ONLY inside a
+// mandatory kata-clh / visor sandbox pod.
+//
+// privileged stays false and the process runs non-root as uid/gid 1000.
+// allowPrivilegeEscalation and default capabilities are intentionally left
+// unset so rootlesskit's newuidmap file capabilities function over virtiofs
+// (--xattr) inside the KVM microVM (verified by live kata-clh canary).
+func buildkitRootlessContainerSecurityContext() map[string]any {
+	return map[string]any{
+		"privileged":      false,
+		"runAsNonRoot":    true,
+		"runAsUser":       buildkitUID,
+		"runAsGroup":      buildkitGID,
+		"seccompProfile":  map[string]any{"type": "Unconfined"},
+		"appArmorProfile": map[string]any{"type": "Unconfined"},
 	}
 }

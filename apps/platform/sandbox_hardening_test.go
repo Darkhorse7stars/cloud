@@ -21,8 +21,9 @@ func mkRuntimeClass(name string) *unstructured.Unstructured {
 	}}
 }
 
-// assertHardenedPod verifies every zero-trust pod and container security invariant
-// required on CI runners, BuildKit pods, and artifact build pods:
+// assertHardenedPod verifies every strict zero-trust pod and container security
+// invariant required on CI runners, artifact build pods, and warm-builder
+// client pods:
 //   - non-QEMU isolation RuntimeClass (kata-clh / microvm / visor)
 //   - automountServiceAccountToken == false
 //   - hostNetwork == false, hostPID == false, hostIPC == false
@@ -32,6 +33,27 @@ func mkRuntimeClass(name string) *unstructured.Unstructured {
 //     privileged == false, allowPrivilegeEscalation == false, runAsNonRoot == true,
 //     capabilities.drop == ["ALL"], seccompProfile.type == "RuntimeDefault"
 func assertHardenedPod(t *testing.T, label string, job *unstructured.Unstructured, wantRuntime string) {
+	t.Helper()
+	assertSandboxPod(t, label, job, wantRuntime, false)
+}
+
+// assertHardenedBuildKitPod verifies the rootless BuildKit security posture
+// inside a mandatory non-QEMU sandbox (kata-clh / microvm / visor):
+//   - mandatory non-QEMU isolation RuntimeClass, automountServiceAccountToken == false,
+//     hostNetwork/hostPID/hostIPC == false, zero hostPath volumes
+//   - buildkit container ONLY: privileged == false, runAsNonRoot == true,
+//     runAsUser/runAsGroup == 1000, seccompProfile == Unconfined,
+//     appArmorProfile == Unconfined, allowPrivilegeEscalation unset (for
+//     rootlesskit newuidmap over virtiofs --xattr inside kata-clh)
+//   - every companion container/initContainer (forge-identity, push/crane):
+//     strict allowPrivilegeEscalation == false, capabilities.drop == ["ALL"],
+//     seccompProfile.type == "RuntimeDefault"
+func assertHardenedBuildKitPod(t *testing.T, label string, job *unstructured.Unstructured, wantRuntime string) {
+	t.Helper()
+	assertSandboxPod(t, label, job, wantRuntime, true)
+}
+
+func assertSandboxPod(t *testing.T, label string, job *unstructured.Unstructured, wantRuntime string, buildkitRootless bool) {
 	t.Helper()
 	pod := podSpec(job.Object)
 
@@ -63,8 +85,12 @@ func assertHardenedPod(t *testing.T, label string, job *unstructured.Unstructure
 	if nonRoot, found, _ := unstructured.NestedBool(pod, "securityContext", "runAsNonRoot"); !found || !nonRoot {
 		t.Errorf("%s: pod securityContext.runAsNonRoot = %v (found=%v), want true", label, nonRoot, found)
 	}
-	if sp, _, _ := unstructured.NestedString(pod, "securityContext", "seccompProfile", "type"); sp != "RuntimeDefault" {
-		t.Errorf("%s: pod securityContext.seccompProfile.type = %q, want RuntimeDefault", label, sp)
+	wantPodSeccomp := "RuntimeDefault"
+	if buildkitRootless {
+		wantPodSeccomp = "Unconfined"
+	}
+	if sp, _, _ := unstructured.NestedString(pod, "securityContext", "seccompProfile", "type"); sp != wantPodSeccomp {
+		t.Errorf("%s: pod securityContext.seccompProfile.type = %q, want %s", label, sp, wantPodSeccomp)
 	}
 	if ann, _, _ := unstructured.NestedStringMap(job.Object, "spec", "template", "metadata", "annotations"); ann != nil {
 		for k, v := range ann {
@@ -85,11 +111,29 @@ func assertHardenedPod(t *testing.T, label string, job *unstructured.Unstructure
 		if priv, found, _ := unstructured.NestedBool(sc, "privileged"); !found || priv {
 			t.Errorf("%s/%s(%s): privileged = %v (found=%v), want false", label, kind, cname, priv, found)
 		}
-		if ape, found, _ := unstructured.NestedBool(sc, "allowPrivilegeEscalation"); !found || ape {
-			t.Errorf("%s/%s(%s): allowPrivilegeEscalation = %v (found=%v), want false", label, kind, cname, ape, found)
-		}
 		if nonRoot, found, _ := unstructured.NestedBool(sc, "runAsNonRoot"); !found || !nonRoot {
 			t.Errorf("%s/%s(%s): runAsNonRoot = %v (found=%v), want true", label, kind, cname, nonRoot, found)
+		}
+		if buildkitRootless && cname == "buildkit" {
+			if uid, found, _ := unstructured.NestedInt64(sc, "runAsUser"); !found || uid != buildkitUID {
+				t.Errorf("%s/%s(%s): runAsUser = %d (found=%v), want %d", label, kind, cname, uid, found, buildkitUID)
+			}
+			if gid, found, _ := unstructured.NestedInt64(sc, "runAsGroup"); !found || gid != buildkitGID {
+				t.Errorf("%s/%s(%s): runAsGroup = %d (found=%v), want %d", label, kind, cname, gid, found, buildkitGID)
+			}
+			if sp, _, _ := unstructured.NestedString(sc, "seccompProfile", "type"); sp != "Unconfined" {
+				t.Errorf("%s/%s(%s): seccompProfile.type = %q, want Unconfined", label, kind, cname, sp)
+			}
+			if aa, _, _ := unstructured.NestedString(sc, "appArmorProfile", "type"); aa != "Unconfined" {
+				t.Errorf("%s/%s(%s): appArmorProfile.type = %q, want Unconfined", label, kind, cname, aa)
+			}
+			if _, found, _ := unstructured.NestedBool(sc, "allowPrivilegeEscalation"); found {
+				t.Errorf("%s/%s(%s): allowPrivilegeEscalation must be unset for rootlesskit newuidmap inside kata-clh", label, kind, cname)
+			}
+			return
+		}
+		if ape, found, _ := unstructured.NestedBool(sc, "allowPrivilegeEscalation"); !found || ape {
+			t.Errorf("%s/%s(%s): allowPrivilegeEscalation = %v (found=%v), want false", label, kind, cname, ape, found)
 		}
 		if drop, _, _ := unstructured.NestedStringSlice(sc, "capabilities", "drop"); !slices.Equal(drop, []string{"ALL"}) {
 			t.Errorf("%s/%s(%s): capabilities.drop = %v, want [ALL]", label, kind, cname, drop)
@@ -211,7 +255,7 @@ func TestBuildKitAndArtifactPodHardening(t *testing.T) {
 		k := fakeK8s()
 		job := k.buildJobSpec(estate, "pf-runner-est", "bld_est", "hanzo", "runner", "push-hanzoai", "",
 			[]any{"buildctl-daemonless.sh", "build"}, defaultArch, nil)
-		assertHardenedPod(t, "estate-buildkit", job, microVMRuntime)
+		assertHardenedBuildKitPod(t, "estate-buildkit", job, microVMRuntime)
 	})
 
 	t.Run("estate buildkit with native IAM forge-identity initContainer", func(t *testing.T) {
@@ -221,7 +265,7 @@ func TestBuildKitAndArtifactPodHardening(t *testing.T) {
 		k := fakeK8s()
 		job := k.buildJobSpec(estate, "pf-runner-iam", "bld_iam", "hanzo", "runner", "push-hanzoai", "",
 			[]any{"buildctl-daemonless.sh", "build"}, defaultArch, nil)
-		assertHardenedPod(t, "estate-buildkit-iam", job, microVMRuntime)
+		assertHardenedBuildKitPod(t, "estate-buildkit-iam", job, microVMRuntime)
 		// Ensure projected SA token volume is mounted ONLY in forge-identity, NEVER in buildkit.
 		buildCtr := podSpec(job.Object)["containers"].([]any)[0].(map[string]any)
 		for _, vm := range buildCtr["volumeMounts"].([]any) {
@@ -236,7 +280,7 @@ func TestBuildKitAndArtifactPodHardening(t *testing.T) {
 		k := fakeK8s()
 		job := k.buildJobSpec(customer, "pf-runner-cust", "bld_cust", "acme", "app", "push-hanzoai",
 			"ghcr.io/hanzoai/app:v1", []any{"buildctl-daemonless.sh", "build"}, defaultArch, nil)
-		assertHardenedPod(t, "customer-buildkit", job, microVMRuntime)
+		assertHardenedBuildKitPod(t, "customer-buildkit", job, microVMRuntime)
 	})
 
 	t.Run("warm-builder client spec", func(t *testing.T) {
@@ -291,7 +335,7 @@ func TestBuildKitAndArtifactPodHardening(t *testing.T) {
 				if err != nil {
 					t.Fatalf("get job: %v", err)
 				}
-				assertHardenedPod(t, tc.name, job, tc.wantRuntime)
+				assertHardenedBuildKitPod(t, tc.name, job, tc.wantRuntime)
 			})
 		}
 	})
