@@ -80,7 +80,7 @@ func TestAnArchitectureBuildRequiresTheCIPoolAndItsArchitecture(t *testing.T) {
 		t.Fatalf("single-platform build: %v", err)
 	}
 	assertOnThePool(t, getJob(t, k, buildJobName("bld_one", "")),
-		map[string]string{ciPool: "true", "kubernetes.io/arch": defaultArch})
+		map[string]string{ciPool: "true", "hanzo.ai/kata-clh": "true", "kubernetes.io/arch": defaultArch})
 
 	if _, err := k.launchDirectBuild(ctx, estate, "hanzo", "", "https://github.com/hanzoai/app", "main",
 		"ghcr.io/hanzoai/app:v2", "Dockerfile", "", "", "bld_fan", nil,
@@ -89,7 +89,7 @@ func TestAnArchitectureBuildRequiresTheCIPoolAndItsArchitecture(t *testing.T) {
 	}
 	for _, arch := range []string{"amd64", "arm64"} {
 		assertOnThePool(t, getJob(t, k, buildJobName("bld_fan", arch)),
-			map[string]string{ciPool: "true", "kubernetes.io/arch": arch})
+			map[string]string{ciPool: "true", "hanzo.ai/kata-clh": "true", "kubernetes.io/arch": arch})
 	}
 }
 
@@ -104,7 +104,7 @@ func TestATenantBuildRequiresTheCIPool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tenant build: %v", err)
 	}
-	assertOnThePool(t, getJob(t, k, name), map[string]string{ciPool: "true", "kubernetes.io/arch": defaultArch})
+	assertOnThePool(t, getJob(t, k, name), map[string]string{ciPool: "true", "hanzo.ai/kata-clh": "true", "kubernetes.io/arch": defaultArch})
 }
 
 // The index solve names no architecture — it executes nothing and only joins two
@@ -118,7 +118,7 @@ func TestTheArchlessIndexSolveRequiresTheCIPool(t *testing.T) {
 	if _, _, _, err := directBuildResult(s, context.Background(), b); err != nil {
 		t.Fatalf("launching the index: %v", err)
 	}
-	assertOnThePool(t, getJob(t, s.State.k8s, buildJobName(b.ID, indexJobSuffix)), map[string]string{ciPool: "true"})
+	assertOnThePool(t, getJob(t, s.State.k8s, buildJobName(b.ID, indexJobSuffix)), map[string]string{ciPool: "true", "hanzo.ai/kata-clh": "true"})
 }
 
 // The artifact lane cross-compiles, names no architecture, and still requires
@@ -131,5 +131,5 @@ func TestAnArtifactBuildRequiresTheCIPool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("artifact build: %v", err)
 	}
-	assertOnThePool(t, getJob(t, k, name), map[string]string{ciPool: "true"})
+	assertOnThePool(t, getJob(t, k, name), map[string]string{ciPool: "true", "hanzo.ai/kata-clh": "true"})
 }

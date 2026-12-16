@@ -11,8 +11,8 @@ import (
 
 	"hanzo.ai/cloud/k8s"
 
-	"hanzo.ai/cloud/sdk"
 	"github.com/luxfi/log"
+	"hanzo.ai/cloud/sdk"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -23,7 +23,8 @@ func jobService(t *testing.T) *cloud.Service[state] {
 	t.Helper()
 	t.Setenv(runnerImageEnv, "oci.hanzo.ai/hanzoai/git-runner:4")
 	t.Setenv(runnerNamespaceEnv, "hanzo")
-	return runnerService(t, "gvisor", "visor")
+	t.Setenv(runnerRuntimeEnv, "")
+	return runnerService(t, microVMRuntime)
 }
 
 // runnerService is a platform whose cluster installs these runtime classes.
@@ -41,14 +42,17 @@ func runnerService(t *testing.T, classes ...string) *cloud.Service[state] {
 	return &cloud.Service[state]{Log: log.New("test"), Brand: "hanzo", State: state{k8s: fakeK8sRaw(objs...)}}
 }
 
-// A runner runs in visor, and a cluster without visor gets no Job at all — a Job
+// A runner needs Kata. A cluster without it gets no Job at all — a Job
 // naming a missing class gets no pod and holds a runner slot until its deadline.
-func TestARunnerRunsInVisorOrNotAtAll(t *testing.T) {
+func TestARunnerRequiresKata(t *testing.T) {
+	t.Setenv(runnerRuntimeEnv, "")
 	for _, c := range []struct {
 		have []string
 		ok   bool
 	}{
-		{[]string{"gvisor", "visor"}, true},
+		{[]string{"kata-clh"}, true},
+		{[]string{"gvisor", "visor"}, false},
+		{[]string{"microvm"}, false},
 		{[]string{"gvisor"}, false},
 		{nil, false},
 	} {
@@ -59,7 +63,7 @@ func TestARunnerRunsInVisorOrNotAtAll(t *testing.T) {
 		})
 		if !c.ok {
 			if err == nil {
-				t.Fatalf("%v: a cluster without visor must refuse the launch, got Job %q", c.have, name)
+				t.Fatalf("%v: a cluster without kata-clh must refuse the launch, got Job %q", c.have, name)
 			}
 			continue
 		}
@@ -71,8 +75,8 @@ func TestARunnerRunsInVisorOrNotAtAll(t *testing.T) {
 			t.Fatalf("job not created: %v", err)
 		}
 		spec := job.Object["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
-		if spec["runtimeClassName"] != "visor" {
-			t.Fatalf("runtimeClassName %v, want visor", spec["runtimeClassName"])
+		if spec["runtimeClassName"] != "kata-clh" {
+			t.Fatalf("runtimeClassName %v, want kata-clh", spec["runtimeClassName"])
 		}
 	}
 }
@@ -97,7 +101,7 @@ func TestLaunchRendersAForgeRunner(t *testing.T) {
 		t.Fatalf("job not created: %v", err)
 	}
 	spec := job.Object["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
-	if spec["runtimeClassName"] != "visor" {
+	if spec["runtimeClassName"] != "kata-clh" {
 		t.Fatalf("runtimeClassName %v", spec["runtimeClassName"])
 	}
 	c := spec["containers"].([]any)[0].(map[string]any)
@@ -189,8 +193,8 @@ func TestLaunchPlacesAnUnnamedJobOnEitherNode(t *testing.T) {
 		t.Fatalf("job not created: %v", err)
 	}
 	spec := job.Object["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
-	if _, pinned := spec["nodeSelector"]; pinned {
-		t.Fatalf("nodeSelector %v: a job that names no platform runs on either node", spec["nodeSelector"])
+	if sel, _, _ := unstructured.NestedStringMap(spec, "nodeSelector"); len(sel) != 1 || sel["hanzo.ai/kata-clh"] != "true" {
+		t.Fatalf("nodeSelector %v: a job that names no platform runs on either Kata architecture", spec["nodeSelector"])
 	}
 	spread := spec["topologySpreadConstraints"].([]any)[0].(map[string]any)
 	if spread["topologyKey"] != "kubernetes.io/hostname" || spread["maxSkew"] != int64(1) {

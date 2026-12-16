@@ -508,28 +508,16 @@ func recipeEnv(repoURL, ref string, b binarySpec) []any {
 	return append(out, envVar("HOME", "/w"), envVar("GOPATH", "/w/go"), envVar("npm_config_cache", "/w/.npm"), envVar("GOTOOLCHAIN", "auto"))
 }
 
-// confined is the security context of every container in the artifact Job. A
-// recipe runs its own shell in an image it names, on the CI pool beside visor
-// sandboxes and runners, and needs no capability and no setuid transition: the
-// uid it starts as is the uid it keeps, whatever the image ships.
+// confined is shared by the artifact containers and the forge-identity init.
 func confined() map[string]any {
-	return map[string]any{
-		"privileged":               false,
-		"allowPrivilegeEscalation": false,
-		"runAsNonRoot":             true,
-		"capabilities":             map[string]any{"drop": []any{"ALL"}},
-		"seccompProfile":           map[string]any{"type": "RuntimeDefault"},
-	}
+	return hardenedContainerSecurityContext(buildkitUID, buildkitGID)
 }
 
 // artifactJobSpec renders the build: one initContainer per recipe entry (they
 // run in order and share /w) followed by the publisher. The pod is non-root with
 // fsGroup 1000 so the shared emptyDir is writable without any container being
 // root, mounts NO service-account token, and runs in the same isolated namespace
-// and on the same CI pool (placeBuild) as every other build. Unlike the image
-// lane, whose rootless BuildKit needs seccomp and AppArmor unconfined, it runs
-// under the runtime's default seccomp profile, named here because the kubelet
-// applies none by default.
+// and on the same CI pool (placeBuild) as every other build.
 func (k *k8sClient) artifactJobSpec(jobName, org, repoURL, ref, tag, base, putBase string, bins []binarySpec) *unstructured.Unstructured {
 	// [0] PREPARE: the one credentialed container. Everything after it runs with
 	// a ready workspace and an empty environment — the whole reason it exists.
@@ -599,12 +587,8 @@ func (k *k8sClient) artifactJobSpec(jobName, org, repoURL, ref, tag, base, putBa
 					// build gets moved to the front without stopping the others.
 					"priorityClassName":            "hanzo-ci",
 					"automountServiceAccountToken": false,
-					"securityContext": map[string]any{
-						"runAsUser": int64(1000), "runAsGroup": int64(1000),
-						"runAsNonRoot": true, "fsGroup": int64(1000),
-						"seccompProfile": map[string]any{"type": "RuntimeDefault"},
-					},
-					"initContainers": inits,
+					"securityContext":              hardenedPodSecurityContext(buildkitUID, buildkitGID, true),
+					"initContainers":               inits,
 					"containers": []any{map[string]any{
 						"name":            "publish",
 						"image":           publishImage,

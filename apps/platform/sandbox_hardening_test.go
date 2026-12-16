@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +11,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 func mkRuntimeClass(name string) *unstructured.Unstructured {
@@ -21,49 +24,18 @@ func mkRuntimeClass(name string) *unstructured.Unstructured {
 	}}
 }
 
-// assertHardenedPod verifies every strict zero-trust pod and container security
-// invariant required on CI runners, artifact build pods, and warm-builder
-// client pods:
-//   - non-QEMU isolation RuntimeClass (kata-clh / microvm / visor)
-//   - automountServiceAccountToken == false
-//   - hostNetwork == false, hostPID == false, hostIPC == false
-//   - zero hostPath volumes
-//   - pod seccompProfile.type == RuntimeDefault & runAsNonRoot == true
-//   - every container & initContainer has:
-//     privileged == false, allowPrivilegeEscalation == false, runAsNonRoot == true,
-//     capabilities.drop == ["ALL"], seccompProfile.type == "RuntimeDefault"
+// Every runner, daemon, client, artifact and companion must use the same
+// confinement policy, including BuildKit when it runs as an init container.
 func assertHardenedPod(t *testing.T, label string, job *unstructured.Unstructured, wantRuntime string) {
-	t.Helper()
-	assertSandboxPod(t, label, job, wantRuntime, false)
-}
-
-// assertHardenedBuildKitPod verifies the rootless BuildKit security posture
-// inside a mandatory non-QEMU sandbox (kata-clh / microvm / visor):
-//   - mandatory non-QEMU isolation RuntimeClass, automountServiceAccountToken == false,
-//     hostNetwork/hostPID/hostIPC == false, zero hostPath volumes
-//   - buildkit container ONLY: privileged == false, runAsNonRoot == true,
-//     runAsUser/runAsGroup == 1000, seccompProfile == Unconfined,
-//     appArmorProfile == Unconfined, allowPrivilegeEscalation unset (for
-//     rootlesskit newuidmap over virtiofs --xattr inside kata-clh)
-//   - every companion container/initContainer (forge-identity, push/crane):
-//     strict allowPrivilegeEscalation == false, capabilities.drop == ["ALL"],
-//     seccompProfile.type == "RuntimeDefault"
-func assertHardenedBuildKitPod(t *testing.T, label string, job *unstructured.Unstructured, wantRuntime string) {
-	t.Helper()
-	assertSandboxPod(t, label, job, wantRuntime, true)
-}
-
-func assertSandboxPod(t *testing.T, label string, job *unstructured.Unstructured, wantRuntime string, buildkitRootless bool) {
 	t.Helper()
 	pod := podSpec(job.Object)
 
 	rc, _ := pod["runtimeClassName"].(string)
-	if wantRuntime != "" {
-		if rc != wantRuntime {
-			t.Errorf("%s: runtimeClassName = %q, want %q", label, rc, wantRuntime)
-		}
-	} else if _, err := validateSandboxRuntime(rc); err != nil {
-		t.Errorf("%s: invalid runtimeClassName %q: %v", label, rc, err)
+	if rc != "kata-clh" || rc != wantRuntime {
+		t.Errorf("%s: runtimeClassName = %q, want kata-clh", label, rc)
+	}
+	if sel, _, _ := unstructured.NestedString(pod, "nodeSelector", "hanzo.ai/kata-clh"); sel != "true" {
+		t.Errorf("%s: expected required Kata node label, got %q", label, sel)
 	}
 
 	if auto, found, _ := unstructured.NestedBool(pod, "automountServiceAccountToken"); !found || auto {
@@ -85,17 +57,18 @@ func assertSandboxPod(t *testing.T, label string, job *unstructured.Unstructured
 	if nonRoot, found, _ := unstructured.NestedBool(pod, "securityContext", "runAsNonRoot"); !found || !nonRoot {
 		t.Errorf("%s: pod securityContext.runAsNonRoot = %v (found=%v), want true", label, nonRoot, found)
 	}
-	wantPodSeccomp := "RuntimeDefault"
-	if buildkitRootless {
-		wantPodSeccomp = "Unconfined"
+	checkProfiles := func(name string, parent map[string]any) {
+		for _, field := range []string{"seccompProfile", "appArmorProfile"} {
+			if got, _, _ := unstructured.NestedString(parent, "securityContext", field, "type"); got != "RuntimeDefault" {
+				t.Errorf("%s/%s: %s.type = %q, want RuntimeDefault", label, name, field, got)
+			}
+		}
 	}
-	if sp, _, _ := unstructured.NestedString(pod, "securityContext", "seccompProfile", "type"); sp != wantPodSeccomp {
-		t.Errorf("%s: pod securityContext.seccompProfile.type = %q, want %s", label, sp, wantPodSeccomp)
-	}
+	checkProfiles("pod", pod)
 	if ann, _, _ := unstructured.NestedStringMap(job.Object, "spec", "template", "metadata", "annotations"); ann != nil {
 		for k, v := range ann {
-			if strings.Contains(strings.ToLower(k), "apparmor") && strings.EqualFold(v, "unconfined") {
-				t.Errorf("%s: forbidden unconfined AppArmor annotation %s=%s", label, k, v)
+			if (strings.Contains(strings.ToLower(k), "apparmor") || strings.Contains(strings.ToLower(k), "seccomp")) && strings.EqualFold(v, "unconfined") {
+				t.Errorf("%s: forbidden unconfined annotation %s=%s", label, k, v)
 			}
 		}
 	}
@@ -114,23 +87,19 @@ func assertSandboxPod(t *testing.T, label string, job *unstructured.Unstructured
 		if nonRoot, found, _ := unstructured.NestedBool(sc, "runAsNonRoot"); !found || !nonRoot {
 			t.Errorf("%s/%s(%s): runAsNonRoot = %v (found=%v), want true", label, kind, cname, nonRoot, found)
 		}
-		if buildkitRootless && cname == "buildkit" {
+		if cname == "buildkit" {
 			if uid, found, _ := unstructured.NestedInt64(sc, "runAsUser"); !found || uid != buildkitUID {
 				t.Errorf("%s/%s(%s): runAsUser = %d (found=%v), want %d", label, kind, cname, uid, found, buildkitUID)
 			}
 			if gid, found, _ := unstructured.NestedInt64(sc, "runAsGroup"); !found || gid != buildkitGID {
 				t.Errorf("%s/%s(%s): runAsGroup = %d (found=%v), want %d", label, kind, cname, gid, found, buildkitGID)
 			}
-			if sp, _, _ := unstructured.NestedString(sc, "seccompProfile", "type"); sp != "Unconfined" {
-				t.Errorf("%s/%s(%s): seccompProfile.type = %q, want Unconfined", label, kind, cname, sp)
+			envs, _, _ := unstructured.NestedSlice(c, "env")
+			for _, env := range envs {
+				if env.(map[string]any)["name"] == "BUILDKITD_FLAGS" {
+					t.Errorf("%s: buildkit daemon flags must not disable process isolation", label)
+				}
 			}
-			if aa, _, _ := unstructured.NestedString(sc, "appArmorProfile", "type"); aa != "Unconfined" {
-				t.Errorf("%s/%s(%s): appArmorProfile.type = %q, want Unconfined", label, kind, cname, aa)
-			}
-			if _, found, _ := unstructured.NestedBool(sc, "allowPrivilegeEscalation"); found {
-				t.Errorf("%s/%s(%s): allowPrivilegeEscalation must be unset for rootlesskit newuidmap inside kata-clh", label, kind, cname)
-			}
-			return
 		}
 		if ape, found, _ := unstructured.NestedBool(sc, "allowPrivilegeEscalation"); !found || ape {
 			t.Errorf("%s/%s(%s): allowPrivilegeEscalation = %v (found=%v), want false", label, kind, cname, ape, found)
@@ -138,9 +107,10 @@ func assertSandboxPod(t *testing.T, label string, job *unstructured.Unstructured
 		if drop, _, _ := unstructured.NestedStringSlice(sc, "capabilities", "drop"); !slices.Equal(drop, []string{"ALL"}) {
 			t.Errorf("%s/%s(%s): capabilities.drop = %v, want [ALL]", label, kind, cname, drop)
 		}
-		if sp, _, _ := unstructured.NestedString(sc, "seccompProfile", "type"); sp != "RuntimeDefault" {
-			t.Errorf("%s/%s(%s): seccompProfile.type = %q, want RuntimeDefault", label, kind, cname, sp)
+		if _, added, _ := unstructured.NestedFieldNoCopy(sc, "capabilities", "add"); added {
+			t.Errorf("%s/%s(%s): capabilities must not be added", label, kind, cname)
 		}
+		checkProfiles(cname, c)
 	}
 	if inits, _, _ := unstructured.NestedSlice(pod, "initContainers"); len(inits) > 0 {
 		for _, ic := range inits {
@@ -153,6 +123,9 @@ func assertSandboxPod(t *testing.T, label string, job *unstructured.Unstructured
 	}
 	for _, c := range cs {
 		checkContainer("container", c)
+	}
+	if es, _, _ := unstructured.NestedSlice(pod, "ephemeralContainers"); len(es) != 0 {
+		t.Errorf("%s: unexpected ephemeral containers", label)
 	}
 }
 
@@ -187,30 +160,12 @@ func TestCIRunnerPodHardeningAndFactoryPrefix(t *testing.T) {
 			wantRunnerLb: "forge",
 		},
 		{
-			name:         "microvm alias selected ahead of visor",
-			provider:     "factory",
-			wantPrefix:   "runner-factory-",
-			classes:      []string{"visor", "microvm"},
-			wantRuntime:  "microvm",
-			labels:       []string{"linux-amd64"},
-			wantRunnerLb: "factory",
-		},
-		{
-			name:         "visor-only cluster degrades cleanly to visor",
-			provider:     "factory",
-			wantPrefix:   "runner-factory-",
-			classes:      []string{"visor"},
-			wantRuntime:  "visor",
-			labels:       []string{"linux-amd64"},
-			wantRunnerLb: "factory",
-		},
-		{
-			name:         "explicit CLOUD_RUNNER_RUNTIME_CLASS=visor honored on non-KVM pool",
+			name:         "github provider uses explicitly required Kata class",
 			provider:     "github",
 			wantPrefix:   "runner-github-",
 			classes:      []string{"kata-clh", "visor"},
-			envOverride:  "visor",
-			wantRuntime:  "visor",
+			envOverride:  "kata-clh",
+			wantRuntime:  "kata-clh",
 			labels:       []string{"hanzo-build-linux-amd64"},
 			wantRunnerLb: "github",
 		},
@@ -255,7 +210,7 @@ func TestBuildKitAndArtifactPodHardening(t *testing.T) {
 		k := fakeK8s()
 		job := k.buildJobSpec(estate, "pf-runner-est", "bld_est", "hanzo", "runner", "push-hanzoai", "",
 			[]any{"buildctl-daemonless.sh", "build"}, defaultArch, nil)
-		assertHardenedBuildKitPod(t, "estate-buildkit", job, microVMRuntime)
+		assertHardenedPod(t, "estate-buildkit", job, microVMRuntime)
 	})
 
 	t.Run("estate buildkit with native IAM forge-identity initContainer", func(t *testing.T) {
@@ -265,7 +220,7 @@ func TestBuildKitAndArtifactPodHardening(t *testing.T) {
 		k := fakeK8s()
 		job := k.buildJobSpec(estate, "pf-runner-iam", "bld_iam", "hanzo", "runner", "push-hanzoai", "",
 			[]any{"buildctl-daemonless.sh", "build"}, defaultArch, nil)
-		assertHardenedBuildKitPod(t, "estate-buildkit-iam", job, microVMRuntime)
+		assertHardenedPod(t, "estate-buildkit-iam", job, microVMRuntime)
 		// Ensure projected SA token volume is mounted ONLY in forge-identity, NEVER in buildkit.
 		buildCtr := podSpec(job.Object)["containers"].([]any)[0].(map[string]any)
 		for _, vm := range buildCtr["volumeMounts"].([]any) {
@@ -280,7 +235,7 @@ func TestBuildKitAndArtifactPodHardening(t *testing.T) {
 		k := fakeK8s()
 		job := k.buildJobSpec(customer, "pf-runner-cust", "bld_cust", "acme", "app", "push-hanzoai",
 			"ghcr.io/hanzoai/app:v1", []any{"buildctl-daemonless.sh", "build"}, defaultArch, nil)
-		assertHardenedBuildKitPod(t, "customer-buildkit", job, microVMRuntime)
+		assertHardenedPod(t, "customer-buildkit", job, microVMRuntime)
 	})
 
 	t.Run("warm-builder client spec", func(t *testing.T) {
@@ -301,7 +256,7 @@ func TestBuildKitAndArtifactPodHardening(t *testing.T) {
 		assertHardenedPod(t, "artifact-build", job, microVMRuntime)
 	})
 
-	t.Run("launchDirectBuild microVM-first resolution and visor fallback", func(t *testing.T) {
+	t.Run("launchDirectBuild requires kata-clh", func(t *testing.T) {
 		for _, tc := range []struct {
 			name        string
 			classes     []runtime.Object
@@ -310,8 +265,11 @@ func TestBuildKitAndArtifactPodHardening(t *testing.T) {
 			wantErr     bool
 		}{
 			{"prefers kata-clh over visor", []runtime.Object{mkRuntimeClass("visor"), mkRuntimeClass("kata-clh")}, "", "kata-clh", false},
-			{"falls back to visor when only visor installed", []runtime.Object{mkRuntimeClass("visor")}, "", "visor", false},
-			{"honors explicit CLOUD_BUILD_RUNTIME_CLASS=microvm", []runtime.Object{mkRuntimeClass("microvm"), mkRuntimeClass("visor")}, "microvm", "microvm", false},
+			{"refuses visor only", []runtime.Object{mkRuntimeClass("visor")}, "", "", true},
+			{"refuses microvm alias only", []runtime.Object{mkRuntimeClass("microvm")}, "", "", true},
+			{"refuses explicit visor even when available", []runtime.Object{mkRuntimeClass("visor"), mkRuntimeClass("kata-clh")}, "visor", "", true},
+			{"refuses explicit microvm alias", []runtime.Object{mkRuntimeClass("microvm"), mkRuntimeClass("kata-clh")}, "microvm", "", true},
+			{"accepts explicit kata-clh", []runtime.Object{mkRuntimeClass("kata-clh")}, "kata-clh", "kata-clh", false},
 			{"refuses launch when no sandbox runtime installed", nil, "", "", true},
 			{"refuses forbidden runc override", []runtime.Object{mkRuntimeClass("visor")}, "runc", "", true},
 			{"refuses forbidden qemu override", []runtime.Object{mkRuntimeClass("visor")}, "kata-qemu", "", true},
@@ -335,7 +293,7 @@ func TestBuildKitAndArtifactPodHardening(t *testing.T) {
 				if err != nil {
 					t.Fatalf("get job: %v", err)
 				}
-				assertHardenedBuildKitPod(t, tc.name, job, tc.wantRuntime)
+				assertHardenedPod(t, tc.name, job, tc.wantRuntime)
 			})
 		}
 	})
@@ -343,15 +301,65 @@ func TestBuildKitAndArtifactPodHardening(t *testing.T) {
 
 func TestSandboxRuntimeRejectsUnprotectedAndQEMU(t *testing.T) {
 	ctx := context.Background()
-	for _, bad := range []string{"runc", "default", "default-runc", "qemu", "kata-qemu", "gvisor", "unknown"} {
+	for _, bad := range []string{"runc", "default", "default-runc", "qemu", "kata-qemu", "gvisor", "visor", "microvm", "unknown"} {
 		t.Run("runner/"+bad, func(t *testing.T) {
 			t.Setenv(runnerRuntimeEnv, bad)
-			s := runnerService(t, "kata-clh", "visor", bad)
+			s := runnerService(t, "kata-clh", bad)
 			if _, err := launch(s, ctx, cloud.JobEvent{
 				Org: "hanzo", Provider: "factory", Repo: "hanzoai/cloud", ID: 123,
 				Labels: []string{"linux-amd64"}, URL: "https://factory.hanzo.ai", Token: "tok",
 			}); err == nil {
 				t.Fatalf("runner launch accepted forbidden runtime %q", bad)
+			}
+		})
+	}
+}
+
+// An operator may misconfigure the handler even when the class name is right.
+// Never create a Job or credential on any of these failures.
+func TestSandboxRuntimeFailsClosedBeforeCreation(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		handler     string
+		lookupFails bool
+	}{
+		{"wrong handler", "runc", false},
+		{"unavailable API", "kata-clh", true},
+		{"missing handler", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			t.Setenv(buildRuntimeEnv, "")
+			t.Setenv(runnerRuntimeEnv, "")
+			s := runnerService(t)
+			rc := mkRuntimeClass("kata-clh")
+			if tc.handler == "" {
+				delete(rc.Object, "handler")
+			} else {
+				rc.Object["handler"] = tc.handler
+			}
+			k := fakeK8sRaw(rc, mkRuntimeClass("visor"), mkRuntimeClass("microvm"))
+			s.State.k8s = k
+			dyn := k.dyn.(*dynamicfake.FakeDynamicClient)
+			if tc.lookupFails {
+				dyn.PrependReactor("get", "runtimeclasses", func(clienttesting.Action) (bool, runtime.Object, error) {
+					return true, nil, errors.New("runtimeclass lookup failed")
+				})
+			}
+			if _, err := launch(s, ctx, cloud.JobEvent{
+				Org: "hanzo", Provider: "factory", Repo: "hanzoai/cloud", ID: 123,
+				Labels: []string{"linux-amd64"}, URL: "https://factory.hanzo.ai", Token: "tok",
+			}); err == nil || !strings.Contains(err.Error(), "RuntimeClass") {
+				t.Fatalf("runner must reject an unverifiable class, got %v", err)
+			}
+			if _, err := k.launchDirectBuild(ctx, estate, "hanzo", "", "https://github.com/hanzoai/app", "main",
+				"ghcr.io/hanzoai/app:v1", "Dockerfile", "", "", "bld_sec", nil, nil); err == nil || !strings.Contains(err.Error(), "RuntimeClass") {
+				t.Fatalf("build must reject an unverifiable class, got %v", err)
+			}
+			for _, a := range dyn.Actions() {
+				if a.GetVerb() == "create" && (a.GetResource().Resource == "jobs" || a.GetResource().Resource == "secrets") {
+					t.Errorf("unexpected creation of %s", a.GetResource().Resource)
+				}
 			}
 		})
 	}

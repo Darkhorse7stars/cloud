@@ -11,10 +11,10 @@ import (
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk"
-	"zap-proto.io/zip"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"zap-proto.io/zip"
 )
 
 // job.go — a queued workflow job becomes one runner.
@@ -226,9 +226,7 @@ func exposeJob() {
 		zip.WithSummary("Run one queued workflow job on a runner that lives for it"))
 }
 
-// runnerRuntime resolves the non-QEMU isolation boundary for a CI runner pod
-// (microVM-first: kata-clh / microvm over KVM, falling back to visor only when
-// hardware virtualization is unavailable; never unprotected runc or QEMU).
+// runnerRuntimeClass checks the same Kata handler required for build Jobs.
 func runnerRuntimeClass(ctx context.Context, k *k8sClient) (string, error) {
 	rc, err := resolveSandboxRuntime(ctx, k, runnerRuntimeEnv)
 	if err != nil {
@@ -293,8 +291,8 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 	}
 	// One delivery becomes one runner, and a runner's memory is its node's — so a
 	// busy afternoon on a big repo was seven runners for one repository and twelve
-	// across the cluster, 9-10 GB apiece as kata microVMs (they run under visor
-	// now), until the kernel began killing processes. Nothing bounded it: the
+	// across the cluster, 9-10 GB apiece as Kata microVMs, until the kernel
+	// began killing processes. Nothing bounded it: the
 	// build path counts its Jobs before starting another and this path did not.
 	//
 	// A refused job stays queued, and the queue loop starts it once a slot frees.
@@ -441,8 +439,7 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 						"image":           image,
 						"env":             env,
 						"securityContext": hardenedContainerSecurityContext(runnerUID, runnerGID),
-						// The request admits the job; the limit caps it. gVisor reserves
-						// neither at boot.
+						// The request admits the job and the limit caps it.
 						//
 						// Disk is declared for the reason the build Job declares it. A
 						// runner with no ephemeral-storage request is best-effort for disk:
@@ -458,16 +455,14 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 		},
 	}}
 	pod := podSpec(job.Object)
-	selector := map[string]any{}
+	selector := map[string]any{microVMNodeLabel: "true"}
 	if arch != "" {
 		selector["kubernetes.io/arch"] = arch
 	}
 	if class == xlClass {
 		selector[classLabel] = xlClass
 	}
-	if len(selector) > 0 {
-		pod["nodeSelector"] = selector
-	}
+	pod["nodeSelector"] = selector
 	k8s.AvoidPressure(pod)
 	created, err := k.dyn.Resource(jobsGVR).Namespace(ns).Create(ctx, job, metav1.CreateOptions{})
 	if err != nil {

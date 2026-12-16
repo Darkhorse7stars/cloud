@@ -254,22 +254,15 @@ func onBuilder(cmd []any, builder, ns string) []any {
 //
 // What a solve needs from its pod stays: the argv, the registry credential and
 // the build secrets, each still read here and served to the daemon over the
-// session. What a daemon needs goes: the rootless sandbox and its unconfined
-// profiles, the state volume, the object-store key (a builder keeps its own
-// cache) and the CPU, which the builder holds. The pod carries builderLabel and
+// session. Drop the state volume and object-store key, and reduce CPU requests
+// because the builder holds the cache and does the work. The pod carries builderLabel and
 // nothing else, so it reaches the builder and not the object store.
 func asClient(job *unstructured.Unstructured, builder string) {
 	job.Object["metadata"].(map[string]any)["labels"].(map[string]any)[builderLabel] = builder
 	tpl := job.Object["spec"].(map[string]any)["template"].(map[string]any)
 	tpl["metadata"] = map[string]any{"labels": map[string]any{builderLabel: builder}}
 	pod := podSpec(job.Object)
-	pod["securityContext"] = map[string]any{
-		"runAsUser":      int64(1000),
-		"runAsGroup":     int64(1000),
-		"runAsNonRoot":   true,
-		"fsGroup":        int64(1000),
-		"seccompProfile": map[string]any{"type": "RuntimeDefault"},
-	}
+	pod["securityContext"] = hardenedPodSecurityContext(buildkitUID, buildkitGID, true)
 	pod["volumes"] = append(slices.DeleteFunc(pod["volumes"].([]any), named("buildkitd")), map[string]any{
 		"name": "certs",
 		// 0440 with fsGroup 1000: the files are root's, and the group bit is what
@@ -291,19 +284,10 @@ func asClient(job *unstructured.Unstructured, builder string) {
 		"requests": map[string]any{"cpu": "100m", "memory": "128Mi", "ephemeral-storage": "64Mi"},
 		"limits":   map[string]any{"cpu": "1", "memory": "512Mi", "ephemeral-storage": "1Gi"},
 	}
-	// It runs no daemon and unshares nothing, so it takes every restriction the
-	// rootless daemon cannot. buildctl writes no file (measured under a read-only
-	// root with strace: no open for write).
-	c["securityContext"] = map[string]any{
-		"privileged":               false,
-		"runAsUser":                int64(1000),
-		"runAsGroup":               int64(1000),
-		"runAsNonRoot":             true,
-		"allowPrivilegeEscalation": false,
-		"readOnlyRootFilesystem":   true,
-		"capabilities":             map[string]any{"drop": []any{"ALL"}},
-		"seccompProfile":           map[string]any{"type": "RuntimeDefault"},
-	}
+	// A client needs no writable root filesystem.
+	sc := hardenedContainerSecurityContext(buildkitUID, buildkitGID)
+	sc["readOnlyRootFilesystem"] = true
+	c["securityContext"] = sc
 }
 
 // named matches a volume or a mount by name.

@@ -126,7 +126,7 @@ const memberLabel = "hanzo.ai/member"
 // the maximum number of live runner Jobs. Unlike builds this is not per org: a
 // runner's memory is its node's, so the resource it exhausts is the node and
 // every tenant shares it. Twelve were live here at once, 9-10 GB apiece as kata
-// microVMs (they run under visor now), and the kernel started killing
+// microVMs, and the kernel started killing
 // processes. The job path maps it to HTTP 429.
 var errTooManyRunners = fmt.Errorf("platform: too many concurrent runners on this cluster: %w", cloud.ErrRunnerCapacity)
 
@@ -1483,8 +1483,8 @@ func inEstate(org string) bool {
 type lane int
 
 const (
-	// customer is every build the estate's staff did not ask for. Its RUN steps
-	// share buildkitd's user and PID namespaces (buildJobSpec), so nothing the
+	// customer is every build the estate's staff did not ask for. Assume that
+	// a RUN step can reach its solve process, so nothing the
 	// solve's container holds is kept from them: the container holds no fabric
 	// credential and no registry credential, the image leaves it as an OCI layout
 	// on a volume, and a separate container that runs no customer code pushes it
@@ -1517,12 +1517,9 @@ func laneOf(org string, staff bool) lane {
 // can mount it (`RUN --mount=type=secret,id=REGISTRY_TOKEN cat
 // /run/secrets/REGISTRY_TOKEN`), and buildkit presents GIT_AUTH_TOKEN to any git
 // source the Dockerfile names. So the fabric's credentials go to an estate build
-// only. A customer's build is handed neither the declaration nor the env var:
-// buildkitd runs with --oci-worker-no-process-sandbox, which buildkit documents
-// as letting a build step signal and, seccomp permitting, ptrace the daemon's
-// processes, so an env var the solve never declared is still not one to leave
-// in the pod. A customer that needs the estate's private packages is not served
-// by this credential.
+// only. A customer's solve receives no fabric credentials, even as undeclared
+// environment variables. Keep the credential boundary independent of process
+// isolation inside the guest.
 //
 // Within the estate, the forge's git credential goes to the forge and nowhere
 // else. buildkit presents GIT_AUTH_TOKEN to whatever host the git CONTEXT names,
@@ -1553,10 +1550,9 @@ func solveSecrets(l lane, buildCtx string, github bool) []solveSecret {
 	return out
 }
 
-// buildkitRootlessImage is the UNPRIVILEGED buildkit variant. The build Job runs
-// it rootless (uid 1000, no privileged, process sandbox disabled) so a hostile
-// Dockerfile has no host-root / device / privileged-syscall surface to escape
-// from (H2). It is a public image on Docker Hub — no pull secret needed.
+// buildkitRootlessImage runs as uid 1000 inside Kata. If the guest cannot
+// support the rootless worker under the required profiles, the build must fail.
+// Keep the worker process sandbox enabled and never relax these settings on retry.
 //
 // v0.26 takes a tag that moved under a kept checkout (moby/buildkit#6259); older
 // ones fail the fetch. universe's warm builder runs the same release.
@@ -1621,15 +1617,9 @@ func buildPushSecret(image string) (string, error) {
 // and zero-trust hardened (H2):
 //
 //   - moby/buildkit:*-rootless as uid/gid 1000, runAsNonRoot=true, privileged=false,
-//     hostNetwork/hostPID/hostIPC=false, and a mandatory non-QEMU sandbox
-//     RuntimeClass (microVM-first: kata-clh / microvm over KVM, falling back to
-//     visor only when hardware virtualization is unavailable; never unprotected
-//     runc). On the buildkit container itself, seccompProfile/appArmorProfile are
-//     Unconfined and allowPrivilegeEscalation/default caps are left unset so
-//     rootlesskit's newuidmap file capabilities work over virtiofs (--xattr)
-//     inside the KVM microVM (verified by live kata-clh canary). All companion
-//     containers (forge-identity, crane push) enforce strict RuntimeDefault +
-//     allowPrivilegeEscalation=false + capabilities.drop=["ALL"].
+//     hostNetwork/hostPID/hostIPC=false. Every pod requires kata-clh. BuildKit
+//     and its companions run with RuntimeDefault seccomp and AppArmor profiles,
+//     no privilege escalation, and all capabilities dropped.
 //   - pushSecret is the caller-resolved push credential for push's registry
 //     namespace (push-<namespace>), mounted read-only as the only registry
 //     credential in the pod. It writes that WHOLE namespace — push-hanzoai
@@ -1707,10 +1697,7 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 					// build gets moved to the front without stopping the others.
 					"priorityClassName":            "hanzo-ci",
 					"automountServiceAccountToken": false,
-					// Pod-level: run as the non-root buildkit user inside the mandatory
-					// microVM/visor sandbox with Unconfined seccomp so rootlesskit can
-					// create user/mount namespaces inside the guest kernel.
-					"securityContext": buildkitRootlessPodSecurityContext(),
+					"securityContext":              hardenedPodSecurityContext(buildkitUID, buildkitGID, false),
 					"containers": []any{map[string]any{
 						"name":    "buildkit",
 						"image":   buildkitRootlessImage,
@@ -1718,15 +1705,6 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 						// A failed solve's log tail becomes its termination message,
 						// which is where jobReason reads why the build failed.
 						"terminationMessagePolicy": "FallbackToLogsOnError",
-						// Rootless (user-namespaced) — NOT privileged. This is the documented
-						// moby/buildkit rootless posture for Kubernetes: no host root, no
-						// device access; the build is confined to uid 1000 and its sub-uid
-						// range. allowPrivilegeEscalation and the default capability set are
-						// LEFT at the k8s defaults on purpose — rootlesskit's setuid
-						// newuidmap/newgidmap (which set up the sub-uid mapping) require them;
-						// dropping ALL caps or setting no-new-privs breaks the user-namespace
-						// setup (proven by an on-cluster canary). The isolation win over the
-						// previous privileged=true is already decisive.
 						// A build's working set is DISK: the git clone, the module cache,
 						// 112 plugin binaries, the exported layer cache. With no request the
 						// pod is best-effort for ephemeral-storage, so the scheduler will
@@ -1775,14 +1753,9 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 							"requests": map[string]any{"cpu": "2", "memory": "4Gi", "ephemeral-storage": "12Gi"},
 							"limits":   map[string]any{"cpu": "8", "memory": "16Gi", "ephemeral-storage": "80Gi"},
 						},
-						"securityContext": buildkitRootlessContainerSecurityContext(),
-						"env": []any{
-							// --oci-worker-no-process-sandbox lets buildkitd run rootless with
-							// no privileged process sandbox (it user-namespaces the build).
-							map[string]any{"name": "BUILDKITD_FLAGS", "value": "--oci-worker-no-process-sandbox"},
-							// The registry credential and the object-store cache credential
-							// are added below, ESTATE ONLY.
-						},
+						"securityContext": hardenedContainerSecurityContext(buildkitUID, buildkitGID),
+						// Credentials are added below only for authorized builds.
+						"env": []any{},
 						"volumeMounts": []any{
 							// Rootless buildkitd state (worker cache + snapshots) under the
 							// buildkit user's home — a writable emptyDir, required rootless.
@@ -1843,11 +1816,8 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 		declared = handSecret(c, declared, s)
 	}
 	// The object-store cache credential (artifact-s3) is the object store's ADMIN
-	// key, and buildkitd holds it in its process environment. The image lane runs
-	// buildkitd rootless with --oci-worker-no-process-sandbox under seccomp
-	// Unconfined, so a build step shares the daemon's namespaces and can read its
-	// /proc/<pid>/environ — a customer's Dockerfile would walk off with the admin
-	// key. So it is handed to an ESTATE build only, whose Dockerfile is the
+	// key. Even with process isolation enabled, never expose that key to
+	// customer code. It is available only to an ESTATE build, whose Dockerfile is the
 	// fabric's own. The credential is optional (absent ⇒ a cache miss, never a
 	// failed build), and the S3 cache backend is selected by
 	// BUILD_CACHE_S3_ENDPOINT (cacheArgs). The scoped fix is a bucket-read-only
@@ -1896,12 +1866,9 @@ func podLabels(l lane) map[string]any {
 // customerJob is a customer build's Job: BUILD and PUSH in two containers that
 // never run at the same time and share nothing but the export volume.
 //
-// The solve runs rootless buildkitd with --oci-worker-no-process-sandbox under
-// seccomp Unconfined, so a RUN step shares the daemon's user and PID namespaces
-// and uid, and can read /proc/<buildkitd>/root and /proc/<buildkitd>/environ:
-// whatever the solve's container holds, the customer's Dockerfile holds. So that
-// container holds nothing of the fabric's. It is an INIT container with no
-// registry credential, no DOCKER_CONFIG and no build secret of the fabric's (a
+// Treat anything held in the solve's container as accessible to the customer's
+// Dockerfile, independently of the worker sandbox. The solve runs as an init
+// container with no registry credential, DOCKER_CONFIG or fabric secrets (a
 // private GitHub repository's build holds its own one-repository read token,
 // checkout.go), it pulls only what is public, and it ends by writing the image as
 // an OCI layout onto the export volume (customerExport).
@@ -2002,11 +1969,11 @@ const ciPool = "hanzo.ai/visor"
 // And never on a node under disk pressure (k8s.AvoidPressure): a build writes its
 // layers to the node's disk.
 func placeBuild(pod map[string]any, arch string) {
-	pod["runtimeClassName"] = defaultBuildRuntime()
+	pod["runtimeClassName"] = microVMRuntime
 	pod["hostNetwork"] = false
 	pod["hostPID"] = false
 	pod["hostIPC"] = false
-	selector := map[string]any{ciPool: "true"}
+	selector := map[string]any{ciPool: "true", microVMNodeLabel: "true"}
 	if arch != "" {
 		selector["kubernetes.io/arch"] = arch
 	}
