@@ -159,6 +159,8 @@ func (e *engine) handle(ctx context.Context, tx *sql.Tx, org, route string, para
 		return handleAddInvestment(ctx, tx, org, id, body)
 	case "captable":
 		return handleSummary(ctx, tx, org)
+	case "ledger":
+		return handleLedger(ctx, tx, org)
 	default:
 		return notFoundResp("route not found")
 	}
@@ -474,16 +476,19 @@ func handleDeleteStakeholder(ctx context.Context, tx *sql.Tx, org, id string) (*
 		return notFoundResp("stakeholder not found")
 	}
 
-	var shareCount, optionCount int64
+	var held int64
 	if err := tx.QueryRowContext(ctx, `
 		SELECT
-		  (SELECT COUNT(*) FROM share WHERE company_id = $1 AND stakeholder_id = $2),
-		  (SELECT COUNT(*) FROM option WHERE company_id = $3 AND stakeholder_id = $4)`,
-		org, id, org, id).Scan(&shareCount, &optionCount); err != nil {
+		  (SELECT COUNT(*) FROM share WHERE company_id = $1 AND stakeholder_id = $2) +
+		  (SELECT COUNT(*) FROM option WHERE company_id = $3 AND stakeholder_id = $4) +
+		  (SELECT COUNT(*) FROM safe WHERE company_id = $5 AND stakeholder_id = $6) +
+		  (SELECT COUNT(*) FROM convertible_note WHERE company_id = $7 AND stakeholder_id = $8) +
+		  (SELECT COUNT(*) FROM investment WHERE company_id = $9 AND stakeholder_id = $10)`,
+		org, id, org, id, org, id, org, id, org, id).Scan(&held); err != nil {
 		return nil, err
 	}
-	if shareCount > 0 || optionCount > 0 {
-		return validationResp("Cannot delete stakeholder with existing shares or options")
+	if held > 0 {
+		return validationResp("Cannot delete stakeholder with existing shares, options, SAFEs, notes or investments")
 	}
 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM stakeholder WHERE id = $1 AND company_id = $2`, id, org); err != nil {
@@ -883,15 +888,22 @@ func handleTransferShares(ctx context.Context, tx *sql.Tx, org string, body any)
 	shareID := v.reqString(obj, "shareId")
 	toStakeholderID := v.reqString(obj, "toStakeholderId")
 	qty := v.optInt(obj, "quantity")
+	price := v.optNum(obj, "pricePerShare", 0)
 	if !v.ok() {
 		return validationResp(v.errs...)
 	}
 	certID := optNullableString(obj, "certificateId")
-	if err := checkText(shareID, toStakeholderID, certID); err != nil {
+	date := todayUTC()
+	if d := optDateString(obj, "date"); d != nil && strings.TrimSpace(*d) != "" {
+		date = *d
+	}
+	if err := checkText(shareID, toStakeholderID, certID, date); err != nil {
 		return nil, err
 	}
 
 	var src struct {
+		certificateID string
+		stakeholderID string
 		shareClassID  string
 		status        string
 		quantity      int64
@@ -905,13 +917,13 @@ func handleTransferShares(ctx context.Context, tx *sql.Tx, org string, body any)
 		boardDate     sql.NullString
 	}
 	err := tx.QueryRowContext(ctx, `
-		SELECT share_class_id, status, quantity, price_per_share, cliff_years,
-		       vesting_years, company_legends, issue_date, rule144_date,
-		       vesting_start_date, board_approval_date
+		SELECT certificate_id, stakeholder_id, share_class_id, status, quantity,
+		       price_per_share, cliff_years, vesting_years, company_legends, issue_date,
+		       rule144_date, vesting_start_date, board_approval_date
 		FROM share
 		WHERE id = $1 AND company_id = $2`, shareID, org).Scan(
-		&src.shareClassID, &src.status, &src.quantity, &src.pricePerShare,
-		&src.cliffYears, &src.vestingYears, &src.legends, &src.issueDate,
+		&src.certificateID, &src.stakeholderID, &src.shareClassID, &src.status, &src.quantity,
+		&src.pricePerShare, &src.cliffYears, &src.vestingYears, &src.legends, &src.issueDate,
 		&src.rule144Date, &src.vestingStart, &src.boardDate,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -928,6 +940,12 @@ func handleTransferShares(ctx context.Context, tx *sql.Tx, org string, body any)
 	if !ok {
 		return validationResp("toStakeholderId not found")
 	}
+	if toStakeholderID == src.stakeholderID {
+		return validationResp("toStakeholderId already holds this certificate")
+	}
+	if price == nil {
+		price = nullFloatPtr(src.pricePerShare)
+	}
 
 	now := time.Now().UnixMilli()
 	if qty == nil || *qty == src.quantity {
@@ -936,6 +954,13 @@ func handleTransferShares(ctx context.Context, tx *sql.Tx, org string, body any)
 			UPDATE share SET stakeholder_id = $1, updated_at = $2
 			WHERE id = $3 AND company_id = $4`,
 			toStakeholderID, now, shareID, org); err != nil {
+			return nil, err
+		}
+		if err := recordTransfer(ctx, tx, org, transfer{
+			shareID: shareID, newShareID: shareID, certificate: src.certificateID,
+			fromID: src.stakeholderID, toID: toStakeholderID, shareClassID: src.shareClassID,
+			quantity: src.quantity, price: price, date: date,
+		}); err != nil {
 			return nil, err
 		}
 		return jsonResponse(http.StatusOK, captableTransferred{
@@ -982,6 +1007,13 @@ func handleTransferShares(ctx context.Context, tx *sql.Tx, org string, body any)
 		}
 		return nil, err
 	}
+	if err := recordTransfer(ctx, tx, org, transfer{
+		shareID: shareID, newShareID: newShareID, certificate: *certID,
+		fromID: src.stakeholderID, toID: toStakeholderID, shareClassID: src.shareClassID,
+		quantity: *qty, price: price, date: date,
+	}); err != nil {
+		return nil, err
+	}
 	return jsonResponse(http.StatusOK, captableTransferred{
 		Message:     "Share transferred",
 		NewShareID:  &newShareID,
@@ -991,16 +1023,35 @@ func handleTransferShares(ctx context.Context, tx *sql.Tx, org string, body any)
 }
 
 func handleDeleteShare(ctx context.Context, tx *sql.Tx, org, id string) (*goja.Response, error) {
-	res, err := tx.ExecContext(ctx, `DELETE FROM share WHERE id = $1 AND company_id = $2`, id, org)
-	if err != nil {
-		return nil, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return nil, err
-	}
-	if n == 0 {
+	c := cancelled{instrument: instrumentShares, rowID: id}
+	var cls string
+	var price sql.NullFloat64
+	var issued sql.NullString
+	err := tx.QueryRowContext(ctx, `
+		SELECT certificate_id, stakeholder_id, share_class_id, quantity, price_per_share,
+		       issue_date, created_at
+		FROM share
+		WHERE id = $1 AND company_id = $2`, id, org).Scan(
+		&c.ref, &c.stakeholder, &cls, &c.quantity, &price, &issued, &c.rowCreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
 		return notFoundResp("share not found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	c.shareClassID, c.price, c.issueDate = &cls, nullFloatPtr(price), nullStrPtr(issued)
+	return cancel(ctx, tx, org, c, `DELETE FROM share WHERE id = $1 AND company_id = $2`)
+}
+
+// cancel records what a row held, then deletes it with del (which takes the row's id
+// and the company). The record is written first and in the same transaction, so a
+// deleted row's issuance stays on the ledger and a refusal leaves neither.
+func cancel(ctx context.Context, tx *sql.Tx, org string, c cancelled, del string) (*goja.Response, error) {
+	if err := recordCancellation(ctx, tx, org, c); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, del, c.rowID, org); err != nil {
+		return nil, err
 	}
 	return jsonResponse(http.StatusOK, captableDeleted{Success: true})
 }
@@ -1113,18 +1164,24 @@ func handleAddOption(ctx context.Context, tx *sql.Tx, org string, body any) (*go
 }
 
 func handleDeleteOption(ctx context.Context, tx *sql.Tx, org, id string) (*goja.Response, error) {
-	res, err := tx.ExecContext(ctx, `DELETE FROM option WHERE id = $1 AND company_id = $2`, id, org)
-	if err != nil {
-		return nil, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return nil, err
-	}
-	if n == 0 {
+	c := cancelled{instrument: instrumentOption, rowID: id}
+	var cls, issued sql.NullString
+	var price float64
+	err := tx.QueryRowContext(ctx, `
+		SELECT o.grant_id, o.stakeholder_id, ep.share_class_id, o.quantity, o.exercise_price,
+		       o.issue_date, o.created_at
+		FROM option o
+		LEFT JOIN equity_plan ep ON ep.id = o.equity_plan_id
+		WHERE o.id = $1 AND o.company_id = $2`, id, org).Scan(
+		&c.ref, &c.stakeholder, &cls, &c.quantity, &price, &issued, &c.rowCreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
 		return notFoundResp("option not found")
 	}
-	return jsonResponse(http.StatusOK, captableDeleted{Success: true})
+	if err != nil {
+		return nil, err
+	}
+	c.shareClassID, c.price, c.issueDate = nullStrPtr(cls), &price, nullStrPtr(issued)
+	return cancel(ctx, tx, org, c, `DELETE FROM option WHERE id = $1 AND company_id = $2`)
 }
 
 // ---- SAFEs ----
@@ -1225,18 +1282,28 @@ func handleCreateSafe(ctx context.Context, tx *sql.Tx, org string, body any) (*g
 }
 
 func handleDeleteSafe(ctx context.Context, tx *sql.Tx, org, id string) (*goja.Response, error) {
-	res, err := tx.ExecContext(ctx, `DELETE FROM safe WHERE id = $1 AND company_id = $2`, id, org)
+	return deleteMoney(ctx, tx, org, id, instrumentSafe, "safe", "safe not found")
+}
+
+// deleteMoney deletes a SAFE or a convertible note, whose capital is money rather
+// than shares, recording what it held.
+func deleteMoney(ctx context.Context, tx *sql.Tx, org, id, instrument, table, missing string) (*goja.Response, error) {
+	c := cancelled{instrument: instrument, rowID: id}
+	var capital float64
+	var issued sql.NullString
+	err := tx.QueryRowContext(ctx, `
+		SELECT public_id, stakeholder_id, capital, issue_date, created_at
+		FROM `+table+`
+		WHERE id = $1 AND company_id = $2`, id, org).Scan(
+		&c.ref, &c.stakeholder, &capital, &issued, &c.rowCreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return notFoundResp(missing)
+	}
 	if err != nil {
 		return nil, err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return nil, err
-	}
-	if n == 0 {
-		return notFoundResp("safe not found")
-	}
-	return jsonResponse(http.StatusOK, captableDeleted{Success: true})
+	c.amount, c.issueDate = &capital, nullStrPtr(issued)
+	return cancel(ctx, tx, org, c, `DELETE FROM `+table+` WHERE id = $1 AND company_id = $2`)
 }
 
 // ---- convertible notes ----
@@ -1335,18 +1402,7 @@ func handleCreateConvertible(ctx context.Context, tx *sql.Tx, org string, body a
 }
 
 func handleDeleteConvertible(ctx context.Context, tx *sql.Tx, org, id string) (*goja.Response, error) {
-	res, err := tx.ExecContext(ctx, `DELETE FROM convertible_note WHERE id = $1 AND company_id = $2`, id, org)
-	if err != nil {
-		return nil, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return nil, err
-	}
-	if n == 0 {
-		return notFoundResp("convertible note not found")
-	}
-	return jsonResponse(http.StatusOK, captableDeleted{Success: true})
+	return deleteMoney(ctx, tx, org, id, instrumentNote, "convertible_note", "convertible note not found")
 }
 
 // ---- rounds & investments ----

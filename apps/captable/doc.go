@@ -23,6 +23,11 @@
 // that org); a member who is neither is refused 403. Every write is also checked
 // by cloud.CSRF so cross-site cookie requests are refused 403.
 //
+// The ledger (GET /v1/captable/ledger) is derived from this store's own rows and
+// the transfers and cancellations recorded beside them, and nothing here is wired
+// to a chain, so it records what was entered in this cap table and not what an
+// on-chain registry holds.
+//
 // ACTIVATION: captable mounts under the mount-all default (empty CLOUD_ENABLE),
 // serving /v1/captable/* directly in-process from first boot with no external
 // sidecars, script runtimes, or separate database dependencies.

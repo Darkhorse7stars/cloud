@@ -104,6 +104,7 @@ func TestOnlyAnAdminKeepsTheCapTable(t *testing.T) {
 			{http.MethodGet, "/v1/captable/rounds", nil},
 			{http.MethodGet, "/v1/captable/investments", nil},
 			{http.MethodGet, "/v1/captable/summary", nil},
+			{http.MethodGet, "/v1/captable/ledger", nil},
 			{http.MethodGet, "/v1/captable/rounds/r1", nil},
 			{http.MethodDelete, "/v1/captable/stakeholders/s1", nil},
 			{http.MethodDelete, "/v1/captable/shares/s1", nil},

@@ -1,6 +1,6 @@
 {
-  "paths": 2297,
-  "operations": 3181,
+  "paths": 2298,
+  "operations": 3182,
   "products": {
     "account": 11,
     "ad": 7,
@@ -21,7 +21,7 @@
     "blueprint": 3,
     "bot": 9,
     "campaign": 11,
-    "captable": 31,
+    "captable": 32,
     "catalog": 1,
     "ci": 14,
     "cloudflare": 41,

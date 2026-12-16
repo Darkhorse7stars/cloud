@@ -19,6 +19,11 @@ import (
 // as UNIQUE indexes. Every table carries company_id (== the validated tenant)
 // so queries are scoped both physically (one store per tenant) and logically
 // (WHERE company_id = $1).
+//
+// transfer and cancellation are the ledger's own rows (ledger.go): the two events
+// a certificate, grant, SAFE or note row cannot show once it has moved or been
+// deleted. They are added after the rest, so a tenant file made before them opens
+// with the same rows and two empty tables.
 const schema = `
 CREATE TABLE IF NOT EXISTS company (
   id                    TEXT PRIMARY KEY,
@@ -217,6 +222,43 @@ CREATE TABLE IF NOT EXISTS investment (
 );
 CREATE INDEX IF NOT EXISTS ix_investment_company ON investment(company_id);
 CREATE INDEX IF NOT EXISTS ix_investment_round   ON investment(round_id);
+
+CREATE TABLE IF NOT EXISTS transfer (
+  id                  TEXT PRIMARY KEY,
+  company_id          TEXT NOT NULL,
+  share_id            TEXT NOT NULL,
+  new_share_id        TEXT NOT NULL,
+  certificate_id      TEXT NOT NULL,
+  from_stakeholder_id TEXT NOT NULL,
+  from_name           TEXT NOT NULL,
+  to_stakeholder_id   TEXT NOT NULL,
+  to_name             TEXT NOT NULL,
+  share_class_id      TEXT NOT NULL,
+  quantity            BIGINT NOT NULL,
+  price_per_share     DOUBLE PRECISION,
+  transfer_date       TEXT NOT NULL,
+  created_at          BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_transfer_company ON transfer(company_id);
+
+CREATE TABLE IF NOT EXISTS cancellation (
+  id             TEXT PRIMARY KEY,
+  company_id     TEXT NOT NULL,
+  instrument     TEXT NOT NULL,
+  row_id         TEXT NOT NULL,
+  ref            TEXT NOT NULL,
+  stakeholder_id TEXT NOT NULL,
+  holder_name    TEXT NOT NULL,
+  share_class_id TEXT,
+  quantity       BIGINT NOT NULL DEFAULT 0,
+  price          DOUBLE PRECISION,
+  amount         DOUBLE PRECISION,
+  issue_date     TEXT,
+  cancel_date    TEXT NOT NULL,
+  row_created_at BIGINT NOT NULL,
+  created_at     BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_cancellation_company ON cancellation(company_id);
 `
 
 // migrate is the NewBase Migrate hook: the schema, in the transaction that holds the

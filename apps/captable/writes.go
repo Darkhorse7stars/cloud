@@ -285,6 +285,13 @@ type captableShareTransfer struct {
 	// "certificateId is required" with no way for a caller to supply it — the
 	// silent-drop failure this whole conversion was blocked on, one field wide.
 	CertificateID goja.Scalar `json:"certificateId,omitempty"`
+	// Date is when the transfer took effect, YYYY-MM-DD. Optional: omitted, it is
+	// recorded as today. It is the date the ledger gives the transfer.
+	Date goja.Scalar `json:"date,omitempty"`
+	// PricePerShare is what the recipient paid per share. Optional: omitted, the
+	// certificate's own recorded price is used. It is recorded on the ledger entry;
+	// the certificates keep the price they were issued at.
+	PricePerShare goja.Scalar `json:"pricePerShare,omitempty"`
 }
 
 // UnmarshalJSON records the body without judging it, so the 413 is decided on SIZE
@@ -304,7 +311,13 @@ func (in *captableShareTransfer) UnmarshalJSON(b []byte) error {
 // no new share. Send a quantity below the amount held to SPLIT it — the source
 // certificate keeps the remainder, and a split additionally requires
 // `certificateId` for the new certificate, which must be unique in the company.
-// A quantity outside 1..held is refused, so a transfer can never over-issue.
+// A quantity outside 1..held is refused, so a transfer can never over-issue, and
+// so is a transfer to the holder the certificate is already with.
+//
+// Every transfer writes a durable record — from holder, to holder, class,
+// quantity, price, date and the certificate it landed on — which
+// GET /v1/captable/ledger reads, in the same transaction as the move. `date`
+// defaults to today and `pricePerShare` to the certificate's own price.
 //
 // Both outcomes answer 200: a transfer records a movement between holders and
 // mints no security of its own, which is why this is not a 201 the way an
@@ -319,6 +332,8 @@ func (o ops) transferShares(ctx context.Context, in *captableShareTransfer) (*ca
 		"toStakeholderId": in.ToStakeholderID,
 		"quantity":        in.Quantity,
 		"certificateId":   in.CertificateID,
+		"date":            in.Date,
+		"pricePerShare":   in.PricePerShare,
 	}, &out)
 	if err != nil {
 		return nil, err

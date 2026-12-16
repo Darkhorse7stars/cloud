@@ -60,9 +60,9 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 //
 //go:generate go run zap-proto.io/zip/cmd/zipdoc
 
-// routes wires the 31-route /v1/captable table. Thirty are typed ops, so they
+// routes wires the 32-route /v1/captable table. Thirty-one are typed ops, so they
 // carry In/Out types and reach the published document, the MCP tool list, the CLI
-// and the generated SDKs: the twelve reads and the five deletes (typed.go) and
+// and the generated SDKs: the thirteen reads and the five deletes (typed.go) and
 // the thirteen body-carrying writes (writes.go). The one raw route is
 // POST /v1/captable/stakeholders, whose body is a single stakeholder object OR an
 // array of them; a typed op binds a body by unmarshalling into one In shape, which
@@ -105,6 +105,7 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	g.Get("/rounds", o.listRounds)
 	g.Get("/investments", o.listInvestments)
 	g.Get("/summary", o.getSummary)
+	g.Get("/ledger", o.getLedger, zip.WithResponseHeader("Cache-Control"))
 	g.Get("/rounds/:id", o.getRound)
 	g.Delete("/stakeholders/:id", o.deleteStakeholder)
 	g.Delete("/shares/:id", o.deleteShare)

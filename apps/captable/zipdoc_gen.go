@@ -8,35 +8,35 @@ import (
 
 func init() {
 	zip.Describe("hanzo.ai/cloud/apps/captable DELETE /v1/captable/convertibles/:id", zip.Doc{
-		Description: "Removes one of the caller org's convertible notes, taking its\nprincipal out of the cap table's unconverted-instrument totals. An id this org\ndoes not hold is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+		Description: "Removes one of the caller org's convertible notes, taking its\nprincipal out of the cap table's unconverted-instrument totals. The ledger keeps\nthe note's issuance and records a cancellation beside it. An id this org does not\nhold is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
 		Fields: map[string]string{
 			"captableDeleted.success": "Success is true when the row was removed.",
 			"noteRef.id":              "ID is the convertible note to delete.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/captable DELETE /v1/captable/options/:id", zip.Doc{
-		Description: "Removes one of the caller org's option grants, taking its shares\nout of the cap table's granted-options and fully-diluted counts. An id this org\ndoes not hold is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+		Description: "Removes one of the caller org's option grants, taking its shares\nout of the cap table's granted-options and fully-diluted counts. The ledger keeps\nthe grant's issuance and records a cancellation beside it. An id this org does\nnot hold is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
 		Fields: map[string]string{
 			"captableDeleted.success": "Success is true when the row was removed.",
 			"optionRef.id":            "ID is the option grant to delete.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/captable DELETE /v1/captable/safes/:id", zip.Doc{
-		Description: "Removes one of the caller org's SAFEs, taking its capital out of the\ncap table's unconverted-instrument totals. An id this org does not hold is not\nfound.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+		Description: "Removes one of the caller org's SAFEs, taking its capital out of the\ncap table's unconverted-instrument totals. The ledger keeps the SAFE's issuance\nand records a cancellation beside it. An id this org does not hold is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
 		Fields: map[string]string{
 			"captableDeleted.success": "Success is true when the row was removed.",
 			"safeRef.id":              "ID is the SAFE to delete.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/captable DELETE /v1/captable/shares/:id", zip.Doc{
-		Description: "Removes one of the caller org's share certificates, taking its\nshares out of the cap table's outstanding and fully-diluted counts. An id this\norg does not hold is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+		Description: "Removes one of the caller org's share certificates, taking its\nshares out of the cap table's outstanding and fully-diluted counts. The ledger\nkeeps the certificate's issuance and records a cancellation beside it. An id this\norg does not hold is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
 		Fields: map[string]string{
 			"captableDeleted.success": "Success is true when the row was removed.",
 			"shareRef.id":             "ID is the share certificate to delete.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/captable DELETE /v1/captable/stakeholders/:id", zip.Doc{
-		Description: "Removes one of the caller org's stakeholders. It REFUSES to\norphan issued equity: a holder that still holds share certificates or option\ngrants cannot be deleted, and answers 400 saying so — release or transfer the\nholdings first. An id this org does not hold is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+		Description: "Removes one of the caller org's stakeholders. It REFUSES to\norphan issued equity: a holder that still holds share certificates, option\ngrants, SAFEs, convertible notes or investments cannot be deleted, and answers\n400 saying so — transfer or delete the holdings first. An id this org does not\nhold is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
 		Fields: map[string]string{
 			"captableDeleted.success": "Success is true when the row was removed.",
 			"stakeholderRef.id":       "ID is the stakeholder to delete.",
@@ -103,6 +103,26 @@ func init() {
 			"captableInvestment.stakeholderId":   "StakeholderID is the investor.",
 			"captableInvestment.stakeholderName": "StakeholderName is that investor's name.",
 			"captableInvestments.data":           "Data is every investment across every round, newest first.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/captable GET /v1/captable/ledger", zip.Doc{
+		Description: "Returns the caller org's ledger: the chronological, append-only record\nof what happened to its securities, oldest first. Each entry is an ISSUANCE (a\nshare certificate, option grant, SAFE, convertible note or investment was\nrecorded), a TRANSFER (shares moved from one holder to another, from\nPOST /v1/captable/shares/transfer) or a CANCELLATION (a certificate, grant, SAFE\nor note was deleted). A deleted row's issuance stays on the ledger beside its\ncancellation, so deleting never erases history.\n\nReplaying the SHARES entries — an issuance adds its quantity to its holder, a\ntransfer moves it, a cancellation removes it — gives each holder's certificates\nas the summary counts them. A SAFE, a note and an investment carry money in\namount and a quantity of 0.\n\nThe ledger is derived from this company's own rows and recorded transfers on\nevery call and is never cached. Nothing here is wired to a chain: it records\nwhat was entered in this cap table, not what an on-chain registry holds.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+		Fields: map[string]string{
+			"captableLedger.data":                "Data is every entry, oldest first: by date, then issuances before transfers\nbefore cancellations, then in the order they were recorded.",
+			"captableLedgerEntry.amount":         "Amount is the money the entry carries: the capital of a SAFE or a note, or the\ncheque of an investment. Null for shares and options.",
+			"captableLedgerEntry.date":           "Date is when it happened: the issue date of an issuance, the date given to a\ntransfer (today when none was), the day a row was deleted for a cancellation.",
+			"captableLedgerEntry.from":           "From is who gave the securities up: the transferor of a transfer, the holder a\ncancellation took them from. Null for an issuance.",
+			"captableLedgerEntry.id":             "ID identifies the entry. An issuance carries the id of the row that records it\n(the certificate, grant, SAFE, note or investment), so it is the id a list\nreturns; a transfer and a cancellation carry the id of their own record.",
+			"captableLedgerEntry.instrument":     "Instrument is what the entry is about: SHARES, OPTION, SAFE, NOTE or\nINVESTMENT.",
+			"captableLedgerEntry.kind":           "Kind is ISSUANCE, TRANSFER or CANCELLATION.",
+			"captableLedgerEntry.price":          "Price is the price per share: what a certificate was issued or moved at, an\noption's exercise price, a priced round's price for an investment. Null where\nnone was recorded, and always null for a SAFE or a note.",
+			"captableLedgerEntry.quantity":       "Quantity is the number of shares or options the entry moves. It is 0 for a\nSAFE, a note and an investment, which carry money in amount: the shares a\npriced investment bought are the SHARES issuance of the certificate it issued.",
+			"captableLedgerEntry.ref":            "Ref is the instrument's own number: the certificate id, the grant id, the\nSAFE's or note's public id, or the id of the round an investment went into. A\ntransfer's ref is the certificate the shares landed on.",
+			"captableLedgerEntry.shareClassId":   "ShareClassID is the share class, when the entry has one. An option's class is\nits plan's; a SAFE or a note has none.",
+			"captableLedgerEntry.shareClassName": "ShareClassName is that class's name.",
+			"captableLedgerEntry.to":             "To is who received the securities: the holder of an issuance, the recipient of\na transfer. Null for a cancellation.",
+			"captableLedgerHolder.name":          "Name is the holder's name now, or the name recorded with the event once the\nstakeholder has been deleted.",
+			"captableLedgerHolder.stakeholderId": "StakeholderID is the holder.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/captable GET /v1/captable/options", zip.Doc{
@@ -473,9 +493,11 @@ func init() {
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/captable POST /v1/captable/shares/transfer", zip.Doc{
-		Description: "Moves shares from one stakeholder to another.\n\nOmit `quantity` to transfer the whole certificate, which REASSIGNS it and mints\nno new share. Send a quantity below the amount held to SPLIT it — the source\ncertificate keeps the remainder, and a split additionally requires\n`certificateId` for the new certificate, which must be unique in the company.\nA quantity outside 1..held is refused, so a transfer can never over-issue.\n\nBoth outcomes answer 200: a transfer records a movement between holders and\nmints no security of its own, which is why this is not a 201 the way an\ninvestment is.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+		Description: "Moves shares from one stakeholder to another.\n\nOmit `quantity` to transfer the whole certificate, which REASSIGNS it and mints\nno new share. Send a quantity below the amount held to SPLIT it — the source\ncertificate keeps the remainder, and a split additionally requires\n`certificateId` for the new certificate, which must be unique in the company.\nA quantity outside 1..held is refused, so a transfer can never over-issue, and\nso is a transfer to the holder the certificate is already with.\n\nEvery transfer writes a durable record — from holder, to holder, class,\nquantity, price, date and the certificate it landed on — which\nGET /v1/captable/ledger reads, in the same transaction as the move. `date`\ndefaults to today and `pricePerShare` to the certificate's own price.\n\nBoth outcomes answer 200: a transfer records a movement between holders and\nmints no security of its own, which is why this is not a 201 the way an\ninvestment is.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
 		Fields: map[string]string{
 			"captableShareTransfer.certificateId":   "CertificateID names the NEW certificate a partial transfer issues, and is\nrequired for one — a partial transfer without it is refused 400. It is unused\nby a full transfer, which reassigns the existing certificate.\n\nIt must be unique within the company; reusing one is refused 409. Declaring\nit is not optional in the way the tag suggests: omitting this field from the\nGo type would leave `quantity` accepted and every PARTIAL transfer answering\n\"certificateId is required\" with no way for a caller to supply it — the\nsilent-drop failure this whole conversion was blocked on, one field wide.",
+			"captableShareTransfer.date":            "Date is when the transfer took effect, YYYY-MM-DD. Optional: omitted, it is\nrecorded as today. It is the date the ledger gives the transfer.",
+			"captableShareTransfer.pricePerShare":   "PricePerShare is what the recipient paid per share. Optional: omitted, the\ncertificate's own recorded price is used. It is recorded on the ledger entry;\nthe certificates keep the price they were issued at.",
 			"captableShareTransfer.quantity":        "Quantity is how many shares to move. OPTIONAL, and its absence is not zero:\nomitted or null transfers the WHOLE certificate. A value outside 1..held is\nrefused, so a partial transfer can never over-issue.\n\nA full transfer REASSIGNS the certificate and mints no new one; a partial\ntransfer splits it and answers with the new share's id. That is the fact a\ncaller needs from the answer, not from this comment.",
 			"captableShareTransfer.shareId":         "ShareID is the certificate being transferred. Required, and it must name a\nshare in the caller org's own company — a share id from another tenant\nresolves to not-found rather than to another company's certificate.",
 			"captableShareTransfer.toStakeholderId": "ToStakeholderID is who receives them. Required, and it must reference a\nstakeholder of the SAME company; one that does not is refused 400 rather\nthan creating a dangling holder.",

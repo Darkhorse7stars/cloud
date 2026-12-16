@@ -84,6 +84,10 @@ struct captableInvestments {
     Data list<bytes> @0
 }
 
+struct captableLedger {
+    Data list<bytes> @0
+}
+
 struct captableNotes {
     Data list<bytes> @0
 }
@@ -216,6 +220,8 @@ struct captableShareTransfer {
     ToStakeholderID text  @16
     Quantity        text  @24
     CertificateID   text  @32
+    Date            text  @40
+    PricePerShare   text  @48
 }
 
 struct captableShares {
@@ -284,33 +290,37 @@ struct stakeholderRef {
 
 interface captable {
     # Removes one of the caller org's convertible notes, taking its
-    # principal out of the cap table's unconverted-instrument totals. An id this org
-    # does not hold is not found.
+    # principal out of the cap table's unconverted-instrument totals. The ledger keeps
+    # the note's issuance and records a cancellation beside it. An id this org does not
+    # hold is not found.
     # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
     # refused 403.
     delete_captable_convertibles_by_id(req: noteRef) returns (rep: captableDeleted)
     # Removes one of the caller org's option grants, taking its shares
-    # out of the cap table's granted-options and fully-diluted counts. An id this org
-    # does not hold is not found.
+    # out of the cap table's granted-options and fully-diluted counts. The ledger keeps
+    # the grant's issuance and records a cancellation beside it. An id this org does
+    # not hold is not found.
     # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
     # refused 403.
     delete_captable_options_by_id(req: optionRef) returns (rep: captableDeleted)
     # Removes one of the caller org's SAFEs, taking its capital out of the
-    # cap table's unconverted-instrument totals. An id this org does not hold is not
-    # found.
+    # cap table's unconverted-instrument totals. The ledger keeps the SAFE's issuance
+    # and records a cancellation beside it. An id this org does not hold is not found.
     # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
     # refused 403.
     delete_captable_safes_by_id(req: safeRef) returns (rep: captableDeleted)
     # Removes one of the caller org's share certificates, taking its
-    # shares out of the cap table's outstanding and fully-diluted counts. An id this
+    # shares out of the cap table's outstanding and fully-diluted counts. The ledger
+    # keeps the certificate's issuance and records a cancellation beside it. An id this
     # org does not hold is not found.
     # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
     # refused 403.
     delete_captable_shares_by_id(req: shareRef) returns (rep: captableDeleted)
     # Removes one of the caller org's stakeholders. It REFUSES to
-    # orphan issued equity: a holder that still holds share certificates or option
-    # grants cannot be deleted, and answers 400 saying so — release or transfer the
-    # holdings first. An id this org does not hold is not found.
+    # orphan issued equity: a holder that still holds share certificates, option
+    # grants, SAFEs, convertible notes or investments cannot be deleted, and answers
+    # 400 saying so — transfer or delete the holdings first. An id this org does not
+    # hold is not found.
     # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
     # refused 403.
     delete_captable_stakeholders_by_id(req: stakeholderRef) returns (rep: captableDeleted)
@@ -338,6 +348,23 @@ interface captable {
     # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
     # refused 403.
     get_captable_investments() returns (rep: captableInvestments)
+    # Returns the caller org's ledger: the chronological, append-only record
+    # of what happened to its securities, oldest first. Each entry is an ISSUANCE (a
+    # share certificate, option grant, SAFE, convertible note or investment was
+    # recorded), a TRANSFER (shares moved from one holder to another, from
+    # POST /v1/captable/shares/transfer) or a CANCELLATION (a certificate, grant, SAFE
+    # or note was deleted). A deleted row's issuance stays on the ledger beside its
+    # cancellation, so deleting never erases history.
+    # Replaying the SHARES entries — an issuance adds its quantity to its holder, a
+    # transfer moves it, a cancellation removes it — gives each holder's certificates
+    # as the summary counts them. A SAFE, a note and an investment carry money in
+    # amount and a quantity of 0.
+    # The ledger is derived from this company's own rows and recorded transfers on
+    # every call and is never cached. Nothing here is wired to a chain: it records
+    # what was entered in this cap table, not what an on-chain registry holds.
+    # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
+    # refused 403.
+    get_captable_ledger() returns (rep: captableLedger)
     # Returns the caller org's option grants, newest first. Each row is
     # joined to its grantee and its equity plan. Grants that are EXERCISED, EXPIRED
     # or CANCELLED are listed here but do not dilute the cap table.
@@ -466,7 +493,12 @@ interface captable {
     # no new share. Send a quantity below the amount held to SPLIT it — the source
     # certificate keeps the remainder, and a split additionally requires
     # `certificateId` for the new certificate, which must be unique in the company.
-    # A quantity outside 1..held is refused, so a transfer can never over-issue.
+    # A quantity outside 1..held is refused, so a transfer can never over-issue, and
+    # so is a transfer to the holder the certificate is already with.
+    # Every transfer writes a durable record — from holder, to holder, class,
+    # quantity, price, date and the certificate it landed on — which
+    # GET /v1/captable/ledger reads, in the same transaction as the move. `date`
+    # defaults to today and `pricePerShare` to the certificate's own price.
     # Both outcomes answer 200: a transfer records a movement between holders and
     # mints no security of its own, which is why this is not a 201 the way an
     # investment is.
@@ -484,7 +516,7 @@ interface captable {
 }
 
 # ---------------------------------------------------------------------
-# 30 op(s) here. What follows is what this schema does not carry.
+# 31 op(s) here. What follows is what this schema does not carry.
 #
 # dropped (13) — the value does not cross, and nothing fails:
 #   captableCompanyUpdate.SizedIn  goja.SizedIn  (empty message)
@@ -501,13 +533,14 @@ interface captable {
 #   captableShareTransfer.SizedIn  goja.SizedIn  (empty message)
 #   captableStakeholderPatch.SizedIn  goja.SizedIn  (empty message)
 #
-# opaque (28) — crosses, arrives without its name:
+# opaque (29) — crosses, arrives without its name:
 #   captableCompanyUpdate.SizedIn  goja.SizedIn
 #   captableConvertibleIn.SizedIn  goja.SizedIn
 #   captableEquityPlanIn.SizedIn  goja.SizedIn
 #   captableEquityPlans.Data  captable.captableEquityPlan (list element)
 #   captableInvestmentIn.SizedIn  goja.SizedIn
 #   captableInvestments.Data  captable.captableInvestment (list element)
+#   captableLedger.Data  captable.captableLedgerEntry (list element)
 #   captableNotes.Data  captable.captableNote (list element)
 #   captableOptionIn.SizedIn  goja.SizedIn
 #   captableOptions.Data  captable.captableOption (list element)

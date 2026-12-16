@@ -28,6 +28,7 @@ var typedReads = map[string]string{
 	"/v1/captable/rounds":       "rounds.list",
 	"/v1/captable/investments":  "rounds.investments.list",
 	"/v1/captable/summary":      "captable",
+	"/v1/captable/ledger":       "ledger",
 }
 
 // engineBytes runs an engine route straight on the tenant's store and returns its
@@ -151,7 +152,7 @@ func TestTypedReadsAreOrgScoped(t *testing.T) {
 	})
 }
 
-// TestEveryRouteIsTypedOrNamed counts the table: /v1/captable has 31 routes, 30 of
+// TestEveryRouteIsTypedOrNamed counts the table: /v1/captable has 32 routes, 31 of
 // them typed ops (typed.go and writes.go) and one raw — POST /stakeholders, whose
 // body is an object OR an array. A new route here is typed by default, or it takes
 // a deliberate edit to this count with the reason written beside it.
@@ -178,13 +179,13 @@ func TestEveryRouteIsTypedOrNamed(t *testing.T) {
 			typed++
 		}
 	}
-	if total != 31 {
-		t.Fatalf("/v1/captable has %d routes, expected 31 — type the new one or record why it cannot be", total)
+	if total != 32 {
+		t.Fatalf("/v1/captable has %d routes, expected 32 — type the new one or record why it cannot be", total)
 	}
-	// 30 of 31. The one that is not is POST /stakeholders, whose body is an object
+	// 31 of 32. The one that is not is POST /stakeholders, whose body is an object
 	// OR an array: a typed op declares ONE In shape.
-	if typed != 30 {
-		t.Fatalf("/v1/captable has %d typed ops, expected 30", typed)
+	if typed != 31 {
+		t.Fatalf("/v1/captable has %d typed ops, expected 31", typed)
 	}
 }
 

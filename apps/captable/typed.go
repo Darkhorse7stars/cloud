@@ -775,6 +775,99 @@ func (o ops) getSummary(ctx context.Context, _ *cloud.Unit) (*captableSummary, e
 	return &out, nil
 }
 
+// ---- the ledger ----
+
+// captableLedgerHolder names one side of a ledger entry.
+type captableLedgerHolder struct {
+	// Name is the holder's name now, or the name recorded with the event once the
+	// stakeholder has been deleted.
+	Name string `json:"name"`
+	// StakeholderID is the holder.
+	StakeholderID string `json:"stakeholderId"`
+}
+
+// captableLedgerEntry is one thing that happened to the company's securities.
+type captableLedgerEntry struct {
+	// Amount is the money the entry carries: the capital of a SAFE or a note, or the
+	// cheque of an investment. Null for shares and options.
+	Amount *float64 `json:"amount"`
+	// Date is when it happened: the issue date of an issuance, the date given to a
+	// transfer (today when none was), the day a row was deleted for a cancellation.
+	Date string `json:"date"`
+	// From is who gave the securities up: the transferor of a transfer, the holder a
+	// cancellation took them from. Null for an issuance.
+	From *captableLedgerHolder `json:"from"`
+	// ID identifies the entry. An issuance carries the id of the row that records it
+	// (the certificate, grant, SAFE, note or investment), so it is the id a list
+	// returns; a transfer and a cancellation carry the id of their own record.
+	ID string `json:"id"`
+	// Instrument is what the entry is about: SHARES, OPTION, SAFE, NOTE or
+	// INVESTMENT.
+	Instrument string `json:"instrument"`
+	// Kind is ISSUANCE, TRANSFER or CANCELLATION.
+	Kind string `json:"kind"`
+	// Price is the price per share: what a certificate was issued or moved at, an
+	// option's exercise price, a priced round's price for an investment. Null where
+	// none was recorded, and always null for a SAFE or a note.
+	Price *float64 `json:"price"`
+	// Quantity is the number of shares or options the entry moves. It is 0 for a
+	// SAFE, a note and an investment, which carry money in amount: the shares a
+	// priced investment bought are the SHARES issuance of the certificate it issued.
+	Quantity int64 `json:"quantity"`
+	// Ref is the instrument's own number: the certificate id, the grant id, the
+	// SAFE's or note's public id, or the id of the round an investment went into. A
+	// transfer's ref is the certificate the shares landed on.
+	Ref string `json:"ref"`
+	// ShareClassID is the share class, when the entry has one. An option's class is
+	// its plan's; a SAFE or a note has none.
+	ShareClassID *string `json:"shareClassId"`
+	// ShareClassName is that class's name.
+	ShareClassName *string `json:"shareClassName"`
+	// To is who received the securities: the holder of an issuance, the recipient of
+	// a transfer. Null for a cancellation.
+	To *captableLedgerHolder `json:"to"`
+}
+
+// captableLedger is the company's ledger.
+type captableLedger struct {
+	// Data is every entry, oldest first: by date, then issuances before transfers
+	// before cancellations, then in the order they were recorded.
+	Data []captableLedgerEntry `json:"data"`
+}
+
+// ResponseHeaders keeps every proxy and browser from holding a ledger: it is read
+// afresh from the rows on each call and is never served from a cache.
+func (captableLedger) ResponseHeaders() map[string]string {
+	return map[string]string{"Cache-Control": "no-store"}
+}
+
+// GetLedger returns the caller org's ledger: the chronological, append-only record
+// of what happened to its securities, oldest first. Each entry is an ISSUANCE (a
+// share certificate, option grant, SAFE, convertible note or investment was
+// recorded), a TRANSFER (shares moved from one holder to another, from
+// POST /v1/captable/shares/transfer) or a CANCELLATION (a certificate, grant, SAFE
+// or note was deleted). A deleted row's issuance stays on the ledger beside its
+// cancellation, so deleting never erases history.
+//
+// Replaying the SHARES entries — an issuance adds its quantity to its holder, a
+// transfer moves it, a cancellation removes it — gives each holder's certificates
+// as the summary counts them. A SAFE, a note and an investment carry money in
+// amount and a quantity of 0.
+//
+// The ledger is derived from this company's own rows and recorded transfers on
+// every call and is never cached. Nothing here is wired to a chain: it records
+// what was entered in this cap table, not what an on-chain registry holds.
+//
+// Only a SuperAdmin or an admin of the org may call it; a member who is neither is
+// refused 403.
+func (o ops) getLedger(ctx context.Context, _ *cloud.Unit) (*captableLedger, error) {
+	var out captableLedger
+	if err := o.call(ctx, "ledger", nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // ---- the deletes ----
 //
 // A DELETE addresses what it removes with its URL and carries no request body
@@ -784,7 +877,7 @@ func (o ops) getSummary(ctx context.Context, _ *cloud.Unit) (*captableSummary, e
 //
 // Every one answers {"success":true}, and refuses through goja.BundleErr — 404
 // {success,message} for an id this org does not hold, and for a stakeholder also
-// 400 {success,message,errors} when the holder still holds equity.
+// 400 {success,message,errors} when the holder still holds a security.
 
 // captableDeleted is the answer to a successful delete.
 type captableDeleted struct {
@@ -799,9 +892,10 @@ type stakeholderRef struct {
 }
 
 // DeleteStakeholder removes one of the caller org's stakeholders. It REFUSES to
-// orphan issued equity: a holder that still holds share certificates or option
-// grants cannot be deleted, and answers 400 saying so — release or transfer the
-// holdings first. An id this org does not hold is not found.
+// orphan issued equity: a holder that still holds share certificates, option
+// grants, SAFEs, convertible notes or investments cannot be deleted, and answers
+// 400 saying so — transfer or delete the holdings first. An id this org does not
+// hold is not found.
 //
 // Only a SuperAdmin or an admin of the org may call it; a member who is neither is
 // refused 403.
@@ -820,7 +914,8 @@ type shareRef struct {
 }
 
 // DeleteShare removes one of the caller org's share certificates, taking its
-// shares out of the cap table's outstanding and fully-diluted counts. An id this
+// shares out of the cap table's outstanding and fully-diluted counts. The ledger
+// keeps the certificate's issuance and records a cancellation beside it. An id this
 // org does not hold is not found.
 //
 // Only a SuperAdmin or an admin of the org may call it; a member who is neither is
@@ -840,8 +935,9 @@ type optionRef struct {
 }
 
 // DeleteOption removes one of the caller org's option grants, taking its shares
-// out of the cap table's granted-options and fully-diluted counts. An id this org
-// does not hold is not found.
+// out of the cap table's granted-options and fully-diluted counts. The ledger keeps
+// the grant's issuance and records a cancellation beside it. An id this org does
+// not hold is not found.
 //
 // Only a SuperAdmin or an admin of the org may call it; a member who is neither is
 // refused 403.
@@ -860,8 +956,8 @@ type safeRef struct {
 }
 
 // DeleteSafe removes one of the caller org's SAFEs, taking its capital out of the
-// cap table's unconverted-instrument totals. An id this org does not hold is not
-// found.
+// cap table's unconverted-instrument totals. The ledger keeps the SAFE's issuance
+// and records a cancellation beside it. An id this org does not hold is not found.
 //
 // Only a SuperAdmin or an admin of the org may call it; a member who is neither is
 // refused 403.
@@ -880,8 +976,9 @@ type noteRef struct {
 }
 
 // DeleteConvertible removes one of the caller org's convertible notes, taking its
-// principal out of the cap table's unconverted-instrument totals. An id this org
-// does not hold is not found.
+// principal out of the cap table's unconverted-instrument totals. The ledger keeps
+// the note's issuance and records a cancellation beside it. An id this org does not
+// hold is not found.
 //
 // Only a SuperAdmin or an admin of the org may call it; a member who is neither is
 // refused 403.
