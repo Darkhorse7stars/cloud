@@ -507,7 +507,6 @@ type resourceLimits struct {
 	maxReplicas     int    // per-app replica ceiling
 	maxStorageGB    int    // per-app persistent volume ceiling, in GiB
 	maxDeploys      int    // concurrent in-flight SYNCHRONOUS image deploys per org (L1)
-	maxRunners      int    // concurrent runner Jobs, CLUSTER-wide (job.go)
 	quotaCPU        string // ResourceQuota: total requests.cpu / limits.cpu
 	quotaMemory     string // ResourceQuota: total requests.memory / limits.memory
 	quotaPods       string // ResourceQuota: total pods
@@ -528,7 +527,6 @@ func newResourceLimits() resourceLimits {
 		maxReplicas:     atoiDefault(env.Or("CLOUD_PLATFORM_MAX_REPLICAS", ""), defaultMaxReplicas),
 		maxStorageGB:    atoiDefault(env.Or("CLOUD_PLATFORM_MAX_STORAGE_GB", ""), defaultMaxStorageGB),
 		maxDeploys:      atoiDefault(env.Or("CLOUD_PLATFORM_MAX_CONCURRENT_DEPLOYS", ""), defaultMaxDeploys),
-		maxRunners:      atoiDefault(env.Or("CLOUD_PLATFORM_MAX_CONCURRENT_RUNNERS", ""), defaultMaxRunners),
 		quotaCPU:        env.Or("CLOUD_PLATFORM_QUOTA_CPU", "20"),
 		quotaMemory:     env.Or("CLOUD_PLATFORM_QUOTA_MEMORY", "40Gi"),
 		quotaPods:       env.Or("CLOUD_PLATFORM_QUOTA_PODS", "50"),
@@ -553,13 +551,6 @@ const (
 	// otherwise let one org pile up in waitForTenantRBAC's ~45s wait. Fail-secure:
 	// an unset ceiling falls back here, never to zero or unlimited.
 	defaultMaxDeploys = 8
-	// defaultMaxRunners bounds concurrent runner Jobs across the WHOLE cluster,
-	// not per org: a runner's memory is its node's, so what it exhausts is the
-	// node, and one tenant's fair share is not the constraint. Twelve ran at once
-	// here as kata microVMs (they run under visor now), each holding 9-10 GB, and
-	// the box began killing processes. Six leaves room for the fleet beside
-	// them. A refused job is started by the queue loop (queue.go) once a slot frees.
-	defaultMaxRunners = 6
 	// defaultMaxStorageGB bounds one app's volume. Unlike replicas, storage is not
 	// reclaimed when the app stops — a claim keeps costing until someone deletes
 	// it — so the ceiling exists to bound spend, not just scheduling.
@@ -608,16 +599,6 @@ func (r resourceLimits) clampReplicas(n int) int {
 // maxConcurrentDeploys is the per-org in-flight SYNCHRONOUS image-deploy ceiling
 // (L1), falling back to the safe default when unset (fail-secure). It mirrors
 // maxConcurrentBuilds for the image path, which has no build Job to count.
-// maxConcurrentRunners is the CLUSTER-wide ceiling on live runner Jobs, falling
-// back to the safe default when unset (fail-secure), exactly as the build and
-// deploy ceilings do.
-func (r resourceLimits) maxConcurrentRunners() int {
-	if r.maxRunners <= 0 {
-		return defaultMaxRunners
-	}
-	return r.maxRunners
-}
-
 func (r resourceLimits) maxConcurrentDeploys() int {
 	if r.maxDeploys <= 0 {
 		return defaultMaxDeploys

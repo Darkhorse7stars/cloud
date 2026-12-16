@@ -18,6 +18,7 @@ import (
 	providerpeer "hanzo.ai/cloud/client/provider"
 	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/internal/sqltest"
+	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/kit"
 	"hanzo.ai/cloud/sdk/plane"
@@ -26,16 +27,16 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
 // A job the forge still holds queued gets a runner, oldest first, on one
 // registration token for the pass. A job that has its runner, a namespace no org
 // owns and a platform no node serves are passed over, and the forge's half of the
-// ceiling for an architecture refuses the rest of it — six slots, three of them
-// the forge's per architecture.
+// quota refuses the rest — eight pods, four of them the forge's across every
+// architecture.
 func TestQueuedStartsWhatTheDeliveriesDidNot(t *testing.T) {
-	s := jobService(t)
-	s.State.k8s.limits.maxRunners = 6
+	s := quotaService(t, runnerQuota(map[string]any{"pods": "8"}))
 	ctx := context.Background()
 	if _, err := launch(s, ctx, cloud.JobEvent{Org: "hanzo", Provider: "forge", Repo: "hanzoai/gui", ID: 1,
 		Labels: []string{"linux-arm64"}, URL: "https://git.hanzo.ai", Token: "reg"}); err != nil {
@@ -50,7 +51,7 @@ func TestQueuedStartsWhatTheDeliveriesDidNot(t *testing.T) {
 		{3, "lux", "node", "linux-amd64"},        // non-existent brand alias is not a namespace here
 		{4, "hanzoai", "app", "macos-arm64"},     // a host's job, not a pod's
 		{5, "charts", "app", "linux-amd64"},      // started
-		{6, "hanzoai", "web", "linux-amd64"},     // started, and the forge's amd64 half is full
+		{6, "hanzoai", "web", "linux-amd64"},     // started, and the forge's half is full
 		{7, "hanzoai", "site", "linux-amd64"},    // refused: the rest is GitHub's
 	}
 	tokens := 0
@@ -96,25 +97,27 @@ func TestQueuedStartsWhatTheDeliveriesDidNot(t *testing.T) {
 	}
 }
 
-// A full arm64 share does not end the pass. The older arm64 job waits, and the
-// newer amd64 job behind it starts: the queue is oldest first, so ending the pass
-// at the first refusal left every amd64 job behind arm64 legs that could not run.
-func TestAFullArm64ShareDoesNotHoldBackAnAmd64Job(t *testing.T) {
+// A full arm64 node does not end the pass. The older arm64 job waits, and so
+// does the one behind it in its lane, while the newer amd64 job starts: the
+// queue is oldest first, so ending the pass at the first refusal left every
+// amd64 job behind arm64 legs that could not run.
+func TestAFullArm64NodeDoesNotHoldBackAnAmd64Job(t *testing.T) {
 	s := jobService(t)
-	s.State.k8s.limits.maxRunners = 6 // the forge's share is 3 per architecture
 	ctx := context.Background()
+	// dgx: 117.7Gi, 80% of it for runners, a 24Gi microVM a runner.
 	for id := int64(1); id <= 3; id++ {
-		if _, err := launch(s, ctx, cloud.JobEvent{Org: "hanzo", Provider: "forge", Repo: "hanzo-inc/cloud", ID: id,
-			Labels: []string{"linux-arm64"}, URL: "https://git.hanzo.ai", Token: "reg"}); err != nil {
-			t.Fatalf("waiting arm64 runner %d: %v", id, err)
+		if _, err := launch(s, ctx, cloud.JobEvent{Org: "hanzo", Provider: "github", Repo: "hanzoai/gui", ID: id,
+			Labels: []string{"linux-arm64"}, Token: "jit"}); err != nil {
+			t.Fatalf("arm64 runner %d of 3: %v", id, err)
 		}
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /v1/admin/actions/jobs":
-			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 2, "jobs": []map[string]any{
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 3, "jobs": []map[string]any{
 				{"id": 4, "labels": []string{"linux-arm64"}, "url": "https://git.hanzo.ai/v1/repos/hanzo-inc/cloud/actions/jobs/4"},
-				{"id": 5, "labels": []string{"linux-amd64"}, "url": "https://git.hanzo.ai/v1/repos/hanzo-inc/cloud/actions/jobs/5"},
+				{"id": 5, "labels": []string{"linux-arm64"}, "url": "https://git.hanzo.ai/v1/repos/hanzo-inc/cloud/actions/jobs/5"},
+				{"id": 6, "labels": []string{"linux-amd64"}, "url": "https://git.hanzo.ai/v1/repos/hanzo-inc/cloud/actions/jobs/6"},
 			}})
 		case "POST /v1/admin/actions/runners/registration-token":
 			_ = json.NewEncoder(w).Encode(map[string]any{"token": "reg"})
@@ -127,11 +130,23 @@ func TestAFullArm64ShareDoesNotHoldBackAnAmd64Job(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	before := len(s.State.k8s.dyn.(*dynamicfake.FakeDynamicClient).Actions())
 	if n := queued(s, ctx, fc.Machine()); n != 1 {
 		t.Fatalf("started %d, want 1 (the amd64 job)", n)
 	}
-	if _, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(ctx, "runner-factory-cloud-5", metav1.GetOptions{}); err != nil {
+	if _, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(ctx, "runner-factory-cloud-6", metav1.GetOptions{}); err != nil {
 		t.Fatalf("the amd64 job got no runner: %v", err)
+	}
+	// Job 5 waited behind job 4 without reading the cluster: one read for each of
+	// jobs 4 and 6.
+	nodes := 0
+	for _, a := range s.State.k8s.dyn.(*dynamicfake.FakeDynamicClient).Actions()[before:] {
+		if a.GetVerb() == "list" && a.GetResource() == k8s.Nodes {
+			nodes++
+		}
+	}
+	if nodes != 2 {
+		t.Fatalf("%d cluster reads, want 2", nodes)
 	}
 }
 
@@ -211,7 +226,6 @@ func TestRedeliverAsksAgainForJobsNeverHandedOver(t *testing.T) {
 // minutes later, and a release waits that long for a runner that is already gone.
 func TestQueuedReclaimsASpentRunner(t *testing.T) {
 	s := jobService(t)
-	s.State.k8s.limits.maxRunners = 3
 	ctx := context.Background()
 	name, err := launch(s, ctx, cloud.JobEvent{Org: "hanzo", Provider: "forge", Repo: "hanzoai/gui", ID: 7,
 		Labels: []string{"linux-amd64"}, URL: "https://git.hanzo.ai", Token: "reg"})
@@ -438,7 +452,6 @@ func TestDrainDoesNotSpamWarningsWhenForgeTokenIsUnconfigured(t *testing.T) {
 	var buf bytes.Buffer
 	s := jobService(t)
 	s.Log = luxlog.New("test").Output(&buf)
-	s.State.k8s.limits.maxRunners = 4
 	ctx := context.Background()
 
 	// Five ticks with FORGE_TRACKER_TOKEN@prod absent in local KMS: zero warnings, at most one info.

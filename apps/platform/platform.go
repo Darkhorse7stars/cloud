@@ -201,8 +201,13 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		s.State.cancel = cancel
 		go runBuildReconciler(s, ctx)
 		go runOrphanReaper(s, ctx)
-		// Start the runners queued jobs are missing (queue.go).
+		// Start the runners queued jobs are missing (queue.go), and keep what each
+		// runner used, which sizes the next of its workload (usage.go).
 		go runQueue(s, ctx)
+		go runUsage(s, ctx)
+		// Say once, at start, which cluster reads a runner launch needs and this
+		// process is not granted (capacity.go).
+		go checkRunnerGrants(s, ctx)
 		// Meter running deployments' compute onto their org's ledger every interval —
 		// the last wire in the OSS compute-royalty loop (computemeter.go). Same cancel
 		// context as the reconciler, so Shutdown stops both; single-writer by the same

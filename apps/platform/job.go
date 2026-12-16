@@ -44,14 +44,16 @@ const (
 	// runnerPriorityClass ranks a runner below every serving workload, so a
 	// build waits for capacity rather than taking it from a customer.
 	runnerPriorityClass = "hanzo-ci"
-	// deployPriorityClass is a job whose labels say deploy (xl-deploy-linux-amd64):
-	// a site going live. It is still below every serving workload, and above every
-	// other runner, so it is placed first when a node frees and may evict a test
-	// shard for one (universe infra/aws/k8s/priority.yaml). hanzo.ai's deploy and
-	// its gates share the xl pool, and a full gates run held both of its nodes
-	// while the deploy waited 43 minutes (hanzo-inc/app run 41005619589).
+	// deployPriorityClass is a platform job whose labels say deploy
+	// (deploy-linux-amd64): a site going live. It is still below every serving
+	// workload, and above every other runner, so it is placed first when a node
+	// frees and may evict a test shard for one (universe infra/k8s/priority).
 	deployPriorityClass = "hanzo-deploy"
 	deployPart          = "deploy"
+	// deployOrg is the one org whose jobs may take deployPriorityClass: the
+	// reserved SuperAdmin org (owner == "admin"). A label is the job author's to
+	// write, and the class preempts every other runner.
+	deployOrg = "admin"
 	// runnerDeadline bounds one job in seconds: three hours, the limit the
 	// runner holds (act_runner's default) and the forge holds ([actions]
 	// ENDLESS_TASK_TIMEOUT in universe's hanzo-git values). A job past it is
@@ -65,49 +67,6 @@ const (
 	runnerFetchIntervalMax = "15s"
 	// runnerTTL keeps a finished Job for its log, then lets it go.
 	runnerTTL = int64(600)
-	// runnerDiskRequest is what an ordinary job writes; eight of them fit the
-	// amd64 runner node's 91Gi. runnerDiskLimit is above the heaviest gate.
-	runnerDiskRequest = "10Gi"
-	runnerDiskLimit   = "80Gi"
-	// runnerCPURequest and runnerMemoryRequest are what a job uses, measured
-	// across 123 samples of 27 runners: CPU p50 1.12 and p90 1.87 cores, memory
-	// p50 656Mi and p90 1.4Gi. At 1 CPU the scheduler packed more runners onto a
-	// node than it had cores and every one of them ran starved; at 2Gi memory
-	// filled a node's requests at 59% real use and refused runners it could run.
-	runnerCPURequest    = "1500m"
-	runnerMemoryRequest = "1536Mi"
-	// runnerCPULimit caps every job but an xl one, and a heavy job requests it:
-	// cloud's gate uses all six cores, and a job placed by less shares a node it
-	// fills.
-	runnerCPULimit = "6"
-	// classLabel marks a heavy or xl runner's pod, which is what its spread
-	// counts. On a node it names the class the node is for, as a label and as a
-	// taint only that class's runners tolerate.
-	classLabel = "hanzo.ai/class"
-	heavyClass = "heavy"
-	// xlClass is a job on universe's xl pool (infra/aws pool.tf), 32 vCPU /
-	// 64 GiB nodes carrying classLabel=xl and its taint. It requests what an xl
-	// job uses (measured 2026-11-08 across four hanzo.ai deploy and gate runners:
-	// at most 9.2 CPU and 3.5 GiB) and is limited at the whole node, so four share
-	// one and each may burst into the cores the others leave idle. The limits sit
-	// under the 58.4 GiB the kubelet leaves of 64 (61274100Ki allocatable on a
-	// c7a.8xlarge).
-	xlClass = "xl"
-	// xlPerNode is how many share one. The spread lets the class's pods differ by
-	// that many from node to node: a node that cannot take another (the cloud builder
-	// holds 30 of its 32 cores) is the least-loaded one the next job would otherwise
-	// have to go to, and with a skew of one every other node stopped at a single job.
-	xlPerNode       = 4
-	xlCPURequest    = "7"
-	xlCPULimit      = "32"
-	xlMemoryRequest = "14Gi"
-	xlMemoryLimit   = "56Gi"
-	// runnerMemoryLimit is above the heaviest job, as the disk limit is. The
-	// docs.hanzo.ai export compiles 2,950 MDX pages, and Turbopack's compile
-	// holds 14-16G in one process at its peak however its parallelism, cache and
-	// eviction are set; under visor the sentry takes another 1.4G beside it. At
-	// 12Gi that job is killed mid-compile on every run.
-	runnerMemoryLimit = "24Gi"
 )
 
 // safeLabel is what a runner label or a repository segment may be. It is an
@@ -147,32 +106,14 @@ func runnerNode(labels []string) (string, error) {
 	return arch, nil
 }
 
-// runnerClass is the class a job's labels name: heavy, as heavy-linux-amd64
-// does, xl, as xl-linux-amd64 does, or "" for an ordinary job. A heavy job requests its limit of cores
-// and joins no node that runs another while a node without one exists; where
-// none can hold it, it waits and the autoscaler adds one. An xl job does the
-// same on the xl pool and only there. The class is read as the architecture
-// is: a part between hyphens, in any case, never a substring. A job naming both
-// is xl.
-func runnerClass(labels []string) string {
-	class := ""
-	for _, l := range labels {
-		for part := range strings.SplitSeq(strings.ToLower(l), "-") {
-			switch part {
-			case xlClass:
-				return xlClass
-			case heavyClass:
-				class = heavyClass
-			}
-		}
+// runnerPriority is the priority class of org's job with these labels: a
+// platform deploy job's above every other runner, every other job's hanzo-ci. A
+// deploy part is read as the architecture is, a part between hyphens in any
+// case, and only for deployOrg.
+func runnerPriority(org string, labels []string) string {
+	if org != deployOrg {
+		return runnerPriorityClass
 	}
-	return class
-}
-
-// runnerPriority is the priority class a job's labels name: a deploy job's
-// above every other runner, the rest hanzo-ci. Read as the class is, a part
-// between hyphens in any case.
-func runnerPriority(labels []string) string {
 	for _, l := range labels {
 		for part := range strings.SplitSeq(strings.ToLower(l), "-") {
 			if part == deployPart {
@@ -214,8 +155,9 @@ func exposeJob() {
 				Labels: in.Labels, URL: in.URL, Token: in.Token, Try: in.Try,
 			})
 			if err != nil {
-				// A full cluster is 429; the queue loop starts the job once a slot frees.
-				if errors.Is(err, errTooManyRunners) {
+				// A full cluster, or one with no node of the job's architecture, is
+				// 429; the queue loop starts the job once a node has room for it.
+				if errors.Is(err, cloud.ErrRunnerCapacity) {
 					return nil, zip.Errorf(429, "platform job: %v", err)
 				}
 				return nil, err
@@ -247,7 +189,10 @@ func registration(name, secret string) map[string]any {
 
 // runnerSecret writes the registration beside its Job. It is created after the
 // Job, because the owner reference needs the Job's uid; a pod that starts first
-// waits in CreateContainerConfigError and the kubelet retries once it exists.
+// waits in CreateContainerConfigError and the kubelet retries once it exists. A
+// Secret of the name already there is a former runner's, whose Job is gone and
+// whose Secret the garbage collector has not reached yet: it is deleted and the
+// new one made, which needs no grant to update a Secret.
 func runnerSecret(ctx context.Context, k *k8sClient, ns string, job *unstructured.Unstructured, token string) error {
 	secret := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "v1",
@@ -267,7 +212,10 @@ func runnerSecret(ctx context.Context, k *k8sClient, ns string, job *unstructure
 	}}
 	_, err := k.dyn.Resource(secretsGVR).Namespace(ns).Create(ctx, secret, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {
-		_, err = k.dyn.Resource(secretsGVR).Namespace(ns).Update(ctx, secret, metav1.UpdateOptions{})
+		err = k.dyn.Resource(secretsGVR).Namespace(ns).Delete(ctx, job.GetName(), metav1.DeleteOptions{})
+		if err == nil || apierrors.IsNotFound(err) {
+			_, err = k.dyn.Resource(secretsGVR).Namespace(ns).Create(ctx, secret, metav1.CreateOptions{})
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("runner: registration secret: %w", err)
@@ -289,27 +237,7 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 	if err != nil {
 		return "", err
 	}
-	// One delivery becomes one runner, and a runner's memory is its node's — so a
-	// busy afternoon on a big repo was seven runners for one repository and twelve
-	// across the cluster, 9-10 GB apiece as Kata microVMs, until the kernel
-	// began killing processes. Nothing bounded it: the
-	// build path counts its Jobs before starting another and this path did not.
-	//
-	// A refused job stays queued, and the queue loop starts it once a slot frees.
 	arch, err := runnerNode(ev.Labels)
-	if err != nil {
-		return "", err
-	}
-	// The xl pool is amd64. An xl job asking arm64 would wait for a node no
-	// group makes, as a Pending pod nothing reports.
-	class := runnerClass(ev.Labels)
-	if class == xlClass && arch == "arm64" {
-		return "", fmt.Errorf("runner: class %s has no arm64 node", xlClass)
-	}
-	if err := k.admitRunner(ctx, ns, ev.Provider, arch, class); err != nil {
-		return "", err
-	}
-	runtimeClass, err := runnerRuntimeClass(ctx, k)
 	if err != nil {
 		return "", err
 	}
@@ -357,33 +285,25 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 		return "", fmt.Errorf("runner: unknown provider %q", ev.Provider)
 	}
 	env = append(env, map[string]any{"name": "RUNNER_NAME", "value": name})
-	// Runners spread across nodes by preference, which the autoscaler's
-	// PreferNoSchedule on an idle node outweighs: right for a job that fits
-	// beside others. A heavy or xl job's spread counts its class's pods and is
-	// required. An xl job goes only to the xl pool, whose taint it alone
-	// tolerates.
-	//
-	// evo carries hanzo.ai/no-ci. A runner tolerates it and yields to customer
-	// work through the priority class.
-	podLabels := map[string]any{"hanzo.ai/runner": ev.Provider}
-	spread, among, skew := "ScheduleAnyway", map[string]any{"hanzo.ai/runner": ev.Provider}, int64(1)
-	requests := map[string]any{"cpu": runnerCPURequest, "memory": runnerMemoryRequest, "ephemeral-storage": runnerDiskRequest}
-	limits := map[string]any{"cpu": runnerCPULimit, "memory": runnerMemoryLimit, "ephemeral-storage": runnerDiskLimit}
-	tolerations := []any{map[string]any{"key": "hanzo.ai/no-ci", "operator": "Exists", "effect": "NoSchedule"}}
-	switch class {
-	case heavyClass:
-		requests["cpu"] = runnerCPULimit
-	case xlClass:
-		requests["cpu"], requests["memory"] = xlCPURequest, xlMemoryRequest
-		limits["cpu"], limits["memory"] = xlCPULimit, xlMemoryLimit
-		tolerations = append(tolerations, map[string]any{"key": classLabel, "operator": "Equal", "value": xlClass, "effect": "NoSchedule"})
+	runtimeClass, err := runnerRuntimeClass(ctx, k)
+	if err != nil {
+		return "", err
 	}
-	if class != "" {
-		podLabels[classLabel] = class
-		spread, among = "DoNotSchedule", map[string]any{classLabel: class}
+	// One delivery becomes one runner, and a runner's memory is its node's, so a
+	// runner starts only where the namespace's quota and a node's room hold it
+	// (capacity.go). A refused job stays queued, and the queue loop starts it once
+	// room frees.
+	nd := need{arch: arch, accel: runnerAccel(ev.Labels)}
+	priority := runnerPriority(ev.Org, ev.Labels)
+	work := workload(ev.Provider, ev.Repo, ev.Labels)
+	pick, v, err := admitRunner(s, ctx, ns, ev, nd, priority, work)
+	if err != nil {
+		s.Log.Info("runner deferred", "org", ev.Org, "provider", ev.Provider, "repo", ev.Repo, "job", ev.ID, "err", err)
+		return "", err
 	}
-	if class == xlClass {
-		skew = xlPerNode
+	var tolerations []any
+	for _, t := range runnerTolerations() {
+		tolerations = append(tolerations, t.render())
 	}
 	job := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "batch/v1",
@@ -410,24 +330,26 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 				// nobody will finish until ENDLESS_TASK_TIMEOUT, three hours later
 				// (cloud's runs on 2026-10-30 lost their gate and unit jobs so, to
 				// TaintManagerEviction). A runner keeps its node until it ends.
+				//
+				// The workload, org and arch are what the usage sampler records the
+				// runner's peak under (usage.go).
 				"metadata": map[string]any{
-					"labels":      podLabels,
-					"annotations": map[string]any{"cluster-autoscaler.kubernetes.io/safe-to-evict": "false"},
+					"labels": map[string]any{"hanzo.ai/runner": ev.Provider},
+					"annotations": map[string]any{
+						"cluster-autoscaler.kubernetes.io/safe-to-evict": "false",
+						workloadAnnotation: work,
+						orgAnnotation:      ev.Org,
+						archAnnotation:     pick.arch,
+					},
 				},
 				"spec": map[string]any{
-					"restartPolicy":    "Never",
-					"runtimeClassName": runtimeClass,
-					"hostNetwork":      false,
-					"hostPID":          false,
-					"hostIPC":          false,
-					"securityContext":  hardenedPodSecurityContext(runnerUID, runnerGID, true),
-					"topologySpreadConstraints": []any{map[string]any{
-						"maxSkew":           skew,
-						"topologyKey":       "kubernetes.io/hostname",
-						"whenUnsatisfiable": spread,
-						"labelSelector":     map[string]any{"matchLabels": among},
-					}},
-					"priorityClassName":            runnerPriority(ev.Labels),
+					"restartPolicy":                "Never",
+					"runtimeClassName":             runtimeClass,
+					"hostNetwork":                  false,
+					"hostPID":                      false,
+					"hostIPC":                      false,
+					"securityContext":              hardenedPodSecurityContext(runnerUID, runnerGID, true),
+					"priorityClassName":            priority,
 					"tolerations":                  tolerations,
 					"automountServiceAccountToken": false,
 					"imagePullSecrets": []any{
@@ -439,16 +361,9 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 						"image":           image,
 						"env":             env,
 						"securityContext": hardenedContainerSecurityContext(runnerUID, runnerGID),
-						// The request admits the job and the limit caps it.
-						//
-						// Disk is declared for the reason the build Job declares it. A
-						// runner with no ephemeral-storage request is best-effort for disk:
-						// the scheduler places it on a node that is already full, and the
-						// kubelet evicts it first, mid-run, with a log that simply stops.
-						// cloud's gate writes ~29G. The request is what an ordinary job
-						// needs, so a busy node still takes eight; the limit lets the gate
-						// burst and stops a runaway from evicting its neighbours.
-						"resources": map[string]any{"requests": requests, "limits": limits},
+						// The request is what the workload used before and the limit what
+						// the namespace and the node allow (capacity.go size).
+						"resources": pick.shape.resources(),
 					}},
 				},
 			},
@@ -459,20 +374,36 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 	if arch != "" {
 		selector["kubernetes.io/arch"] = arch
 	}
-	if class == xlClass {
-		selector[classLabel] = xlClass
-	}
 	pod["nodeSelector"] = selector
+	pin(pod, pick.node)
 	k8s.AvoidPressure(pod)
 	created, err := k.dyn.Resource(jobsGVR).Namespace(ns).Create(ctx, job, metav1.CreateOptions{})
 	if err != nil {
+		// A quota on Jobs themselves (count/jobs.batch) refuses here, and is
+		// capacity like any other: the job waits its turn.
+		if apierrors.IsForbidden(err) && strings.Contains(err.Error(), "exceeded quota") {
+			return "", fmt.Errorf("%w: %v", errTooManyRunners, err)
+		}
 		return "", err
 	}
 	if err := runnerSecret(ctx, k, ns, created, ev.Token); err != nil {
-		background := metav1.DeletePropagationBackground
-		_ = k.dyn.Resource(jobsGVR).Namespace(ns).Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: &background})
+		// A Job without its registration would start a runner that cannot
+		// register; it goes, and with it the name a later launch needs.
+		background, uid := metav1.DeletePropagationBackground, created.GetUID()
+		opts := metav1.DeleteOptions{PropagationPolicy: &background}
+		if uid != "" {
+			opts.Preconditions = &metav1.Preconditions{UID: &uid}
+		}
+		if derr := k.dyn.Resource(jobsGVR).Namespace(ns).Delete(ctx, name, opts); derr != nil && !apierrors.IsNotFound(derr) {
+			s.Log.Error("runner: Job without its registration not deleted", "runner", name, "err", derr)
+		}
 		return "", err
 	}
-	s.Log.Info("runner launched", "org", ev.Org, "provider", ev.Provider, "repo", ev.Repo, "job", ev.ID, "name", name)
+	s.Log.Info("runner launched", "org", ev.Org, "provider", ev.Provider, "repo", ev.Repo, "job", ev.ID, "name", name,
+		"workload", work, "node", pick.node, "arch", pick.arch, "accelerator", nd.accel, "priority", priority,
+		"cpu", milli(pick.shape.req.cpu), "memory", binary(pick.shape.req.mem),
+		"cpu_limit", milli(pick.shape.lim.cpu), "memory_limit", binary(pick.shape.lim.mem),
+		"sized_by_runs", pick.runs, "score", fmt.Sprintf("%.3f", pick.score), "metrics", v.metrics,
+		"limit_clamped_by", pick.clamped)
 	return name, nil
 }

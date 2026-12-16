@@ -30,7 +30,18 @@ var Volumes = schema.GroupVersionResource{Version: "v1", Resource: "persistentvo
 
 // Nodes are the machines. The sandbox asks for one by name to learn whether a
 // project disk's node still exists: a local disk does not outlive its machine.
+// The runner placement reads them all for what each has: allocatable, arch,
+// accelerator, taints and pressure.
 var Nodes = schema.GroupVersionResource{Version: "v1", Resource: "nodes"}
+
+// NodeMetrics and PodMetrics are what metrics.k8s.io says a node and a pod use
+// now: CPU as a rate over the metrics server's last window, memory as the
+// working set. The API is an aggregated one a cluster may not serve, so a reader
+// treats its absence as "no usage known", never as a failure.
+var (
+	NodeMetrics = schema.GroupVersionResource{Group: "metrics.k8s.io", Version: "v1beta1", Resource: "nodes"}
+	PodMetrics  = schema.GroupVersionResource{Group: "metrics.k8s.io", Version: "v1beta1", Resource: "pods"}
+)
 
 // RuntimeClasses is the isolation boundary a pod may name (node.k8s.io/v1), and
 // the object that says WHERE a pod naming it may land: `scheduling.nodeSelector`

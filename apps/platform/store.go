@@ -320,6 +320,22 @@ CREATE TABLE IF NOT EXISTS platform_reviews (
   closed_at  BIGINT NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ix_pf_reviews_member ON platform_reviews(org, "user", created_at);
+
+-- One finished CI runner's usage (usage.go): mean and peak CPU in millicores and
+-- peak memory in bytes, under the workload and architecture its next runner is
+-- sized by. One row per pod; a workload keeps its newest usageKept.
+CREATE TABLE IF NOT EXISTS platform_runner_usage (
+  org      TEXT NOT NULL,
+  pod      TEXT NOT NULL,
+  workload TEXT NOT NULL,
+  arch     TEXT NOT NULL,
+  cpu      BIGINT NOT NULL,
+  cpu_peak BIGINT NOT NULL,
+  memory   BIGINT NOT NULL,
+  ended_at BIGINT NOT NULL,
+  PRIMARY KEY (org, pod)
+);
+CREATE INDEX IF NOT EXISTS ix_pf_runner_usage ON platform_runner_usage(org, workload, arch, ended_at);
 `
 	// The whole migration is one transaction through tx alone (Dialect.Migrate): two
 	// replicas opening the store at once do not run its DDL against each other.

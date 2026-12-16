@@ -124,6 +124,9 @@ func fakeK8sRaw(objs ...runtime.Object) *k8sClient {
 		k8s.Volumes:        "PersistentVolumeClaimList",
 		k8s.RuntimeClasses: "RuntimeClassList",
 		k8s.Pods:           "PodList",
+		k8s.Nodes:          "NodeList",
+		k8s.NodeMetrics:    "NodeMetricsList",
+		k8s.PodMetrics:     "PodMetricsList",
 	}, objs...)
 	// Model a cluster where cloud-api's per-tenant RBAC is already present: the
 	// SelfSubjectAccessReview readiness probe (waitForTenantRBAC) resolves

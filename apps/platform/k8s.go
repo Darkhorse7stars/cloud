@@ -124,19 +124,12 @@ const tenantPullSecretName = "ghcr-pull"
 // same org before it (dispatch.go).
 const memberLabel = "hanzo.ai/member"
 
-// errTooManyRunners is returned by admitRunner when the CLUSTER already holds
-// the maximum number of live runner Jobs. Unlike builds this is not per org: a
-// runner's memory is its node's, so the resource it exhausts is the node and
-// every tenant shares it. Twelve were live here at once, 9-10 GB apiece as kata
-// microVMs, and the kernel started killing
-// processes. The job path maps it to HTTP 429.
-var errTooManyRunners = fmt.Errorf("platform: too many concurrent runners on this cluster: %w", cloud.ErrRunnerCapacity)
-
-// errForgeShareFull is admitRunner's refusal when the forge already holds its
-// half of the ceiling for the architecture a job needs. To any caller that only
-// asks whether the cluster is full it IS errTooManyRunners; the queue loop tells
-// them apart, because a job of the other architecture may still fit.
-var errForgeShareFull = fmt.Errorf("platform: the forge holds its share of this architecture's runners: %w", errTooManyRunners)
+// errTooManyRunners is admitRunner's refusal when no node and quota have room
+// for a runner now (capacity.go), or the forge holds its half. Unlike builds this
+// is not per org: a runner's memory is its node's, so what it exhausts is the
+// node and every tenant shares it. The job path maps it to HTTP 429, and the
+// queue loop starts the job once room frees.
+var errTooManyRunners = fmt.Errorf("platform: no room for another runner on this cluster: %w", cloud.ErrRunnerCapacity)
 
 // errTenantProvisioning is returned by waitForTenantRBAC when the operator has not
 // projected cloud-api's per-tenant RoleBinding (cloud-api-platform) into a
@@ -2363,55 +2356,6 @@ func (k *k8sClient) waitForJob(ctx context.Context, jobName string, deadline tim
 	}
 }
 
-// admitRunner refuses a new runner when the cluster's nodes already run as many
-// runners as its ceiling, and a forge runner when the forge already holds its
-// half.
-//
-// Counted just-in-time from the live Jobs and their pods rather than tracked in
-// memory, for the same reason admitBuild counts: the Jobs outlive the request
-// that made them and several replicas make them, so the only honest count is
-// the cluster's own.
-//
-// The ceiling counts runners a node has taken. One still waiting for a node
-// holds nothing, and counting it let a queue of amd64 runners, all waiting on
-// the one amd64 visor node, fill the ceiling while the arm64 node sat idle —
-// every arm64 leg refused behind work that could not start. For GitHub the
-// waiting pod is also the only durable queue there is: a refused workflow_job
-// is delivered again only a few times, and GitHub fails it after a day.
-//
-// The forge loses nothing when refused — it keeps the job queued and the queue
-// loop starts it on a later tick — so it is held to half the ceiling counting
-// every runner it has, waiting or not, and never piles pods up. cloud's own
-// train keeps forge jobs queued most of the day; without that, the forge,
-// drained first, held every slot and no GitHub workflow ran.
-//
-// That half is held PER ARCHITECTURE, and per class within it (runnerLane). A runner is pinned to the architecture
-// its job's labels name (arch, from runnerNode; "" for a job that names none),
-// and one waiting for a node of that architecture takes nothing from a node of
-// the other. Counted across both, arm64 legs waiting on a full arm64 node held
-// the forge's whole half and refused every amd64 job while the amd64 nodes sat
-// idle. Per architecture, waiting pods still cannot pile up past the half, and
-// the ceiling above still bounds what the nodes run.
-func (k *k8sClient) admitRunner(ctx context.Context, ns, provider, arch, class string) error {
-	r, err := k.activeRunners(ctx, ns)
-	if err != nil {
-		return fmt.Errorf("count active runners: %w", err)
-	}
-	max := k.limits.maxConcurrentRunners()
-	if r.bound.total() >= max {
-		return errTooManyRunners
-	}
-	lane := runnerLane(arch, class)
-	if (provider == "forge" || provider == "factory") && max > 1 && r.lane["forge"][lane]+r.lane["factory"][lane] >= max-max/2 {
-		return errForgeShareFull
-	}
-	return nil
-}
-
-// runnerLane is what the forge's half is held PER: an architecture and a class. A class is
-// a pool of its own, so a pod Pending on it waits for that pool and holds nothing of another's.
-func runnerLane(arch, class string) string { return arch + "/" + class }
-
 // reclaimSpentRunner deletes the runner Job named for a forge job when that Job
 // has FINISHED, and answers whether it did.
 //
@@ -2444,67 +2388,6 @@ func (k *k8sClient) reclaimSpentRunner(ctx context.Context, ns, name string) (bo
 	}
 	_ = k.dyn.Resource(secretsGVR).Namespace(ns).Delete(ctx, name, metav1.DeleteOptions{})
 	return true, nil
-}
-
-// held is how many runners each provider has, keyed by the hanzo.ai/runner label
-// job.go stamps.
-type held map[string]int
-
-func (h held) total() int {
-	n := 0
-	for _, v := range h {
-		n += v
-	}
-	return n
-}
-
-// runners is every unfinished runner Job in a namespace, those of them whose pod
-// a node has taken, and every one of them by the lane its pod is pinned to, the
-// architecture and the class (provider → runnerLane → count).
-type runners struct {
-	all, bound held
-	lane       map[string]held
-}
-
-// activeRunners counts the runner Jobs in ns that are NOT finished, by provider,
-// and which of them are bound to a node. Each Job's status is re-checked so a
-// completed-but-not-yet-TTL'd Job does not hold a slot.
-func (k *k8sClient) activeRunners(ctx context.Context, ns string) (runners, error) {
-	jobs, err := k.dyn.Resource(jobsGVR).Namespace(ns).List(ctx, metav1.ListOptions{
-		LabelSelector: "hanzo.ai/managed-by=platform,hanzo.ai/runner",
-	})
-	if err != nil {
-		return runners{}, err
-	}
-	pods, err := k.dyn.Resource(k8s.Pods).Namespace(ns).List(ctx, metav1.ListOptions{LabelSelector: "hanzo.ai/runner"})
-	if err != nil {
-		return runners{}, err
-	}
-	placed := map[string]bool{}
-	for i := range pods.Items {
-		if node, _, _ := unstructured.NestedString(pods.Items[i].Object, "spec", "nodeName"); node != "" {
-			l := pods.Items[i].GetLabels()
-			placed[l["batch.kubernetes.io/job-name"]], placed[l["job-name"]] = true, true
-		}
-	}
-	r := runners{all: held{}, bound: held{}, lane: map[string]held{}}
-	for i := range jobs.Items {
-		if jobFinished(&jobs.Items[i]) {
-			continue
-		}
-		provider := jobs.Items[i].GetLabels()["hanzo.ai/runner"]
-		r.all[provider]++
-		if placed[jobs.Items[i].GetName()] {
-			r.bound[provider]++
-		}
-		arch, _, _ := unstructured.NestedString(jobs.Items[i].Object, "spec", "template", "spec", "nodeSelector", "kubernetes.io/arch")
-		class, _, _ := unstructured.NestedString(jobs.Items[i].Object, "spec", "template", "metadata", "labels", classLabel)
-		if r.lane[provider] == nil {
-			r.lane[provider] = held{}
-		}
-		r.lane[provider][runnerLane(arch, class)]++
-	}
-	return r, nil
 }
 
 // githubRunners is every runner Job in ns that platform made for GitHub, finished

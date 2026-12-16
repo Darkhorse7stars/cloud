@@ -1,9 +1,9 @@
 // queue.go — a queued workflow job whose delivery started no runner.
 //
-// A delivery starts a runner (job.go), and a delivery can fail to: the cluster is
-// at its runner ceiling, or cloud is restarting when it lands. Neither the forge
-// nor GitHub delivers a job twice, so every queueInterval, while a runner slot is
-// free, this loop starts what the deliveries did not:
+// A delivery starts a runner (job.go), and a delivery can fail to: the cluster has
+// no room for it (capacity.go), or cloud is restarting when it lands. Neither the
+// forge nor GitHub delivers a job twice, so every queueInterval, while the cluster
+// has room, this loop starts what the deliveries did not:
 //
 //   - the forge: each job its queue still holds gets a runner through launch.
 //     The Job name is the job's own, so a job that has a runner collides and is
@@ -115,22 +115,26 @@ func forgeUnconfigured(err error) bool {
 	return errors.Is(err, secret.ErrNone) || errors.Is(err, secret.ErrUnconfigured)
 }
 
-// drain fills the free runner slots from the forge's queue, then from GitHub's
-// failed deliveries, then — when github is set — from GitHub's queue counted
-// against its runners, and answers whether it reconciled GitHub's queue. A full
-// cluster reads none.
+// drain fills the cluster's room for runners from the forge's queue, then from
+// GitHub's failed deliveries, then — when github is set — from GitHub's queue
+// counted against its runners, and answers whether it reconciled GitHub's queue.
+// A full cluster reads none. free counts runners of the baseline size
+// (view.room); each launch is still admitted on its own size. A runner stranded
+// on a node that takes no pod (view.stranded) is deleted first, so its job is
+// placed again.
 func drain(s *cloud.Service[state], ctx context.Context, github bool) bool {
 	k := s.State.k8s
 	ns, err := ownNamespace()
 	if err != nil || k.ready() != nil {
 		return false
 	}
-	r, err := k.activeRunners(ctx, ns)
+	v, err := k.readCluster(ctx, ns)
 	if err != nil {
-		s.Log.Warn("runner queue: count runners", "err", err)
+		s.Log.Warn("runner queue: read cluster capacity", "err", err)
 		return false
 	}
-	free := k.limits.maxConcurrentRunners() - r.bound.total()
+	reapStranded(s, ctx, ns, v)
+	free := v.room(runnerPolicy(ctx))
 	if free <= 0 {
 		return false
 	}
@@ -245,7 +249,13 @@ func fairOrder(jobs []forge.Job) []forge.Job {
 }
 
 // queued starts a runner for each job the forge holds queued, a repository at a time
-// (fairOrder), until the ceiling refuses one, and answers how many it started.
+// (fairOrder), and answers how many it started.
+//
+// A job refused for room, or for no node of its architecture, holds its lane —
+// the architecture and accelerator it needs — for the rest of the pass: the jobs
+// behind it in that lane wait with it, so a smaller one does not take the room
+// it is waiting for, while a job of another lane, whose nodes may have room,
+// still starts. The refusal is logged once per lane, naming each node's reason.
 func queued(s *cloud.Service[state], ctx context.Context, fc *forge.Client) int {
 	jobs, err := fc.Queued(ctx)
 	if err != nil {
@@ -256,13 +266,19 @@ func queued(s *cloud.Service[state], ctx context.Context, fc *forge.Client) int 
 		return 0
 	}
 	started, token := 0, ""
+	full := map[string]bool{}
 	for _, j := range fairOrder(jobs) {
 		org, err := forge.Org(j.Owner)
 		if err != nil {
 			continue // a namespace no org owns, refused on delivery the same way
 		}
-		if _, err := runnerNode(j.Labels); err != nil {
+		arch, err := runnerNode(j.Labels)
+		if err != nil {
 			continue // a macOS or Windows job, which a host takes and a pod cannot
+		}
+		lane := runnerLane(need{arch: arch, accel: runnerAccel(j.Labels)})
+		if full[lane] {
+			continue
 		}
 		if token == "" {
 			if token, err = fc.RunnerToken(ctx); err != nil {
@@ -279,10 +295,9 @@ func queued(s *cloud.Service[state], ctx context.Context, fc *forge.Client) int 
 		case err == nil:
 			started++
 			s.Log.Info("runner queue: forge job started", "org", org, "repo", repo, "job", j.ID, "runner", name)
-		case errors.Is(err, errForgeShareFull):
-			continue // this architecture's share is full; an older job of it waits, a newer one of the other may start
-		case errors.Is(err, errTooManyRunners):
-			return started
+		case errors.Is(err, errTooManyRunners), errors.Is(err, errNoNode):
+			full[lane] = true
+			s.Log.Info("runner queue: lane waits", "lane", lane, "repo", repo, "job", j.ID, "err", err)
 		case apierrors.IsAlreadyExists(err):
 			// The job has its runner — unless that runner is SPENT. An ephemeral
 			// runner takes whatever task the forge hands it, so the Job named for

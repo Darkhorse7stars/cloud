@@ -2112,6 +2112,25 @@ const (
 	PlatformBuildsPerOrgSeed = 20
 )
 
+// PlatformRunnerReserve, PlatformRunnerHeadroom and PlatformRunnerWindow tune how
+// apps/platform sizes and places a CI runner (capacity.go). Reserve is the percent
+// of every node's allocatable CPU, memory and disk that runner requests leave for
+// serving workloads; headroom is the percent added to a workload's observed p90;
+// window is how many of a workload's finished runs size its next one. Platform
+// switches a SuperAdmin sets on the board, read with [FlagsValue]; a value out of
+// range, or a plane that cannot be read, leaves the seeds. The ceilings themselves
+// (per-container max, namespace quota) are not switches: they are the namespace's
+// LimitRange and ResourceQuota, declared in universe.
+const (
+	PlatformRunnerReserve  = "platform_runner_reserve"
+	PlatformRunnerHeadroom = "platform_runner_headroom"
+	PlatformRunnerWindow   = "platform_runner_window"
+
+	PlatformRunnerReserveSeed  = 20
+	PlatformRunnerHeadroomSeed = 25
+	PlatformRunnerWindowSeed   = 20
+)
+
 // FlagIn names the flag to evaluate, and nothing else. The subject rides the
 // caller — its org for [FlagsHold], its org and user for [FlagsOn] — which is
 // why there is no field for one.

@@ -34,6 +34,9 @@ func init() {
 		// ── Platform (the build door; apps/platform reads them over the plane) ──
 		{Key: client.PlatformBuilds, Category: "Platform", Label: "Builds at once, whole cluster", Desc: "How many builds run at once across every org. A build past it waits its turn and starts as one finishes, orgs taking turns; none is refused.", Type: TypeInt, Default: strconv.Itoa(client.PlatformBuildsSeed)},
 		{Key: client.PlatformBuildsPerOrg, Category: "Platform", Label: "Builds at once, per org", Desc: "How many builds one org runs at once. A build past it waits its turn. An org's line is held to ten times this.", Type: TypeInt, Default: strconv.Itoa(client.PlatformBuildsPerOrgSeed)},
+		{Key: client.PlatformRunnerReserve, Category: "Platform", Label: "Runner reserve, percent", Desc: "The percent of every node's allocatable CPU, memory and disk that CI runner requests leave free for serving workloads (0-90). A runner that does not fit beside it waits its turn.", Type: TypeInt, Default: strconv.Itoa(client.PlatformRunnerReserveSeed)},
+		{Key: client.PlatformRunnerHeadroom, Category: "Platform", Label: "Runner headroom, percent", Desc: "The percent added to a workload's observed p90 CPU and memory when its next runner is sized (0-200).", Type: TypeInt, Default: strconv.Itoa(client.PlatformRunnerHeadroomSeed)},
+		{Key: client.PlatformRunnerWindow, Category: "Platform", Label: "Runner history, runs", Desc: "How many of a workload's most recent finished runners its next runner is sized from (1-200).", Type: TypeInt, Default: strconv.Itoa(client.PlatformRunnerWindowSeed)},
 
 		// ── Signup (runtime flag: /v1/flag only) ──
 		{Key: "public_signup", Category: "Signup", Label: "Public open signup", Desc: "Allow anyone to create an account (off = invite / waitlist only).", Type: TypeBool, Default: "false"},
