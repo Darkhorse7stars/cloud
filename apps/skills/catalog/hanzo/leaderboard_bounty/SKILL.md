@@ -24,7 +24,7 @@ Bearer JWT issued by Hanzo IAM (OIDC issuer `https://hanzo.ai`). Send it as `Aut
 
 ## Response
 
-- `/v1/leaderboard/bounty` → `leaderboard.BountyBoard` object with fields: `hunters`, `recentAwards`, `self`.
+- `/v1/leaderboard/bounty` → `leaderboard.BountyBoard` object with fields: `available`, `hunters`, `recentAwards`, `self`.
 
 ## Example
 

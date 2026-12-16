@@ -4491,7 +4491,7 @@
   },
   {
    "id": "get_leaderboard_bounty",
-   "doc": "Returns the ranked bug hunters and bounty contributors, and the recent bug and bounty awards.",
+   "doc": "Returns the ranked bug hunters and bounty contributors, and the recent bug and\nbounty awards. It is public: no credential is needed, and a signed-in reader also\ngets their own standing. Only an org that listed itself is named, under the handle it\nchose, and only an org on the standing's line (confirmed, and not one the platform\nholds for itself) is ranked; every score is the standing's own. Nothing is typed in:\nevery row is an award in the ledger.",
    "read": true
   },
   {

@@ -46767,6 +46767,11 @@ components:
       type: object
     leaderboard.BountyBoard:
       properties:
+        available:
+          description: |-
+            Available is false when the standing's sources could not be read: Hunters is then
+            empty because nothing could be confirmed, not because nobody has been rewarded.
+          type: boolean
         hunters:
           description: Hunters are the top-ranked bug hunters and bounty contributors,
             best first.
@@ -47266,8 +47271,8 @@ components:
           $ref: '#/components/schemas/leaderboard.StandingSelf'
           description: Self is the reader's own place; absent when not signed in.
         total:
-          description: 'Total is how many orgs are ranked: every org IAM holds that
-            is not a held one.'
+          description: 'Total is how many orgs are ranked: every confirmed org IAM
+            holds that is not a held one.'
           format: int64
           type: integer
       type: object
@@ -160294,12 +160299,18 @@ paths:
       x-tool: true
   /v1/leaderboard/bounty:
     get:
-      description: Returns the ranked bug hunters and bounty contributors, and the
-        recent bug and bounty awards.
+      description: |-
+        Returns the ranked bug hunters and bounty contributors, and the recent bug and
+        bounty awards. It is public: no credential is needed, and a signed-in reader also
+        gets their own standing. Only an org that listed itself is named, under the handle it
+        chose, and only an org on the standing's line (confirmed, and not one the platform
+        holds for itself) is ranked; every score is the standing's own. Nothing is typed in:
+        every row is an award in the ledger.
       operationId: get_leaderboard_bounty
       parameters:
       - description: Limit caps the hunter and award rows returned, clamped to 1..100.
           Defaults to 25.
+        example: 10
         in: query
         name: limit
         required: false

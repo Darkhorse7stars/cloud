@@ -44,9 +44,10 @@ struct BountyAwardOut {
 }
 
 struct BountyBoard {
-    Hunters      list<bytes> @0
-    RecentAwards list<bytes> @8
-    Self         bytes       @16
+    Available    bool        @0
+    Hunters      list<bytes> @8
+    RecentAwards list<bytes> @16
+    Self         bytes       @24
 }
 
 struct GalaxyView {
@@ -187,7 +188,12 @@ interface leaderboard {
     # term that did not is left out of every score alike.
     # A named handler, not a closure, so zipdoc can lift this prose into the registry.
     get_leaderboard_beta(req: betaQuery) returns (rep: BetaBoard)
-    # Returns the ranked bug hunters and bounty contributors, and the recent bug and bounty awards.
+    # Returns the ranked bug hunters and bounty contributors, and the recent bug and
+    # bounty awards. It is public: no credential is needed, and a signed-in reader also
+    # gets their own standing. Only an org that listed itself is named, under the handle it
+    # chose, and only an org on the standing's line (confirmed, and not one the platform
+    # holds for itself) is ranked; every score is the standing's own. Nothing is typed in:
+    # every row is an award in the ledger.
     get_leaderboard_bounty(req: bountyQuery) returns (rep: BountyBoard)
     # Returns every ranked org as a star, for a page to draw the community as a galaxy: each
     # star holds its band in the reward program's level table, a coarse size (a factor of

@@ -350,7 +350,7 @@
       "get": {
         "operationId": "get_leaderboard_bounty",
         "summary": "Returns the ranked bug hunters and bounty contributors, and the recent bug and bounty awards.",
-        "description": "Returns the ranked bug hunters and bounty contributors, and the recent bug and bounty awards.",
+        "description": "Returns the ranked bug hunters and bounty contributors, and the recent bug and\nbounty awards. It is public: no credential is needed, and a signed-in reader also\ngets their own standing. Only an org that listed itself is named, under the handle it\nchose, and only an org on the standing's line (confirmed, and not one the platform\nholds for itself) is ranked; every score is the standing's own. Nothing is typed in:\nevery row is an award in the ledger.",
         "tags": [
           "leaderboard"
         ],
@@ -363,7 +363,8 @@
             "schema": {
               "format": "int64",
               "type": "integer"
-            }
+            },
+            "example": 10
           }
         ],
         "responses": {
@@ -933,6 +934,10 @@
       },
       "leaderboard.BountyBoard": {
         "properties": {
+          "available": {
+            "description": "Available is false when the standing's sources could not be read: Hunters is then\nempty because nothing could be confirmed, not because nobody has been rewarded.",
+            "type": "boolean"
+          },
           "hunters": {
             "description": "Hunters are the top-ranked bug hunters and bounty contributors, best first.",
             "items": {
@@ -1444,7 +1449,7 @@
             "description": "Self is the reader's own place; absent when not signed in."
           },
           "total": {
-            "description": "Total is how many orgs are ranked: every org IAM holds that is not a held one.",
+            "description": "Total is how many orgs are ranked: every confirmed org IAM holds that is not a held one.",
             "format": "int64",
             "type": "integer"
           }

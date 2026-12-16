@@ -194,6 +194,7 @@ func TestLeaderboard_GlobalCostRequiresAdmin(t *testing.T) {
 // EMPTY until an org opts in; the org-ranking query never runs over all orgs.
 func TestLeaderboard_GlobalNonSuperOnlyOptedInOrgs(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		world(t, []iamOrg{{"acme", "2026-01-01T00:00:00Z"}}, nil, nil, nil)
 		f := installFakeDS(t, func(sql string, _ []any) []map[string]any {
 			if strings.Contains(sql, "GROUP BY organization ORDER BY") {
 				return []map[string]any{{"organization": "acme", "requests": uint64(9), "total_tokens": uint64(900), "cost_cents": uint64(90)}}

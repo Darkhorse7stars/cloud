@@ -100,7 +100,7 @@ func init() {
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/leaderboard GET /v1/leaderboard/bounty", zip.Doc{
-		Description: "Returns the ranked bug hunters and bounty contributors, and the recent bug and bounty awards.",
+		Description: "Returns the ranked bug hunters and bounty contributors, and the recent bug and\nbounty awards. It is public: no credential is needed, and a signed-in reader also\ngets their own standing. Only an org that listed itself is named, under the handle it\nchose, and only an org on the standing's line (confirmed, and not one the platform\nholds for itself) is ranked; every score is the standing's own. Nothing is typed in:\nevery row is an award in the ledger.",
 		Fields: map[string]string{
 			"BountyAwardView.createdAt":       "CreatedAt is the unix timestamp (seconds) when the award was recorded.",
 			"BountyAwardView.creditsCents":    "CreditsCents is the AI credit grant in US cents awarded with this bounty.",
@@ -110,6 +110,7 @@ func init() {
 			"BountyAwardView.points":          "Points is the leaderboard points awarded.",
 			"BountyAwardView.summary":         "Summary describes what was reported or fixed.",
 			"BountyAwardView.target":          "Target is the repository or issue reference (e.g. hanzo-inc/cloud#index-lock).",
+			"BountyBoard.available":           "Available is false when the standing's sources could not be read: Hunters is then\nempty because nothing could be confirmed, not because nobody has been rewarded.",
 			"BountyBoard.hunters":             "Hunters are the top-ranked bug hunters and bounty contributors, best first.",
 			"BountyBoard.recentAwards":        "RecentAwards are the newest verified bug reports and bounty payouts.",
 			"BountyBoard.self":                "Self is the signed-in caller's own bounty standing when signed in.",
@@ -127,6 +128,7 @@ func init() {
 			"BountyHunter.totalScore":         "TotalScore is the org's points by client.Points, the one score every board shares.",
 			"bountyQuery.limit":               "Limit caps the hunter and award rows returned, clamped to 1..100. Defaults to 25.",
 		},
+		Example: json.RawMessage(`{"limit":10}`),
 	})
 	zip.Describe("hanzo.ai/cloud/apps/leaderboard GET /v1/leaderboard/feed", zip.Doc{
 		Description: "Streams the lines to anyone: the last feedKeep first, then each as it happens.",
@@ -204,7 +206,7 @@ func init() {
 			"StandingView.rows":      "Rows are the ranks the reader may see, best first. Always a list.",
 			"StandingView.scored":    "Scored is how many of them hold any point; the rest are at the bottom.",
 			"StandingView.self":      "Self is the reader's own place; absent when not signed in.",
-			"StandingView.total":     "Total is how many orgs are ranked: every org IAM holds that is not a held one.",
+			"StandingView.total":     "Total is how many orgs are ranked: every confirmed org IAM holds that is not a held one.",
 		},
 		Example: json.RawMessage(`{}`),
 	})

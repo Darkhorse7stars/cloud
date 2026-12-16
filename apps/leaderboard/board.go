@@ -5,7 +5,9 @@
 //	scope=org       the caller's org board; identities NAMED only for an org admin /
 //	                SuperAdmin (they may see their org's members), else anonymized
 //	scope=global    the top ORGS; every org NAMED for a SuperAdmin, else only the orgs
-//	                that opted into the public board — plus the caller's OWN org rank
+//	                that opted into the public board and are confirmed (confirmed.go) —
+//	                plus the caller's OWN org rank. PUBLIC for tokens and requests: a
+//	                reader with no principal is read as a reader, as the standing's is.
 //	metric=tokens|requests|cost   period=day|week|month|all   limit (clamped 1..100)
 //
 // Tenant isolation: org is principal.Org (validated), bound positionally in every
@@ -18,6 +20,7 @@ import (
 	"strings"
 
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/principal"
 	"zap-proto.io/zip"
 )
 
@@ -47,10 +50,6 @@ type boardQuery struct {
 //
 // Example: {"scope": "personal", "metric": "tokens", "period": "week", "limit": 10}
 func (o boardOps) leaderboard(ctx context.Context, in *boardQuery) (*LeaderboardView, error) {
-	org, err := tenantOf(ctx, "sign in to view the leaderboard")
-	if err != nil {
-		return nil, err
-	}
 	scope := strings.ToLower(strings.TrimSpace(in.Scope))
 	if scope == "" {
 		scope = "personal"
@@ -58,6 +57,15 @@ func (o boardOps) leaderboard(ctx context.Context, in *boardQuery) (*Leaderboard
 	metricLabel := strings.ToLower(strings.TrimSpace(in.Metric))
 	if metricLabel == "" {
 		metricLabel = "tokens"
+	}
+	var org string
+	if scope == "global" && metricLabel != "cost" {
+		org, _ = principal.OrgFrom(ctx)
+	} else {
+		var err error
+		if org, err = tenantOf(ctx, "sign in to view the leaderboard"); err != nil {
+			return nil, err
+		}
 	}
 	rank, ok := resolveMetric(metricLabel)
 	if !ok {
@@ -190,7 +198,8 @@ func orgBoard(ctx context.Context, s *cloud.Service[state], base LeaderboardView
 	costVisible := super
 
 	// Visibility set: SuperAdmin sees every org (orgs=nil); everyone else sees only the
-	// orgs that opted into the public board.
+	// orgs that opted into the public board and are on the standing's line (confirmed,
+	// and not held by the platform).
 	var orgs []string
 	displays := map[string]string{}
 	callerOrgListed := false
@@ -199,6 +208,16 @@ func orgBoard(ctx context.Context, s *cloud.Service[state], base LeaderboardView
 		if err != nil {
 			s.Log.Debug("listed orgs read failed; honest-empty", "err", err)
 			d = map[string]string{}
+		}
+		l, err := current(ctx, s.State.store)
+		if err != nil {
+			s.Log.Debug("standing line unreadable; org board honest-empty", "err", err)
+			return &base, nil
+		}
+		for listed := range d {
+			if _, on := l.entry(listed); !on {
+				delete(d, listed)
+			}
 		}
 		displays = d
 		orgs = keysOf(d)
@@ -219,7 +238,9 @@ func orgBoard(ctx context.Context, s *cloud.Service[state], base LeaderboardView
 
 	// The caller's OWN org rank (self) — the gamification hook. Ranked within the same
 	// universe the board shows.
-	base.Self = orgSelfRank(ctx, s, org, metricLabel, rank, w, super, orgs, callerOrgListed, base.Total)
+	if org != "" {
+		base.Self = orgSelfRank(ctx, s, org, metricLabel, rank, w, super, orgs, callerOrgListed, base.Total)
+	}
 
 	if !super && len(orgs) == 0 {
 		return &base, nil // no org opted in yet → empty board, self-rank only

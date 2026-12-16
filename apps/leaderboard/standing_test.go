@@ -33,20 +33,32 @@ func usageRows(tokens map[string]uint64) func(string, []any) []map[string]any {
 // iamOrg is an org as IAM's directory lists it: its slug and when it signed up.
 type iamOrg struct{ name, created string }
 
+// unproven names the orgs whose one person never proved an address: world lists them
+// in IAM's directory, with no verified person to confirm them.
+var unproven = map[string]bool{}
+
+// directoryOf is IAM's directory as world has it: every org, and one person in each
+// who proved their address, except the orgs named in unproven.
+func directoryOf(orgs []iamOrg) *client.Directory {
+	d := &client.Directory{}
+	for _, o := range orgs {
+		d.Orgs = append(d.Orgs, client.DirectoryOrg{Name: o.name, Created: o.created})
+		d.Users = append(d.Users, client.DirectoryUser{
+			ID: "id-" + o.name, Owner: o.name, Name: "owner", Email: "owner@" + o.name + ".example",
+			Verified: !unproven[o.name], Type: "normal-user", Created: o.created,
+		})
+	}
+	return d
+}
+
 // world stands in every source the line reads: IAM's directory, the usage warehouse,
 // the waitlist records and the referral ledger. Nothing else answers.
 func world(t *testing.T, orgs []iamOrg, tokens map[string]uint64, people []person, tally map[string][2]int) {
 	t.Helper()
 	t.Setenv("CLOUD_BRAND", "hanzo")
 	was := directoryFn
-	directoryFn = func(context.Context) (*client.Directory, error) {
-		d := &client.Directory{}
-		for _, o := range orgs {
-			d.Orgs = append(d.Orgs, client.DirectoryOrg{Name: o.name, Created: o.created})
-		}
-		return d, nil
-	}
-	t.Cleanup(func() { directoryFn = was })
+	directoryFn = func(context.Context) (*client.Directory, error) { return directoryOf(orgs), nil }
+	t.Cleanup(func() { directoryFn = was; clear(unproven) })
 	standIn(t, people, tally, nil)
 	installFakeDS(t, usageRows(tokens))
 }
@@ -651,9 +663,17 @@ func TestStandingIsPublicAndTheRestIsNot(t *testing.T) {
 		if code, body := doGet(t, app, "/v1/leaderboard/standing", map[string]string{"X-Org-Id": "builder40"}); code != http.StatusOK || strings.Contains(string(body), `"self":{`) {
 			t.Fatalf("a bare X-Org-Id must read as anonymous: %d %s", code, body)
 		}
+		// The bounty board and the global board of tokens are public too, and name only
+		// those who listed (TestThePublicBoardsNameOnlyTheListedAndConfirmed).
+		for _, path := range []string{"/v1/leaderboard/bounty", "/v1/leaderboard?scope=global"} {
+			if code, body := doGet(t, app, path, nil); code != http.StatusOK {
+				t.Errorf("GET %s with no principal = %d %s, want 200", path, code, body)
+			}
+		}
 		for _, path := range []string{
 			"/v1/leaderboard",
-			"/v1/leaderboard/bounty",
+			"/v1/leaderboard?scope=org",
+			"/v1/leaderboard?scope=global&metric=cost",
 			"/v1/leaderboard/activity",
 			"/v1/leaderboard/optin",
 			"/v1/leaderboard/beta",
@@ -710,7 +730,7 @@ func TestStandingIsCachedAndSurvivesABlip(t *testing.T) {
 
 func TestBountyFloorIsGone(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		installFakeDS(t, nil)
+		world(t, []iamOrg{{"valerypetrov", "2026-01-15T00:00:00Z"}}, nil, nil, nil)
 		app := mountApp(t)
 		code, body := doGet(t, app, "/v1/leaderboard/bounty", principalHeaders("valerypetrov", "valerypetrov"))
 		if code != http.StatusOK {

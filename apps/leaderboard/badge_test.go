@@ -122,11 +122,7 @@ func TestLeaderboardBadgeCachesHourlyRevalidatesAndSurvivesBlip(t *testing.T) {
 			if dirFail.Load() {
 				return nil, errors.New("iam blip")
 			}
-			return &client.Directory{
-				Orgs: []client.DirectoryOrg{
-					{Name: "acme", Created: "2026-01-01T00:00:00Z"},
-				},
-			}, nil
+			return directoryOf([]iamOrg{{"acme", "2026-01-01T00:00:00Z"}}), nil
 		}
 		t.Cleanup(func() { directoryFn = origDir })
 		standIn(t, nil, nil, nil)

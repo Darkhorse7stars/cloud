@@ -234,7 +234,9 @@ func TestAnEmptyHubIsFilledFromWhatIsDurable(t *testing.T) {
 		directoryFn = func(ctx context.Context) (*client.Directory, error) {
 			d, _ := was(ctx)
 			for i := range 25 {
-				d.Orgs = append(d.Orgs, client.DirectoryOrg{Name: fmt.Sprintf("undated%02d", i)})
+				name := fmt.Sprintf("undated%02d", i)
+				d.Orgs = append(d.Orgs, client.DirectoryOrg{Name: name})
+				d.Users = append(d.Users, client.DirectoryUser{ID: "id-" + name, Owner: name, Name: "owner", Verified: true, Type: "normal-user"})
 			}
 			return d, nil
 		}
@@ -289,8 +291,8 @@ func TestTheStreamNeedsNoPrincipal(t *testing.T) {
 			t.Fatalf("feed with no principal: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
 		}
 		// And the rest still need one (TestStandingIsPublicAndTheRestIsNot holds the others).
-		if code, _ := doGet(t, app, "/v1/leaderboard/bounty", nil); code != http.StatusUnauthorized {
-			t.Fatalf("bounty with no principal: %d", code)
+		if code, _ := doGet(t, app, "/v1/leaderboard/activity", nil); code != http.StatusUnauthorized {
+			t.Fatalf("activity with no principal: %d", code)
 		}
 	})
 }

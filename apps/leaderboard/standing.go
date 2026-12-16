@@ -2,9 +2,11 @@
 //
 //	GET /v1/leaderboard/standing    the public board, a window of it, masked
 //
-// EVERY ORG THAT HAS EVER EXISTED IN IAM IS ON IT, held orgs aside (the ones the
-// platform runs for strangers, which are no builder's place in line). An org that
-// has done nothing holds 0 points and sits at the bottom. The rank is by points,
+// EVERY CONFIRMED ORG IAM HOLDS IS ON IT, held orgs aside (the ones the platform
+// runs for strangers, which are no builder's place in line). An org is confirmed when
+// a person it owns proved their email to IAM (confirmed.go): a signup nobody
+// confirmed is on no board. An org that has done nothing holds 0 points and sits at
+// the bottom. The rank is by points,
 // then the org that signed up first, then org id, so a place is stable.
 //
 // POINTS are client.Points, the one formula the bounty board and the beta waitlist
@@ -209,7 +211,7 @@ type StandingView struct {
 	// Available is false when the warehouse is not connected: Rows is then empty
 	// because nothing could be read, not because nobody has used anything.
 	Available bool `json:"available"`
-	// Total is how many orgs are ranked: every org IAM holds that is not a held one.
+	// Total is how many orgs are ranked: every confirmed org IAM holds that is not a held one.
 	Total int `json:"total"`
 	// Scored is how many of them hold any point; the rest are at the bottom.
 	Scored int `json:"scored"`
@@ -310,10 +312,11 @@ func readLine(ctx context.Context, st *optinStore) (*line, error) {
 	if err != nil {
 		return nil, err
 	}
+	proven := confirmed(dir)
 	byOrg := make(map[string]*entry, len(dir.Orgs))
 	names := make([]string, 0, len(dir.Orgs))
 	for _, o := range dir.Orgs {
-		if o.Name == "" || authz.IsHeldOrg(o.Name) {
+		if o.Name == "" || authz.IsHeldOrg(o.Name) || !proven[o.Name] {
 			continue
 		}
 		if _, ok := byOrg[o.Name]; !ok {

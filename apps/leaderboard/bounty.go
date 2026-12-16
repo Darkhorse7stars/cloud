@@ -1,7 +1,7 @@
 // bounty.go — THE BOUNTY & REWARDS BOARD: open bounties, bug-report awards,
 // and the gamified contributor leaderboard.
 //
-//	GET  /v1/leaderboard/bounty            bounty hunters, recent bug awards, and caller standing
+//	GET  /v1/leaderboard/bounty            bounty hunters, recent bug awards, and caller standing (public)
 //	POST /v1/admin/leaderboard/bounty      record a bounty or bug-report award + send email (SuperAdmin)
 
 package leaderboard
@@ -78,10 +78,15 @@ type BountyAwardView struct {
 	CreditsCents int64 `json:"creditsCents"`
 	// CreatedAt is the unix timestamp (seconds) when the award was recorded.
 	CreatedAt int64 `json:"createdAt"`
+	// org is the recipient's org, kept to decide who may be named; never sent.
+	org string
 }
 
 // BountyBoard is the response from GET /v1/leaderboard/bounty.
 type BountyBoard struct {
+	// Available is false when the standing's sources could not be read: Hunters is then
+	// empty because nothing could be confirmed, not because nobody has been rewarded.
+	Available bool `json:"available"`
 	// Hunters are the top-ranked bug hunters and bounty contributors, best first.
 	Hunters []BountyHunter `json:"hunters"`
 	// RecentAwards are the newest verified bug reports and bounty payouts.
@@ -139,18 +144,64 @@ func badgeFor(bugs, bounties, score int, tokens int64) string {
 	}
 }
 
-// BountyBoard returns the ranked bug hunters and bounty contributors, and the recent bug and bounty awards.
+// Returns the ranked bug hunters and bounty contributors, and the recent bug and
+// bounty awards. It is public: no credential is needed, and a signed-in reader also
+// gets their own standing. Only an org that listed itself is named, under the handle it
+// chose, and only an org on the standing's line (confirmed, and not one the platform
+// holds for itself) is ranked; every score is the standing's own. Nothing is typed in:
+// every row is an award in the ledger.
+//
+// Example: {"limit": 10}
 func (o boardOps) bountyBoard(ctx context.Context, in *bountyQuery) (*BountyBoard, error) {
-	org, err := tenantOf(ctx, "sign in to view the bounty board")
+	noStore(ctx)
+	org, _ := principal.OrgFrom(ctx)
+	st := o.s.State.store
+	l, err := current(ctx, st)
+	if err != nil {
+		o.s.Log.Warn("bounty board sources unreadable; honest-empty", "err", err)
+		return &BountyBoard{Hunters: []BountyHunter{}, RecentAwards: []BountyAwardView{}}, nil
+	}
+	choices, err := st.Choices(ctx)
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "read listing choices: %v", err)
+	}
+	full, err := o.assembleBountyBoard(ctx, org, l)
 	if err != nil {
 		return nil, err
 	}
-	noStore(ctx)
 	limit := clampLimit(in.Limit, 25)
-	return o.assembleBountyBoard(ctx, org, limit)
+	out := &BountyBoard{Available: true, Hunters: []BountyHunter{}, RecentAwards: []BountyAwardView{}}
+	for _, h := range full.Hunters {
+		if c := choices[h.Org]; c.Listed && len(out.Hunters) < limit {
+			if _, ok := l.entry(h.Org); ok {
+				h.Rank = len(out.Hunters) + 1
+				h.Handle = cmp.Or(strings.TrimSpace(c.Handle), mask(h.Org))
+				out.Hunters = append(out.Hunters, h)
+			}
+		}
+	}
+	for _, a := range full.RecentAwards {
+		if c := choices[a.org]; c.Listed && len(out.RecentAwards) < limit {
+			if _, ok := l.entry(a.org); ok {
+				a.Handle = cmp.Or(strings.TrimSpace(c.Handle), mask(a.org))
+				out.RecentAwards = append(out.RecentAwards, a)
+			}
+		}
+	}
+	if full.Self != nil {
+		if _, ok := l.entry(full.Self.Org); ok {
+			self := *full.Self
+			self.Handle = o.selfHandle(ctx, org)
+			out.Self = &self
+		}
+	}
+	return out, nil
 }
 
-func (o boardOps) assembleBountyBoard(ctx context.Context, callerOrg string, limit int) (*BountyBoard, error) {
+// assembleBountyBoard is the whole ledger of awards ranked as hunters, every org
+// that was ever awarded, best first, with the caller's own row marked. Who may see
+// whom is the caller's to decide: this names no one by policy.
+func (o boardOps) assembleBountyBoard(ctx context.Context, callerOrg string, l *line) (*BountyBoard, error) {
 	awards, err := o.s.State.store.ListBountyAwards(ctx, 200)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "read bounty awards: %v", err)
@@ -158,20 +209,19 @@ func (o boardOps) assembleBountyBoard(ctx context.Context, callerOrg string, lim
 
 	byOrg := map[string]*BountyHunter{}
 	var orgs []string
-	recent := make([]BountyAwardView, 0, min(len(awards), limit))
-	for i, a := range awards {
-		if i < limit {
-			recent = append(recent, BountyAwardView{
-				ID:           a.ID,
-				Handle:       cmp.Or(a.Handle, a.Org),
-				Kind:         a.Kind,
-				Target:       a.Target,
-				Summary:      a.Summary,
-				Points:       a.Points,
-				CreditsCents: a.CreditsCents,
-				CreatedAt:    a.CreatedAt,
-			})
-		}
+	recent := make([]BountyAwardView, 0, len(awards))
+	for _, a := range awards {
+		recent = append(recent, BountyAwardView{
+			ID:           a.ID,
+			Handle:       cmp.Or(a.Handle, a.Org),
+			Kind:         a.Kind,
+			Target:       a.Target,
+			Summary:      a.Summary,
+			Points:       a.Points,
+			CreditsCents: a.CreditsCents,
+			CreatedAt:    a.CreatedAt,
+			org:          a.Org,
+		})
 		h, ok := byOrg[a.Org]
 		if !ok {
 			h = &BountyHunter{
@@ -193,14 +243,8 @@ func (o boardOps) assembleBountyBoard(ctx context.Context, callerOrg string, lim
 
 	// Every number below the awards comes from the one line the public standing ranks
 	// (standing.go), so a hunter's score here is the score there. An org the line does
-	// not hold, or a line that cannot be read, leaves tokens and global rank at zero
-	// and the score at its awards alone: nothing is estimated.
-	l, lerr := current(ctx, o.s.State.store)
-	if lerr != nil {
-		l = &line{}
-		o.s.Log.Debug("bounty board: standing line unreadable", "err", lerr)
-	}
-
+	// not hold leaves tokens and global rank at zero and the score at its awards alone:
+	// nothing is estimated.
 	hunters := make([]BountyHunter, 0, len(byOrg))
 	for _, org := range orgs {
 		h := byOrg[org]
@@ -229,15 +273,7 @@ func (o boardOps) assembleBountyBoard(ctx context.Context, callerOrg string, lim
 			self = &cp
 		}
 	}
-	if len(hunters) > limit {
-		hunters = hunters[:limit]
-	}
-
-	return &BountyBoard{
-		Hunters:      hunters,
-		RecentAwards: recent,
-		Self:         self,
-	}, nil
+	return &BountyBoard{Hunters: hunters, RecentAwards: recent, Self: self}, nil
 }
 
 // AwardBounty records a verified bug report or bounty PR award on the leaderboard,
@@ -309,7 +345,12 @@ func (o boardOps) awardBounty(ctx context.Context, in *BountyAwardIn) (*BountyAw
 	_ = o.s.State.store.PutOrg(ctx, orgOptin{Org: org, Display: handle, Listed: true}, now)
 	_ = o.s.State.store.PutUser(ctx, userOptin{UserID: userID, Org: org, Handle: handle, Listed: true}, now)
 
-	board, err := o.assembleBountyBoard(ctx, org, 100)
+	l, lerr := current(ctx, o.s.State.store)
+	if lerr != nil {
+		l = &line{}
+		o.s.Log.Debug("bounty award: standing line unreadable", "err", lerr)
+	}
+	board, err := o.assembleBountyBoard(ctx, org, l)
 	if err != nil {
 		return nil, err
 	}

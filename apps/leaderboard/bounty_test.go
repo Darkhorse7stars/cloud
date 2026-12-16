@@ -3,6 +3,7 @@ package leaderboard
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"hanzo.ai/cloud/internal/sqltest"
@@ -10,10 +11,15 @@ import (
 
 func TestBountyBoard_SeededAndAwardFlow(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		installFakeDS(t, nil)
+		world(t, []iamOrg{{"valerypetrov", "2026-01-15T00:00:00Z"}, {"acme", "2026-02-01T00:00:00Z"}}, nil, nil, nil)
 		app := mountApp(t)
 
-		// 1. Seeded board returns valerypetrov (zlatan mioslav) with 3 bug reports, 150 bounty points and the credits recorded with them, and no token volume the warehouse did not report.
+		// 1. The seeded awards belong to valerypetrov, who never listed: the public board names no one.
+		if code, body := doGet(t, app, "/v1/leaderboard/bounty", nil); code != http.StatusOK || strings.Contains(string(body), "valerypetrov") {
+			t.Fatalf("an unlisted org is named on the public board: %d %s", code, body)
+		}
+		// Once listed, the board returns valerypetrov with 3 bug reports, 150 bounty points and the credits recorded with them, and no token volume the warehouse did not report.
+		seedOrgOptin(t, "valerypetrov", "zlatan mioslav", true)
 		code, body := doGet(t, app, "/v1/leaderboard/bounty", principalHeaders("valerypetrov", "valerypetrov"))
 		if code != http.StatusOK {
 			t.Fatalf("GET /v1/leaderboard/bounty code=%d body=%s", code, body)

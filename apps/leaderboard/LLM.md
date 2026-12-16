@@ -9,8 +9,12 @@ with `principal.OrgFrom` and reads an absent one as a reader (the pattern `apps/
 public listing uses); every other op of the capability still 401s without one, and
 `TestStandingIsPublicAndTheRestIsNot` holds both. Auth is loosened nowhere else.
 
-- **Who is ranked**: every org IAM holds (`iampeer.IAMDirectory` as the admin org), held orgs
-  (`authz.IsHeldOrg`) aside. Orgs with 0 points sit at the bottom, in order of signup. Rank is
+- **Who is ranked**: every CONFIRMED org IAM holds (`iampeer.IAMDirectory` as the admin org), held orgs
+  (`authz.IsHeldOrg`) aside. Confirmed (`confirmed.go`) is IAM's own bit: the org owns at least one live
+  normal-user person whose `Verified` (their `emailVerified`) is true; a signup nobody confirmed is on no
+  board (standing, galaxy, bounty, global, badge). The word is IAM's, read as the directory carries it; when
+  IAM's `confirmed` field reaches `DirectoryUser`, `confirmed()` is the one place that changes. Orgs with 0
+  points sit at the bottom, in order of signup. Rank is
   points, then the earlier signup (`created`), then org id.
 - **Points are `client.Points`, one function** the standing, the bounty board
   (`BountyHunter.TotalScore`) and the beta waitlist all call: 1 per 100,000 tokens ever used (the
@@ -30,6 +34,22 @@ public listing uses); every other op of the capability still 401s without one, a
   first); the caller's own whole with `self`; an org that listed (`PUT /v1/leaderboard/optin[/org]`)
   whole; an org that withdrew has `handle: ""`. An org's own answer (org_optin) is final; else its
   users' (user_optin). A row carries rank, handle, points, self and nothing else.
+
+### The bounty board and the global board are public too (`bounty.go`, `board.go`)
+
+`GET /v1/leaderboard/bounty` and `GET /v1/leaderboard?scope=global` (tokens, requests) answer a reader with no
+principal, as the standing does (`principal.OrgFrom`, an absent one is a reader). Everything else of the
+capability, the global COST board included, still 401s (`TestStandingIsPublicAndTheRestIsNot`).
+
+- **Only an org that listed is named, and only an org on the line is ranked.** The bounty board returns a hunter
+  or an award only when its org is on the standing's line (confirmed, not held: staff orgs are ranked against
+  customers only where the ledger holds them, which is nowhere today) and its choice is `Listed`; the name is the
+  handle it chose (`Choices`, as the standing's). An award's typed `Handle` (staff wrote it) is never sent. A
+  signed-in reader also gets `self`, whole. A line that cannot be read answers `available: false` and no rows.
+  Scores, tokens and `globalTokenRank` are the line's (`client.Points`); `rank` counts the hunters shown.
+- **The global board** names an org by the display it chose, and ranks only listed orgs that are on the line; a
+  SuperAdmin's view is unchanged. Listing consents to volume, never spend, so cost stays signed-in only.
+- The seeded awards (`seedDefaultBounties`) are valerypetrov's and are unlisted until that org lists itself.
 
 ### The pulse and the live feed (`pulse.go`, `feed.go`)
 
