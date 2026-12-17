@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luxfi/crypto"
+	"github.com/luxfi/geth/crypto"
 )
 
 // TestRecoverableSig proves recoverableSig reconstructs the EVM recovery id from a

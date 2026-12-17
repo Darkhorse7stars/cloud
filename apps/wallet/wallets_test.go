@@ -18,7 +18,7 @@ import (
 
 	"hanzo.ai/cloud/apps/kms"
 	"hanzo.ai/cloud/sdk"
-	"github.com/luxfi/crypto"
+	"github.com/luxfi/geth/crypto"
 	luxlog "github.com/luxfi/log"
 	"zap-proto.io/zip"
 

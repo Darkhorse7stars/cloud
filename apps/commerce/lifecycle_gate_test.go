@@ -41,7 +41,7 @@ import (
 	"testing"
 	"time"
 
-	luxcrypto "github.com/luxfi/crypto"
+	luxcrypto "github.com/luxfi/geth/crypto"
 	luxlog "github.com/luxfi/log"
 	wc "github.com/luxwallet/connect/go/walletconnect"
 	"zap-proto.io/zip"

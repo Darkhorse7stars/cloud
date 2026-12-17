@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/luxfi/crypto"
+	"github.com/luxfi/geth/crypto"
 )
 
 // ── scope derivation (the extension of the org-only keyRef) ───────────────────

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luxfi/crypto"
+	"github.com/luxfi/geth/crypto"
 	luxlog "github.com/luxfi/log"
 
 	protocol "hanzo.ai/commerce/payment/x402"

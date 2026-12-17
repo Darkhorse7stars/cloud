@@ -16,7 +16,7 @@ import (
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/namespace"
-	"github.com/luxfi/crypto"
+	"github.com/luxfi/geth/crypto"
 	"github.com/luxfi/geth/common"
 	"github.com/luxfi/geth/core/types"
 	luxlog "github.com/luxfi/log"

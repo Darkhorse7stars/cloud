@@ -40,7 +40,7 @@ import (
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/cloud/sdk/meter"
 	protocol "hanzo.ai/commerce/payment/x402"
-	"github.com/luxfi/crypto"
+	"github.com/luxfi/geth/crypto"
 	luxlog "github.com/luxfi/log"
 	"zap-proto.io/zip"
 

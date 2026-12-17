@@ -49,8 +49,8 @@ require (
 	github.com/hanzozt/sdk-golang v1.6.1
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/klauspost/compress v1.20.0
-	github.com/luxfi/crypto v1.20.14
-	github.com/luxfi/geth v1.20.3
+	github.com/luxfi/crypto v1.20.16
+	github.com/luxfi/geth v1.20.5
 	github.com/luxfi/ids v1.3.4
 	github.com/luxfi/kms v1.12.28
 	github.com/luxfi/log v1.6.3
@@ -59,7 +59,7 @@ require (
 	github.com/luxfi/trace v1.4.0
 	github.com/luxfi/zap v1.2.11
 	github.com/luxfi/zapdb v1.10.6
-	github.com/luxwallet/connect/go v0.1.4
+	github.com/luxwallet/connect/go v0.1.5
 	github.com/mdp/qrterminal/v3 v3.2.1
 	github.com/mr-tron/base58 v1.3.0
 	github.com/nats-io/nats-server/v2 v2.12.3
@@ -101,14 +101,14 @@ require (
 	hanzo.ai/base v1.5.112
 	hanzo.ai/cek v0.2.12
 	hanzo.ai/ci v1.0.134-0.20261114032131-e71377ee80a3
-	hanzo.ai/commerce v1.50.297
+	hanzo.ai/commerce v1.50.298
 	hanzo.ai/dbx v1.17.6
 	hanzo.ai/decimal v0.1.3
 	hanzo.ai/doctype v0.1.6
 	hanzo.ai/form v0.1.5
 	hanzo.ai/framework v0.1.14
 	hanzo.ai/ha v1.1.3
-	hanzo.ai/iam v1.34.220
+	hanzo.ai/iam v1.34.222
 	hanzo.ai/money v0.2.6
 	hanzo.ai/namespace v1.2.1
 	hanzo.ai/o11y v1.5.105-0.20261215100503-a4daabdcedbd
@@ -337,7 +337,6 @@ require (
 	github.com/go-webauthn/x v0.2.6 // indirect
 	github.com/gobwas/glob v0.2.3 // indirect
 	github.com/goccy/go-json v0.10.6 // indirect
-	github.com/goccy/go-yaml v1.19.2 // indirect
 	github.com/gofiber/schema v1.7.1 // indirect
 	github.com/gofiber/utils/v2 v2.0.4 // indirect
 	github.com/gofrs/uuid v4.4.0+incompatible // indirect
@@ -487,13 +486,12 @@ require (
 	github.com/luxfi/corona v0.10.7 // indirect
 	github.com/luxfi/crypto/ipa v1.2.4 // indirect
 	github.com/luxfi/database v1.21.5 // indirect
-	github.com/luxfi/dkg v0.5.0 // indirect
+	github.com/luxfi/dkg v0.5.1 // indirect
 	github.com/luxfi/filesystem v0.1.1 // indirect
 	github.com/luxfi/lattice/v7 v7.1.8 // indirect
 	github.com/luxfi/lens v0.2.1 // indirect
 	github.com/luxfi/magnetar v1.4.1 // indirect
-	github.com/luxfi/math v1.5.1 // indirect
-	github.com/luxfi/math/big v0.1.0 // indirect
+	github.com/luxfi/math v1.5.4 // indirect
 	github.com/luxfi/mdns v0.2.1 // indirect
 	github.com/luxfi/mlwe v0.3.0 // indirect
 	github.com/luxfi/mock v0.1.1 // indirect
@@ -856,3 +854,5 @@ replace (
 exclude github.com/google/flatbuffers/go v0.0.0-20230108230133-3b8644d32c50
 
 replace k8s.io/cri-streaming => k8s.io/cri-streaming v0.36.1
+
+replace hanzo.ai/ai => github.com/hanzoai/ai v1.833.394

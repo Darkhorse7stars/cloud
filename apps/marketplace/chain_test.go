@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"hanzo.ai/cloud/client"
-	"github.com/luxfi/crypto"
+	"github.com/luxfi/geth/crypto"
 )
 
 // word is v as one ABI word.
