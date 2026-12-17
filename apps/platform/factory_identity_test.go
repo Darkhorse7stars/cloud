@@ -50,16 +50,15 @@ func keepDoor(t *testing.T) {
 }
 
 func TestNativeFactoryBuildUsesNativeIAMAndKeepsAssertionOutOfSolve(t *testing.T) {
-	t.Setenv("CLOUD_FACTORY_BUILD_SA", "")
 	was := forgeHost
 	forgeHost = "factory.hanzo.ai"
 	t.Cleanup(func() { forgeHost = was })
-	holdAudience(t, "https://git.hanzo.ai")
+	holdAudience(t, "https://factory.hanzo.ai")
 	k := fakeK8s()
 	job := k.buildJobSpec(estate, "test", "bld_test", "hanzo", "git", "push-hanzoai", "", []any{"buildctl-daemonless.sh"}, defaultArch, solveSecrets(estate, "https://factory.hanzo.ai/hanzoai/git.git#main", false))
 	pod := podSpec(job.Object)
-	if _, hasSA := pod["serviceAccountName"]; hasSA {
-		t.Fatalf("serviceAccountName = %v, want unset when CLOUD_FACTORY_BUILD_SA is empty", pod["serviceAccountName"])
+	if pod["serviceAccountName"] != "hanzo-reader" {
+		t.Fatalf("serviceAccountName = %v, want hanzo's own reader", pod["serviceAccountName"])
 	}
 	if pod["automountServiceAccountToken"] != false {
 		t.Fatal("automountServiceAccountToken must be false")
@@ -73,7 +72,7 @@ func TestNativeFactoryBuildUsesNativeIAMAndKeepsAssertionOutOfSolve(t *testing.T
 		t.Fatalf("initContainer name = %v, want factory-identity", init["name"])
 	}
 	cmd, _, _ := unstructured.NestedStringSlice(init, "command")
-	wantCmd := []string{"/cloud", "secret", "token", "--out", factoryTokenPath, "--scope", "read:repository read:package", "--resource", "https://git.hanzo.ai"}
+	wantCmd := []string{"/cloud", "secret", "token", "--out", factoryTokenPath, "--scope", "read:repository read:package", "--resource", "https://factory.hanzo.ai"}
 	if !slices.Equal(cmd, wantCmd) {
 		t.Fatalf("factory-identity command = %v, want %v", cmd, wantCmd)
 	}
@@ -107,14 +106,17 @@ func TestNativeFactoryBuildUsesNativeIAMAndKeepsAssertionOutOfSolve(t *testing.T
 	}
 }
 
-func TestNativeFactoryBuildHonorsConfiguredWorkloadSA(t *testing.T) {
-	holdAudience(t, "https://git.hanzo.ai")
-	t.Setenv("CLOUD_FACTORY_BUILD_SA", "hanzo-builder")
+// EACH ORG'S BUILD READS AS THAT ORG. An estate build runs as its own org's
+// reader, which IAM maps to that org alone, so a lux build's token is lux's and
+// reads only what the forge seats lux's reader in.
+func TestAnEstateBuildReadsAsItsOwnOrg(t *testing.T) {
+	holdAudience(t, "https://factory.hanzo.ai")
 	k := fakeK8s()
-	job := k.buildJobSpec(estate, "test", "bld_sa", "hanzo", "git", "push-hanzoai", "", []any{"buildctl-daemonless.sh"}, defaultArch, []solveSecret{forgeRead})
-	pod := podSpec(job.Object)
-	if pod["serviceAccountName"] != "hanzo-builder" {
-		t.Fatalf("serviceAccountName = %v, want hanzo-builder", pod["serviceAccountName"])
+	for _, org := range []string{"hanzo", "lux", "zoo", "adnexus"} {
+		job := k.buildJobSpec(estate, "test", "bld_sa_"+org, org, "git", "push-hanzoai", "", []any{"buildctl-daemonless.sh"}, defaultArch, []solveSecret{forgeRead})
+		if got := podSpec(job.Object)["serviceAccountName"]; got != org+"-reader" {
+			t.Errorf("%s build runs as %v, want %s-reader", org, got, org)
+		}
 	}
 }
 
@@ -133,12 +135,11 @@ func TestTheBuildDoorScopeIsReadOnlyAndNeverAdmin(t *testing.T) {
 	}
 }
 
-// THE BUILD TOKEN IS MINTED FOR THE AUDIENCE THE FORGE NAMES. The door dials one
-// address (factory.hanzo.ai) and the forge behind it accepts only its ROOT_URL
-// origin (git.hanzo.ai), so the rendered mint carries the forge's own answer.
-func TestTheBuildDoorMintsForTheAudienceTheForgeAdvertises(t *testing.T) {
-	srv := forgetest.Aliased(t, http.NotFoundHandler())
-	advertised := strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
+// THE BUILD TOKEN IS MINTED FOR THE FORGE'S OWN ORIGIN. The door dials one
+// address and the forge names that same origin as its audience, so the rendered
+// mint carries the forge's own answer.
+func TestTheBuildDoorMintsForTheForgesOwnOrigin(t *testing.T) {
+	srv := forgetest.Serve(t, http.NotFoundHandler())
 	t.Setenv("CLOUD_IAM_ISSUER", srv.URL)
 	was := forgeHost
 	forgeHost = srv.URL
@@ -147,12 +148,14 @@ func TestTheBuildDoorMintsForTheAudienceTheForgeAdvertises(t *testing.T) {
 	if err := fakeK8s().bindForge(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	job := fakeK8s().buildJobSpec(estate, "test", "bld_aud", "hanzo", "git", "push-hanzoai", "", []any{"buildctl-daemonless.sh"}, defaultArch,
-		solveSecrets(estate, srv.URL+"/hanzoai/git.git#main", false))
+	if _, f := held(); f.Audience != srv.URL || !f.Advertised {
+		t.Fatalf("held %+v, want the forge's own origin %s as it advertised", f, srv.URL)
+	}
+	job := fakeK8s().buildJobSpec(estate, "test", "bld_aud", "hanzo", "git", "push-hanzoai", "", []any{"buildctl-daemonless.sh"}, defaultArch, []solveSecret{forgeRead})
 	init := podSpec(job.Object)["initContainers"].([]any)[0].(map[string]any)
 	cmd, _, _ := unstructured.NestedStringSlice(init, "command")
-	if i := slices.Index(cmd, "--resource"); i < 0 || i+1 >= len(cmd) || cmd[i+1] != advertised {
-		t.Fatalf("factory-identity command = %v, want --resource %s (dialed %s)", cmd, advertised, srv.URL)
+	if i := slices.Index(cmd, "--resource"); i < 0 || i+1 >= len(cmd) || cmd[i+1] != srv.URL {
+		t.Fatalf("factory-identity command = %v, want --resource %s", cmd, srv.URL)
 	}
 }
 
@@ -222,7 +225,7 @@ func TestTheMintIsThisProcessesOwnImage(t *testing.T) {
 				t.Fatalf("mint image = %q, %v; want %s", image, err, c.want)
 			}
 			pod := map[string]any{"volumes": []any{}}
-			addFactoryIdentity(pod)
+			addFactoryIdentity(pod, "hanzo")
 			if got := pod["initContainers"].([]any)[0].(map[string]any)["image"]; got != c.want {
 				t.Fatalf("factory-identity runs %v, want this process's image %s", got, c.want)
 			}
@@ -336,5 +339,23 @@ func TestAHeldAnswerServesOneMoreIntervalAtMost(t *testing.T) {
 	door.Unlock()
 	if err := k.bindForge(t.Context()); err == nil {
 		t.Fatal("an answer two intervals old bound a build while the forge was down")
+	}
+}
+
+// A pod on the host network shares the node's hostname, so the pod is named by
+// the downward API alone, CLOUD_POD_NAME before POD_NAME, and with neither the
+// process does not know its pod rather than naming the node.
+func TestThePodIsNamedByTheDownwardAPIAndNeverByTheHost(t *testing.T) {
+	for _, c := range []struct{ cloud, pod, want string }{
+		{"hanzo-cloud-69c88cc49-8s9mg", "", "hanzo-cloud-69c88cc49-8s9mg"},
+		{"", "cloud-evo-x", "cloud-evo-x"},
+		{"hanzo-cloud-69c88cc49-8s9mg", "cloud-evo-x", "hanzo-cloud-69c88cc49-8s9mg"},
+		{"", "", ""},
+	} {
+		t.Setenv("CLOUD_POD_NAME", c.cloud)
+		t.Setenv("POD_NAME", c.pod)
+		if got := selfPod().name; got != c.want {
+			t.Errorf("CLOUD_POD_NAME=%q POD_NAME=%q: pod %q, want %q", c.cloud, c.pod, got, c.want)
+		}
 	}
 }

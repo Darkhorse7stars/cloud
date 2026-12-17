@@ -46,7 +46,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"hanzo.ai/cloud/sdk/brand"
@@ -554,17 +553,13 @@ func validatedPrincipal(c *zip.Ctx, v *Boundary, selected string) (claims *idCla
 	// authenticated connection. A hit requires the same token bytes that
 	// validated, so this is a memo of the verification — not a second way to be
 	// trusted. See identity_cache.go.
-	claims = v.claims.get(tok, time.Now())
-	if claims == nil {
-		var err error
-		if claims, err = v.validate(tok); err != nil {
-			// A confined token is verified or refused, never nobody (confined.go).
-			if presentsConfined(tok) {
-				return nil, confinedRefusal(err), confinedStrike(err)
-			}
-			return nil, nil, !errors.Is(err, jwt.ErrTokenExpired)
+	claims, err := v.admitted(tok, requestOrigin(c))
+	if err != nil {
+		// A confined token is verified or refused, never nobody (confined.go).
+		if presentsConfined(tok) {
+			return nil, confinedRefusal(err), confinedStrike(err)
 		}
-		v.claims.put(tok, claims)
+		return nil, nil, !errors.Is(err, jwt.ErrTokenExpired)
 	}
 	// A confined token is honoured only while IAM still holds its grant, asked on
 	// every request through a short memo — a cached verification included, since
@@ -575,6 +570,17 @@ func validatedPrincipal(c *zip.Ctx, v *Boundary, selected string) (claims *idCla
 		}
 	}
 	return claims, nil, false
+}
+
+// requestOrigin is the origin the request reached, as the RFC 9728 metadata
+// names it (openapi agent.go: brand.Origin of the Host header); empty with no
+// Host.
+func requestOrigin(c *zip.Ctx) string {
+	host := strings.TrimSpace(string(c.Fiber().Request().Header.Host()))
+	if host == "" {
+		return ""
+	}
+	return brand.Origin(host)
 }
 
 // confinedStrike reports whether a confined token's refusal is the edge's to hold
@@ -616,14 +622,9 @@ func (v *Boundary) Glance(c *zip.Ctx) Glance {
 		}
 		return Glance{}
 	}
-	if v.claims.get(tok, time.Now()) != nil {
-		return Glance{Somebody: true}
-	}
-	claims, err := v.validate(tok)
-	if err != nil {
+	if _, err := v.admitted(tok, requestOrigin(c)); err != nil {
 		return Glance{}
 	}
-	v.claims.put(tok, claims)
 	return Glance{Somebody: true}
 }
 

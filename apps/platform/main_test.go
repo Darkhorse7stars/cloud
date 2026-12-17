@@ -17,7 +17,7 @@ var mintImage = "ghcr.io/hanzoai/cloud@sha256:" + strings.Repeat("a", 64)
 // (forgetAudience).
 func TestMain(m *testing.M) {
 	door.image = mintImage
-	door.forge = forge.Authority{Origin: "https://factory.hanzo.ai", Audience: "https://git.hanzo.ai", Advertised: true}
+	door.forge = forge.Authority{Origin: "https://factory.hanzo.ai", Audience: "https://factory.hanzo.ai", Advertised: true}
 	door.at = time.Now().Add(24 * time.Hour)
 	os.Exit(m.Run())
 }

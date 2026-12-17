@@ -798,8 +798,9 @@ func orgSlugs(orgs []authz.Membership) string {
 }
 
 // validate parses raw, verifies its signature against the JWKS, and enforces
-// issuer/audience/expiry. Returns the claims on success, an error otherwise.
-func (v *Boundary) validate(raw string) (*idClaims, error) {
+// issuer/audience/expiry for a request that reached origin (requestOrigin; empty
+// when there is no request). Returns the claims on success, an error otherwise.
+func (v *Boundary) validate(raw, origin string) (*idClaims, error) {
 	// Everything a token has to prove is proved in ONE place. This function used to
 	// hold its own algorithm allowlist, its own key selection, its own issuer set
 	// comparison and its own expiry check — four opportunities to answer differently
@@ -823,16 +824,16 @@ func (v *Boundary) validate(raw string) (*idClaims, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := addressedHere(claims.Audience); err != nil {
+	if err := addressedHere(claims.Audience, origin); err != nil {
 		return nil, err
 	}
 	a := actorOf(raw)
 	c := &idClaims{Claims: *claims, acted: a.acted}
 	// Enforce native IAM OAuth2 `scope` capability restrictions (e.g.
 	// `read:repository read:package`) through the same Grant engine used for
-	// API keys. Standard OIDC scopes (`openid`, `profile`, `email`) are not
-	// GrantKinds and leave c.grant empty (unrestricted).
-	if g := ParseGrant(claims.Scope).Reach(); len(g) > 0 {
+	// API keys, read as reachOf reads every scope: the identity scopes say whom
+	// the token is about and leave c.grant empty (unrestricted).
+	if g := reachOf(claims.Scope).Reach(); len(g) > 0 {
 		c.grant = g
 	}
 	if a.acted && !a.imp {
@@ -848,14 +849,16 @@ func (v *Boundary) validate(raw string) (*idClaims, error) {
 }
 
 // addressedHere refuses a token minted for another resource server. IAM makes an
-// RFC 8707 resource the token's only audience, an origin (the forge's
-// https://git.hanzo.ai); a token minted with none is addressed to its client by
-// id. A client-addressed token is what every first-party app presents here and is
-// accepted as before. A resource-addressed one is this API's credential only when
-// one of its origins is an API host this binary answers as (brand.APIHost, any
-// brand, or this deployment's own Domain): a forge token replayed here is a
-// forge token, not a session.
-func addressedHere(aud []string) error {
+// RFC 8707 resource the token's only audience (the forge's https://factory.hanzo.ai,
+// this binary's https://mcp.hanzo.ai/v1/mcp); a token minted with none is
+// addressed to its client by id. A client-addressed token is what every
+// first-party app presents here and is accepted as before. A resource-addressed
+// one is this API's credential when one of its audiences is on the origin the
+// request reached (origin, the same derivation the RFC 9728 metadata publishes as
+// the resource) or on an API host this binary answers as (brand.APIHost, any
+// brand, or this deployment's own Domain): a forge token replayed here is a forge
+// token, not a session.
+func addressedHere(aud []string, origin string) error {
 	resources := 0
 	for _, a := range aud {
 		u, err := url.Parse(strings.TrimSpace(a))
@@ -864,6 +867,9 @@ func addressedHere(aud []string) error {
 		}
 		resources++
 		host := strings.ToLower(u.Host)
+		if origin != "" && strings.EqualFold(u.Scheme+"://"+u.Host, origin) {
+			return nil
+		}
 		if u.Scheme != "https" {
 			continue
 		}
@@ -878,6 +884,25 @@ func addressedHere(aud []string) error {
 		return nil
 	}
 	return errors.New("identity: a token minted for another resource server")
+}
+
+// admitted is tok verified for a request that reached origin: remembered when the
+// same bytes verified before (identity_cache.go), and asked where it is addressed
+// on every use, so a token remembered on one host is not thereby a credential on
+// another.
+func (v *Boundary) admitted(tok, origin string) (*idClaims, error) {
+	if claims := v.claims.get(tok, time.Now()); claims != nil {
+		if err := addressedHere(claims.Audience, origin); err != nil {
+			return nil, err
+		}
+		return claims, nil
+	}
+	claims, err := v.validate(tok, origin)
+	if err != nil {
+		return nil, err
+	}
+	v.claims.put(tok, claims)
+	return claims, nil
 }
 
 // validateConfined verifies a token whose payload names the inference scope: its

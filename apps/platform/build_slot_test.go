@@ -135,7 +135,7 @@ func TestOverdueRunningArtifactBuildsGiveBackTheirSlots(t *testing.T) {
 	var builds []Build
 	for i := range 5 {
 		name := fmt.Sprintf("pf-artifact-tarpit%d", i)
-		job := k.artifactJobSpec(name, "acme", "https://github.com/acme/tool", "v1.0.0", "v1.0.0",
+		job := k.artifactJobSpec(name, customer, "acme", "https://github.com/acme/tool", "v1.0.0", "v1.0.0",
 			"https://s3.hanzo.ai/bin", "http://s3.hanzo.svc:9000/bin", bins)
 		if got, _, _ := unstructured.NestedInt64(job.Object, "spec", "activeDeadlineSeconds"); got != buildDeadlineForTier(tierPaid) {
 			t.Fatalf("artifact Job activeDeadlineSeconds = %d, want the paid deadline %d", got, buildDeadlineForTier(tierPaid))

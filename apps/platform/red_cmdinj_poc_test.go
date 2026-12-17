@@ -24,7 +24,7 @@ func TestRED_CommandInjectionBlocked(t *testing.T) {
 	k := fakeK8s()
 	good := mkApp("lux", "proj_x", "api")
 	good.Source = "git"
-	good.RepoURL = "https://github.com/hanzoai/app"
+	good.RepoURL = "https://github.com/luxfi/app"
 	good.RepoBranch = "main"
 	if _, err := k.launchBuildJob(context.Background(), estate, "lux", good, "ghcr.io/hanzoai/tenant-lux/api:main", "main", "bld_ok"); err != nil {
 		t.Fatalf("legitimate build should launch: %v", err)
@@ -99,7 +99,7 @@ func TestRED_ForcedImageRefServerSide(t *testing.T) {
 	k := fakeK8s()
 	a := mkApp("lux", "proj_x", "api")
 	a.Source = "git"
-	a.RepoURL = "https://github.com/hanzoai/app"
+	a.RepoURL = "https://github.com/luxfi/app"
 	forced := k.buildImageRef("lux", "api", "main") // server-derived, tenant-bound
 	if _, err := k.launchBuildJob(context.Background(), estate, "lux", a, forced, "main", "bld_forced"); err != nil {
 		t.Fatalf("launch: %v", err)

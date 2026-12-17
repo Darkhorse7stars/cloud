@@ -252,8 +252,9 @@ func TestACheckoutThatCannotBeWrittenTakesItsJob(t *testing.T) {
 }
 
 // The customer lane's Job renders a per-build secret and drops anything else a
-// caller hands it, and a checkout is refused on the estate lane and for a
-// repository other than its own.
+// caller hands it, and a checkout is refused for a repository other than its
+// own. An estate ask of a repository the org does not hold builds as a
+// customer's (ownLane), and the checkout is that build's own.
 func TestACustomerSolveHoldsOnlyItsOwnBuildsSecret(t *testing.T) {
 	k := fakeK8s()
 	spec := k.buildJobSpec(customer, "bld-x", "bld-x", "acme", "runner", "push-hanzoai", "ghcr.io/hanzoai/x:1",
@@ -271,7 +272,6 @@ func TestACustomerSolveHoldsOnlyItsOwnBuildsSecret(t *testing.T) {
 		l    lane
 		url  string
 	}{
-		{"the estate lane", estate, "https://github.com/acme-gh/secret.git"},
 		{"another repository", customer, "https://github.com/acme-gh/web.git"},
 		{"another host", customer, "https://gitlab.com/acme-gh/secret.git"},
 	} {

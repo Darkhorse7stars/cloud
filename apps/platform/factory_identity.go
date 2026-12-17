@@ -146,14 +146,15 @@ func (k *k8sClient) bindImage(ctx context.Context) error {
 	return nil
 }
 
-// self is the pod this process runs as: the downward API's POD_NAME, else the
-// hostname a pod is given, and the namespace its service account was mounted in.
+// self is the pod this process runs as: the name the downward API hands it
+// (CLOUD_POD_NAME, else POD_NAME, as sdk/config.go reads it) and the namespace
+// its service account was mounted in. Never the hostname: a pod on the host
+// network shares the node's, and would name the node.
 type self struct{ name, namespace string }
 
 func selfPod() self {
-	host, _ := os.Hostname()
 	ns, _ := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
-	return self{name: cmp.Or(strings.TrimSpace(os.Getenv("POD_NAME")), host), namespace: strings.TrimSpace(string(ns))}
+	return self{name: strings.TrimSpace(cmp.Or(env.Or("CLOUD_POD_NAME", ""), env.Or("POD_NAME", ""))), namespace: strings.TrimSpace(string(ns))}
 }
 
 // ownImage is the image this process runs, as the digest the kubelet pulled: the
@@ -164,7 +165,7 @@ func (k *k8sClient) ownImage(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if k.self.name == "" || k.self.namespace == "" {
-		return "", errors.New("this process is not running in a pod")
+		return "", errors.New("this process does not know its pod: CLOUD_POD_NAME (downward API metadata.name) is unset")
 	}
 	pod, err := k.dyn.Resource(k8s.Pods).Namespace(k.self.namespace).Get(ctx, k.self.name, metav1.GetOptions{})
 	if err != nil {
@@ -220,15 +221,20 @@ func held() (string, forge.Authority) {
 	return door.image, door.forge
 }
 
-// A build may read source and packages using its workload's native Hanzo IAM
-// identity. Only the factory-identity init container receives the projected
-// assertion; the solve receives the short-lived native IAM bearer on tmpfs.
-// Neither the control-plane credential nor a Secrets API write is needed.
-func addFactoryIdentity(pod map[string]any) {
+// readerAccount is the ServiceAccount in the build namespace an estate build of
+// org runs as: org's own reader, `<org>-reader`. IAM maps it to org
+// (IAM_WORKLOADS) and mints for the application `<org>-<account>`, which declares
+// buildScope and is seated on the forge only in org's own namespaces
+// (forge.Namespaces). One org's build reads nothing another org holds.
+func readerAccount(org string) string { return org + "-reader" }
+
+// A build may read source and packages using its org's own native Hanzo IAM
+// identity (readerAccount). Only the factory-identity init container receives the
+// projected assertion; the solve receives the short-lived native IAM bearer on
+// tmpfs. Neither the control-plane credential nor a Secrets API write is needed.
+func addFactoryIdentity(pod map[string]any, org string) {
 	image, _ := held()
-	if sa := strings.TrimSpace(env.Or("CLOUD_FACTORY_BUILD_SA", "")); sa != "" {
-		pod["serviceAccountName"] = sa
-	}
+	pod["serviceAccountName"] = readerAccount(org)
 	pod["automountServiceAccountToken"] = false
 	pod["imagePullSecrets"] = []any{map[string]any{"name": "ghcr-secret"}}
 	pod["volumes"] = append(pod["volumes"].([]any),

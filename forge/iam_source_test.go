@@ -233,18 +233,26 @@ func nativeWorkload(t *testing.T, issuer string) {
 	t.Setenv("HANZO_IAM_ISSUER", issuer)
 }
 
-// THE TOKEN IS MINTED FOR THE AUDIENCE THE FORGE NAMES, NOT THE ADDRESS THAT
-// REACHED IT. Cloud dials factory.hanzo.ai and the forge's ROOT_URL is
-// git.hanzo.ai; a token addressed to the door is refused by the forge behind it.
+// THE TOKEN IS MINTED FOR THE AUDIENCE THE FORGE NAMES, AND THAT IS THE ORIGIN
+// THAT REACHED IT. A forge naming any other origin mints nothing: the token is
+// addressed to no host this process does not dial.
 func TestSourceMintsForTheAudienceTheForgeAdvertises(t *testing.T) {
 	f := standForgeAs(t, "", 3600, nil, nil)
-	advertised := strings.Replace(f.srv.URL, "127.0.0.1", "localhost", 1)
-	f.audience = advertised
+	f.audience = f.srv.URL
 	if _, err := (&Source{Host: f.srv.URL}).Client(t.Context(), &pinOnly{}, "api.hanzo.ai"); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.resource.Load(); got != advertised || advertised == f.srv.URL {
-		t.Fatalf("resource = %q, want the advertised audience %q (dialed %q)", got, advertised, f.srv.URL)
+	if got := f.resource.Load(); got != f.srv.URL {
+		t.Fatalf("resource = %q, want the advertised audience %q", got, f.srv.URL)
+	}
+
+	g := standForgeAs(t, "", 3600, nil, nil)
+	g.audience = strings.Replace(g.srv.URL, "127.0.0.1", "localhost", 1)
+	if _, err := (&Source{Host: g.srv.URL}).Client(t.Context(), &pinOnly{}, "api.hanzo.ai"); err == nil {
+		t.Fatalf("a forge naming %s, reached at %s, was handed a token", g.audience, g.srv.URL)
+	}
+	if got := g.resource.Load(); got != nil {
+		t.Fatalf("a token was minted for %q", got)
 	}
 }
 
@@ -295,53 +303,38 @@ func TestAnAdvertisedAudienceIsAnOrigin(t *testing.T) {
 	}
 }
 
-// AN AUDIENCE OTHER THAN THE DIALED ORIGIN MUST ATTEST TO ITSELF. The forge at one
-// origin names another as its audience; the token is bound there only when that
-// origin, asked anonymously, gives the same answer. A forge cannot point a token
-// at a host that does not say it is that forge.
-func TestAnAudienceElsewhereIsTakenOnlyWhenItAttestsToItself(t *testing.T) {
+// A forge token is bound to the origin the forge is reached at. A forge that
+// names any other audience, even one that answers the same question the same
+// way, is refused: the token goes to no host this process does not dial.
+func TestAnAudienceElsewhereIsRefused(t *testing.T) {
 	const issuer = "http://127.0.0.1:1"
 	t.Setenv("HANZO_IAM_ISSUER", issuer)
-	var other http.HandlerFunc
-	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { other(w, r) }))
+	var named string
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": issuer, "audience": named})
+	}))
 	defer elsewhere.Close()
 	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": issuer, "audience": elsewhere.URL})
+		_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": issuer, "audience": named})
 	}))
 	defer forge.Close()
-	doc := func(m map[string]any) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/v1/identity-authority" || r.Header.Get("Authorization") != "" {
-				http.Error(w, "unexpected", http.StatusTeapot)
-				return
-			}
-			_ = json.NewEncoder(w).Encode(m)
-		}
-	}
-	for name, c := range map[string]struct {
-		answer http.HandlerFunc
-		ok     bool
+	for _, c := range []struct {
+		audience string
+		ok       bool
 	}{
-		"it names itself":       {answer: doc(map[string]any{"authority": "hanzo-iam", "issuer": issuer, "audience": elsewhere.URL + "/"}), ok: true},
-		"it does not answer":    {answer: http.NotFound},
-		"it demands sign-in":    {answer: func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "Forbidden", 403) }},
-		"it names another":      {answer: doc(map[string]any{"authority": "hanzo-iam", "issuer": issuer, "audience": forge.URL})},
-		"it names no audience":  {answer: doc(map[string]any{"authority": "hanzo-iam", "issuer": issuer})},
-		"it trusts another IAM": {answer: doc(map[string]any{"authority": "hanzo-iam", "issuer": "https://elsewhere.example", "audience": elsewhere.URL})},
-		"it is not hanzo-iam":   {answer: doc(map[string]any{"authority": "gitea", "issuer": issuer, "audience": elsewhere.URL})},
+		{forge.URL, true},
+		{forge.URL + "/", true},
+		{elsewhere.URL, false},
+		{strings.Replace(forge.URL, "127.0.0.1", "localhost", 1), false},
 	} {
-		t.Run(name, func(t *testing.T) {
-			other = c.answer
-			a, err := Discover(t.Context(), nil, forge.URL, issuer)
-			if c.ok {
-				if err != nil || a.Audience != elsewhere.URL || a.Origin != forge.URL || !a.Advertised {
-					t.Fatalf("Discover = %+v, %v; want audience %s reached at %s", a, err, elsewhere.URL, forge.URL)
-				}
-				return
-			}
-			if err == nil {
-				t.Fatalf("Discover bound tokens to %s, which did not attest to itself", a.Audience)
-			}
-		})
+		named = c.audience
+		a, err := Discover(t.Context(), nil, forge.URL, issuer)
+		if c.ok != (err == nil) {
+			t.Errorf("audience %s: Discover = %+v, %v; want accepted = %v", c.audience, a, err, c.ok)
+			continue
+		}
+		if c.ok && (a.Audience != forge.URL || a.Origin != forge.URL || !a.Advertised) {
+			t.Errorf("audience %s: Discover = %+v; want it bound to %s", c.audience, a, forge.URL)
+		}
 	}
 }

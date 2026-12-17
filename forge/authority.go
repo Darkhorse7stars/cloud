@@ -25,6 +25,7 @@ type Authority struct {
 	// Origin is the origin that was dialed: where the forge is reached.
 	Origin string
 	// Audience is the origin the forge answers to: where its tokens are bound.
+	// Discover takes no answer but Origin, so the two are one origin.
 	Audience string
 	// Advertised is true when Audience is the forge's own answer, false when the
 	// forge predates the field and Audience is the origin that was dialed.
@@ -40,22 +41,19 @@ type said struct {
 
 // Discover asks the forge at host which IAM it trusts and which audience it
 // answers to. The question is asked anonymously, before any token exists: no
-// credential reaches a host until it has named issuer as its authority, and the
-// token is then minted for the audience the forge named rather than the address
-// that reached it (factory.hanzo.ai is a door to the forge whose ROOT_URL is
-// git.hanzo.ai).
+// credential reaches a host until it has named issuer as its authority.
 //
-// An advertised audience other than the dialed origin is taken only when it
-// attests to itself: the same question asked anonymously at the audience answers
-// the same authority, the same issuer and the same audience. A forge reached at
-// one origin cannot address the token to a host that does not say it is that
-// forge.
+// The audience is the origin that was dialed. A forge that advertises one names
+// its ROOT_URL origin, which must be that same origin: the token is bound to the
+// address the deployment reaches the forge at (CLOUD_FACTORY_HOST) and nowhere
+// else, so a forge moved behind another name is a deployment change made on both
+// sides, never a token addressed to a host this process does not dial.
 //
 // It fails closed. A host that is not an https origin (loopback excepted), a
-// forge that is not hanzo-iam or names another issuer, an audience that is empty
-// or not an origin, and an audience that does not attest to itself are errors. A
-// forge that answers without the field is an older forge, and only then is the
-// dialed origin the audience. Which of the two was used is logged once per change.
+// forge that is not hanzo-iam or names another issuer, and an advertised audience
+// that is not exactly the dialed origin are errors. A forge that answers without
+// the field is an older forge, and the dialed origin is its audience. Which of
+// the two was used is logged once per change.
 func Discover(ctx context.Context, h *http.Client, host, issuer string) (Authority, error) {
 	dial, err := origin(host)
 	if err != nil {
@@ -65,26 +63,20 @@ func Discover(ctx context.Context, h *http.Client, host, issuer string) (Authori
 	if h == nil {
 		h = &http.Client{Timeout: 15 * time.Second}
 	}
-	first, err := ask(ctx, h, dial, issuer)
+	got, err := ask(ctx, h, dial, issuer)
 	if err != nil {
 		return Authority{}, err
 	}
 	a := Authority{Issuer: issuer, Origin: dial.String(), Audience: dial.String()}
-	if first.Audience != nil {
-		aud, err := audience(*first.Audience)
+	if got.Audience != nil {
+		aud, err := audience(*got.Audience)
 		if err != nil {
 			return Authority{}, err
 		}
 		if aud.String() != dial.String() {
-			again, err := ask(ctx, h, aud, issuer)
-			if err != nil {
-				return Authority{}, fmt.Errorf("forge: %s names audience %s, which does not answer for itself: %w", dial.Host, aud, err)
-			}
-			if again.Issuer != first.Issuer || again.Audience == nil || !sameOrigin(*again.Audience, aud) {
-				return Authority{}, fmt.Errorf("forge: %s names audience %s, which does not name itself", dial.Host, aud)
-			}
+			return Authority{}, fmt.Errorf("forge: %s names audience %s; a forge token is bound to the origin it is reached at", dial.Host, aud)
 		}
-		a.Audience, a.Advertised = aud.String(), true
+		a.Advertised = true
 	}
 	tell(dial.String(), a)
 	return a, nil
@@ -131,12 +123,6 @@ func audience(s string) (*url.URL, error) {
 	}
 	aud.Host = strings.ToLower(aud.Host)
 	return aud, nil
-}
-
-// sameOrigin reports whether s names the origin aud.
-func sameOrigin(s string, aud *url.URL) bool {
-	u, err := audience(s)
-	return err == nil && u.String() == aud.String()
 }
 
 // told is the audience last logged per dialed origin, so a process says it once

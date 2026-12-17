@@ -423,6 +423,20 @@ func repoOwnerInOrg(repoURL, org string) bool {
 // app is issued for a purpose and not handed an org's self-service surface — so the
 // only credential that still reached this endpoint from a pipeline was the fabric's
 // shared token, which names no org and is therefore wider than any single build.
+// ciOf reports whether the caller, acting in org (runnerOrg), is org's own CI:
+// the application `<org>-ci` acting as itself, whose user id the boundary mints
+// as `app:<owner>/<org>-ci`. Its token is obtained with that application's
+// credential, held by org's pipelines alone; an org admin, a SuperAdmin and
+// every other application of org are not it. It reads the accessors runnerOrg
+// reads, for the same reason.
+func ciOf(c *zip.Ctx, org string) bool {
+	if !principal.IsApp(c) {
+		return false
+	}
+	_, name, ok := strings.Cut(strings.TrimPrefix(c.User(), "app:"), "/")
+	return ok && name == org+"-ci"
+}
+
 func runnerOrg(c *zip.Ctx) string {
 	org, ok := principal.Org(c) // composes principal.Validated
 	if !ok {
@@ -486,9 +500,9 @@ func (o ops) runnerBuild(ctx context.Context, body *runnerBuildReq) (*runnerBuil
 	if org == "" {
 		return nil, zip.ErrForbidden("build requires an org-scoped identity")
 	}
-	// runnerOrg names an org only for a caller that administers it or is its own
-	// machine identity, so the caller is that org's staff (laneOf).
-	return build(o.s, ctx, laneOf(org, true), org, *body)
+	// The org's own CI (ciOf) is its staff here and nobody else is: a person who
+	// administers the org, and any other application of it, builds as a customer.
+	return build(o.s, ctx, laneOf(org, ciOf(c, org)), org, *body)
 }
 
 // build launches one image build for org, confined to what org owns: the
@@ -501,6 +515,9 @@ func build(s *cloud.Service[state], ctx context.Context, l lane, org string, req
 
 	req.Repo = strings.TrimSpace(req.Repo)
 	req.Image = strings.TrimSpace(req.Image)
+	// An estate build builds a repository org holds; any other builds as a
+	// customer's (ownLane), recorded and charged as one.
+	l = ownLane(l, org, req.Repo)
 
 	// EVERY BUILD HERE IS A TENANT'S BUILD, and the allowlist below is what bounds
 	// it: an ordinary build publishes ONE tenant's artifact into the namespace that

@@ -37,7 +37,7 @@ func TestACustomerArtifactBuildIsHandedNoForgeIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(job.Object)
-	for _, never := range []string{"factory-identity", "factory-assertion", "GIT_TOKEN", "FORGE_URL", "FORGE_AUDIENCE", "extraheader", "module route", "insteadOf", factoryTokenPath, mintImage} {
+	for _, never := range []string{"factory-identity", "factory-assertion", "GIT_TOKEN", "FORGE_URL", "extraheader", "module route", "insteadOf", factoryTokenPath, mintImage} {
 		if strings.Contains(string(raw), never) {
 			t.Errorf("a customer's artifact Job carries %q", never)
 		}
@@ -57,14 +57,15 @@ func TestACustomerArtifactBuildIsHandedNoForgeIdentity(t *testing.T) {
 }
 
 // THE BUILD TOKEN GOES TO THE FORGE AND NOWHERE ELSE. git is handed it for the
-// forge's two origins, where it is reached and its ROOT_URL, both named by the
-// forge; the repository's own host never decides it, so a clone from github.com
-// presents nothing.
+// forge's origin, where it is reached and the one audience its token is bound to;
+// the repository's own host never decides it, so a clone from github.com, or from
+// another name for the forge, presents nothing.
 func TestTheBuildTokenGoesToTheForgeAndNowhereElse(t *testing.T) {
 	cmd := exec.Command("sh", "-c", "set -eu\n"+artifactForge+`env | grep '^GIT_CONFIG_' | sort`)
 	cmd.Env = append(os.Environ(),
 		"REPO_URL=https://github.com/hanzoai/cloud", "GIT_TOKEN=tok",
 		"FORGE_URL=https://factory.hanzo.ai", "FORGE_AUDIENCE=https://git.hanzo.ai")
+	// FORGE_AUDIENCE is no longer read: an alias in the environment reaches nothing.
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -74,16 +75,14 @@ func TestTheBuildTokenGoesToTheForgeAndNowhereElse(t *testing.T) {
 		k, v, _ := strings.Cut(line, "=")
 		got[k] = v
 	}
-	if got["GIT_CONFIG_COUNT"] != "2" ||
-		got["GIT_CONFIG_KEY_0"] != "http.https://factory.hanzo.ai/.extraheader" ||
-		got["GIT_CONFIG_KEY_1"] != "http.https://git.hanzo.ai/.extraheader" {
-		t.Fatalf("the token is handed to %v, want the forge's two origins", got)
+	if got["GIT_CONFIG_COUNT"] != "1" || got["GIT_CONFIG_KEY_0"] != "http.https://factory.hanzo.ai/.extraheader" {
+		t.Fatalf("the token is handed to %v, want the forge's origin alone", got)
 	}
-	if strings.Contains(string(out), "github.com") {
-		t.Fatalf("the token is keyed to github.com:\n%s", out)
+	if strings.Contains(string(out), "github.com") || strings.Contains(string(out), "git.hanzo.ai") {
+		t.Fatalf("the token is keyed to another host:\n%s", out)
 	}
 
-	holdAudience(t, "https://git.hanzo.ai")
+	holdAudience(t, "https://factory.hanzo.ai")
 	job := fakeK8s().artifactJobSpec("pf-artifact-env", estate, "hanzo", "https://github.com/hanzoai/cloud", "v1", "v1", "https://s3/x", "http://s3/x", nil)
 	inits, _, _ := unstructured.NestedSlice(job.Object, "spec", "template", "spec", "initContainers")
 	env := map[string]string{}
@@ -95,7 +94,7 @@ func TestTheBuildTokenGoesToTheForgeAndNowhereElse(t *testing.T) {
 			env[e.(map[string]any)["name"].(string)], _ = e.(map[string]any)["value"].(string)
 		}
 	}
-	if env["FORGE_URL"] != "https://factory.hanzo.ai" || env["FORGE_API"] != "https://factory.hanzo.ai/v1" || env["FORGE_AUDIENCE"] != "https://git.hanzo.ai" {
-		t.Fatalf("prepare is told the forge is %v, want the origins discovery named", env)
+	if env["FORGE_URL"] != "https://factory.hanzo.ai" || env["FORGE_API"] != "https://factory.hanzo.ai/v1" || env["FORGE_AUDIENCE"] != "" {
+		t.Fatalf("prepare is told the forge is %v, want the origin discovery named", env)
 	}
 }

@@ -286,10 +286,11 @@ const artifactS3Secret = "artifact-s3"
 //go:embed artifact_prepare.sh
 var artifactClone string
 
-// artifactForge hands git the build token for the forge's own origins and no
-// other: FORGE_URL, where the forge is reached, and FORGE_AUDIENCE, its ROOT_URL,
-// both named by the forge itself (forge.Discover). The repository's host does
-// not decide it, so a clone or a module fetch from github.com never carries it.
+// artifactForge hands git the build token for the forge's origin and no other:
+// FORGE_URL, where the forge is reached and the one audience its token is bound
+// to (forge.Discover). The repository's host does not decide it, so a clone or a
+// module fetch from github.com, or from any other name for the forge, never
+// carries it.
 //
 //go:embed artifact_forge.sh
 var artifactForge string
@@ -571,7 +572,7 @@ func (k *k8sClient) artifactJobSpec(jobName string, l lane, org, repoURL, ref, t
 		// redirected onto it too (artifactModuleRoutes), so an estate build's
 		// prepare reads the build's token, presented to the forge's origins only.
 		_, f := held()
-		prepare["env"] = append(prepare["env"].([]any), envVar("FORGE_URL", f.Origin), envVar("FORGE_API", f.Origin+forge.API), envVar("FORGE_AUDIENCE", f.Audience))
+		prepare["env"] = append(prepare["env"].([]any), envVar("FORGE_URL", f.Origin), envVar("FORGE_API", f.Origin+forge.API))
 		prepare["volumeMounts"] = append(prepare["volumeMounts"].([]any), factoryIdentityMount(true))
 	}
 	inits := make([]any, 0, len(bins)+1)
@@ -642,7 +643,7 @@ func (k *k8sClient) artifactJobSpec(jobName string, l lane, org, repoURL, ref, t
 		},
 	}}
 	if l == estate {
-		addFactoryIdentity(podSpec(job.Object))
+		addFactoryIdentity(podSpec(job.Object), org)
 	}
 	// No architecture is asked for, because none is needed. This lane
 	// cross-compiles — CGO_ENABLED=0 with GOOS and GOARCH from the request — and
