@@ -23,6 +23,7 @@ import (
 
 type person struct {
 	ID         int64  `json:"id"`
+	Admin      bool   `json:"is_admin"`
 	Login      string `json:"login"`
 	Email      string `json:"email"`
 	Source     int64  `json:"source_id"`
@@ -625,19 +626,32 @@ func TestEnrollFindsTheMembersTeamPastTheFirstPage(t *testing.T) {
 	}
 }
 
-// A PROVISIONED ACCOUNT IS CONFINED, MADE OR FOUND: an account already bound to
-// the subject that can make repositories and organizations is held to its teams
-// (restricted, max_repo_creation 0, no organization) when Provision finds it.
-func TestProvisionConfinesAFoundAccount(t *testing.T) {
-	r := newRoll(t)
-	r.people = append(r.people, &person{ID: 1, Login: "josh", Email: josh.Address, LoginName: josh.Subject,
-		MaxRepos: -1, MakesOrgs: true})
-	login, made, err := r.machine(t).Provision(context.Background(), josh)
-	if err != nil || made || login != "josh" {
-		t.Fatalf("Provision = %q, %v, %v", login, made, err)
-	}
-	if p := r.find("josh"); !p.Restricted || p.MaxRepos != 0 || p.MakesOrgs || p.LoginName != josh.Subject {
-		t.Fatalf("found account not confined: %+v", p)
+// A FOUND ACCOUNT IS CONFINED ONLY WHEN IT IS PROVISION'S: a restricted account
+// bound to the subject that can still make repositories and organizations is
+// held to its teams; an unrestricted one (the person's own sign-in) and a site
+// administrator's are left untouched.
+func TestProvisionConfinesOnlyAFoundProvisionAccount(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		restricted    bool
+		admin, change bool
+	}{
+		{"provisioned", true, false, true},
+		{"own sign-in", false, false, false},
+		{"administrator", true, true, false},
+	} {
+		r := newRoll(t)
+		r.people = append(r.people, &person{ID: 1, Login: "josh", Email: josh.Address, LoginName: josh.Subject,
+			Restricted: c.restricted, Admin: c.admin, MaxRepos: -1, MakesOrgs: true})
+		login, made, err := r.machine(t).Provision(context.Background(), josh)
+		if err != nil || made || login != "josh" {
+			t.Fatalf("%s: Provision = %q, %v, %v", c.name, login, made, err)
+		}
+		p := r.find("josh")
+		confined := p.Restricted && p.MaxRepos == 0 && !p.MakesOrgs
+		if confined != c.change || (!c.change && len(r.wrote()) != 0) {
+			t.Fatalf("%s: account %+v, wrote %v; want confined=%v", c.name, p, r.wrote(), c.change)
+		}
 	}
 }
 
