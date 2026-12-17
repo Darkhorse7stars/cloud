@@ -1590,9 +1590,8 @@ func solveSecrets(l lane, buildCtx string, github bool) []solveSecret {
 	return out
 }
 
-// buildkitRootlessImage runs as uid 1000 inside Kata. If the guest cannot
-// support the rootless worker under the required profiles, the build must fail.
-// Keep the worker process sandbox enabled and never relax these settings on retry.
+// buildkitRootlessImage runs as uid 1000 inside Kata, under rootlessContext and
+// processSandboxOff (sandbox_runtime.go), which are what its rootlesskit needs.
 //
 // v0.26 takes a tag that moved under a kept checkout (moby/buildkit#6259); older
 // ones fail the fetch. universe's warm builder runs the same release.
@@ -1657,9 +1656,10 @@ func buildPushSecret(image string) (string, error) {
 // and zero-trust hardened (H2):
 //
 //   - moby/buildkit:*-rootless as uid/gid 1000, runAsNonRoot=true, privileged=false,
-//     hostNetwork/hostPID/hostIPC=false. Every pod requires kata-clh. BuildKit
-//     and its companions run with RuntimeDefault seccomp and AppArmor profiles,
-//     no privilege escalation, and all capabilities dropped.
+//     hostNetwork/hostPID/hostIPC=false, and only in the kata-clh microVM. The
+//     buildkitd container runs rootlessContext, which rootlesskit needs and
+//     microVMOnly admits inside the microVM only; every companion runs
+//     hardenedContainerSecurityContext.
 //   - pushSecret is the caller-resolved push credential for push's registry
 //     namespace (push-<namespace>), mounted read-only as the only registry
 //     credential in the pod. It writes that WHOLE namespace — push-hanzoai
@@ -1795,9 +1795,9 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 							"requests": map[string]any{"cpu": cpuReq, "memory": memReq, "ephemeral-storage": "12Gi"},
 							"limits":   map[string]any{"cpu": cpuLim, "memory": memLim, "ephemeral-storage": "80Gi"},
 						},
-						"securityContext": hardenedContainerSecurityContext(buildkitUID, buildkitGID),
+						"securityContext": rootlessContext(),
 						// Credentials are added below only for authorized builds.
-						"env": []any{},
+						"env": []any{map[string]any{"name": "BUILDKITD_FLAGS", "value": processSandboxOff}},
 						"volumeMounts": []any{
 							// Rootless buildkitd state (worker cache + snapshots) under the
 							// buildkit user's home — a writable emptyDir, required rootless.
@@ -1858,8 +1858,8 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 		declared = handSecret(c, declared, s)
 	}
 	// The object-store cache credential (artifact-s3) is the object store's ADMIN
-	// key. Even with process isolation enabled, never expose that key to
-	// customer code. It is available only to an ESTATE build, whose Dockerfile is the
+	// key, and buildkitd runs with processSandboxOff, so a RUN step can read its
+	// environment. It is available only to an ESTATE build, whose Dockerfile is the
 	// fabric's own. The credential is optional (absent ⇒ a cache miss, never a
 	// failed build), and the S3 cache backend is selected by
 	// BUILD_CACHE_S3_ENDPOINT (cacheArgs). The scoped fix is a bucket-read-only

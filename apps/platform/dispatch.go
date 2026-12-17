@@ -266,6 +266,9 @@ func (k *k8sClient) createBuildJob(ctx context.Context, job *unstructured.Unstru
 		return nil, fmt.Errorf("build: %w", err)
 	}
 	podSpec(job.Object)["runtimeClassName"] = runtimeClass
+	if err := microVMOnly(podSpec(job.Object)); err != nil {
+		return nil, fmt.Errorf("build: %w", err)
+	}
 	created, err := k.dyn.Resource(jobsGVR).Namespace(k.buildNS).Create(ctx, job, metav1.CreateOptions{})
 	if err != nil {
 		return nil, err

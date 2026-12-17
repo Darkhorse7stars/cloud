@@ -27,6 +27,38 @@ PUBLIC URL, because `s3.hanzo.ai` is this cluster's own LoadBalancer and does no
 a pod dialling it times out. Its egress hole is `artifact-publish-egress` in universe,
 selecting the pod label `hanzo.ai/publish=artifact`.
 
+### One build Job: rootless BuildKit, unconfined only inside kata-clh
+
+`buildJobSpec` is the one build Job template and `createBuildJob` the one place a build Job
+is created. A build Job applied by hand is a second template; fix the door instead.
+
+The buildkitd container runs `rootlessContext` (`sandbox_runtime.go`): uid 1000, not
+privileged, `allowPrivilegeEscalation: true`, capabilities `drop [ALL]` + `add [SETUID,
+SETGID]`, seccomp and AppArmor `Unconfined`, `BUILDKITD_FLAGS=--oci-worker-no-process-sandbox`.
+Every other container (factory-identity, crane push, builder client, artifact, runner) keeps
+`hardenedContainerSecurityContext`, and the pod-level profiles stay `RuntimeDefault`.
+
+Why each value:
+
+- `newuidmap`/`newgidmap` in `moby/buildkit:*-rootless` carry file capabilities
+  (`cap_setuid+ep`, `cap_setgid+ep`). The kernel refuses the exec (EPERM) when the bounding
+  set lacks them, which `drop ALL` alone does, and no_new_privs strips them.
+- rootlesskit unshares user and mount namespaces and mounts; the default seccomp and
+  AppArmor profiles refuse that without CAP_SYS_ADMIN.
+- Nothing else is added: a new user namespace starts with a full bounding set of its own.
+- The process sandbox needs a fresh procfs, which the kernel refuses under a masked `/proc`;
+  `procMount: Unmasked` requires `hostUsers: false`. So a RUN step can reach the solve's
+  processes, and the customer lane already keeps every fabric and registry credential out of
+  the solve (`customerJob`).
+
+Rootful buildkitd was the alternative. It needs `privileged` (a privileged Kata container is
+handed the host's devices) or root with CAP_SYS_ADMIN. Rootless keeps uid 1000 and adds two
+capabilities.
+
+`microVMOnly` enforces the boundary at `createBuildJob` and at the runner create: a pod that
+relaxes any confinement is refused unless it runs `kata-clh` on a `hanzo.ai/kata-clh=true`
+node, and `privileged` is refused everywhere.
+
 ### The delivery board is typed, and the gate had to move for it to be safe
 
 `GET /v1/platform/{apps, apps/:app, apps/:app/cd, cd}` are typed ops

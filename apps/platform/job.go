@@ -528,6 +528,9 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 		if err := s.Coord.Lead(queueLease).Hold(ctx); err != nil {
 			return fmt.Errorf("%w: runners are admitted by the replica that holds %s", errElsewhere, queueLease)
 		}
+		if err := microVMOnly(pod); err != nil {
+			return fmt.Errorf("runner: %w", err)
+		}
 		created, err := k.dyn.Resource(jobsGVR).Namespace(ns).Create(ctx, job, metav1.CreateOptions{})
 		if err != nil {
 			// A quota on Jobs themselves (count/jobs.batch) refuses here, and is
