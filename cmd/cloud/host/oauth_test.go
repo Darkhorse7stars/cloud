@@ -19,7 +19,7 @@ import (
 func TestProtectedResourceNamesTheIssuer(t *testing.T) {
 	t.Setenv("CLOUD_DOMAIN", "cloud")
 	app := zip.New(zip.Config{DisableStartupMessage: true})
-	openapi.UseAgent(app, nil, nil, "https://hanzo.ai", "hanzo")
+	openapi.UseAgent(app, nil, nil, "https://hanzo.ai")
 
 	for p, resource := range map[string]string{
 		manifest.ResourceMetadataPath: "http://cloud",

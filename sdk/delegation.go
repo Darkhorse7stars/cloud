@@ -31,6 +31,7 @@ import (
 
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/golang-jwt/jwt/v5"
+	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/iam"
 	"golang.org/x/oauth2"
 )
@@ -100,6 +101,9 @@ func Delegate(ctx context.Context, actor oauth2.TokenSource, d Delegation) (Dele
 	if life <= 0 {
 		return Delegated{}, errors.New("delegate: the work's deadline has passed")
 	}
+	if delegatedAudience() == "" {
+		return Delegated{}, errors.New("delegate: this deployment's domain names no origin to address the token to")
+	}
 	own, err := iam.TokenWithin(ctx, actor)
 	if err != nil {
 		return Delegated{}, fmt.Errorf("delegate: this deployment's own token: %w", err)
@@ -146,9 +150,11 @@ func Delegate(ctx context.Context, actor oauth2.TokenSource, d Delegation) (Dele
 const delegationSlack = 10
 
 // delegatedAudience is the one audience a delegated token is addressed to and the
-// one a confined token must carry here: this deployment's API origin. Asked for
-// at the mint and required at the boundary, from the same function.
-func delegatedAudience() string { return "https://" + Domain() }
+// one a confined token must carry here: this deployment's API origin, brand.Self,
+// the first of the resources the boundary admits, so a remembered token is
+// addressed here on reuse as it was at its first check. Asked for at the mint
+// and required at the boundary, from the same function.
+func delegatedAudience() string { return brand.Self() }
 
 // iamOAuth posts form to IAM's OAuth address path as this deployment's client
 // (client_secret_post) and decodes a 200's JSON into out. A non-200 answer is

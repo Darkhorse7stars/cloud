@@ -160,8 +160,7 @@ var aliases = map[string]string{
 
 // door is one request's facts, as the writers read them.
 type door struct {
-	b      brand.Info // the brand the request's host belongs to
-	own    brand.Info // the deployment's brand, which the resource metadata speaks for
+	b      brand.Info // the deployment's brand, the one brand every document speaks for
 	issuer string     // the deployment's issuer: the authorization server it names
 	host   string     // the request's own Host header, never a forwarded one
 	origin string     // the origin the request reached: the resource the metadata is about
@@ -170,8 +169,10 @@ type door struct {
 	kept   []string   // the addresses outside /v1 an app answers, which a crawler stays out of
 }
 
-// api is the brand's API origin, https://api.hanzo.ai.
-func (d *door) api() string { return "https://" + brand.APIHost(d.b.ID) }
+// api is this deployment's API origin (brand.Self), https://api.hanzo.ai: the
+// server that answers the documents, never another server the brand registry
+// names for the request's host.
+func (d *door) api() string { return brand.Self() }
 
 // name is the brand's display name, Hanzo.
 func (d *door) name() string { return brand.Display(d.b.ID) }
@@ -183,7 +184,7 @@ type nothing struct{}
 // them. Its handlers answer for the default brand; the edge answers for the brand
 // the request's host is.
 func declare(app *zip.App) {
-	d := &door{b: brand.For(brand.Default), own: brand.For(brand.Default)}
+	d := &door{b: brand.For(brand.Default)}
 	for _, p := range pages {
 		app.Get(p.path, func(context.Context, *nothing) (*zip.Body, error) { return p.write(d) },
 			zip.WithOperationID(p.id), zip.WithSummary(p.summary),
@@ -202,14 +203,16 @@ func init() {
 // row's scope admits, and yields every other request untouched.
 //
 // kept are the addresses outside /v1 an app answers (manifest prefixes), which
-// robots.txt keeps a crawler out of. issuer and home are the deployment's own:
-// the authorization server the resource metadata names, and the brand it speaks
-// for.
+// robots.txt keeps a crawler out of. issuer is the deployment's own: the
+// authorization server the resource metadata names. The brand it speaks for is
+// the deployment's (brand.Home), and it answers on that brand's hosts alone: a
+// host of another brand is another brand's deployment, and its documents would
+// either show this brand there or name a server this is not.
 //
 // Composed after the published-site edge, so a customer's site answers its own
 // addresses, and before the console, whose catch-all would answer each one with
 // its shell.
-func UseAgent(app *zip.App, read *Reading, kept []string, issuer, home string) {
+func UseAgent(app *zip.App, read *Reading, kept []string, issuer string) {
 	at := make(map[string]page, len(pages)+len(aliases))
 	for _, p := range pages {
 		at[p.path] = p
@@ -221,7 +224,7 @@ func UseAgent(app *zip.App, read *Reading, kept []string, issuer, home string) {
 			}
 		}
 	}
-	deployment := brand.For(home)
+	deployment := brand.For(brand.Home())
 	app.Use(zip.H(func(c *zip.Ctx) error {
 		p, ok := at[c.Path()]
 		if !ok {
@@ -231,10 +234,10 @@ func UseAgent(app *zip.App, read *Reading, kept []string, issuer, home string) {
 			return c.Continue()
 		}
 		host := addressed(c)
-		d := &door{own: deployment, issuer: issuer, host: host, origin: brand.Origin(host), read: read, kept: kept}
-		if d.b, ok = admits(p.scope, host, deployment); !ok {
+		if !admits(p.scope, host, deployment.ID) {
 			return c.Continue()
 		}
+		d := &door{b: deployment, issuer: issuer, host: host, origin: brand.Origin(host), read: read, kept: kept}
 		d.accept = negotiate(c, p.media)
 		out, err := p.write(d)
 		if err != nil {
@@ -264,24 +267,25 @@ func negotiate(c *zip.Ctx, media []string) string {
 	return media[0]
 }
 
-// admits reports whether a row of scope s answers on host, and for which brand.
-func admits(s scope, host string, deployment brand.Info) (brand.Info, bool) {
+// admits reports whether a row of scope s answers on host for the deployment of
+// brand id.
+func admits(s scope, host, id string) bool {
 	if s == resourceHost {
 		// The metadata names the resource a client then signs in for; it answers
 		// only where the boundary admits that resource's tokens (one list).
-		return deployment, brand.Resource(brand.Origin(host))
+		return brand.Resource(brand.Origin(host))
 	}
+	var b brand.Info
+	var ok bool
 	if s == claimedHost {
-		return brand.Claimed(host)
+		b, ok = brand.Claimed(host)
+	} else {
+		b, ok = brand.Agent(host)
 	}
-	b, ok := brand.Agent(host)
-	if !ok {
-		return brand.Info{}, false
+	if !ok || b.ID != id {
+		return false
 	}
-	if s == apiHost && hostname(host) != brand.APIHost(b.ID) {
-		return brand.Info{}, false
-	}
-	return b, true
+	return s != apiHost || hostname(host) == brand.APIHost(b.ID)
 }
 
 // hostname is a Host without its port, trailing root dot or case.
@@ -505,7 +509,7 @@ func (d *door) sitemap() (*zip.Body, error) {
 // the recipe is the manifest (Info.Agent), written once beside the runnable file
 // that proves it, so a second copy here cannot drift from it.
 func (d *door) llms() (*zip.Body, error) {
-	return body(mediaText, []byte(llms(d.b))), nil
+	return body(mediaText, []byte(llms(d.b, d.api()))), nil
 }
 
 // skill is llms as an Agent Skill: the frontmatter a loader reads, then the same
@@ -516,14 +520,13 @@ func (d *door) skill() (*zip.Body, error) {
 	if b.Wallet {
 		start = "get a key with a wallet and no person"
 	}
-	s := "---\nname: " + b.ID + "\ndescription: \"Use " + brand.Display(b.ID) + "'s API at https://" + brand.APIHost(b.ID) +
-		spec.RootPath + " as an agent: " + start + ", call it and pay. Full instructions: " + b.Agent + "\"\n---\n\n" + llms(b)
+	s := "---\nname: " + b.ID + "\ndescription: \"Use " + brand.Display(b.ID) + "'s API at " + d.api() +
+		spec.RootPath + " as an agent: " + start + ", call it and pay. Full instructions: " + b.Agent + "\"\n---\n\n" + llms(b, d.api())
 	return body(mediaMarkdown, []byte(s)), nil
 }
 
-func llms(b brand.Info) string {
+func llms(b brand.Info, api string) string {
 	name := brand.Display(b.ID)
-	api := "https://" + brand.APIHost(b.ID)
 	var s strings.Builder
 	s.WriteString("# " + name + "\n\n")
 	s.WriteString("> " + name + "'s API for agents: one key for every capability listed at " + api + spec.RootPath + ".\n\n")
@@ -769,11 +772,10 @@ type agentSkill struct {
 
 // agentCard is the A2A card on the brand's API host and its first-party sites. It
 // names the A2A endpoint on the API host whichever of them it is read on, and the
-// authorization server that host's resource metadata names (authority), so an
-// agent signs in where every other door on that host sends it.
+// authorization server the resource metadata names (the deployment's issuer), so
+// an agent signs in where every other door on that host sends it.
 func (d *door) agentCard() (*zip.Body, error) {
-	_, issuer := d.authority()
-	name := d.name()
+	issuer, name := d.issuer, d.name()
 	return shared(mediaJSON, AgentCard{
 		Name: name,
 		Description: name + "'s assistant over A2A: it answers with " + name + "'s cloud as its tools — " +
@@ -813,23 +815,10 @@ func (d *door) agentCard() (*zip.Body, error) {
 	})
 }
 
-// authority is the brand whose metadata speaks for the request's host, and the
-// authorization server that brand signs callers in at: the identity host of the
-// brand the host belongs to, whose tokens the API trusts beside every other
-// brand's (brand.Issuers), so a Lux caller signs in at Lux's; on the
-// deployment's own brand, and on a host no brand claims, the deployment's issuer,
-// which a white-label deployment pins.
-func (d *door) authority() (brand.Info, string) {
-	if id, ok := brand.ForHostOK(d.host); ok && id != d.own.ID && brand.IssuerFor(id) != "" {
-		return brand.For(id), brand.IssuerFor(id)
-	}
-	return d.own, d.issuer
-}
-
 // Resource is RFC 9728 protected-resource metadata: the resource is the origin
 // the client reached, read off the request's own Host header, so the metadata
 // describes the host it asked and never one a forwarded header names. The
-// authorization server is the host's [door.authority].
+// authorization server is the deployment's issuer.
 type Resource struct {
 	Resource      string   `json:"resource"`
 	Servers       []string `json:"authorization_servers"`
@@ -850,13 +839,12 @@ func (d *door) resource() (*zip.Body, error) { return d.protected(d.origin) }
 func (d *door) mcpResource() (*zip.Body, error) { return d.protected(d.origin + mcp.Path) }
 
 func (d *door) protected(resource string) (*zip.Body, error) {
-	owner, issuer := d.authority()
 	return shared(mediaJSON, Resource{
 		Resource:      resource,
-		Servers:       []string{issuer},
+		Servers:       []string{d.issuer},
 		Methods:       []string{"header"},
 		Scopes:        Scopes,
-		Name:          brand.Display(owner.ID) + " API",
-		Documentation: owner.Docs,
+		Name:          brand.Display(d.b.ID) + " API",
+		Documentation: d.b.Docs,
 	})
 }

@@ -581,13 +581,13 @@ Three surfaces name it, each from that one function:
   and the money wire's nested `error`;
 - `GET|HEAD /llms.txt` and `/skill.md` on the host (`openapi/agent.go`, composed by
   `cmd/cloud/agent.go`), after the site edge and before the console. Endpoint NAMES only, derived from the
-  brand (`IAMIssuer`, `APIHost`, `Console`); the wallet steps only where
+  deployment (its API origin `brand.Self`) and its brand (`IAMIssuer`, `Console`); the wallet steps only where
   `Info.Wallet`. `cmd/cloud/agent_test.go` checks every step against
   `openapi.yaml`, so a renamed route fails the gate, not an agent.
 
 Static sites reach the same page through the edge: universe's registry
-(`infra/sites`, `agent:` zones) routes a site's `/llms.txt` to cloud with Host
-rewritten to its brand's API host. The door reads that literal Host header, never
+(`infra/sites`, `agent:` zones) routes a site's `/llms.txt` to its brand's
+deployment with Host rewritten to that brand's API host. The door reads that literal Host header, never
 `c.Host()`: the host trusts the ingress, so `c.Host()` is X-Forwarded-Host, the
 site's own name, which no brand Domain holds (`TestTheDoorReadsTheHostTheEdgeWrote`).
 
@@ -596,8 +596,12 @@ site's own name, which no brand Domain holds (`TestTheDoorReadsTheHostTheEdgeWro
 One table, `pages`, is the door. Each row is a TYPED operation of the host's own
 capability (`openapi.Self`): `declare` registers it on `core()`'s router, so
 private.yaml carries it (x-app openapi, x-tool, `security: []`, its media), and
-`UseAgent` answers the same row on the edge by calling the same writer. Rows and
-scope (`admits`):
+`UseAgent` answers the same row on the edge by calling the same writer. A
+deployment answers for its own brand (`brand.Home`) on that brand's hosts alone:
+another brand's host is another brand's deployment, and an answer there would
+either show this brand on it or name a server this is not
+(`TestEachBrandIsShownItsOwn`). Every document names this deployment's API origin
+(`brand.Self`) and its issuer. Rows and scope (`admits`):
 
 | row | scope | answer |
 |---|---|---|
@@ -607,8 +611,8 @@ scope (`admits`):
 | `/auth.md` | API host | bearer header, wallet steps (`Info.Wallet`), device flow (`Info.Login`), console keys, OIDC, scopes, discovery; recipe = `Info.Agent` |
 | `/.well-known/api-catalog` | API host | RFC 9727 linkset (`application/linkset+json; profile=…rfc9727`): API, MCP, `Info.Guide` |
 | `/.well-known/mcp/server-card.json` | API host | SEP-2127 fields + the SEP-1649 draft fields scanners read; `application/mcp-server-card+json` when asked |
-| `/.well-known/agent-card.json` (+alias `/.well-known/agent.json`) | API host + first-party sites | A2A 1.0 card: the default assistant, one `JSONRPC` interface at `https://api.<domain>/v1/agent/a2a`, no streaming/push/extended card, OIDC (`authority()`'s issuer) or API-key Bearer, one `assistant` skill |
-| `/llms.txt`, `/skill.md` | any brand host | unchanged |
+| `/.well-known/agent-card.json` (+alias `/.well-known/agent.json`) | API host + first-party sites | A2A 1.0 card: the default assistant, one `JSONRPC` interface at `https://api.<domain>/v1/agent/a2a`, no streaming/push/extended card, OIDC (the deployment's issuer) or API-key Bearer, one `assistant` skill |
+| `/llms.txt`, `/skill.md` | any host of the deployment's brand | unchanged |
 | `/.well-known/oauth-protected-resource` (+`/v1/mcp`) | every host | RFC 9728, + `resource_name`, `resource_documentation` (deployment brand) |
 
 - **Why middleware, not routes.** The answer turns on the Host, and the console

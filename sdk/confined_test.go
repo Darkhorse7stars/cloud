@@ -23,6 +23,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/sdk/audit"
+	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/account"
@@ -274,6 +275,26 @@ func TestDelegatedTokenActsAsThePersonInItsOrg(t *testing.T) {
 	through(t, app, http.MethodPost, "/v1/chat/completions", tok)
 	if seen.org != "hanzo" || seen.ledger != "hanzo" || seen.payer != account.Org("hanzo") || seen.super {
 		t.Fatalf("org/ledger/payer = %q/%q/%v super=%v, want the delegated payer without admin", seen.org, seen.ledger, seen.payer, seen.super)
+	}
+}
+
+// On a local --domain the delegated audience is this deployment's own origin as
+// the boundary lists it (http://localhost:8000), so a delegated token verifies at
+// its first use and is still addressed here when the boundary remembers it.
+func TestADelegatedTokenOnALocalDomainHoldsOnReuse(t *testing.T) {
+	t.Setenv("CLOUD_BRAND", "")
+	t.Setenv("CLOUD_DOMAIN", "localhost:8000")
+	if got := delegatedAudience(); got != "http://localhost:8000" || !brand.Resource(got) {
+		t.Fatalf("delegated audience = %q, admitted %v; want this deployment's own origin", got, brand.Resource(got))
+	}
+	app, _, _, k, _, _ := boundaryApp(t, modelAddrs)
+	c := delegatedFor("acme", "member", time.Now().Add(time.Hour))
+	c.Audience = jwt.ClaimStrings{delegatedAudience()}
+	tok := k.delegated(t, c)
+	for use := 1; use <= 2; use++ {
+		if got := through(t, app, http.MethodPost, "/v1/responses", tok); got != 200 {
+			t.Fatalf("use %d of a delegated token answered %d", use, got)
+		}
 	}
 }
 

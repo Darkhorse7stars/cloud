@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -39,7 +40,7 @@ func a2aCall(t *testing.T, app *zip.App, org, user string, header map[string]str
 func a2aRaw(t *testing.T, app *zip.App, org, user string, header map[string]string, body []byte) (int, http.Header, rpcReply) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/v1/agent/a2a", bytes.NewReader(body))
-	req.Host = "api.hanzo.ai"
+	req.Host = cmp.Or(header["Host"], "api.hanzo.ai")
 	req.Header.Set("Content-Type", "application/json")
 	if org != "" {
 		req.Header.Set("X-Org-Id", org)
@@ -183,6 +184,31 @@ func TestA2AWithoutACredentialIsChallenged(t *testing.T) {
 		t.Fatalf("%d %q", code, h.Get("WWW-Authenticate"))
 	}
 	wantCode(t, "no credential", r, a2aUnauthenticated)
+}
+
+// The challenge names the resource metadata only on a host this deployment
+// answers as a resource (brand.Resources): anywhere else that metadata is not
+// served, and a client sent there could not sign in.
+func TestA2AChallengeNamesMetadataOnlyWhereItIsServed(t *testing.T) {
+	t.Setenv("CLOUD_BRAND", "")
+	t.Setenv("CLOUD_DOMAIN", "")
+	app := mountApp(t, &fakeAI{content: "x"})
+	for host, want := range map[string]string{
+		"api.hanzo.ai":      `Bearer resource_metadata="https://api.hanzo.ai/.well-known/oauth-protected-resource"`,
+		"mcp.hanzo.ai":      `Bearer resource_metadata="https://mcp.hanzo.ai/.well-known/oauth-protected-resource"`,
+		"platform.hanzo.ai": "Bearer",
+		"cloud.hanzo.ai":    "Bearer",
+		"api.lux.network":   "Bearer",
+		"attacker.example":  "Bearer",
+	} {
+		code, h, r := a2aCall(t, app, "", "", map[string]string{"Host": host}, "SendMessage", userMessage("hi"))
+		if code != http.StatusUnauthorized || h.Get("WWW-Authenticate") != want {
+			t.Errorf("%s: %d %q, want 401 %q", host, code, h.Get("WWW-Authenticate"), want)
+		}
+		if r.Error == nil || strings.Contains(r.Error.Message, "/.well-known/") != (want != "Bearer") {
+			t.Errorf("%s: the refusal names metadata %v: %+v", host, want != "Bearer", r.Error)
+		}
+	}
 }
 
 // A task is its person's: another org, and another member of the same org, are

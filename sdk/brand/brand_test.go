@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"hanzo.ai/cloud/sdk/mcp"
 )
 
 // TestOneIssuerRuleForBothHosts pins the disagreement Issuer was extracted to end.
@@ -203,6 +205,71 @@ func TestAPersonIsSentToTheirBrandsPages(t *testing.T) {
 		}
 		if got := ConsolePage(tc.host, "/api-keys"); got != tc.keys {
 			t.Errorf("ConsolePage(%q, /api-keys) = %q, want %q", tc.host, got, tc.keys)
+		}
+	}
+}
+
+// Self is this deployment's own origin in the one form every list compares, and
+// a --domain spelled in another case, with a root dot or a default port, is the
+// same deployment: it keeps its brand's MCP host.
+func TestSelfIsTheDeploymentsOwnOrigin(t *testing.T) {
+	for _, tc := range []struct {
+		brand, domain, self string
+		mcp                 bool
+	}{
+		{"", "", "https://api.hanzo.ai", true},
+		{"hanzo", "API.hanzo.ai", "https://api.hanzo.ai", true},
+		{"hanzo", "api.hanzo.ai.", "https://api.hanzo.ai", true},
+		{"hanzo", "api.hanzo.ai:443", "https://api.hanzo.ai", true},
+		{"hanzo", "localhost:8000", "http://localhost:8000", false},
+		{"hanzo", "api.devnet.hanzo.ai", "https://api.devnet.hanzo.ai", false},
+		{"lux", "", "https://api.lux.network", false},
+	} {
+		t.Setenv("CLOUD_BRAND", tc.brand)
+		t.Setenv("CLOUD_DOMAIN", tc.domain)
+		if got := Self(); got != tc.self {
+			t.Errorf("[%s %s] Self = %q, want %q", tc.brand, tc.domain, got, tc.self)
+		}
+		if rs := Resources(); len(rs) < 2 || rs[0] != tc.self || rs[1] != tc.self+mcp.Path {
+			t.Errorf("[%s %s] Resources = %v, want %s first", tc.brand, tc.domain, rs, tc.self)
+		}
+		if got := Resource("https://mcp.hanzo.ai/v1/mcp"); got != tc.mcp {
+			t.Errorf("[%s %s] mcp.hanzo.ai admitted %v, want %v", tc.brand, tc.domain, got, tc.mcp)
+		}
+		if err := Check(); err != nil {
+			t.Errorf("[%s %s] Check: %v", tc.brand, tc.domain, err)
+		}
+	}
+}
+
+// A --domain that names no bare host is refused at boot: as a URL it would leave
+// the deployment no resource of its own, and every resource token refused.
+func TestCheckRefusesADomainThatIsNoHost(t *testing.T) {
+	t.Setenv("CLOUD_BRAND", "")
+	for _, d := range []string{"https://api.hanzo.ai", "api.hanzo.ai/", "api.hanzo.ai/v1", "user@api.hanzo.ai", "api.hanzo.ai?x=1", "api.hanzo.ai#f"} {
+		t.Setenv("CLOUD_DOMAIN", d)
+		if Check() == nil {
+			t.Errorf("Check(%q) = nil, want a refusal", d)
+		}
+	}
+}
+
+// Metadata names the RFC 9728 document only on a host this deployment answers as
+// a resource, for the API at the root address and the MCP server at its own.
+func TestMetadataIsNamedOnlyWhereItIsServed(t *testing.T) {
+	t.Setenv("CLOUD_BRAND", "")
+	t.Setenv("CLOUD_DOMAIN", "")
+	for _, tc := range []struct{ host, path, want string }{
+		{"api.hanzo.ai", "", "https://api.hanzo.ai" + mcp.Metadata},
+		{"api.hanzo.ai", mcp.Path, "https://api.hanzo.ai" + mcp.MetadataMCP},
+		{"mcp.hanzo.ai", mcp.Path, "https://mcp.hanzo.ai" + mcp.MetadataMCP},
+		{"platform.hanzo.ai", "", ""},
+		{"cloud.hanzo.ai", "", ""},
+		{"api.lux.network", "", ""},
+		{"attacker.example", mcp.Path, ""},
+	} {
+		if got := Metadata(tc.host, tc.path); got != tc.want {
+			t.Errorf("Metadata(%q, %q) = %q, want %q", tc.host, tc.path, got, tc.want)
 		}
 	}
 }

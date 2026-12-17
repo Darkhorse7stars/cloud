@@ -36,7 +36,6 @@ import (
 
 	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/fault"
-	"hanzo.ai/cloud/sdk/mcp"
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/supply"
 	luxlog "github.com/luxfi/log"
@@ -395,8 +394,8 @@ func ErrorHandler(c fiber.Ctx, err error) error {
 	// has said something more specific, and keeps it.
 	if out.Status == http.StatusUnauthorized && c.GetRespHeader("WWW-Authenticate") == "" {
 		challenge := "Bearer"
-		if origin := brand.Origin(host); brand.Resource(origin) {
-			challenge += ` resource_metadata="` + origin + mcp.Metadata + `"`
+		if m := brand.Metadata(host, ""); m != "" {
+			challenge += ` resource_metadata="` + m + `"`
 		}
 		c.Set("WWW-Authenticate", challenge)
 	}

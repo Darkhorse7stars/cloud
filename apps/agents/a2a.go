@@ -45,7 +45,6 @@ import (
 	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/geo"
 	"hanzo.ai/cloud/sdk/infer"
-	"hanzo.ai/cloud/sdk/mcp"
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/mint"
 	"hanzo.ai/cloud/sdk/principal"
@@ -225,16 +224,21 @@ func a2a(s *cloud.Service[state], c *zip.Ctx) error {
 
 // a2aCaller is the caller's org and actor, or the refusal that stands in for them:
 // 401 with the challenge an OAuth client follows to sign in when there is no
-// credential, 403 when the credential names no org or no stable subject.
+// credential, naming the resource metadata only on a host whose tokens the
+// boundary admits (brand.Metadata); 403 when the credential names no org or no
+// stable subject.
 func a2aCaller(c *zip.Ctx) (string, string, *a2aFailure) {
 	org, ok := tenant(c)
 	if !ok {
 		if strings.TrimSpace(c.User()) == "" {
-			origin := brand.Origin(string(c.Fiber().Request().Header.Host()))
-			c.SetHeader("WWW-Authenticate", `Bearer resource_metadata="`+origin+mcp.Metadata+`"`)
-			return "", "", &a2aFailure{status: http.StatusUnauthorized, code: a2aUnauthenticated, reason: "UNAUTHENTICATED",
-				msg: "A2A needs a bearer credential: an access token from the authorization server the resource metadata at " +
-					origin + mcp.Metadata + " names, or an API key"}
+			challenge, msg := "Bearer", "A2A needs a bearer credential: an IAM access token or an API key"
+			if m := brand.Metadata(string(c.Fiber().Request().Header.Host()), ""); m != "" {
+				challenge += ` resource_metadata="` + m + `"`
+				msg = "A2A needs a bearer credential: an access token from the authorization server the resource metadata at " +
+					m + " names, or an API key"
+			}
+			c.SetHeader("WWW-Authenticate", challenge)
+			return "", "", &a2aFailure{status: http.StatusUnauthorized, code: a2aUnauthenticated, reason: "UNAUTHENTICATED", msg: msg}
 		}
 		return "", "", &a2aFailure{status: http.StatusForbidden, code: a2aForbidden, reason: "FORBIDDEN", msg: principal.Refusal(c)}
 	}

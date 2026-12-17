@@ -24,6 +24,7 @@ import (
 	"hanzo.ai/cloud/openapi"
 	"hanzo.ai/cloud/plugin"
 	"hanzo.ai/cloud/preview"
+	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/edge"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/geo"
@@ -157,6 +158,11 @@ func Run(addr, zapAddr string) (runErr error) {
 }
 
 func run(addr, zapAddr string) (runErr error) {
+	// A --domain that names no host would leave this deployment no resource of
+	// its own: every resource-addressed token refused, with nothing said why.
+	if err := brand.Check(); err != nil {
+		return err
+	}
 	// The shipped cmd/cloud router is not cloud.Listen. Resolve the role here,
 	// BEFORE the runtime directory, pod writer lease or child processes: a
 	// reader must never mount any of the writer's per-tenant stores.

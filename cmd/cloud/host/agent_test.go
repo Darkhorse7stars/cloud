@@ -47,21 +47,27 @@ const marker = "Read the full instructions first: "
 // links is every absolute URL a page names.
 var links = regexp.MustCompile(`https://[^\s)>"]+`)
 
-// TestTheDoorNamesOnlyTheBrandItIsAskedOn: each brand host answers with its own
-// name, API, console and manifest, and with no URL of another brand. Only the brand
-// whose IAM opens an account for a first-seen wallet lists the wallet steps.
+// TestTheDoorNamesOnlyTheBrandItIsAskedOn: each brand's deployment answers on its
+// hosts with its own name, API, console and manifest, and with no URL of another
+// brand, and answers nothing on another brand's host. Only the brand whose IAM
+// opens an account for a first-seen wallet lists the wallet steps.
 func TestTheDoorNamesOnlyTheBrandItIsAskedOn(t *testing.T) {
-	app := host(t)
+	t.Setenv("CLOUD_DOMAIN", "")
 	for _, tc := range []struct {
-		host, id, title, manifest string
-		wallet                    bool
+		host, id, title, manifest, other string
+		wallet                           bool
 	}{
-		{"api.hanzo.ai", "hanzo", "# Hanzo\n", "https://hanzoskills.com/hanzo.md", true},
-		{"console.hanzo.ai", "hanzo", "# Hanzo\n", "https://hanzoskills.com/hanzo.md", true},
-		{"api.lux.network", "lux", "# Lux\n", "https://lux.network/llms.txt", false},
-		{"console.lux.cloud", "lux", "# Lux\n", "https://lux.network/llms.txt", false},
-		{"api.zoo.ngo", "zoo", "# Zoo\n", "https://zoo.ngo/llms.txt", false},
+		{"api.hanzo.ai", "hanzo", "# Hanzo\n", "https://hanzoskills.com/hanzo.md", "api.lux.network", true},
+		{"console.hanzo.ai", "hanzo", "# Hanzo\n", "https://hanzoskills.com/hanzo.md", "console.lux.cloud", true},
+		{"api.lux.network", "lux", "# Lux\n", "https://lux.network/llms.txt", "api.hanzo.ai", false},
+		{"console.lux.cloud", "lux", "# Lux\n", "https://lux.network/llms.txt", "console.hanzo.ai", false},
+		{"api.zoo.ngo", "zoo", "# Zoo\n", "https://zoo.ngo/llms.txt", "api.lux.network", false},
 	} {
+		t.Setenv("CLOUD_BRAND", tc.id)
+		app := host(t)
+		if _, body := knock(t, app, http.MethodGet, tc.other, openapi.LlmsPath); strings.Contains(body, marker) {
+			t.Errorf("the %s deployment answers the door on %s, another brand's host", tc.id, tc.other)
+		}
 		resp, body := knock(t, app, http.MethodGet, tc.host, openapi.LlmsPath)
 		if resp.StatusCode != http.StatusOK || !strings.HasPrefix(body, tc.title) {
 			t.Fatalf("GET %s%s = %d %.80q, want the %s page", tc.host, openapi.LlmsPath, resp.StatusCode, body, tc.id)
@@ -125,17 +131,20 @@ func TestTheDoorAnswersNobodyElse(t *testing.T) {
 // TestTheDoorReadsTheHostTheEdgeWrote: behind the ingress the host trusts
 // X-Forwarded-Host, which for a static site's /llms.txt is the site's own name,
 // while the edge has rewritten Host to the API host of the brand that speaks for
-// the site. The page is that brand's: the edge decided, and the door reads its
-// decision rather than the client's name, whatever the forwarded header says.
+// the site. The page is that brand's deployment's: the edge decided, and the door
+// reads its decision rather than the client's name, whatever the forwarded header
+// says.
 func TestTheDoorReadsTheHostTheEdgeWrote(t *testing.T) {
-	app := zip.New(zip.Config{AppName: "cloud", DisableStartupMessage: true,
-		TrustProxy: true, TrustedProxies: []string{"0.0.0.0/0", "::/0"}, ProxyHeader: "X-Forwarded-For"})
-	useAgent(app, nil)
-	for _, tc := range []struct{ host, forwarded, title string }{
-		{"api.lux.network", "lux.exchange", "# Lux\n"},
-		{"api.hanzo.ai", "hanzo.chat", "# Hanzo\n"},
-		{"api.zoo.ngo", "api.hanzo.ai", "# Zoo\n"},
+	t.Setenv("CLOUD_DOMAIN", "")
+	for _, tc := range []struct{ id, host, forwarded, title string }{
+		{"lux", "api.lux.network", "lux.exchange", "# Lux\n"},
+		{"hanzo", "api.hanzo.ai", "hanzo.chat", "# Hanzo\n"},
+		{"zoo", "api.zoo.ngo", "api.hanzo.ai", "# Zoo\n"},
 	} {
+		t.Setenv("CLOUD_BRAND", tc.id)
+		app := zip.New(zip.Config{AppName: "cloud", DisableStartupMessage: true,
+			TrustProxy: true, TrustedProxies: []string{"0.0.0.0/0", "::/0"}, ProxyHeader: "X-Forwarded-For"})
+		useAgent(app, nil)
 		req, err := http.NewRequest(http.MethodGet, "http://"+tc.host+openapi.LlmsPath, nil)
 		if err != nil {
 			t.Fatal(err)

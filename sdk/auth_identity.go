@@ -921,7 +921,7 @@ func (v *Boundary) validateConfined(raw string) (*idClaims, error) {
 	if len(claims.Orgs) != 1 || claims.Home() == "" {
 		return nil, errors.New("identity: a delegated token must name exactly one organization")
 	}
-	if !slices.Contains(claims.Audience, delegatedAudience()) {
+	if aud := delegatedAudience(); aud == "" || !slices.Contains(claims.Audience, aud) {
 		return nil, errors.New("identity: a delegated token addressed to another API")
 	}
 	a := actorOf(raw)

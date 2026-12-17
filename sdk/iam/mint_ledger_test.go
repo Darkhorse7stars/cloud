@@ -1,12 +1,17 @@
 package iam
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/constant"
 	"go/parser"
 	gotoken "go/token"
 	"go/types"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -34,9 +39,10 @@ const (
 // grant, or a form body naming it, or that holds the jwt-bearer grant, is a
 // construction of it, wherever it sits — a url.Values key, a Set, a
 // fmt.Sprintf argument, a strings.Join element, a struct field's value, a
-// variable holding the key, a form body, a url-escaped body. So is importing a
-// library that builds one (golang.org/x/oauth2/clientcredentials,
-// golang.org/x/oauth2/jwt). Declaring that an application holds a grant
+// variable holding the key, a form body, a url-escaped body. So is naming what a
+// client library outside the module builds one with ([clients], read from their
+// source): clientcredentials.Config, jwt.Config, workload.Pod, zitadel's grant
+// constants and constructors. Declaring that an application holds a grant
 // (GrantTypes: {"client_credentials"}, or "grantTypes" in a body sent to IAM) is
 // the one place the name may appear elsewhere; a sentence that mentions a grant
 // builds none. An import of one of this module's packages resolves to its real
@@ -81,7 +87,7 @@ func TestEveryMachineMintIsTheOneConstruction(t *testing.T) {
 		t.Fatalf("walk: %v", err)
 	}
 	module := modulePath(t, filepath.Join(root, "go.mod"))
-	tr := newTree()
+	tr := newTree(root)
 	for dir, files := range dirs {
 		byPkg := map[string][]*ast.File{}
 		for _, path := range files {
@@ -110,9 +116,11 @@ func TestEveryMachineMintIsTheOneConstruction(t *testing.T) {
 		}
 	}
 	offenders := map[string][]string{}
-	for key, files := range tr.files {
+	// The module's own packages: a client library read on the way is not one.
+	for _, key := range slices.Collect(maps.Keys(tr.files)) {
+		files := tr.files[key]
 		_, info := tr.check(key)
-		for _, g := range grantsIn(tr.fset, files, info) {
+		for _, g := range grantsIn(tr.fset, files, info, tr.minted) {
 			rel, _ := filepath.Rel(root, g.file)
 			home := rel == home[g.grant] || rel == stand || (g.grant == clientGrant && elsewhere[rel] != "")
 			switch {
@@ -123,6 +131,9 @@ func TestEveryMachineMintIsTheOneConstruction(t *testing.T) {
 			}
 			offenders[g.grant] = append(offenders[g.grant], rel)
 		}
+	}
+	for _, err := range tr.errs {
+		t.Errorf("the ledger cannot read a client library: %v", err)
 	}
 	for grant, files := range offenders {
 		slices.Sort(files)
@@ -169,16 +180,8 @@ func TestTheLedgerReadsAGrantNotItsSpelling(t *testing.T) {
 		"computed list":      `g := "client_" + grant; x := map[string]any{"grantTypes": []string{g}}; _ = x`,
 	}
 	for name, stmt := range built {
-		if got := grantsInSource(t, "", stmt); len(got) == 0 {
+		if got := grantsInSource(t, stmt); len(got) == 0 {
 			t.Errorf("%s: %s is not seen as a grant", name, stmt)
-		}
-	}
-	for imp, grant := range map[string]string{
-		"golang.org/x/oauth2/clientcredentials": clientGrant,
-		"golang.org/x/oauth2/jwt":               bearerGrant,
-	} {
-		if got := grantsInSource(t, imp, ""); !slices.Contains(got, found{"p.go", grant, false}) {
-			t.Errorf("importing %s is not seen as a %s grant: %v", imp, grant, got)
 		}
 	}
 	for name, stmt := range map[string]string{
@@ -191,8 +194,50 @@ func TestTheLedgerReadsAGrantNotItsSpelling(t *testing.T) {
 		"another enum":   `ok := o.Grant == "CLIENT_CREDENTIALS"`,
 		"no grant named": `v.Set("grant_type", grant)`,
 	} {
-		if got := grantsInSource(t, "", stmt); len(got) != 0 {
+		if got := grantsInSource(t, stmt); len(got) != 0 {
 			t.Errorf("%s: %s is read as a grant: %v", name, stmt, got)
+		}
+	}
+}
+
+// A client library outside the module that builds a grant is read from its
+// source: naming its constructor, its grant constant or its type is the
+// construction, and naming what it builds none with is not.
+func TestTheLedgerReadsTheLibrariesThatMint(t *testing.T) {
+	const (
+		oauth2  = "golang.org/x/oauth2"
+		cc      = "golang.org/x/oauth2/clientcredentials"
+		jwt     = "golang.org/x/oauth2/jwt"
+		work    = "hanzo.ai/iam/pkg/workload"
+		oidc    = "github.com/zitadel/oidc/v3/pkg/oidc"
+		grants  = "github.com/zitadel/oidc/v3/pkg/oidc/grants"
+		rp      = "github.com/zitadel/oidc/v3/pkg/client/rp"
+		profile = "github.com/zitadel/oidc/v3/pkg/client/profile"
+	)
+	for _, tc := range []struct{ name, imp, stmt, grant string }{
+		{"a clientcredentials config", cc, `c := clientcredentials.Config{}; _ = c`, clientGrant},
+		{"one held in a field", cc, `var x struct{ c clientcredentials.Config }; _ = x`, clientGrant},
+		{"a jwt config", jwt, `c := &jwt.Config{}; _ = c`, bearerGrant},
+		{"a pod's workload exchange", work, `_, _ = workload.Pod(ctx)`, bearerGrant},
+		{"a workload exchange", work, `_, _ = workload.Exchange(ctx, "", "", nil)`, bearerGrant},
+		{"zitadel's client grant", oidc, `v.Set("grant_type", string(oidc.GrantTypeClientCredentials))`, clientGrant},
+		{"zitadel's bearer grant", oidc, `g := oidc.GrantTypeBearer; _ = g`, bearerGrant},
+		{"zitadel's grant list", oidc, `_ = oidc.AllGrantTypes`, clientGrant},
+		{"zitadel's client mint", rp, `_ = rp.ClientCredentials`, clientGrant},
+		{"zitadel's grant values", grants, `_ = grants.ClientCredentialsGrantValues("", "")`, clientGrant},
+		{"zitadel's jwt profile", profile, `_, _ = profile.NewJWTProfileTokenSource(ctx, "", "", "", nil, nil)`, bearerGrant},
+	} {
+		if got := grantsInSource(t, tc.stmt, tc.imp); !slices.Contains(got, found{"p.go", tc.grant, false}) {
+			t.Errorf("%s: %s is not seen as a %s grant: %v", tc.name, tc.stmt, tc.grant, got)
+		}
+	}
+	for name, tc := range map[string][2]string{
+		"an authorization-code config": {oauth2, `c := oauth2.Config{AuthStyle: oauth2.AuthStyleInParams}; _ = c`},
+		"a workload token":             {work, `var tok workload.Token; _ = tok`},
+		"a discovery document":         {oidc, `var d oidc.DiscoveryConfiguration; _ = d`},
+	} {
+		if got := grantsInSource(t, tc[1], tc[0]); len(got) != 0 {
+			t.Errorf("%s: %s is read as a grant: %v", name, tc[1], got)
 		}
 	}
 }
@@ -245,13 +290,15 @@ func TestAHomeExportsNoGrant(t *testing.T) {
 	}
 }
 
-func grantsInSource(t *testing.T, imp, stmt string) []found {
+// grantsInSource is what grantsIn finds in a function whose body is stmt, in a
+// file that imports imps besides context, fmt, net/url and strings.
+func grantsInSource(t *testing.T, stmt string, imps ...string) []found {
 	t.Helper()
-	src := "package p\nimport (\n\"fmt\"\n\"net/url\"\n\"strings\"\n"
-	if imp != "" {
-		src += "_ \"" + imp + "\"\n"
+	src := "package p\nimport (\n\"context\"\n\"fmt\"\n\"net/url\"\n\"strings\"\n"
+	for _, imp := range imps {
+		src += "\"" + imp + "\"\n"
 	}
-	src += ")\nvar _, _ = fmt.Sprint, strings.Join\nvar v url.Values\nvar grant string\nvar app struct{ GrantTypes []string }\nfunc f() {\n" + stmt + "\n}\n"
+	src += ")\nvar _, _ = fmt.Sprint, strings.Join\nvar ctx context.Context\nvar v url.Values\nvar grant string\nvar app struct{ GrantTypes []string }\nfunc f() {\n" + stmt + "\n}\n"
 	return grantsInTree(t, map[string]string{"p": src}, "p")
 }
 
@@ -260,7 +307,7 @@ func grantsInSource(t *testing.T, imp, stmt string) []found {
 // import of one of them resolved to its source.
 func grantsInTree(t *testing.T, srcs map[string]string, path string) []found {
 	t.Helper()
-	tr := newTree()
+	tr := newTree(filepath.Join("..", ".."))
 	for p, src := range srcs {
 		f, err := parser.ParseFile(tr.fset, filepath.Base(p)+".go", src, parser.SkipObjectResolution)
 		if err != nil {
@@ -269,7 +316,10 @@ func grantsInTree(t *testing.T, srcs map[string]string, path string) []found {
 		tr.files[p] = []*ast.File{f}
 	}
 	_, info := tr.check(path)
-	return grantsIn(tr.fset, tr.files[path], info)
+	for _, err := range tr.errs {
+		t.Fatalf("the ledger cannot read a client library: %v", err)
+	}
+	return grantsIn(tr.fset, tr.files[path], info, tr.minted)
 }
 
 // found is one grant a file builds; exposed is that it hands the grant out, as
@@ -283,25 +333,93 @@ type found struct {
 // tree is the module's own packages by import path, in one file set, each
 // type-checked once and on demand: an import of one of them resolves to its
 // real declarations, so a constant another package exports is computed where it
-// is read. Every other import resolves to an empty package (stub).
+// is read. A package of one of the [clients] outside the module is read from
+// its source as go list finds it, and what it builds a grant with is minted.
+// Every other import resolves to an empty package (stub).
 type tree struct {
-	fset  *gotoken.FileSet
-	files map[string][]*ast.File
-	pkgs  map[string]*types.Package
-	infos map[string]*types.Info
+	root   string // the module's directory, where go list resolves a client
+	fset   *gotoken.FileSet
+	files  map[string][]*ast.File
+	pkgs   map[string]*types.Package
+	infos  map[string]*types.Info
+	client map[string]bool // the packages read from a client library
+	// minted is each declaration of a client library that builds a grant, with
+	// the grants it builds.
+	minted map[types.Object][]string
+	errs   []error
 }
 
-func newTree() *tree {
-	return &tree{fset: gotoken.NewFileSet(), files: map[string][]*ast.File{},
-		pkgs: map[string]*types.Package{}, infos: map[string]*types.Info{}}
+func newTree(root string) *tree {
+	return &tree{root: root, fset: gotoken.NewFileSet(), files: map[string][]*ast.File{},
+		pkgs: map[string]*types.Package{}, infos: map[string]*types.Info{},
+		client: map[string]bool{}, minted: map[types.Object][]string{}}
+}
+
+// clients are the libraries outside this module that ask a token server for a
+// machine token: x/oauth2's clientcredentials and jwt, IAM's own client packages
+// (pkg/workload exchanges a pod's assertion by jwt-bearer and asks no scope), and
+// zitadel's OIDC client and grant constants. The token servers themselves (IAM's
+// server, zitadel's op) answer grants and are not read.
+var clients = []string{
+	"golang.org/x/oauth2",
+	"hanzo.ai/iam/pkg",
+	"github.com/zitadel/oidc/v3/pkg/oidc",
+	"github.com/zitadel/oidc/v3/pkg/client",
+}
+
+func isClient(path string) bool {
+	return slices.ContainsFunc(clients, func(c string) bool { return path == c || strings.HasPrefix(path, c+"/") })
 }
 
 func (tr *tree) Import(path string) (*types.Package, error) {
+	if _, ok := tr.files[path]; !ok && isClient(path) {
+		tr.load(path)
+	}
 	if _, ok := tr.files[path]; !ok {
 		return stub{}.Import(path)
 	}
 	pkg, _ := tr.check(path)
 	return pkg, nil
+}
+
+// load reads the client package at path, and every client package it imports,
+// from the source go list resolves in the module.
+func (tr *tree) load(path string) {
+	cmd := exec.Command("go", "list", "-deps", "-e", "-json=ImportPath,Dir,GoFiles,Error", path)
+	cmd.Dir = tr.root
+	out, err := cmd.Output()
+	if err != nil {
+		tr.errs = append(tr.errs, fmt.Errorf("go list %s: %w", path, err))
+		return
+	}
+	for dec := json.NewDecoder(bytes.NewReader(out)); dec.More(); {
+		var p struct {
+			ImportPath, Dir string
+			GoFiles         []string
+			Error           *struct{ Err string }
+		}
+		if err := dec.Decode(&p); err != nil {
+			tr.errs = append(tr.errs, fmt.Errorf("go list %s: %w", path, err))
+			return
+		}
+		if !isClient(p.ImportPath) || tr.client[p.ImportPath] {
+			continue
+		}
+		if p.Error != nil || len(p.GoFiles) == 0 {
+			tr.errs = append(tr.errs, fmt.Errorf("client library %s is not readable: %v", p.ImportPath, p.Error))
+			continue
+		}
+		var files []*ast.File
+		for _, name := range p.GoFiles {
+			f, err := parser.ParseFile(tr.fset, filepath.Join(p.Dir, name), nil, parser.SkipObjectResolution)
+			if err != nil {
+				tr.errs = append(tr.errs, err)
+				continue
+			}
+			files = append(files, f)
+		}
+		tr.files[p.ImportPath], tr.client[p.ImportPath] = files, true
+	}
 }
 
 // check type-checks the package at path, once; a type error does not stop it. A
@@ -314,14 +432,111 @@ func (tr *tree) check(path string) (*types.Package, *types.Info) {
 		return pkg, tr.infos[path]
 	}
 	tr.pkgs[path] = nil
-	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{},
+		Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}}
 	conf := types.Config{Importer: tr, Error: func(error) {}}
 	pkg, _ := conf.Check(path, tr.fset, tr.files[path], info)
 	if pkg == nil {
 		pkg, _ = stub{}.Import(path)
 	}
 	tr.pkgs[path], tr.infos[path] = pkg, info
+	if tr.client[path] {
+		tr.mint(tr.files[path], info)
+	}
 	return pkg, info
+}
+
+// mint records which declarations of a client package build a grant: each one
+// that computes a grant's string, and, to a fixed point, each one that names a
+// declaration that does (a client package's imports are minted before it). A
+// method that builds one makes its receiver's type a minter, so a constructor
+// that hands out the type builds the grant too.
+func (tr *tree) mint(files []*ast.File, info *types.Info) {
+	type decl struct {
+		objs   []types.Object
+		grants []string
+		refs   []types.Object
+	}
+	var decls []decl
+	add := func(n ast.Node, objs ...types.Object) {
+		d := decl{objs: objs}
+		ast.Inspect(n, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok && info.Uses[id] != nil {
+				d.refs = append(d.refs, info.Uses[id])
+			}
+			if e, ok := n.(ast.Expr); ok {
+				if s, ok := valueOf(info, e); ok {
+					if g := grantOf(s); g != "" {
+						d.grants = append(d.grants, g)
+					}
+				}
+			}
+			return true
+		})
+		decls = append(decls, d)
+	}
+	for _, f := range files {
+		for _, dl := range f.Decls {
+			switch dl := dl.(type) {
+			case *ast.GenDecl:
+				for _, sp := range dl.Specs {
+					switch sp := sp.(type) {
+					case *ast.ValueSpec:
+						var objs []types.Object
+						for _, n := range sp.Names {
+							objs = append(objs, info.Defs[n])
+						}
+						add(sp, objs...)
+					case *ast.TypeSpec:
+						add(sp, info.Defs[sp.Name])
+					}
+				}
+			case *ast.FuncDecl:
+				objs := []types.Object{info.Defs[dl.Name]}
+				if dl.Recv != nil && len(dl.Recv.List) == 1 {
+					objs = append(objs, info.Uses[receiver(dl.Recv.List[0].Type)])
+				}
+				add(dl, objs...)
+			}
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, d := range decls {
+			gs := d.grants
+			for _, r := range d.refs {
+				gs = append(gs, tr.minted[r]...)
+			}
+			for _, o := range d.objs {
+				for _, g := range gs {
+					if o != nil && !slices.Contains(tr.minted[o], g) {
+						tr.minted[o] = append(tr.minted[o], g)
+						changed = true
+					}
+				}
+			}
+		}
+	}
+}
+
+// receiver is the name of a method's receiver type: T in T, *T, T[P] or *T[P].
+func receiver(e ast.Expr) *ast.Ident {
+	for {
+		switch x := e.(type) {
+		case *ast.StarExpr:
+			e = x.X
+		case *ast.IndexExpr:
+			e = x.X
+		case *ast.IndexListExpr:
+			e = x.X
+		case *ast.ParenExpr:
+			e = x.X
+		case *ast.Ident:
+			return x
+		default:
+			return nil
+		}
+	}
 }
 
 // modulePath is the module go.mod declares.
@@ -340,10 +555,30 @@ func modulePath(t *testing.T, gomod string) string {
 	return ""
 }
 
-// libraries build a grant themselves: importing one is a construction of it.
-var libraries = map[string]string{
-	"golang.org/x/oauth2/clientcredentials": clientGrant,
-	"golang.org/x/oauth2/jwt":               bearerGrant,
+// valueOf is the string e computes, as the type checker computes it, or the
+// literal itself where the checker could not.
+func valueOf(info *types.Info, e ast.Expr) (string, bool) {
+	tv, ok := info.Types[e]
+	if !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
+		if lit, ok := e.(*ast.BasicLit); ok && lit.Kind == gotoken.STRING {
+			return constant.StringVal(constant.MakeFromLiteral(lit.Value, lit.Kind, 0)), true
+		}
+		return "", false
+	}
+	return constant.StringVal(tv.Value), true
+}
+
+// grantOf is the grant s names, once percent-decoded: the client_credentials
+// grant or a form body naming it, or a string holding the jwt-bearer grant.
+func grantOf(s string) string {
+	s = strings.TrimSpace(decoded(s)) // grant names are case-sensitive (RFC 6749 §4.4.2)
+	switch {
+	case s == clientGrant || strings.Contains(s, "grant_type="+clientGrant):
+		return clientGrant
+	case strings.Contains(s, bearerGrant):
+		return bearerGrant
+	}
+	return ""
 }
 
 // grantsIn is every grant one package builds: each string the type checker
@@ -352,26 +587,18 @@ var libraries = map[string]string{
 // builds one, read with info, the package's types as tree computed them. Each
 // is exposed when it is the value of an exported constant or variable or the
 // result of an exported function or method.
-func grantsIn(fset *gotoken.FileSet, files []*ast.File, info *types.Info) []found {
-	value := func(e ast.Expr) (string, bool) {
-		tv, ok := info.Types[e]
-		if !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
-			if lit, ok := e.(*ast.BasicLit); ok && lit.Kind == gotoken.STRING {
-				return constant.StringVal(constant.MakeFromLiteral(lit.Value, lit.Kind, 0)), true
-			}
-			return "", false
+func grantsIn(fset *gotoken.FileSet, files []*ast.File, info *types.Info, minted map[types.Object][]string) []found {
+	value := func(e ast.Expr) (string, bool) { return valueOf(info, e) }
+	grant := grantOf
+	// lib is what a client library's declaration that id names builds. A method
+	// or a field is read off a value, built where its type or constructor was
+	// named; that naming is the construction.
+	lib := func(id *ast.Ident) []string {
+		o := info.Uses[id]
+		if o == nil || o.Pkg() == nil || o.Parent() != o.Pkg().Scope() {
+			return nil
 		}
-		return constant.StringVal(tv.Value), true
-	}
-	grant := func(s string) string {
-		s = strings.TrimSpace(decoded(s)) // grant names are case-sensitive (RFC 6749 §4.4.2)
-		switch {
-		case s == clientGrant || strings.Contains(s, "grant_type="+clientGrant):
-			return clientGrant
-		case strings.Contains(s, bearerGrant):
-			return bearerGrant
-		}
-		return ""
+		return minted[o]
 	}
 	// names reports whether e names an application's grant types: a GrantTypes
 	// field, or the grantTypes key of a body sent to IAM.
@@ -422,9 +649,6 @@ func grantsIn(fset *gotoken.FileSet, files []*ast.File, info *types.Info) []foun
 		ast.Inspect(n, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.ImportSpec:
-				if g := libraries[strings.Trim(n.Path.Value, "\"`")]; g != "" {
-					out = append(out, found{file, g, false})
-				}
 				return false
 			case *ast.FuncLit:
 				walk(file, n.Body, exposed, false) // its returns are its own
@@ -446,8 +670,18 @@ func grantsIn(fset *gotoken.FileSet, files []*ast.File, info *types.Info) []foun
 					return false
 				}
 			case *ast.Field:
-				return false // a struct tag or a field's type names nothing built
+				// A tag names nothing built; a field's type of a client library is
+				// that library's value, built zero.
+				if n.Type != nil {
+					walk(file, n.Type, exposed, false)
+				}
+				return false
 			case ast.Expr:
+				if id, ok := n.(*ast.Ident); ok {
+					for _, g := range lib(id) {
+						out = append(out, found{file, g, exposed})
+					}
+				}
 				// Anywhere else a declaration is read back, and what it holds is in
 				// hand: x.GrantTypes[0], m["grantTypes"], a scalar under the key.
 				if names(n) {

@@ -427,7 +427,6 @@ func lapsed(c *zip.Ctx) bool {
 // forwarded one), so a white-label deployment challenges with its own address and
 // the client never learns a host it did not call.
 func challenge(c *zip.Ctx, id json.RawMessage, invalid string) error {
-	origin := brand.Origin(string(c.Fiber().Request().Header.Host()))
 	msg, act, params := "this MCP server needs a bearer credential", "sign in at", []string(nil)
 	if invalid != "" {
 		msg, act = invalid, "refresh or sign in at"
@@ -436,9 +435,9 @@ func challenge(c *zip.Ctx, id json.RawMessage, invalid string) error {
 	// The metadata is named only where it is served: on one of brand.Resources,
 	// the hosts whose tokens the boundary admits. Anywhere else it would send a
 	// client to sign in for a resource the boundary then refuses.
-	if brand.Resource(origin + mcp.Path) {
-		params = append(params, `resource_metadata="`+origin+mcp.MetadataMCP+`"`)
-		msg += "; the resource metadata at " + origin + mcp.MetadataMCP + " names the authorization server to " + act
+	if m := brand.Metadata(string(c.Fiber().Request().Header.Host()), mcp.Path); m != "" {
+		params = append(params, `resource_metadata="`+m+`"`)
+		msg += "; the resource metadata at " + m + " names the authorization server to " + act
 	}
 	c.SetHeader("WWW-Authenticate", strings.TrimSpace("Bearer "+strings.Join(params, ", ")))
 	return c.JSON(http.StatusUnauthorized, rpcErr(id, -32001, msg))

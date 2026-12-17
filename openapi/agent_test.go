@@ -34,7 +34,7 @@ func doored(t *testing.T) *zip.App {
 	r := Read(subsets)
 	UseIndex(app, r)
 	UseFleet(app, subsets)
-	UseAgent(app, r, []string{"/login/oauth"}, "https://hanzo.ai", "hanzo")
+	UseAgent(app, r, []string{"/login/oauth"}, "https://hanzo.ai")
 	app.Raw(zip.MethodAll, "/*", func(c *zip.Ctx) error { return c.String(http.StatusNotFound, "console") })
 	return app
 }
@@ -135,10 +135,11 @@ func TestTheCrawlableSetIsWhatAnswersOpen(t *testing.T) {
 }
 
 // Each row answers where its scope holds and yields everywhere else: the API
-// host's documents on the API host alone, the agent's page on every host a brand
-// claims, the resource metadata on every host this deployment answers as a
-// resource (brand.Resources) and nowhere else — not another brand's API host, a
-// console host, a brand's site, a customer's site, or a host no server serves.
+// host's documents on the API host alone, the agent's page on every host the
+// deployment's brand claims, the resource metadata on every host this deployment
+// answers as a resource (brand.Resources) and nowhere else — not another brand's
+// host, a console host, a brand's site, a customer's site, or a host no server
+// serves.
 func TestTheDoorAnswersEachRowWhereItsScopeHolds(t *testing.T) {
 	t.Setenv("CLOUD_DOMAIN", "")
 	t.Setenv("CLOUD_BRAND", "")
@@ -148,9 +149,9 @@ func TestTheDoorAnswersEachRowWhereItsScopeHolds(t *testing.T) {
 		for host, want := range map[string]bool{
 			"api.hanzo.ai":      true,
 			"API.Hanzo.AI:443":  true,
-			"api.lux.network":   p.scope != resourceHost, // Lux's own server, not this deployment
+			"api.lux.network":   false, // Lux's own server, not this deployment
 			"mcp.hanzo.ai":      p.scope == resourceHost || site,
-			"mcp.lux.network":   site,
+			"mcp.lux.network":   false,
 			"console.hanzo.ai":  site,
 			"platform.hanzo.ai": site,
 			"hanzo.ai":          site,
@@ -409,19 +410,31 @@ func TestTheCatalogNamesWhatThisHostServes(t *testing.T) {
 	}
 }
 
-// A brand's host names that brand and none other: Lux's API host says Lux and
-// links nothing of Hanzo's, whatever it carries.
+// A deployment speaks for its own brand alone: a Lux deployment's API host says
+// Lux and links nothing of Hanzo's, and a Hanzo deployment asked on a Lux host
+// answers none of the door's documents there, which would either show Hanzo on a
+// Lux host or name Lux's API host, a server this is not.
 func TestEachBrandIsShownItsOwn(t *testing.T) {
-	app := doored(t)
 	url := regexp.MustCompile(`https?://[^\s)<>"\\]+`)
-	for _, p := range pages {
-		for _, accept := range []string{"", "text/markdown"} {
-			_, body := hit(t, app, http.MethodGet, "api.lux.network", p.path, accept)
-			for _, u := range url.FindAllString(body, -1) {
-				host := strings.Split(strings.SplitN(u, "://", 2)[1], "/")[0]
-				if id, ok := brand.ForHostOK(host); ok && id != "lux" {
-					t.Errorf("GET api.lux.network%s names %s, a %s address", p.path, u, id)
+	t.Setenv("CLOUD_DOMAIN", "")
+	for _, tc := range []struct{ id, own, other string }{
+		{"lux", "api.lux.network", "api.hanzo.ai"},
+		{"hanzo", "api.hanzo.ai", "api.lux.network"},
+	} {
+		t.Setenv("CLOUD_BRAND", tc.id)
+		app := trustingAs(t, brand.IssuerFor(tc.id))
+		for _, p := range pages {
+			for _, accept := range []string{"", "text/markdown"} {
+				_, body := hit(t, app, http.MethodGet, tc.own, p.path, accept)
+				for _, u := range url.FindAllString(body, -1) {
+					host := strings.Split(strings.SplitN(u, "://", 2)[1], "/")[0]
+					if id, ok := brand.ForHostOK(host); ok && id != tc.id {
+						t.Errorf("[%s] GET %s%s names %s, a %s address", tc.id, tc.own, p.path, u, id)
+					}
 				}
+			}
+			if _, body := hit(t, app, http.MethodGet, tc.other, p.path, ""); body != "console" {
+				t.Errorf("[%s] GET %s%s is answered by the door: %.80q", tc.id, tc.other, p.path, body)
 			}
 		}
 	}
@@ -458,10 +471,11 @@ func TestTheCardAnswersOnABrandsHostsAtBothAddresses(t *testing.T) {
 // trusting is doored behind a host that trusts every proxy's forwarded headers,
 // the way cmd/cloud trusts its ingress: a forwarded header a caller wrote reaches
 // these handlers exactly as it would in production.
-func trusting(t *testing.T) *zip.App { return trustingAs(t, "https://hanzo.ai", "hanzo") }
+func trusting(t *testing.T) *zip.App { return trustingAs(t, "https://hanzo.ai") }
 
-// trustingAs is trusting for the deployment of brand home, whose issuer is issuer.
-func trustingAs(t *testing.T, issuer, home string) *zip.App {
+// trustingAs is trusting for a deployment whose issuer is issuer; its brand is
+// CLOUD_BRAND's.
+func trustingAs(t *testing.T, issuer string) *zip.App {
 	t.Helper()
 	app := zip.New(zip.Config{DisableStartupMessage: true, TrustProxy: true,
 		TrustedProxies: []string{"0.0.0.0/0", "::/0"}, ProxyHeader: "X-Forwarded-For"})
@@ -469,7 +483,7 @@ func trustingAs(t *testing.T, issuer, home string) *zip.App {
 	r := Read(subsets)
 	UseIndex(app, r)
 	UseFleet(app, subsets)
-	UseAgent(app, r, []string{"/login/oauth"}, issuer, home)
+	UseAgent(app, r, []string{"/login/oauth"}, issuer)
 	app.Raw(zip.MethodAll, "/*", func(c *zip.Ctx) error { return c.String(http.StatusNotFound, "console") })
 	return app
 }
@@ -575,7 +589,7 @@ func TestTheResourceMetadataIsTheHostsBrands(t *testing.T) {
 	} {
 		t.Setenv("CLOUD_BRAND", tc.brand)
 		t.Setenv("CLOUD_DOMAIN", tc.domain)
-		app := trustingAs(t, brand.IssuerFor(tc.brand), tc.brand)
+		app := trustingAs(t, brand.IssuerFor(tc.brand))
 		for path, resource := range map[string]string{mcp.Metadata: tc.resource, mcp.MetadataMCP: tc.resource + mcp.Path} {
 			req, err := http.NewRequest(http.MethodGet, "http://"+tc.host+path, nil)
 			if err != nil {

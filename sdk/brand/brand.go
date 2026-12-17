@@ -1,6 +1,7 @@
 package brand
 
 import (
+	"fmt"
 	"maps"
 	"net"
 	"net/url"
@@ -688,10 +689,11 @@ func Home() string { return env.Or("CLOUD_BRAND", Default) }
 // publishes from --domain, and its brand's API host when that is unset.
 func Host() string { return env.Or("CLOUD_DOMAIN", APIHost(Home())) }
 
-// Resources are the RFC 8707 resources this deployment answers as: its own API
-// host (Host) and, when that is its brand's API host, the MCP host its brand
+// Resources are the RFC 8707 resources this deployment answers as: its own
+// origin (Self) and, when that is its brand's API origin, the MCP host its brand
 // names (Info.MCP), each as its origin (the API) and as origin+mcp.Path (the MCP
-// server), in [normal] form. Never another brand's hosts: those are other servers
+// server), in [normal] form, compared in that form (API.hanzo.ai, a root dot and
+// :443 are the brand's API host). Never another brand's hosts: those are other servers
 // (a Lux API host is Lux's own gateway), and a token addressed to one is that
 // server's credential. Nor its brand's MCP host when this is another deployment
 // of the brand (a devnet, a local one), which is not the server that host names.
@@ -702,18 +704,51 @@ func Host() string { return env.Or("CLOUD_DOMAIN", APIHost(Home())) }
 // refuses. It is configuration, never the request: a Host header is what a
 // caller chose.
 func Resources() []string {
-	id, host := Home(), Host()
-	hosts := []string{host}
-	if m := For(id).MCP; m != "" && host == APIHost(id) {
-		hosts = append(hosts, m)
+	self := Self()
+	if self == "" {
+		return nil
 	}
-	out := make([]string, 0, 2*len(hosts))
-	for _, h := range hosts {
-		if o, ok := normal(Origin(h)); ok {
+	out := []string{self, self + mcp.Path}
+	if m := For(Home()).MCP; m != "" && self == site(APIHost(Home())) {
+		if o := site(m); o != "" {
 			out = append(out, o, o+mcp.Path)
 		}
 	}
 	return out
+}
+
+// Self is this deployment's own origin: Host as an origin (Origin), in [normal]
+// form, and empty when Host names no host. It is the API's address on every
+// document and the audience of every token this deployment mints for itself.
+func Self() string { return site(Host()) }
+
+// Check refuses a Host that is not a bare host[:port]: a URL or a path there
+// would make Self empty or another origin, and every resource-addressed token
+// would be refused for it.
+func Check() error {
+	h := Host()
+	if u, err := url.Parse("//" + h); err != nil || h == "" || u.Host != h || Self() == "" {
+		return fmt.Errorf("brand: the domain %q is not a host (give api.example.com, not a URL)", h)
+	}
+	return nil
+}
+
+// site is host as an origin, in [normal] form, and empty when it is none.
+func site(host string) string {
+	o, _ := normal(Origin(host))
+	return o
+}
+
+// Metadata is the RFC 9728 metadata address a 401 on host names for the resource
+// at path on it ("" for the API, mcp.Path for the MCP server), and empty when
+// that resource is not one of [Resources]: a client sent there would sign in
+// for a resource the boundary refuses.
+func Metadata(host, path string) string {
+	origin := Origin(host)
+	if !Resource(origin + path) {
+		return ""
+	}
+	return origin + mcp.Metadata + path
 }
 
 // Resource reports whether r names one of [Resources]. A URL with a user, a query

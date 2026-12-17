@@ -12,7 +12,6 @@ import (
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/openapi"
 	"hanzo.ai/cloud/sdk/brand"
-	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/spec"
 	"zap-proto.io/zip"
 )
@@ -20,8 +19,7 @@ import (
 // useAgent answers the door's documents from read, the index's reading of the
 // document.
 func useAgent(app *zip.App, read *openapi.Reading) {
-	id := env.Or("CLOUD_BRAND", brand.Default)
-	openapi.UseAgent(app, read, kept(), brand.Issuer(os.Getenv("CLOUD_IAM_ISSUER"), id), id)
+	openapi.UseAgent(app, read, kept(), brand.Issuer(os.Getenv("CLOUD_IAM_ISSUER"), brand.Home()))
 }
 
 // kept are the addresses an app row answers outside /v1 and the well-known files
