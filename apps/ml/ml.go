@@ -2,6 +2,7 @@ package ml
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 
 	"hanzo.ai/cloud/fleet"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/kube"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/spec"
 	"zap-proto.io/zip"
@@ -76,17 +78,18 @@ const (
 var nameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // orgRE constrains the gateway-minted org slug. Strict (no lossy folding) so
-// "ml-"<org> is an injective tenant->namespace map and stays a valid DNS-1123
-// label (<=63 chars: "ml-" + <=42).
+// "ml-"<org> stays a valid DNS-1123 label (<=63 chars: "ml-" + <=42). An org
+// holding kube.Delimiter passes it and derives no namespace (tenantNS).
 var orgRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$`)
 
 // projectRE constrains the org SUB-SCOPE (X-Project-Id) that suffixes the tenant
 // namespace to a DNS-1123 label — the SAME slug shape projects enforces — so the
-// (org, project) -> namespace map stays injective (no lossy fold) and the suffix is
-// always a valid label segment. A non-conforming project (e.g. an opaque id) is
-// REFUSED, never folded; the default project adds no suffix, so this gates only the
-// non-default case. The composed "ml-"<org>"-"<project> is still length-checked
-// against the 63-char label ceiling in tenantNS.
+// suffix is always a valid label segment with no lossy fold. A non-conforming
+// project (e.g. an opaque id) is REFUSED, never folded; the default project adds no
+// suffix, so this gates only the non-default case. A project may hold "--": it is
+// everything after the FIRST delimiter, and the org before it holds none. The
+// composed "ml-"<org>"--"<project> is length-checked against the 63-char label
+// ceiling in tenantNS.
 var projectRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$`)
 
 // computeFeeEnvPrefix is the operator knob for the per-create compute fee. The
@@ -286,7 +289,7 @@ func patch(s *cloud.Service[state], k resourceKind) zip.Handler {
 		if err := ready(s); err != nil {
 			return err
 		}
-		ns, _, _, err := tenant(c)
+		ns, _, _, err := tenant(s, c)
 		if err != nil {
 			return err
 		}
@@ -319,7 +322,7 @@ func predict(s *cloud.Service[state], c *zip.Ctx) error {
 	if err := ready(s); err != nil {
 		return err
 	}
-	ns, _, _, err := tenant(c)
+	ns, _, _, err := tenant(s, c)
 	if err != nil {
 		return err
 	}
@@ -452,33 +455,55 @@ func health(s *cloud.Service[state], name string, capacity schema.GroupVersionRe
 
 // ── tenancy + k8s plumbing ───────────────────────────────────────────────────
 
-// tenant resolves the per-org(+project) namespace for a request from the
-// gateway-minted identity. Pure mapping lives in tenantNS for testability. The
-// returned project is the validated sub-scope (DefaultProject for a single-project
-// caller) — used for resource labels and the BYO-cluster federation shard.
+// tenant resolves the namespace a request's ML scope lives in, from the
+// gateway-minted identity. The validation and the derivation are pure and live
+// in tenantNS; bind reads the cluster for the one fact a name cannot carry —
+// which scope a namespace was created for. The returned project is the validated
+// sub-scope (DefaultProject for a single-project caller), used for resource
+// labels and the BYO-cluster federation shard.
 //
 // It takes the REQUEST and nothing else: the tenant is a fact about the caller,
 // not about the service. tenantFrom (typed.go) is the same answer for a typed op,
 // which reaches the request through cloud.Bridge.
-func tenant(c *zip.Ctx) (ns, org, project string, err error) {
+func tenant(s *cloud.Service[state], c *zip.Ctx) (ns, org, project string, err error) {
 	if !principal.Validated(c) {
 		// No validated principal — any X-Org-Id is a claim. Refuse before
 		// mapping to a per-org k8s namespace (provisions/reads ML resources).
 		return "", "", "", principal.Unauthenticated()
 	}
-	return tenantNS(c.Org(), principal.Project(c), principal.Super(c))
+	sc, err := tenantNS(c.Org(), principal.Project(c), principal.Super(c))
+	if err != nil {
+		return "", "", "", err
+	}
+	ns, err = bind(s, c.Context(), sc)
+	return ns, sc.org, sc.project, err
 }
 
-// tenantNS maps a gateway org slug + project sub-scope to its tenant namespace.
-// Empty org is rejected unless admin (literal "admin" bucket). The org is lowercased
-// and validated against orgRE with NO lossy sanitize, making org->namespace
-// injective. The DEFAULT project keeps the legacy per-org namespace ("ml-"<org>) so
-// existing single-project tenants are byte-identical; a non-default project appends
-// "-"<project> (validated against projectRE, same no-fold discipline) and the whole
-// label is checked against the 63-char DNS-1123 ceiling. The (org, project) ->
-// namespace map is therefore injective across both dimensions.
-func tenantNS(rawOrg, rawProject string, isAdmin bool) (ns, org, project string, err error) {
-	org = strings.ToLower(strings.TrimSpace(rawOrg))
+// mlScope is a caller's validated ML scope and the two names it can live under.
+type mlScope struct {
+	org, project string
+	// ns is the namespace the platform derives for the scope (kube.ML), and why
+	// says why there is none when ns is empty.
+	ns  string
+	why error
+	// legacy is the name the same scope was given before the map was injective,
+	// ml-<org>[-<project>]: identical to ns for a default project, and "" where
+	// it could never have been a namespace.
+	legacy string
+}
+
+// tenantNS validates a gateway org slug + project sub-scope and derives its
+// namespaces. Empty org is rejected unless admin (literal "admin" bucket). The
+// org is lowercased and validated against orgRE with NO lossy sanitize, and the
+// project against projectRE the same way.
+//
+// THE DERIVATION IS kube.ML, AND IT IS INJECTIVE. The default project keeps
+// ml-<org>, byte-identical to before; another project is ml-<org>--<project>.
+// It used to be ml-<org>-<project>, which org acme's project foo and org
+// acme-foo's default project BOTH spelled ml-acme-foo — one namespace, two
+// tenants, each reading and writing the other's models.
+func tenantNS(rawOrg, rawProject string, isAdmin bool) (sc mlScope, err error) {
+	org := strings.ToLower(strings.TrimSpace(rawOrg))
 	switch {
 	case org == "" && isAdmin:
 		org = "admin" // literal admin bucket
@@ -486,29 +511,113 @@ func tenantNS(rawOrg, rawProject string, isAdmin bool) (ns, org, project string,
 		// Not principal.Refused: this is a pure function over strings and cannot
 		// see whether anybody was attested, so it says only the half it knows.
 		// Claiming the other would be the same misdirection in a new place.
-		return "", "", "", zip.ErrForbidden("an org scope is required")
+		return mlScope{}, zip.ErrForbidden("an org scope is required")
 	case !orgRE.MatchString(org):
-		return "", "", "", zip.ErrForbidden("invalid org identifier")
+		return mlScope{}, zip.ErrForbidden("invalid org identifier")
 	}
-	// Default project → legacy per-org namespace (backward-compatible).
-	if principal.IsDefaultProject(rawProject) {
-		return nsPrefix + org, org, principal.DefaultProject, nil
+	sc = mlScope{org: org, project: principal.DefaultProject, legacy: nsPrefix + org}
+	if !principal.IsDefaultProject(rawProject) {
+		sc.project = strings.ToLower(strings.TrimSpace(rawProject))
+		if !projectRE.MatchString(sc.project) {
+			return mlScope{}, zip.ErrForbidden("invalid project identifier")
+		}
+		sc.legacy += "-" + sc.project
 	}
-	project = strings.ToLower(strings.TrimSpace(rawProject))
-	if !projectRE.MatchString(project) {
-		return "", "", "", zip.ErrForbidden("invalid project identifier")
+	if len(sc.legacy) > 63 {
+		sc.legacy = ""
 	}
-	ns = nsPrefix + org + "-" + project
-	if len(ns) > 63 {
-		return "", "", "", zip.ErrForbidden("org and project together exceed the 63-char kubernetes namespace limit")
+	ns, ok := kube.ML(org, sc.project)
+	switch {
+	case !ok:
+		sc.why = zip.ErrForbidden(`an org whose name holds "` + kube.Delimiter + `" gets no new ML namespace: the delimiter would read it as another org's project`)
+	case len(ns) > 63:
+		sc.why = zip.ErrForbidden("org and project together exceed the 63-char kubernetes namespace limit")
+	default:
+		sc.ns = ns
 	}
-	return ns, org, project, nil
+	return sc, nil
+}
+
+// held is the scope a namespace was created for; the zero value is a namespace
+// that does not exist.
+type held struct{ org, project string }
+
+// errHeld refuses a derived name an earlier scope already holds. It names no
+// other org: the caller learns only that its own name is taken.
+var errHeld = zip.Errorf(http.StatusConflict,
+	"this scope's ML namespace is held by another scope from before ML namespaces were injective; an operator must migrate it")
+
+// bind resolves the namespace a scope uses, reading who holds each candidate off
+// the namespace's own labels (ensureNamespace stamps them on create).
+//
+// KEEPING LIVE NAMESPACES WORKING IS THE LEGACY BRANCH. A namespace created
+// under the old ml-<org>-<project> name keeps serving the scope its labels name,
+// so no live model moves and nothing is migrated to keep it running; it serves
+// no other scope, so the collision cannot be inherited. Every other scope gets
+// the derived name, and one an earlier scope holds is refused, never shared.
+// Migrating a legacy namespace (recreate its models under the derived name,
+// delete the old one) retires the branch for that scope.
+func bind(s *cloud.Service[state], ctx context.Context, sc mlScope) (string, error) {
+	want := held{sc.org, sc.project}
+	var h held
+	if sc.legacy != "" {
+		var err error
+		if h, err = holder(s, ctx, sc.legacy); err != nil {
+			return "", err
+		}
+		if h == want {
+			return sc.legacy, nil
+		}
+	}
+	if sc.ns == "" {
+		return "", sc.why
+	}
+	if sc.ns != sc.legacy {
+		var err error
+		if h, err = holder(s, ctx, sc.ns); err != nil {
+			return "", err
+		}
+	}
+	if h != (held{}) && h != want {
+		return "", errHeld
+	}
+	return sc.ns, nil
+}
+
+// holder reads which scope namespace ns was created for.
+func holder(s *cloud.Service[state], ctx context.Context, ns string) (held, error) {
+	obj, err := s.State.dyn.Resource(k8s.Namespaces).Get(ctx, ns, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		return held{}, nil
+	case err != nil:
+		s.Log.Error("k8s op failed", "op", "get", "resource", "namespaces", "err", err)
+		return held{}, zip.Errorf(http.StatusBadGateway, "ml: could not read tenant namespace: %v", err)
+	}
+	return holderOf(obj), nil
+}
+
+// holderOf is the scope a namespace object's labels name. A namespace with no
+// org label predates them and was made under the old map, where a name with
+// no labels reads only as the default project of the org it spells.
+func holderOf(obj *unstructured.Unstructured) held {
+	l := obj.GetLabels()
+	if org := l[orgLabel]; org != "" {
+		return held{org, cmp.Or(l[projectLabel], principal.DefaultProject)}
+	}
+	return held{strings.TrimPrefix(obj.GetName(), nsPrefix), principal.DefaultProject}
 }
 
 // ensureNamespace idempotently creates the tenant namespace before the first
-// resource lands in it.
+// resource lands in it, and refuses one that another scope holds: bind read the
+// holder, and this is the write path asking again at the moment it writes.
 func ensureNamespace(s *cloud.Service[state], ctx context.Context, ns, org, project string) error {
-	if _, err := s.State.dyn.Resource(k8s.Namespaces).Get(ctx, ns, metav1.GetOptions{}); err == nil {
+	want := held{org, project}
+	obj, err := s.State.dyn.Resource(k8s.Namespaces).Get(ctx, ns, metav1.GetOptions{})
+	if err == nil {
+		if holderOf(obj) != want {
+			return errHeld
+		}
 		return nil
 	} else if !apierrors.IsNotFound(err) {
 		return err
@@ -517,7 +626,7 @@ func ensureNamespace(s *cloud.Service[state], ctx context.Context, ns, org, proj
 	if !principal.IsDefaultProject(project) {
 		labels[projectLabel] = project
 	}
-	obj := &unstructured.Unstructured{Object: map[string]any{
+	obj = &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "v1",
 		"kind":       "Namespace",
 		"metadata": map[string]any{
@@ -525,8 +634,17 @@ func ensureNamespace(s *cloud.Service[state], ctx context.Context, ns, org, proj
 			"labels": labels,
 		},
 	}}
-	if _, err := s.State.dyn.Resource(k8s.Namespaces).Create(ctx, obj, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		return err
+	if _, err := s.State.dyn.Resource(k8s.Namespaces).Create(ctx, obj, metav1.CreateOptions{}); err != nil {
+		if !apierrors.IsAlreadyExists(err) {
+			return err
+		}
+		h, err := holder(s, ctx, ns)
+		if err != nil {
+			return err
+		}
+		if h != want {
+			return errHeld
+		}
 	}
 	return nil
 }

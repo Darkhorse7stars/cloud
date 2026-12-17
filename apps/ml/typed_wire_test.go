@@ -75,9 +75,17 @@ func mountApp(t *testing.T) *zip.App {
 // fail-closed posture; a fake client is the reachable one.
 func wireApp(t *testing.T, dyn dynamic.Interface) *zip.App {
 	t.Helper()
+	app := zip.New(zip.Config{Logger: luxlog.New("mltest"), DisableStartupMessage: true})
+	mount(wireService(t, dyn), app)
+	return app
+}
+
+// wireService is the service wireApp mounts.
+func wireService(t *testing.T, dyn dynamic.Interface) *cloud.Service[state] {
+	t.Helper()
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	deps := cloud.Deps{}
-	s := &cloud.Service[state]{
+	return &cloud.Service[state]{
 		Base: cloud.NewBase(deps, "ml"),
 		State: state{
 			dyn:     dyn,
@@ -86,9 +94,6 @@ func wireApp(t *testing.T, dyn dynamic.Interface) *zip.App {
 			bill:    cloud.NewMeter(deps, "compute"),
 		},
 	}
-	app := zip.New(zip.Config{Logger: luxlog.New("mltest"), DisableStartupMessage: true})
-	mount(s, app)
-	return app
 }
 
 // mlOps reads BOTH projections of the live router at their one shared address

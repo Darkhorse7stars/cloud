@@ -21,14 +21,16 @@
 //
 // Tenancy: every request is scoped to the gateway-minted org (X-Org-Id / c.Org())
 // narrowed by the org SUB-SCOPE (X-Project-Id / principal.Project), and lands in a
-// PER-ORG(+PROJECT) Kubernetes namespace: "ml-"<org> for the default project (the
-// backward-compatible single-project shape) and "ml-"<org>"-"<project> for a
-// non-default one. The namespace IS the tenant boundary — a tenant physically cannot
-// name into, list, read, mutate or predict against another org's (or project's)
-// resources because the dynamic client is always pinned to the caller's namespace.
-// Both org and project are validated against strict DNS-label regexes (no lossy
-// sanitize), so the (org, project)->namespace map is injective: two distinct scopes
-// can never fold onto one namespace. Empty org is rejected 403 unless the caller is a
+// PER-ORG(+PROJECT) Kubernetes namespace derived by kube.ML: "ml-"<org> for the
+// default project (the backward-compatible single-project shape) and
+// "ml-"<org>"--"<project> for a non-default one. The namespace IS the tenant boundary —
+// a tenant physically cannot name into, list, read, mutate or predict against another
+// org's (or project's) resources because the dynamic client is always pinned to the
+// caller's namespace. Both org and project are validated against strict DNS-label
+// regexes (no lossy sanitize), and the "--" delimiter no derivable org holds, so the
+// (org, project)->namespace map is injective: two distinct scopes never fold onto one
+// namespace. A namespace made under the old single-hyphen name keeps serving only the
+// scope its labels name (bind). Empty org is rejected 403 unless the caller is a
 // gateway-minted admin (bucketed under the literal "ml-admin" namespace).
 //
 // k8s client: built in-process from the in-cluster service account

@@ -94,11 +94,31 @@ func TestAllowsCDAdmitsOnlyDerivedNamespaces(t *testing.T) {
 		{"ml", "ml-acme", "hanzo-platform", false},
 		{"acme", "tenant-acme-foo", "tenant-acme-foo", false},
 		{"acme", "ml-acme-foo", "hanzo-platform", false},
+		// The ML collision pair: acme's project foo and acme-foo's default.
+		{"acme", "ml-acme--foo", "hanzo-platform", true},
+		{"acme-foo", "ml-acme--foo", "hanzo-platform", false},
+		{"acme-foo", "ml-acme-foo", "hanzo-platform", true},
 	} {
 		cr := cdAppIn(c.org+"-app", c.ns, c.project)
 		sc := scope{org: c.org}
 		if got := sc.allowsCD(observeGitOpsApp(cr), cr); got != c.want {
 			t.Errorf("org %q, destination %q, project %q: allowsCD = %v, want %v", c.org, c.ns, c.project, got, c.want)
+		}
+	}
+}
+
+// The console reads an ML namespace back to the one org it was derived for:
+// org acme's project foo (ml-acme--foo) is acme's, and org acme-foo's default
+// project (ml-acme-foo) is acme-foo's, though a single hyphen once spelled both.
+func TestTheConsoleReadsTheMLCollisionPairApart(t *testing.T) {
+	s := fakeService(
+		cdAppIn("acme-trainer", "ml-acme--foo", "hanzo-platform"),
+		cdAppIn("acme-foo-trainer", "ml-acme-foo", "hanzo-platform"),
+	)
+	for org, want := range map[string]string{"acme": "acme-trainer", "acme-foo": "acme-foo-trainer"} {
+		status, body := listApplicationsAs(t, s, orgHeaders(org))
+		if names := itemNames(body); status != http.StatusOK || len(names) != 1 || names[0] != want {
+			t.Errorf("org %s listed %d %v, want only [%s]", org, status, names, want)
 		}
 	}
 }

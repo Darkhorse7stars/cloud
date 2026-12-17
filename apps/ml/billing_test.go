@@ -90,7 +90,7 @@ func postModel(t *testing.T, s *cloud.Service[state], org string) *http.Response
 }
 
 // Unfunded org → 402, and NO compute is started: the gate runs before
-// ensureNamespace/Create, so the fake k8s client is never touched and nothing is
+// ensureNamespace/Create, so the fake k8s client creates nothing and nothing is
 // billed. This closes the free-GPU hole.
 func TestComputeCreate_RefusesUnfundedOrg(t *testing.T) {
 	bd := &billDouble{available: 0}

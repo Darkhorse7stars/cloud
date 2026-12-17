@@ -374,7 +374,7 @@ func reserved(dir string) bool {
 // tenant runs on. A per-org isAdmin is never platform-privileged (HIP-0519);
 // platformOwned answering "" is what states that once, for both boards.
 //
-// A derived namespace (tenant-<org>, ml-<org>) belongs only to the org it was
+// A derived namespace (tenant-<org>, ml-<org>[--<project>]) belongs only to the org it was
 // derived for, read by kube.Owner — the same rule the deploy console asks —
 // never to an org that registered the namespace's own name as its slug.
 func owner(ns string) string {
@@ -382,7 +382,8 @@ func owner(ns string) string {
 		return ""
 	}
 	if kube.Derived(ns) {
-		return kube.Owner(ns)
+		org, _ := kube.Owner(ns)
+		return org
 	}
 	return ns
 }

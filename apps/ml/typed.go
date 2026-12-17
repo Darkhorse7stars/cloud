@@ -18,6 +18,7 @@ package ml
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"hanzo.ai/cloud/sdk"
@@ -57,12 +58,12 @@ type ops struct{ s *cloud.Service[state] }
 // validated principal and no namespace to name — the same 403 the untyped
 // handlers give a forged X-Org-Id, from the same line, with no second gate to
 // keep in sync.
-func tenantFrom(ctx context.Context) (ns, org, project string, err error) {
+func tenantFrom(s *cloud.Service[state], ctx context.Context) (ns, org, project string, err error) {
 	c, ok := cloud.Request(ctx)
 	if !ok {
 		return "", "", "", zip.ErrForbidden("no validated principal")
 	}
-	return tenant(c)
+	return tenant(s, c)
 }
 
 // ── the shapes the ops take and give ─────────────────────────────────────────
@@ -136,7 +137,7 @@ func (o ops) listOf(ctx context.Context, k resourceKind) (*mlResourceList, error
 	if err := ready(o.s); err != nil {
 		return nil, err
 	}
-	ns, _, _, err := tenantFrom(ctx)
+	ns, _, _, err := tenantFrom(o.s, ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +159,7 @@ func (o ops) getOf(ctx context.Context, k resourceKind, in *mlRef) (*mlResource,
 	if err := ready(o.s); err != nil {
 		return nil, err
 	}
-	ns, _, _, err := tenantFrom(ctx)
+	ns, _, _, err := tenantFrom(o.s, ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +181,7 @@ func (o ops) deleteOf(ctx context.Context, k resourceKind, in *mlRef) (*cloud.Un
 	if err := ready(o.s); err != nil {
 		return nil, err
 	}
-	ns, _, _, err := tenantFrom(ctx)
+	ns, _, _, err := tenantFrom(o.s, ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +228,7 @@ func (o ops) createOf(ctx context.Context, k resourceKind, in *mlCreate) (*mlRes
 	if err := ready(o.s); err != nil {
 		return nil, err
 	}
-	ns, org, project, err := tenantFrom(ctx)
+	ns, org, project, err := tenantFrom(o.s, ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -254,6 +255,9 @@ func (o ops) createOf(ctx context.Context, k resourceKind, in *mlCreate) (*mlRes
 	}
 
 	if err := ensureNamespace(o.s, ctx, ns, org, project); err != nil {
+		if errors.Is(err, errHeld) {
+			return nil, err
+		}
 		return nil, zip.Errorf(http.StatusBadGateway, "ensure tenant namespace: %v", err)
 	}
 	obj := &unstructured.Unstructured{Object: map[string]any{

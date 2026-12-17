@@ -42,6 +42,7 @@ import (
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/geo"
+	"hanzo.ai/cloud/sdk/kube"
 
 	"hanzo.ai/cloud/finance"
 	"hanzo.ai/cloud/sdk"
@@ -319,15 +320,15 @@ var dedicatedEngines = map[string]engine{
 
 // tenantNamespace is the org's physical namespace — the cross-tenant isolation
 // boundary. org MUST already be the sanitized slug (tenant() returns
-// namespace.Sanitize(c.Org())), so this only prepends the prefix; re-sanitizing an
-// already-suffixed slug would double-suffix it. Matches platform's
-// tenant-<org> convention exactly, so a DB instance and the org's apps share
-// one namespace.
+// namespace.Sanitize(c.Org())), so this only derives it; re-sanitizing an
+// already-suffixed slug would double-suffix it. It is kube.Tenant, the one
+// derivation platform uses too, so a DB instance and the org's apps share one
+// namespace.
 func tenantNamespace(org string) string {
 	if org == "" {
 		org = "unknown"
 	}
-	return "tenant-" + org
+	return kube.Tenant(org)
 }
 
 // instanceName is the dedicated instance's deterministic, DNS-1123 name:

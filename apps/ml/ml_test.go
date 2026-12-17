@@ -10,7 +10,7 @@ import (
 
 func TestTenantNS(t *testing.T) {
 	// A max-length org (42, orgRE) + a 20-char project composes to
-	// len("ml-")+42+len("-")+20 = 66 > 63 — proving the composed-length guard fires
+	// len("ml-")+42+len("--")+20 = 67 > 63 — proving the composed-length guard fires
 	// even though each component is individually valid.
 	longOrg := strings.Repeat("a", 42)     // valid orgRE (max)
 	longProject := strings.Repeat("p", 20) // valid projectRE; overflows only when combined
@@ -20,35 +20,39 @@ func TestTenantNS(t *testing.T) {
 		project     string
 		admin       bool
 		wantNS      string
+		wantLegacy  string
 		wantOrg     string
 		wantProject string
 		wantError   bool
 	}{
-		// Default project (empty or literal "default") keeps the legacy per-org namespace.
-		{"plain org", "acme", "", false, "ml-acme", "acme", "default", false},
-		{"uppercase is lowered", "ACME", "", false, "ml-acme", "acme", "default", false},
-		{"whitespace trimmed", "  acme  ", "", false, "ml-acme", "acme", "default", false},
-		{"hyphenated org", "acme-corp", "", false, "ml-acme-corp", "acme-corp", "default", false},
-		{"literal default project", "acme", "default", false, "ml-acme", "acme", "default", false},
-		{"empty + admin -> admin bucket", "", "", true, "ml-admin", "admin", "default", false},
-		// Non-default project appends the "-"<project> suffix.
-		{"non-default project suffixes ns", "acme", "research", false, "ml-acme-research", "acme", "research", false},
-		{"project lowered + trimmed", "acme", "  Research  ", false, "ml-acme-research", "acme", "research", false},
-		{"admin bucket + project", "", "ops", true, "ml-admin-ops", "admin", "ops", false},
+		// Default project (empty or literal "default") keeps the per-org namespace.
+		{"plain org", "acme", "", false, "ml-acme", "ml-acme", "acme", "default", false},
+		{"uppercase is lowered", "ACME", "", false, "ml-acme", "ml-acme", "acme", "default", false},
+		{"whitespace trimmed", "  acme  ", "", false, "ml-acme", "ml-acme", "acme", "default", false},
+		{"hyphenated org", "acme-corp", "", false, "ml-acme-corp", "ml-acme-corp", "acme-corp", "default", false},
+		{"literal default project", "acme", "default", false, "ml-acme", "ml-acme", "acme", "default", false},
+		{"empty + admin -> admin bucket", "", "", true, "ml-admin", "ml-admin", "admin", "default", false},
+		// A non-default project is delimited by "--"; the legacy name is what it was.
+		{"non-default project", "acme", "research", false, "ml-acme--research", "ml-acme-research", "acme", "research", false},
+		{"project lowered + trimmed", "acme", "  Research  ", false, "ml-acme--research", "ml-acme-research", "acme", "research", false},
+		{"admin bucket + project", "", "ops", true, "ml-admin--ops", "ml-admin-ops", "admin", "ops", false},
+		// An org holding the delimiter derives no namespace; only a legacy one it holds can serve it.
+		{"delimiter org", "acme--foo", "", false, "", "ml-acme--foo", "acme--foo", "default", false},
+		// Over the label limit: no derived name, and no legacy one could exist.
+		{"org+project over 63 chars", longOrg, longProject, false, "", "", longOrg, longProject, false},
 		// Rejections.
-		{"empty + non-admin -> 403", "", "", false, "", "", "", true},
-		{"underscore org rejected", "acme_corp", "", false, "", "", "", true},
-		{"bang org rejected", "acme!", "", false, "", "", "", true},
-		{"leading hyphen org rejected", "-acme", "", false, "", "", "", true},
-		{"trailing hyphen org rejected", "acme-", "", false, "", "", "", true},
-		{"underscore project rejected", "acme", "my_proj", false, "", "", "", true},
-		{"opaque id project rejected", "acme", "proj_ab12", false, "", "", "", true},
-		{"trailing hyphen project rejected", "acme", "proj-", false, "", "", "", true},
-		{"org+project over 63 chars rejected", longOrg, longProject, false, "", "", "", true},
+		{"empty + non-admin -> 403", "", "", false, "", "", "", "", true},
+		{"underscore org rejected", "acme_corp", "", false, "", "", "", "", true},
+		{"bang org rejected", "acme!", "", false, "", "", "", "", true},
+		{"leading hyphen org rejected", "-acme", "", false, "", "", "", "", true},
+		{"trailing hyphen org rejected", "acme-", "", false, "", "", "", "", true},
+		{"underscore project rejected", "acme", "my_proj", false, "", "", "", "", true},
+		{"opaque id project rejected", "acme", "proj_ab12", false, "", "", "", "", true},
+		{"trailing hyphen project rejected", "acme", "proj-", false, "", "", "", "", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ns, org, project, err := tenantNS(tc.org, tc.project, tc.admin)
+			sc, err := tenantNS(tc.org, tc.project, tc.admin)
 			if tc.wantError {
 				if err == nil {
 					t.Fatalf("expected error for org=%q project=%q admin=%v", tc.org, tc.project, tc.admin)
@@ -58,42 +62,39 @@ func TestTenantNS(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if ns != tc.wantNS || org != tc.wantOrg || project != tc.wantProject {
-				t.Fatalf("tenantNS(%q,%q,%v) = (%q,%q,%q), want (%q,%q,%q)",
-					tc.org, tc.project, tc.admin, ns, org, project, tc.wantNS, tc.wantOrg, tc.wantProject)
+			if sc.ns != tc.wantNS || sc.legacy != tc.wantLegacy || sc.org != tc.wantOrg || sc.project != tc.wantProject {
+				t.Fatalf("tenantNS(%q,%q,%v) = %+v, want ns %q legacy %q org %q project %q",
+					tc.org, tc.project, tc.admin, sc, tc.wantNS, tc.wantLegacy, tc.wantOrg, tc.wantProject)
 			}
-			if len(ns) > 63 {
-				t.Fatalf("namespace %q exceeds the 63-char DNS-1123 label limit", ns)
+			if (sc.ns == "") != (sc.why != nil) {
+				t.Fatalf("ns %q with why %v: a scope with no derived namespace must say why", sc.ns, sc.why)
+			}
+			if len(sc.ns) > 63 {
+				t.Fatalf("namespace %q exceeds the 63-char DNS-1123 label limit", sc.ns)
 			}
 		})
 	}
 }
 
-// TestTenantNSInjective is the cross-tenant fold guard: distinct org slugs must map
-// to distinct namespaces, AND distinct projects within an org must too (no lossy
-// sanitize collapsing two tenants/projects onto one namespace = cross-tenant access).
+// TestTenantNSInjective is the cross-tenant fold guard: distinct scopes map to
+// distinct namespaces across BOTH dimensions — org and project — so no two
+// tenants share one.
 func TestTenantNSInjective(t *testing.T) {
-	a, _, _, errA := tenantNS("a-b", "", false)
-	b, _, _, errB := tenantNS("a--b", "", false)
-	if errA != nil || errB != nil {
-		t.Fatalf("both should be valid: %v %v", errA, errB)
+	scopes := [][2]string{
+		{"a-b", ""}, {"a", "b"}, // the cross-dimension pair the single hyphen folded
+		{"acme-foo", ""}, {"acme", "foo"},
+		{"acme", "a-b"}, {"acme", "a--b"}, {"acme-a", "b"}, {"acme", ""},
 	}
-	if a == b {
-		t.Fatalf("distinct orgs folded to one namespace: %q", a)
-	}
-	// Distinct projects under one org must not fold either.
-	p1, _, _, err1 := tenantNS("acme", "a-b", false)
-	p2, _, _, err2 := tenantNS("acme", "a--b", false)
-	if err1 != nil || err2 != nil {
-		t.Fatalf("both projects should be valid: %v %v", err1, err2)
-	}
-	if p1 == p2 {
-		t.Fatalf("distinct projects folded to one namespace: %q", p1)
-	}
-	// A non-default project must never collide with the default per-org namespace.
-	def, _, _, _ := tenantNS("acme", "", false)
-	if p1 == def || p2 == def {
-		t.Fatalf("project namespace collided with the default per-org namespace %q", def)
+	seen := map[string][2]string{}
+	for _, sc := range scopes {
+		got, err := tenantNS(sc[0], sc[1], false)
+		if err != nil || got.ns == "" {
+			t.Fatalf("tenantNS(%q, %q) = %+v, %v", sc[0], sc[1], got, err)
+		}
+		if prev, dup := seen[got.ns]; dup {
+			t.Fatalf("scopes %v and %v both map to %q", prev, sc, got.ns)
+		}
+		seen[got.ns] = sc
 	}
 }
 
