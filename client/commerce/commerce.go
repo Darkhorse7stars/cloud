@@ -121,6 +121,7 @@ var Ops = []string{
 	client.BillingTopupIntentState,
 	client.BillingTransaction,
 	client.BillingTransactions,
+	client.BillingTransfer,
 	client.BillingWire,
 	client.BillingWireReconcile,
 	client.CatalogRefresh,
@@ -867,6 +868,13 @@ func BillingWire(ctx context.Context, in *client.WireIn) (*client.WireInstructio
 // Calls client.BillingWireReconcile on commerce over the peer plane.
 func BillingWireReconcile(ctx context.Context, in *client.WireReconcileIn) (*client.WireCredit, error) {
 	return plane.Call[client.WireReconcileIn, client.WireCredit](ctx, App, client.BillingWireReconcile, in)
+}
+
+// BillingTransfer carry one wallet's credit to another's, in one org's books or two.
+//
+// Calls client.BillingTransfer on commerce over the peer plane.
+func BillingTransfer(ctx context.Context, in *client.TransferIn) (*client.Transferred, error) {
+	return plane.Call[client.TransferIn, client.Transferred](ctx, App, client.BillingTransfer, in)
 }
 
 // CatalogRefresh refresh the model catalog by reading the upstream provider.

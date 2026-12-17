@@ -57,6 +57,7 @@ func mountAgent(app cloud.Router, o ops) {
 	g.Post("/invoices/:id/agent-token", o.invoiceToken, zip.WithStatus(http.StatusOK, http.StatusPaymentRequired))
 	g.Post("/subscriptions/:id/agent-token", o.subscriptionToken, zip.WithStatus(http.StatusOK, http.StatusPaymentRequired))
 	g.Post("/wire/reconcile", o.wireReconcile)
+	g.Post("/transfer", o.transfer)
 }
 
 func init() {
@@ -496,5 +497,103 @@ func wireAudit(c *zip.Ctx, trail *audit.Recorder, org string, in *wireReconcileI
 	rec.After = audit.Redact(b)
 	if _, err := trail.Append(c.Context(), rec); err != nil {
 		luxlog.Default().Error("a wire reconcile was not put on the audit trail", "org", org, "reference", in.Reference, "err", err)
+	}
+}
+
+// transferIn carries a balance from one wallet to another.
+type transferIn struct {
+	// FromOrg and FromSubject name the wallet the credit leaves; ToOrg and ToSubject the
+	// wallet it arrives in. A subject is "<owner>/<name>" for a person in the signup org
+	// and empty for an org's own pool.
+	FromOrg     string `json:"fromOrg"`
+	FromSubject string `json:"fromSubject,omitempty"`
+	ToOrg       string `json:"toOrg"`
+	ToSubject   string `json:"toSubject,omitempty"`
+	// Amount is exact: "199.993897001" is 199.993897001 dollars, to the last digit.
+	Amount client.Money `json:"amount"`
+	// Ref names the transfer in both books and is what makes asking twice safe.
+	Ref string `json:"ref"`
+	// Notes says why; it is on both entries.
+	Notes string `json:"notes,omitempty"`
+}
+
+// Carries credit from one wallet to another, in one org's books or two, once per ref: the
+// way a balance left where its owner no longer works is moved to where they do. The amount
+// leaves the source and arrives exactly, as a transfer. Nothing is minted and nothing is
+// revenue, and only credit moves; a wallet whose credit does not cover the amount is 400.
+//
+// A repeat answers the first and posts nothing, and a ref already naming another amount or
+// another pair of wallets is 409. A transfer that stopped between the books is finished by
+// asking it again.
+//
+// SuperAdmin only. Every transfer, and every refusal of one, is on the audit trail as
+// billing.transferred, naming both ends, the amount, the ref and who attested it.
+//
+// A named handler, not a closure, so zipdoc can lift this prose into the registry.
+func (o ops) transfer(ctx context.Context, in *transferIn) (*client.Transferred, error) {
+	if err := cloud.CSRF(ctx); err != nil {
+		return nil, err
+	}
+	c, err := requestOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !principal.Super(c) {
+		return nil, zip.ErrForbidden("transfer: SuperAdmin required")
+	}
+	org, ok := principal.Org(c)
+	if !ok {
+		return nil, zip.ErrUnauthorized("sign in to transfer a balance")
+	}
+	by := strings.TrimSpace(c.UserEmail())
+	if by == "" {
+		by = strings.TrimSpace(c.User())
+	}
+	out, err := ask(ctx, org, "transfer", func(ctx context.Context) (*client.Transferred, error) {
+		return commercepeer.BillingTransfer(ctx, &client.TransferIn{
+			FromOrg: strings.TrimSpace(in.FromOrg), FromSubject: strings.TrimSpace(in.FromSubject),
+			ToOrg: strings.TrimSpace(in.ToOrg), ToSubject: strings.TrimSpace(in.ToSubject),
+			Amount: in.Amount, Ref: strings.TrimSpace(in.Ref), Notes: strings.TrimSpace(in.Notes), By: by,
+		})
+	})
+	transferAudit(c, o.s.State.trail, org, in, out, err)
+	return out, err
+}
+
+// transferAudit puts one transfer on the audit trail as billing.transferred, filed under the
+// org the SuperAdmin acted in: both ends, the amount and the ref, and whether it posted, was
+// a repeat, or was refused. It is recorded after the fact and cannot fail the transfer: the
+// money has moved by then. A row the trail does not take is logged.
+func transferAudit(c *zip.Ctx, trail *audit.Recorder, org string, in *transferIn, out *client.Transferred, fault error) {
+	if trail == nil {
+		return
+	}
+	rec := audit.Record{
+		Actor:     audit.Actor{Org: org, Sub: c.User(), Email: c.UserEmail()},
+		Action:    "billing.transferred",
+		Resource:  audit.Resource{Type: "transfer", ID: strings.TrimSpace(in.Ref)},
+		Auth:      audit.AuthContext{Method: "attested", IsAdmin: principal.Super(c)},
+		Outcome:   audit.Outcome{Result: "success", Status: http.StatusOK},
+		SourceIP:  geo.IP(c),
+		RequestID: c.RequestID(),
+	}
+	terms := map[string]any{
+		"from": in.FromOrg + "/" + in.FromSubject, "to": in.ToOrg + "/" + in.ToSubject,
+		"amount": in.Amount.Decimal,
+	}
+	if out != nil {
+		terms["out"], terms["in"], terms["posted"] = out.Out, out.In, out.Posted
+	}
+	if fault != nil {
+		status := http.StatusInternalServerError
+		if he, ok := fault.(*zip.HTTPError); ok {
+			status = he.Status
+		}
+		rec.Outcome = audit.Outcome{Result: "error", Status: status, Reason: fault.Error()}
+	}
+	b, _ := json.Marshal(terms)
+	rec.After = audit.Redact(b)
+	if _, err := trail.Append(c.Context(), rec); err != nil {
+		luxlog.Default().Error("a transfer was not put on the audit trail", "org", org, "ref", in.Ref, "err", err)
 	}
 }

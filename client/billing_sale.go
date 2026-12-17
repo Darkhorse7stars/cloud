@@ -51,6 +51,7 @@ const (
 	BillingInvoiceToken      = "billing_invoice_token"
 	BillingSubscriptionToken = "billing_subscription_token"
 	BillingWireReconcile     = "billing_wire_reconcile"
+	BillingTransfer          = "billing_transfer"
 	BillingRouting           = "billing_routing"
 	BillingRoutingSet        = "billing_routing_set"
 	// The price of what a buyer is about to buy, the sample route an admin asks, the
@@ -637,4 +638,30 @@ type WireCredit struct {
 	AmountCents int64 `json:"amountCents"`
 	// Credited is true for the call that posted the credit; a repeat answers false and posts nothing.
 	Credited bool `json:"credited"`
+}
+
+// TransferIn carries one wallet's credit to another's, in one org's books or two. Ref
+// names the transfer and is its idempotency key in both books; By is the SuperAdmin
+// attesting it.
+type TransferIn struct {
+	FromOrg     string `json:"fromOrg"`
+	FromSubject string `json:"fromSubject,omitempty"`
+	ToOrg       string `json:"toOrg"`
+	ToSubject   string `json:"toSubject,omitempty"`
+	// Amount is exact, the same 18-decimal USD every balance is.
+	Amount Money  `json:"amount"`
+	Ref    string `json:"ref"`
+	Notes  string `json:"notes,omitempty"`
+	By     string `json:"by"`
+}
+
+// Transferred is the outcome of a transfer: the entry that took the amount from the
+// source and the one that gave it to the destination. Posted is false for a repeat of a
+// transfer that was already complete.
+type Transferred struct {
+	Ref    string `json:"ref"`
+	Out    string `json:"out"`
+	In     string `json:"in"`
+	Amount Money  `json:"amount"`
+	Posted bool   `json:"posted"`
 }

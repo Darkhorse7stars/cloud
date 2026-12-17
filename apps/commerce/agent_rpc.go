@@ -18,7 +18,10 @@ package commerce
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 
 	commercebilling "hanzo.ai/commerce/api/billing"
 	"hanzo.ai/commerce/checkout"
@@ -27,6 +30,8 @@ import (
 	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/client"
+	financeclient "hanzo.ai/cloud/finance"
+	credit "hanzo.ai/cloud/money"
 	"hanzo.ai/cloud/sdk"
 )
 
@@ -65,6 +70,9 @@ func exposeAgent() {
 	cloud.Plane().Post("/billing/wire/reconcile", planeWireReconcile,
 		zip.WithOperationID(client.BillingWireReconcile),
 		zip.WithSummary("Credit a wallet with a wire the bank received"))
+	cloud.Plane().Post("/billing/transfer", planeTransfer,
+		zip.WithOperationID(client.BillingTransfer),
+		zip.WithSummary("Carry one wallet's credit to another's"))
 }
 
 // catalogOrg is the org whose processors the catalog lists: the caller's when it has one,
@@ -311,4 +319,61 @@ func planeWireReconcile(ctx context.Context, in *client.WireReconcileIn) (*clien
 		return nil, fail(f)
 	}
 	return into[client.WireCredit](out)
+}
+
+// Carries an amount of credit from one wallet to another, in one org's books or two, once
+// per ref. It is for a balance that was left where its owner no longer works: the amount
+// leaves the source and arrives in the destination exactly, and is posted as a transfer,
+// so nothing is minted and nothing is revenue. Only credit moves; a wallet whose credit
+// does not cover the amount is refused (400) and nothing is posted at either end.
+//
+// REF IS REQUIRED and names the transfer in both books. Asking again answers the first
+// and posts nothing; the same ref for another amount or another pair of wallets is 409.
+// A transfer that stopped between the books is finished by asking it again.
+//
+// SuperAdmin only, and the only op that names two orgs: every other money op takes its org
+// from the caller, because a caller able to name one could pay itself out of another's books.
+//
+// A named handler, not a closure, so zipdoc can lift this prose into the registry.
+func planeTransfer(ctx context.Context, in *client.TransferIn) (*client.Transferred, error) {
+	if err := platformOnly(ctx, "transfer"); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(in.By) == "" {
+		return nil, zip.ErrUnauthorized("transfer: name the SuperAdmin attesting it")
+	}
+	amount, err := in.Amount.Parse()
+	if err != nil {
+		return nil, zip.ErrBadRequest("transfer: " + err.Error())
+	}
+	if amount.Sign() <= 0 {
+		return nil, zip.ErrBadRequest("transfer: amount must be positive")
+	}
+	exact := credit.FromDecimal(amount.Decimal()) // the same digits, in the ledger's own type
+	fin, err := books("transfer")
+	if err != nil {
+		return nil, err
+	}
+	xfer, ok := fin.(financeclient.Transferer)
+	if !ok {
+		return nil, fmt.Errorf("transfer: this ledger cannot carry a balance between wallets")
+	}
+	done, terr := xfer.Transfer(ctx, financeclient.TransferInput{
+		From:   financeclient.Party{Org: in.FromOrg, Subject: in.FromSubject},
+		To:     financeclient.Party{Org: in.ToOrg, Subject: in.ToSubject},
+		Amount: exact, Ref: in.Ref,
+		Notes: strings.TrimSpace(in.Notes + " (attested by " + in.By + ")"),
+	})
+	switch {
+	case errors.Is(terr, financeclient.ErrRefTaken):
+		return nil, zip.Errorf(409, "%v", terr)
+	case errors.Is(terr, financeclient.ErrShortWallet):
+		return nil, zip.Errorf(400, "%v", terr)
+	case terr != nil:
+		return nil, zip.Errorf(500, "transfer %s: %v", in.Ref, terr)
+	}
+	return &client.Transferred{
+		Ref: in.Ref, Out: done.Out, In: done.In, Posted: done.Posted,
+		Amount: client.Money{Decimal: done.Amount.String(), Currency: "USD"},
+	}, nil
 }

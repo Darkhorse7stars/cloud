@@ -1363,6 +1363,15 @@ func init() {
 			"topupIn.sourceId":        "SourceID is a single-use card token from the payment form, for the token\nendpoint. It is vaulted as part of the charge, so a caller never holds card\nnumbers and this service never sees one.",
 		},
 	})
+	zip.Describe("hanzo.ai/cloud/apps/billing POST /v1/billing/transfer", zip.Doc{
+		Description: "Carries credit from one wallet to another, in one org's books or two, once per ref: the\nway a balance left where its owner no longer works is moved to where they do. The amount\nleaves the source and arrives exactly, as a transfer. Nothing is minted and nothing is\nrevenue, and only credit moves; a wallet whose credit does not cover the amount is 400.\n\nA repeat answers the first and posts nothing, and a ref already naming another amount or\nanother pair of wallets is 409. A transfer that stopped between the books is finished by\nasking it again.\n\nSuperAdmin only. Every transfer, and every refusal of one, is on the audit trail as\nbilling.transferred, naming both ends, the amount, the ref and who attested it.\n\nA named handler, not a closure, so zipdoc can lift this prose into the registry.",
+		Fields: map[string]string{
+			"transferIn.amount":  "Amount is exact: \"199.993897001\" is 199.993897001 dollars, to the last digit.",
+			"transferIn.fromOrg": "FromOrg and FromSubject name the wallet the credit leaves; ToOrg and ToSubject the\nwallet it arrives in. A subject is \"<owner>/<name>\" for a person in the signup org\nand empty for an org's own pool.",
+			"transferIn.notes":   "Notes says why; it is on both entries.",
+			"transferIn.ref":     "Ref names the transfer in both books and is what makes asking twice safe.",
+		},
+	})
 	zip.Describe("hanzo.ai/cloud/apps/billing POST /v1/billing/usage", zip.Doc{
 		Description: "Debits one act an application metered to the org it acts for, and\nanswers the receipt.\n\nThe caller is an application acting as itself — an IAM client_credentials\ntoken — and the org is the one that token acts in: the application's own, or\none that granted it membership, selected with X-Org-Id and named again in\n`org`. A person, an API key, an unauthenticated caller, and a body naming an\norg the token does not act in are all refused before anything is debited.\n\nThe debit lands in the same ledger every other meter writes, in the wallet GET\n/v1/billing/balance reports for the same caller. It is exactly-once on `id`: a\nretry answers the same receipt, and the same id for a different amount is 409.\nRecording does not gate — the work already happened — so a caller that must\nrefuse unfunded work asks GET /v1/billing/balance and GET\n/v1/billing/alerts/authorize first.",
 		Fields: map[string]string{

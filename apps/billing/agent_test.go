@@ -214,3 +214,21 @@ func TestAWireIsReconciledByTheSuperAdminAlone(t *testing.T) {
 		t.Fatalf("a non-SuperAdmin reconcile = %d %s (commerce asked: %v), want 403 and no call", code, body, asked)
 	}
 }
+
+// A BALANCE IS CARRIED BY THE SUPERADMIN ALONE: a member of a brand org, even its admin, is
+// refused before commerce is asked.
+func TestABalanceIsCarriedByTheSuperAdminAlone(t *testing.T) {
+	asked := false
+	app := agentPlane(t, func() {
+		cloud.Plane().Post("/billing/transfer", func(_ context.Context, in *client.TransferIn) (*client.Transferred, error) {
+			asked = true
+			return &client.Transferred{Ref: in.Ref, Posted: true}, nil
+		}, zip.WithOperationID(client.BillingTransfer))
+	})
+	code, body := agentCall(t, app, http.MethodPost, "/v1/billing/transfer",
+		`{"fromOrg":"hanzo","fromSubject":"hanzo/ada","toOrg":"ada","amount":{"decimal":"5.00","currency":"USD"},"ref":"carry:ada"}`,
+		map[string]string{"X-User-Role": "admin"})
+	if code != http.StatusForbidden || asked {
+		t.Fatalf("a non-SuperAdmin transfer = %d %s (commerce asked: %v), want 403 and no call", code, body, asked)
+	}
+}
