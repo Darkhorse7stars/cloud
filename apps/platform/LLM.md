@@ -274,6 +274,14 @@ context of its own (`cleanupTimeout`).
   read in every phase for this. Only the Job is deleted, with its UID as precondition; its Secret goes
   with it. A failed delete is logged as an Error, and the Job keeps its Secret. A spent forge runner
   (`reclaimSpentRunner`) is deleted the same way, by the UID read finished.
+- **A runner Job is never judged by its job.** An ephemeral runner takes whichever queued job its
+  labels cover, so the job a runner is named for says nothing of what it runs. Platform deletes a
+  runner Job only once it has finished (`reclaimSpentRunner`, read again before the delete) or when
+  its pod never started (stranded). A running runner is left to finish and exit, even when the
+  reconcile names it in `Reclaim` (`TestARunnerIsReapedOnlyWhenItEndedOrNeverStarted`). Every runner
+  Job is made by `launch` under admission, and a Job whose pod does not exist yet is charged to the
+  quota, so no delivery makes a Job whose pod the quota would refuse
+  (`TestGitHubDeliveriesMakeNoJobPastTheQuota`).
 - **Forge queue order** (`fairOrder`). One pool at a time: each pool's oldest job, then each one's
   next. The forge decides which of a pool's jobs a runner takes, so the order shares runners between
   pools, not repositories.
