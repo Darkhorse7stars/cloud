@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"hanzo.ai/authz"
@@ -30,9 +31,10 @@ import (
 // store, a partial restore or a migration that re-keys users reads as, for
 // everyone at once; so absent subjects are barred only while a pass finds at
 // most lapseCap of them, and past it none is barred until a pass is back under.
-// A pass that holds absent subjects, or cannot read the directory, pages the
-// on-call (o11ypeer.O11yPage) once, then again only after a pass that refused
-// nothing.
+// A pass that holds absent subjects, cannot read the directory, or bars more
+// forbidden subjects than lapseCap (a broken IAM marking live users forbidden
+// reads this way) pages the on-call (o11ypeer.O11yPage) once, then again only
+// after a pass that paged for nothing.
 
 // lapseEvery is how often the forge's accounts are checked against IAM.
 const lapseEvery = 15 * time.Minute
@@ -42,7 +44,7 @@ const lapseEvery = 15 * time.Minute
 const lapseFloor = 5
 
 // lapseCap is how many absent subjects among n signing-in accounts one pass
-// believes.
+// believes, and how many forbidden ones it bars without paging.
 func lapseCap(n int) int { return max(lapseFloor, n/10) }
 
 // IAM's directory, one subject as IAM holds it, and the on-call: variables so a
@@ -61,6 +63,9 @@ type pass struct {
 	// in: the directory could not be read, or more subjects were absent than one
 	// pass believes.
 	Refused string
+	// Alarmed says why a pass that barred what IAM forbids wants a person to
+	// look: it barred more forbidden subjects than lapseCap.
+	Alarmed string
 }
 
 // runLapse runs lapse every lapseEvery until ctx ends.
@@ -93,17 +98,24 @@ func runLapse(s *cloud.Service[state], ctx context.Context) {
 	}
 }
 
-// page tells the on-call when p refused and no refusal stands paged, and
+// page tells the on-call when p refused or alarmed and no page stands, and
 // answers whether one now does. A page that did not land is tried again on the
-// next refusing pass.
+// next such pass.
 func page(ctx context.Context, p pass, paged bool) (bool, error) {
+	var says []string
+	if p.Refused != "" {
+		says = append(says, "forge accounts whose IAM subject is deleted or forbidden stay able to sign in: "+p.Refused)
+	}
+	if p.Alarmed != "" {
+		says = append(says, "forge accounts were barred in bulk: "+p.Alarmed)
+	}
 	switch {
-	case p.Refused == "":
+	case len(says) == 0:
 		return false, nil
 	case paged:
 		return true, nil
 	}
-	text := "git: forge accounts whose IAM subject is deleted or forbidden stay able to sign in: " + p.Refused
+	text := "git: " + strings.Join(says, "; ")
 	if _, err := pageFn(cloud.For(ctx, authz.AdminOrg), &client.Page{Text: text}); err != nil {
 		return false, err
 	}
@@ -166,7 +178,12 @@ func lapse(ctx context.Context) (pass, error) {
 			gone = append(gone, c)
 		}
 	}
-	if limit := lapseCap(len(signers)); len(absent) > limit {
+	limit := lapseCap(len(signers))
+	if len(gone) > limit {
+		p.Alarmed = fmt.Sprintf("IAM forbids %d of %d accounts' subjects, more than the %d one pass expects (a broken IAM marking live users forbidden reads this way): all of them barred",
+			len(gone), len(signers), limit)
+	}
+	if len(absent) > limit {
 		p.Refused = fmt.Sprintf("IAM holds no record of %d of %d accounts' subjects, more than the %d one pass believes (a wrong or re-keyed IAM store reads this way): none of them barred",
 			len(absent), len(signers), limit)
 	} else {

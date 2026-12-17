@@ -717,10 +717,12 @@ lists as forbidden is confirmed with one `iam_subject` read before it is barred
 one (IAM deletes outright, and a wrong or re-keyed store reads the same for
 everyone) is barred only while a pass finds at most max(5, a tenth of the
 signers); past it no absent subject is barred. A pass that holds absent subjects,
-or cannot read the directory, pages the on-call once through `o11y_page` (the
-`/v1/o11y/alerts` egress chain), and pages again only after a clean pass
-(`TestALapsedSubjectsAccountIsBarred`, `TestOnlyWhomIAMConfirmsIsBarred`,
-`TestAWrongStoreBarsNobody`, `TestAbsenceWithinTheCapIsBarred`, `TestAReinstatedSubjectsBarIsLifted`,
+cannot read the directory, or bars more forbidden subjects than that same cap (a
+broken IAM marking live users forbidden) pages the on-call once through
+`o11y_page` (the `/v1/o11y/alerts` egress chain), and pages again only after a
+clean pass (`TestALapsedSubjectsAccountIsBarred`, `TestOnlyWhomIAMConfirmsIsBarred`,
+`TestAWrongStoreBarsNobody`, `TestAbsenceWithinTheCapIsBarred`,
+`TestForbiddingPastTheCapPages`, `TestAReinstatedSubjectsBarIsLifted`,
 `TestTheLinkedSubjectIsSwept`, `TestARefusingPassPagesOnce`).
 
 **There is no cache to bound.** `GIT_CACHE_BYTES` and the release of idle linked

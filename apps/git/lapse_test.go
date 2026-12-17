@@ -282,6 +282,39 @@ func TestAbsenceWithinTheCapIsBarred(t *testing.T) {
 	}
 }
 
+// FORBIDDING PAST THE CAP IS BARRED AND PAGES: twenty forbidden of a hundred
+// (cap ten) are all barred and the pass alarms, and its page says how many; ten
+// forbidden, the cap itself, are barred without one.
+func TestForbiddingPastTheCapPages(t *testing.T) {
+	for _, c := range []struct {
+		forbidden, pages int
+		alarm            bool
+	}{{20, 1, true}, {10, 0, false}} {
+		at := &iamAt{forbidden: map[string]bool{}}
+		var marked []int
+		for i := range c.forbidden {
+			at.forbidden[sub(i)] = true
+			marked = append(marked, i)
+		}
+		lapseWith(t, 100, holding(0, 100, marked...), nil, at)
+		p, err := lapse(context.Background())
+		if err != nil || p.Refused != "" || len(p.Barred) != c.forbidden || (p.Alarmed != "") != c.alarm {
+			t.Fatalf("%d forbidden: %d barred, refused %q, alarmed %q, %v", c.forbidden, len(p.Barred), p.Refused, p.Alarmed, err)
+		}
+		var sent []string
+		pageFn = func(_ context.Context, in *client.Page) (*client.Paged, error) {
+			sent = append(sent, in.Text)
+			return &client.Paged{Via: "webhook"}, nil
+		}
+		if paged, err := page(context.Background(), p, false); err != nil || paged != c.alarm || len(sent) != c.pages {
+			t.Fatalf("%d forbidden: paged %v, %v, sent %q", c.forbidden, paged, err, sent)
+		}
+		if c.alarm && !strings.Contains(sent[0], "forbids 20 of 100") {
+			t.Fatalf("the page does not say how many: %q", sent[0])
+		}
+	}
+}
+
 // A BAR IAM LIFTS IS LIFTED, AND ONLY A LAPSE BAR: an account lapse barred whose
 // subject IAM holds again signs in under its subject once more; one whose subject
 // is still gone stays barred; an account an administrator barred is never
