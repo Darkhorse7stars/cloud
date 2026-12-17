@@ -110,23 +110,28 @@ func TestAppOrgAdminDoesNotGrantSuperAdmin(t *testing.T) {
 	}
 }
 
-// TestRealAdminOrgMemberStillSuperAdmin is the lockout guard, and the reason the
-// isAdmin bit was NOT added as a second term: a genuine operator whose HOME org is
-// the admin org must keep platform sudo, including when their user row carries no
-// isAdmin bit. The admin org holds only SuperAdmins (provisioned in, never
-// promoted), so membership is the fact. Breaking this locks every operator out of
-// admin.hanzo.ai.
+// TestRealAdminOrgMemberStillSuperAdmin is the lockout guard: a genuine operator
+// whose HOME org is the admin org and who holds its admin role keeps platform sudo,
+// whichever application they signed in through. A person of the admin org WITHOUT the
+// role is a demoted SuperAdmin (IAM mints {admin, member} for a row with IsAdmin
+// false) and holds none: IAM decides SuperAdmin on the row, and this reads the token
+// the same way.
 func TestRealAdminOrgMemberStillSuperAdmin(t *testing.T) {
-	for _, isAdmin := range []bool{false, true} {
+	for _, role := range []authz.Role{authz.Admin, authz.Owner} {
 		// App org is `hanzo` while the USER's home org is `admin` — sudo must follow
 		// the person, not the login route.
-		org, admin := orgFor(t, crossAppClaims("hanzo", "hanzo-cloud", "admin", isAdmin), "")
+		c := crossAppClaims("hanzo", "hanzo-cloud", "admin", true)
+		c.Orgs[0].Role = role
+		org, admin := orgFor(t, c, "")
 		if !admin {
-			t.Fatalf("isAdmin=%v: a real admin-org member was DENIED SuperAdmin — operator lockout", isAdmin)
+			t.Fatalf("role %q: a real SuperAdmin was DENIED — operator lockout", role)
 		}
 		if org != "admin" {
-			t.Fatalf("isAdmin=%v: effective org = %q, want %q", isAdmin, org, "admin")
+			t.Fatalf("role %q: effective org = %q, want %q", role, org, "admin")
 		}
+	}
+	if _, admin := orgFor(t, crossAppClaims("hanzo", "hanzo-cloud", "admin", false), ""); admin {
+		t.Fatal("a person of the admin org without its admin role was granted SuperAdmin")
 	}
 }
 

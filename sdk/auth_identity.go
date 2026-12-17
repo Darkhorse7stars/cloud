@@ -714,29 +714,24 @@ func impersonation(c *authz.Claims, a actor) error {
 	return nil
 }
 
-// sudo is the SuperAdmin rule, decided on the token itself: owner == "admin".
+// sudo is the SuperAdmin rule, decided on the token itself and answered by the one
+// published reading, authz.Claims.Sudo: a person (never a machine) whose own org — the
+// first entry of the signed `orgs`, which IAM opens with the org the user row lives in —
+// is the reserved admin org AND whose role there is the admin role. IAM decides the same
+// rule on the row (schema.User.SuperAdmin: owner is the admin org AND IsAdmin) and signs
+// the flag as that role, so a person of the admin org who is not its admin arrives as a
+// member and holds nothing here.
 //
-// The owner is the org IAM keeps the person's user row in, which IAM signs as the
-// first entry of `orgs` (store.MemberOrgRefs opens with {user.Owner, …}) — the same
-// `owner` IAM's store.IsSuperAdmin compares. It is not the `owner` CLAIM, which is
-// the org of whichever application minted the token.
+// It is not the `owner` CLAIM, which is the org of whichever application minted the
+// token. Membership of the reserved org held from a brand org is not it, and a machine
+// is never one: a client_credentials application, a confidential client and any token
+// without a membership set (which is every API key) fail closed.
 //
-// Membership of the reserved org is not it. A person whose row lives in a brand org
-// and who holds an admin-org membership is an ordinary member of that org, and
-// platform authority goes to named users provisioned in the admin org itself.
-//
-// A machine is never one: authz.Claims.Machine is true for a client_credentials
-// application, for a confidential client and for any token without a membership
-// set — which is also every API key, since a key resolves to a row and carries no
-// `orgs`. That fails closed: a person's token that lost its membership set loses
-// platform authority rather than gaining it.
-//
-// This is the only reading of the rule on a token. The boundary writes
-// X-User-IsAdmin from it and principal.Super reads that header, so the question is
-// asked in one place and answered in one place. The org is compared verbatim:
-// folding case or space would make an org someone can self-serve the reserved one.
+// This is the only reading of the rule on a token. The boundary writes X-User-IsAdmin
+// from it and principal.Super reads that header, so the question is asked in one place
+// and answered in one place; restating it here is how the two drifted.
 func sudo(c *authz.Claims) bool {
-	return c != nil && !c.Machine() && c.Home() == authz.AdminOrg
+	return c != nil && c.Sudo()
 }
 
 // Acts reports whether a validated token may act in org — the rule for the org a

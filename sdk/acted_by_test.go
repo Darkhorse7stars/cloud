@@ -47,7 +47,7 @@ func TestTheBoundaryNamesTheOperatorOfAnImpersonation(t *testing.T) {
 
 	// IAM's `act` is the operator's row: subject, owner and name.
 	op := map[string]string{"sub": "u-op", "owner": "admin", "name": "z"}
-	root := tokenClaims("hanzo-console", "admin", "root@hanzo.test", false, time.Now().Add(time.Hour))
+	root := tokenClaims("hanzo-console", "admin", "root@hanzo.test", true, time.Now().Add(time.Hour))
 	root.TokenType, root.PreferredUsername = "access-token", "root"
 	machine := ada
 	machine.Orgs = nil

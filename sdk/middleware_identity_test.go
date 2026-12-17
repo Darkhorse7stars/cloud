@@ -642,11 +642,13 @@ func TestIdentityValidator(t *testing.T) {
 //     what "isAdmin required" keeps from being every operator-org user.
 //
 // TestSuperAdminGate_IsOwnerAdmin locks THE ONE predicate:
-// SuperAdmin ⟺ the principal's own org IS the reserved admin org (owner == adminOrg).
-// The same equality IAM's canonical User.IsSuperAdmin() uses — cloud adds no second
-// signal. The `admin` org exists to hold ONLY SuperAdmins (a SuperAdmin is PROVISIONED
-// into it, never promoted), so the own org IS the fact; the per-user isAdmin bit is the
-// ORTHOGONAL "admin of my own org" scope (X-User-IsOrgAdmin), never a super gate.
+// SuperAdmin ⟺ the principal's own org IS the reserved admin org (owner == adminOrg)
+// AND they hold that org's admin role. The same two facts IAM's canonical
+// User.SuperAdmin() reads on the row (owner admin AND IsAdmin), signed as the role of
+// the home membership — cloud adds no second signal. A person provisioned in the admin
+// org who is not its admin (IsAdmin false, minted {admin, member}) is a demoted
+// SuperAdmin and holds nothing; the per-user isAdmin bit is otherwise the ORTHOGONAL
+// "admin of my own org" scope (X-User-IsOrgAdmin), never a super gate on its own.
 // (A KMS machine principal is excluded separately — see TestKMSMachine*.)
 func TestSuperAdminGate_IsOwnerAdmin(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -667,10 +669,10 @@ func TestSuperAdminGate_IsOwnerAdmin(t *testing.T) {
 	}{
 		// A person whose own org is the admin org IS the SuperAdmin.
 		{"owner admin is SuperAdmin", "admin", "z@admin.hanzo.ai", true, true},
-		// The own org ALONE decides — the isAdmin bit is NOT consulted for super. A user
-		// of the admin org is a SuperAdmin because the admin org holds only SuperAdmins
-		// (provisioned in, never promoted). ONE predicate, no second signal.
-		{"owner admin is SuperAdmin without the isAdmin bit", "admin", "ops@admin.hanzo.ai", false, true},
+		// The own org alone is not enough: a person of the admin org WITHOUT its admin
+		// role is a SuperAdmin demoted in IAM, and IAM's token says so ({admin, member}).
+		// ONE predicate, read the same on the token as on the row.
+		{"owner admin without the admin role is not SuperAdmin", "admin", "ops@admin.hanzo.ai", false, false},
 		// An ADMIN of a DIFFERENT org is NOT a SuperAdmin: proves owner==adminOrg is the
 		// REQUIRED fact — an org-admin of one org never reaches the all-orgs surface.
 		// (Their isAdmin bit makes them an ORG admin — the orthogonal scope.)

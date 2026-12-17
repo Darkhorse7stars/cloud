@@ -56,14 +56,17 @@ func TestSuperIsOwner(t *testing.T) {
 			ownMembership: "",
 		},
 		{
-			// The role inside the reserved org is not a term: IAM's HomeRole gives
-			// an admin-org user whose row carries isAdmin=false {admin, member}.
+			// The role inside the reserved org IS a term: IAM's HomeRole gives an
+			// admin-org user whose row carries isAdmin=false {admin, member}, and
+			// IAM decides SuperAdmin on that row (owner admin AND IsAdmin). A person
+			// demoted there holds no platform authority here either, and the org the
+			// membership set opens for them is the next one.
 			name:      "owner is admin with a member role",
 			orgs:      []authz.Membership{{Org: "admin", Role: authz.Member}, {Org: "hanzo", Role: authz.Admin}},
-			super:     true,
-			home:      "admin",
-			reserved:  "admin",
-			elsewhere: "victim",
+			super:     false,
+			home:      "hanzo",
+			reserved:  "hanzo",
+			elsewhere: "hanzo",
 		},
 		{
 			name:          "brand owner who is a member of admin",

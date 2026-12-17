@@ -174,7 +174,7 @@ func TestLegacyTokenCannotSwitch(t *testing.T) {
 // says nothing about who should pay. It spends from the admin ledger; the org being
 // inspected is never charged for being looked at.
 func TestMasqueradeSpendsOwnBooks(t *testing.T) {
-	admin := tokenClaims("hanzo-cloud", "admin", "z@hanzo.ai", false, time.Now().Add(time.Hour))
+	admin := tokenClaims("hanzo-cloud", "admin", "z@hanzo.ai", true, time.Now().Add(time.Hour))
 	admin.Name = "z"
 	billOrg, billUser, dataOrg, ok := walletProbe(t, admin, "victim")
 

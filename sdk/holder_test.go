@@ -217,7 +217,7 @@ func TestSignedRefusesASuperAdminInAnotherOrg(t *testing.T) {
 	}
 	v := newIdentityValidator(testIssuer, jwksServer(t, &key.PublicKey).URL, 0)
 	exp := time.Now().Add(time.Hour)
-	z := tokenClaims("hanzo-console", authz.AdminOrg, "z@hanzo.ai", false, exp)
+	z := tokenClaims("hanzo-console", authz.AdminOrg, "z@hanzo.ai", true, exp)
 	z.TokenType, z.PreferredUsername, z.Azp = "access-token", "z", "hanzo-console"
 	ada := tokenClaims("hanzo-console", "hanzo", "ada@hanzo.ai", false, exp)
 	ada.TokenType, ada.PreferredUsername, ada.Azp = "access-token", "ada", "hanzo-console"

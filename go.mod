@@ -97,7 +97,7 @@ require (
 	hanzo.ai/account v0.3.4
 	hanzo.ai/agent v1.0.18
 	hanzo.ai/ai v1.833.392
-	hanzo.ai/authz v1.10.48
+	hanzo.ai/authz v1.10.49
 	hanzo.ai/base v1.5.112
 	hanzo.ai/cek v0.2.12
 	hanzo.ai/ci v1.0.134-0.20261114032131-e71377ee80a3

@@ -57,7 +57,9 @@ func TestCrossBrandAppBillsTheUsersOrg(t *testing.T) {
 // TestMasqueradeStillBillsAdminLedger: a real SuperAdmin acting in a customer org
 // still spends their OWN books. The carve-out must survive both changes.
 func TestMasqueradeStillBillsAdminLedger(t *testing.T) {
-	billOrg, _, dataOrg, ok := walletProbe(t, crossAppClaims("hanzo", "hanzo-cloud", "admin", true), "victim")
+	c := crossAppClaims("hanzo", "hanzo-cloud", "admin", true)
+	c.Orgs[0].Role = authz.Admin // a SuperAdmin holds the admin org's admin role (authz.Claims.Sudo)
+	billOrg, _, dataOrg, ok := walletProbe(t, c, "victim")
 	if !ok {
 		t.Fatalf("no wallet resolved for the admin principal")
 	}
