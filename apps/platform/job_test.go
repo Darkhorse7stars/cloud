@@ -6,8 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -256,16 +260,17 @@ func TestLaunchRendersAForgeRunner(t *testing.T) {
 	if len(vols) != 1 || vols[0].(map[string]any)["emptyDir"] == nil || mounts(reg) != runnerState || mounts(c) != runnerState {
 		t.Fatalf("volumes %v: the state file goes from the init container to the runner through one emptyDir at %s", vols, runnerState)
 	}
-	// The registration is read from a Secret the Job owns; the Job itself
-	// carries no credential anywhere.
-	if ref["name"] != name || ref["key"] != "token" {
-		t.Fatalf("GIT_RUNNER_TOKEN must be a secretKeyRef to %s/token, got %v", name, ref)
+	// The registration is read from a Secret of the Job's own, named for it and
+	// owned by it; the Job itself carries no credential anywhere.
+	secretName, _ := ref["name"].(string)
+	if !strings.HasPrefix(secretName, name+"-") || len(secretName) <= len(name)+1 || ref["key"] != "token" {
+		t.Fatalf("GIT_RUNNER_TOKEN must be a secretKeyRef to %s-<random>/token, got %v", name, ref)
 	}
 	raw, _ := json.Marshal(job.Object)
 	if strings.Contains(string(raw), "reg-token") {
 		t.Fatal("the Job object carries the registration in the clear")
 	}
-	secret, err := s.State.k8s.dyn.Resource(secretsGVR).Namespace("hanzo").Get(context.Background(), name, metav1.GetOptions{})
+	secret, err := s.State.k8s.dyn.Resource(secretsGVR).Namespace("hanzo").Get(context.Background(), secretName, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("registration secret not created: %v", err)
 	}
@@ -337,7 +342,7 @@ func TestLaunchPinsAnUnnamedJobToTheRoomiestNode(t *testing.T) {
 		t.Fatalf("pinned to %q, want dgx", got)
 	}
 	if ann, _, _ := unstructured.NestedStringMap(tmpl, "metadata", "annotations"); ann[archAnnotation] != "arm64" ||
-		ann[workloadAnnotation] != "forge/hanzoai/gui/ubuntu-latest" || ann[orgAnnotation] != "hanzo" {
+		ann[workloadAnnotation] != "forge/hanzoai/ubuntu-latest" || ann[orgAnnotation] != "hanzo" {
 		t.Fatalf("annotations %v: the sampler records the runner under its workload, org and node's arch", ann)
 	}
 	if _, ok := spec["topologySpreadConstraints"]; ok {
@@ -619,14 +624,14 @@ func TestLaunchRefusesWhatItCannotName(t *testing.T) {
 // number of microVMs at the namespace's ceiling apiece.
 func TestLaunchRefusesOverTheQuota(t *testing.T) {
 	s := quotaService(t, ciOnly(runnerQuota(map[string]any{"pods": "4"})))
-	ev := cloud.JobEvent{Provider: "github", Org: "hanzo", Repo: "hanzoai/gui", Token: "jit", Labels: []string{"ubuntu-latest"}}
+	ev := cloud.JobEvent{Provider: "github", Repo: "hanzoai/gui", Token: "jit", Labels: []string{"ubuntu-latest"}}
 	for i := range 4 {
-		ev.ID = int64(100 + i)
+		ev.ID, ev.Org = int64(100+i), []string{"hanzo", "acme"}[i%2]
 		if _, err := launch(s, context.Background(), ev); err != nil {
 			t.Fatalf("runner %d of 4 refused early: %v", i+1, err)
 		}
 	}
-	ev.ID = 999
+	ev.ID, ev.Org = 999, "zoo"
 	_, err := launch(s, context.Background(), ev)
 	if !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), "quota hanzo-ci-quota pods") {
 		t.Fatalf("over the quota must refuse with errTooManyRunners naming it, got %v", err)
@@ -680,26 +685,29 @@ func TestTheForgeCannotHoldTheWholeQuota(t *testing.T) {
 	}
 }
 
-// No org holds more than half of a quota's requests, across providers: one
-// org's backlog left every other org's jobs queued behind it.
+// While another org is in the cluster, no org holds more than half of a quota —
+// its pods, requests or limits — across providers: one org's backlog left every
+// other org's jobs queued behind it.
 func TestNoOrgHoldsHalfTheQuota(t *testing.T) {
 	s := liveService(t)
 	ctx := context.Background()
+	if _, err := launch(s, ctx, cloud.JobEvent{Provider: "github", Org: "acme", Repo: "acme/web", ID: 1, Token: "jit", Labels: []string{"ubuntu-latest"}}); err != nil {
+		t.Fatalf("acme's runner: %v", err)
+	}
 	ev := cloud.JobEvent{Provider: "github", Org: "hanzo", Repo: "hanzoai/gui", Token: "jit", Labels: []string{"ubuntu-latest"}}
-	// A baseline runner charges 2.5 cores of the quota's 24: four are 10, a fifth
-	// would be 12.5.
-	for i := range 4 {
+	// Three of the quota's six pods are half.
+	for i := range 3 {
 		ev.ID = int64(100 + i)
-		if i == 3 {
+		if i == 2 {
 			ev.Provider, ev.URL, ev.Token = "forge", "https://git.hanzo.ai", "reg"
 		}
 		if _, err := launch(s, ctx, ev); err != nil {
-			t.Fatalf("hanzo runner %d of 4 refused: %v", i+1, err)
+			t.Fatalf("hanzo runner %d of 3 refused: %v", i+1, err)
 		}
 	}
 	ev.ID = 199
-	if _, err := launch(s, ctx, ev); !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), "org hanzo would hold more than half of quota hanzo-ci-quota requests.cpu") {
-		t.Fatalf("hanzo's fifth runner must be refused for its share, got %v", err)
+	if _, err := launch(s, ctx, ev); !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), "org hanzo would hold more than half of quota hanzo-ci-quota pods") {
+		t.Fatalf("hanzo's fourth runner must be refused for its share, got %v", err)
 	}
 	ev.ID, ev.Org, ev.Provider, ev.Token = 200, "acme", "github", "jit"
 	if _, err := launch(s, ctx, ev); err != nil {
@@ -804,14 +812,19 @@ func TestHistorySizedRunnersUnderTheLiveQuota(t *testing.T) {
 	if _, err := launch(s, ctx, ev); !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), "evo: no room for memory limits") {
 		t.Fatalf("a second amd64 runner beside a 56Gi microVM: %v, want evo's refusal for limits", err)
 	}
-	// hanzo holds 12 of the quota's 24 cores; another org's arm64 runner fits.
-	ev.ID, ev.Labels = 3, []string{"linux-arm64"}
+	// hanzo holds 12 of the quota's 24 cores. With acme's runner in the cluster,
+	// hanzo's next is past half of them; acme's next fits.
+	acme := cloud.JobEvent{Provider: "github", Org: "acme", Repo: "acme/web", Token: "jit", Labels: []string{"linux-arm64"}, ID: 3}
+	if _, err := launch(s, ctx, acme); err != nil {
+		t.Fatalf("acme's arm64 runner: %v", err)
+	}
+	ev.ID, ev.Labels = 4, []string{"linux-arm64"}
 	if _, err := launch(s, ctx, ev); !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), "org hanzo would hold more than half") {
 		t.Fatalf("hanzo past half the quota's requests: %v, want its share's refusal", err)
 	}
-	ev.ID, ev.Org = 4, "acme"
-	if _, err := launch(s, ctx, ev); err != nil {
-		t.Fatalf("acme's arm64 runner: %v", err)
+	acme.ID = 5
+	if _, err := launch(s, ctx, acme); err != nil {
+		t.Fatalf("acme's second arm64 runner: %v", err)
 	}
 }
 
@@ -911,10 +924,10 @@ func forbid(s *cloud.Service[state], verb, resource string) {
 	})
 }
 
-// A Secret left under a runner's name is deleted and made again with the new
-// token: the namespace grants secrets create and delete, not update, so an
-// update failed the launch and left the Job reading the old token.
-func TestAStaleRunnerSecretIsReplaced(t *testing.T) {
+// A runner reads its registration from a Secret of its own Job's, never one a
+// former Job of the name left for the garbage collector: that one is not read,
+// replaced or deleted, and the new Secret holds the new token.
+func TestARunnerReadsOnlyItsOwnSecret(t *testing.T) {
 	s := liveService(t)
 	ctx := context.Background()
 	name := cloud.RunnerName("forge", "cloud", 50, 0)
@@ -924,20 +937,52 @@ func TestAStaleRunnerSecretIsReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	forbid(s, "update", "secrets")
+	forbid(s, "delete", "secrets")
 	if _, err := launch(s, ctx, cloud.JobEvent{Org: "hanzo", Provider: "forge", Repo: "hanzo-inc/cloud", ID: 50,
 		Labels: []string{"linux-amd64"}, URL: "https://git.hanzo.ai", Token: "NEW"}); err != nil {
-		t.Fatalf("launch over a stale secret: %v", err)
+		t.Fatalf("launch beside a former runner's secret: %v", err)
 	}
-	sec, err := s.State.k8s.dyn.Resource(secretsGVR).Namespace("hanzo").Get(ctx, name, metav1.GetOptions{})
+	own := registrationSecret(t, s, name)
+	if own == name {
+		t.Fatalf("the runner reads %s, the name a former Job's Secret may hold", own)
+	}
+	sec, err := s.State.k8s.dyn.Resource(secretsGVR).Namespace("hanzo").Get(ctx, own, metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if tok, _, _ := unstructured.NestedString(sec.Object, "stringData", "token"); tok != "NEW" {
 		t.Fatalf("the runner's secret holds %q, want the new token", tok)
 	}
-	if refs := sec.GetOwnerReferences(); len(refs) != 1 || refs[0].Name != name {
+	if refs := sec.GetOwnerReferences(); len(refs) != 1 || refs[0].Name != name || refs[0].UID == "" {
 		t.Fatalf("the secret's owners %v, want its Job", refs)
 	}
+	old, err := s.State.k8s.dyn.Resource(secretsGVR).Namespace("hanzo").Get(ctx, name, metav1.GetOptions{})
+	if tok, _, _ := unstructured.NestedString(old.Object, "stringData", "token"); err != nil || tok != "OLD" {
+		t.Fatalf("the former Secret was touched: %v %q", err, tok)
+	}
+}
+
+// registrationSecret is the Secret runner Job name reads its registration from.
+func registrationSecret(t *testing.T, s *cloud.Service[state], name string) string {
+	t.Helper()
+	job, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, _, _ := unstructured.NestedMap(job.Object, "spec", "template", "spec")
+	for _, key := range []string{"initContainers", "containers"} {
+		cs, _, _ := unstructured.NestedSlice(spec, key)
+		for _, c := range cs {
+			env, _, _ := unstructured.NestedSlice(c.(map[string]any), "env")
+			for _, e := range env {
+				if ref, ok, _ := unstructured.NestedString(e.(map[string]any), "valueFrom", "secretKeyRef", "name"); ok {
+					return ref
+				}
+			}
+		}
+	}
+	t.Fatalf("runner %s reads no Secret", name)
+	return ""
 }
 
 func TestRunnerNode(t *testing.T) {
@@ -1050,7 +1095,7 @@ func TestRunnerNameIsAValidObjectName(t *testing.T) {
 func TestAFullNodeRefusesOnlyItsOwnArchitecture(t *testing.T) {
 	s := jobService(t)
 	ctx := context.Background()
-	ev := cloud.JobEvent{Provider: "github", Org: "hanzo", Repo: "hanzoai/gui", Token: "jit", Labels: []string{"linux-arm64"}}
+	ev := cloud.JobEvent{Provider: "github", Org: "acme", Repo: "hanzoai/gui", Token: "jit", Labels: []string{"linux-arm64"}}
 	// dgx: 117.7Gi, 80% of it for runners, a 24Gi microVM a runner.
 	for i := range 3 {
 		ev.ID = int64(300 + i)
@@ -1062,7 +1107,7 @@ func TestAFullNodeRefusesOnlyItsOwnArchitecture(t *testing.T) {
 			bind(t, s, name, "dgx")
 		}
 	}
-	ev.ID = 999
+	ev.ID, ev.Org = 999, "zoo"
 	if _, err := launch(s, ctx, ev); !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), "dgx: no room for memory limits") {
 		t.Fatalf("a fourth arm64 runner on a full dgx must be refused for room, got %v", err)
 	}
@@ -1096,7 +1141,8 @@ func bind(t *testing.T, s *cloud.Service[state], name, node string) {
 		"apiVersion": "v1", "kind": "Pod",
 		"metadata": map[string]any{
 			"name": name + "-pod", "namespace": "hanzo", "creationTimestamp": time.Now().UTC().Format(time.RFC3339),
-			"labels": map[string]any{"hanzo.ai/runner": job.GetLabels()["hanzo.ai/runner"], "job-name": name, "batch.kubernetes.io/job-name": name},
+			"labels": map[string]any{"hanzo.ai/runner": job.GetLabels()["hanzo.ai/runner"], "job-name": name, "batch.kubernetes.io/job-name": name,
+				"controller-uid": string(job.GetUID()), "batch.kubernetes.io/controller-uid": string(job.GetUID())},
 		},
 		"spec": spec,
 	}}
@@ -1123,6 +1169,100 @@ func bind(t *testing.T, s *cloud.Service[state], name, node string) {
 		}
 		if _, err := dyn.Resource(resourceQuotasGVR).Namespace("hanzo").Update(ctx, q, metav1.UpdateOptions{}); err != nil {
 			t.Fatalf("bind %s: %v", name, err)
+		}
+	}
+}
+
+// stepRun runs script under /bin/sh with a git-runner that gives answers in
+// turn, each "<exit code> <what it prints>", and a sleep that only notes its
+// argument; it answers the script's error and output, how many times git-runner
+// ran, and the sleeps of the backoff (the daemon's idle watcher's 30 s and its
+// 1 s wait for the reader left out).
+func stepRun(t *testing.T, script string, answers ...string) (error, string, int, string) {
+	t.Helper()
+	dir := t.TempDir()
+	count, slept := filepath.Join(dir, "count"), filepath.Join(dir, "slept")
+	var cases strings.Builder
+	for i, a := range answers {
+		code, out, _ := strings.Cut(a, " ")
+		fmt.Fprintf(&cases, "%d) echo '%s' >&2; exit %s ;;\n", i+1, out, code)
+	}
+	runner := "#!/bin/sh\nn=$(cat \"" + count + "\" 2>/dev/null || echo 0)\nn=$((n+1)); echo \"$n\" > \"" + count + "\"\ncase $n in\n" + cases.String() + "*) echo 'no answer left' >&2; exit 9 ;;\nesac\n"
+	sleep := "#!/bin/sh\ncase $1 in 1|30) ;; *) echo \"$1\" >> \"" + slept + "\" ;; esac\n"
+	for name, body := range map[string]string{"git-runner": runner, "sleep": sleep} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("/bin/sh", "-c", script)
+	cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin", "GIT_RUNNER_URL=https://factory.hanzo.ai", "GIT_RUNNER_TOKEN=reg-SECRET",
+		"RUNNER_NAME=runner-factory-cli-1", "RUNNER_LABELS=linux-amd64:host"}
+	cmd.WaitDelay = time.Second // the daemon's idle watcher may outlive it
+	out, err := cmd.CombinedOutput()
+	n, _ := os.ReadFile(count)
+	calls, _ := strconv.Atoi(strings.TrimSpace(string(n)))
+	waits, _ := os.ReadFile(slept)
+	return err, string(out), calls, strings.Join(strings.Fields(string(waits)), " ")
+}
+
+// The register step sends a register again only when it never left the pod —
+// a name that did not resolve, a connection never made — six tries, 2 to 10 s
+// apart, and stops at the first answer the forge gave, and at a reply that did
+// not come after the request was sent, which the forge may have acted on. It
+// prints the token nowhere.
+func TestTheRegisterStepRetriesOnlyANetworkFailure(t *testing.T) {
+	blip := "1 zip: call post_runner_register at factory.hanzo.ai: lookup factory.hanzo.ai on 10.43.0.10:53: no such host"
+	err, out, calls, waits := stepRun(t, registerScript, blip, blip, blip, blip, blip, blip, blip)
+	if err == nil || calls != 6 || waits != "2 4 6 8 10" {
+		t.Fatalf("a forge never reached: err %v after %d calls, waits %q; want a failure after 6, waiting 2 4 6 8 10", err, calls, waits)
+	}
+	for _, sent := range []string{
+		"1 zip: call post_runner_register: runner registration token is invalid",
+		"1 runner registration token is invalid",
+		"1 zip: call post_runner_register at factory.hanzo.ai: error when reading response headers: read tcp 10.42.0.17:41234->104.21.3.9:443: i/o timeout",
+		"1 zip: call post_runner_register at factory.hanzo.ai: error when reading response headers: read tcp 10.42.0.17:41234->104.21.3.9:443: read: connection reset by peer",
+	} {
+		if err, _, calls, waits := stepRun(t, registerScript, sent); err == nil || calls != 1 || waits != "" {
+			t.Fatalf("%q: err %v after %d calls, waits %q; want a failure at once", sent, err, calls, waits)
+		}
+	}
+	for _, unsent := range []string{
+		"1 zip: call post_runner_register at factory.hanzo.ai: lookup factory.hanzo.ai: i/o timeout",
+		"1 zip: call post_runner_register at factory.hanzo.ai: error when dialing 104.21.3.9:443: dial tcp4 104.21.3.9:443: connect: no route to host",
+		"1 zip: call post_runner_register at factory.hanzo.ai: error when dialing 104.21.3.9:443: dial tcp4 104.21.3.9:443: connect: connection refused",
+		"1 zip: call post_runner_register at factory.hanzo.ai: error when dialing 104.21.3.9:443: dialing to the given TCP address timed out",
+	} {
+		if err, _, calls, waits := stepRun(t, registerScript, unsent, "0 registered"); err != nil || calls != 2 || waits != "2" {
+			t.Fatalf("%q then a register: err %v after %d calls, waits %q; want success on the second", unsent, err, calls, waits)
+		}
+	}
+	if strings.Contains(out, "reg-SECRET") {
+		t.Fatalf("the register step printed the token:\n%s", out)
+	}
+}
+
+// The daemon is run again only when its declare never left the pod, as the
+// register is; a declare the forge refused, or any later call's failure, ends
+// the step with the daemon's own status. What the daemon prints is printed.
+func TestTheDaemonDeclaresAgainOnlyWhenItNeverLeft(t *testing.T) {
+	blip := `1 level=error msg="fail to invoke Declare" error="zip: call post_runner_declare at factory.hanzo.ai: lookup factory.hanzo.ai: i/o timeout"`
+	err, out, calls, waits := stepRun(t, daemonScript, blip, "0 runner: runner-factory-cli-1, declare successfully")
+	if err != nil || calls != 2 || waits != "2" || !strings.Contains(out, "declare successfully") || !strings.Contains(out, "fail to invoke Declare") {
+		t.Fatalf("a declare blip then a run: err %v after %d calls, waits %q; want success on the second\n%s", err, calls, waits, out)
+	}
+	err, _, calls, waits = stepRun(t, daemonScript, blip, blip, blip, blip, blip, blip, blip)
+	if err == nil || calls != 6 || waits != "2 4 6 8 10" {
+		t.Fatalf("a forge never reached: err %v after %d calls, waits %q; want a failure after 6, waiting 2 4 6 8 10", err, calls, waits)
+	}
+	for _, other := range []string{
+		`1 level=error msg="fail to invoke Declare" error="unregistered runner"`,
+		`1 level=error msg="fail to invoke Declare" error="zip: call post_runner_declare at factory.hanzo.ai: error when reading response headers: read tcp 10.42.0.17:41234->104.21.3.9:443: i/o timeout"`,
+		`1 level=error msg="failed to fetch task" error="zip: call post_runner_task at factory.hanzo.ai: lookup factory.hanzo.ai: i/o timeout"`,
+	} {
+		err, _, calls, waits := stepRun(t, daemonScript, other, "0 ran")
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 1 || calls != 1 || waits != "" {
+			t.Fatalf("%q: err %v after %d calls, waits %q; want the daemon's status 1 at once", other, err, calls, waits)
 		}
 	}
 }

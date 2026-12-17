@@ -51,12 +51,31 @@ import (
 // holder still within its term. A missing lease object is waited out like a new
 // version: it may have been deleted from under a holder still in its term.
 //
+// A FENCED LOOP (Fence) never runs on that formality: its effect is one a second
+// process must never make at once, and a deployment can run more writers than it
+// declares. While a store is configured it runs only on the process holding its
+// lease, so a store that fails stops it everywhere instead of starting it
+// everywhere. A process with no store at all is its own deployment and runs it.
+//
 // HOW LONG EACH OF THESE LASTS is the Coord's own (Periods): Term, Effect, Confirm
 // and Watch.
 
 const leaseMagic = "loop2\x00"
 
 func leaseKey(name string) string { return path.Join("loops", name) }
+
+// fenced is every loop Fence named, in this binary.
+var fenced sync.Map
+
+// Fence names loops that never run alone on a store's silence (alone): each runs
+// only on the process holding its lease whenever a store is configured, however
+// many writers the deployment declares. It is called once, at init, by the
+// package that owns the loop.
+func Fence(names ...string) {
+	for _, n := range names {
+		fenced.Store(n, true)
+	}
+}
 
 // lease is one loop's object.
 type lease struct {
@@ -270,15 +289,19 @@ func (l *Leader) refused(err error) {
 
 // alone reports whether this process may run the loop as the deployment's one
 // writer without a lease: the deployment declares no second writer, and the store
-// cannot fence — there is none, or it has failed without a break for a full wait
-// (so a process starting beside a live holder never runs on one failed read) — and
-// it did not last name another holder still within its term. Caller holds l.mu.
+// cannot fence — there is none, or, for a loop not fenced (Fence), it has failed
+// without a break for a full wait (so a process starting beside a live holder
+// never runs on one failed read) — and it did not last name another holder still
+// within its term. Caller holds l.mu.
 func (l *Leader) alone(now time.Time) bool {
 	if l.c.Peered() {
 		return false
 	}
 	if l.c.storeOf() == nil {
 		return true
+	}
+	if _, ok := fenced.Load(l.name); ok {
+		return false
 	}
 	if l.failSince.IsZero() || now.Sub(l.failSince) < l.c.p.staleAfter() {
 		return false

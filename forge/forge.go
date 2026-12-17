@@ -990,7 +990,11 @@ func (c *Client) send(ctx context.Context, o sendOpts) error {
 			sentinel = ErrNotNow
 		}
 		return fmt.Errorf("%w: %s %s: %s", sentinel, o.method, o.path, msg)
-	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+	case resp.StatusCode == http.StatusUnauthorized:
+		// 401 is about OUR TOKEN, on a write as on a read: the forge does not
+		// accept the credential, and re-minting it is the fix.
+		return fmt.Errorf("%w: %s %s: refused (%d)", ErrCredentialRejected, o.method, o.path, resp.StatusCode)
+	case resp.StatusCode == http.StatusForbidden:
 		// A sudoed write the ACTOR may not make lands here. It is the forge
 		// enforcing its own ACL on the human, which is the point of Sudo.
 		return fmt.Errorf("forge: %s %s: refused (%d)", o.method, o.path, resp.StatusCode)

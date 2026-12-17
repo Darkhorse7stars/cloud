@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"hanzo.ai/cloud/k8s"
@@ -20,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	clienttesting "k8s.io/client-go/testing"
 )
@@ -134,8 +137,31 @@ func fakeK8sRaw(objs ...runtime.Object) *k8sClient {
 	// wait. Tests of the async-RBAC race prepend their own SSAR reactor to override
 	// this default (see org_rbac_test.go).
 	allowSSAR(dyn, func() bool { return true })
+	stampJobs(dyn)
 	return &k8sClient{dyn: dyn, imagePrefix: defaultBuildImagePrefix, buildNS: "hanzo", limits: testLimits(), kmsSync: newKMSSyncConfig()}
 }
+
+// stampJobs gives each runner Job created the uid and creation time the API server
+// would, which the fake does not: the registration Secret's owner reference,
+// the reaper's uid precondition and its count of a Job's age read them.
+func stampJobs(dyn *dynamicfake.FakeDynamicClient) {
+	dyn.PrependReactor("create", "jobs", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		obj, ok := a.(clienttesting.CreateAction).GetObject().(*unstructured.Unstructured)
+		if !ok || obj.GetLabels()["hanzo.ai/runner"] == "" {
+			return false, nil, nil
+		}
+		if obj.GetUID() == "" {
+			obj.SetUID(types.UID(fmt.Sprintf("job-%d", jobSerial.Add(1))))
+		}
+		if obj.GetCreationTimestamp().Time.IsZero() {
+			obj.SetCreationTimestamp(metav1.Now())
+		}
+		return false, nil, nil
+	})
+}
+
+// jobSerial numbers the uids stampJobs gives.
+var jobSerial atomic.Int64
 
 // allowSSAR installs a reactor that answers every SelfSubjectAccessReview with
 // status.allowed = allow(). It is the ONE place tests model whether cloud-api's

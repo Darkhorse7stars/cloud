@@ -76,6 +76,7 @@ type state struct {
 	deployGate  inflightGate       // per-org in-flight synchronous-deploy cap (deploy.go, RED LOW L1)
 	resolver    fqdn.Resolver      // custom-domain ownership verification (domains.go); nil ⇒ system resolver
 	tip         tipFunc            // a branch's head commit (tip.go); nil ⇒ the build keeps the branch name
+	demand      demand             // the orgs with a runner waiting for room (capacity.go)
 }
 
 // mounted is the active service so Shutdown can release the store.

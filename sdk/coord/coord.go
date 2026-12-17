@@ -235,6 +235,7 @@ type Coord struct {
 	instance string
 	owner    string // this process, as a loop lease names it: the pod and a nonce
 	key      []byte // signs the live set
+	marks    []byte // signs marks (Mark)
 	secret   []byte // issues the peer certificates
 	root     bool
 	declared int
@@ -318,6 +319,7 @@ func over(b Backend, local *mem, shared bool, cfg Config) *Coord {
 		instance: cfg.Instance,
 		owner:    cfg.Self.ID + "#" + hex.EncodeToString(nonce),
 		key:      derive(cfg.Secret, "hanzo cloud coord member v1"),
+		marks:    derive(cfg.Secret, "hanzo cloud coord mark v1"),
 		secret:   cfg.Secret,
 		root:     cfg.Root,
 		declared: cfg.Declared,

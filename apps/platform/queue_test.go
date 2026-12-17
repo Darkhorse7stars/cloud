@@ -34,10 +34,10 @@ import (
 // A job the forge still holds queued gets a runner, oldest first, on its owner's
 // registration token, asked once a pass. A job that has its runner, a namespace no org
 // owns and a platform no node serves are passed over, and the forge's half of the
-// quota refuses the rest — eight pods, four of them the forge's across every
+// quota refuses the rest — six pods, three of them the forge's across every
 // architecture.
 func TestQueuedStartsWhatTheDeliveriesDidNot(t *testing.T) {
-	s := quotaService(t, runnerQuota(map[string]any{"pods": "8"}))
+	s := quotaService(t, runnerQuota(map[string]any{"pods": "6"}))
 	ctx := context.Background()
 	if _, err := launch(s, ctx, cloud.JobEvent{Org: "hanzo", Provider: "forge", Repo: "hanzoai/gui", ID: 1,
 		Labels: []string{"linux-arm64"}, URL: "https://git.hanzo.ai", Token: "reg"}); err != nil {
@@ -51,9 +51,9 @@ func TestQueuedStartsWhatTheDeliveriesDidNot(t *testing.T) {
 		{2, "hanzo-apps", "chat", "linux-amd64"}, // started
 		{3, "lux", "node", "linux-amd64"},        // non-existent brand alias is not a namespace here
 		{4, "hanzoai", "app", "macos-arm64"},     // a host's job, not a pod's
-		{5, "charts", "app", "linux-amd64"},      // started
-		{6, "hanzoai", "web", "linux-amd64"},     // started, and the forge's half is full
-		{7, "hanzoai", "site", "linux-amd64"},    // refused: the rest is GitHub's
+		{5, "charts", "app", "linux-amd64"},      // started, and the forge's half is full
+		{6, "hanzoai", "web", "linux-amd64"},     // refused: the rest is GitHub's
+		{7, "hanzoai", "site", "linux-amd64"},    // waits behind it in its lane
 	}
 	tokens := map[string]int{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -80,8 +80,8 @@ func TestQueuedStartsWhatTheDeliveriesDidNot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if n := queued(s, ctx, fc.Machine()); n != 3 {
-		t.Fatalf("started %d, want 3", n)
+	if n := queued(s, ctx, fc.Machine()); n != 2 {
+		t.Fatalf("started %d, want 2", n)
 	}
 	list, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -92,7 +92,7 @@ func TestQueuedStartsWhatTheDeliveriesDidNot(t *testing.T) {
 		names = append(names, j.GetName())
 	}
 	slices.Sort(names)
-	if want := []string{"runner-factory-app-5", "runner-factory-chat-2", "runner-factory-gui-1", "runner-factory-web-6"}; !slices.Equal(names, want) {
+	if want := []string{"runner-factory-app-5", "runner-factory-chat-2", "runner-factory-gui-1"}; !slices.Equal(names, want) {
 		t.Fatalf("runners %v, want %v", names, want)
 	}
 	// Each runner registers with its owner's token, never the site's: a runner of
@@ -100,8 +100,8 @@ func TestQueuedStartsWhatTheDeliveriesDidNot(t *testing.T) {
 	if want := map[string]int{"hanzoai": 1, "hanzo-apps": 1, "charts": 1}; !maps.Equal(tokens, want) {
 		t.Fatalf("registration tokens asked %v, want %v: one per owner for the pass", tokens, want)
 	}
-	for name, owner := range map[string]string{"runner-factory-chat-2": "hanzo-apps", "runner-factory-app-5": "charts", "runner-factory-web-6": "hanzoai"} {
-		sec, err := s.State.k8s.dyn.Resource(secretsGVR).Namespace("hanzo").Get(ctx, name, metav1.GetOptions{})
+	for name, owner := range map[string]string{"runner-factory-chat-2": "hanzo-apps", "runner-factory-app-5": "charts"} {
+		sec, err := s.State.k8s.dyn.Resource(secretsGVR).Namespace("hanzo").Get(ctx, registrationSecret(t, s, name), metav1.GetOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -130,7 +130,7 @@ func TestAFullArm64NodeDoesNotHoldBackAnAmd64Job(t *testing.T) {
 	ctx := context.Background()
 	// dgx: 117.7Gi, 80% of it for runners, a 24Gi microVM a runner.
 	for id := int64(1); id <= 3; id++ {
-		if _, err := launch(s, ctx, cloud.JobEvent{Org: "hanzo", Provider: "github", Repo: "hanzoai/gui", ID: id,
+		if _, err := launch(s, ctx, cloud.JobEvent{Org: "acme", Provider: "github", Repo: "acme/gui", ID: id,
 			Labels: []string{"linux-arm64"}, Token: "jit"}); err != nil {
 			t.Fatalf("arm64 runner %d of 3: %v", id, err)
 		}
@@ -413,22 +413,26 @@ func TestReconcileGitHubReclaimsASpentRunner(t *testing.T) {
 	})
 }
 
-// A REPOSITORY WITH A HUNDRED JOBS WAITING DOES NOT HOLD EVERY SLOT AHEAD OF ONE WITH A SINGLE JOB.
+// A POOL WITH A HUNDRED JOBS WAITING DOES NOT HOLD EVERY SLOT AHEAD OF ONE WITH A SINGLE JOB.
 // The queue arrives oldest first, and cloud's pipeline queues seventeen jobs a push: platform's one
-// deploy job, newest of all, waited behind every one of them.
-func TestTheForgeQueueIsServedARepositoryAtATime(t *testing.T) {
+// deploy job, newest of all, waited behind every one of them. A runner takes its owner's oldest job
+// its labels cover, of any repository, so the pool — owner and labels — is what takes turns.
+func TestTheForgeQueueIsServedAPoolAtATime(t *testing.T) {
+	ci, deploy := []string{"linux-amd64"}, []string{"deploy-linux-amd64"}
 	var jobs []forge.Job
 	for id := int64(1); id <= 4; id++ {
-		jobs = append(jobs, forge.Job{ID: id, Owner: "hanzo-inc", Repo: "cloud"})
+		jobs = append(jobs, forge.Job{ID: id, Owner: "hanzo-inc", Repo: "cloud", Labels: ci})
 	}
-	jobs = append(jobs, forge.Job{ID: 5, Owner: "hanzo-inc", Repo: "platform"}, forge.Job{ID: 6, Owner: "hanzoai", Repo: "cli"}, forge.Job{ID: 7, Owner: "hanzoai", Repo: "cli"})
+	jobs = append(jobs, forge.Job{ID: 5, Owner: "hanzo-inc", Repo: "platform", Labels: deploy},
+		forge.Job{ID: 6, Owner: "hanzoai", Repo: "cli", Labels: ci}, forge.Job{ID: 7, Owner: "hanzoai", Repo: "cli", Labels: ci},
+		forge.Job{ID: 8, Owner: "hanzo-inc", Repo: "web", Labels: ci})
 
 	var got []int64
 	for _, j := range fairOrder(jobs) {
 		got = append(got, j.ID)
 	}
-	if want := []int64{1, 5, 6, 2, 7, 3, 4}; !slices.Equal(got, want) {
-		t.Fatalf("order %v, want %v: each repository's oldest job, then each one's next", got, want)
+	if want := []int64{1, 5, 6, 2, 7, 3, 4, 8}; !slices.Equal(got, want) {
+		t.Fatalf("order %v, want %v: each pool's oldest job, then each one's next; hanzo-inc/web is cloud's pool", got, want)
 	}
 	if len(fairOrder(nil)) != 0 {
 		t.Fatal("an empty queue is not empty")
@@ -520,5 +524,53 @@ func TestDrainDoesNotSpamWarningsWhenForgeTokenIsUnconfigured(t *testing.T) {
 	logs = buf.String()
 	if !strings.Contains(logs, "runner queue: no forge client") {
 		t.Fatalf("transient KMS outage must warn 'runner queue: no forge client', got:\n%s", logs)
+	}
+}
+
+// queueForge is a forge whose queue holds jobs, each {owner, repo, label}, and
+// that gives every owner a registration.
+func queueForge(t *testing.T, jobs [][3]string) *forge.Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if owner, ok := ownerToken(r); ok {
+			_ = json.NewEncoder(w).Encode(map[string]any{"token": "reg-" + owner})
+			return
+		}
+		if r.Method+" "+r.URL.Path != "GET /v1/admin/actions/jobs" {
+			http.NotFound(w, r)
+			return
+		}
+		out := []map[string]any{}
+		for i, j := range jobs {
+			out = append(out, map[string]any{"id": 10 + i, "labels": []string{j[2]},
+				"url": fmt.Sprintf("https://git.hanzo.ai/v1/repos/%s/%s/actions/jobs/%d", j[0], j[1], 10+i)})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jobs": out, "total_count": len(out)})
+	}))
+	t.Cleanup(srv.Close)
+	fc, err := forge.New(srv.URL, "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fc.Machine()
+}
+
+// A share refused in one lane holds back the org's jobs in that lane alone:
+// its job in a lane where no other org contends still starts.
+func TestAShareRefusalHoldsOnlyItsLane(t *testing.T) {
+	s := liveService(t)
+	ctx := context.Background()
+	for i, l := range []string{"linux-arm64", "linux-arm64", "linux-amd64"} {
+		if _, err := launch(s, ctx, cloud.JobEvent{Org: "hanzo", Provider: "github", Repo: "hanzoai/gui", ID: int64(100 + i),
+			Labels: []string{l}, Token: "jit"}); err != nil {
+			t.Fatalf("hanzo runner %d: %v", i, err)
+		}
+	}
+	s.State.demand.wait("lux", "amd64", time.Now()) // lux waits for amd64 nodes only
+	if started := queued(s, ctx, queueForge(t, [][3]string{{"hanzoai", "cli", "linux-amd64"}, {"hanzoai", "cli", "linux-arm64"}})); started != 1 {
+		t.Fatalf("started %d, want hanzo's arm64 job, whose lane lux does not contend", started)
+	}
+	if _, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(ctx, "runner-factory-cli-11", metav1.GetOptions{}); err != nil {
+		t.Fatalf("hanzo's arm64 forge job has no runner: %v", err)
 	}
 }

@@ -7,10 +7,12 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk"
+	mintid "hanzo.ai/cloud/sdk/mint"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -67,6 +69,9 @@ const (
 	runnerFetchIntervalMax = "15s"
 	// runnerTTL keeps a finished Job for its log, then lets it go.
 	runnerTTL = int64(600)
+	// cleanupTimeout bounds the delete of a Job a launch made and could not
+	// finish, which runs past the launch's own context.
+	cleanupTimeout = 30 * time.Second
 )
 
 // safeLabel is what a runner label or a repository segment may be. It is an
@@ -193,64 +198,129 @@ func registration(name, secret string) map[string]any {
 // ephemeral runner takes, not the registration.
 const runnerState = "/data"
 
-// registerScript registers a forge runner for one job, as an ephemeral runner,
-// and leaves its state file in runnerState.
-const registerScript = `exec git-runner register --no-interactive --ephemeral --instance "$GIT_RUNNER_URL" --token "$GIT_RUNNER_TOKEN" --name "$RUNNER_NAME" --labels "$RUNNER_LABELS"`
+// unsent is a shell case pattern matching what git-runner prints when its call
+// of op failed before it left the pod: zip's transport failure, "zip: call <op>
+// at <host>: ", on a name that did not resolve ("lookup") or a connection that
+// was never made ("error when dialing", "dial tcp"). An answer the forge gave,
+// or one that never came after the request was sent ("error when reading
+// response headers: read tcp ...: i/o timeout"), does not match: the forge may
+// have acted on that request, so it is not sent again.
+func unsent(op string) string {
+	at := `*"zip: call ` + op + ` at "*": `
+	return at + `lookup "* | ` + at + `error when dialing "* | ` + at + `dial tcp"*`
+}
 
-// daemonScript runs a registered forge runner for its one job. A job runs as the
-// daemon's children, so ten minutes with none is a runner with nothing left to
-// do — the job went to another runner, or its task ended and the forge dropped
-// the ephemeral registration — and it exits rather than poll until the deadline.
-const daemonScript = `git-runner daemon --once &
-daemon=$!
-( idle=0
-  while kill -0 "$daemon" 2>/dev/null; do
-    sleep 30
-    if pgrep -P "$daemon" >/dev/null 2>&1; then idle=0; else idle=$((idle + 30)); fi
-    [ "$idle" -lt 600 ] || kill "$daemon" 2>/dev/null
-  done
-) &
-wait "$daemon"`
+// registerScript registers a forge runner for one job, as an ephemeral runner,
+// and leaves its state file in runnerState. It runs at the pod's first moment,
+// when a microVM's network may not answer yet, and the pod is never restarted:
+// so a register that never left the pod (unsent) is sent again, six times in
+// all, 2, 4, 6, 8 and 10 s apart. Anything else fails at once. What register
+// prints is printed as it is; the script prints the token nowhere.
+var registerScript = `try=1
+while :; do
+  if out=$(git-runner register --no-interactive --ephemeral --instance "$GIT_RUNNER_URL" --token "$GIT_RUNNER_TOKEN" --name "$RUNNER_NAME" --labels "$RUNNER_LABELS" 2>&1); then
+    printf '%s\n' "$out"
+    exit 0
+  fi
+  printf '%s\n' "$out" >&2
+  case $out in
+  ` + unsent("post_runner_register") + `) ;;
+  *) exit 1 ;;
+  esac
+  [ "$try" -lt 6 ] || exit 1
+  printf 'register: the forge was not reached (try %d of 6); again in %ds\n' "$try" $((2 * try)) >&2
+  sleep $((2 * try))
+  try=$((try + 1))
+done`
+
+// daemonScript runs a registered forge runner for its one job. The daemon first
+// declares the runner to the forge, and a declare that never left the pod
+// (unsent) ends it before it asks for work: the daemon is run again, as register
+// is, six times in all, 2, 4, 6, 8 and 10 s apart. What it prints passes through
+// a reader that notes such a declare. A job runs as the daemon's children, so ten
+// minutes with none is a runner with nothing left to do — the job went to
+// another runner, or its task ended and the forge dropped the ephemeral
+// registration — and it exits rather than poll until the deadline.
+var daemonScript = `dir=$(mktemp -d) && mkfifo "$dir/out" || exit 1
+trap 'rm -rf "$dir"' EXIT
+try=1
+while :; do
+  rm -f "$dir/unsent"
+  ( while IFS= read -r line || [ -n "$line" ]; do
+      printf '%s\n' "$line"
+      case $line in
+      ` + unsent("post_runner_declare") + `) : > "$dir/unsent" ;;
+      esac
+    done < "$dir/out" ) &
+  reader=$!
+  git-runner daemon --once > "$dir/out" 2>&1 &
+  daemon=$!
+  ( idle=0
+    while kill -0 "$daemon" 2>/dev/null; do
+      sleep 30
+      if pgrep -P "$daemon" >/dev/null 2>&1; then idle=0; else idle=$((idle + 30)); fi
+      [ "$idle" -lt 600 ] || kill "$daemon"
+    done
+  ) >/dev/null 2>&1 &
+  wait "$daemon"
+  rc=$?
+  [ "$rc" -ne 0 ] || exit 0
+  n=0
+  while kill -0 "$reader" 2>/dev/null && [ "$n" -lt 5 ]; do sleep 1; n=$((n + 1)); done
+  [ -e "$dir/unsent" ] && [ "$try" -lt 6 ] || exit "$rc"
+  printf 'daemon: the forge was not reached to declare (try %d of 6); again in %ds\n' "$try" $((2 * try)) >&2
+  sleep $((2 * try))
+  try=$((try + 1))
+done`
 
 // registerContainer is a forge runner's init container: the only place its
-// registration token reaches. The token registers runners for every job of its
-// owner, and a job's steps run as the daemon's children under the daemon's user.
-// So the token is read here, the runner registered, and this container exits
-// before the job's container starts, which runs the daemon from the state file
-// alone.
-func registerContainer(image, name, url, labels string) map[string]any {
+// registration token, in Secret secret, reaches. The token registers runners for
+// every job of its owner, and a job's steps run as the daemon's children under
+// the daemon's user. So the token is read here, the runner registered, and this
+// container exits before the job's container starts, which runs the daemon from
+// the state file alone.
+func registerContainer(image, name, secret, url, labels string) map[string]any {
 	return map[string]any{
 		"name":    "register",
 		"image":   image,
 		"command": []any{"/bin/sh", "-c", registerScript},
 		"env": []any{
 			map[string]any{"name": "GIT_RUNNER_URL", "value": url},
-			registration("GIT_RUNNER_TOKEN", name),
+			registration("GIT_RUNNER_TOKEN", secret),
 			map[string]any{"name": "RUNNER_NAME", "value": name},
 			map[string]any{"name": "RUNNER_LABELS", "value": labels},
 			map[string]any{"name": "GIT_TERMINAL_PROMPT", "value": "0"},
+			// A register the forge answered late is not sent again (unsent), so it
+			// waits as long as the daemon's calls do.
+			map[string]any{"name": "RUNNER_FETCH_TIMEOUT", "value": runnerFetchTimeout},
 		},
+		"workingDir":      runnerState,
 		"volumeMounts":    []any{map[string]any{"name": "state", "mountPath": runnerState}},
 		"securityContext": hardenedContainerSecurityContext(runnerUID, runnerGID),
-		"resources": map[string]any{
-			"requests": map[string]any{"cpu": "100m", "memory": "64Mi", "ephemeral-storage": "16Mi"},
-			"limits":   map[string]any{"cpu": "1", "memory": "256Mi", "ephemeral-storage": "64Mi"},
-		},
 	}
 }
 
-// runnerSecret writes the registration beside its Job. It is created after the
-// Job, because the owner reference needs the Job's uid; a pod that starts first
-// waits in CreateContainerConfigError and the kubelet retries once it exists. A
-// Secret of the name already there is a former runner's, whose Job is gone and
-// whose Secret the garbage collector has not reached yet: it is deleted and the
-// new one made, which needs no grant to update a Secret.
-func runnerSecret(ctx context.Context, k *k8sClient, ns string, job *unstructured.Unstructured, token string) error {
+// registerShape is the register container's requests and limits under the
+// namespace's LimitRange: its min raises both and its max holds the limits, and
+// a maxLimitRequestRatio raises the requests, as it does a runner's (size), so
+// the pod is admitted wherever a GitHub runner's is.
+func registerShape(b bounds) shape {
+	lim := amount{1000, 256 * mi, 64 * mi}.max(b.min).min(b.max)
+	req := amount{100, 64 * mi, 16 * mi}.max(b.min).max(b.least(lim)).min(lim)
+	return shape{req: req, lim: lim}
+}
+
+// runnerSecret writes the registration beside its Job, as Secret name. It is
+// created after the Job, because the owner reference needs the Job's uid; a pod
+// that starts first waits in CreateContainerConfigError and the kubelet retries
+// once it exists. The name is the Job's own (registrationName), so a former
+// runner's Secret the garbage collector has not reached yet is never this one.
+func runnerSecret(ctx context.Context, k *k8sClient, ns, name string, job *unstructured.Unstructured, token string) error {
 	secret := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "v1",
 		"kind":       "Secret",
 		"metadata": map[string]any{
-			"name":      job.GetName(),
+			"name":      name,
 			"namespace": ns,
 			"labels":    map[string]any{"hanzo.ai/managed-by": "platform"},
 			"ownerReferences": []any{map[string]any{
@@ -262,18 +332,15 @@ func runnerSecret(ctx context.Context, k *k8sClient, ns string, job *unstructure
 		"type":       "Opaque",
 		"stringData": map[string]any{"token": token},
 	}}
-	_, err := k.dyn.Resource(secretsGVR).Namespace(ns).Create(ctx, secret, metav1.CreateOptions{})
-	if apierrors.IsAlreadyExists(err) {
-		err = k.dyn.Resource(secretsGVR).Namespace(ns).Delete(ctx, job.GetName(), metav1.DeleteOptions{})
-		if err == nil || apierrors.IsNotFound(err) {
-			_, err = k.dyn.Resource(secretsGVR).Namespace(ns).Create(ctx, secret, metav1.CreateOptions{})
-		}
-	}
-	if err != nil {
+	if _, err := k.dyn.Resource(secretsGVR).Namespace(ns).Create(ctx, secret, metav1.CreateOptions{}); err != nil {
 		return fmt.Errorf("runner: registration secret: %w", err)
 	}
 	return nil
 }
+
+// registrationName is the name of runner Job name's registration Secret: the
+// Job's name and a random part, one Secret to one Job.
+func registrationName(name string) string { return strings.ReplaceAll(mintid.ID(name), "_", "-") }
 
 // launch creates the Job for one queued workflow job and answers its name.
 func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (string, error) {
@@ -306,6 +373,7 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 		return "", fmt.Errorf("runner: no registration for the job")
 	}
 	name := cloud.RunnerName(ev.Provider, repo, ev.ID, ev.Try)
+	secret := registrationName(name)
 	var env []any
 	var register map[string]any // a forge runner's init container
 	switch ev.Provider {
@@ -317,7 +385,7 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 		for i, l := range ev.Labels {
 			labels[i] = l + ":host"
 		}
-		register = registerContainer(image, name, ev.URL, strings.Join(labels, ","))
+		register = registerContainer(image, name, secret, ev.URL, strings.Join(labels, ","))
 		env = []any{
 			map[string]any{"name": "GIT_TERMINAL_PROMPT", "value": "0"},
 			// A forge that answers a poll after the runner stopped waiting has already assigned
@@ -329,7 +397,7 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 		}
 	case "github":
 		env = []any{
-			registration("RUNNER_JITCONFIG", name),
+			registration("RUNNER_JITCONFIG", secret),
 			map[string]any{"name": "GIT_TERMINAL_PROMPT", "value": "0"},
 		}
 	default:
@@ -342,19 +410,25 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 	}
 	// One delivery becomes one runner, and a runner's memory is its node's, so a
 	// runner starts only where the namespace's quota and a node's room hold it
-	// (capacity.go). A refused job stays queued, and the queue loop starts it once
-	// room frees.
+	// (capacity.go), and one launch at a time decides that (admitting). A refused
+	// job stays queued, and the queue loop starts it once room frees.
 	nd := need{arch: arch, accel: runnerAccel(ev.Labels)}
 	priority := runnerPriority(ev.Org, ev.Labels)
 	work := workload(ev.Provider, ev.Repo, ev.Labels)
-	pick, v, err := admitRunner(s, ctx, ns, ev, nd, priority, work)
-	if err != nil {
-		s.Log.Info("runner deferred", "org", ev.Org, "provider", ev.Provider, "repo", ev.Repo, "job", ev.ID, "err", err)
-		return "", err
-	}
 	var tolerations []any
 	for _, t := range runnerTolerations() {
 		tolerations = append(tolerations, t.render())
+	}
+	annotations := map[string]any{
+		"cluster-autoscaler.kubernetes.io/safe-to-evict": "false",
+		workloadAnnotation: work,
+		orgAnnotation:      ev.Org,
+	}
+	container := map[string]any{
+		"name":            "runner",
+		"image":           image,
+		"env":             env,
+		"securityContext": hardenedContainerSecurityContext(runnerUID, runnerGID),
 	}
 	job := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "batch/v1",
@@ -385,13 +459,8 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 				// The workload, org and arch are what the usage sampler records the
 				// runner's peak under (usage.go).
 				"metadata": map[string]any{
-					"labels": map[string]any{"hanzo.ai/runner": ev.Provider},
-					"annotations": map[string]any{
-						"cluster-autoscaler.kubernetes.io/safe-to-evict": "false",
-						workloadAnnotation: work,
-						orgAnnotation:      ev.Org,
-						archAnnotation:     pick.arch,
-					},
+					"labels":      map[string]any{"hanzo.ai/runner": ev.Provider},
+					"annotations": annotations,
 				},
 				"spec": map[string]any{
 					"restartPolicy":                "Never",
@@ -407,15 +476,7 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 						map[string]any{"name": ghcrPullSecret},
 						map[string]any{"name": ociPullSecret},
 					},
-					"containers": []any{map[string]any{
-						"name":            "runner",
-						"image":           image,
-						"env":             env,
-						"securityContext": hardenedContainerSecurityContext(runnerUID, runnerGID),
-						// The request is what the workload used before and the limit what
-						// the namespace and the node allow (capacity.go size).
-						"resources": pick.shape.resources(),
-					}},
+					"containers": []any{container},
 				},
 			},
 		},
@@ -424,44 +485,84 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 	if register != nil {
 		pod["initContainers"] = []any{register}
 		pod["volumes"] = []any{map[string]any{"name": "state", "emptyDir": map[string]any{"sizeLimit": "64Mi"}}}
-		runner := pod["containers"].([]any)[0].(map[string]any)
-		runner["command"] = []any{"/usr/bin/tini", "--", "/bin/sh", "-c", daemonScript}
-		runner["volumeMounts"] = []any{map[string]any{"name": "state", "mountPath": runnerState}}
+		container["command"] = []any{"/usr/bin/tini", "--", "/bin/sh", "-c", daemonScript}
+		container["workingDir"] = runnerState
+		container["volumeMounts"] = []any{map[string]any{"name": "state", "mountPath": runnerState}}
 	}
 	selector := map[string]any{microVMNodeLabel: "true"}
 	if arch != "" {
 		selector["kubernetes.io/arch"] = arch
 	}
 	pod["nodeSelector"] = selector
-	pin(pod, pick.node)
-	k8s.AvoidPressure(pod)
-	created, err := k.dyn.Resource(jobsGVR).Namespace(ns).Create(ctx, job, metav1.CreateOptions{})
+	// An org's launch counts as its demand while it runs, and as its waiting
+	// when refused for room, on the architecture the refusal binds it to
+	// (waitsOn, view.share). A deploy runner is the platform's: it holds no
+	// org's share and is no org's demand.
+	deploy := priority == deployPriorityClass
+	if !deploy {
+		defer s.State.demand.enter(ev.Org)()
+	}
+	err = admitting(s, ctx, func(ctx context.Context) error {
+		pick, v, err := admitRunner(s, ctx, ns, ev, nd, priority, work)
+		if err != nil {
+			return err
+		}
+		annotations[archAnnotation] = pick.arch
+		// The request is what the workload used before and the limit what the
+		// namespace and the node allow (capacity.go size).
+		container["resources"] = pick.shape.resources()
+		if register != nil {
+			register["resources"] = registerShape(v.bounds).resources()
+		}
+		pin(pod, pick.node)
+		k8s.AvoidPressure(pod)
+		// The lease is asked again as the Job is made: a process that stalled
+		// since it read the cluster may have lost it to one admitting now.
+		if err := s.Coord.Lead(queueLease).Hold(ctx); err != nil {
+			return fmt.Errorf("%w: runners are admitted by the replica that holds %s", errElsewhere, queueLease)
+		}
+		created, err := k.dyn.Resource(jobsGVR).Namespace(ns).Create(ctx, job, metav1.CreateOptions{})
+		if err != nil {
+			// A quota on Jobs themselves (count/jobs.batch) refuses here, and is
+			// capacity like any other: the job waits its turn.
+			if apierrors.IsForbidden(err) && strings.Contains(err.Error(), "exceeded quota") {
+				return fmt.Errorf("%w: %v", errTooManyRunners, err)
+			}
+			return err
+		}
+		if err := runnerSecret(ctx, k, ns, secret, created, ev.Token); err != nil {
+			// A Job without its registration would start a runner that cannot
+			// register; it goes, and with it the name a later launch needs. ctx
+			// may be what ended (the lease lost, the caller gone), so the delete
+			// runs on its own; a Job it cannot delete is reaped (stranded).
+			dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+			defer cancel()
+			if derr := deleteJob(dctx, k, ns, name, created.GetUID()); derr != nil {
+				s.Log.Error("runner: Job without its registration not deleted", "runner", name, "err", derr)
+			}
+			return err
+		}
+		if !deploy {
+			s.State.demand.serve(ev.Org, pick.arch, time.Now())
+		}
+		// The runner takes the oldest job of its pool its labels cover, which may
+		// be another repository's than the one that queued it.
+		s.Log.Info("runner launched", "org", ev.Org, "provider", ev.Provider, "repo", ev.Repo, "queued", ev.ID, "name", name,
+			"workload", work, "node", pick.node, "arch", pick.arch, "accelerator", nd.accel, "priority", priority,
+			"cpu", milli(pick.shape.req.cpu), "memory", binary(pick.shape.req.mem),
+			"cpu_limit", milli(pick.shape.lim.cpu), "memory_limit", binary(pick.shape.lim.mem),
+			"sized_by_runs", pick.runs, "score", fmt.Sprintf("%.3f", pick.score), "metrics", v.metrics,
+			"limit_clamped_by", pick.clamped)
+		return nil
+	})
 	if err != nil {
-		// A quota on Jobs themselves (count/jobs.batch) refuses here, and is
-		// capacity like any other: the job waits its turn.
-		if apierrors.IsForbidden(err) && strings.Contains(err.Error(), "exceeded quota") {
-			return "", fmt.Errorf("%w: %v", errTooManyRunners, err)
+		if errors.Is(err, errTooManyRunners) {
+			if !deploy {
+				waits(s, ctx, ev.Org, waitsOn(err, arch))
+			}
+			s.Log.Info("runner deferred", "org", ev.Org, "provider", ev.Provider, "repo", ev.Repo, "queued", ev.ID, "err", err)
 		}
 		return "", err
 	}
-	if err := runnerSecret(ctx, k, ns, created, ev.Token); err != nil {
-		// A Job without its registration would start a runner that cannot
-		// register; it goes, and with it the name a later launch needs.
-		background, uid := metav1.DeletePropagationBackground, created.GetUID()
-		opts := metav1.DeleteOptions{PropagationPolicy: &background}
-		if uid != "" {
-			opts.Preconditions = &metav1.Preconditions{UID: &uid}
-		}
-		if derr := k.dyn.Resource(jobsGVR).Namespace(ns).Delete(ctx, name, opts); derr != nil && !apierrors.IsNotFound(derr) {
-			s.Log.Error("runner: Job without its registration not deleted", "runner", name, "err", derr)
-		}
-		return "", err
-	}
-	s.Log.Info("runner launched", "org", ev.Org, "provider", ev.Provider, "repo", ev.Repo, "job", ev.ID, "name", name,
-		"workload", work, "node", pick.node, "arch", pick.arch, "accelerator", nd.accel, "priority", priority,
-		"cpu", milli(pick.shape.req.cpu), "memory", binary(pick.shape.req.mem),
-		"cpu_limit", milli(pick.shape.lim.cpu), "memory_limit", binary(pick.shape.lim.mem),
-		"sized_by_runs", pick.runs, "score", fmt.Sprintf("%.3f", pick.score), "metrics", v.metrics,
-		"limit_clamped_by", pick.clamped)
 	return name, nil
 }

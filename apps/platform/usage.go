@@ -6,16 +6,25 @@ package platform
 // While a runner pod runs, its usage is read from metrics.k8s.io every
 // usageInterval; when the pod ends, its mean CPU, peak CPU and peak memory are
 // written to platform_runner_usage under its org, workload and architecture,
-// once. A runner killed for memory is recorded as having peaked at its limit,
-// which a reading every usageInterval would not show, so its next runner's
-// limit grows past it. One replica samples at a time. A cluster that serves no
-// metrics API records nothing, and every runner asks the baseline.
+// once, each held to the pod's limits. A runner the kubelet reports OOMKilled is
+// recorded as having peaked at its limit, which a reading every usageInterval
+// would not show, so its next runner's limit grows past it — also when it was
+// killed before its first reading. One replica samples at a time, and records
+// only the runs it saw from their start. A cluster that serves no metrics API
+// records nothing, and every runner asks the baseline.
+//
+// A microVM's guest has the pod's memory limit and the runtime's overhead, and
+// its own kernel may kill the job's process for memory before the pod's cgroup
+// limit is reached. The kubelet then reports the container's exit (137, Error),
+// not OOMKilled, as it does for preemption and the Job's deadline, so such a run
+// is recorded at its sampled peak, not its limit.
 
 import (
 	"context"
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -43,26 +52,37 @@ const (
 var metricsAbsentLog atomic.Bool
 
 // runUsage samples the runners while this replica holds the loop. A replica that
-// loses it forgets what it saw, so a run it saw only part of is never recorded.
+// loses it forgets what it saw; one that takes it records no run that started
+// before it did (since), whose early peak it never read — only its kill for
+// memory.
 func runUsage(s *cloud.Service[state], ctx context.Context) {
 	lead := s.Coord.Lead("platform:usage")
 	t := time.NewTicker(usageInterval)
 	defer t.Stop()
 	seen := map[string]*trace{}
+	var since time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := lead.Do(ctx, func(ctx context.Context) { sample(s, ctx, seen) }); err != nil {
+			err := lead.Do(ctx, func(ctx context.Context) {
+				if since.IsZero() {
+					since = time.Now()
+				}
+				sample(s, ctx, seen, since)
+			})
+			if err != nil {
 				clear(seen)
+				since = time.Time{}
 			}
 		}
 	}
 }
 
-// sample reads the runner pods and their usage once, and records the runs that ended.
-func sample(s *cloud.Service[state], ctx context.Context, seen map[string]*trace) {
+// sample reads the runner pods and their usage once, and records the runs that
+// ended. A pod that started before since is followed in part.
+func sample(s *cloud.Service[state], ctx context.Context, seen map[string]*trace, since time.Time) {
 	k := s.State.k8s
 	ns, err := ownNamespace()
 	if err != nil || k.ready() != nil {
@@ -97,9 +117,13 @@ func sample(s *cloud.Service[state], ctx context.Context, seen map[string]*trace
 		p := &pods.Items[i]
 		a := p.GetAnnotations()
 		phase, _, _ := unstructured.NestedString(p.Object, "status", "phase")
+		started, _, _ := unstructured.NestedString(p.Object, "status", "startTime")
+		at, err := time.Parse(time.RFC3339, started)
+		spec, _, _ := unstructured.NestedMap(p.Object, "spec")
 		live = append(live, sampled{
 			name: p.GetName(), org: a[orgAnnotation], workload: a[workloadAnnotation], arch: a[archAnnotation],
 			running: phase != "Succeeded" && phase != "Failed", oom: killedAt(p.Object),
+			partial: err == nil && at.Before(since), lim: podLimit(spec), req: podRequest(spec),
 		})
 	}
 	now := time.Now()
@@ -116,23 +140,23 @@ func sample(s *cloud.Service[state], ctx context.Context, seen map[string]*trace
 // sampled is one runner pod as a sampling pass reads it.
 type sampled struct {
 	name, org, workload, arch string
-	running                   bool  // not yet Succeeded or Failed
-	oom                       int64 // its memory limit, when a container was killed for memory; else 0
+	running                   bool   // not yet Succeeded or Failed
+	oom                       int64  // its memory limit, when a container was killed for memory; else 0
+	partial                   bool   // it started before this replica sampled
+	lim, req                  amount // what it may hold (podLimit) and what it asked (podRequest)
 }
 
-// killedAt is the memory limit of a pod whose container was killed for memory
-// — terminated OOMKilled, or with exit code 137, the SIGKILL a microVM's
-// guest kernel answers memory exhaustion with — and 0 for any other pod.
+// killedAt is the memory limit of a pod whose container the kubelet reports
+// killed for memory — terminated OOMKilled — and 0 for any other pod. Exit 137
+// alone is any SIGKILL: preemption, the Job's deadline, a guest kernel's.
 func killedAt(pod map[string]any) int64 {
 	statuses, _, _ := unstructured.NestedSlice(pod, "status", "containerStatuses")
 	for _, st := range statuses {
 		m, _ := st.(map[string]any)
 		for _, state := range []string{"state", "lastState"} {
-			reason, _, _ := unstructured.NestedString(m, state, "terminated", "reason")
-			code, _, _ := unstructured.NestedInt64(m, state, "terminated", "exitCode")
-			if reason == "OOMKilled" || code == 137 {
+			if reason, _, _ := unstructured.NestedString(m, state, "terminated", "reason"); reason == "OOMKilled" {
 				spec, _, _ := unstructured.NestedMap(pod, "spec")
-				return podMemLimit(spec)
+				return podLimit(spec).mem
 			}
 		}
 	}
@@ -140,11 +164,13 @@ func killedAt(pod map[string]any) int64 {
 }
 
 // trace is what one runner pod's samples have shown so far: CPU summed over
-// samples and at its peak, and memory at its peak.
+// samples and at its peak, and memory at its peak. A partial trace began after
+// its pod did; a done one was recorded, and is kept until its pod is gone.
 type trace struct {
 	org, workload, arch string
 	cpu, cpuPeak, mem   int64
 	samples             int64
+	partial, done       bool
 }
 
 // record is one finished runner's usage, as the table keeps it: mean and peak
@@ -156,43 +182,73 @@ type record struct {
 }
 
 // fold adds one pass's usage to seen and answers the runs that ended — a pod
-// that finished or is gone — each once, forgetting it. A pod that carries no
-// workload (a runner made before sizing) is not followed.
+// that finished or is gone — each once. A reading past the pod's limits counts
+// at them. A pod killed for memory is a run that peaked at its limit, read or
+// not; a run followed only in part is otherwise not answered. A pod that
+// carries no workload (a runner made before sizing) is not followed.
 func fold(seen map[string]*trace, pods []sampled, usage map[string]amount) []record {
-	running := map[string]bool{}
+	listed := map[string]bool{}
+	var out []record
+	end := func(name string, o *trace) {
+		if o.done || o.partial {
+			return
+		}
+		o.done = true
+		r := record{org: o.org, workload: o.workload, arch: o.arch, pod: name, cpu: o.cpu, cpuPeak: o.cpuPeak, mem: o.mem, samples: o.samples}
+		if o.samples > 0 {
+			r.cpu = o.cpu / o.samples
+		}
+		out = append(out, r)
+	}
 	for _, p := range pods {
-		if o := seen[p.name]; o != nil && p.oom > 0 {
-			o.mem = max(o.mem, p.oom)
-		}
-		if !p.running || p.workload == "" || p.org == "" {
-			continue
-		}
-		running[p.name] = true
-		u, ok := usage[p.name]
-		if !ok {
+		listed[p.name] = true
+		if p.workload == "" || p.org == "" {
 			continue
 		}
 		o := seen[p.name]
+		u, read := usage[p.name]
+		read = read && p.running
 		if o == nil {
-			o = &trace{org: p.org, workload: p.workload, arch: p.arch}
+			switch {
+			case read:
+				o = &trace{org: p.org, workload: p.workload, arch: p.arch, partial: p.partial}
+			case p.oom > 0:
+				// Killed before its first reading: what it asked is all that is
+				// known of its CPU.
+				o = &trace{org: p.org, workload: p.workload, arch: p.arch, cpu: p.req.cpu, cpuPeak: p.req.cpu}
+			default:
+				continue
+			}
 			seen[p.name] = o
+		}
+		if p.oom > 0 {
+			o.mem, o.partial = max(o.mem, p.oom), false
+		}
+		if !p.running {
+			end(p.name, o)
+			continue
+		}
+		if !read {
+			continue
+		}
+		if p.lim.cpu > 0 {
+			u.cpu = min(u.cpu, p.lim.cpu)
+		}
+		if p.lim.mem > 0 {
+			u.mem = min(u.mem, p.lim.mem)
 		}
 		o.cpu += u.cpu
 		o.cpuPeak, o.mem = max(o.cpuPeak, u.cpu), max(o.mem, u.mem)
 		o.samples++
 	}
-	var out []record
 	for _, name := range slices.Sorted(maps.Keys(seen)) {
-		if running[name] {
+		if listed[name] {
 			continue
 		}
-		o := seen[name]
-		out = append(out, record{
-			org: o.org, workload: o.workload, arch: o.arch, pod: name,
-			cpu: o.cpu / o.samples, cpuPeak: o.cpuPeak, mem: o.mem, samples: o.samples,
-		})
+		end(name, seen[name])
 		delete(seen, name)
 	}
+	slices.SortFunc(out, func(a, b record) int { return strings.Compare(a.pod, b.pod) })
 	return out
 }
 

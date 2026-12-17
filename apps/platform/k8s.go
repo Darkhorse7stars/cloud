@@ -2367,8 +2367,10 @@ func (k *k8sClient) waitForJob(ctx context.Context, jobName string, deadline tim
 // and a release waits that long for no reason. Measured twice in one evening on
 // hanzo-inc/cloud, both times on the gate of a release that was otherwise ready.
 //
-// It deletes only a Job that is DONE, so a runner that is genuinely working is
-// never taken out from under its task, and the next tick launches a fresh one.
+// It deletes only the Job it read DONE, by uid, so a runner that is genuinely
+// working — that one, or one a launch made under the name since — is never taken
+// out from under its task, and the next tick launches a fresh one. Its
+// registration Secret goes with it (runnerSecret's owner reference).
 func (k *k8sClient) reclaimSpentRunner(ctx context.Context, ns, name string) (bool, error) {
 	if err := k.ready(); err != nil {
 		return false, err
@@ -2380,13 +2382,12 @@ func (k *k8sClient) reclaimSpentRunner(ctx context.Context, ns, name string) (bo
 	if !jobFinished(job) {
 		return false, nil
 	}
-	policy := metav1.DeletePropagationBackground
-	if err := k.dyn.Resource(jobsGVR).Namespace(ns).Delete(ctx, name, metav1.DeleteOptions{
-		PropagationPolicy: &policy,
-	}); err != nil {
+	if err := deleteJob(ctx, k, ns, name, job.GetUID()); err != nil {
+		if apierrors.IsConflict(err) {
+			return false, nil
+		}
 		return false, err
 	}
-	_ = k.dyn.Resource(secretsGVR).Namespace(ns).Delete(ctx, name, metav1.DeleteOptions{})
 	return true, nil
 }
 

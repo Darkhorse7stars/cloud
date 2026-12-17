@@ -20,11 +20,6 @@ import (
 	clienttesting "k8s.io/client-go/testing"
 )
 
-const (
-	gi = int64(1 << 30)
-	mi = int64(1 << 20)
-)
-
 // open is a LimitRange that declares nothing.
 var open = bounds{max: boundless, pod: boundless, ratio: boundless}
 
@@ -76,8 +71,8 @@ func TestSize(t *testing.T) {
 			shape{amount{6000, 5 * gi, 10 * gi}, amount{20000, 24 * gi, 80 * gi}}, amount{6000, 24 * gi, 80 * gi}},
 		{"the LimitRange's min raises it", nil, top, bounds{min: amount{2000, 2 * gi, 0}, max: boundless, pod: boundless, ratio: boundless},
 			shape{amount{2000, 2 * gi, 10 * gi}, base}, base},
-		{"the LimitRange's ratio caps the limit", nil, top, bounds{max: boundless, pod: boundless, ratio: amount{4000, 2000, unbounded}},
-			shape{amount{1500, 1536 * mi, 10 * gi}, amount{6000, 3072 * mi, 80 * gi}}, amount{6000, 3072 * mi, 80 * gi}},
+		{"the LimitRange's ratio raises the request to hold the floor, never the limit below it", nil, top, bounds{max: boundless, pod: boundless, ratio: amount{4000, 2000, unbounded}},
+			shape{amount{1500, 12 * gi, 10 * gi}, base}, base},
 		{"memory rounds up to a whole MiB", []run{{1000, 1000, 1000*mi + 1}}, top, open,
 			shape{amount{1250, 1251 * mi, 10 * gi}, base}, base},
 	} {
@@ -272,25 +267,29 @@ func TestQuota(t *testing.T) {
 		}
 	}
 
-	// The forge's half counts the runner being admitted: held past half refuses.
+	// A half counts the runner being admitted: held past half refuses. A group
+	// holding none is never refused, whatever its first runner's size.
 	lim := amount{128000, 224 * gi, unbounded}
+	one := charge{pods: 1}
 	for _, c := range []struct {
-		hard, held charge
-		half       string
+		hard, held, c charge
+		half          string
 	}{
-		{charge{pods: 6, req: boundless, lim: boundless}, charge{pods: 3}, ""},
-		{charge{pods: 6, req: boundless, lim: boundless}, charge{pods: 4}, "pods"},
-		{charge{pods: 4, req: boundless, lim: boundless}, charge{pods: 3}, "pods"},
-		{charge{pods: unbounded, req: amount{12000, unbounded, unbounded}, lim: boundless}, charge{pods: 1, req: amount{6000, 0, 0}}, ""},
-		{charge{pods: unbounded, req: amount{12000, unbounded, unbounded}, lim: boundless}, charge{pods: 1, req: amount{6001, 0, 0}}, "requests.cpu"},
-		{charge{pods: unbounded, req: amount{12000, 24 * gi, unbounded}, lim: boundless}, charge{pods: 1, req: amount{5000, 13 * gi, 0}}, "requests.memory"},
-		{charge{pods: unbounded, req: boundless, lim: boundless}, charge{pods: 99, req: amount{99000, 99 * gi, 0}}, ""},
-		{charge{pods: unbounded, req: boundless, lim: lim}, charge{pods: 3, lim: amount{21000, 112 * gi, 0}}, ""},
-		{charge{pods: unbounded, req: boundless, lim: lim}, charge{pods: 3, lim: amount{21000, 113 * gi, 0}}, "limits.memory"},
-		{charge{pods: unbounded, req: boundless, lim: lim}, charge{pods: 3, lim: amount{64001, 0, 0}}, "limits.cpu"},
+		{charge{pods: 6, req: boundless, lim: boundless}, charge{pods: 2}, one, ""},
+		{charge{pods: 6, req: boundless, lim: boundless}, charge{pods: 3}, one, "pods"},
+		{charge{pods: 4, req: boundless, lim: boundless}, charge{pods: 2}, one, "pods"},
+		{charge{pods: 1, req: boundless, lim: boundless}, charge{}, one, ""},
+		{charge{pods: unbounded, req: amount{12000, unbounded, unbounded}, lim: boundless}, charge{pods: 1, req: amount{3000, 0, 0}}, charge{pods: 1, req: amount{3000, 0, 0}}, ""},
+		{charge{pods: unbounded, req: amount{12000, unbounded, unbounded}, lim: boundless}, charge{pods: 1, req: amount{3000, 0, 0}}, charge{pods: 1, req: amount{3001, 0, 0}}, "requests.cpu"},
+		{charge{pods: unbounded, req: amount{12000, unbounded, unbounded}, lim: boundless}, charge{}, charge{pods: 1, req: amount{12000, 0, 0}}, ""},
+		{charge{pods: unbounded, req: amount{12000, 24 * gi, unbounded}, lim: boundless}, charge{pods: 1, req: amount{2000, 6 * gi, 0}}, charge{pods: 1, req: amount{3000, 7 * gi, 0}}, "requests.memory"},
+		{charge{pods: unbounded, req: boundless, lim: boundless}, charge{pods: 98, req: amount{98000, 98 * gi, 0}}, charge{pods: 1, req: amount{1000, gi, 0}}, ""},
+		{charge{pods: unbounded, req: boundless, lim: lim}, charge{pods: 2, lim: amount{14000, 75 * gi, 0}}, charge{pods: 1, lim: amount{7000, 37 * gi, 0}}, ""},
+		{charge{pods: unbounded, req: boundless, lim: lim}, charge{pods: 2, lim: amount{14000, 75 * gi, 0}}, charge{pods: 1, lim: amount{7000, 38 * gi, 0}}, "limits.memory"},
+		{charge{pods: unbounded, req: boundless, lim: lim}, charge{pods: 2, lim: amount{60000, 0, 0}}, charge{pods: 1, lim: amount{4001, 0, 0}}, "limits.cpu"},
 	} {
-		if got := (quota{hard: c.hard}).half(c.held); got != c.half {
-			t.Errorf("hard %+v held %+v: half %q, want %q", c.hard, c.held, got, c.half)
+		if got := (quota{hard: c.hard}).half(c.held, c.c); got != c.half {
+			t.Errorf("hard %+v held %+v admitting %+v: half %q, want %q", c.hard, c.held, c.c, got, c.half)
 		}
 	}
 }
@@ -327,13 +326,13 @@ func TestReadCluster(t *testing.T) {
 		pin(pod, node)
 		return &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": "batch/v1", "kind": "Job",
-			"metadata": map[string]any{"name": name, "namespace": ns, "labels": map[string]any{"hanzo.ai/managed-by": "platform", "hanzo.ai/runner": "forge"}},
+			"metadata": map[string]any{"name": name, "namespace": ns, "uid": "uid-" + name, "labels": map[string]any{"hanzo.ai/managed-by": "platform", "hanzo.ai/runner": "forge"}},
 			"spec":     map[string]any{"template": map[string]any{"spec": pod}},
 		}}
 	}
 	boundPod := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "v1", "kind": "Pod",
-		"metadata": map[string]any{"name": "runner-b-x", "namespace": ns, "labels": map[string]any{"hanzo.ai/runner": "forge", "job-name": "runner-b"}},
+		"metadata": map[string]any{"name": "runner-b-x", "namespace": ns, "labels": map[string]any{"hanzo.ai/runner": "forge", "job-name": "runner-b", "batch.kubernetes.io/controller-uid": "uid-runner-b"}},
 		"spec": map[string]any{"nodeName": "evo", "overhead": map[string]any{"cpu": "1"}, "containers": []any{map[string]any{"name": "runner",
 			"resources": map[string]any{"requests": map[string]any{"cpu": "4", "memory": "2Gi", "ephemeral-storage": "10Gi"}}}}},
 		"status": map[string]any{"phase": "Running"},
@@ -342,10 +341,18 @@ func TestReadCluster(t *testing.T) {
 	// not name it, so its status does not count it, and readCluster does.
 	pendingPod := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "v1", "kind": "Pod",
-		"metadata": map[string]any{"name": "runner-d-x", "namespace": ns, "labels": map[string]any{"hanzo.ai/runner": "github", "job-name": "runner-d"},
+		"metadata": map[string]any{"name": "runner-d-x", "namespace": ns, "labels": map[string]any{"hanzo.ai/runner": "github", "job-name": "runner-d", "controller-uid": "uid-runner-d"},
 			"creationTimestamp": time.Now().UTC().Format(time.RFC3339)},
 		"spec":   map[string]any{"containers": []any{map[string]any{"name": "runner"}}},
 		"status": map[string]any{"phase": "Pending"},
+	}}
+	// A pod of a former Job named runner-a, still going: its controller is not the
+	// runner-a there is now, whose pod is not made yet.
+	formerPod := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "Pod",
+		"metadata": map[string]any{"name": "runner-a-old", "namespace": ns, "labels": map[string]any{"hanzo.ai/runner": "forge", "job-name": "runner-a", "controller-uid": "uid-former"}},
+		"spec":     map[string]any{"containers": []any{map[string]any{"name": "runner"}}},
+		"status":   map[string]any{"phase": "Pending"},
 	}}
 	q := runnerQuota(map[string]any{"pods": "8", "requests.cpu": "12", "requests.memory": "24Gi"})
 	ciOnly(q)
@@ -368,7 +375,7 @@ func TestReadCluster(t *testing.T) {
 		"usage": map[string]any{"cpu": "9500m", "memory": "40Gi"},
 	}}
 	objs := append(lanNodes(), serving, done, runnerJob("runner-a", "dgx", "1500m", "hanzo-ci"), runnerJob("runner-b", "evo", "4", "hanzo-ci"),
-		runnerJob("runner-d", "evo", "1500m", "hanzo-deploy"), boundPod, pendingPod, q, lr, rc)
+		runnerJob("runner-d", "evo", "1500m", "hanzo-deploy"), boundPod, pendingPod, formerPod, q, lr, rc)
 	k := fakeK8sRaw(objs...)
 	// The fake files an object under the resource its kind guesses (nodemetrics);
 	// the metrics API serves NodeMetrics as nodes.
@@ -398,10 +405,11 @@ func TestReadCluster(t *testing.T) {
 	if by["evo"].alloc != (amount{29000, 98 * gi, 400 * gi}) || by["evo"].accel != "amd" || by["van"].labels[k8s.DiskLabel] != k8s.DiskPressure {
 		t.Errorf("evo %+v van %+v", by["evo"], by["van"])
 	}
-	// The microVM memory each node holds: runner-d's limit pinned to evo (runner-b's
-	// bound pod declares none) and runner-a's on dgx; and every other pod's memory,
-	// which on evo is what it uses less its runners' readings, none here.
-	if by["evo"].limits != 32*gi+32*mi || by["dgx"].limits != 32*gi+32*mi || by["evo"].other != 40*gi || by["dgx"].other != 0 {
+	// The microVM memory each node holds: runner-d's limit pinned to evo, and
+	// runner-b's bound pod, which declares no limit, at its request; runner-a's on
+	// dgx; and every other pod's memory, which on evo is what it uses less its
+	// runners' readings, none here.
+	if by["evo"].limits != 34*gi+32*mi || by["dgx"].limits != 32*gi+32*mi || by["evo"].other != 40*gi || by["dgx"].other != 0 {
 		t.Errorf("limits evo %d dgx %d, other evo %d dgx %d", by["evo"].limits, by["dgx"].limits, by["evo"].other, by["dgx"].other)
 	}
 	if len(v.runners) != 3 {
@@ -480,8 +488,9 @@ func TestViewRoom(t *testing.T) {
 }
 
 // A runner whose pod has waited unbound for strandGrace is stranded, whatever
-// its node: gone, taking no pod, or Ready without room for it. One bound, not
-// made yet, or waiting less than the grace, is not.
+// its node: gone, taking no pod, or Ready without room for it; so is one whose
+// Job has had no pod for strandGrace. One bound, or waiting less than the grace,
+// is not.
 func TestStranded(t *testing.T) {
 	now := time.Now()
 	long, brief := now.Add(-strandGrace-time.Second), now.Add(-time.Minute)
@@ -499,17 +508,20 @@ func TestStranded(t *testing.T) {
 			{name: "fresh", born: true, node: "evo", waiting: brief},
 			{name: "flapped", born: true, node: "flap", waiting: brief},
 			{name: "bound", born: true, bound: true, node: "van", waiting: long},
-			{name: "unborn", node: "van"},
+			{name: "unborn", node: "van", created: brief},
+			{name: "no-pod", node: "evo", created: long},
 			{name: "tolerates", born: true, node: "dgx", waiting: long, tolerate: []toleration{{key: "x", op: "Exists"}}},
 			{name: "untolerated", born: true, node: "dgx", waiting: long},
 		},
 	}
 	want := map[string]string{"on-van": "van: disk pressure", "gone": "old: gone", "no-room": "evo: no room",
-		"tolerates": "dgx: no room", "untolerated": "dgx: taint x"}
+		"tolerates": "dgx: no room", "untolerated": "dgx: taint x", "no-pod": "no pod made"}
 	if got := v.stranded(now); !maps.Equal(got, want) {
 		t.Fatalf("stranded %v, want %v", got, want)
 	}
-	// The queue loop deletes a stranded runner's registration and Job, and only those.
+	// The queue loop deletes a stranded runner's Job, and only that: its
+	// registration Secret is the Job's dependent, which the garbage collector
+	// deletes after it, so a Job that stays keeps it.
 	obj := func(kind, name string) *unstructured.Unstructured {
 		api := map[string]string{"Job": "batch/v1", "Secret": "v1"}[kind]
 		return &unstructured.Unstructured{Object: map[string]any{
@@ -523,11 +535,55 @@ func TestStranded(t *testing.T) {
 		gvr  schema.GroupVersionResource
 		name string
 		kept bool
-	}{{jobsGVR, "on-van", false}, {secretsGVR, "on-van", false}, {jobsGVR, "fresh", true}, {secretsGVR, "fresh", true}} {
+	}{{jobsGVR, "on-van", false}, {secretsGVR, "on-van", true}, {jobsGVR, "fresh", true}, {secretsGVR, "fresh", true}} {
 		_, err := s.State.k8s.dyn.Resource(c.gvr).Namespace("hanzo").Get(context.Background(), c.name, metav1.GetOptions{})
 		if kept := err == nil; kept != c.kept {
 			t.Errorf("%s %s kept %v, want %v", c.gvr.Resource, c.name, kept, c.kept)
 		}
+	}
+}
+
+// A runner whose pod waits in CreateContainerConfigError — its registration
+// Secret gone — is stranded once its Job is strandGrace old, and its pod too:
+// one the kubelet took late has its own grace. A runner whose pod ran and ended,
+// its Job's status a moment behind, had a pod.
+func TestARunnerPodsStateDecidesStranded(t *testing.T) {
+	ns := "hanzo"
+	old := time.Now().Add(-strandGrace - time.Minute)
+	job := func(name string) *unstructured.Unstructured {
+		pod := map[string]any{"priorityClassName": runnerPriorityClass, "containers": []any{map[string]any{"name": "runner"}}}
+		pin(pod, "evo")
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "batch/v1", "kind": "Job",
+			"metadata": map[string]any{"name": name, "namespace": ns, "uid": "uid-" + name, "creationTimestamp": old.UTC().Format(time.RFC3339),
+				"labels": map[string]any{"hanzo.ai/managed-by": "platform", "hanzo.ai/runner": "forge"}},
+			"spec": map[string]any{"template": map[string]any{"spec": pod}},
+		}}
+	}
+	pod := func(name, phase string, status map[string]any) *unstructured.Unstructured {
+		status["phase"] = phase
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "v1", "kind": "Pod",
+			"metadata": map[string]any{"name": name + "-x", "namespace": ns, "labels": map[string]any{"hanzo.ai/runner": "forge", "batch.kubernetes.io/controller-uid": "uid-" + name}},
+			"spec":     map[string]any{"nodeName": "evo", "containers": []any{map[string]any{"name": "runner"}}},
+			"status":   status,
+		}}
+	}
+	stuck := map[string]any{"initContainerStatuses": []any{map[string]any{"name": "register",
+		"state": map[string]any{"waiting": map[string]any{"reason": "CreateContainerConfigError"}}}}}
+	oom := map[string]any{"containerStatuses": []any{map[string]any{"name": "runner",
+		"state": map[string]any{"terminated": map[string]any{"reason": "OOMKilled", "exitCode": int64(137)}}}}}
+	late := maps.Clone(stuck)
+	late["startTime"] = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+	objs := append(lanNodes(), kataClass(), job("stuck"), pod("stuck", "Pending", stuck), job("ended"), pod("ended", "Failed", oom),
+		job("running"), pod("running", "Running", map[string]any{}), job("late"), pod("late", "Pending", late))
+	k := fakeK8sRaw(objs...)
+	v, err := k.readCluster(context.Background(), ns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := v.stranded(time.Now()), map[string]string{"stuck": "CreateContainerConfigError"}; !maps.Equal(got, want) {
+		t.Fatalf("stranded %v, want %v", got, want)
 	}
 }
 
@@ -552,16 +608,20 @@ func TestMissingGrants(t *testing.T) {
 	if want := []string{"list limitranges.core in hanzo", "list nodes.metrics.k8s.io in every namespace"}; !slices.Equal(got, want) {
 		t.Fatalf("missing %v, want %v", got, want)
 	}
-	// Every write a runner's life takes is asked too: its Job and Secret made, and
-	// both deleted when a launch fails or the runner is stranded.
+	// Every call a runner's life takes is asked too: its Job and Secret made, the
+	// Job read and deleted when a launch fails, it is spent or it is stranded. The
+	// Secret goes with its Job, so platform never deletes one.
 	asked := map[string]bool{}
 	for _, g := range runnerGrants("hanzo") {
 		asked[g.verb+" "+g.resource] = true
 	}
-	for _, w := range []string{"create jobs", "delete jobs", "create secrets", "delete secrets"} {
+	for _, w := range []string{"create jobs", "get jobs", "delete jobs", "create secrets"} {
 		if !asked[w] {
 			t.Errorf("the grant check does not ask %s", w)
 		}
+	}
+	if asked["delete secrets"] {
+		t.Error("the grant check asks delete secrets, which platform never does")
 	}
 }
 
@@ -585,14 +645,28 @@ func TestRunnerAccel(t *testing.T) {
 	}
 }
 
+// A workload is a pool: a runner takes its owner's oldest job its labels cover,
+// from any of the owner's repositories, so two repositories of one owner and
+// label set are one workload, and two owners, or two label sets, are two.
 func TestWorkload(t *testing.T) {
-	if a, b := workload("factory", "Hanzo-Inc/Cloud", []string{"Linux-AMD64", "release", "release"}), workload("forge", "hanzo-inc/cloud", []string{"release", "linux-amd64"}); a != b || a != "forge/hanzo-inc/cloud/linux-amd64,release" {
+	if a, b := workload("factory", "Hanzo-Inc/Cloud", []string{"Linux-AMD64", "release", "release"}), workload("forge", "hanzo-inc/platform", []string{"release", "linux-amd64"}); a != b || a != "forge/hanzo-inc/linux-amd64,release" {
 		t.Fatalf("%q and %q, want one workload", a, b)
+	}
+	for _, other := range []string{
+		workload("forge", "hanzoai/cloud", []string{"linux-amd64", "release"}),
+		workload("forge", "hanzo-inc/cloud", []string{"linux-amd64"}),
+		workload("github", "hanzo-inc/cloud", []string{"linux-amd64", "release"}),
+	} {
+		if other == "forge/hanzo-inc/linux-amd64,release" {
+			t.Errorf("%q is another pool's workload", other)
+		}
 	}
 }
 
 // The sampler records a run once, when its pod ends, with its mean CPU and its
-// peaks, and follows no pod that carries no workload.
+// peaks held to its limits, and follows no pod that carries no workload. A run
+// it saw only part of is recorded only when it was killed for memory, as is one
+// killed before its first reading.
 func TestFold(t *testing.T) {
 	seen := map[string]*trace{}
 	a := sampled{name: "a", org: "hanzo", workload: "w", arch: "amd64", running: true}
@@ -613,6 +687,10 @@ func TestFold(t *testing.T) {
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("finished: %+v, want %+v", got, want)
 	}
+	// The pod is listed until its Job's TTL takes it.
+	if got := fold(seen, []sampled{a}, nil); len(got) != 0 {
+		t.Fatalf("recorded twice while listed: %+v", got)
+	}
 	if got := fold(seen, nil, nil); len(got) != 0 || len(seen) != 0 {
 		t.Fatalf("recorded twice: %+v, seen %v", got, seen)
 	}
@@ -629,12 +707,43 @@ func TestFold(t *testing.T) {
 	if got := fold(seen, nil, nil); len(got) != 1 || got[0].pod != "b" {
 		t.Fatalf("gone: %+v", got)
 	}
+	// Killed for memory before the metrics server read it once: a run at its
+	// limit, with the CPU it asked.
+	early := sampled{name: "e", org: "hanzo", workload: "w", arch: "amd64", oom: 24*gi + 32*mi, req: amount{1500, 1536 * mi, 0}}
+	want = record{org: "hanzo", workload: "w", arch: "amd64", pod: "e", cpu: 1500, cpuPeak: 1500, mem: 24*gi + 32*mi}
+	if got := fold(seen, []sampled{early}, nil); len(got) != 1 || got[0] != want {
+		t.Fatalf("killed before its first reading: %+v, want %+v", got, want)
+	}
+	if got := fold(seen, []sampled{early}, nil); len(got) != 0 {
+		t.Fatalf("an early kill recorded twice: %+v", got)
+	}
+	fold(seen, nil, nil)
+	// A reading past the pod's limits counts at them.
+	over := sampled{name: "o", org: "hanzo", workload: "w", arch: "amd64", running: true, lim: amount{4000, 8 * gi, 0}}
+	fold(seen, []sampled{over}, map[string]amount{"o": {9000, 12 * gi, 0}})
+	if got := fold(seen, nil, nil); len(got) != 1 || got[0].cpu != 4000 || got[0].cpuPeak != 4000 || got[0].mem != 8*gi {
+		t.Fatalf("over its limits: %+v, want them", got)
+	}
+	// A run that started before this replica sampled is not recorded: its early
+	// peak was never read. Killed for memory, it peaked at its limit all the same.
+	part := sampled{name: "p", org: "hanzo", workload: "w", arch: "amd64", running: true, partial: true}
+	fold(seen, []sampled{part}, map[string]amount{"p": {1000, gi, 0}})
+	part.running = false
+	if got := fold(seen, []sampled{part}, nil); len(got) != 0 {
+		t.Fatalf("a run seen in part: %+v", got)
+	}
+	fold(seen, nil, nil)
+	killed := sampled{name: "k", org: "hanzo", workload: "w", arch: "amd64", running: true, partial: true}
+	fold(seen, []sampled{killed}, map[string]amount{"k": {1000, gi, 0}})
+	killed.running, killed.oom = false, 24*gi+32*mi
+	if got := fold(seen, []sampled{killed}, nil); len(got) != 1 || got[0].mem != 24*gi+32*mi {
+		t.Fatalf("a run seen in part, killed for memory: %+v, want its limit", got)
+	}
 }
 
-// The table keeps one row per pod, answers a workload's newest runs on one
-// architecture first, and keeps only the newest usageKept of them.
-// A container terminated OOMKilled, or with exit 137, now or before a restart,
-// was killed at its pod's memory limit: its limits and the runtime's overhead.
+// A container the kubelet terminated OOMKilled, now or before a restart, was
+// killed at its pod's memory limit: its limits and the runtime's overhead. Exit
+// 137 alone is any SIGKILL — preemption, the Job's deadline — and is not.
 func TestKilledAt(t *testing.T) {
 	pod := func(state string, terminated map[string]any) map[string]any {
 		return map[string]any{
@@ -651,7 +760,7 @@ func TestKilledAt(t *testing.T) {
 		want int64
 	}{
 		{"OOMKilled", pod("state", map[string]any{"reason": "OOMKilled", "exitCode": int64(137)}), 24*gi + 32*mi},
-		{"SIGKILL inside the microVM", pod("state", map[string]any{"reason": "Error", "exitCode": int64(137)}), 24*gi + 32*mi},
+		{"SIGKILL, not for memory", pod("state", map[string]any{"reason": "Error", "exitCode": int64(137)}), 0},
 		{"killed before a restart", pod("lastState", map[string]any{"reason": "OOMKilled", "exitCode": int64(137)}), 24*gi + 32*mi},
 		{"a failed build", pod("state", map[string]any{"reason": "Error", "exitCode": int64(1)}), 0},
 		{"finished", pod("state", map[string]any{"reason": "Completed", "exitCode": int64(0)}), 0},
@@ -663,6 +772,8 @@ func TestKilledAt(t *testing.T) {
 	}
 }
 
+// The table keeps one row per pod, answers a workload's newest runs on one
+// architecture first, and keeps only the newest usageKept of them.
 func TestRunnerUsageStore(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()
