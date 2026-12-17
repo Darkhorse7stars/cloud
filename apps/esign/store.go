@@ -24,6 +24,7 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/geo"
+	"hanzo.ai/cloud/sdk/principal"
 	"zap-proto.io/zip"
 )
 
@@ -580,9 +581,36 @@ func loadFields(ctx context.Context, tx *sql.Tx, docID string, recipientFilter s
 	return out, rows.Err()
 }
 
-func toEsignRecipients(rows []recipientRow) []esignRecipient {
+// linker says where a recipient signs, for the reads that hand the sender their
+// links back. nil, or a nil answer, is no link.
+type linker func(recipientRow) (path, page *string)
+
+// linkFor is the signing path and page of each signing recipient of a document in
+// org — the same two addresses send answers, from the same rules.
+func (o ops) linkFor(org string) linker {
+	return func(r recipientRow) (path, page *string) {
+		if !isSigningRole(r.role) {
+			return nil, nil
+		}
+		p := signingPath(org, r.token)
+		path = &p
+		if u := o.s.State.signingURL(org, r.token); u != "" {
+			page = &u
+		}
+		return path, page
+	}
+}
+
+// signingPath is the API path a signer's page calls: org and token, nothing else.
+func signingPath(org, token string) string { return "/v1/esign/o/" + org + "/sign/" + token }
+
+func toEsignRecipients(rows []recipientRow, links linker) []esignRecipient {
 	out := make([]esignRecipient, 0, len(rows))
 	for _, r := range rows {
+		var path, page *string
+		if links != nil {
+			path, page = links(r)
+		}
 		out = append(out, esignRecipient{
 			Email:           r.email,
 			ID:              r.id,
@@ -593,13 +621,15 @@ func toEsignRecipients(rows []recipientRow) []esignRecipient {
 			SendStatus:      r.sendStatus,
 			SignedAt:        nullableInt64(r.signedAt),
 			SigningOrder:    nullableFloat64(r.signingOrder),
+			SigningPath:     path,
 			SigningStatus:   r.signingStatus,
+			SigningURL:      page,
 		})
 	}
 	return out
 }
 
-func hydrateDocument(ctx context.Context, tx *sql.Tx, d *docRow) (esignDocument, error) {
+func hydrateDocument(ctx context.Context, tx *sql.Tx, d *docRow, links linker) (esignDocument, error) {
 	recs, err := loadRecipients(ctx, tx, d.id)
 	if err != nil {
 		return esignDocument{}, err
@@ -615,7 +645,7 @@ func hydrateDocument(ctx context.Context, tx *sql.Tx, d *docRow) (esignDocument,
 		Fields:       fields,
 		ID:           d.id,
 		Message:      nullableString(d.message),
-		Recipients:   toEsignRecipients(recs),
+		Recipients:   toEsignRecipients(recs, links),
 		SigningOrder: d.signingOrder,
 		Source:       d.source,
 		Status:       d.status,
@@ -799,7 +829,7 @@ func (o ops) doListDocuments(ctx context.Context, org string) (*esignDocuments, 
 			return err
 		}
 		for i := range docRows {
-			doc, err := hydrateDocument(ctx, tx, &docRows[i])
+			doc, err := hydrateDocument(ctx, tx, &docRows[i], nil)
 			if err != nil {
 				return err
 			}
@@ -823,7 +853,14 @@ func (o ops) doGetDocument(ctx context.Context, org, docID string) (*esignDocume
 		if err != nil {
 			return err
 		}
-		out, err = hydrateDocument(ctx, tx, d)
+		// The links of a document out for signature are the sender's to read back, so a
+		// page that reloads has them without re-sending. A support session reads the
+		// document and not these: they are bearers, used by whoever holds them.
+		var links linker
+		if d.status == "PENDING" && principal.ActFrom(ctx).Sub == "" {
+			links = o.linkFor(org)
+		}
+		out, err = hydrateDocument(ctx, tx, d, links)
 		return err
 	})
 	if err != nil {
@@ -1004,6 +1041,55 @@ func (o ops) doAddField(ctx context.Context, org string, in *esignFieldIn) (*esi
 	return &out, nil
 }
 
+func (o ops) doDeleteField(ctx context.Context, org string, in *esignFieldRef) (*esignRemoval, error) {
+	if err := dialect.Text(in.ID, in.FieldID); err != nil {
+		return nil, errResp(http.StatusBadRequest, err.Error())
+	}
+	var out esignRemoval
+	err := o.tx(ctx, org, func(tx *sql.Tx) error {
+		doc, err := loadDocRow(ctx, tx, in.ID)
+		if err != nil {
+			return err
+		}
+		// A draft's fields have no values yet: nothing is signed against them until
+		// the document is sent, and after that the layout is fixed.
+		if doc.status != "DRAFT" {
+			return errResp(http.StatusConflict, "fields can only be removed while DRAFT")
+		}
+		var recipientID, fieldType string
+		err = tx.QueryRowContext(ctx,
+			`SELECT recipient_id, type FROM fields WHERE id = $1 AND document_id = $2`,
+			in.FieldID, in.ID,
+		).Scan(&recipientID, &fieldType)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errResp(http.StatusNotFound, "field not found")
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM fields WHERE id = $1 AND document_id = $2`, in.FieldID, in.ID); err != nil {
+			return err
+		}
+		now := time.Now().UnixMilli()
+		if _, err := tx.ExecContext(ctx, `UPDATE documents SET updated_at = $1 WHERE id = $2`, now, in.ID); err != nil {
+			return err
+		}
+		if err := appendAudit(ctx, tx, in.ID, "FIELD_DELETED", map[string]any{
+			"fieldId":     in.FieldID,
+			"recipientId": recipientID,
+			"type":        fieldType,
+		}, sender(ctx), now); err != nil {
+			return err
+		}
+		out = esignRemoval{FieldID: in.FieldID, Removed: true}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 func (o ops) doSendDocument(ctx context.Context, org string, in *esignSendIn) (*esignLinks, error) {
 	if in.Oversize() {
 		return nil, zip.Errorf(http.StatusRequestEntityTooLarge, "request body too large")
@@ -1066,7 +1152,7 @@ func (o ops) doSendDocument(ctx context.Context, org string, in *esignSendIn) (*
 				Email:       r.email,
 				RecipientID: r.id,
 				Role:        r.role,
-				SigningPath: "/v1/esign/o/" + org + "/sign/" + r.token,
+				SigningPath: signingPath(org, r.token),
 				Token:       r.token,
 			})
 			signers = append(signers, r)
@@ -1163,7 +1249,7 @@ func (o ops) doVoidDocument(ctx context.Context, org string, in *esignVoidIn) (*
 		if err := appendAudit(ctx, tx, doc.id, "DOCUMENT_VOIDED", auditData, sender(ctx), now); err != nil {
 			return err
 		}
-		out, err = hydrateDocument(ctx, tx, doc)
+		out, err = hydrateDocument(ctx, tx, doc, nil)
 		return err
 	})
 	if err != nil {

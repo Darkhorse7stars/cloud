@@ -106,7 +106,7 @@
       "get": {
         "operationId": "get_esign_documents_by_id",
         "summary": "Returns one document with its recipients and field layout.",
-        "description": "Returns one document with its recipients and field layout.\n\nIt answers the document, its recipients with each one's read and signing status,\nand every field with its type, page and position — the view a sender's UI\nrenders, and where the field ids come from. The id is resolved in the caller's\nOWN tenant store, so another org's document id is a 404 rather than a refusal\nthat would confirm it exists.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+        "description": "Returns one document with its recipients and field layout.\n\nIt answers the document, its recipients with each one's read and signing status,\nand every field with its type, page and position — the view a sender's UI\nrenders, and where the field ids come from. While the document is PENDING each\nSIGNER and APPROVER also carries their signing link (signingPath, signingUrl, the\nsame two addresses send answers), so a page that reloads can show them again\nwithout re-sending, and so without mailing anyone twice. In every other status,\nand on the listing, there are none. A support session reads the document without\nthem. Reading records nothing on the audit trail. The id is resolved in the caller's\nOWN tenant store, so another org's document id is a 404 rather than a refusal\nthat would confirm it exists.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
         "tags": [
           "esign"
         ],
@@ -282,6 +282,58 @@
               }
             },
             "description": "created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/esign/documents/{id}/fields/{fieldId}": {
+      "delete": {
+        "operationId": "delete_esign_documents_by_id_fields_by_fieldid",
+        "summary": "Takes a field off a draft.",
+        "description": "Takes a field off a draft.\n\nIt removes one field from a document that has not been sent, so a layout can be\ncorrected without starting over, and answers the field's id with removed true. It\nis refused with 409 once the document is out for signature — the layout was fixed\nwhen it was sent, and signers are filling these fields — and with 404 for a field\nthe document does not have or a document the caller's org does not. The removal is\nrecorded on the audit trail.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+        "tags": [
+          "esign"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fieldId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/esign.esignRemoval"
+                }
+              }
+            },
+            "description": "ok"
           },
           "default": {
             "content": {
@@ -913,7 +965,7 @@
             "type": "string"
           },
           "type": {
-            "description": "Type is what happened: DOCUMENT_CREATED, RECIPIENT_CREATED, FIELD_CREATED,\nDOCUMENT_SENT, DOCUMENT_VOIDED, DOCUMENT_OPENED, DOCUMENT_FIELD_INSERTED,\nDOCUMENT_RECIPIENT_COMPLETED, DOCUMENT_RECIPIENT_REJECTED,\nDOCUMENT_COMPLETED or DOCUMENT_SEALED.",
+            "description": "Type is what happened: DOCUMENT_CREATED, RECIPIENT_CREATED, FIELD_CREATED,\nDOCUMENT_SENT, DOCUMENT_VOIDED, DOCUMENT_OPENED, DOCUMENT_FIELD_INSERTED,\nDOCUMENT_RECIPIENT_COMPLETED, DOCUMENT_RECIPIENT_REJECTED,\nDOCUMENT_COMPLETED or DOCUMENT_SEALED. A draft's layout also records\nFIELD_DELETED.",
             "type": "string"
           },
           "userAgent": {
@@ -1200,8 +1252,16 @@
             "format": "double",
             "type": "number"
           },
+          "signingPath": {
+            "description": "SigningPath is the signer's API path, the one send answers. It is set only on\na read of a single document that is PENDING, and only for a SIGNER or\nAPPROVER; null on a listing, on every other status, for every other role, and\nfor a support session. It holds the signer's token, so treat it as a secret.",
+            "type": "string"
+          },
           "signingStatus": {
             "description": "SigningStatus is NOT_SIGNED, SIGNED or REJECTED. A CC recipient is SIGNED\nfrom the moment they are added, because they are never asked.",
+            "type": "string"
+          },
+          "signingUrl": {
+            "description": "SigningURL is the address of the signer's signing page, the link send mails,\nunder the same conditions as signingPath and also null when the deployment has\nno signing page. It holds the signer's token, so treat it as a secret.",
             "type": "string"
           }
         },
@@ -1241,6 +1301,19 @@
           "status": {
             "description": "Status is REJECTED — one declining signer ends the document for everyone, and\nthere is no route back.",
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "esign.esignRemoval": {
+        "properties": {
+          "fieldId": {
+            "description": "FieldID is the field that was removed.",
+            "type": "string"
+          },
+          "removed": {
+            "description": "Removed is true: the field is gone and the document's layout no longer has it.",
+            "type": "boolean"
           }
         },
         "type": "object"

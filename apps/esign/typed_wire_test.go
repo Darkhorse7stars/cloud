@@ -27,7 +27,7 @@ import (
 
 // untypedByDesign is the CLOSED list of operations here that are NOT typed ops,
 // each with the wire fact that keeps it out. It is EMPTY: every one of the
-// fifteen operations esign serves is a typed op, so each reaches OpenAPI, the MCP
+// sixteen operations esign serves is a typed op, so each reaches OpenAPI, the MCP
 // tool list, the CLI and the generated SDKs. That is a property of how the ops are
 // written — as methods on ops, whose doc comments cmd/zipdoc can lift, where a
 // closure registered on a route has none — and this list is where an exception
@@ -98,8 +98,8 @@ func TestEveryRouteIsTypedOrNamed(t *testing.T) {
 		t.Errorf("typed(%d) + named(%d) = %d, served = %d — the ledgers must partition the surface",
 			len(typed), len(untypedByDesign), got, want)
 	}
-	if len(typed) != 15 {
-		t.Errorf("typed ops = %d, want 15 — the whole esign surface. A drop here is a route that "+
+	if len(typed) != 16 {
+		t.Errorf("typed ops = %d, want 16 — the whole esign surface. A drop here is a route that "+
 			"stopped publishing its schema, its prose and its tool.", len(typed))
 	}
 }

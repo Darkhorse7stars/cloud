@@ -29076,7 +29076,8 @@ components:
             Type is what happened: DOCUMENT_CREATED, RECIPIENT_CREATED, FIELD_CREATED,
             DOCUMENT_SENT, DOCUMENT_VOIDED, DOCUMENT_OPENED, DOCUMENT_FIELD_INSERTED,
             DOCUMENT_RECIPIENT_COMPLETED, DOCUMENT_RECIPIENT_REJECTED,
-            DOCUMENT_COMPLETED or DOCUMENT_SEALED.
+            DOCUMENT_COMPLETED or DOCUMENT_SEALED. A draft's layout also records
+            FIELD_DELETED.
           type: string
         userAgent:
           description: |-
@@ -29364,10 +29365,23 @@ components:
             added without one. A PARALLEL document ignores it.
           format: double
           type: number
+        signingPath:
+          description: |-
+            SigningPath is the signer's API path, the one send answers. It is set only on
+            a read of a single document that is PENDING, and only for a SIGNER or
+            APPROVER; null on a listing, on every other status, for every other role, and
+            for a support session. It holds the signer's token, so treat it as a secret.
+          type: string
         signingStatus:
           description: |-
             SigningStatus is NOT_SIGNED, SIGNED or REJECTED. A CC recipient is SIGNED
             from the moment they are added, because they are never asked.
+          type: string
+        signingUrl:
+          description: |-
+            SigningURL is the address of the signer's signing page, the link send mails,
+            under the same conditions as signingPath and also null when the deployment has
+            no signing page. It holds the signer's token, so treat it as a secret.
           type: string
       type: object
     esign.esignRecipientIn:
@@ -29409,6 +29423,16 @@ components:
             Status is REJECTED — one declining signer ends the document for everyone, and
             there is no route back.
           type: string
+      type: object
+    esign.esignRemoval:
+      properties:
+        fieldId:
+          description: FieldID is the field that was removed.
+          type: string
+        removed:
+          description: 'Removed is true: the field is gone and the document''s layout
+            no longer has it.'
+          type: boolean
       type: object
     esign.esignSession:
       properties:
@@ -131690,7 +131714,12 @@ paths:
 
         It answers the document, its recipients with each one's read and signing status,
         and every field with its type, page and position — the view a sender's UI
-        renders, and where the field ids come from. The id is resolved in the caller's
+        renders, and where the field ids come from. While the document is PENDING each
+        SIGNER and APPROVER also carries their signing link (signingPath, signingUrl, the
+        same two addresses send answers), so a page that reloads can show them again
+        without re-sending, and so without mailing anyone twice. In every other status,
+        and on the listing, there are none. A support session reads the document without
+        them. Reading records nothing on the audit trail. The id is resolved in the caller's
         OWN tenant store, so another org's document id is a 404 rather than a refusal
         that would confirm it exists.
 
@@ -131872,6 +131901,51 @@ paths:
                 $ref: '#/components/schemas/problem-details'
           description: refused
       summary: Places a field on the page for one recipient to fill.
+      tags:
+      - esign
+      x-app: esign
+      x-public: true
+      x-tool: true
+  /v1/esign/documents/{id}/fields/{fieldId}:
+    delete:
+      description: |-
+        Takes a field off a draft.
+
+        It removes one field from a document that has not been sent, so a layout can be
+        corrected without starting over, and answers the field's id with removed true. It
+        is refused with 409 once the document is out for signature — the layout was fixed
+        when it was sent, and signers are filling these fields — and with 404 for a field
+        the document does not have or a document the caller's org does not. The removal is
+        recorded on the audit trail.
+
+        Only a SuperAdmin or an admin of the org may call it; a member who is neither is
+        refused 403.
+      operationId: delete_esign_documents_by_id_fields_by_fieldid
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: fieldId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/esign.esignRemoval'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Takes a field off a draft.
       tags:
       - esign
       x-app: esign

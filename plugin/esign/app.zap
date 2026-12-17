@@ -47,6 +47,11 @@ struct esignFieldIn {
     FieldMeta   bytes @72
 }
 
+struct esignFieldRef {
+    ID      text @0
+    FieldID text @8
+}
+
 struct esignHealth {
     Service text @0
     Status  text @8
@@ -109,6 +114,11 @@ struct esignRejection {
     Status      text @8
 }
 
+struct esignRemoval {
+    FieldID text @0
+    Removed bool @8
+}
+
 struct esignSendIn {
     SizedIn bytes @0
     ID      text  @8
@@ -155,6 +165,16 @@ struct esignVoidIn {
 }
 
 interface esign {
+    # Takes a field off a draft.
+    # It removes one field from a document that has not been sent, so a layout can be
+    # corrected without starting over, and answers the field's id with removed true. It
+    # is refused with 409 once the document is out for signature — the layout was fixed
+    # when it was sent, and signers are filling these fields — and with 404 for a field
+    # the document does not have or a document the caller's org does not. The removal is
+    # recorded on the audit trail.
+    # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
+    # refused 403.
+    delete_esign_documents_by_id_fields_by_fieldid(req: esignFieldRef) returns (rep: esignRemoval)
     # Returns your org's documents, newest first.
     # Each carries its status, recipients and field layout. The listing is capped at
     # 200 and there is no paging, so treat it as the recent window rather than a
@@ -166,7 +186,12 @@ interface esign {
     # Returns one document with its recipients and field layout.
     # It answers the document, its recipients with each one's read and signing status,
     # and every field with its type, page and position — the view a sender's UI
-    # renders, and where the field ids come from. The id is resolved in the caller's
+    # renders, and where the field ids come from. While the document is PENDING each
+    # SIGNER and APPROVER also carries their signing link (signingPath, signingUrl, the
+    # same two addresses send answers), so a page that reloads can show them again
+    # without re-sending, and so without mailing anyone twice. In every other status,
+    # and on the listing, there are none. A support session reads the document without
+    # them. Reading records nothing on the audit trail. The id is resolved in the caller's
     # OWN tenant store, so another org's document id is a 404 rather than a refusal
     # that would confirm it exists.
     # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
@@ -345,7 +370,7 @@ interface esign {
 }
 
 # ---------------------------------------------------------------------
-# 15 op(s) here. What follows is what this schema does not carry.
+# 16 op(s) here. What follows is what this schema does not carry.
 #
 # dropped (11) — the value does not cross, and nothing fails:
 #   esignCompletionIn.SizedIn  goja.SizedIn  (empty message)

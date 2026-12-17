@@ -9,6 +9,13 @@ import (
 )
 
 func init() {
+	zip.Describe("hanzo.ai/cloud/apps/esign DELETE /v1/esign/documents/:id/fields/:fieldId", zip.Doc{
+		Description: "Takes a field off a draft.\n\nIt removes one field from a document that has not been sent, so a layout can be\ncorrected without starting over, and answers the field's id with removed true. It\nis refused with 409 once the document is out for signature — the layout was fixed\nwhen it was sent, and signers are filling these fields — and with 404 for a field\nthe document does not have or a document the caller's org does not. The removal is\nrecorded on the audit trail.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+		Fields: map[string]string{
+			"esignRemoval.fieldId": "FieldID is the field that was removed.",
+			"esignRemoval.removed": "Removed is true: the field is gone and the document's layout no longer has it.",
+		},
+	})
 	zip.Describe("hanzo.ai/cloud/apps/esign GET /v1/esign/documents", zip.Doc{
 		Description: "Returns your org's documents, newest first.\n\nEach carries its status, recipients and field layout. The listing is capped at\n200 and there is no paging, so treat it as the recent window rather than a\ncomplete export. It reads the caller's own tenant store, so no other org's\ndocuments can appear in it.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
 		Fields: map[string]string{
@@ -46,11 +53,13 @@ func init() {
 			"esignRecipient.sendStatus":      "SendStatus is NOT_SENT until the document goes out, then SENT. A CC recipient\nis SENT from the moment they are added.",
 			"esignRecipient.signedAt":        "SignedAt is when they finished or declined, in unix milliseconds; null while\nneither has happened.",
 			"esignRecipient.signingOrder":    "SigningOrder is their position in a SEQUENTIAL document, null when they were\nadded without one. A PARALLEL document ignores it.",
+			"esignRecipient.signingPath":     "SigningPath is the signer's API path, the one send answers. It is set only on\na read of a single document that is PENDING, and only for a SIGNER or\nAPPROVER; null on a listing, on every other status, for every other role, and\nfor a support session. It holds the signer's token, so treat it as a secret.",
 			"esignRecipient.signingStatus":   "SigningStatus is NOT_SIGNED, SIGNED or REJECTED. A CC recipient is SIGNED\nfrom the moment they are added, because they are never asked.",
+			"esignRecipient.signingUrl":      "SigningURL is the address of the signer's signing page, the link send mails,\nunder the same conditions as signingPath and also null when the deployment has\nno signing page. It holds the signer's token, so treat it as a secret.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/esign GET /v1/esign/documents/:id", zip.Doc{
-		Description: "Returns one document with its recipients and field layout.\n\nIt answers the document, its recipients with each one's read and signing status,\nand every field with its type, page and position — the view a sender's UI\nrenders, and where the field ids come from. The id is resolved in the caller's\nOWN tenant store, so another org's document id is a 404 rather than a refusal\nthat would confirm it exists.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+		Description: "Returns one document with its recipients and field layout.\n\nIt answers the document, its recipients with each one's read and signing status,\nand every field with its type, page and position — the view a sender's UI\nrenders, and where the field ids come from. While the document is PENDING each\nSIGNER and APPROVER also carries their signing link (signingPath, signingUrl, the\nsame two addresses send answers), so a page that reloads can show them again\nwithout re-sending, and so without mailing anyone twice. In every other status,\nand on the listing, there are none. A support session reads the document without\nthem. Reading records nothing on the audit trail. The id is resolved in the caller's\nOWN tenant store, so another org's document id is a 404 rather than a refusal\nthat would confirm it exists.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
 		Fields: map[string]string{
 			"esignDocument.completedAt":      "CompletedAt is when the document sealed, in unix milliseconds; null until it\ndoes.",
 			"esignDocument.createdAt":        "CreatedAt is when the document was uploaded, in unix milliseconds.",
@@ -85,7 +94,9 @@ func init() {
 			"esignRecipient.sendStatus":      "SendStatus is NOT_SENT until the document goes out, then SENT. A CC recipient\nis SENT from the moment they are added.",
 			"esignRecipient.signedAt":        "SignedAt is when they finished or declined, in unix milliseconds; null while\nneither has happened.",
 			"esignRecipient.signingOrder":    "SigningOrder is their position in a SEQUENTIAL document, null when they were\nadded without one. A PARALLEL document ignores it.",
+			"esignRecipient.signingPath":     "SigningPath is the signer's API path, the one send answers. It is set only on\na read of a single document that is PENDING, and only for a SIGNER or\nAPPROVER; null on a listing, on every other status, for every other role, and\nfor a support session. It holds the signer's token, so treat it as a secret.",
 			"esignRecipient.signingStatus":   "SigningStatus is NOT_SIGNED, SIGNED or REJECTED. A CC recipient is SIGNED\nfrom the moment they are added, because they are never asked.",
+			"esignRecipient.signingUrl":      "SigningURL is the address of the signer's signing page, the link send mails,\nunder the same conditions as signingPath and also null when the deployment has\nno signing page. It holds the signer's token, so treat it as a secret.",
 			"esignRef.id":                    "ID is the document to act on. It is the path segment: the URL is the\naddressing authority, and the org it is resolved in comes from the caller's\nprincipal, so an id belonging to another tenant is simply not found.",
 		},
 	})
@@ -98,7 +109,7 @@ func init() {
 			"esignEvent.id":         "ID is the entry id.",
 			"esignEvent.ipAddress":  "IPAddress is the address the request came from, as the platform's proxy-trust\nrules resolve it — never a header the caller wrote. Null for an event with no\nrequest behind it.",
 			"esignEvent.name":       "Name is the name of whoever caused it, null when it was not recorded.",
-			"esignEvent.type":       "Type is what happened: DOCUMENT_CREATED, RECIPIENT_CREATED, FIELD_CREATED,\nDOCUMENT_SENT, DOCUMENT_VOIDED, DOCUMENT_OPENED, DOCUMENT_FIELD_INSERTED,\nDOCUMENT_RECIPIENT_COMPLETED, DOCUMENT_RECIPIENT_REJECTED,\nDOCUMENT_COMPLETED or DOCUMENT_SEALED.",
+			"esignEvent.type":       "Type is what happened: DOCUMENT_CREATED, RECIPIENT_CREATED, FIELD_CREATED,\nDOCUMENT_SENT, DOCUMENT_VOIDED, DOCUMENT_OPENED, DOCUMENT_FIELD_INSERTED,\nDOCUMENT_RECIPIENT_COMPLETED, DOCUMENT_RECIPIENT_REJECTED,\nDOCUMENT_COMPLETED or DOCUMENT_SEALED. A draft's layout also records\nFIELD_DELETED.",
 			"esignEvent.userAgent":  "UserAgent is the browser or client the request came from, as it said, cut to\n512 bytes. Null for an event with no request behind it.",
 			"esignRef.id":           "ID is the document to act on. It is the path segment: the URL is the\naddressing authority, and the org it is resolved in comes from the caller's\nprincipal, so an id belonging to another tenant is simply not found.",
 			"esignTrail.documentId": "DocumentID is the document the trail belongs to.",
@@ -197,7 +208,9 @@ func init() {
 			"esignRecipient.sendStatus":      "SendStatus is NOT_SENT until the document goes out, then SENT. A CC recipient\nis SENT from the moment they are added.",
 			"esignRecipient.signedAt":        "SignedAt is when they finished or declined, in unix milliseconds; null while\nneither has happened.",
 			"esignRecipient.signingOrder":    "SigningOrder is their position in a SEQUENTIAL document, null when they were\nadded without one. A PARALLEL document ignores it.",
+			"esignRecipient.signingPath":     "SigningPath is the signer's API path, the one send answers. It is set only on\na read of a single document that is PENDING, and only for a SIGNER or\nAPPROVER; null on a listing, on every other status, for every other role, and\nfor a support session. It holds the signer's token, so treat it as a secret.",
 			"esignRecipient.signingStatus":   "SigningStatus is NOT_SIGNED, SIGNED or REJECTED. A CC recipient is SIGNED\nfrom the moment they are added, because they are never asked.",
+			"esignRecipient.signingUrl":      "SigningURL is the address of the signer's signing page, the link send mails,\nunder the same conditions as signingPath and also null when the deployment has\nno signing page. It holds the signer's token, so treat it as a secret.",
 			"esignUploadIn.externalId":       "ExternalID is your own identifier for this document, stored and echoed back\nso a document here can be matched to a record in your system. Optional.",
 			"esignUploadIn.message":          "Message is the covering note in the invitation email, above the link.\nOptional. It is set as text, never as markup.",
 			"esignUploadIn.pdfBase64":        "PdfBase64 is the document itself, base64-encoded; a `data:` URL prefix is\naccepted and stripped. Required, and it must be a PDF the platform can read\nand stamp — anything else is a 400 here rather than a failure when the last\nsigner completes. The bytes go to object storage rather than\ninto the tenant database, and this ORIGINAL is kept under its own key so it\nsurvives sealing untouched.",
@@ -293,7 +306,9 @@ func init() {
 			"esignRecipient.sendStatus":      "SendStatus is NOT_SENT until the document goes out, then SENT. A CC recipient\nis SENT from the moment they are added.",
 			"esignRecipient.signedAt":        "SignedAt is when they finished or declined, in unix milliseconds; null while\nneither has happened.",
 			"esignRecipient.signingOrder":    "SigningOrder is their position in a SEQUENTIAL document, null when they were\nadded without one. A PARALLEL document ignores it.",
+			"esignRecipient.signingPath":     "SigningPath is the signer's API path, the one send answers. It is set only on\na read of a single document that is PENDING, and only for a SIGNER or\nAPPROVER; null on a listing, on every other status, for every other role, and\nfor a support session. It holds the signer's token, so treat it as a secret.",
 			"esignRecipient.signingStatus":   "SigningStatus is NOT_SIGNED, SIGNED or REJECTED. A CC recipient is SIGNED\nfrom the moment they are added, because they are never asked.",
+			"esignRecipient.signingUrl":      "SigningURL is the address of the signer's signing page, the link send mails,\nunder the same conditions as signingPath and also null when the deployment has\nno signing page. It holds the signer's token, so treat it as a secret.",
 			"esignVoidIn.reason":             "Reason is why the document is being voided. Optional, stored on the audit\ntrail with the void event.",
 		},
 		Example: json.RawMessage(`{"reason":"Superseded by revised agreement"}`),

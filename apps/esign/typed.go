@@ -290,6 +290,15 @@ func (in *esignFieldIn) UnmarshalJSON(b []byte) error {
 	return unreadable(in.SizedIn, b)
 }
 
+// esignFieldRef addresses one field of one of the caller org's documents. Both are
+// path segments and neither is in a body.
+type esignFieldRef struct {
+	// ID is the document, from the path.
+	ID string `json:"-" url:"id"`
+	// FieldID is the field to remove, from the path.
+	FieldID string `json:"-" url:"fieldId"`
+}
+
 // esignTokenRef is what a signer presents: the capability that admits them and
 // the tenant the caller claims it belongs to.
 //
@@ -429,8 +438,10 @@ type esignField struct {
 }
 
 // esignRecipient is one party on a document, as the SENDER sees them. It carries
-// no signing token: those are answered only where they are minted, so listing a
-// document cannot hand one recipient another's credential.
+// no token as a field of its own, and a listing carries no link either, so listing
+// documents cannot hand out a credential. Reading ONE document that is out for
+// signature does answer each signing recipient's link (signingPath, signingUrl): the
+// sender was given those by send, and this is how a page that reloads gets them back.
 type esignRecipient struct {
 	// Email is where this recipient's signing link is meant to go, lower-cased.
 	Email string `json:"email"`
@@ -454,9 +465,18 @@ type esignRecipient struct {
 	// SigningOrder is their position in a SEQUENTIAL document, null when they were
 	// added without one. A PARALLEL document ignores it.
 	SigningOrder *float64 `json:"signingOrder"`
+	// SigningPath is the signer's API path, the one send answers. It is set only on
+	// a read of a single document that is PENDING, and only for a SIGNER or
+	// APPROVER; null on a listing, on every other status, for every other role, and
+	// for a support session. It holds the signer's token, so treat it as a secret.
+	SigningPath *string `json:"signingPath"`
 	// SigningStatus is NOT_SIGNED, SIGNED or REJECTED. A CC recipient is SIGNED
 	// from the moment they are added, because they are never asked.
 	SigningStatus string `json:"signingStatus"`
+	// SigningURL is the address of the signer's signing page, the link send mails,
+	// under the same conditions as signingPath and also null when the deployment has
+	// no signing page. It holds the signer's token, so treat it as a secret.
+	SigningURL *string `json:"signingUrl"`
 }
 
 // esignDocument is one document with its recipients and field layout — the view a
@@ -522,6 +542,14 @@ type esignInvite struct {
 	// entire credential their signing endpoint accepts, so treat it as a secret
 	// and hand it only to them: the signing link is built from it.
 	Token string `json:"token"`
+}
+
+// esignRemoval is a field taken off a draft.
+type esignRemoval struct {
+	// FieldID is the field that was removed.
+	FieldID string `json:"fieldId"`
+	// Removed is true: the field is gone and the document's layout no longer has it.
+	Removed bool `json:"removed"`
 }
 
 // esignPlacement is a field just placed on the page.
@@ -623,7 +651,8 @@ type esignEvent struct {
 	// Type is what happened: DOCUMENT_CREATED, RECIPIENT_CREATED, FIELD_CREATED,
 	// DOCUMENT_SENT, DOCUMENT_VOIDED, DOCUMENT_OPENED, DOCUMENT_FIELD_INSERTED,
 	// DOCUMENT_RECIPIENT_COMPLETED, DOCUMENT_RECIPIENT_REJECTED,
-	// DOCUMENT_COMPLETED or DOCUMENT_SEALED.
+	// DOCUMENT_COMPLETED or DOCUMENT_SEALED. A draft's layout also records
+	// FIELD_DELETED.
 	Type string `json:"type"`
 	// UserAgent is the browser or client the request came from, as it said, cut to
 	// 512 bytes. Null for an event with no request behind it.
@@ -773,7 +802,12 @@ func (o ops) listDocuments(ctx context.Context, _ *esignNone) (*esignDocuments, 
 //
 // It answers the document, its recipients with each one's read and signing status,
 // and every field with its type, page and position — the view a sender's UI
-// renders, and where the field ids come from. The id is resolved in the caller's
+// renders, and where the field ids come from. While the document is PENDING each
+// SIGNER and APPROVER also carries their signing link (signingPath, signingUrl, the
+// same two addresses send answers), so a page that reloads can show them again
+// without re-sending, and so without mailing anyone twice. In every other status,
+// and on the listing, there are none. A support session reads the document without
+// them. Reading records nothing on the audit trail. The id is resolved in the caller's
 // OWN tenant store, so another org's document id is a 404 rather than a refusal
 // that would confirm it exists.
 //
@@ -832,6 +866,25 @@ func (o ops) addField(ctx context.Context, in *esignFieldIn) (*esignPlacement, e
 		return nil, err
 	}
 	return o.doAddField(ctx, org, in)
+}
+
+// DeleteField takes a field off a draft.
+//
+// It removes one field from a document that has not been sent, so a layout can be
+// corrected without starting over, and answers the field's id with removed true. It
+// is refused with 409 once the document is out for signature — the layout was fixed
+// when it was sent, and signers are filling these fields — and with 404 for a field
+// the document does not have or a document the caller's org does not. The removal is
+// recorded on the audit trail.
+//
+// Only a SuperAdmin or an admin of the org may call it; a member who is neither is
+// refused 403.
+func (o ops) deleteField(ctx context.Context, in *esignFieldRef) (*esignRemoval, error) {
+	org, err := o.sends(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return o.doDeleteField(ctx, org, in)
 }
 
 // SendDocument sends the document out, mails each signer their link, and answers
@@ -1103,6 +1156,7 @@ func declare(app cloud.Router, s *cloud.Service[state]) {
 	g.Get("/documents/:id", o.getDocument)
 	g.Post("/documents/:id/recipients", o.addRecipient, zip.WithStatus(http.StatusCreated))
 	g.Post("/documents/:id/fields", o.addField, zip.WithStatus(http.StatusCreated))
+	g.Delete("/documents/:id/fields/:fieldId", o.deleteField)
 	g.Post("/documents/:id/send", o.sendDocument)
 	g.Post("/documents/:id/void", o.voidDocument)
 	g.Get("/documents/:id/download", o.downloadDocument)
