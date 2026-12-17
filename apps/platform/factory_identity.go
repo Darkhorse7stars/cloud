@@ -1,8 +1,15 @@
 package platform
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
 	"strings"
+	"sync"
+	"time"
 
+	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/env"
@@ -17,19 +24,71 @@ const factoryTokenPath = "/run/hanzo/factory/token"
 // on this deployment's own surfaces too (sdk repo_scope.go).
 const buildScope = "read:repository read:package"
 
-// forgeResource is the forge's origin as an RFC 8707 resource (forge.Resource),
-// resolved at Mount beside forgeHost: the `aud` of the token a build mints, so the
-// token is for the forge and nothing else.
-var forgeResource string
-
-func nativeFactoryBuilds() bool { return env.Or("CLOUD_FACTORY_BUILD_AUTH", "legacy") == "iam" }
-
 func factoryTokenImage() string { return env.Or("CLOUD_FACTORY_TOKEN_IMAGE", "") }
 
 // iamOrigin is the IAM a build's init container exchanges its assertion at, and the audience that
 // assertion names: this deployment's issuer.
 func iamOrigin() string {
 	return brand.Issuer(env.Or("CLOUD_IAM_ISSUER", ""), cloud.Brand())
+}
+
+// audienceTTL is how long the forge's answer to "which audience" is held before
+// it is asked again.
+const audienceTTL = 5 * time.Minute
+
+// forgeAudience is the audience the forge names for itself (forge.Discover), the
+// `aud` every build token is minted for. It is asked at each identity-bearing
+// launch (bindForge) and held between asks; a forge that answered once and is
+// briefly unreachable keeps its answer, since its ROOT_URL did not move with it.
+var forgeAudience struct {
+	sync.Mutex
+	value string
+	at    time.Time
+}
+
+// bindForge readies a build that will carry the build identity, before any Job
+// exists: the mint image pinned by digest, and the audience the token is bound to
+// named by the forge itself. A build whose token could not be bound to the forge
+// is refused here rather than minted for some other audience.
+func bindForge(ctx context.Context) error {
+	if !strings.Contains(factoryTokenImage(), "@sha256:") {
+		return errors.New("platform: a build that reads the forge needs CLOUD_FACTORY_TOKEN_IMAGE pinned by digest")
+	}
+	forgeAudience.Lock()
+	defer forgeAudience.Unlock()
+	if forgeAudience.value != "" && time.Since(forgeAudience.at) < audienceTTL {
+		return nil
+	}
+	a, err := forge.Discover(ctx, nil, forgeHost, iamOrigin())
+	switch {
+	case err == nil:
+		forgeAudience.value, forgeAudience.at = a.Audience, time.Now()
+	case forgeAudience.value == "":
+		return fmt.Errorf("platform: no build token can be bound to the forge at %s: %w", forgeHost, err)
+	}
+	return nil
+}
+
+// carriesIdentity reports whether a build handed secrets carries the build
+// identity: whether its Job mints a forge token at all.
+func carriesIdentity(secrets []solveSecret) bool {
+	return slices.ContainsFunc(secrets, func(s solveSecret) bool { return s.identity })
+}
+
+// bindIdentity is bindForge for a build handed secrets, which needs it only when
+// it carries the build identity.
+func bindIdentity(ctx context.Context, secrets []solveSecret) error {
+	if !carriesIdentity(secrets) {
+		return nil
+	}
+	return bindForge(ctx)
+}
+
+// heldAudience is the audience bindForge last learned.
+func heldAudience() string {
+	forgeAudience.Lock()
+	defer forgeAudience.Unlock()
+	return forgeAudience.value
 }
 
 // A build may read source and packages using its workload's native Hanzo IAM
@@ -58,23 +117,13 @@ func addFactoryIdentity(pod map[string]any) {
 	pod["initContainers"] = append([]any{init}, old...)
 }
 
-// tokenCommand is the init container's argv: mint buildScope for the forge.
+// tokenCommand is the init container's argv: mint buildScope for the forge's own
+// audience. --resource is always rendered; `cloud secret token` refuses an empty
+// one, so a spec rendered without a bound audience mints nothing.
 func tokenCommand() []any {
-	cmd := []any{"/cloud", "secret", "token", "--out", factoryTokenPath, "--scope", buildScope}
-	if forgeResource != "" {
-		cmd = append(cmd, "--resource", forgeResource)
-	}
-	return cmd
+	return []any{"/cloud", "secret", "token", "--out", factoryTokenPath, "--scope", buildScope, "--resource", heldAudience()}
 }
 
 func factoryIdentityMount(readOnly bool) map[string]any {
 	return map[string]any{"name": "factory-identity", "mountPath": "/run/hanzo/factory", "readOnly": readOnly}
-}
-
-func factoryIdentitySecret(s solveSecret) bool {
-	return s.secret == forgeTokenSecret || s.secret == registryTokenSecret
-}
-
-func validFactoryTokenImage() bool {
-	return strings.Contains(factoryTokenImage(), "@sha256:")
 }

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/cloud/sdk/iam"
 	"hanzo.ai/cloud/sdk/supply"
 	openai "github.com/hanzoai/go-openai"
 	"go.opentelemetry.io/otel"
@@ -23,7 +24,6 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/clientcredentials"
 )
 
 // aiTracer emits the LLM/agent GenAI spans (OTel gen_ai.* semantic conventions)
@@ -273,14 +273,7 @@ func HTTPM2M(baseURL, tokenURL, clientID, clientSecret string, defaultModel Mode
 // leg rides rt — the token exchange keeps the default transport, because IAM is
 // a different peer and naming it is a separate question.
 func HTTPM2MOn(baseURL, tokenURL, clientID, clientSecret string, defaultModel ModelFor, rt http.RoundTripper) Client {
-	cc := &clientcredentials.Config{
-		ClientID:     clientID,
-		ClientSecret: clientSecret,
-		TokenURL:     tokenURL,
-		// hanzo.ai expects the credentials in the form body, not Basic
-		// auth — matches the proven client_credentials call.
-		AuthStyle: oauth2.AuthStyleInParams,
-	}
+	cc := iam.ClientCredentials(clientID, clientSecret, tokenURL, "")
 	base := strings.TrimRight(baseURL, "/")
 	// The token is minted over the DEFAULT transport (IAM is its own peer) by a
 	// client bounded at tokenTimeout, and carried as a Bearer onto rt for the

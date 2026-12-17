@@ -97,17 +97,34 @@ func MachineFor(resource string) oauth2.TokenSource {
 	if !ok {
 		return nil
 	}
+	return newAhead(ClientCredentials(id, secret, endpoint, resource).Token)
+}
+
+// MachineScope is the scope every client_credentials mint asks for. IAM answers a
+// machine grant that asks NO scope with every scope the application declares (RFC
+// 6749 §3.3), and this deployment's application declares the forge's write scopes
+// for its forge client (forge.Scope, minted by the workload grant, never here). A
+// scope-less mint would carry them, write:admin included, to every service the
+// token reaches. `openid` names the client and grants nothing.
+const MachineScope = "openid"
+
+// ClientCredentials is the client_credentials grant (RFC 6749 §4.4) of one IAM
+// client at tokenURL, asking [MachineScope] and, when resource is non-empty,
+// addressed to it (RFC 8707). Every client_credentials mint in this module is
+// built here, so none asks for the declared list by asking for nothing.
+func ClientCredentials(id, secret, tokenURL, resource string) *clientcredentials.Config {
 	cc := &clientcredentials.Config{
 		ClientID:     id,
 		ClientSecret: secret,
-		TokenURL:     endpoint,
+		TokenURL:     tokenURL,
+		Scopes:       []string{MachineScope},
 		// IAM reads the credential from the form body, not Basic auth.
 		AuthStyle: oauth2.AuthStyleInParams,
 	}
 	if resource != "" {
 		cc.EndpointParams = url.Values{"resource": {resource}}
 	}
-	return newAhead(cc.Token)
+	return cc
 }
 
 // machineClient is this deployment's IAM client credential and the token endpoint

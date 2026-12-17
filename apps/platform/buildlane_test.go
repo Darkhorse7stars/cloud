@@ -290,18 +290,19 @@ func TestAMemberOfAnEstateOrgBuildsAsACustomer(t *testing.T) {
 }
 
 // estateShape fails unless j is the estate Job: one container, solving and
-// pushing with the registry credential and the estate's build credentials.
+// pushing with the registry credential and the estate's build credentials, the
+// forge's read from the token the factory-identity init container mints.
 func estateShape(t *testing.T, what string, j *unstructured.Unstructured) {
 	t.Helper()
 	inits, mains := containersOf(j)
-	if len(inits) != 0 || len(mains) != 1 {
-		t.Fatalf("%s: want one container and no init container, got %d and %d", what, len(mains), len(inits))
+	if len(inits) != 1 || inits[0]["name"] != "factory-identity" || len(mains) != 1 {
+		t.Fatalf("%s: want one container after the factory-identity init container, got %d and %d", what, len(mains), len(inits))
 	}
 	c, _ := solverOf(t, j)
 	held := heldBy(j, c)
 	for _, want := range []string{
 		"mount of Secret push-hanzoai", "DOCKER_CONFIG",
-		"env REGISTRY_TOKEN from Secret forge-registry-token", "build secret id=REGISTRY_TOKEN,env=REGISTRY_TOKEN",
+		"build secret id=REGISTRY_TOKEN,src=" + factoryTokenPath,
 		"env AWS_ACCESS_KEY_ID from Secret " + artifactS3Secret,
 	} {
 		if !slices.Contains(held, want) {

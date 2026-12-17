@@ -1,6 +1,7 @@
 package forge
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,14 +37,24 @@ type stood struct {
 	asked    atomic.Value // the scope the last mint asked for
 	resource atomic.Value // the resource (aud) the last mint named
 	userHits atomic.Int32
+	// audience is what the native answer advertises; "" advertises the server's
+	// own URL.
+	audience string
+	// carried records that discovery was asked with a credential.
+	carried atomic.Bool
 }
 
 // standForge serves a forge's identity authority and an IAM workload grant that
 // grants the scope asked. authority answers /v1/identity-authority; nil is the
-// native answer for the server's own issuer, required to carry the minted bearer.
+// native answer for the server's own issuer, given to an anonymous caller.
 func standForge(t *testing.T, ttl int, authority http.HandlerFunc, api http.HandlerFunc) *stood {
+	return standForgeAs(t, "", ttl, authority, api)
+}
+
+// standForgeAs is standForge whose native answer advertises audience.
+func standForgeAs(t *testing.T, audience string, ttl int, authority http.HandlerFunc, api http.HandlerFunc) *stood {
 	t.Helper()
-	f := &stood{}
+	f := &stood{audience: audience}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/iam/oauth/token":
@@ -58,16 +69,14 @@ func standForge(t *testing.T, ttl int, authority http.HandlerFunc, api http.Hand
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": machineJWT, "token_type": "Bearer", "expires_in": ttl, "scope": r.Form.Get("scope")})
 		case "/v1/identity-authority":
+			if r.Header.Get("Authorization") != "" {
+				f.carried.Store(true)
+			}
 			if authority != nil {
 				authority(w, r)
 				return
 			}
-			if r.Header.Get("Authorization") != "Bearer "+machineJWT {
-				w.WriteHeader(http.StatusForbidden)
-				_, _ = w.Write([]byte(`{"message":"Only signed in user is allowed to call APIs."}`))
-				return
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": f.srv.URL})
+			_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": f.srv.URL, "audience": cmp.Or(f.audience, f.srv.URL)})
 		case "/v1/user":
 			f.userHits.Add(1)
 			http.Error(w, "not asked", http.StatusTeapot)
@@ -128,6 +137,9 @@ func TestSourceMintsTheIAMBearerWithTheForgeScopeAndCachesInsideItsLifetime(t *t
 	if f.userHits.Load() != 0 {
 		t.Fatal("the forge was asked about the machine account instead of enforcing the token's scope")
 	}
+	if f.carried.Load() {
+		t.Fatal("discovery carried a credential: no token reaches a forge before it names its authority")
+	}
 	if ok, why := source.Pinned(); !ok {
 		t.Fatalf("pin not configured: %s", why)
 	}
@@ -135,13 +147,13 @@ func TestSourceMintsTheIAMBearerWithTheForgeScopeAndCachesInsideItsLifetime(t *t
 
 // A FORGE THAT DOES NOT ANSWER AS IAM IS AN ERROR, NEVER A REASON TO PRESENT
 // ANOTHER CREDENTIAL. 404 (no native authority), a 5xx, a foreign authority, a
-// mismatched issuer and a refused identity all fail, and none reads a stored
-// token or leaks what the forge said.
+// mismatched issuer, a discovery that demands sign-in and an audience the forge
+// cannot name all fail before IAM is asked, and none reads a stored token or leaks
+// what the forge said.
 func TestSourceRefusesEveryForgeThatIsNotNativeIAM(t *testing.T) {
 	var issuer string
 	for name, c := range map[string]struct {
 		answer http.HandlerFunc
-		reject bool
 	}{
 		"no native authority": {answer: func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) }},
 		"server error":        {answer: func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "secret-value-never-logged", 500) }},
@@ -151,10 +163,16 @@ func TestSourceRefusesEveryForgeThatIsNotNativeIAM(t *testing.T) {
 		"another issuer": {answer: func(w http.ResponseWriter, _ *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": "https://elsewhere.example"})
 		}},
-		"identity refused": {answer: func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "secret-value-never-logged", 401) }, reject: true},
-		"identity forbidden": {answer: func(w http.ResponseWriter, _ *http.Request) {
+		"sign-in required": {answer: func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "secret-value-never-logged", 401) }},
+		"sign-in forbidden": {answer: func(w http.ResponseWriter, _ *http.Request) {
 			http.Error(w, "secret-value-never-logged", 403)
-		}, reject: true},
+		}},
+		"empty audience": {answer: func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": issuer, "audience": ""})
+		}},
+		"audience elsewhere": {answer: func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": issuer, "audience": "https://kms.example"})
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := standForge(t, 3600, c.answer, nil)
@@ -164,8 +182,8 @@ func TestSourceRefusesEveryForgeThatIsNotNativeIAM(t *testing.T) {
 			if err == nil || strings.Contains(err.Error(), "secret-value-never-logged") || strings.Contains(err.Error(), machineJWT) {
 				t.Fatalf("a forge that is not native IAM was accepted or leaked: %v", err)
 			}
-			if c.reject != errors.Is(err, ErrCredentialRejected) {
-				t.Fatalf("err = %v, rejected = %v", err, c.reject)
+			if f.minted.Load() != 0 {
+				t.Fatal("IAM was asked for a token before the forge named it as its authority")
 			}
 			if kms.reads.Load() != 0 {
 				t.Fatal("a refused forge still read KMS")
@@ -213,4 +231,71 @@ func nativeWorkload(t *testing.T, issuer string) {
 	t.Setenv("HANZO_SA_TOKEN", path)
 	t.Setenv("HANZO_IAM_URL", issuer)
 	t.Setenv("HANZO_IAM_ISSUER", issuer)
+}
+
+// THE TOKEN IS MINTED FOR THE AUDIENCE THE FORGE NAMES, NOT THE ADDRESS THAT
+// REACHED IT. Cloud dials factory.hanzo.ai and the forge's ROOT_URL is
+// git.hanzo.ai; a token addressed to the door is refused by the forge behind it.
+func TestSourceMintsForTheAudienceTheForgeAdvertises(t *testing.T) {
+	f := standForgeAs(t, "", 3600, nil, nil)
+	advertised := strings.Replace(f.srv.URL, "127.0.0.1", "localhost", 1)
+	f.audience = advertised
+	if _, err := (&Source{Host: f.srv.URL}).Client(t.Context(), &pinOnly{}, "api.hanzo.ai"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.resource.Load(); got != advertised || advertised == f.srv.URL {
+		t.Fatalf("resource = %q, want the advertised audience %q (dialed %q)", got, advertised, f.srv.URL)
+	}
+}
+
+// AN OLDER FORGE, WHICH NAMES NO AUDIENCE, IS THE ONE CASE THE DIALED ORIGIN IS
+// THE AUDIENCE.
+func TestSourceFallsBackToTheDialedOriginOnlyWithoutTheField(t *testing.T) {
+	var f *stood
+	f = standForge(t, 3600, func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": f.srv.URL})
+	}, nil)
+	if _, err := (&Source{Host: f.srv.URL}).Client(t.Context(), &pinOnly{}, "api.hanzo.ai"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.resource.Load(); got != f.srv.URL {
+		t.Fatalf("resource = %q, want the dialed origin %q", got, f.srv.URL)
+	}
+}
+
+// NO FORGE TOKEN IS MINTED UNBOUND. A host that is not an https origin has no
+// audience to bind a token to, so discovery refuses it before anything is asked.
+func TestDiscoverRefusesAHostWithNoOrigin(t *testing.T) {
+	for _, host := range []string{"", "http://forge.internal:3000"} {
+		if _, err := Discover(t.Context(), nil, host, "https://hanzo.id"); err == nil {
+			t.Fatalf("Discover(%q) answered; a token for it would carry no forge audience", host)
+		}
+	}
+}
+
+// An advertised audience is an origin the forge may name for itself: its own
+// host or a sibling under the dialed host's parent domain, never another site.
+func TestAnAdvertisedAudienceStaysOnTheForgesSite(t *testing.T) {
+	dial, _ := origin("factory.hanzo.ai")
+	for said, want := range map[string]string{
+		"https://git.hanzo.ai/":     "https://git.hanzo.ai",
+		"https://git.hanzo.ai":      "https://git.hanzo.ai",
+		"https://factory.hanzo.ai":  "https://factory.hanzo.ai",
+		"https://GIT.hanzo.ai":      "https://git.hanzo.ai",
+		"":                          "",
+		"git.hanzo.ai":              "",
+		"http://git.hanzo.ai":       "",
+		"https://git.hanzo.ai/v1":   "",
+		"https://git.hanzo.ai?x=1":  "",
+		"https://u@git.hanzo.ai":    "",
+		"https://hanzo.ai":          "",
+		"https://evilhanzo.ai":      "",
+		"https://hanzo.ai.evil.com": "",
+		"https://localhost:3000":    "",
+	} {
+		got, err := audience(dial, said)
+		if (err == nil) != (want != "") || got != want {
+			t.Errorf("audience(%q) = %q, %v; want %q", said, got, err, want)
+		}
+	}
 }

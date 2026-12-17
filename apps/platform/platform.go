@@ -87,9 +87,6 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	if app == nil {
 		return errors.New("platform: nil app")
 	}
-	if nativeFactoryBuilds() && !validFactoryTokenImage() {
-		return errors.New("platform: native Factory builds require CLOUD_FACTORY_TOKEN_IMAGE pinned by digest")
-	}
 	log := luxlog.Default().New("subsystem", "platform")
 	if cloud.DataDir() == "" {
 		return fmt.Errorf("platform.Use:  empty DataDir")
@@ -165,7 +162,6 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// what makes an application's github.com RepoURL and a delivery's git.hanzo.ai
 	// clone URL the same repository while the migration runs (normRepo).
 	forgeHost = forge.Host(cloud.Domain())
-	forgeResource = forge.Resource(cloud.Domain())
 
 	// git-push-to-deploy: a push landed on the embedded git server (clients/git)
 	// triggers a build for every app tracking that repo+branch. Inverted so git

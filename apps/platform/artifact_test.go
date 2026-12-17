@@ -172,28 +172,32 @@ func TestArtifactJobSpec_ToolchainPerEntryAndCredentialOnlyInPublisher(t *testin
 		t.Fatalf("pod spec: %v", err)
 	}
 	inits, _ := pod["initContainers"].([]any)
-	if len(inits) != 3 {
-		t.Fatalf("initContainers = %d, want 3 (prepare + one per recipe entry)", len(inits))
+	if len(inits) != 4 || inits[0].(map[string]any)["name"] != "factory-identity" {
+		t.Fatalf("initContainers = %d, want 4 (factory-identity, prepare, one per recipe entry)", len(inits))
 	}
+	inits = inits[1:]
 
 	// [0] PREPARE is the ONE credentialed container: a constant image running a
-	// constant script, holding the only token in the Job. Everything the recipe
-	// needs from a credentialed place is fetched here so the recipe needs none.
+	// constant script, holding the only token in the Job — the build's own IAM
+	// token, read from the factory-identity tmpfs, never a Secret. Everything the
+	// recipe needs from a credentialed place is fetched here so the recipe needs
+	// none.
 	prep := inits[0].(map[string]any)
 	if prep["name"] != "prepare" || prep["image"] != defaultToolchainImage {
 		t.Fatalf("initContainer[0] = %v/%v, want prepare on the constant toolchain", prep["name"], prep["image"])
 	}
-	if got := prep["command"].([]any)[2]; got != artifactPrepareScript {
-		t.Error("prepare must run the constant script, nothing recipe-supplied")
+	if got := prep["command"].([]any)[2].(string); got != "GIT_TOKEN=\"$(cat "+factoryTokenPath+")\"\n"+artifactPrepareScript {
+		t.Error("prepare must read the build token and run the constant script, nothing recipe-supplied")
 	}
-	var secrets []string
 	for _, e := range prep["env"].([]any) {
-		if vf, ok := e.(map[string]any)["valueFrom"].(map[string]any); ok {
-			secrets = append(secrets, vf["secretKeyRef"].(map[string]any)["name"].(string))
+		if _, ok := e.(map[string]any)["valueFrom"]; ok {
+			t.Errorf("prepare reads a Secret: %v", e)
 		}
 	}
-	if !slices.Equal(secrets, []string{forgeTokenSecret}) {
-		t.Errorf("prepare secrets = %v, want exactly [%s]", secrets, forgeTokenSecret)
+	if !slices.ContainsFunc(prep["volumeMounts"].([]any), func(m any) bool {
+		return m.(map[string]any)["name"] == "factory-identity" && m.(map[string]any)["readOnly"] == true
+	}) {
+		t.Error("prepare must mount the build token read-only")
 	}
 	// The token stays in the ENVIRONMENT. Written to a .gitconfig it would land
 	// on /w, which every recipe container reads.
@@ -218,6 +222,11 @@ func TestArtifactJobSpec_ToolchainPerEntryAndCredentialOnlyInPublisher(t *testin
 		for _, e := range c["env"].([]any) {
 			if _, secret := e.(map[string]any)["valueFrom"]; secret {
 				t.Errorf("initContainer[%d] (runs the recipe) must carry NO secret env: %v", i+1, e)
+			}
+		}
+		for _, m := range c["volumeMounts"].([]any) {
+			if m.(map[string]any)["name"] == "factory-identity" {
+				t.Errorf("initContainer[%d] (runs the recipe) mounts the build token", i+1)
 			}
 		}
 	}
@@ -259,8 +268,8 @@ func TestAnArtifactBuildRunsConfined(t *testing.T) {
 	inits, _, _ := unstructured.NestedSlice(job.Object, "spec", "template", "spec", "initContainers")
 	mains, _, _ := unstructured.NestedSlice(job.Object, "spec", "template", "spec", "containers")
 	all := slices.Concat(inits, mains)
-	if len(all) != len(bins)+2 {
-		t.Fatalf("containers = %d, want prepare + %d recipes + publish", len(all), len(bins))
+	if len(all) != len(bins)+3 {
+		t.Fatalf("containers = %d, want factory-identity + prepare + %d recipes + publish", len(all), len(bins))
 	}
 	for _, x := range all {
 		c := x.(map[string]any)

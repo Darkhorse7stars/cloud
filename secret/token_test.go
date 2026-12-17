@@ -85,7 +85,7 @@ func TestWorkloadTokenRejectsAScopeIAMDidNotGrant(t *testing.T) {
 			var asked url.Values
 			stand(t, grants(t, 3600, granted, &asked), noKMS(t))
 			path := t.TempDir() + "/token"
-			err := Run(t.Context(), []string{"token", "--out", path, "--scope", buildScope})
+			err := Run(t.Context(), []string{"token", "--out", path, "--scope", buildScope, "--resource", forge})
 			if !errors.Is(err, ErrScope) {
 				t.Fatalf("err = %v, want ErrScope", err)
 			}
@@ -96,7 +96,7 @@ func TestWorkloadTokenRejectsAScopeIAMDidNotGrant(t *testing.T) {
 	}
 }
 
-func TestWorkloadTokenRequiresScopeAndRejectsUnknownFlags(t *testing.T) {
+func TestWorkloadTokenRequiresScopeAndResourceAndRejectsUnknownFlags(t *testing.T) {
 	var asked url.Values
 	stand(t, grants(t, 3600, buildScope, &asked), noKMS(t))
 	for name, args := range map[string][]string{
@@ -106,6 +106,8 @@ func TestWorkloadTokenRequiresScopeAndRejectsUnknownFlags(t *testing.T) {
 		"cleartext resource": {"token", "--out", "OUT", "--scope", buildScope, "--resource", "http://git.hanzo.ai"},
 		"resource with path": {"token", "--out", "OUT", "--scope", buildScope, "--resource", forge + "/hanzoai/cloud"},
 		"bare host resource": {"token", "--out", "OUT", "--scope", buildScope, "--resource", "git.hanzo.ai"},
+		"no resource":        {"token", "--out", "OUT", "--scope", buildScope},
+		"empty resource":     {"token", "--out", "OUT", "--scope", buildScope, "--resource", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := t.TempDir() + "/token"

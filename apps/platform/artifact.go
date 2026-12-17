@@ -270,10 +270,11 @@ var artifactPublishScript string
 // on an unauthenticated PUT rather than the Job being unschedulable.
 const artifactS3Secret = "artifact-s3"
 
-// The forge read credential this lane presents is forgeTokenSecret (k8s.go) —
-// the same Secret the BuildKit lane fetches its git context with, because it is
-// the same authority against the same host. It is mounted on the `prepare`
-// container alone — never on a recipe container, and never on the publisher.
+// The forge read credential this lane presents is the build's own IAM token
+// (factory_identity.go), the one the BuildKit lane fetches its git context with,
+// because it is the same authority against the same host. It is mounted on the
+// `prepare` container alone — never on a recipe container, and never on the
+// publisher.
 
 // artifactPrepareHead is the first half of artifactPrepareScript: the clone, in a
 // file of its own because it is shell, and shell is not SQL.
@@ -445,6 +446,9 @@ func (k *k8sClient) launchArtifactBuild(ctx context.Context, org, repoURL, ref, 
 	if err := k.admitBuild(ctx, org); err != nil {
 		return "", err
 	}
+	if err := bindForge(ctx); err != nil {
+		return "", err
+	}
 	jobName := truncate("pf-artifact-"+jobIDSuffix(buildID), 63)
 	job := k.artifactJobSpec(jobName, org, cleanURL, cleanRef, tag, base, putBase, bins)
 	if _, err := k.createBuildJob(ctx, job); err != nil {
@@ -528,19 +532,14 @@ func (k *k8sClient) artifactJobSpec(jobName, org, repoURL, ref, tag, base, putBa
 	inits = append(inits, map[string]any{
 		"name":            "prepare",
 		"image":           defaultToolchainImage,
-		"command":         []any{"/bin/sh", "-c", artifactPrepareScript},
 		"workingDir":      "/w",
 		"securityContext": confined(),
-		"env": []any{
-			envVar("REPO_URL", repoURL), envVar("REF", ref),
-			// Required: the forge serves no repository anonymously, and the
-			// module fetch is redirected onto it too (GIT_CONFIG_KEY_1). A pod
-			// that cannot have the credential should say so by name.
-			map[string]any{"name": "GIT_TOKEN", "valueFrom": map[string]any{
-				"secretKeyRef": map[string]any{"name": forgeTokenSecret, "key": "token"},
-			}},
-		},
-		"volumeMounts": []any{map[string]any{"name": "w", "mountPath": "/w"}},
+		// The forge serves no repository anonymously, and the module fetch is
+		// redirected onto it too (GIT_CONFIG_KEY_1), so the script starts by
+		// reading the build's token into its own environment.
+		"command":      []any{"/bin/sh", "-c", "GIT_TOKEN=\"$(cat " + factoryTokenPath + ")\"\n" + artifactPrepareScript},
+		"env":          []any{envVar("REPO_URL", repoURL), envVar("REF", ref)},
+		"volumeMounts": []any{map[string]any{"name": "w", "mountPath": "/w"}, factoryIdentityMount(true)},
 	})
 	for _, b := range bins {
 		inits = append(inits, map[string]any{
@@ -603,14 +602,7 @@ func (k *k8sClient) artifactJobSpec(jobName, org, repoURL, ref, tag, base, putBa
 			},
 		},
 	}}
-	if nativeFactoryBuilds() {
-		pod := podSpec(job.Object)
-		prepare := pod["initContainers"].([]any)[0].(map[string]any)
-		prepare["env"] = []any{envVar("REPO_URL", repoURL), envVar("REF", ref)}
-		prepare["volumeMounts"] = append(prepare["volumeMounts"].([]any), factoryIdentityMount(true))
-		prepare["command"] = []any{"/bin/sh", "-c", "GIT_TOKEN=\"$(cat " + factoryTokenPath + ")\"\n" + artifactPrepareScript}
-		addFactoryIdentity(pod)
-	}
+	addFactoryIdentity(podSpec(job.Object))
 	// No architecture is asked for, because none is needed. This lane
 	// cross-compiles — CGO_ENABLED=0 with GOOS and GOARCH from the request — and
 	// both images it runs, the golang toolchain and the curl publisher, are
