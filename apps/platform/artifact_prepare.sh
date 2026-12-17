@@ -1,7 +1,7 @@
 set -eu
 mkdir -p /w/src /w/dist /w/go
 cd /w/src
-: "${GIT_TOKEN:?empty forge credential: Secret hanzo-build/forge-token key token, from KMS orgs/hanzo/deploy/FORGE_TOKEN@prod}"
+: "${GIT_TOKEN:?empty Factory git credential}"
 origin="$(printf '%s' "$REPO_URL" | sed -E 's|^(https?://[^/]+).*|\1|')"
 export GIT_CONFIG_COUNT=1 \
   GIT_CONFIG_KEY_0="http.${origin}/.extraheader" \

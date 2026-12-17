@@ -213,19 +213,19 @@ func TestBuildKitAndArtifactPodHardening(t *testing.T) {
 		assertHardenedPod(t, "estate-buildkit", job, microVMRuntime)
 	})
 
-	t.Run("estate buildkit with native IAM forge-identity initContainer", func(t *testing.T) {
+	t.Run("estate buildkit with native IAM factory-identity initContainer", func(t *testing.T) {
 		t.Setenv(buildRuntimeEnv, "")
-		t.Setenv("CLOUD_FORGE_BUILD_AUTH", "iam")
-		t.Setenv("CLOUD_FORGE_TOKEN_IMAGE", "ghcr.io/hanzoai/forge-token:5@sha256:"+strings.Repeat("a", 64))
+		t.Setenv("CLOUD_FACTORY_BUILD_AUTH", "iam")
+		t.Setenv("CLOUD_FACTORY_TOKEN_IMAGE", "ghcr.io/hanzoai/factory-token:5@sha256:"+strings.Repeat("a", 64))
 		k := fakeK8s()
 		job := k.buildJobSpec(estate, "pf-runner-iam", "bld_iam", "hanzo", "runner", "push-hanzoai", "",
 			[]any{"buildctl-daemonless.sh", "build"}, defaultArch, nil)
 		assertHardenedPod(t, "estate-buildkit-iam", job, microVMRuntime)
-		// Ensure projected SA token volume is mounted ONLY in forge-identity, NEVER in buildkit.
+		// Ensure projected SA token volume is mounted ONLY in factory-identity, NEVER in buildkit.
 		buildCtr := podSpec(job.Object)["containers"].([]any)[0].(map[string]any)
 		for _, vm := range buildCtr["volumeMounts"].([]any) {
-			if vm.(map[string]any)["name"] == "forge-assertion" {
-				t.Fatal("buildkit container must never mount forge-assertion SA token")
+			if vm.(map[string]any)["name"] == "factory-assertion" {
+				t.Fatal("buildkit container must never mount factory-assertion SA token")
 			}
 		}
 	})

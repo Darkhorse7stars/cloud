@@ -508,7 +508,7 @@ func recipeEnv(repoURL, ref string, b binarySpec) []any {
 	return append(out, envVar("HOME", "/w"), envVar("GOPATH", "/w/go"), envVar("npm_config_cache", "/w/.npm"), envVar("GOTOOLCHAIN", "auto"))
 }
 
-// confined is shared by the artifact containers and the forge-identity init.
+// confined is shared by the artifact containers and the factory-identity init.
 func confined() map[string]any {
 	return hardenedContainerSecurityContext(buildkitUID, buildkitGID)
 }
@@ -603,13 +603,13 @@ func (k *k8sClient) artifactJobSpec(jobName, org, repoURL, ref, tag, base, putBa
 			},
 		},
 	}}
-	if nativeForgeBuilds() {
+	if nativeFactoryBuilds() {
 		pod := podSpec(job.Object)
 		prepare := pod["initContainers"].([]any)[0].(map[string]any)
 		prepare["env"] = []any{envVar("REPO_URL", repoURL), envVar("REF", ref)}
-		prepare["volumeMounts"] = append(prepare["volumeMounts"].([]any), forgeIdentityMount(true))
-		prepare["command"] = []any{"/bin/sh", "-c", "GIT_TOKEN=\"$(cat " + readerTokenPath + ")\"\n" + artifactPrepareScript}
-		addForgeIdentity(pod)
+		prepare["volumeMounts"] = append(prepare["volumeMounts"].([]any), factoryIdentityMount(true))
+		prepare["command"] = []any{"/bin/sh", "-c", "GIT_TOKEN=\"$(cat " + factoryTokenPath + ")\"\n" + artifactPrepareScript}
+		addFactoryIdentity(pod)
 	}
 	// No architecture is asked for, because none is needed. This lane
 	// cross-compiles — CGO_ENABLED=0 with GOOS and GOARCH from the request — and

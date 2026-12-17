@@ -50,7 +50,7 @@ func TestScopedMachineJWTEnforcesIAMGrant(t *testing.T) {
 	exp := time.Now().Add(time.Hour)
 
 	// 1. Scoped machine workload token (IAM Application.Scopes = read:repository read:package)
-	scoped := machineClaims("hanzo-forge-reader", "hanzo", exp)
+	scoped := machineClaims("hanzo-builder", "hanzo", exp)
 	scoped.Scope = "read:repository read:package"
 	scopedTok := signWith(t, key, scoped)
 

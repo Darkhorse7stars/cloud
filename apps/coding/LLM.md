@@ -282,26 +282,25 @@ twice, real money, whenever a retry landed on another pod or after a deploy.
   `finance/refund_hook_test.go`, `finance/returned_hook_test.go`, `park_pass_test.go` (Red's third),
   `plugin/agent/coding_test.go`.
 
-## Forge native IAM credential cutover (staged)
+## Factory native IAM credential cutover (staged)
 
 `forge.Source` supports `CLOUD_FORGE_AUTH_MODE=auto|iam|legacy` (legacy is the
 pre-cutover default). `auto` accepts the existing KMS credential only while
 `GET /v1/identity-authority` explicitly answers 404; after observing native IAM
 it never downgrades. `iam` never reads the legacy credential. The native source
 uses `secret.WorkloadToken` to exchange the pod's projected ServiceAccount
-assertion, bounds reuse by the token expiry, and verifies both the active admin
-account and the explicit machine role on Forge. No client secret is introduced.
+assertion, bounds reuse by the token expiry, and verifies `authority == "hanzo-iam"`,
+a trusted issuer, and the active admin account on Factory. No client secret is introduced.
 
-Image and artifact builds opt in separately with `CLOUD_FORGE_BUILD_AUTH=iam`
-and `CLOUD_FORGE_TOKEN_IMAGE` pinned by digest to the multi-arch index of
-`ghcr.io/hanzoai/forge-token` (`cmd/mint`, `Dockerfile.mint`): `cloud secret token`
-and nothing else, so an init container runs on a node of either architecture. A
-`forge-reader` ServiceAccount in `hanzo-build` must be
-registered in native IAM. Only the credential init container mounts its projected
-assertion. The solve receives a read-only JWT file on tmpfs; admission verifies
-Forge's distinct `reader` role before writing it. Customer builds receive neither
-identity. No Secrets API write permission is added. Existing legacy Secrets are
-not referenced on the native build path.
+Image and artifact builds opt in separately with `CLOUD_FACTORY_BUILD_AUTH=iam`
+and `CLOUD_FACTORY_TOKEN_IMAGE` pinned by digest to the multi-arch index of
+`cmd/mint` (`cloud secret token` and nothing else, so an init container runs on
+a node of either architecture). Optionally set `CLOUD_FACTORY_BUILD_SA` to select
+a workload ServiceAccount (otherwise the pod uses its namespace default). Only the
+`factory-identity` init container mounts the projected assertion and writes the
+short-lived native Hanzo IAM JWT to `/run/hanzo/factory/token` on tmpfs. Customer
+builds receive neither identity. No Secrets API write permission is added. Existing
+legacy Secrets are not referenced on the native build path.
 
 Do not activate these flags or roll the IAM-only Forge image before GitOps
 registers the exact workload identities, their linked active Forge accounts,

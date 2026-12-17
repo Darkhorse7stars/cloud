@@ -371,7 +371,7 @@ func SanitizeIdentity(v *Boundary) zip.Handler {
 				req.Header.Set(HeaderKey, cmp.Or(claims.keyOrg, claims.subjectOrg)+"/"+claims.key)
 			}
 			billingAccount := claims.renderBillingAccount()
-			if isForgeReader(claims) {
+			if isRepoReadScoped(claims) {
 				billingAccount = ""
 			}
 			sanitizeSubScopes(c, effOrg, claims.renderProject(), cliApp, billingAccount)
@@ -747,12 +747,10 @@ const keyOrgNotOpen = "key_org_not_open"
 // /v1/BILLING reach billing while being judged as some other capability.
 func (c *idClaims) admits(z *zip.Ctx) error {
 	path := RoutePath(z.Path())
-	// A reader's identity sets a ceiling even for previously issued JWTs
-	// with no scope. A match still has to pass all native grants below.
-	if isForgeReader(c) {
-		if err := forgeReaderAllowed(path, z.Method(), strings.TrimSpace(z.Query("service"))); err != nil {
-			return err
-		}
+	// A token scoped exclusively to read:repository / read:package reaches
+	// read-only repository/package endpoints and nothing else, doors included.
+	if isRepoReadScoped(c) {
+		return repoReadAllowed(c.Scope, path, z.Method(), strings.TrimSpace(z.Query("service")))
 	}
 	// A confined token reaches its model addresses and nothing else, a door
 	// included (confined.go). A refusal is logged with who acted: it is code in a

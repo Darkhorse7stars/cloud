@@ -142,9 +142,9 @@ func (t *TokenValidator) Validate(raw string) (VerifiedIdentity, error) {
 	if claims.confined {
 		return VerifiedIdentity{}, fmt.Errorf("a token delegated for model calls is not a session")
 	}
-	// A general session would discard the workload's route restriction.
-	if isForgeReader(claims) {
-		return VerifiedIdentity{}, fmt.Errorf("a forge-reader token is not a session")
+	// A general session would discard the token's read-only repository/package confinement.
+	if isRepoReadScoped(claims) {
+		return VerifiedIdentity{}, fmt.Errorf("a read-only repository/package token is not a session")
 	}
 	id := VerifiedIdentity{
 		Owner:     claims.Owner,

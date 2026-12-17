@@ -12,10 +12,12 @@ import (
 	"zap-proto.io/zip"
 )
 
-// The same signed workload can arrive from an older issuer, a newly scoped
-// application, or a registration whose scopes were accidentally broadened.
-// Neither its identity nor an OAuth grant may expand the other.
-func TestReaderScopeTransition(t *testing.T) {
+// TestRepoReadScopeConfinement verifies that any native IAM token whose
+// non-empty `scope` consists exclusively of `read:repository` and/or
+// `read:package` is confined to read-only repository/package endpoints, denied
+// interactive sessions, and given no KMS holder or billing account — solely by
+// standard OAuth scopes, with zero client/subject name matching.
+func TestRepoReadScopeConfinement(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -27,38 +29,40 @@ func TestReaderScopeTransition(t *testing.T) {
 	ok := func(c *zip.Ctx) error {
 		p, _ := principal.Minted(c)
 		if p.Holder != "" || c.Header(authz.HeaderBillingAccount) != "" {
-			t.Error("a reader acquired a KMS holder or billing account")
+			t.Error("a repo-read-scoped token acquired a KMS holder or billing account")
 		}
 		return c.JSON(http.StatusOK, map[string]string{"org": c.Org()})
 	}
-	for _, path := range []string{"/v1/billing/balance", "/v1/ci/runs", "/v1/git/repos", "/v1/registry/images", "/v1/registry/future", "/v1/git/runs", "/v1/kms/secrets", "/v1/iam/users"} {
+	for _, path := range []string{
+		"/v1/billing/balance", "/v1/ci/runs", "/v1/git/repos", "/v1/registry/images",
+		"/v1/registry/future", "/v1/git/runs", "/v1/kms/secrets", "/v1/iam/users",
+		"/v1/identity-authority", "/v1/git/acme/repo/info/refs",
+	} {
 		app.Raw(http.MethodGet, path, ok)
 	}
-	for _, path := range []string{"/mcp", "/v1/graphql", "/v1/git/repos", "/v1/git/acme/repo/git-upload-pack", "/v1/git/acme/repo/git-receive-pack"} {
+	for _, path := range []string{
+		"/mcp", "/v1/graphql", "/v1/git/repos",
+		"/v1/git/acme/repo/git-upload-pack", "/v1/git/acme/repo/git-receive-pack",
+	} {
 		app.Raw(http.MethodPost, path, ok)
 	}
 	exp := time.Now().Add(time.Hour)
 	for _, tc := range []struct {
-		name, scope          string
+		name, client, scope  string
 		git, registry, fetch bool
 	}{
-		{"legacy", "", true, true, true},
-		{"native", "read:repository read:package", false, false, false},
-		{"repo-only", "read:repository", false, false, false},
-		{"registry-only", "read:registry", false, true, false},
-		{"git-only", "read:git", true, false, false},
-		{"unrelated", "read:billing", false, false, false},
-		{"broad-read", "read:*", true, true, false},
-		{"broadened", "product:*", true, true, true},
+		{"repo-and-package", "acme-builder", "read:repository read:package", true, true, true},
+		{"repo-only", "acme-ci", "read:repository", true, false, true},
+		{"package-only", "acme-ci", "read:package", false, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			claims := machineClaims("acme-forge-reader", "acme", exp)
+			claims := machineClaims(tc.client, "acme", exp)
 			claims.Scope = tc.scope
 			claims.TokenType = "access-token"
 			claims.BillingAccount = "org:acme"
 			tok := signWith(t, key, claims)
 			if _, err := sessions.Validate(tok); err == nil {
-				t.Error("workload admitted as an interactive session")
+				t.Error("repo-read-scoped token admitted as an interactive session")
 			}
 			for _, r := range []struct {
 				method, path string
@@ -69,7 +73,10 @@ func TestReaderScopeTransition(t *testing.T) {
 				{"GET", "/v1/git/runs", false}, {"GET", "/v1/registry/future", false},
 				{"POST", "/mcp", false}, {"POST", "/v1/graphql", false},
 				{"POST", "/v1/git/repos", false}, {"POST", "/v1/git/acme/repo/git-receive-pack", false},
-				{"GET", "/v1/git/repos", tc.git}, {"GET", "/v1/registry/images", tc.registry},
+				{"GET", "/v1/identity-authority", true},
+				{"GET", "/v1/git/repos", tc.git},
+				{"GET", "/v1/git/acme/repo/info/refs", tc.git},
+				{"GET", "/v1/registry/images", tc.registry},
 				{"POST", "/v1/git/acme/repo/git-upload-pack", tc.fetch},
 			} {
 				want := http.StatusForbidden

@@ -87,8 +87,8 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	if app == nil {
 		return errors.New("platform: nil app")
 	}
-	if nativeForgeBuilds() && !validForgeTokenImage() {
-		return errors.New("platform: native Forge builds require CLOUD_FORGE_TOKEN_IMAGE pinned by digest")
+	if nativeFactoryBuilds() && !validFactoryTokenImage() {
+		return errors.New("platform: native Factory builds require CLOUD_FACTORY_TOKEN_IMAGE pinned by digest")
 	}
 	log := luxlog.Default().New("subsystem", "platform")
 	if cloud.DataDir() == "" {

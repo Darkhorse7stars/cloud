@@ -1,7 +1,7 @@
 // Command mint is `cloud secret token` and nothing else: the binary a build Job's
-// forge-identity init container runs to exchange the pod's projected ServiceAccount
-// assertion for a reader token (apps/platform forge_identity.go). It answers the same
-// argv as /cloud and, being pure Go, builds for either architecture.
+// factory-identity init container runs to exchange the pod's projected ServiceAccount
+// assertion for a native Hanzo IAM token (apps/platform factory_identity.go). It
+// answers the same argv as /cloud and, being pure Go, builds for either architecture.
 package main
 
 import (

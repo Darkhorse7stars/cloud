@@ -3,35 +3,12 @@ package secret
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
 )
 
-func TestReaderAdmissionRejectsMachineAndForeignIssuer(t *testing.T) {
-	for _, tc := range []struct {
-		role, issuer string
-		ok           bool
-	}{{"reader", "https://hanzo.id", true}, {"machine", "https://hanzo.id", false}, {"repository", "https://hanzo.id", false}, {"reader", "https://foreign.test", false},
-		// An issuer move: either spelling of the platform's issuer, and never an organization's own (one path segment under it).
-		{"reader", "https://hanzo.ai", true}, {"machine", "https://hanzo.ai", false}, {"reader", "https://hanzo.ai/acme", false}} {
-		t.Run(tc.role+tc.issuer, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("Authorization") != "Bearer test" {
-					t.Error("wrong credential")
-				}
-				json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": tc.issuer, "credentialRole": tc.role})
-			}))
-			defer srv.Close()
-			err := verifyForgeReader(t.Context(), "test", srv.URL)
-			if (err == nil) != tc.ok {
-				t.Fatalf("admission error: %v", err)
-			}
-		})
-	}
-}
 func TestWorkloadTokenFileNeverContainsAssertionAndRefusesShortExpiry(t *testing.T) {
 	for _, ttl := range []int{3600, 60} {
 		t.Run(strconv.Itoa(ttl), func(t *testing.T) {
@@ -65,5 +42,15 @@ func TestWorkloadTokenFileNeverContainsAssertionAndRefusesShortExpiry(t *testing
 				t.Fatal("token file must be owner read only")
 			}
 		})
+	}
+}
+
+func TestWorkloadTokenRejectsUnknownFlags(t *testing.T) {
+	path := t.TempDir() + "/token"
+	if err := Run(t.Context(), []string{"token", "--out", path, "--forge-reader", "https://factory.hanzo.ai"}); err == nil {
+		t.Fatal("unknown legacy flag must be rejected")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("token file must not be written when flag parsing fails")
 	}
 }

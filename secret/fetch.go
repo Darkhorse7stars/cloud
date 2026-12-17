@@ -14,19 +14,14 @@ package secret
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"io/fs"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	"hanzo.ai/cloud/sdk/brand"
 )
 
 // Run executes the `secret` verb. args is everything after the verb itself.
@@ -107,12 +102,12 @@ func fetch(ctx context.Context, args []string) error {
 	return nil
 }
 
-// writeToken lends a short-lived workload bearer to a non-Go reader via tmpfs.
-// The projected assertion stays mounted only in the init container.
+// writeToken lends a short-lived native Hanzo IAM workload bearer to a non-Go
+// container via tmpfs. The projected assertion stays mounted only in the init
+// container.
 func writeToken(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("cloud secret token", flag.ContinueOnError)
 	out := flags.String("out", "", "token file on a memory-backed emptyDir")
-	reader := flags.String("forge-reader", "", "Forge origin whose reader role must admit this token")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -125,11 +120,6 @@ func writeToken(ctx context.Context, args []string) error {
 	}
 	if token == nil || !strings.HasPrefix(token.AccessToken, "ey") || strings.Count(token.AccessToken, ".") != 2 || time.Until(token.Expiry) < 30*time.Minute {
 		return errors.New("cloud secret token: IAM did not issue a JWT valid for the build window")
-	}
-	if *reader != "" {
-		if err := verifyForgeReader(ctx, token.AccessToken, *reader); err != nil {
-			return err
-		}
 	}
 	if err := os.MkdirAll(filepath.Dir(*out), 0700); err != nil {
 		return err
@@ -155,27 +145,5 @@ func writeToken(ctx context.Context, args []string) error {
 		return err
 	}
 
-	return nil
-}
-
-func verifyForgeReader(ctx context.Context, bearer, origin string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(origin, "/")+"/v1/identity-authority", nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+bearer)
-	resp, err := exchange.Do(req)
-	if err != nil {
-		return errors.New("secret: Forge reader admission is unreachable")
-	}
-	defer resp.Body.Close()
-	var role struct {
-		Authority      string `json:"authority"`
-		Issuer         string `json:"issuer"`
-		CredentialRole string `json:"credentialRole"`
-	}
-	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 65536)).Decode(&role) != nil || role.Authority != "hanzo-iam" || !brand.Trusts(brand.IssuerFor(brand.Default), role.Issuer) || role.CredentialRole != "reader" {
-		return errors.New("secret: Forge did not admit a native IAM reader")
-	}
 	return nil
 }

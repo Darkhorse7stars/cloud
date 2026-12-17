@@ -37,7 +37,7 @@ func TestSourceNativeIAMUsesExpiringBearerAndCachesOnlyInsideLifetime(t *testing
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/identity-authority":
-			_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": issuer, "machineAPI": true, "credentialRole": "machine"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": issuer})
 		case "/v1/iam/oauth/token":
 
 			_ = r.ParseForm()
@@ -88,7 +88,7 @@ func TestSourceCutoverNeverDowngradesAfterIAMAndStrictModeNeverReadsLegacy(t *te
 				http.NotFound(w, r)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": issuer, "machineAPI": true, "credentialRole": "machine"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": issuer})
 			return
 		}
 		if r.URL.Path == "/v1/iam/oauth/token" {
@@ -144,7 +144,7 @@ func TestSourceIAMRefusesMismatchedAuthorityAndNeverLogsSecretResponses(t *testi
 			if wrong.Load() {
 				iss = "https://elsewhere.example"
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": iss, "machineAPI": true, "credentialRole": "machine"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": iss})
 			return
 		}
 		http.Error(w, "secret-value-never-logged", 401)
@@ -180,10 +180,8 @@ func TestSourceIAMRetriesAuthenticatedDiscoveryWhenStrictSigninBlocksAnonymous(t
 			}
 			authCalls.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"authority":      "hanzo-iam",
-				"issuer":         issuer,
-				"machineAPI":     true,
-				"credentialRole": "machine",
+				"authority": "hanzo-iam",
+				"issuer":    issuer,
 			})
 		case "/v1/iam/oauth/token":
 			w.Header().Set("Content-Type", "application/json")

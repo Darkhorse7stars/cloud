@@ -22,7 +22,7 @@ import (
 func (s *Source) iamToken(ctx context.Context, kms Secrets, domain, mode string) (string, time.Duration, bool, error) {
 	issuer := strings.TrimRight(strings.TrimSpace(os.Getenv("HANZO_IAM_ISSUER")), "/")
 	if issuer == "" {
-		issuer = "https://hanzo.ai"
+		issuer = brand.IssuerFor(brand.Default)
 	}
 	if _, err := New(issuer, "validation"); err != nil {
 		return "", 0, false, fmt.Errorf("forge: invalid IAM issuer")
@@ -56,10 +56,8 @@ func (s *Source) iamToken(ctx context.Context, kms Secrets, domain, mode string)
 		return token, 5 * time.Second, false, nil
 	}
 	var authority struct {
-		Authority      string `json:"authority"`
-		Issuer         string `json:"issuer"`
-		MachineAPI     bool   `json:"machineAPI"`
-		CredentialRole string `json:"credentialRole"`
+		Authority string `json:"authority"`
+		Issuer    string `json:"issuer"`
 	}
 	mint := s.WorkloadToken
 	if mint == nil {
@@ -92,16 +90,16 @@ func (s *Source) iamToken(ctx context.Context, kms Secrets, domain, mode string)
 		if authRes.StatusCode != http.StatusOK {
 			return "", 0, false, fmt.Errorf("forge: native authority answered HTTP %d", authRes.StatusCode)
 		}
-		if json.NewDecoder(io.LimitReader(authRes.Body, 65536)).Decode(&authority) != nil || authority.Authority != "hanzo-iam" || !brand.Trusts(issuer, strings.TrimRight(authority.Issuer, "/")) || !authority.MachineAPI {
-			return "", 0, false, fmt.Errorf("forge: native machine authority is not ready or does not match IAM")
+		if json.NewDecoder(io.LimitReader(authRes.Body, 65536)).Decode(&authority) != nil || authority.Authority != "hanzo-iam" || !brand.Trusts(issuer, strings.TrimRight(authority.Issuer, "/")) {
+			return "", 0, false, fmt.Errorf("forge: native authority is not ready or does not match IAM")
 		}
 		s.iamSeen = true // an observed native authority may never fall back
 	} else {
 		if res.StatusCode != http.StatusOK {
 			return "", 0, false, fmt.Errorf("forge: native authority answered HTTP %d", res.StatusCode)
 		}
-		if json.NewDecoder(io.LimitReader(res.Body, 65536)).Decode(&authority) != nil || authority.Authority != "hanzo-iam" || !brand.Trusts(issuer, strings.TrimRight(authority.Issuer, "/")) || !authority.MachineAPI {
-			return "", 0, false, fmt.Errorf("forge: native machine authority is not ready or does not match IAM")
+		if json.NewDecoder(io.LimitReader(res.Body, 65536)).Decode(&authority) != nil || authority.Authority != "hanzo-iam" || !brand.Trusts(issuer, strings.TrimRight(authority.Issuer, "/")) {
+			return "", 0, false, fmt.Errorf("forge: native authority is not ready or does not match IAM")
 		}
 		s.iamSeen = true // an observed native authority may never fall back
 		token, err = mint(ctx)
@@ -132,21 +130,6 @@ func (s *Source) iamToken(ctx context.Context, kms Secrets, domain, mode string)
 	}
 	if admitted.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(admitted.Body, 65536)).Decode(&user) != nil || !user.IsAdmin {
 		return "", 0, false, fmt.Errorf("forge: IAM machine identity is not admitted as an administrator")
-	}
-	if authority.CredentialRole != "machine" {
-		roleReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, base.base+"/identity-authority", nil)
-		roleReq.Header.Set("Authorization", "Bearer "+token.AccessToken)
-		roleRes, err := h.Do(roleReq)
-		if err != nil {
-			return "", 0, false, fmt.Errorf("forge: IAM role admission is unreachable")
-		}
-		defer roleRes.Body.Close()
-		var role struct {
-			CredentialRole string `json:"credentialRole"`
-		}
-		if roleRes.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(roleRes.Body, 65536)).Decode(&role) != nil || role.CredentialRole != "machine" {
-			return "", 0, false, fmt.Errorf("forge: IAM identity lacks the machine API grant")
-		}
 	}
 	ttl := min(fresh, time.Until(token.Expiry)-30*time.Second)
 	return token.AccessToken, ttl, true, nil

@@ -1845,14 +1845,14 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 	// solve and sourced from the Job env, both from the one value. A credential
 	// not in the list is in neither, so its Secret is never referenced by this Job.
 	// The value only ever arrives by secretKeyRef — never argv, never a build-arg.
-	if nativeForgeBuilds() && l == estate {
-		addForgeIdentity(pod)
-		c["volumeMounts"] = append(c["volumeMounts"].([]any), forgeIdentityMount(true))
+	if nativeFactoryBuilds() && l == estate {
+		addFactoryIdentity(pod)
+		c["volumeMounts"] = append(c["volumeMounts"].([]any), factoryIdentityMount(true))
 	}
 	declared := slices.Clone(command)
 	for _, s := range secrets {
-		if nativeForgeBuilds() && l == estate && forgeReaderSecret(s) {
-			declared = append(declared, "--secret", "id="+s.id+",src="+readerTokenPath)
+		if nativeFactoryBuilds() && l == estate && factoryIdentitySecret(s) {
+			declared = append(declared, "--secret", "id="+s.id+",src="+factoryTokenPath)
 			continue
 		}
 		declared = handSecret(c, declared, s)
