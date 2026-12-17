@@ -247,7 +247,9 @@ func addFactoryIdentity(pod map[string]any, org string) {
 		"env":             []any{envVar("HANZO_IAM_URL", iamOrigin()), envVar("HANZO_SA_TOKEN", "/run/hanzo/assertion/token")},
 		"volumeMounts":    []any{map[string]any{"name": "factory-assertion", "mountPath": "/run/hanzo/assertion", "readOnly": true}, factoryIdentityMount(false)},
 		"securityContext": confined(),
-		"resources":       map[string]any{"requests": map[string]any{"cpu": "10m", "memory": "32Mi"}, "limits": map[string]any{"cpu": "1", "memory": "128Mi"}},
+		// The mint is this image's whole /cloud binary, whose cold start alone
+		// reaches 128Mi resident; 256Mi leaves it headroom.
+		"resources": map[string]any{"requests": map[string]any{"cpu": "10m", "memory": "32Mi"}, "limits": map[string]any{"cpu": "1", "memory": "256Mi"}},
 	}
 	old, _ := pod["initContainers"].([]any)
 	pod["initContainers"] = append([]any{init}, old...)
