@@ -110,12 +110,24 @@ type remoteConn struct {
 	once  sync.Once
 }
 
+// ErrOutcomeUnknown is what a statement answers when its connection to the host ended
+// after the statement was sent: it may have run, a transaction it was part of is gone, and
+// nothing here repeats it. It is never driver.ErrBadConn, which database/sql answers by
+// running the statement again on another connection.
+var ErrOutcomeUnknown = errors.New("postgres: the connection to the host ended before the statement's outcome was known")
+
 func (c *remoteConn) send(ctx context.Context, m msg) (uint32, error) {
+	if !c.IsValid() {
+		return 0, driver.ErrBadConn // nothing of this statement was sent: a retry is safe
+	}
 	c.seq++
 	m.seq = c.seq
 	if err := c.st.Send(ctx, m.bytes()); err != nil {
 		c.bad.Store(true)
-		return 0, driver.ErrBadConn
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		return 0, fmt.Errorf("%w: %v", ErrOutcomeUnknown, err)
 	}
 	return m.seq, nil
 }
@@ -124,7 +136,7 @@ func (c *remoteConn) recv() (msg, error) {
 	b, err := c.st.Recv(context.Background())
 	if err != nil {
 		c.bad.Store(true)
-		return msg{}, driver.ErrBadConn
+		return msg{}, fmt.Errorf("%w: %v", ErrOutcomeUnknown, err)
 	}
 	return parseMsg(b)
 }

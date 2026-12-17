@@ -95,6 +95,19 @@ only: hanzoai/cloud, the OSS edition, stays SQLite-primary and never carries it.
       set and read), `TestACommerceFileMovesToTheServerAsItIs` (files written, commerce stopped,
       restarted on the server with `CLOUD_SQL_MOVE=lazy`: org, limit and a merchant model read the
       same) and the module's `db/seam_test.go` (shape, idempotent open, guard).
+  - **A plugin child holds no connection to hanzo-sql** (`remote.go`, `broker.go`, `wire.go`). Started by
+    the host (`ZIP_ADDR` and `ZIP_RUNTIME_DIR` set), its `CLOUD_SQL_DSN` is only a marker (`manifest.sqlEnv`),
+    and every `*sql.DB` this package returns is a pool whose connections are streams on the child's session
+    (`internal/session`) to the host's `sql` service. A pooled child connection costs the server nothing: the
+    host takes a backend for one statement, one transaction, or (after a statement that changes session state)
+    the stream, and every backend taken counts against the app's share (`manifest.SQLShare`). The host names the
+    app from the process on the socket, grants a schema only when the registry says its subsystem is one the app
+    opens (`manifest.SQLStores`), runs registry work (make, state, exists, stores, subsystems, lease, unlease) as
+    typed requests checked the same way, and lets a lock connection run advisory-lock statements only. A stream
+    that ends any way but a close discards its backend. A request sent whose reply was lost is
+    `ErrOutcomeUnknown`, never `driver.ErrBadConn` (database/sql would run it again). Moves (`Move*`, `Slot`,
+    `Scratch`, `Revert`) refuse in a child: the host moves. Tenant isolation is still `search_path` under the one
+    role (no per-schema roles), so an injection in a child's SQL can still name another schema.
   - **A migration needs one slot**: `Dialect.Migrate(ctx, db, func(tx) error)` runs the
     store's whole migration in one transaction on the connection that holds the lock
     (`pg_advisory_xact_lock`); nothing in it may use `db`, only `tx`. A migration that

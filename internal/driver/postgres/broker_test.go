@@ -161,6 +161,24 @@ func TestSessionChild(t *testing.T) {
 		}
 		say("PASS lock connection refuses other statements")
 		must("advisory unlock", c.Close())
+	case "lost":
+		db, err := locus.Open(acme, "flags", dir)
+		must("open", err)
+		_, err = db.Exec(`CREATE TABLE counted (n INT)`)
+		must("create", err)
+		say("READY")
+		_, err = db.Exec(`INSERT INTO counted SELECT 1 FROM (SELECT pg_sleep(2)) s`)
+		if !errors.Is(err, postgres.ErrOutcomeUnknown) {
+			must("lost write", fmt.Errorf("a write on a lost connection answered %v", err))
+		}
+		say("PASS lost write is an error")
+		// the pool recovers by reconnecting
+		var one int
+		must("after reconnect", db.QueryRow(`SELECT 1`).Scan(&one))
+		time.Sleep(3 * time.Second)
+		var n int
+		must("count", db.QueryRow(`SELECT COUNT(*) FROM counted`).Scan(&n))
+		say("COUNT %d", n)
 	case "hold":
 		db, err := locus.Open(acme, "flags", dir)
 		must("open", err)
@@ -354,3 +372,37 @@ func (h fleetHost) register(pid int, app string) {
 }
 
 func init() { makeBenchHost = func(t *testing.T) benchHost { return fleetHost{newFleet(t)} } }
+
+func TestALostConnectionIsNeverRetried(t *testing.T) {
+	sqltest.Server(t)
+	f := newFleet(t)
+	cmd, lines := f.spawn(t, "flag", "lost")
+	for l := range lines {
+		t.Log(l)
+		if strings.HasPrefix(l, "FAIL") {
+			t.Fatal(l)
+		}
+		if l == "READY" {
+			break
+		}
+	}
+	time.Sleep(500 * time.Millisecond) // the insert is running on the server
+	f.srv.Drop("flag")
+	count := ""
+	for l := range lines {
+		t.Log(l)
+		if strings.HasPrefix(l, "FAIL") {
+			t.Fatal(l)
+		}
+		if v, ok := strings.CutPrefix(l, "COUNT "); ok {
+			count = v
+		}
+	}
+	_ = cmd.Wait()
+	// The write ran at most once: it was not sent again on another connection. Whether
+	// it ran at all depends on when the host noticed the child gone, and is the caller's
+	// to find out, which is what the error says.
+	if count != "0" && count != "1" {
+		t.Fatalf("the statement left %q rows: it was retried", count)
+	}
+}

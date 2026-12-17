@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"sync"
 	"time"
 )
@@ -52,7 +53,7 @@ type Server struct {
 	svc map[string]Handler
 
 	cmu   sync.Mutex
-	conns map[string]*mux
+	conns map[string][]*mux // by app: a reload briefly runs two processes of one app
 }
 
 // NewServer returns a server with no services.
@@ -66,7 +67,7 @@ func NewServer(cfg Config) *Server {
 	if cfg.IdentifyWait <= 0 {
 		cfg.IdentifyWait = 3 * time.Second
 	}
-	return &Server{cfg: cfg, svc: map[string]Handler{}, conns: map[string]*mux{}}
+	return &Server{cfg: cfg, svc: map[string]Handler{}, conns: map[string][]*mux{}}
 }
 
 // Handle registers a service.
@@ -95,7 +96,10 @@ var ErrNoChild = errors.New("session: that app is not connected")
 // connection; one that has not connected is ErrNoChild.
 func (s *Server) Open(ctx context.Context, app, service string, open []byte) (*Stream, error) {
 	s.cmu.Lock()
-	m := s.conns[app]
+	var m *mux
+	if all := s.conns[app]; len(all) > 0 {
+		m = all[len(all)-1]
+	}
 	s.cmu.Unlock()
 	if m == nil {
 		return nil, ErrNoChild
@@ -112,6 +116,17 @@ func (s *Server) Open(ctx context.Context, app, service string, open []byte) (*S
 		return nil, err
 	}
 	return st, nil
+}
+
+// Drop ends app's connection and every stream on it: the host's way of cutting a child
+// off. The child's calls in flight fail with ErrLost, and it may reconnect.
+func (s *Server) Drop(app string) {
+	s.cmu.Lock()
+	all := append([]*mux(nil), s.conns[app]...)
+	s.cmu.Unlock()
+	for _, m := range all {
+		m.fail(ErrClosed)
+	}
 }
 
 func (s *Server) serve(nc net.Conn) {
@@ -143,15 +158,12 @@ func (s *Server) serve(nc net.Conn) {
 		serveStream(m, st, h, service, peer, open)
 	}
 	s.cmu.Lock()
-	old := s.conns[peer.App]
-	s.conns[peer.App] = m
+	s.conns[peer.App] = append(s.conns[peer.App], m)
 	s.cmu.Unlock()
-	if old != nil {
-		old.fail(ErrClosed) // a child has one connection; the newer replaces it
-	}
 	m.readLoop()
 	s.cmu.Lock()
-	if s.conns[peer.App] == m {
+	s.conns[peer.App] = slices.DeleteFunc(s.conns[peer.App], func(x *mux) bool { return x == m })
+	if len(s.conns[peer.App]) == 0 {
 		delete(s.conns, peer.App)
 	}
 	s.cmu.Unlock()

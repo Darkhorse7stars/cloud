@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/internal/sqltest"
+	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/namespace"
 )
@@ -37,7 +38,7 @@ func TestSessionBenchChild(t *testing.T) {
 	}
 	dir := t.TempDir()
 	began := time.Now()
-	db, err := locus.Open(namespace.MustOrg("acme"), "flags", dir)
+	db, err := locus.Open(namespace.MustOrg("acme"), os.Getenv("SQL_BENCH_SUB"), dir)
 	if err != nil {
 		fmt.Println("FAIL", err)
 		os.Exit(1)
@@ -69,15 +70,29 @@ func TestBenchSixtyChildren(t *testing.T) {
 		t.Skip("set SQL_BENCH=1")
 	}
 	dsn := sqltest.Server(t)
-	db, err := locus.Open(namespace.MustOrg("acme"), "flags", t.TempDir())
-	if err != nil {
-		t.Fatal(err)
+	// One child per app, as in the fleet: each opens a subsystem its own app owns.
+	owned := map[string]string{}
+	for sub, app := range manifest.SQLStores {
+		if cur, ok := owned[app]; !ok || sub < cur {
+			owned[app] = sub
+		}
 	}
-	if _, err := db.Exec(`CREATE TABLE thing (id BIGINT PRIMARY KEY)`); err != nil {
-		t.Fatal(err)
+	apps := make([]string, 0, len(owned))
+	for app := range owned {
+		apps = append(apps, app)
 	}
-	if _, err := db.Exec(`INSERT INTO thing VALUES (1)`); err != nil {
-		t.Fatal(err)
+	sort.Strings(apps)
+	for _, app := range apps {
+		db, err := locus.Open(namespace.MustOrg("acme"), owned[app], t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`CREATE TABLE thing (id BIGINT PRIMARY KEY)`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO thing VALUES (1)`); err != nil {
+			t.Fatal(err)
+		}
 	}
 	admin, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -106,10 +121,14 @@ func TestBenchSixtyChildren(t *testing.T) {
 		ready   sync.WaitGroup
 		done    sync.WaitGroup
 	)
+	if n > len(apps) {
+		t.Fatalf("only %d apps own stores", len(apps))
+	}
 	for i := 0; i < n; i++ {
+		app := apps[i]
 		cmd := exec.Command(os.Args[0], "-test.run=^TestSessionBenchChild$", "-test.timeout=5m")
 		env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.Getenv("TMPDIR"),
-			"SQL_BENCH_CHILD=1", "CLOUD_ENV=test", "CLOUD_SQL_CONNS=4", "ZIP_ADDR=/unused.sock"}
+			"SQL_BENCH_CHILD=1", "SQL_BENCH_SUB=" + owned[app], "CLOUD_ENV=test", "CLOUD_SQL_CONNS=4", "ZIP_ADDR=/unused.sock"}
 		if host != nil {
 			env = append(env, host.env()...)
 		} else {
@@ -124,7 +143,7 @@ func TestBenchSixtyChildren(t *testing.T) {
 			t.Fatal(err)
 		}
 		if host != nil {
-			host.register(cmd.Process.Pid, "flag")
+			host.register(cmd.Process.Pid, app)
 		}
 		ready.Add(1)
 		done.Add(1)
