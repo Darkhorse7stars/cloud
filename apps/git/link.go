@@ -438,17 +438,15 @@ func linkEnv(clone string, cred gitCred) []string {
 // writer is the credential a push to k goes up under, and the func that ends it:
 // on GitHub the push GitHub grants the caller on ctx (provider's
 // IntegrationsGitHubRun: their own, or their org's installation when they
-// administer it); on the forge the caller's own Hanzo IAM token, which the forge
-// takes as a git credential for the account their Hanzo sign-in linked, so the
-// push is theirs and the forge's ACL decides it. Any other host is pushed to
-// directly, never through here.
+// administer it); on the forge the caller's own Hanzo IAM token exchanged for one
+// addressed to the forge ([forgeToken]), so the push is theirs and the forge's ACL
+// decides it. Any other host is pushed to directly, never through here.
 func writer(ctx context.Context, org string, k *link) (gitCred, func(), error) {
 	switch k.Provider {
 	case "forge":
-		tok := bearerOf(ctx)
-		if tok == "" {
-			return gitCred{}, nil, zip.ErrForbidden(fmt.Sprintf(
-				"a push to %s goes as you, and this request carries no Hanzo sign-in to push with (an API key is not one)", host(k.CloneURL)))
+		tok, err := forgeToken(ctx, k)
+		if err != nil {
+			return gitCred{}, nil, err
 		}
 		return gitCred{User: "hanzo", Token: tok}, func() {}, nil
 	case "git":
@@ -577,6 +575,9 @@ func caller(c *zip.Ctx) context.Context {
 		return c.Context()
 	}
 	ctx := context.WithValue(c.Context(), bearerKey{}, cloud.CallerBearer(c))
+	if p, ok := principal.Signed(c); ok {
+		ctx = context.WithValue(ctx, signedKey{}, p)
+	}
 	return zip.WithCaller(ctx, zip.CallerOf(cloud.As(c, o)))
 }
 

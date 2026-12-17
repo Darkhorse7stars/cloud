@@ -37,7 +37,7 @@ func TestExchangeCarriesTheSubjectAndTheLifeAsked(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	s, err := Exchange(context.Background(), srv.URL, "hanzo-console", "shh", "caller.token.here", 15*time.Minute)
+	s, err := Exchange(context.Background(), srv.URL, "hanzo-console", "shh", "caller.token.here", 15*time.Minute, "", "")
 	if err != nil {
 		t.Fatalf("Exchange: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestExchangeRefusalYieldsNothing(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	s, err := Exchange(context.Background(), srv.URL, "id", "secret", "caller.token", time.Hour)
+	s, err := Exchange(context.Background(), srv.URL, "id", "secret", "caller.token", time.Hour, "", "")
 	if err == nil {
 		t.Fatal("a refused exchange returned no error")
 	}
@@ -95,7 +95,7 @@ func TestExchangeNeedsBothAClientAndASubject(t *testing.T) {
 		{"id", "secret", ""},
 		{"id", "secret", "   "},
 	} {
-		if _, err := Exchange(context.Background(), srv.URL, c.id, c.secret, c.subject, time.Hour); err == nil {
+		if _, err := Exchange(context.Background(), srv.URL, c.id, c.secret, c.subject, time.Hour, "", ""); err == nil {
 			t.Errorf("%+v was exchanged", c)
 		}
 	}
@@ -113,7 +113,7 @@ func TestExchangeInventsNoIdentity(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	s, err := Exchange(context.Background(), srv.URL, "id", "secret", "caller.token", time.Minute)
+	s, err := Exchange(context.Background(), srv.URL, "id", "secret", "caller.token", time.Minute, "", "")
 	if err != nil {
 		t.Fatalf("Exchange: %v", err)
 	}
@@ -122,5 +122,30 @@ func TestExchangeInventsNoIdentity(t *testing.T) {
 	}
 	if s.Token != "not-a-jwt" {
 		t.Errorf("token = %q, want what IAM answered", s.Token)
+	}
+}
+
+// A resource and a scope are asked for as given, and the subject and audience the
+// issuer stamped are read back.
+func TestExchangeAsksForTheResourceAndScope(t *testing.T) {
+	var form url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		form = r.PostForm
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": token(map[string]any{"sub": "u-1", "aud": "https://git.example"}),
+			"expires_in":   600,
+		})
+	}))
+	defer srv.Close()
+	s, err := Exchange(context.Background(), srv.URL, "id", "secret", "caller.token", 10*time.Minute, "https://git.example", " write:repository ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if form.Get("resource") != "https://git.example" || form.Get("scope") != "write:repository" {
+		t.Errorf("resource %q scope %q", form.Get("resource"), form.Get("scope"))
+	}
+	if s.Subject != "u-1" || len(s.Audience) != 1 || s.Audience[0] != "https://git.example" {
+		t.Errorf("session %+v", s)
 	}
 }

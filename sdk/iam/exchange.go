@@ -41,15 +41,20 @@ const (
 // author, a shell prompt — and never an authorization input; every service that
 // accepts the token verifies it again and decides for itself.
 type Session struct {
-	Token   string
-	Expiry  time.Time
-	Owner   string // the org the subject belongs to
-	User    string // the username within that org
-	Email   string
-	Display string
+	Token    string
+	Expiry   time.Time
+	Subject  string   // the token's sub
+	Audience []string // the token's aud
+	Owner    string   // the org the subject belongs to
+	User     string   // the username within that org
+	Email    string
+	Display  string
 }
 
 // Exchange trades subject for a token of the same subject, living at most life.
+// A non-empty resource asks for that audience (RFC 8707) and a non-empty scope
+// for exactly that scope; IAM signs the scope as asked, so the caller asks for
+// no more than the token's holder needs.
 //
 // clientID/clientSecret authenticate the confidential client IAM allow-lists for
 // exchange. WHICH client is the caller's choice and it decides the ceiling: IAM
@@ -58,7 +63,7 @@ type Session struct {
 // a refusal instead of a platform token. An empty pair, or an empty subject, is
 // "not configured" rather than an error to guess at — the caller decides whether
 // that is fatal.
-func Exchange(ctx context.Context, base, clientID, clientSecret, subject string, life time.Duration) (Session, error) {
+func Exchange(ctx context.Context, base, clientID, clientSecret, subject string, life time.Duration, resource, scope string) (Session, error) {
 	base = strings.TrimRight(strings.TrimSpace(base), "/")
 	if base == "" || clientID == "" || clientSecret == "" {
 		return Session{}, fmt.Errorf("iam exchange: no client credential")
@@ -76,6 +81,12 @@ func Exchange(ctx context.Context, base, clientID, clientSecret, subject string,
 	}
 	if life > 0 {
 		form.Set("lifetime", fmt.Sprint(int(life.Seconds())))
+	}
+	if resource = strings.TrimSpace(resource); resource != "" {
+		form.Set("resource", resource)
+	}
+	if scope = strings.Join(strings.Fields(scope), " "); scope != "" {
+		form.Set("scope", scope)
 	}
 	ctx, cancel := context.WithTimeout(ctx, exchangeDeadline)
 	defer cancel()
@@ -114,35 +125,47 @@ func Exchange(ctx context.Context, base, clientID, clientSecret, subject string,
 	if out.ExpiresIn > 0 {
 		s.Expiry = time.Now().Add(time.Duration(out.ExpiresIn) * time.Second)
 	}
-	s.Owner, s.User, s.Email, s.Display = subjectOf(out.Access)
+	s.Subject, s.Audience, s.Owner, s.User, s.Email, s.Display = subjectOf(out.Access)
 	return s, nil
 }
 
-// subjectOf reads the display identity off a token IAM has just handed back.
+// subjectOf reads the subject, the audience and the display identity off a token
+// IAM has just handed back.
 //
 // It does NOT verify the signature, and does not need to: the bytes came from the
-// issuer over this deployment's own IAM address, and what is read is used to fill
-// in a git author and a shell identity. The token's AUTHORITY is established by
-// every service that receives it, each of which verifies it in full.
-func subjectOf(token string) (owner, user, email, display string) {
+// issuer over this deployment's own IAM address, and what is read fills in a git
+// author and a shell identity, or confirms IAM answered for the subject and the
+// audience that were asked. The token's AUTHORITY is established by every service
+// that receives it, each of which verifies it in full.
+func subjectOf(token string) (sub string, aud []string, owner, user, email, display string) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return "", "", "", ""
+		return
 	}
 	body, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return "", "", "", ""
+		return
 	}
 	var c struct {
-		Owner       string `json:"owner"`
-		Name        string `json:"name"`
-		Preferred   string `json:"preferred_username"`
-		Email       string `json:"email"`
-		DisplayName string `json:"displayName"`
+		Sub         string          `json:"sub"`
+		Aud         json.RawMessage `json:"aud"`
+		Owner       string          `json:"owner"`
+		Name        string          `json:"name"`
+		Preferred   string          `json:"preferred_username"`
+		Email       string          `json:"email"`
+		DisplayName string          `json:"displayName"`
 	}
 	if err := json.Unmarshal(body, &c); err != nil {
-		return "", "", "", ""
+		return
 	}
+	// aud is a string or an array of strings (RFC 7519 §4.1.3).
+	var one string
+	if json.Unmarshal(c.Aud, &one) == nil {
+		aud = []string{one}
+	} else {
+		_ = json.Unmarshal(c.Aud, &aud)
+	}
+	sub = c.Sub
 	user = c.Name
 	if user == "" {
 		user = c.Preferred
@@ -151,5 +174,5 @@ func subjectOf(token string) (owner, user, email, display string) {
 	if display == "" {
 		display = user
 	}
-	return c.Owner, user, c.Email, display
+	return sub, aud, c.Owner, user, c.Email, display
 }

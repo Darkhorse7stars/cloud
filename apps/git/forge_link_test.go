@@ -10,19 +10,23 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/internal/sqltest"
+	"hanzo.ai/cloud/sdk/iam"
 	"hanzo.ai/cloud/sdk/principal"
 	"zap-proto.io/zip"
 )
@@ -129,18 +133,21 @@ func TestAForgeLinkIsReadAsTheForgeLetsThePersonAsking(t *testing.T) {
 	})
 }
 
-// A PUSH TO A FORGE LINK GOES AS THE PUSHER: their own Hanzo sign-in is the
-// credential the forge takes, and nothing lands here. A push with no sign-in to
-// carry (an API key) is refused and reaches nothing.
+// A PUSH TO A FORGE LINK GOES AS THE PUSHER: their own Hanzo sign-in, exchanged
+// at IAM for a token addressed to the forge (write:repository, no longer than a
+// relayed push), is the credential the forge takes, the token they signed in
+// with never reaches it, and nothing lands here. A push with no sign-in to carry
+// (an API key) is refused and reaches nothing.
 func TestAPushToAForgeLinkGoesAsThePusher(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		app := mountApp(t)
+		app := mountAs(t, principal.Person)
 		base := liveServer(t, app)
 		h, api := serveForge(t)
 		src, _ := h.repo(t, "acme", "app", "# app\n", false)
 		api.let("acme/app", "dave")
+		ex := exchanging(t, map[string]string{"dave-iam": "dave"})
 		h.mu.Lock()
-		h.tokens["dave-iam"] = true
+		h.tokens["fx:dave-iam"] = true
 		h.mu.Unlock()
 		linkAs(t, app, "acme", "dave", "app", src)
 		url := base + "/v1/git/acme/app.git"
@@ -163,10 +170,23 @@ func TestAPushToAForgeLinkGoesAsThePusher(t *testing.T) {
 		defer h.mu.Unlock()
 		var asDave bool
 		for _, s := range h.sent {
-			asDave = asDave || (strings.Contains(s, svcReceivePack) && strings.HasSuffix(s, basicOf("hanzo", "dave-iam")))
+			asDave = asDave || (strings.Contains(s, svcReceivePack) && strings.HasSuffix(s, basicOf("hanzo", "fx:dave-iam")))
+			if strings.HasSuffix(s, basicOf("hanzo", "dave-iam")) {
+				t.Fatalf("the token dave signed in with reached the forge: %s", s)
+			}
 		}
 		if !asDave {
 			t.Fatalf("the push did not reach the forge as dave: %v", h.sent)
+		}
+		ex.mu.Lock()
+		defer ex.mu.Unlock()
+		if len(ex.asked) == 0 {
+			t.Fatal("no exchange was asked for")
+		}
+		for _, a := range ex.asked {
+			if a.client != "hanzo-git" || a.resource != h.url || a.scope != forgeScope || a.life <= 0 || a.life > relayTimeout {
+				t.Fatalf("exchange asked %+v, want client hanzo-git, resource %s, scope %s, life <= %v", a, h.url, forgeScope, relayTimeout)
+			}
 		}
 	})
 }
@@ -178,6 +198,7 @@ func TestAPushToAForgeLinkAutoProvisionsOn401(t *testing.T) {
 		app := mountAs(t, principal.Person)
 		base := liveServer(t, app)
 		h, api := serveForge(t)
+		exchanging(t, map[string]string{"dave-iam": "dave"})
 		src, _ := h.repo(t, "acme", "app", "# app\n", false)
 		api.let("acme/app", "dave")
 		linkAs(t, app, "acme", "dave", "app", src)
@@ -192,7 +213,7 @@ func TestAPushToAForgeLinkAutoProvisionsOn401(t *testing.T) {
 			if r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/admin/users") {
 				provisioned = true
 				h.mu.Lock()
-				h.tokens["dave-iam"] = true // once provisioned, git server accepts token
+				h.tokens["fx:dave-iam"] = true // once provisioned, git server accepts token
 				h.mu.Unlock()
 				w.WriteHeader(http.StatusCreated)
 				_ = json.NewEncoder(w).Encode(map[string]any{"id": 1, "login": "dave"})
@@ -389,7 +410,7 @@ func (f *forgeACL) seats(login string) map[string]*aclTeam {
 // the same push is 200 and lands.
 func TestA401PushLinksThePusherAndSeatsThemNowhere(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		h, acl, url := hanzoPush(t, mountAs(t, principal.Person), true)
+		h, acl, _, url := hanzoPush(t, mountAs(t, principal.Person), true)
 		bearer := []string{"-c", "http.extraHeader=Authorization: Bearer dave-iam"}
 
 		work := filepath.Join(t.TempDir(), "work")
@@ -444,7 +465,7 @@ func TestA401PushLinksThePusherAndSeatsThemNowhere(t *testing.T) {
 // is refused with the reason, and the forge is asked to make nobody.
 func TestAnUnverifiedAddressMakesNoForgeAccount(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		_, acl, url := hanzoPush(t, mountAs(t, principal.Person), false)
+		_, acl, _, url := hanzoPush(t, mountAs(t, principal.Person), false)
 		code, body := advertise(t, url)
 		acl.mu.Lock()
 		made := len(acl.accounts)
@@ -470,7 +491,7 @@ func TestOnlyAPersonsOwnTokenMakesAForgeAccount(t *testing.T) {
 			"key":        func(t *testing.T) *zip.App { return mountAs(t, principal.Key) },
 		} {
 			t.Run(name, func(t *testing.T) {
-				_, acl, url := hanzoPush(t, mount(t), true)
+				_, acl, ex, url := hanzoPush(t, mount(t), true)
 				code, body := advertise(t, url)
 				acl.mu.Lock()
 				made := len(acl.accounts)
@@ -481,6 +502,11 @@ func TestOnlyAPersonsOwnTokenMakesAForgeAccount(t *testing.T) {
 				if code != http.StatusForbidden {
 					t.Fatalf("push answered %d %q, want 403", code, body)
 				}
+				ex.mu.Lock()
+				defer ex.mu.Unlock()
+				if len(ex.asked) != 0 {
+					t.Fatalf("a token was exchanged for a caller holding no token of their own: %+v", ex.asked)
+				}
 			})
 		}
 	})
@@ -489,7 +515,7 @@ func TestOnlyAPersonsOwnTokenMakesAForgeAccount(t *testing.T) {
 // hanzoPush links hanzo's `app` on app to hanzoai/app on a forge whose ACL is
 // acl, with dave's bearer resolving to his subject and IAM holding his address,
 // proved when verified is set. It answers the host, the ACL and the clone address.
-func hanzoPush(t *testing.T, app *zip.App, verified bool) (*hostServer, *forgeACL, string) {
+func hanzoPush(t *testing.T, app *zip.App, verified bool) (*hostServer, *forgeACL, *exchanged, string) {
 	t.Helper()
 	base := liveServer(t, app)
 	h, api := serveForge(t)
@@ -498,15 +524,65 @@ func hanzoPush(t *testing.T, app *zip.App, verified bool) (*hostServer, *forgeAC
 	setPaidStanding(t, true, nil)
 	acl := serveACL(t, h, "hanzoai")
 	acl.mu.Lock()
-	acl.bearers["dave-iam"] = "dave"
+	acl.bearers["fx:dave-iam"] = "dave"
 	acl.mu.Unlock()
+	ex := exchanging(t, map[string]string{"dave-iam": "dave"})
 	was := madeEmail
 	t.Cleanup(func() { madeEmail = was })
 	madeEmail = func(context.Context) (*client.Email, error) {
 		return &client.Email{Address: "dave@example.com", Verified: verified, Name: "Dave"}, nil
 	}
 	linkAs(t, app, "hanzo", "dave", "app", src)
-	return h, acl, base + "/v1/git/hanzo/app.git"
+	return h, acl, ex, base + "/v1/git/hanzo/app.git"
+}
+
+// exchanged records the token exchanges a test's IAM answered.
+type exchanged struct {
+	mu    sync.Mutex
+	asked []exchangeAsk
+	// answer, when set, replaces IAM's answer to every exchange.
+	answer func(bearer string) (iam.Session, error)
+}
+
+// exchangeAsk is one exchange as IAM was asked it.
+type exchangeAsk struct {
+	client, bearer, resource, scope string
+	life                            time.Duration
+}
+
+// exchanging gives the deployment its IAM client (hanzo-git) and answers the
+// exchange as IAM does for a person's own token: "fx:"+bearer, for the subject
+// subjects names for that bearer, addressed to the resource asked. The forge's
+// identity authority names the origin dialed.
+func exchanging(t *testing.T, subjects map[string]string) *exchanged {
+	t.Helper()
+	t.Setenv("IAM_GIT_CLIENT_ID", "hanzo-git")
+	t.Setenv("IAM_GIT_CLIENT_SECRET", "shh")
+	wasEx, wasDisc := exchangeFn, discoverFn
+	t.Cleanup(func() { exchangeFn, discoverFn = wasEx, wasDisc })
+	discoverFn = func(_ context.Context, _ *http.Client, host, issuer string) (forge.Authority, error) {
+		u, err := url.Parse(host)
+		if err != nil {
+			return forge.Authority{}, err
+		}
+		return forge.Authority{Issuer: issuer, Audience: u.Scheme + "://" + u.Host, Advertised: true}, nil
+	}
+	ex := &exchanged{}
+	exchangeFn = func(_ context.Context, _, id, _, bearer string, life time.Duration, resource, scope string) (iam.Session, error) {
+		ex.mu.Lock()
+		ex.asked = append(ex.asked, exchangeAsk{client: id, bearer: bearer, resource: resource, scope: scope, life: life})
+		answer := ex.answer
+		ex.mu.Unlock()
+		if answer != nil {
+			return answer(bearer)
+		}
+		sub, ok := subjects[bearer]
+		if !ok {
+			return iam.Session{}, errors.New("iam exchange refused: invalid_grant")
+		}
+		return iam.Session{Token: "fx:" + bearer, Subject: sub, Audience: []string{resource}}, nil
+	}
+	return ex
 }
 
 // advertise asks for the push advertisement of url as dave, stating his address
@@ -598,4 +674,47 @@ func cloudFor(org string) context.Context {
 // basicOf is a Basic Authorization header's value.
 func basicOf(user, pass string) string {
 	return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+pass))
+}
+
+// AN EXCHANGE THAT IS NOT DAVE'S, OR NONE AT ALL, PUSHES NOTHING: a deployment
+// with no IAM client, an IAM that refuses, and an answer for another subject or
+// another audience each refuse the push before the forge is sent anything.
+func TestAPushGoesUpOnlyUnderAnExchangeForThePusher(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		for name, c := range map[string]struct {
+			answer func(string) (iam.Session, error)
+			client bool
+			want   int
+		}{
+			"no client": {nil, false, http.StatusServiceUnavailable},
+			"refused": {func(string) (iam.Session, error) {
+				return iam.Session{}, errors.New("iam exchange refused: access_denied")
+			}, true, http.StatusForbidden},
+			"other subject": {func(b string) (iam.Session, error) {
+				return iam.Session{Token: "fx:" + b, Subject: "eve", Audience: []string{"https://x"}}, nil
+			}, true, http.StatusBadGateway},
+			"other audience": {func(b string) (iam.Session, error) {
+				return iam.Session{Token: "fx:" + b, Subject: "dave", Audience: []string{"https://kms.example"}}, nil
+			}, true, http.StatusBadGateway},
+		} {
+			t.Run(name, func(t *testing.T) {
+				h, _, ex, url := hanzoPush(t, mountAs(t, principal.Person), true)
+				ex.answer = c.answer
+				if !c.client {
+					t.Setenv("IAM_GIT_CLIENT_ID", "")
+				}
+				h.mu.Lock()
+				before := len(h.sent)
+				h.mu.Unlock()
+				if code, body := advertise(t, url); code != c.want {
+					t.Fatalf("push answered %d %q, want %d", code, body, c.want)
+				}
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				if len(h.sent) != before {
+					t.Fatalf("the forge was sent %v", h.sent[before:])
+				}
+			})
+		}
+	})
 }

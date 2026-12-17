@@ -665,7 +665,13 @@ sign-in even to read, so a fill always carries the deployment's credential
 (`forge.Client.Basic`), asked for only after that decision. A push goes as the
 pusher: the forge takes a Hanzo IAM token as a git credential for the account
 their Hanzo sign-in linked (hanzoai/git `services/auth/iam.go`, `basic.go`), so
-cloud relays the caller's own bearer (`bearerOf`: `cloud.CallerBearer`). What
+cloud relays the caller's own bearer, exchanged at IAM (`exchange.go`
+`forgeToken`, RFC 8693, client `IAM_GIT_CLIENT_ID`/`_SECRET`) for one of the same
+subject addressed to the audience the forge publishes (`forge.Discover`),
+`write:repository` only, living at most `relayTimeout`, and only for a
+`principal.Signed` caller; IAM's answer must name that subject and audience, and
+nothing is cached (`TestAPushToAForgeLinkGoesAsThePusher`,
+`TestAPushGoesUpOnlyUnderAnExchangeForThePusher`). What
 that needs and does not have: a person who never signed in to the forge has no
 linked account there, so their token resolves to nobody and the push is 401;
 an API key is no person's sign-in and is refused before anything is sent. On

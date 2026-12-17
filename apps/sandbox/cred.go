@@ -75,7 +75,7 @@ func sessionFor(ctx context.Context, bearer string, ttl time.Duration) (iam.Sess
 	if id == "" || secret == "" {
 		return iam.Session{}, nil // the deployment wires no sandbox client
 	}
-	return iam.Exchange(ctx, iam.Base(), id, secret, bearer, ttl)
+	return iam.Exchange(ctx, iam.Base(), id, secret, bearer, ttl, "", "")
 }
 
 // refreshSession signs a sandbox that is ALREADY RUNNING in again, for a resume that
