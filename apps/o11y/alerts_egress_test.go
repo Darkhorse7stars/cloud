@@ -97,7 +97,7 @@ func TestFallbackCarriesItAndTheSlackFailureIsStillRecorded(t *testing.T) {
 		t.Fatalf("fallback egress was not used (%d sends)", carried.Load())
 	}
 
-	_, replayed := get(t, a, "/v1/o11y/alerts/last")
+	_, replayed := getAdmin(t, a, "/v1/o11y/alerts/last")
 	if !strings.Contains(replayed, "ALERT-EGRESS-FAILED egress=slack") {
 		t.Fatalf("a broken egress hid behind a working one:\n%s", replayed)
 	}
@@ -155,7 +155,7 @@ func TestArrivalIsRecordedEvenWhenDeliveryFails(t *testing.T) {
 	}})
 	post(t, a, "/v1/o11y/alerts/hanzo-slack", pagePayload)
 
-	_, replayed := get(t, a, "/v1/o11y/alerts/last")
+	_, replayed := getAdmin(t, a, "/v1/o11y/alerts/last")
 	if !strings.Contains(replayed, "ALERT-RECEIVED") {
 		t.Fatalf("arrival receipt lost:\n%s", replayed)
 	}
@@ -170,7 +170,7 @@ func TestArrivalIsRecordedEvenWhenDeliveryFails(t *testing.T) {
 func TestTheMisleadingLineIsGone(t *testing.T) {
 	a := alertsApp(t)
 	post(t, a, "/v1/o11y/alerts/hanzo-slack", pagePayload)
-	_, replayed := get(t, a, "/v1/o11y/alerts/last")
+	_, replayed := getAdmin(t, a, "/v1/o11y/alerts/last")
 	if strings.Contains(replayed, "PAGE-DELIVERED") {
 		t.Fatalf("the misleading line survived:\n%s", replayed)
 	}
@@ -252,7 +252,7 @@ func TestUnparseableBodyIsRecordedButStillNeedsAnEgress(t *testing.T) {
 	if code != http.StatusServiceUnavailable {
 		t.Fatalf("got %d, want 503 — the body is unparseable, the egress is missing", code)
 	}
-	_, replayed := get(t, a, "/v1/o11y/alerts/last")
+	_, replayed := getAdmin(t, a, "/v1/o11y/alerts/last")
 	if !strings.HasPrefix(replayed, "ALERT-RECEIVED path=/v1/o11y/alerts/page receiver=?") {
 		t.Fatalf("unparseable arrival not recorded: %q", replayed)
 	}
@@ -355,7 +355,7 @@ func TestConfiguredEmailCarriesThePage(t *testing.T) {
 	if got.Org != defaultAlertsOrg || got.To != "z@hanzo.ai" || got.Channel != "email" {
 		t.Fatalf("notify was asked for %+v", *got)
 	}
-	if _, replayed := get(t, a, "/v1/o11y/alerts/last"); !strings.Contains(replayed, "ALERT-DELIVERED via=email") {
+	if _, replayed := getAdmin(t, a, "/v1/o11y/alerts/last"); !strings.Contains(replayed, "ALERT-DELIVERED via=email") {
 		t.Fatalf("delivery record does not name the email egress:\n%s", replayed)
 	}
 }

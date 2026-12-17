@@ -488,7 +488,10 @@ func syncIncidentInbox(ctx context.Context, inc Incident, transition string) {
 // incidents grouped by unique failure fingerprint and correlated by dependency.
 //
 // Example: {}
-func handleIncidents(_ context.Context, _ *cloud.Unit) (*IncidentsOut, error) {
+func handleIncidents(ctx context.Context, _ *cloud.Unit) (*IncidentsOut, error) {
+	if err := platformOnly(ctx); err != nil {
+		return nil, err
+	}
 	res := incidents.list()
 	return &res, nil
 }

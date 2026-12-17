@@ -86,6 +86,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk/env"
+	"hanzo.ai/cloud/sdk/principal"
 
 	"zap-proto.io/zip"
 
@@ -216,6 +217,9 @@ func mountAlerts(a *zip.App) {
 // written before the send was tried. A bounded wait is what makes the status
 // code a fact rather than a hope.
 func receive(c *zip.Ctx) error {
+	if !alertSender(c) {
+		anonymousAlerts.Add(1)
+	}
 	var p webhook
 	// A body that will not parse still proves delivery, so it is recorded with
 	// empty fields rather than rejected.
@@ -684,6 +688,12 @@ func receipt(path string, p *webhook, a alert) string {
 // replay serves the ring as plain text, newest last, so `curl … | tail` reads
 // in the order the records were made.
 func replay(c *zip.Ctx) error {
+	if !principal.Validated(c) {
+		return principal.Refused(c)
+	}
+	if !principal.Super(c) {
+		return zip.ErrForbidden("alerts: a platform administrator's")
+	}
 	lines := recent.snapshot()
 	if len(lines) == 0 {
 		return c.String(http.StatusOK, "(none)")

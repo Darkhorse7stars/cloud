@@ -131,7 +131,7 @@ func TestIncidentAggregationDeduplicatesAndRoutesInbox(t *testing.T) {
 	}
 
 	// 9. GET /v1/o11y/incidents surfaces occurrence counts, history, correlation, and Inbox link.
-	code, body := get(t, a, "/v1/o11y/incidents")
+	code, body := getAdmin(t, a, "/v1/o11y/incidents")
 	if code != http.StatusOK {
 		t.Fatalf("GET /v1/o11y/incidents: %d %s", code, body)
 	}
@@ -312,7 +312,7 @@ func TestIncidentAggregationConcurrentRace(t *testing.T) {
 		}(g)
 	}
 	wg.Wait()
-	code, _ := get(t, a, "/v1/o11y/incidents")
+	code, _ := getAdmin(t, a, "/v1/o11y/incidents")
 	if code != http.StatusOK {
 		t.Fatalf("GET /v1/o11y/incidents after concurrent load: %d", code)
 	}

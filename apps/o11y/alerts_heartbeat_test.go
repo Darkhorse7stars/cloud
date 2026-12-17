@@ -88,7 +88,7 @@ func TestTheWatchdogIsAHeartbeatAndPagesNobody(t *testing.T) {
 	if len(*texts) != 0 {
 		t.Fatalf("the watchdog reached a human: %q", *texts)
 	}
-	_, ring := get(t, a, "/v1/o11y/alerts/last")
+	_, ring := getAdmin(t, a, "/v1/o11y/alerts/last")
 	if !strings.HasPrefix(ring, "ALERT-HEARTBEAT path=/v1/o11y/alerts/hanzo-slack receiver=watchdog-sink status=firing alert=HanzoMonitoringWatchdog at=") {
 		t.Fatalf("the ring holds no heartbeat:\n%s", ring)
 	}

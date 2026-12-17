@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -67,6 +69,16 @@ func post(t *testing.T, app *zip.App, path, body string) (int, string) {
 func get(t *testing.T, app *zip.App, path string) (int, string) {
 	t.Helper()
 	code, b := do(t, app, httptest.NewRequest(http.MethodGet, path, nil))
+	return code, string(b)
+}
+
+// getAdmin is get as a platform administrator, who alone reads the alert trail.
+func getAdmin(t *testing.T, app *zip.App, path string) (int, string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req.Header.Set("X-User-Id", "root")
+	req.Header.Set("X-User-IsAdmin", "true")
+	code, b := do(t, app, req)
 	return code, string(b)
 }
 
@@ -135,7 +147,7 @@ func TestPayloadWithoutAlertsStillProducesOneReceipt(t *testing.T) {
 func TestPostAlwaysAnswersOKAndReplayShowsIt(t *testing.T) {
 	a := alertsApp(t)
 
-	code, body := get(t, a, "/v1/o11y/alerts/last")
+	code, body := getAdmin(t, a, "/v1/o11y/alerts/last")
 	if code != 200 || body != "(none)" {
 		t.Fatalf("empty replay: got %d %q, want 200 %q", code, body, "(none)")
 	}
@@ -147,7 +159,7 @@ func TestPostAlwaysAnswersOKAndReplayShowsIt(t *testing.T) {
 		}
 	}
 
-	code, body = get(t, a, "/v1/o11y/alerts/last")
+	code, body = getAdmin(t, a, "/v1/o11y/alerts/last")
 	if code != 200 {
 		t.Fatalf("replay: got %d", code)
 	}
@@ -176,7 +188,7 @@ func TestUnparseableBodyIsStillARecordedDelivery(t *testing.T) {
 	if code != 200 || body != "ok" {
 		t.Fatalf("got %d %q, want 200 %q", code, body, "ok")
 	}
-	_, replayed := get(t, a, "/v1/o11y/alerts/last")
+	_, replayed := getAdmin(t, a, "/v1/o11y/alerts/last")
 	if !strings.HasPrefix(replayed, "ALERT-RECEIVED path=/v1/o11y/alerts/page receiver=? status=?") {
 		t.Fatalf("unparseable delivery not recorded: %q", replayed)
 	}
@@ -190,7 +202,7 @@ func TestRingIsBoundedAndKeepsTheNewest(t *testing.T) {
 			t.Fatalf("post %d: %d", i, code)
 		}
 	}
-	_, replayed := get(t, a, "/v1/o11y/alerts/last")
+	_, replayed := getAdmin(t, a, "/v1/o11y/alerts/last")
 	lines := strings.Split(replayed, "\n")
 	if len(lines) != recentMax {
 		t.Fatalf("ring unbounded: %d lines, want %d", len(lines), recentMax)
@@ -207,5 +219,80 @@ func TestRingIsBoundedAndKeepsTheNewest(t *testing.T) {
 	}
 	if !strings.Contains(lines[len(lines)-2], fmt.Sprintf("alert=A%d", recentMax+49)) {
 		t.Fatalf("newest arrival lost: %s", lines[len(lines)-2])
+	}
+}
+
+// The trail is the platform's: a stranger and an ordinary member are refused, the
+// heartbeat stays public.
+func TestTheTrailIsAPlatformAdministrators(t *testing.T) {
+	a := alertsApp(t)
+	for _, path := range []string{"/v1/o11y/incidents", "/v1/o11y/alerts/last"} {
+		for name, h := range map[string]map[string]string{
+			"anonymous": nil,
+			"member":    {"X-User-Id": "u", "X-Org-Id": "acme"},
+		} {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			for k, v := range h {
+				req.Header.Set(k, v)
+			}
+			if code, _ := do(t, a, req); code != http.StatusUnauthorized && code != http.StatusForbidden {
+				t.Errorf("%s %s: %d", name, path, code)
+			}
+		}
+		if code, _ := getAdmin(t, a, path); code != http.StatusOK {
+			t.Errorf("an administrator %s: %d", path, code)
+		}
+	}
+	if code, body := do(t, a, httptest.NewRequest(http.MethodGet, "/v1/o11y/alerts/heartbeat", nil)); code == http.StatusUnauthorized || code == http.StatusForbidden {
+		t.Errorf("the heartbeat is public: %d %s", code, body)
+	}
+}
+
+// The alert manager is the platform's own application: a validated application
+// credential owned by the platform org. A person, a member's key or no credential at
+// all is not, and the unidentified are counted.
+func TestAlertSenderIsThePlatformsApplication(t *testing.T) {
+	a := alertsApp(t)
+	post := func(h map[string]string) int {
+		req := httptest.NewRequest(http.MethodPost, "/v1/o11y/alerts/hanzo-slack", strings.NewReader(pagePayload))
+		req.Header.Set("Content-Type", "application/json")
+		for k, v := range h {
+			req.Header.Set(k, v)
+		}
+		code, _ := do(t, a, req)
+		return code
+	}
+	before := anonymousAlerts.Load()
+	if c := post(map[string]string{"X-User-Id": "app:admin/alertmanager", "X-User-IsApp": "true", "X-User-Owner": "admin"}); c != http.StatusOK {
+		t.Fatalf("the alert manager: %d", c)
+	}
+	if anonymousAlerts.Load() != before {
+		t.Fatal("the alert manager was counted as unidentified")
+	}
+	for name, h := range map[string]map[string]string{
+		"none":   nil,
+		"person": {"X-User-Id": "u", "X-User-Owner": "admin"},
+		"member": {"X-User-Id": "app:acme/x", "X-User-IsApp": "true", "X-User-Owner": "acme"},
+	} {
+		post(h)
+		if anonymousAlerts.Load() == before {
+			t.Errorf("%s was not counted", name)
+		}
+		before = anonymousAlerts.Load()
+	}
+}
+
+// The token the alert manager reads is replaced whole, readable by us alone.
+func TestAlertTokenFileIsReplacedAtomically(t *testing.T) {
+	p := filepath.Join(t.TempDir(), alertTokenFile)
+	for _, v := range []string{"one", "two"} {
+		if err := writeFileAtomic(p, v); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(p)
+		fi, _ := os.Stat(p)
+		if string(b) != v || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("%q %v", b, fi.Mode())
+		}
 	}
 }
