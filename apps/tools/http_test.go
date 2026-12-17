@@ -198,6 +198,43 @@ func TestActivationAndCall(t *testing.T) {
 	})
 }
 
+// Regression for hanzoai/cloud#10: built-in default skills activated for an org
+// (e.g. skill_code-review, skill_dev) must appear in GET /v1/tool with
+// activated: true, matching GET /v1/tool/activation.
+func TestDefaultActivatedSkillsAppearInToolList(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app := newApp(t, nil)
+
+		act := do(t, app, http.MethodPut, "/v1/tool/activation", "acme", map[string]any{
+			"activate": []string{"skill_code-review", "skill_dev"},
+		})
+		if act.Code != http.StatusOK {
+			t.Fatalf("activate default skills want 200, got %d (%s)", act.Code, act.Body)
+		}
+
+		var enabled struct {
+			Enabled []string `json:"enabled"`
+		}
+		getAct := do(t, app, http.MethodGet, "/v1/tool/activation", "acme", nil)
+		if getAct.Code != http.StatusOK {
+			t.Fatalf("GET /v1/tool/activation want 200, got %d (%s)", getAct.Code, getAct.Body)
+		}
+		if err := json.Unmarshal(getAct.Body, &enabled); err != nil {
+			t.Fatalf("decode activation: %v", err)
+		}
+
+		names := activated(t, app, "acme")
+		if len(names) != len(enabled.Enabled) {
+			t.Fatalf("GET /v1/tool?activated=true = %v, want match with activation %v", names, enabled.Enabled)
+		}
+		for i := range enabled.Enabled {
+			if names[i] != enabled.Enabled[i] {
+				t.Fatalf("activated mismatch at %d: tool=%q activation=%q", i, names[i], enabled.Enabled[i])
+			}
+		}
+	})
+}
+
 // TestExternalMCPDispatch: an org's registered EXTERNAL MCP server surfaces its
 // tools through the registry and dispatches through the per-principal plane. Uses a
 // local JSON-RPC MCP server with an injected plain client (the SSRF guard, tested

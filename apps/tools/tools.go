@@ -100,6 +100,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	std.Register(mcp)
 	std.Register(newBrandSkills(b.Log))
 	std.Register(orgSkillProvider{store: skills})
+	std.Register(builtinSkillProvider{})
 	s := &cloud.Service[state]{Base: b, State: state{
 		activation: activation,
 		servers:    servers,

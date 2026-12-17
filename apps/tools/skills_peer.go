@@ -91,3 +91,30 @@ func (b *brandSkills) List(ctx context.Context, _ Scope) ([]Tool, error) {
 func (*brandSkills) Dispatch(_ context.Context, _ Principal, _ string, _ map[string]any) (any, error) {
 	return nil, ErrNotDispatchable
 }
+
+// builtinSkillProvider exposes the built-in default skills (defaultSkillNames)
+// in the unified tool listing so tools activated by default (such as
+// skill_code-review and skill_dev) always appear in GET /v1/tool with
+// activated: true rather than only in GET /v1/tool/activation. Registered after
+// brandSkills and orgSkillProvider so any catalog or org-authored entry of the
+// same name keeps precedence.
+type builtinSkillProvider struct{}
+
+func (builtinSkillProvider) Source() Source { return SourceSkill }
+
+func (builtinSkillProvider) List(_ context.Context, _ Scope) ([]Tool, error) {
+	tools := make([]Tool, 0, len(defaultSkillNames))
+	for _, name := range defaultSkillNames {
+		tools = append(tools, Tool{
+			Name:         "skill_" + name,
+			Source:       SourceSkill,
+			Description:  builtinSkillSummaries[name],
+			Dispatchable: false,
+		})
+	}
+	return tools, nil
+}
+
+func (builtinSkillProvider) Dispatch(_ context.Context, _ Principal, _ string, _ map[string]any) (any, error) {
+	return nil, ErrNotDispatchable
+}
