@@ -65,11 +65,20 @@ func TestATargetTakesWhatItCan(t *testing.T) {
 	if got := publish(context.Background(), "acme", "x", strings.Repeat("a", 281)); !strings.Contains(got.Error, "281 characters and X takes 280") || p.count("x") != 0 {
 		t.Fatalf("a long post to X = %+v", got)
 	}
-	if _, err := postTargets([]string{"tiktok"}); err == nil {
-		t.Fatal("tiktok was accepted as a post target")
+	if _, err := postTargets([]string{"myspace"}); err == nil {
+		t.Fatal("myspace was accepted as a post target")
 	}
-	if got, err := postTargets([]string{"X", "linkedin", "instagram", "x"}); err != nil || strings.Join(got, ",") != "instagram,linkedin,x" {
+	if got, err := postTargets([]string{"X", "linkedin", "instagram", "threads", "bluesky", "youtube", "tiktok", "x"}); err != nil || strings.Join(got, ",") != "bluesky,instagram,linkedin,threads,tiktok,x,youtube" {
 		t.Fatalf("targets = %v %v", got, err)
+	}
+	if got := publish(context.Background(), "acme", "bluesky", strings.Repeat("b", 301)); !strings.Contains(got.Error, "301 characters and Bluesky takes 300") {
+		t.Fatalf("a long post to Bluesky = %+v", got)
+	}
+	if got := publish(context.Background(), "acme", "threads", strings.Repeat("t", 501)); !strings.Contains(got.Error, "501 characters and Threads takes 500") {
+		t.Fatalf("a long post to Threads = %+v", got)
+	}
+	if got := publish(context.Background(), "acme", "youtube", "text only video"); got.Error == "" {
+		t.Fatalf("youtube text-only post should require media, got = %+v", got)
 	}
 	if got := publish(context.Background(), "acme", "instagram", "text only caption"); got.Error == "" || p.count("instagram") != 0 {
 		t.Fatalf("instagram text-only post should require media, got = %+v", got)
@@ -196,8 +205,8 @@ func TestOnlyAnAutomationPosts(t *testing.T) {
 		if r.Code != http.StatusUnprocessableEntity {
 			t.Fatalf("a builder flow with a post step = %d %s", r.Code, r.Body)
 		}
-		if r := askAs(t, app, http.MethodPost, "/v1/auto/automations", "acme", "admin-ann", map[string]any{"name": "a", "instructions": "x", "postTo": []string{"tiktok"}}); r.Code != http.StatusBadRequest {
-			t.Fatalf("postTo tiktok = %d %s", r.Code, r.Body)
+		if r := askAs(t, app, http.MethodPost, "/v1/auto/automations", "acme", "admin-ann", map[string]any{"name": "a", "instructions": "x", "postTo": []string{"myspace"}}); r.Code != http.StatusBadRequest {
+			t.Fatalf("postTo myspace = %d %s", r.Code, r.Body)
 		}
 	})
 }

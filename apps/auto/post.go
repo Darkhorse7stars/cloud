@@ -67,12 +67,26 @@ var (
 	postMediaTag = regexp.MustCompile(`(?i)^\s*(?:media|image|photo|video)\s*:\s*`)
 )
 
-// targets are where an automation posts, by the name its record uses.
+// targets are where an automation posts, by the name its record uses. Matches
+// every network wired in apps/provider/social_post.go.
 var targets = map[string]outlet{
-	"x":         {name: "X", limit: 280},
-	"linkedin":  {name: "LinkedIn", limit: 3000},
-	"facebook":  {name: "Facebook", limit: 63206},
-	"instagram": {name: "Instagram", limit: 2200, needsMedia: true},
+	"x":               {name: "X", limit: 280},
+	"linkedin":        {name: "LinkedIn", limit: 3000},
+	"facebook":        {name: "Facebook", limit: 63206},
+	"instagram":       {name: "Instagram", limit: 2200, needsMedia: true},
+	"threads":         {name: "Threads", limit: 500},
+	"bluesky":         {name: "Bluesky", limit: 300},
+	"youtube":         {name: "YouTube", limit: 5000, needsMedia: true},
+	"tiktok":          {name: "TikTok", limit: 2200, needsMedia: true},
+	"reddit":          {name: "Reddit", limit: 40000},
+	"pinterest":       {name: "Pinterest", limit: 500, needsMedia: true},
+	"mastodon":        {name: "Mastodon", limit: 500},
+	"telegram-bot":    {name: "Telegram", limit: 4096},
+	"discord-webhook": {name: "Discord", limit: 2000},
+	"devto":           {name: "Dev.to", limit: 100000},
+	"medium":          {name: "Medium", limit: 100000},
+	"hashnode":        {name: "Hashnode", limit: 100000},
+	"hanzo-cms":       {name: "Hanzo CMS", limit: 100000},
 }
 
 // PostResult is where one post went: its link, or why it did not go.
@@ -125,7 +139,7 @@ func postTargets(to []string) ([]string, error) {
 	for _, t := range to {
 		t = strings.ToLower(strings.TrimSpace(t))
 		if _, ok := targets[t]; !ok {
-			return nil, fmt.Errorf("an automation posts to x, linkedin, facebook or instagram, not %q", t)
+			return nil, fmt.Errorf("unsupported social post target %q", t)
 		}
 		if !slices.Contains(out, t) {
 			out = append(out, t)

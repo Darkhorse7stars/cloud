@@ -748,7 +748,7 @@ func (e *dagExec) runStep(node dagNode, kind string, rawCfg map[string]any, inEd
 		o, err := e.runMCPTool(cfg)
 		return o, "", true, err
 
-	case "http", "connector", "action", "request", "webhook_out", "api", "notify", "tel", "base":
+	case "http", "connector", "action", "request", "webhook_out", "api", "notify", "tel", "base", "email", "social", "inbox", "campaign", "content", "marketing":
 		o, err := e.runHTTPOrAction(kind, cfg)
 		return o, "", true, err
 
@@ -1641,6 +1641,12 @@ var allowedPlatformPrefixes = []string{
 	"/v1/auto",
 	"/v1/event",
 	"/v1/ai",
+	"/v1/email",
+	"/v1/social",
+	"/v1/campaign",
+	"/v1/content",
+	"/v1/marketing",
+	"/v1/inbox",
 }
 
 func validatePlatformPath(raw string) (string, error) {
@@ -1676,7 +1682,9 @@ func (e *dagExec) runHTTPOrAction(kind string, cfg map[string]any) (map[string]a
 	rawURL := strVal(cfg, "url")
 
 	if rawURL == "" && (endpoint != "" || kind == "notify" || kind == "tel" || kind == "base" ||
-		service == "notify" || service == "tel" || service == "decisions" || service == "base") {
+		kind == "email" || kind == "social" || kind == "inbox" || kind == "campaign" || kind == "content" || kind == "marketing" ||
+		service == "notify" || service == "tel" || service == "decisions" || service == "base" ||
+		service == "email" || service == "social" || service == "inbox" || service == "campaign" || service == "content" || service == "marketing") {
 		if endpoint == "" {
 			switch cmp.Or(service, kind) {
 			case "notify":
@@ -1704,6 +1712,25 @@ func (e *dagExec) runHTTPOrAction(kind string, cfg map[string]any) (map[string]a
 					}
 					endpoint = "/v1/base/collections/" + col + "/records"
 				}
+			case "email":
+				endpoint = "/v1/email"
+			case "social":
+				endpoint = "/v1/social/posts"
+			case "inbox":
+				switch strings.ToLower(strVal(cfg, "operation")) {
+				case "request", "requests":
+					endpoint = "/v1/inbox/requests"
+				case "item", "items":
+					endpoint = "/v1/inbox/items"
+				default:
+					endpoint = "/v1/inbox/approvals"
+				}
+			case "campaign":
+				endpoint = "/v1/campaign"
+			case "content":
+				endpoint = "/v1/content/generate"
+			case "marketing":
+				endpoint = "/v1/marketing/campaigns"
 			}
 		}
 		return e.runPlatformAction(endpoint, cfg)

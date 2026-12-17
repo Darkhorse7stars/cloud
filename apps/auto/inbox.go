@@ -75,6 +75,18 @@ const (
 	// ScopeCustomerMessage is the exact authorized action for human-approved
 	// outbound customer order emails (confirmation, tracking) from apps/commerce.
 	ScopeCustomerMessage = "customer.message"
+	// ScopeSocialPost is the exact authorized action for human-approved social
+	// posts published to connected org channels via apps/social or apps/provider.
+	ScopeSocialPost = "social.post"
+	// ScopeCampaignSend is the exact authorized action for human-approved email
+	// and lifecycle marketing campaign dispatches.
+	ScopeCampaignSend = "campaign.send"
+	// ScopeOutreachSend is the exact authorized action for human-approved paced
+	// outbound DM / creator / partner outreach batches.
+	ScopeOutreachSend = "outreach.send"
+	// ScopeCreditGrant is the exact authorized action for human-approved customer
+	// or cohort credit grants (creator welcome, intern starter, founder comps).
+	ScopeCreditGrant = "credit.grant"
 )
 
 // exactScopeRE restricts decision scopes to explicit dotted identifiers like
@@ -96,6 +108,10 @@ var allowedDecisionScopes = map[string]bool{
 	ScopeMailSend:                     true,
 	ScopeMarketsPacketPublishExternal: true,
 	ScopeCustomerMessage:              true,
+	ScopeSocialPost:                   true,
+	ScopeCampaignSend:                 true,
+	ScopeOutreachSend:                 true,
+	ScopeCreditGrant:                  true,
 }
 
 // EvidenceItem is one structured proof artifact attached to an Inbox card

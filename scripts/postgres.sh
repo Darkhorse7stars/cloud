@@ -66,8 +66,22 @@ jarname=embedded-postgres-binaries-linux-$arch-$version.jar
 jar=$cache/$jarname
 if [ ! -f "$jar" ]; then
 	part=$(mktemp "$cache/fetch.XXXXXX")
-	curl -fsSL --retry 3 -o "$part" \
-		"https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-linux-$arch/$version/$jarname"
+	rel="io/zonky/test/postgres/embedded-postgres-binaries-linux-$arch/$version/$jarname"
+	fetched=0
+	for base in \
+		"https://repo1.maven.org/maven2" \
+		"https://maven-central.storage-download.googleapis.com/maven2" \
+		"https://repo.maven.apache.org/maven2"; do
+		if curl -fsSL --retry 3 --retry-delay 2 -o "$part" "$base/$rel"; then
+			fetched=1
+			break
+		fi
+	done
+	if [ "$fetched" -ne 1 ]; then
+		rm -f "$part"
+		echo "postgres.sh: failed to fetch $jarname from Maven Central and mirrors" >&2
+		exit 1
+	fi
 	mv "$part" "$jar"
 fi
 if ! echo "$sha  $jar" | sha256sum -c --quiet - >/dev/null 2>&1; then
