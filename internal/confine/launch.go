@@ -1,0 +1,56 @@
+package confine
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+)
+
+// LauncherName is the executable that puts the block on a plugin; it sits beside
+// the host.
+const LauncherName = "confine"
+
+// Platform is how the block holds on this platform.
+func Platform() Level {
+	switch runtime.GOOS {
+	case "linux", "darwin":
+		return Kernel
+	}
+	return None
+}
+
+// Launcher is the path of the launcher beside the running host.
+func Launcher() (string, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	p := filepath.Join(filepath.Dir(self), LauncherName)
+	if _, err := os.Stat(p); err != nil {
+		return "", errors.New("confine: no launcher beside the host (" + p + "): a plugin is not started without the block")
+	}
+	return p, nil
+}
+
+// Command is the arguments the host gives the launcher to start one plugin. src is
+// the plugin's path, or the URL of a release artifact whose digest is sum; dir is
+// where fetched artifacts are cached; name is what the plugin is called, as its
+// argv[0] and in the host's logs.
+func Command(name, dir, src, sum string, args []string) []string {
+	return append([]string{dir, src, sum}, args...)
+}
+
+// Spec is what Command carried.
+type Spec struct {
+	Name, Dir, Src, Sum string
+	Args                []string
+}
+
+// Parse reads the launcher's argv (argv[0] is the plugin's name).
+func Parse(argv []string) (Spec, error) {
+	if len(argv) < 4 || argv[0] == "" || argv[2] == "" {
+		return Spec{}, errors.New("usage: confine <dir> <path|url> <sum> [args...]  (started by the host)")
+	}
+	return Spec{Name: argv[0], Dir: argv[1], Src: argv[2], Sum: argv[3], Args: argv[4:]}, nil
+}
