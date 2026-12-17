@@ -23,7 +23,7 @@ func TestRedBuildTokenIsAlwaysBoundToTheForge(t *testing.T) {
 
 	k := fakeK8s()
 	bins := []binarySpec{{Name: "x", Main: ".", Platforms: []string{"linux/amd64"}, Image: defaultToolchainImage}}
-	if _, err := k.launchArtifactBuild(context.Background(), "hanzo", "https://github.com/hanzoai/cloud", "v1", "v1", "https://s3/x", "http://s3/x", bins, "bld_red"); err == nil {
+	if _, err := k.launchArtifactBuild(context.Background(), estate, "hanzo", "https://github.com/hanzoai/cloud", "v1", "v1", "https://s3/x", "http://s3/x", bins, "bld_red"); err == nil {
 		t.Fatal("a build was launched with no forge audience to bind its token to")
 	}
 	if n := len(jobs(t, k)); n != 0 {

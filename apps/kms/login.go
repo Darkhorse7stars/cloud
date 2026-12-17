@@ -24,14 +24,14 @@ package kms
 import (
 	"context"
 	"crypto/tls"
-	"encoding/json"
-	"io"
+	"errors"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
+	"golang.org/x/oauth2"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/iam"
 )
 
 const (
@@ -41,7 +41,6 @@ const (
 	// loginHTTPTimeout caps the upstream IAM exchange. The operator caches the
 	// token ~1h, so this path is cold and latency-tolerant.
 	loginHTTPTimeout  = 15 * time.Second
-	maxLoginRespBytes = 1 << 20  // 1 MiB cap on the IAM token response
 	maxLoginBodyBytes = 64 << 10 // 64 KiB cap on the inbound login body
 
 	// loginMaxConnsPerHost hard-bounds the concurrent outbound connections the public
@@ -112,49 +111,30 @@ type kmsToken struct {
 	TokenType string `json:"tokenType"`
 }
 
-// brokerIAMToken performs the client_credentials exchange at IAM and returns the
-// access token + its lifetime, or an HTTP status to surface on failure. A 4xx from
-// IAM (bad/unknown credential) maps to 401; a 5xx or transport failure maps to 502
-// (upstream). hanzo.ai expects the credential in the form body, matching
-// cloud's own proven client_credentials call (sdk/infer/http.go AuthStyleInParams).
+// brokerIAMToken performs the client_credentials exchange at IAM through
+// iam.ClientCredentials, asking the minimal scope a KMS session needs (a grant
+// that asks none is answered with the application's whole declared list), and
+// returns the access token + its lifetime, or an HTTP status to surface on
+// failure. A 4xx from IAM (bad/unknown credential) or an answer with no token maps
+// to 401; a 5xx or transport failure maps to 502 (upstream).
 func brokerIAMToken(s *cloud.Service[state], ctx context.Context, clientID, clientSecret string) (token string, expiresIn int64, status int) {
-	form := url.Values{
-		"grant_type":    {"client_credentials"},
-		"client_id":     {clientID},
-		"client_secret": {clientSecret},
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.State.iamTokenURL, strings.NewReader(form.Encode()))
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, loginHTTPClient)
+	tok, err := iam.ClientCredentials(clientID, clientSecret, s.State.iamTokenURL, "").Token(ctx)
 	if err != nil {
-		return "", 0, http.StatusBadGateway
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := loginHTTPClient.Do(req)
-	if err != nil {
-		return "", 0, http.StatusBadGateway
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxLoginRespBytes))
-	if resp.StatusCode/100 != 2 {
-		if resp.StatusCode/100 == 5 {
+		var refused *oauth2.RetrieveError
+		var transport *url.Error
+		switch {
+		case errors.As(err, &refused) && refused.Response != nil && refused.Response.StatusCode/100 == 5,
+			errors.As(err, &transport):
 			return "", 0, http.StatusBadGateway
 		}
 		return "", 0, http.StatusUnauthorized
 	}
-	var decoded struct {
-		AccessToken string `json:"access_token"`
-		ExpiresIn   int64  `json:"expires_in"`
-		Error       string `json:"error"`
+	expiresIn = tok.ExpiresIn
+	if expiresIn <= 0 && !tok.Expiry.IsZero() {
+		expiresIn = int64(time.Until(tok.Expiry).Round(time.Second) / time.Second)
 	}
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		return "", 0, http.StatusBadGateway
-	}
-	if decoded.AccessToken == "" {
-		// A 200 with no token (IAM may 200 an {"error":...}) is an auth failure.
-		return "", 0, http.StatusUnauthorized
-	}
-	return decoded.AccessToken, decoded.ExpiresIn, http.StatusOK
+	return tok.AccessToken, expiresIn, http.StatusOK
 }
 
 // hasCtrlByte reports whether s carries a NUL or C0 control byte (TAB allowed). A

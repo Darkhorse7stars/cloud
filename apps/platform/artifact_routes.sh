@@ -1,5 +1,5 @@
-forge="${FORGE_URL:-https://git.hanzo.ai}"
-api="${FORGE_API:-https://git.hanzo.ai/v1}"
+forge="${FORGE_URL:?no forge origin}"
+api="${FORGE_API:?no forge API}"
 auth="X-Forge-Anonymous: 1"
 [ -n "${GIT_TOKEN:-}" ] && auth="Authorization: token $GIT_TOKEN"
 n=$GIT_CONFIG_COUNT

@@ -514,7 +514,7 @@ func build(s *cloud.Service[state], ctx context.Context, l lane, org string, req
 	// honours, so there is one.
 	ref := cmp.Or(strings.TrimSpace(req.SHA), strings.TrimSpace(req.Ref), strings.TrimSpace(req.Branch), "main")
 	if len(req.Binaries) > 0 {
-		return runnerArtifactBuild(s, ctx, req, ref, org)
+		return runnerArtifactBuild(s, ctx, l, req, ref, org)
 	}
 	if req.Repo == "" || req.Image == "" {
 		return nil, zip.ErrBadRequest("repo and image are required")
@@ -630,11 +630,12 @@ func build(s *cloud.Service[state], ctx context.Context, l lane, org string, req
 // runnerArtifactBuild serves the ARTIFACT lane of POST /v1/platform/runner: build what the
 // repo's hanzo.yml `binaries:` declares and publish it, rather than push an image.
 // Auth is already settled by the caller, which hands this lane the organization the
-// credential named; the build is charged to it. The bounds this lane adds are
-// its own: the repo URL (the same allowlisted-git-host validator the image lane
-// uses), the recipe (binarySpec.validate), and the forge owner, which must be one
-// that organization owns.
-func runnerArtifactBuild(s *cloud.Service[state], ctx context.Context, req runnerBuildReq, ref, org string) (*runnerBuildResp, error) {
+// credential named; the build is charged to it, on the lane the caller decided
+// (laneOf): only an estate build is handed the forge identity. The bounds this
+// lane adds are its own: the repo URL (the same allowlisted-git-host validator
+// the image lane uses), the recipe (binarySpec.validate), and the forge owner,
+// which must be one that organization owns.
+func runnerArtifactBuild(s *cloud.Service[state], ctx context.Context, l lane, req runnerBuildReq, ref, org string) (*runnerBuildResp, error) {
 	if strings.TrimSpace(req.Image) != "" {
 		return nil, zip.ErrBadRequest("a build produces binaries or an image, never both")
 	}
@@ -677,7 +678,7 @@ func runnerArtifactBuild(s *cloud.Service[state], ctx context.Context, req runne
 	bldID := genID("bld")
 	slug := repoSlug(repoURL)
 	base := artifactBase(bucket, slug, tag)
-	jobName, err := s.State.k8s.launchArtifactBuild(ctx, org, repoURL, ref, tag, base, artifactPutBase(bucket, slug, tag), req.Binaries, bldID)
+	jobName, err := s.State.k8s.launchArtifactBuild(ctx, l, org, repoURL, ref, tag, base, artifactPutBase(bucket, slug, tag), req.Binaries, bldID)
 	if err != nil {
 		return nil, zip.Errorf(deployErrStatus(err), "launch build: %v", err)
 	}

@@ -270,7 +270,7 @@ func TestALostNodeDoesNotFailTheBuild(t *testing.T) {
 	for lane, job := range map[string]*unstructured.Unstructured{
 		"image":    k.buildJobSpec(estate, "pf-runner-t", "bld_t", "hanzo", "runner", "push-hanzoai", "", []any{"buildctl-daemonless.sh"}, defaultArch, nil),
 		"index":    k.buildJobSpec(estate, "pf-runner-t-index", "bld_t", "hanzo", "runner", "push-hanzoai", "", indexCmd("ghcr.io/hanzoai/x:v1", []string{"linux/amd64", "linux/arm64"}), "", nil),
-		"artifact": k.artifactJobSpec("pf-artifact-t", "hanzo", "https://github.com/hanzoai/cloud", "v1.2.3", "v1.2.3", "https://s3.hanzo.ai/plugins/hanzoai/cloud/v1.2.3", "http://s3.hanzo.svc:9000/plugins/hanzoai/cloud/v1.2.3", bins),
+		"artifact": k.artifactJobSpec("pf-artifact-t", estate, "hanzo", "https://github.com/hanzoai/cloud", "v1.2.3", "v1.2.3", "https://s3.hanzo.ai/plugins/hanzoai/cloud/v1.2.3", "http://s3.hanzo.svc:9000/plugins/hanzoai/cloud/v1.2.3", bins),
 	} {
 		rules, _, _ := unstructured.NestedSlice(job.Object, "spec", "podFailurePolicy", "rules")
 		ignored := false

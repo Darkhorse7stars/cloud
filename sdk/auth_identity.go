@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -806,11 +807,13 @@ func (v *Boundary) validate(raw string) (*idClaims, error) {
 	// trying every RSA key in the JWKS, so a token naming one key was accepted on a
 	// signature from another.
 	//
-	// Audience is deliberately NOT a gate here, which is why the verifier is built
-	// with no allowlist. A valid signature from a trusted issuer already proves IAM
-	// minted the token for one of ITS OWN registered apps; `aud` merely names which.
-	// Cloud kept no mirror of IAM's app registry because that mirror drifted and
-	// silently 401'd every new first-party app until someone hand-edited it.
+	// A token addressed to a CLIENT is not gated on which one, which is why the
+	// verifier is built with no allowlist. A valid signature from a trusted issuer
+	// already proves IAM minted it for one of ITS OWN registered apps; `aud` merely
+	// names which. Cloud kept no mirror of IAM's app registry because that mirror
+	// drifted and silently 401'd every new first-party app until someone
+	// hand-edited it. A token addressed to a RESOURCE is another matter
+	// (addressedHere): it is that resource's credential and no one else's.
 	// A confined token is verified against IAM's delegation key and nothing else,
 	// and nothing else is verified against that key (confined.go).
 	if presentsConfined(raw) {
@@ -818,6 +821,9 @@ func (v *Boundary) validate(raw string) (*idClaims, error) {
 	}
 	claims, err := v.verify(raw)
 	if err != nil {
+		return nil, err
+	}
+	if err := addressedHere(claims.Audience); err != nil {
 		return nil, err
 	}
 	a := actorOf(raw)
@@ -839,6 +845,39 @@ func (v *Boundary) validate(raw string) (*idClaims, error) {
 		c.operator = principal.Act{Sub: a.sub, Owner: a.owner, Name: a.name}
 	}
 	return c, nil
+}
+
+// addressedHere refuses a token minted for another resource server. IAM makes an
+// RFC 8707 resource the token's only audience, an origin (the forge's
+// https://git.hanzo.ai); a token minted with none is addressed to its client by
+// id. A client-addressed token is what every first-party app presents here and is
+// accepted as before. A resource-addressed one is this API's credential only when
+// one of its origins is an API host this binary answers as (brand.APIHost, any
+// brand, or this deployment's own Domain): a forge token replayed here is a
+// forge token, not a session.
+func addressedHere(aud []string) error {
+	resources := 0
+	for _, a := range aud {
+		u, err := url.Parse(strings.TrimSpace(a))
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			continue
+		}
+		resources++
+		host := strings.ToLower(u.Host)
+		if u.Scheme != "https" {
+			continue
+		}
+		if host == strings.ToLower(Domain()) {
+			return nil
+		}
+		if id, ok := brand.ForHostOK(host); ok && host == brand.APIHost(id) {
+			return nil
+		}
+	}
+	if resources == 0 {
+		return nil
+	}
+	return errors.New("identity: a token minted for another resource server")
 }
 
 // validateConfined verifies a token whose payload names the inference scope: its

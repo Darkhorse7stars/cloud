@@ -159,6 +159,7 @@ func TestPaaSLoginBrokerHappyPath(t *testing.T) {
 			}
 			_ = r.ParseForm()
 			gotForm = r.Form
+			w.Header().Set("Content-Type", "application/json") // as IAM answers
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"access_token": "iam-jwt-owner-maxpower", "expires_in": 3600, "token_type": "Bearer",
 			})
@@ -182,6 +183,11 @@ func TestPaaSLoginBrokerHappyPath(t *testing.T) {
 		}
 		if gotForm.Get("client_id") != "platform-kms@maxpower" {
 			t.Fatalf("client_id not passed through to IAM: %q", gotForm.Get("client_id"))
+		}
+		// The minimal scope, never none: IAM answers an empty ask with the
+		// application's whole declared list.
+		if gotForm.Get("scope") != "openid" {
+			t.Fatalf("scope=%q, want openid", gotForm.Get("scope"))
 		}
 	})
 }
@@ -229,6 +235,7 @@ func TestKMSLoginWhitespaceRejected(t *testing.T) {
 		var iamHits atomic.Int64
 		iam := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			iamHits.Add(1)
+			w.Header().Set("Content-Type", "application/json") // as IAM answers
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"access_token": "iam-jwt", "expires_in": 3600, "token_type": "Bearer",
 			})

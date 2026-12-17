@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"hanzo.ai/cloud/sdk/iam"
 )
 
 // stand puts an IAM double and a KMS double behind the environment this package
@@ -50,7 +52,15 @@ func issues(t *testing.T, token string, count *int) http.HandlerFunc {
 		if got := r.PostForm.Get("assertion"); got != "assertion.jwt" {
 			t.Errorf("assertion = %q, want the projected token", got)
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": token, "expires_in": 3600})
+		// A KMS read asks the minimal scope, never none: IAM answers an empty ask
+		// with the application's whole declared list.
+		if got := r.PostForm.Get("scope"); got != iam.MachineScope {
+			t.Errorf("scope = %q, want %q", got, iam.MachineScope)
+		}
+		if r.PostForm.Has("resource") {
+			t.Errorf("a KMS read names resource %q", r.PostForm.Get("resource"))
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": token, "expires_in": 3600, "scope": r.PostForm.Get("scope")})
 	}
 }
 

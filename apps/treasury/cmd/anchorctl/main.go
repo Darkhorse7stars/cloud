@@ -15,12 +15,13 @@ import (
 	"strings"
 	"time"
 
-	"hanzo.ai/cloud/sdk/env"
 	"github.com/luxfi/crypto"
 	ethereum "github.com/luxfi/geth"
 	"github.com/luxfi/geth/common"
 	"github.com/luxfi/geth/core/types"
 	"github.com/luxfi/geth/ethclient"
+	"hanzo.ai/cloud/sdk/env"
+	"hanzo.ai/cloud/sdk/iam"
 )
 
 func main() {
@@ -325,34 +326,17 @@ func callOwner(ctx context.Context, cl *ethclient.Client, contract common.Addres
 	return common.BytesToAddress(out[12:32]), nil
 }
 
-// kmsPut stores value at org/path/name over the KMS HTTP API (token via IAM
-// client_credentials). Mirrors kms/sdk/go/kmsclient Put — no SDK dep pulled in.
+// kmsPut stores value at org/path/name over the KMS HTTP API, with a token from
+// IAM's client_credentials grant asking the minimal scope (iam.ClientCredentials):
+// a KMS write needs the identity, never the forge scopes the application declares.
 func kmsPut(ctx context.Context, path, name, value string) error {
 	kms := strings.TrimRight(env.Or("KMS_ADDR", "http://kms.hanzo.svc"), "/")
-	iam := strings.TrimRight(env.Or("IAM_ADDR", "http://iam.hanzo.svc"), "/")
+	issuer := strings.TrimRight(env.Or("IAM_ADDR", "http://iam.hanzo.svc"), "/")
 	org := env.Or("KMS_ORG", "hanzo")
 
-	form := url.Values{
-		"grant_type":    {"client_credentials"},
-		"client_id":     {env.Or("KMS_CLIENT_ID", "")},
-		"client_secret": {env.Or("KMS_CLIENT_SECRET", "")},
-	}
-	tReq, _ := http.NewRequestWithContext(ctx, http.MethodPost, iam+"/v1/iam/oauth/token", strings.NewReader(form.Encode()))
-	tReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	tResp, err := http.DefaultClient.Do(tReq)
+	tok, err := iam.ClientCredentials(env.Or("KMS_CLIENT_ID", ""), env.Or("KMS_CLIENT_SECRET", ""), issuer+"/v1/iam/oauth/token", "").Token(ctx)
 	if err != nil {
 		return fmt.Errorf("iam token: %w", err)
-	}
-	defer tResp.Body.Close()
-	tBody, _ := io.ReadAll(tResp.Body)
-	if tResp.StatusCode != http.StatusOK {
-		return fmt.Errorf("iam token status %d: %s", tResp.StatusCode, tBody)
-	}
-	var tok struct {
-		AccessToken string `json:"access_token"`
-	}
-	if err := json.Unmarshal(tBody, &tok); err != nil || tok.AccessToken == "" {
-		return fmt.Errorf("iam token decode: %v", err)
 	}
 	// env=prod: the KMSSecret operator reads storage keyed by {path}/{env}/{name}
 	// (kms/secrets layout). Omitting env lands the key at "default", where the

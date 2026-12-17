@@ -11,12 +11,12 @@
 package forgetest
 
 import (
-	"cmp"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -37,15 +37,22 @@ const assertion = "projected.assertion"
 // this process's workload identity at it for the test (HANZO_SA_TOKEN,
 // HANZO_IAM_URL, HANZO_IAM_ISSUER). Which forge a client dials is still the
 // test's to say: CLOUD_FACTORY_HOST or a Source's Host.
-func Serve(t testing.TB, h http.Handler) *httptest.Server { return ServeAs(t, "", h) }
+func Serve(t testing.TB, h http.Handler) *httptest.Server { return serve(t, false, h) }
 
-// ServeAs is Serve for a forge whose ROOT_URL is audience rather than the address
-// that reaches it; "" is the server's own URL.
-func ServeAs(t testing.TB, audience string, h http.Handler) *httptest.Server {
+// Aliased is Serve for a forge whose ROOT_URL is not the address that reaches
+// it, as git.hanzo.ai is reached through factory.hanzo.ai: dialed at 127.0.0.1,
+// it advertises the same server as localhost, which attests to itself when asked.
+// Token is minted only for the localhost origin.
+func Aliased(t testing.TB, h http.Handler) *httptest.Server { return serve(t, true, h) }
+
+func serve(t testing.TB, aliased bool, h http.Handler) *httptest.Server {
 	t.Helper()
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		aud := cmp.Or(audience, srv.URL)
+		aud := srv.URL
+		if aliased {
+			aud = strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
+		}
 		switch r.URL.Path {
 		case "/v1/iam/oauth/token":
 			_ = r.ParseForm()

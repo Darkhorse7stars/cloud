@@ -28,6 +28,7 @@ import (
 func TestLoginBrokerCountsEachCaller(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		iam := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json") // as IAM answers
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"access_token": "iam-token", "expires_in": 3600, "token_type": "Bearer",
 			})
@@ -111,6 +112,7 @@ func TestLoginBrokerCountsEachCaller(t *testing.T) {
 func TestADirectStrangerCannotSpendTheOperatorsLogins(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		iam := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json") // as IAM answers
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"access_token": "iam-token", "expires_in": 3600, "token_type": "Bearer",
 			})

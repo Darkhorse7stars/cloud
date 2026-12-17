@@ -195,12 +195,15 @@ type k8sClient struct {
 	// How long a checkout token's revoker waits for its build Job, and how often
 	// it looks (revokeWhenDone). Zero ⇒ checkoutLife / jobPollInterval.
 	checkoutWait, checkoutPoll time.Duration
+	// self is the pod this process runs as, whose image mints a build's token
+	// (factory_identity.go ownImage).
+	self self
 }
 
 // newK8sClient builds the dynamic client from the in-cluster service account,
 // falling back to KUBECONFIG for local/dev — identical to newFleetDynamic.
 func newK8sClient(imagePrefix, buildNS string) *k8sClient {
-	c := &k8sClient{imagePrefix: imagePrefix, buildNS: buildNS, limits: newResourceLimits(), kmsSync: newKMSSyncConfig()}
+	c := &k8sClient{imagePrefix: imagePrefix, buildNS: buildNS, limits: newResourceLimits(), kmsSync: newKMSSyncConfig(), self: selfPod()}
 	cfg, err := rest.InClusterConfig()
 	if err != nil {
 		cc := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
@@ -907,7 +910,7 @@ func (k *k8sClient) launchBuildJobForTier(ctx context.Context, l lane, tier buil
 		return "", err
 	}
 	secrets := solveSecrets(l, buildCtx, l == estate && githubRead(ctx, org, cleanURL, cleanRef))
-	if err := bindIdentity(ctx, secrets); err != nil {
+	if err := k.bindIdentity(ctx, secrets); err != nil {
 		return "", err
 	}
 	job := k.buildJobSpec(l, jobName, buildID, org, a.Slug, pushSecret, image, command, defaultArch, secrets)
@@ -2158,7 +2161,7 @@ func (k *k8sClient) launchBuild(ctx context.Context, l lane, tier buildTier, org
 	if builder != "" {
 		command, arch = onBuilder(command, builder, k.buildNS), ""
 	}
-	if err := bindIdentity(ctx, secrets); err != nil {
+	if err := k.bindIdentity(ctx, secrets); err != nil {
 		return "", err
 	}
 	job := k.buildJobSpec(l, jobName, buildID, org, "runner", pushSecret, push, command, arch, secrets)

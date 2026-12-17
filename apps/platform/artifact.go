@@ -41,6 +41,7 @@ import (
 	"regexp"
 	"strings"
 
+	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/sdk/env"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -272,25 +273,36 @@ const artifactS3Secret = "artifact-s3"
 
 // The forge read credential this lane presents is the build's own IAM token
 // (factory_identity.go), the one the BuildKit lane fetches its git context with,
-// because it is the same authority against the same host. It is mounted on the
-// `prepare` container alone — never on a recipe container, and never on the
-// publisher.
+// because it is the same authority against the same host. Only an estate build
+// is handed it (laneOf, the image lane's rule), and then on the `prepare`
+// container alone — never on a recipe container, and never on the publisher. A
+// customer's build clones and downloads anonymously, and its prepare step names
+// no forge repository at all.
 
-// artifactPrepareHead is the first half of artifactPrepareScript: the clone, in a
-// file of its own because it is shell, and shell is not SQL.
+// artifactClone is the clone, in a file of its own because it is shell, and
+// shell is not SQL. It presents whatever GIT_CONFIG_COUNT the caller set: none
+// on a customer build, the forge's on an estate build.
 //
 //go:embed artifact_prepare.sh
-var artifactPrepareHead string
+var artifactClone string
 
-// artifactPrepareScript puts the SOURCE in /w/src and the MODULES in /w/go, and
-// is the ONLY script that ever sees a credential.
+// artifactForge hands git the build token for the forge's own origins and no
+// other: FORGE_URL, where the forge is reached, and FORGE_AUDIENCE, its ROOT_URL,
+// both named by the forge itself (forge.Discover). The repository's host does
+// not decide it, so a clone or a module fetch from github.com never carries it.
+//
+//go:embed artifact_forge.sh
+var artifactForge string
+
+// prepareScript puts the SOURCE in /w/src and the MODULES in /w/go, and is the
+// ONLY script that ever sees a credential — on the estate lane alone.
 //
 // One step, because it is one job: fetch everything this build needs from the
 // places that require a credential, so nothing after it needs one. A recipe's
 // `run:` is arbitrary shell with the same trust as a Dockerfile RUN, and the
 // whole design is that it inherits a ready workspace and an empty environment.
 //
-// Both halves genuinely need the token. The source is private —
+// On the estate lane both halves genuinely need the token. The source is private —
 // git.hanzo.ai/hanzoai/cloud redirects to hanzo-inc/cloud, which answers 401
 // anonymously — and go.mod names private modules: a build without this reached
 // 122 of 124 apps and died on zen, licensing and authz with "could not read
@@ -303,9 +315,9 @@ var artifactPrepareHead string
 // .gitconfig, so the token never lands on /w, the volume every recipe container
 // reads. Nothing to place correctly, nothing to clean up.
 //
-//	KEY_0    authenticates every request to the forge: the clone, and the module
-//	         fetches it serves
-//	KEY_1..  one per github.com/hanzoai/* repository go.sum names, written by
+//	KEY_0, 1 authenticate every request to the forge's origins: the clone, and
+//	         the module fetches it serves (artifactForge)
+//	KEY_n..  one per github.com/hanzoai/* repository go.sum names, written by
 //	         artifactModuleRoutes
 //
 // GOPATH is the recipe containers' own, so the cache this writes is GOPATH/pkg/mod
@@ -314,12 +326,26 @@ var artifactPrepareHead string
 // Modules resolve by moduleEnv, the same environment the image build states, so
 // the proxy serves what it can and git fetches only what it refuses.
 //
+// A customer's build gets neither the token nor the routes: its modules come
+// from the proxy and github.com anonymously, and nothing it is told names a
+// forge repository or tag.
+//
 // Measured in-cluster against the real repo: clone plus download, 54s, 4.4 GB.
-var artifactPrepareScript = artifactPrepareHead + artifactModuleRoutes + `
+func prepareScript(l lane) string {
+	s := "set -eu\n"
+	if l == estate {
+		s += `GIT_TOKEN="$(cat ` + factoryTokenPath + `)"` + "\n" + artifactForge
+	}
+	s += artifactClone
+	if l == estate {
+		s += artifactModuleRoutes
+	}
+	return s + `
 export GOPATH=/w/go ` + shellWords(moduleEnv) + `
 go mod download
 echo "prepared: source in /w/src, modules in /w/go"
 `
+}
 
 // moduleEnv is how a build resolves Go modules, and there is one way.
 //
@@ -372,9 +398,9 @@ func shellWords(kv []string) string {
 // for github.com/hanzoai/agent.
 //
 // It reads go.sum in the working directory, appends from the GIT_CONFIG_COUNT
-// the caller set, and asks FORGE_URL and FORGE_API (git.hanzo.ai unless set)
-// with the caller's credentials. A name that is not a plain repository name is
-// skipped rather than written into git config.
+// the caller set, and asks the forge at FORGE_URL and its API at FORGE_API with
+// the caller's credentials. It runs on the estate lane only. A name that is not a
+// plain repository name is skipped rather than written into git config.
 //
 //go:embed artifact_routes.sh
 var artifactModuleRoutes string
@@ -426,7 +452,7 @@ func repoSlug(cloneURL string) string {
 // build cannot outrun a container build or escape into another namespace.
 // buildID is the idempotency key: a retry collides on the Job name (409) rather
 // than spawning a duplicate.
-func (k *k8sClient) launchArtifactBuild(ctx context.Context, org, repoURL, ref, tag, base, putBase string, bins []binarySpec, buildID string) (string, error) {
+func (k *k8sClient) launchArtifactBuild(ctx context.Context, l lane, org, repoURL, ref, tag, base, putBase string, bins []binarySpec, buildID string) (string, error) {
 	if err := k.ready(); err != nil {
 		return "", err
 	}
@@ -446,11 +472,13 @@ func (k *k8sClient) launchArtifactBuild(ctx context.Context, org, repoURL, ref, 
 	if err := k.admitBuild(ctx, org); err != nil {
 		return "", err
 	}
-	if err := bindForge(ctx); err != nil {
-		return "", err
+	if l == estate {
+		if err := k.bindForge(ctx); err != nil {
+			return "", err
+		}
 	}
 	jobName := truncate("pf-artifact-"+jobIDSuffix(buildID), 63)
-	job := k.artifactJobSpec(jobName, org, cleanURL, cleanRef, tag, base, putBase, bins)
+	job := k.artifactJobSpec(jobName, l, org, cleanURL, cleanRef, tag, base, putBase, bins)
 	if _, err := k.createBuildJob(ctx, job); err != nil {
 		return "", err
 	}
@@ -522,25 +550,32 @@ func confined() map[string]any {
 // fsGroup 1000 so the shared emptyDir is writable without any container being
 // root, mounts NO service-account token, and runs in the same isolated namespace
 // and on the same CI pool (placeBuild) as every other build.
-func (k *k8sClient) artifactJobSpec(jobName, org, repoURL, ref, tag, base, putBase string, bins []binarySpec) *unstructured.Unstructured {
-	// [0] PREPARE: the one credentialed container. Everything after it runs with
-	// a ready workspace and an empty environment — the whole reason it exists.
+func (k *k8sClient) artifactJobSpec(jobName string, l lane, org, repoURL, ref, tag, base, putBase string, bins []binarySpec) *unstructured.Unstructured {
+	// [0] PREPARE: the one container that may hold a credential. Everything after
+	// it runs with a ready workspace and an empty environment — the whole reason
+	// it exists.
 	//
 	// It needs no change to artifactBuildScript: that script guards its fetch with
 	// `[ ! -d .git ]`, so with the source already present every recipe skips it.
-	inits := make([]any, 0, len(bins)+1)
-	inits = append(inits, map[string]any{
+	prepare := map[string]any{
 		"name":            "prepare",
 		"image":           defaultToolchainImage,
 		"workingDir":      "/w",
 		"securityContext": confined(),
+		"command":         []any{"/bin/sh", "-c", prepareScript(l)},
+		"env":             []any{envVar("REPO_URL", repoURL), envVar("REF", ref)},
+		"volumeMounts":    []any{map[string]any{"name": "w", "mountPath": "/w"}},
+	}
+	if l == estate {
 		// The forge serves no repository anonymously, and the module fetch is
-		// redirected onto it too (GIT_CONFIG_KEY_1), so the script starts by
-		// reading the build's token into its own environment.
-		"command":      []any{"/bin/sh", "-c", "GIT_TOKEN=\"$(cat " + factoryTokenPath + ")\"\n" + artifactPrepareScript},
-		"env":          []any{envVar("REPO_URL", repoURL), envVar("REF", ref)},
-		"volumeMounts": []any{map[string]any{"name": "w", "mountPath": "/w"}, factoryIdentityMount(true)},
-	})
+		// redirected onto it too (artifactModuleRoutes), so an estate build's
+		// prepare reads the build's token, presented to the forge's origins only.
+		_, f := held()
+		prepare["env"] = append(prepare["env"].([]any), envVar("FORGE_URL", f.Origin), envVar("FORGE_API", f.Origin+forge.API), envVar("FORGE_AUDIENCE", f.Audience))
+		prepare["volumeMounts"] = append(prepare["volumeMounts"].([]any), factoryIdentityMount(true))
+	}
+	inits := make([]any, 0, len(bins)+1)
+	inits = append(inits, prepare)
 	for _, b := range bins {
 		inits = append(inits, map[string]any{
 			"name":            truncate("build-"+strings.ToLower(b.Name), 63),
@@ -606,7 +641,9 @@ func (k *k8sClient) artifactJobSpec(jobName, org, repoURL, ref, tag, base, putBa
 			},
 		},
 	}}
-	addFactoryIdentity(podSpec(job.Object))
+	if l == estate {
+		addFactoryIdentity(podSpec(job.Object))
+	}
 	// No architecture is asked for, because none is needed. This lane
 	// cross-compiles — CGO_ENABLED=0 with GOOS and GOARCH from the request — and
 	// both images it runs, the golang toolchain and the curl publisher, are
