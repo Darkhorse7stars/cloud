@@ -107,7 +107,7 @@ require (
 	hanzo.ai/doctype v0.1.6
 	hanzo.ai/form v0.1.5
 	hanzo.ai/framework v0.1.14
-	hanzo.ai/ha v1.1.2
+	hanzo.ai/ha v1.1.3
 	hanzo.ai/iam v1.34.215
 	hanzo.ai/money v0.2.6
 	hanzo.ai/namespace v1.2.1
@@ -128,7 +128,7 @@ require (
 	rsc.io/pdf v0.1.1
 	sigs.k8s.io/yaml v1.6.0
 	zap-proto.io/fiber/v3 v3.4.2
-	zap-proto.io/go v1.9.6
+	zap-proto.io/go v1.9.7
 	zap-proto.io/http v0.3.13
 	zap-proto.io/mcp v1.0.7
 	zap-proto.io/md v0.1.1

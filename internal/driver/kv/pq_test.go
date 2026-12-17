@@ -8,6 +8,7 @@ package kv
 import (
 	"crypto/tls"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,14 +16,15 @@ import (
 )
 
 func TestNewKVPQTLSPinningAndFailClosed(t *testing.T) {
-	t.Run("kvs pins PQ TLS 1.3 + X25519MLKEM768", func(t *testing.T) {
+	t.Run("kvs pins PQ TLS 1.3 + MLKEM1024/X25519MLKEM768", func(t *testing.T) {
 		b, err := newKV("kvs://kv.hanzo.svc:6379", time.Second)
 		if err != nil {
 			t.Fatalf("newKV(kvs): %v", err)
 		}
 		defer b.c.Close()
 		tc := b.c.Options().TLSConfig
-		if tc == nil || tc.MinVersion != tls.VersionTLS13 || len(tc.CurvePreferences) != 1 || tc.CurvePreferences[0] != tls.X25519MLKEM768 {
+		wantCurves := []tls.CurveID{tls.MLKEM1024, tls.X25519MLKEM768}
+		if tc == nil || tc.MinVersion != tls.VersionTLS13 || !slices.Equal(tc.CurvePreferences, wantCurves) {
 			t.Fatalf("kv TLSConfig not PQ-pinned: %+v", tc)
 		}
 	})

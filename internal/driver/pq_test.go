@@ -15,6 +15,7 @@ import (
 	"errors"
 	"math/big"
 	"net"
+	"slices"
 	"testing"
 	"time"
 )
@@ -188,7 +189,8 @@ func TestRequirePQFailsClosedWithoutTLSConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("EnforceTLS(base): %v", err)
 		}
-		if got.MinVersion != tls.VersionTLS13 || len(got.CurvePreferences) != 1 || got.CurvePreferences[0] != tls.X25519MLKEM768 {
+		wantCurves := []tls.CurveID{tls.MLKEM1024, tls.X25519MLKEM768}
+		if got.MinVersion != tls.VersionTLS13 || !slices.Equal(got.CurvePreferences, wantCurves) {
 			t.Fatalf("got config not PQ-pinned: min=0x%04x curves=%v", got.MinVersion, got.CurvePreferences)
 		}
 		if got.ServerName != "kv.hanzo.svc" {

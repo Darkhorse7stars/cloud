@@ -3,6 +3,7 @@ package postgres
 import (
 	"crypto/tls"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,8 +57,9 @@ func TestRequireTLSPinsPQAndFailsClosedWhenRequirePQSet(t *testing.T) {
 	if err := requireTLS(cfg); err != nil {
 		t.Fatalf("requireTLS(sslmode=require): %v", err)
 	}
+	wantCurves := []tls.CurveID{tls.MLKEM1024, tls.X25519MLKEM768}
 	if cfg.TLSConfig == nil || cfg.TLSConfig.MinVersion != tls.VersionTLS13 ||
-		len(cfg.TLSConfig.CurvePreferences) != 1 || cfg.TLSConfig.CurvePreferences[0] != tls.X25519MLKEM768 {
+		!slices.Equal(cfg.TLSConfig.CurvePreferences, wantCurves) {
 		t.Fatalf("pgx TLSConfig not PQ-pinned: %+v", cfg.TLSConfig)
 	}
 

@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -212,7 +213,7 @@ func TestQuasarKineStoreRequirePQFailsClosedWithoutTLSConfig(t *testing.T) {
 		t.Fatalf("Holder with RequirePQ=true and nil TLSConfig: err=%v, want kine.ErrPQConfigRequired", err)
 	}
 
-	// When TLSConfig is supplied, kine.Store pins TLS 1.3 + X25519MLKEM768 automatically.
+	// When TLSConfig is supplied, kine.Store pins TLS 1.3 + MLKEM1024/X25519MLKEM768 automatically.
 	pqStore := NewQuasarKineStore(kine.Config{
 		Endpoints: []string{"127.0.0.1:2379"},
 		TLSConfig: &tls.Config{
@@ -228,7 +229,8 @@ func TestQuasarKineStoreRequirePQFailsClosedWithoutTLSConfig(t *testing.T) {
 	if gotTLS == nil {
 		t.Fatal("pqStore.TLSConfig() returned nil")
 	}
-	if gotTLS.MinVersion != tls.VersionTLS13 || len(gotTLS.CurvePreferences) != 1 || gotTLS.CurvePreferences[0] != tls.X25519MLKEM768 {
+	wantCurves := []tls.CurveID{tls.MLKEM1024, tls.X25519MLKEM768}
+	if gotTLS.MinVersion != tls.VersionTLS13 || !slices.Equal(gotTLS.CurvePreferences, wantCurves) {
 		t.Fatalf("kine TLSConfig not PQ-pinned: min=0x%04x curves=%v", gotTLS.MinVersion, gotTLS.CurvePreferences)
 	}
 }
