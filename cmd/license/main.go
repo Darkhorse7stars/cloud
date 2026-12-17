@@ -93,7 +93,14 @@ type module struct {
 // file, or by the header of a file in a package the build links. The module's license
 // file speaks for the module; a header speaks for its file, and a module whose
 // license file says MIT can still hold a file that says LGPL.
+//
+// A module with no license file at all is denied too: nothing says we may ship it, and a
+// reviewer reading a printed line is not a decision. The allow file excuses one, with the
+// reason.
 func (m module) verdict() string {
+	if m.Files == 0 {
+		return "no license file"
+	}
 	kinds := slices.Clone(m.Denied)
 	var detail []string
 	for _, k := range []string{"AGPL", "GPL", "LGPL"} {
@@ -114,13 +121,11 @@ func (m module) verdict() string {
 }
 
 // note is what a reviewer should see about a module the build accepts: a license
-// of ours that is not permissive, no license at all, or one this tool cannot read.
+// of ours that is not permissive, or one this tool cannot read.
 func (m module) note() string {
 	switch {
 	case len(m.Reviewed) > 0:
 		return strings.Join(m.Reviewed, "+")
-	case m.Files == 0:
-		return "no license file"
 	case len(m.Permitted) == 0 && len(m.Denied) == 0:
 		return "unrecognized license"
 	}
@@ -310,35 +315,65 @@ func parseAllow(r io.Reader, name string) (map[string]string, error) {
 // from a project we cannot ship.
 var agplText = regexp.MustCompile(`GNU AFFERO GENERAL PUBLIC LICENSE|SPDX-License-Identifier:[^\n]*AGPL`)
 
-const maxScan = 2 << 20
+// maxScan is the largest tracked file read whole. A TEXT file past it is a finding, not a
+// pass: a file this tool cannot read cannot be told clean, and a license text pushed past a
+// smaller limit by padding used to go unread. A binary file past it is not text and is
+// left alone.
+var maxScan int64 = 32 << 20
 
-// sources lists the tracked files of root that carry the AGPL, outside skip, and
-// how many files it read.
-func sources(root string, skip []string) (hits []string, scanned int, err error) {
+// sources lists the tracked files of root that carry the AGPL, outside skip, the text
+// files too large to read, and how many files it read.
+func sources(root string, skip []string) (hits, unread []string, scanned int, err error) {
 	cmd := exec.Command("git", "ls-files", "-z")
 	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, 0, fmt.Errorf("git ls-files: %w", err)
+		return nil, nil, 0, fmt.Errorf("git ls-files: %w", err)
 	}
 	for _, rel := range strings.Split(string(out), "\x00") {
 		if rel == "" || skipped(rel, skip) {
 			continue
 		}
 		fi, err := os.Lstat(filepath.Join(root, rel))
-		if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxScan {
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		if fi.Size() > maxScan {
+			text, err := isText(filepath.Join(root, rel))
+			if err != nil {
+				return nil, nil, 0, err
+			}
+			if text {
+				unread = append(unread, rel)
+			}
 			continue
 		}
 		text, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, 0, err
 		}
 		scanned++
 		if agplText.Match(text) {
 			hits = append(hits, rel)
 		}
 	}
-	return hits, scanned, nil
+	return hits, unread, scanned, nil
+}
+
+// isText reports whether the file's first bytes hold no NUL, the way git tells text from
+// binary.
+func isText(path string) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	head := make([]byte, 8<<10)
+	n, err := io.ReadFull(f, head)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	return !bytes.Contains(head[:n], []byte{0}), nil
 }
 
 func skipped(rel string, skip []string) bool {
@@ -370,7 +405,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "license:", err)
 		os.Exit(2)
 	}
-	files, scanned, err := sources(*root, strings.Split(*skip, ","))
+	files, unread, scanned, err := sources(*root, strings.Split(*skip, ","))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "license:", err)
 		os.Exit(2)
@@ -395,6 +430,10 @@ func main() {
 	for _, f := range files {
 		blocked++
 		fmt.Printf("DENY\t%s\tcarries the AGPL\n", f)
+	}
+	for _, f := range unread {
+		blocked++
+		fmt.Printf("DENY\t%s\ta text file too large to read for the AGPL\n", f)
 	}
 	fmt.Printf("license: %d modules checked, %d source files scanned for the AGPL, %d denied, %d to review\n", len(mods), scanned, blocked, reviewed)
 	if blocked > 0 {
