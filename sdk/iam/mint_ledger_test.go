@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -16,6 +17,9 @@ import (
 const (
 	clientGrant = "client_credentials"
 	bearerGrant = "urn:ietf:params:oauth:grant-type:jwt-bearer"
+	// readGrant is a declared grant read back: whatever it holds is then a value
+	// in hand to build a grant with.
+	readGrant = "a declared grant type, read back"
 )
 
 // ONE WAY TO MINT A MACHINE TOKEN AT IAM. IAM answers a machine grant that asks
@@ -125,6 +129,17 @@ func TestTheLedgerReadsAGrantNotItsSpelling(t *testing.T) {
 		"strings.Join":       `body := strings.Join([]string{"grant_type", "client_credentials"}, "=")`,
 		"json-tag struct":    `body := struct{ G string ` + "`json:\"grant_type\"`" + ` }{G: "client_credentials"}`,
 		"tagged assignment":  `var b struct{ G string }; b.G = "client_credentials"`,
+		"escaped value":      `v.Set("grant_type", "client%5Fcredentials")`,
+		"escaped key":        `body := "grant%5Ftype=client_credentials"`,
+		"escaped body":       `body := "grant%5ftype%3dclient%5fcredentials"`,
+		"escaped twice":      `body := "grant_type=client%255Fcredentials"`,
+		"bearer dash":        `v.Set("grant_type", "urn:ietf:params:oauth:grant-type:jwt%2Dbearer")`,
+		"field read back":    `x := struct{ GrantTypes []string }{GrantTypes: []string{"client_credentials"}}; v.Set("grant_type", x.GrantTypes[0])`,
+		"declaration reused": `app.GrantTypes = []string{"client_credentials"}; v.Set("grant_type", app.GrantTypes[0])`,
+		"declaration joined": `body := "grant_type=" + strings.Join(app.GrantTypes, "")`,
+		"map key read back":  `m := map[string][]string{"grantTypes": {"client_credentials"}}; v.Set("grant_type", m["grantTypes"][0])`,
+		"scalar under key":   `x := map[string]string{"grantTypes": "client_credentials"}; _ = x`,
+		"computed list":      `g := "client_" + grant; x := map[string]any{"grantTypes": []string{g}}; _ = x`,
 	}
 	for name, stmt := range built {
 		if got := grantsInSource(t, "", stmt); len(got) == 0 {
@@ -143,8 +158,10 @@ func TestTheLedgerReadsAGrantNotItsSpelling(t *testing.T) {
 		"a declaration":  `app.GrantTypes = []string{"authorization_code", "client_credentials"}`,
 		"a field":        `x := struct{ GrantTypes []string }{GrantTypes: []string{"client_credentials"}}`,
 		"a body to IAM":  `x := map[string]any{"grantTypes": []string{"client_credentials"}}`,
+		"an elided list": `x := map[string][]string{"grantTypes": {"client_credentials"}}`,
 		"a sentence":     `err := fmt.Errorf("usage is recorded by an application (IAM client_credentials)")`,
 		"another grant":  `v.Set("grant_type", "authorization_code")`,
+		"another enum":   `ok := o.Grant == "CLIENT_CREDENTIALS"`,
 		"no grant named": `v.Set("grant_type", grant)`,
 	} {
 		if got := grantsInSource(t, "", stmt); len(got) != 0 {
@@ -177,10 +194,10 @@ var libraries = map[string]string{
 }
 
 // grantsIn is every grant one package builds: each string the type checker
-// computes that names a grant, outside a GrantTypes declaration, and each import
-// of a library that builds one. Imports resolve to empty packages, so what it
-// computes is what the package's own source fixes; a type error elsewhere does
-// not stop it.
+// computes that names a grant, once percent-decoded, outside a GrantTypes
+// declaration; each read of a declaration; and each import of a library that
+// builds one. Imports resolve to empty packages, so what it computes is what the
+// package's own source fixes; a type error elsewhere does not stop it.
 func grantsIn(fset *gotoken.FileSet, files []*ast.File) []found {
 	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
 	conf := types.Config{
@@ -199,18 +216,18 @@ func grantsIn(fset *gotoken.FileSet, files []*ast.File) []found {
 		return constant.StringVal(tv.Value), true
 	}
 	grant := func(s string) string {
+		s = strings.TrimSpace(decoded(s)) // grant names are case-sensitive (RFC 6749 §4.4.2)
 		switch {
 		case s == clientGrant || strings.Contains(s, "grant_type="+clientGrant):
 			return clientGrant
-		case strings.Contains(s, bearerGrant) || strings.Contains(strings.ToLower(s), "grant-type%3ajwt-bearer"):
+		case strings.Contains(s, bearerGrant):
 			return bearerGrant
 		}
 		return ""
 	}
-	// declares reports whether e names an application's grant types (a GrantTypes
-	// field, or the grantTypes key of a body sent to IAM): the one place a grant
-	// is named without being built.
-	declares := func(e ast.Expr) bool {
+	// names reports whether e names an application's grant types: a GrantTypes
+	// field, or the grantTypes key of a body sent to IAM.
+	names := func(e ast.Expr) bool {
 		switch e := e.(type) {
 		case *ast.Ident:
 			return e.Name == "GrantTypes"
@@ -219,6 +236,35 @@ func grantsIn(fset *gotoken.FileSet, files []*ast.File) []found {
 		}
 		k, ok := value(e)
 		return ok && (strings.EqualFold(k, "grantTypes") || strings.EqualFold(k, "grant_types"))
+	}
+	// list reports whether e is a list of grant names fixed in the source
+	// ([]string{"client_credentials"}, or {"client_credentials"} where the type is
+	// elided): the one shape a declaration takes. A scalar, or a list holding
+	// anything computed at run time, is not one.
+	list := func(e ast.Expr) bool {
+		cl, ok := e.(*ast.CompositeLit)
+		if !ok {
+			return false
+		}
+		strs := false
+		if tv, ok := info.Types[cl]; ok && tv.Type != nil {
+			if sl, ok := tv.Type.Underlying().(*types.Slice); ok {
+				b, ok := sl.Elem().Underlying().(*types.Basic)
+				strs = ok && b.Kind() == types.String
+			}
+		} else if at, ok := cl.Type.(*ast.ArrayType); ok {
+			id, ok := at.Elt.(*ast.Ident)
+			strs = ok && id.Name == "string"
+		}
+		if !strs {
+			return false
+		}
+		for _, el := range cl.Elts {
+			if _, ok := value(el); !ok {
+				return false
+			}
+		}
+		return true
 	}
 	var out []found
 	for _, f := range files {
@@ -231,16 +277,23 @@ func grantsIn(fset *gotoken.FileSet, files []*ast.File) []found {
 				}
 				return false
 			case *ast.KeyValueExpr:
-				if declares(n.Key) {
+				// A declaration: that an application holds these grants.
+				if names(n.Key) && list(n.Value) {
 					return false
 				}
 			case *ast.AssignStmt:
-				if len(n.Lhs) == 1 && declares(n.Lhs[0]) {
+				if len(n.Lhs) == 1 && len(n.Rhs) == 1 && names(n.Lhs[0]) && list(n.Rhs[0]) {
 					return false
 				}
 			case *ast.Field:
 				return false // a struct tag or a field's type names nothing built
 			case ast.Expr:
+				// Anywhere else a declaration is read back, and what it holds is in
+				// hand: x.GrantTypes[0], m["grantTypes"], a scalar under the key.
+				if names(n) {
+					out = append(out, found{file, readGrant})
+					return false
+				}
 				if s, ok := value(n); ok {
 					if g := grant(s); g != "" {
 						out = append(out, found{file, g})
@@ -252,6 +305,30 @@ func grantsIn(fset *gotoken.FileSet, files []*ast.File) []found {
 		})
 	}
 	return out
+}
+
+// decoded is s with every %XX escape decoded, again while a pass decodes one
+// (client%255Fcredentials is escaped twice): a form body is read decoded, so an
+// escape spells the same grant.
+func decoded(s string) string {
+	for range 4 {
+		var b strings.Builder
+		for i := 0; i < len(s); i++ {
+			if s[i] == '%' && i+2 < len(s) {
+				if c, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
+					b.WriteByte(byte(c))
+					i += 2
+					continue
+				}
+			}
+			b.WriteByte(s[i])
+		}
+		if b.String() == s {
+			break
+		}
+		s = b.String()
+	}
+	return s
 }
 
 // stub resolves every import to an empty package of that path.

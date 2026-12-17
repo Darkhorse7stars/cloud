@@ -173,17 +173,24 @@ func builders() []string {
 // estate's repositories under their own path (mirrored), that the repository
 // publishes from (refPublished).
 func refTrusted(ctx context.Context, org, repoURL, ref string) bool {
-	return env.IsCommit(ref) && mirrored(gitHost("https://"+repoKey(repoURL))) && refPublished(ctx, org, repoURL, ref)
+	if !env.IsCommit(ref) || !mirrored(gitHost("https://"+repoKey(repoURL))) {
+		return false
+	}
+	commit, _ := refPublished(ctx, org, repoURL, ref)
+	return commit == ref
 }
 
-// refPublished reports whether ref is one the maintainers of repoURL publish
-// from: its default branch, a protected branch, a tag, or a full commit one of
-// those contains. GitHub answers, the home both spellings of an estate
-// repository mirror, through the platform App's installation (githubTrusts),
-// and every doubt is a no.
-func refPublished(ctx context.Context, org, repoURL, ref string) bool {
+// refPublished is the commit ref names when ref is one the maintainers of
+// repoURL publish from: its default branch, a protected branch, or a tag or a
+// full commit one of those contains. GitHub answers, the home both spellings of
+// an estate repository mirror, through the platform App's installation
+// (publishedCommit), and every doubt is "": an error says GitHub did not judge.
+func refPublished(ctx context.Context, org, repoURL, ref string) (string, error) {
 	owner, name, ok := strings.Cut(repoSlug("https://"+repoKey(repoURL)), "/")
-	return ok && strings.TrimSpace(ref) != "" && githubTrusts(ctx, org, owner, name, ref)
+	if !ok || strings.TrimSpace(ref) == "" {
+		return "", nil
+	}
+	return publishedCommit(ctx, org, owner, name, ref)
 }
 
 // wakeBuilder stamps builder's Deployment as used, makes it run one pod, and

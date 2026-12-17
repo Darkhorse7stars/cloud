@@ -388,11 +388,17 @@ func ErrorHandler(c fiber.Ctx, err error) error {
 	// that met a 401 had to know hanzo.ai already (hanzo-inc/cloud#420). The
 	// origin is the request's own (brand.Origin of its Host header), as the MCP
 	// challenge's is (client/mcp.go), so a white-label host never points a client at
-	// a host it did not call, and a forwarded header names nothing here. A handler
-	// that issued its own challenge — step-up, an MCP resource pointer — has said
-	// something more specific, and keeps it.
+	// a host it did not call, and a forwarded header names nothing here. It is named
+	// only where it is one of brand.Resources, the hosts that serve the metadata
+	// and whose tokens the boundary admits; anywhere else the scheme alone. A
+	// handler that issued its own challenge — step-up, an MCP resource pointer —
+	// has said something more specific, and keeps it.
 	if out.Status == http.StatusUnauthorized && c.GetRespHeader("WWW-Authenticate") == "" {
-		c.Set("WWW-Authenticate", `Bearer resource_metadata="`+brand.Origin(host)+mcp.Metadata+`"`)
+		challenge := "Bearer"
+		if origin := brand.Origin(host); brand.Resource(origin) {
+			challenge += ` resource_metadata="` + origin + mcp.Metadata + `"`
+		}
+		c.Set("WWW-Authenticate", challenge)
 	}
 	c.Status(out.Status)
 	return c.JSON(&out)

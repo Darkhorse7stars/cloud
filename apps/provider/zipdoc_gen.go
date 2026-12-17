@@ -815,10 +815,11 @@ func init() {
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/provider POST /integrations/github/ref", zip.Doc{
-		Description: "Answers whether ref is the repository's default branch, a\nprotected branch, a tag, or a full commit one of those branches contains. It\nreads with the App's installation on the repository, never the caller's.",
+		Description: "Answers whether ref is the repository's default branch, a\nprotected branch, or a tag or a full commit one of those branches contains,\nand the commit it names. It reads with the App's installation on the\nrepository, never the caller's.",
 		Fields: map[string]string{
+			"GitHubRef.commit":  "Commit is the full commit id the ref named when GitHub was asked, set only\nwhen Trusted. A build that trusts the ref builds this commit and never the\nname, which can move after the answer.",
 			"GitHubRef.kind":    "Kind names which of those it is: \"default\", \"protected\", \"tag\" or\n\"commit\". Empty when it is none of them.",
-			"GitHubRef.trusted": "Trusted is true for the default branch, a protected branch, a tag, or a\nfull commit one of those branches contains.",
+			"GitHubRef.trusted": "Trusted is true for the default branch, a protected branch, or a tag or a\nfull commit one of those branches contains.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/provider POST /integrations/github/repo", zip.Doc{

@@ -29,9 +29,11 @@ import (
 	"strings"
 	"time"
 
+	luxlog "github.com/luxfi/log"
 	"hanzo.ai/cloud/client"
 	providerpeer "hanzo.ai/cloud/client/provider"
 	"hanzo.ai/cloud/forge"
+	"hanzo.ai/cloud/internal/remote"
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/env"
@@ -875,7 +877,7 @@ func (k *k8sClient) launchBuildJobForTier(ctx context.Context, l lane, tier buil
 	if err != nil {
 		return "", fmt.Errorf("invalid build input: %w", err)
 	}
-	l = ownLane(ctx, l, org, cleanURL, cleanRef)
+	l, cleanRef = ownLane(ctx, l, org, cleanURL, cleanRef)
 	image = cleanImage
 	dockerfile := cleanDockerfile
 	if dockerfile == "" {
@@ -1379,11 +1381,13 @@ func githubReadRepo(org, repoURL string) (owner, name string, ok bool) {
 // githubReadSecret.
 //
 // The repository must be one githubReadRepo admits, AND the ref must be one that
-// repository publishes from: its default branch, a protected branch, a tag, or a
-// full commit one of those branches contains. The build runs the Dockerfile AT
+// repository publishes from: its default branch, a protected branch, or a tag or
+// a full commit one of those branches contains. The build runs the Dockerfile AT
 // that ref with the secret mounted, so the ref decides whose code holds the
 // credential — a pull request's ref, an unprotected branch or a commit only a fork
 // holds is written by whoever opened it, not by the repository's maintainers.
+// Its callers hold an estate build, whose ref ownLane has already bound to the
+// commit GitHub named.
 //
 // The ref is judged by GitHub, through the App's own installation on the
 // repository (provider's integrations_github_ref), and every doubt withholds: an
@@ -1394,18 +1398,29 @@ func githubRead(ctx context.Context, org, repoURL, ref string) bool {
 	if !ok || strings.TrimSpace(ref) == "" {
 		return false
 	}
-	return githubTrusts(ctx, org, owner, name, ref)
+	commit, _ := publishedCommit(ctx, org, owner, name, ref)
+	return commit != ""
 }
 
-// githubTrusts asks GitHub, through the platform App's own installation on
+// publishedCommit asks GitHub, through the platform App's own installation on
 // owner/name (provider's integrations_github_ref), whether ref is the default
-// branch, a protected branch, a tag, or a full commit one of those contains. An
-// unreachable provider, a refusal and a timeout are all no.
-func githubTrusts(ctx context.Context, org, owner, name, ref string) bool {
+// branch, a protected branch, or a tag or a full commit one of those contains,
+// and answers the commit it names now. "" is no: GitHub's no with a nil error,
+// and an unreachable provider, a refusal, a timeout or a trusted answer naming no
+// commit with the error that says which.
+func publishedCommit(ctx context.Context, org, owner, name, ref string) (string, error) {
 	ctx, cancel := context.WithTimeout(cloud.For(ctx, org), grantBudget)
 	defer cancel()
 	out, err := providerpeer.IntegrationsGitHubRef(ctx, &client.GitHubRefIn{Owner: owner, Repo: name, Ref: ref})
-	return err == nil && out != nil && out.Trusted
+	switch {
+	case err != nil:
+		return "", err
+	case out == nil || !out.Trusted:
+		return "", nil
+	case !env.IsCommit(strings.ToLower(out.Commit)):
+		return "", errors.New("github ref: a trusted ref named no commit")
+	}
+	return strings.ToLower(out.Commit), nil
 }
 
 // solveSecret is one fabric credential a build's solve can be handed. id is the
@@ -1524,20 +1539,46 @@ func laneOf(org string, staff bool) lane {
 	return customer
 }
 
-// ownLane is l for a build of repoURL at ref charged to org: an estate build
-// builds a repository org itself holds, on a host that carries the estate's
-// repositories (estateSource) under a namespace org owns (repoOwnerInOrg), at a
-// ref that repository publishes from (refPublished). Its Dockerfile is then
-// written by those the org lets write it: a pull request's ref, an unprotected
-// branch, or a commit GitHub serves through the repository only because a fork
-// holds it, is written by whoever opened it. Any other build is a customer's,
-// whoever asked: staff of org building someone else's Dockerfile hand it nothing
-// of the estate's.
-func ownLane(ctx context.Context, l lane, org, repoURL, ref string) lane {
-	if l == estate && estateSource(repoURL) && repoOwnerInOrg(repoURL, org) && refPublished(ctx, org, repoURL, ref) {
-		return estate
+// ownLane is l for a build of repoURL at ref charged to org, and the ref the
+// build then runs. An estate build builds a repository org itself holds, on a
+// host that carries the estate's repositories (estateSource) under a namespace
+// org owns (repoOwnerInOrg), at a ref that repository publishes from
+// (refPublished). Its Dockerfile is then written by those the org lets write it:
+// a pull request's ref, an unprotected branch, or a commit GitHub serves through
+// the repository only because a fork holds it, is written by whoever opened it.
+// Any other build is a customer's, whoever asked: staff of org building someone
+// else's Dockerfile hand it nothing of the estate's.
+//
+// An estate build runs the commit the ref named when GitHub was asked, never the
+// name: a branch pushed or a tag moved between this answer and the clone moves
+// nothing the build runs, and a forge that serves the estate's repositories
+// serves that commit or fails the clone. Every estate build demoted to a
+// customer's is logged with why, an unanswered GitHub above all: a demotion is a
+// build that runs, uncredentialed, where its owner expected the estate's lane.
+func ownLane(ctx context.Context, l lane, org, repoURL, ref string) (lane, string) {
+	if l != estate {
+		return l, ref
 	}
-	return customer
+	var why string
+	switch {
+	case !estateSource(repoURL):
+		why = "the repository is not on a host that carries the estate's"
+	case !repoOwnerInOrg(repoURL, org):
+		why = "the repository is not under a namespace the org owns"
+	default:
+		commit, err := refPublished(ctx, org, repoURL, ref)
+		if commit != "" {
+			return estate, commit
+		}
+		why = "the ref is not one the repository publishes from"
+		if err != nil {
+			why = "GitHub did not judge the ref: " + text.OneLine(err.Error())
+		}
+	}
+	luxlog.Default().Warn("platform: an estate build runs as a customer's",
+		"org", org, "repo", text.Cut(text.OneLine(remote.Clean(repoURL)), 200),
+		"ref", text.Cut(text.OneLine(ref), 255), "why", why)
+	return customer, ref
 }
 
 // estateContext reports whether a buildkit git context names a repository the
@@ -2104,7 +2145,7 @@ func (k *k8sClient) launchTieredBuild(ctx context.Context, l lane, tier buildTie
 	if err != nil {
 		return "", fmt.Errorf("invalid build input: %w", err)
 	}
-	l = ownLane(ctx, l, org, cleanURL, cleanRef)
+	l, cleanRef = ownLane(ctx, l, org, cleanURL, cleanRef)
 	if target, err = validateTarget(target); err != nil {
 		return "", fmt.Errorf("invalid build input: %w", err)
 	}

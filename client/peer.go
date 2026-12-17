@@ -3878,14 +3878,19 @@ type GitHubRefIn struct {
 	Ref   string `json:"ref" validate:"required"`
 }
 
-// GitHubRef is whether a ref is one the repository publishes from, and why.
+// GitHubRef is whether a ref is one the repository publishes from, why, and the
+// commit it names.
 type GitHubRef struct {
-	// Trusted is true for the default branch, a protected branch, a tag, or a
+	// Trusted is true for the default branch, a protected branch, or a tag or a
 	// full commit one of those branches contains.
 	Trusted bool `json:"trusted"`
 	// Kind names which of those it is: "default", "protected", "tag" or
 	// "commit". Empty when it is none of them.
 	Kind string `json:"kind,omitempty"`
+	// Commit is the full commit id the ref named when GitHub was asked, set only
+	// when Trusted. A build that trusts the ref builds this commit and never the
+	// name, which can move after the answer.
+	Commit string `json:"commit,omitempty"`
 }
 
 // GitHubIssueIn is one write to one issue. Number 0 opens a new issue from Title

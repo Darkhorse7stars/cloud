@@ -207,13 +207,24 @@ func TestDenialKeepsAnUpstreamStatus(t *testing.T) {
 // names the resource metadata on the host it called (RFC 9728 §5.1,
 // hanzo-inc/cloud#420). A handler that issued its own challenge keeps it.
 func TestUnauthorizedNamesTheScheme(t *testing.T) {
-	resp, err := newErrApp(zip.ErrUnauthorized("no key")).Test(httptest.NewRequest(http.MethodGet, "/v1/thing", nil), zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if got, want := resp.Header.Get("WWW-Authenticate"), `Bearer resource_metadata="https://example.com/.well-known/oauth-protected-resource"`; got != want {
-		t.Errorf("401 WWW-Authenticate = %q, want %q", got, want)
+	t.Setenv("CLOUD_DOMAIN", "")
+	for host, want := range map[string]string{
+		"api.hanzo.ai": `Bearer resource_metadata="https://api.hanzo.ai/.well-known/oauth-protected-resource"`,
+		// No resource this binary answers as: the scheme alone, never metadata
+		// for a resource the boundary would refuse.
+		"example.com":       "Bearer",
+		"platform.hanzo.ai": "Bearer",
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/v1/thing", nil)
+		req.Host = host
+		resp, err := newErrApp(zip.ErrUnauthorized("no key")).Test(req, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if got := resp.Header.Get("WWW-Authenticate"); got != want {
+			t.Errorf("401 on %s WWW-Authenticate = %q, want %q", host, got, want)
+		}
 	}
 
 	app := zip.New(zip.Config{ErrorHandler: ErrorHandler})
@@ -221,7 +232,7 @@ func TestUnauthorizedNamesTheScheme(t *testing.T) {
 		c.SetHeader("WWW-Authenticate", `Bearer error="step_up_required"`)
 		return zip.ErrUnauthorized("step up")
 	})
-	resp, err = app.Test(httptest.NewRequest(http.MethodGet, "/v1/thing", nil), zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
+	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/v1/thing", nil), zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,6 +359,7 @@ func TestTheMoneyWireCarriesTheSameMembers(t *testing.T) {
 // where the app trusts its proxies: the challenge names the host the request was
 // sent to, and neither it nor the body names a host a caller wrote.
 func TestTheChallengeReadsTheRequestsOwnHost(t *testing.T) {
+	t.Setenv("CLOUD_DOMAIN", "localhost:8000")
 	app := zip.New(zip.Config{ErrorHandler: ErrorHandler, TrustProxy: true,
 		TrustedProxies: []string{"0.0.0.0/0", "::/0"}, ProxyHeader: "X-Forwarded-For"})
 	app.Raw(http.MethodGet, "/v1/thing", func(c *zip.Ctx) error { return zip.ErrUnauthorized("no key") })

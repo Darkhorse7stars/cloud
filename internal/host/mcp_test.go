@@ -136,6 +136,7 @@ func TestInsideTheFleetTheCallerReachesTheOp(t *testing.T) {
 // endpoint work by trusting what it was handed would pass the test above and fail
 // this one.
 func TestForgedIdentityStillDiesAtTheEdge(t *testing.T) {
+	t.Setenv("CLOUD_DOMAIN", "cloud") // the deployment at http://cloud, a resource it answers as
 	edge, _ := endpoints(t)
 
 	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + tenantOp + `","arguments":{}}}`

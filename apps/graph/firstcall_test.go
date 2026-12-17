@@ -52,8 +52,13 @@ func TestFirstCallWithoutAKey(t *testing.T) {
 			t.Errorf("POST %s%s with no key: status %d, want 401", tc.host, tc.path, resp.StatusCode)
 		}
 		// RFC 9728 §5.1: the challenge names the protected-resource metadata on
-		// the host the request was sent to.
-		challenge := `Bearer resource_metadata="https://` + tc.host + `/.well-known/oauth-protected-resource"`
+		// the host the request was sent to, where that host is a resource this
+		// binary answers as (brand.Resources); api.lux.cloud is none, and is told
+		// the scheme alone.
+		challenge := "Bearer"
+		if tc.host == "api.hanzo.ai" {
+			challenge = `Bearer resource_metadata="https://` + tc.host + `/.well-known/oauth-protected-resource"`
+		}
 		if got := resp.Header.Get("WWW-Authenticate"); got != challenge {
 			t.Errorf("POST %s%s with no key: WWW-Authenticate %q, want %q", tc.host, tc.path, got, challenge)
 		}

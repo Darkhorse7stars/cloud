@@ -36,7 +36,6 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk/brand"
-	"hanzo.ai/cloud/sdk/mcp"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/authz"
 	"hanzo.ai/authz/edge"
@@ -830,6 +829,7 @@ func (v *Boundary) validate(raw string) (*idClaims, error) {
 	// naming anything this API does not grant refuses the token.
 	g, err := reachOf(claims.Scope)
 	if err != nil {
+		refusedScope(raw, claims, err)
 		return nil, err
 	}
 	a := actorOf(raw)
@@ -855,22 +855,17 @@ func (v *Boundary) validate(raw string) (*idClaims, error) {
 // https://mcp.hanzo.ai/v1/mcp); a token minted with none is addressed to its
 // client by id. A client-addressed token is what every first-party app presents
 // here and is accepted as before. A resource-addressed one is this API's
-// credential when one of its audiences is a resource this binary publishes
-// (published): a forge token replayed here is a forge token, not a session,
-// whatever Host the request names.
+// credential when one of its audiences is a resource this binary answers as
+// (brand.Resources, the same list its RFC 9728 metadata names): a forge token
+// replayed here is a forge token, not a session, whatever Host the request names.
 func addressedHere(aud []string) error {
 	resources := 0
-	own := published()
 	for _, a := range aud {
-		u, err := url.Parse(strings.TrimSpace(a))
-		if err != nil || u.Scheme == "" || u.Host == "" {
+		if u, err := url.Parse(strings.TrimSpace(a)); err != nil || u.Scheme == "" || u.Host == "" {
 			continue
 		}
 		resources++
-		if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-			continue
-		}
-		if slices.Contains(own, strings.ToLower(u.Scheme+"://"+u.Host)+strings.TrimSuffix(u.Path, "/")) {
+		if brand.Resource(a) {
 			return nil
 		}
 	}
@@ -878,25 +873,6 @@ func addressedHere(aud []string) error {
 		return nil
 	}
 	return errors.New("identity: a token minted for another resource server")
-}
-
-// published is every RFC 8707 resource this binary answers as: for each brand,
-// its API host and its MCP host, and this deployment's own Domain, each as the
-// origin its RFC 9728 metadata names for the API and as the MCP server's URL
-// (origin + mcp.Path). It is configuration, the brand registry and Domain, and
-// never the request: the Host header is whatever a caller that reaches :8000
-// directly chose to send, so a set derived from it is a set the caller writes.
-func published() []string {
-	hosts := []string{Domain()}
-	for _, id := range brand.IDs() {
-		hosts = append(hosts, brand.APIHost(id), brand.MCPHost(id))
-	}
-	out := make([]string, 0, 2*len(hosts))
-	for _, h := range hosts {
-		o := strings.ToLower(brand.Origin(h))
-		out = append(out, o, o+mcp.Path)
-	}
-	return out
 }
 
 // admitted is tok verified: remembered when the same bytes verified before

@@ -101,10 +101,10 @@ const (
 type scope int
 
 const (
-	everyHost   scope = iota // any host the request reached
-	brandHost                // a host a brand claims and publishes a manifest for (brand.Agent)
-	apiHost                  // the brand's API host alone
-	claimedHost              // brandHost, and every first-party site the brand lists (brand.Claimed)
+	resourceHost scope = iota // a host this binary answers as a resource (brand.Resources)
+	brandHost                 // a host a brand claims and publishes a manifest for (brand.Agent)
+	apiHost                   // the brand's API host alone
+	claimedHost               // brandHost, and every first-party site the brand lists (brand.Claimed)
 )
 
 // page is one document: its address, where it answers, what it says it is, the
@@ -141,9 +141,9 @@ var pages = []page{
 		[]string{mediaJSON, mediaCard}, []string{"Cache-Control", "Access-Control-Allow-Origin", "Vary"}, (*door).card},
 	{a2a.Card, "get_agent_card", claimedHost, "The A2A agent card for the assistant this API answers as",
 		[]string{mediaJSON}, []string{"Cache-Control", "Access-Control-Allow-Origin"}, (*door).agentCard},
-	{mcp.Metadata, "get_resource", everyHost, "Which authorization server mints the bearer this API takes (RFC 9728)",
+	{mcp.Metadata, "get_resource", resourceHost, "Which authorization server mints the bearer this API takes (RFC 9728)",
 		[]string{mediaJSON}, []string{"Cache-Control", "Access-Control-Allow-Origin"}, (*door).resource},
-	{mcp.MetadataMCP, "get_mcp_resource", everyHost, "Which authorization server mints the bearer the MCP server takes (RFC 9728)",
+	{mcp.MetadataMCP, "get_mcp_resource", resourceHost, "Which authorization server mints the bearer the MCP server takes (RFC 9728)",
 		[]string{mediaJSON}, []string{"Cache-Control", "Access-Control-Allow-Origin"}, (*door).mcpResource},
 }
 
@@ -266,8 +266,10 @@ func negotiate(c *zip.Ctx, media []string) string {
 
 // admits reports whether a row of scope s answers on host, and for which brand.
 func admits(s scope, host string, deployment brand.Info) (brand.Info, bool) {
-	if s == everyHost {
-		return deployment, true
+	if s == resourceHost {
+		// The metadata names the resource a client then signs in for; it answers
+		// only where the boundary admits that resource's tokens (one list).
+		return deployment, brand.Resource(brand.Origin(host))
 	}
 	if s == claimedHost {
 		return brand.Claimed(host)

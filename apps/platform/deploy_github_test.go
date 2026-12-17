@@ -2,7 +2,9 @@ package platform
 
 import (
 	"context"
+	"crypto/sha1"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -12,6 +14,7 @@ import (
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/kit"
 	"hanzo.ai/cloud/sdk/plane"
 	luxlog "github.com/luxfi/log"
@@ -37,7 +40,9 @@ type githubPeer struct {
 	asked   []zip.Caller
 	// trusted names why a ref is one owner/repo publishes from, "" when it is not.
 	trusted func(owner, repo, ref string) string
-	refs    []client.GitHubRefIn
+	// bare answers a trusted ref with no commit, which no build may run.
+	bare bool
+	refs []client.GitHubRefIn
 	// run answers integrations_github_run, the mint a private repository's build
 	// asks for (checkout.go); nil refuses every mint. mints records each ask.
 	run   func(who zip.Caller, in client.GitHubRunIn) (*client.GitHubRun, error)
@@ -68,6 +73,15 @@ func (p *githubPeer) callers() []zip.Caller {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]zip.Caller(nil), p.asked...)
+}
+
+// commitOf is the commit the stand's GitHub says ref names: ref itself when it is
+// one, and a fixed id per name otherwise, as a branch or a tag resolves.
+func commitOf(ref string) string {
+	if env.IsCommit(ref) {
+		return ref
+	}
+	return fmt.Sprintf("%x", sha1.Sum([]byte(ref)))
 }
 
 // serveGitHubPeer stands the provider's integrations_github_repo and
@@ -103,7 +117,13 @@ func serveGitHubPeer(t *testing.T, p *githubPeer) {
 			if p.trusted != nil {
 				kind = p.trusted(in.Owner, in.Repo, in.Ref)
 			}
-			return &client.GitHubRef{Trusted: kind != "", Kind: kind}, nil
+			if kind == "" {
+				return &client.GitHubRef{}, nil
+			}
+			if p.bare {
+				return &client.GitHubRef{Trusted: true, Kind: kind}, nil
+			}
+			return &client.GitHubRef{Trusted: true, Kind: kind, Commit: commitOf(in.Ref)}, nil
 		}, zip.WithOperationID(client.IntegrationsGitHubRef))
 	peer.Post("/integrations/github/run",
 		func(ctx context.Context, in *client.GitHubRunIn) (*client.GitHubRun, error) {

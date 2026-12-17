@@ -1,6 +1,7 @@
 package cloud
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
@@ -8,10 +9,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	luxlog "github.com/luxfi/log"
 	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
@@ -70,7 +73,11 @@ func TestOnlyAResourceThisBinaryPublishesIsACredentialHere(t *testing.T) {
 		"https://MCP.hanzo.ai/v1/mcp/":       true,
 		"https://api.hanzo.ai/v1/mcp":        true,
 		"https://mcp.hanzo.ai":               true,
-		"https://mcp.lux.network/v1/mcp":     true,
+		"https://api.lux.network/v1/mcp":     true,
+		"https://api.hanzo.ai:443/v1/mcp":    true,
+		"https://api.hanzo.ai./v1/mcp":       true,
+		"https://mcp.lux.network/v1/mcp":     false,
+		"https://platform.hanzo.ai/v1/mcp":   false,
 		"https://factory.hanzo.ai":           false,
 		"https://factory.hanzo.ai/v1/mcp":    false,
 		"http://mcp.hanzo.ai/v1/mcp":         false,
@@ -227,5 +234,52 @@ func TestAScopeThisAPIDoesNotGrantRefusesTheToken(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+tok)
 	if _, err := app.Test(req); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// AN UNKNOWN SCOPE IS ANONYMOUS, NOT SILENT. Its holder is nobody on every call,
+// so the boundary says why once per token: the client the token was minted for
+// and the scope this API does not grant, and never the token.
+func TestARefusedScopeIsLoggedOncePerTokenWithoutTheToken(t *testing.T) {
+	t.Setenv("CLOUD_DOMAIN", "")
+	var buf bytes.Buffer
+	prev := luxlog.Default()
+	luxlog.SetDefault(luxlog.NewWriter(&buf))
+	t.Cleanup(func() { luxlog.SetDefault(prev) })
+
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := newIdentityValidator(testIssuer, jwksServer(t, &key.PublicKey).URL, 0)
+	mint := func(client string) string {
+		c := tokenClaims("https://api.hanzo.ai", "hanzo", "", false, time.Now().Add(time.Hour))
+		c.Azp = client
+		c.Scope = "openid write:package"
+		return signWith(t, key, c)
+	}
+	first, second := mint("hanzo-ci"), mint("lux-ci")
+	for range 3 {
+		for _, tok := range []string{first, second} {
+			if _, err := v.validate(tok); !errors.Is(err, errScope) {
+				t.Fatalf("err = %v, want errScope", err)
+			}
+		}
+	}
+	out := buf.String()
+	if n := strings.Count(out, "scope this API does not grant"); n != 2 {
+		t.Errorf("%d lines for two tokens sent three times each, want one per token:\n%s", n, out)
+	}
+	for _, want := range []string{"hanzo-ci", "lux-ci", "write:package"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the log does not name %q:\n%s", want, out)
+		}
+	}
+	for _, tok := range []string{first, second} {
+		for _, part := range strings.Split(tok, ".") {
+			if strings.Contains(out, part) {
+				t.Errorf("the log carries a segment of the token:\n%s", out)
+			}
+		}
 	}
 }

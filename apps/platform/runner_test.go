@@ -522,9 +522,9 @@ func publishing(t *testing.T) {
 }
 
 // publishesFrom is luxfi/node, zooai/node and lux-cpp/node as GitHub answers for
-// them: main is the default branch, v1.0.0 a tag, and trustedSHA a commit main
-// contains. Everything else — a pull request's ref above all — is not a ref any
-// of them publishes from.
+// them: main is the default branch, v1.0.0 a tag, and trustedSHA and the commits
+// main and v1.0.0 name (commitOf) commits main contains. Everything else — a
+// pull request's ref above all — is not a ref any of them publishes from.
 const trustedSHA = "00971263b1c4e5f60718293a4b5c6d7e8f90a1b2"
 
 func publishesFrom(_, _, ref string) string {
@@ -533,7 +533,7 @@ func publishesFrom(_, _, ref string) string {
 		return "default"
 	case "v1.0.0":
 		return "tag"
-	case trustedSHA:
+	case trustedSHA, commitOf("main"), commitOf("v1.0.0"):
 		return "commit"
 	}
 	return ""
@@ -570,6 +570,25 @@ func githubReadOf(t *testing.T, k *k8sClient, name string) (declared, env bool) 
 		}
 	}
 	return declared, env
+}
+
+// buildContextOf is the git context a build Job's solve clones (the dockerfile
+// frontend's context= option), wherever in its argv it rides.
+func buildContextOf(t *testing.T, k *k8sClient, name string) string {
+	t.Helper()
+	job, err := k.dyn.Resource(jobsGVR).Namespace(k.buildNS).Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("Job %s: %v", name, err)
+	}
+	solver, _ := solverOf(t, job)
+	for _, s := range argvOf(solver) {
+		if _, ctx, ok := strings.Cut(s, "context="); ok {
+			ctx, _, _ = strings.Cut(ctx, " ")
+			return ctx
+		}
+	}
+	t.Fatalf("Job %s names no build context", name)
+	return ""
 }
 
 // GH_READ_TOKEN is bound to (org, github.com repo, trusted ref), deny by
@@ -629,17 +648,23 @@ func TestRunnerBuild_GitHubReadIsBoundToOrgRepoAndRef(t *testing.T) {
 						t.Fatalf("%s: GH_READ_TOKEN declared=%v env=%v, want both %v", arch, declared, env, tc.want)
 					}
 				}
-				// GitHub is asked about this repository at this ref and nothing else:
-				// by the estate lane (ownLane) and, for a listed repository, by the
-				// GH_READ_TOKEN admission (githubRead).
+				// GitHub is asked about this repository at this ref, and at the commit
+				// it named, and nothing else: by the estate lane (ownLane) and, for a
+				// listed repository, by the GH_READ_TOKEN admission (githubRead).
 				owner, name, _ := strings.Cut(repoSlug(tc.repo), "/")
 				asked := peer.refsAsked()
-				if len(asked) == 0 {
-					t.Fatal("an estate build was not judged by its ref")
+				if len(asked) == 0 || asked[0].Ref != tc.ref {
+					t.Fatalf("an estate build was not judged by its ref first: %+v", asked)
 				}
 				for _, a := range asked {
-					if a.Owner != owner || a.Repo != name || a.Ref != tc.ref {
-						t.Fatalf("asked GitHub about %+v, want only %s at %s", a, repoSlug(tc.repo), tc.ref)
+					if a.Owner != owner || a.Repo != name || (a.Ref != tc.ref && a.Ref != commitOf(tc.ref)) {
+						t.Fatalf("asked GitHub about %+v, want only %s at %s or %s", a, repoSlug(tc.repo), tc.ref, commitOf(tc.ref))
+					}
+				}
+				// What the Job clones is that commit, never the name.
+				for _, arch := range []string{"amd64", "arm64"} {
+					if ctx := buildContextOf(t, k, buildJobName(resp.BuildJobID, arch)); !strings.HasSuffix(ctx, ".git#"+commitOf(tc.ref)) {
+						t.Fatalf("%s: the Job clones %q, want the commit %s", arch, ctx, commitOf(tc.ref))
 					}
 				}
 			})
@@ -671,6 +696,14 @@ func TestTenantBuild_GitHubReadIsBoundToTheRef(t *testing.T) {
 			if declared, env := githubReadOf(t, k, job); declared != tc.want || env != tc.want {
 				t.Errorf("%s: GH_READ_TOKEN declared=%v env=%v, want %v", tc.ref, declared, env, tc.want)
 			}
+			// An estate build clones the commit its ref named; a customer's the ref.
+			want := tc.ref
+			if tc.want {
+				want = commitOf(tc.ref)
+			}
+			if ctx := buildContextOf(t, k, job); !strings.HasSuffix(ctx, ".git#"+want) {
+				t.Errorf("%s: the Job clones %q, want #%s", tc.ref, ctx, want)
+			}
 		}
 	})
 }
@@ -696,6 +729,67 @@ func TestRunnerBuild_GitHubReadWithheldWithoutAnAnswer(t *testing.T) {
 			t.Fatalf("no provider must mean no secret: declared=%v env=%v", declared, env)
 		}
 	})
+}
+
+// AN ESTATE BUILD RUNS THE COMMIT, AND A DEMOTION SAYS WHY. ownLane binds an
+// estate build to the commit its ref named when GitHub was asked, so a branch
+// pushed or a tag moved after the answer moves nothing the build runs. Every
+// estate build it demotes to a customer's is logged with the reason — GitHub not
+// answering above all, which is otherwise a build that silently runs
+// uncredentialed — and a build that was a customer's is neither asked about nor
+// logged.
+func TestOwnLaneBindsTheCommitAndLogsEveryDemotion(t *testing.T) {
+	var buf bytes.Buffer
+	prev := luxlog.Default()
+	luxlog.SetDefault(luxlog.NewWriter(&buf))
+	t.Cleanup(func() { luxlog.SetDefault(prev) })
+	const repo = "https://github.com/zooai/node"
+	demoted := "an estate build runs as a customer's"
+
+	for _, tc := range []struct {
+		name string
+		peer *githubPeer // nil: no provider answers
+		l    lane
+		repo string
+		ref  string
+		want lane
+		rev  string
+		why  string
+	}{
+		{"the default branch", &githubPeer{trusted: publishesFrom}, estate, repo, "main", estate, commitOf("main"), ""},
+		{"a tag", &githubPeer{trusted: publishesFrom}, estate, repo, "v1.0.0", estate, commitOf("v1.0.0"), ""},
+		{"a commit main holds", &githubPeer{trusted: publishesFrom}, estate, repo, trustedSHA, estate, trustedSHA, ""},
+		{"a pull request's ref", &githubPeer{trusted: publishesFrom}, estate, repo, "refs/pull/7/head", customer, "refs/pull/7/head", "not one the repository publishes from"},
+		{"a trusted answer naming no commit", &githubPeer{trusted: publishesFrom, bare: true}, estate, repo, "main", customer, "main", "named no commit"},
+		{"no provider", nil, estate, repo, "main", customer, "main", "GitHub did not judge the ref"},
+		{"another org's repository", &githubPeer{trusted: publishesFrom}, estate, "https://github.com/luxfi/node", "main", customer, "main", "not under a namespace the org owns"},
+		{"a host that is not the estate's", &githubPeer{trusted: publishesFrom}, estate, "https://gitlab.com/zooai/node", "main", customer, "main", "not on a host that carries the estate's"},
+		{"a customer's build", &githubPeer{trusted: publishesFrom}, customer, repo, "main", customer, "main", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			buf.Reset()
+			if tc.peer != nil {
+				serveGitHubPeer(t, tc.peer)
+			} else {
+				t.Setenv("ZIP_RUNTIME_DIR", t.TempDir())
+			}
+			l, rev := ownLane(context.Background(), tc.l, "zoo", tc.repo, tc.ref)
+			if l != tc.want || rev != tc.rev {
+				t.Fatalf("ownLane = (%v, %q), want (%v, %q)", l, rev, tc.want, tc.rev)
+			}
+			logged := buf.String()
+			if tc.why == "" {
+				if strings.Contains(logged, demoted) {
+					t.Fatalf("logged a demotion that is none: %s", logged)
+				}
+			} else if !strings.Contains(logged, demoted) || !strings.Contains(logged, tc.why) {
+				t.Fatalf("the demotion is not logged with %q: %s", tc.why, logged)
+			}
+			if tc.l == customer && tc.peer != nil && len(tc.peer.refsAsked()) != 0 {
+				t.Fatalf("a customer's build asked GitHub: %+v", tc.peer.refsAsked())
+			}
+		})
+	}
 }
 
 // githubReadRepo itself: github.com exactly, the whole path, keyed on BOTH org

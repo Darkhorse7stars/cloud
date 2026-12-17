@@ -14,8 +14,10 @@ import (
 // The MCP server's sign-in discovery names the deployment's own issuer, at both
 // addresses the MCP authorization flow tries, and describes the host the client
 // actually reached: RFC 9728 complete, with the scopes a client asks for, the
-// API's name and where it is documented.
+// API's name and where it is documented. The host is the deployment's own
+// (--domain cloud, as compose runs it), a resource the boundary admits.
 func TestProtectedResourceNamesTheIssuer(t *testing.T) {
+	t.Setenv("CLOUD_DOMAIN", "cloud")
 	app := zip.New(zip.Config{DisableStartupMessage: true})
 	openapi.UseAgent(app, nil, nil, "https://hanzo.ai", "hanzo")
 

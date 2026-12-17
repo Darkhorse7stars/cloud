@@ -428,15 +428,19 @@ func lapsed(c *zip.Ctx) bool {
 // the client never learns a host it did not call.
 func challenge(c *zip.Ctx, id json.RawMessage, invalid string) error {
 	origin := brand.Origin(string(c.Fiber().Request().Header.Host()))
-	meta := `resource_metadata="` + origin + mcp.MetadataMCP + `"`
-	msg := "this MCP server needs a bearer credential; the resource metadata at " +
-		origin + mcp.MetadataMCP + " names the authorization server to sign in at"
+	msg, act, params := "this MCP server needs a bearer credential", "sign in at", []string(nil)
 	if invalid != "" {
-		c.SetHeader("WWW-Authenticate", `Bearer error="invalid_token", error_description="`+invalid+`", `+meta)
-		msg = invalid + "; the resource metadata at " + origin + mcp.MetadataMCP + " names the authorization server to refresh or sign in at"
-	} else {
-		c.SetHeader("WWW-Authenticate", "Bearer "+meta)
+		msg, act = invalid, "refresh or sign in at"
+		params = append(params, `error="invalid_token"`, `error_description="`+invalid+`"`)
 	}
+	// The metadata is named only where it is served: on one of brand.Resources,
+	// the hosts whose tokens the boundary admits. Anywhere else it would send a
+	// client to sign in for a resource the boundary then refuses.
+	if brand.Resource(origin + mcp.Path) {
+		params = append(params, `resource_metadata="`+origin+mcp.MetadataMCP+`"`)
+		msg += "; the resource metadata at " + origin + mcp.MetadataMCP + " names the authorization server to " + act
+	}
+	c.SetHeader("WWW-Authenticate", strings.TrimSpace("Bearer "+strings.Join(params, ", ")))
 	return c.JSON(http.StatusUnauthorized, rpcErr(id, -32001, msg))
 }
 

@@ -228,7 +228,7 @@ func serveGrant(t *testing.T, answer func(owner, repo string) (*client.GitHubGra
 	// through this provider keeps its lane (ownLane).
 	cloud.Plane().Post("/integrations/github/ref",
 		func(ctx context.Context, in *client.GitHubRefIn) (*client.GitHubRef, error) {
-			return &client.GitHubRef{Trusted: true, Kind: "branch"}, nil
+			return &client.GitHubRef{Trusted: true, Kind: "branch", Commit: commitOf(in.Ref)}, nil
 		},
 		zip.WithOperationID(client.IntegrationsGitHubRef))
 	stop, err := cloud.ServePlane(providerpeer.App, nil)

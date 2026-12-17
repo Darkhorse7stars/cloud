@@ -3,10 +3,14 @@ package brand
 import (
 	"maps"
 	"net"
+	"net/url"
 	"slices"
 	"strings"
 
 	"golang.org/x/net/publicsuffix"
+
+	"hanzo.ai/cloud/sdk/env"
+	"hanzo.ai/cloud/sdk/mcp"
 )
 
 // Info is the PUBLIC per-brand identity used for token validation + URL scoping.
@@ -121,6 +125,10 @@ type Info struct {
 	// <Pay>/invoice/<link>, and a person adds credit at <Pay>/amount/card
 	// (AddCredit). Empty for a brand that takes no payment there.
 	Pay string
+	// MCP is the host the brand serves its MCP server on under a name of its own
+	// (mcp.hanzo.ai), beside the API host that serves it too. Empty for a brand
+	// that names none: a name is listed here when it is served, never derived.
+	MCP string
 }
 
 // brands is the brand→IAM registry. Keys are the canonical brand IDs accepted
@@ -173,7 +181,7 @@ var brands = map[string]Info{
 		Postal: "1 Ferry Building, San Francisco, CA 94105, USA",
 		Agent:  "https://hanzoskills.com/hanzo.md", Wallet: true, Guide: "https://hanzo.ai/agents",
 		Docs: "https://docs.hanzo.ai", Reference: "https://docs.hanzo.ai/docs/openapi", Status: "https://status.hanzo.ai",
-		Login: "hanzo auth login", Pay: "https://hanzo.ai/pay"},
+		Login: "hanzo auth login", Pay: "https://hanzo.ai/pay", MCP: "mcp.hanzo.ai"},
 	"lux": {ID: "lux", IAMIssuer: "https://lux.id", Discovery: "https://lux.id/.well-known/openid-configuration", Domain: "lux.network", AltDomains: []string{"lux.cloud"}, Console: "console.lux.cloud",
 		// osage.id is the Osage L1's identity host, run by the Lux estate.
 		Sites: []string{"lux.id", "lux.exchange", "lux.market", "lux.chat", "lux.vote", "lux.fund", "lux.credit",
@@ -566,10 +574,6 @@ func Sibling(host, label string) string {
 // twice, brand-blind in both places, and nothing made the two agree.
 func APIHost(id string) string { return "api." + For(id).Domain }
 
-// MCPHost is where brand `id` serves its MCP server: mcp.<that brand's apex>,
-// the host whose RFC 9728 metadata names <origin>/v1/mcp as the resource.
-func MCPHost(id string) string { return "mcp." + For(id).Domain }
-
 // IDs is every brand id the registry holds, sorted.
 func IDs() []string { return slices.Sorted(maps.Keys(brands)) }
 
@@ -675,3 +679,56 @@ func Discoveries() []string {
 
 // DiscoveryFor is the discovery URL of a brand id, and empty when it states none.
 func DiscoveryFor(id string) string { return For(id).Discovery }
+
+// Resources are the RFC 8707 resources this binary answers as: every brand's API
+// host and the MCP host it names, and the deployment's own host (CLOUD_DOMAIN,
+// which the router publishes from --domain), each as its origin (the API) and as
+// origin+mcp.Path (the MCP server), in [canonical] form. It is the one list: the
+// bearer boundary admits a resource-addressed token for one of these alone, and
+// the RFC 9728 metadata and the 401 challenges name these alone, so a client is
+// never sent to sign in for a resource the boundary then refuses. It is
+// configuration, never the request: a Host header is what a caller chose.
+func Resources() []string {
+	var hosts []string
+	if d := env.Or("CLOUD_DOMAIN", ""); d != "" {
+		hosts = append(hosts, d)
+	}
+	for _, id := range IDs() {
+		hosts = append(hosts, APIHost(id))
+		if m := brands[id].MCP; m != "" {
+			hosts = append(hosts, m)
+		}
+	}
+	out := make([]string, 0, 2*len(hosts))
+	for _, h := range hosts {
+		if o, ok := normal(Origin(h)); ok {
+			out = append(out, o, o+mcp.Path)
+		}
+	}
+	return out
+}
+
+// Resource reports whether r names one of [Resources]. A URL with a user, a query
+// or a fragment names none (RFC 8707 §2).
+func Resource(r string) bool {
+	n, ok := normal(r)
+	return ok && slices.Contains(Resources(), n)
+}
+
+// normal is r compared as RFC 3986 §6.2 compares it: scheme and host in lower
+// case, no root dot, no default port, no trailing slash.
+func normal(r string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(r))
+	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if p := u.Port(); p != "" && !(scheme == "https" && p == "443") && !(scheme == "http" && p == "80") {
+		host += ":" + p
+	}
+	return scheme + "://" + host + strings.TrimSuffix(u.Path, "/"), true
+}

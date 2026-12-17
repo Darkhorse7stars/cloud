@@ -5,12 +5,16 @@ package cloud
 // verified OAuth `scope` claim — never by hardcoded client or subject names.
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
+	luxlog "github.com/luxfi/log"
+	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
 
@@ -45,7 +49,7 @@ func reachOf(scope string) (Grant, error) {
 		}
 		kind, name, ok := strings.Cut(s, ":")
 		if !ok || name == "" || !slices.Contains(GrantKinds, kind) {
-			return nil, fmt.Errorf("%w: %q", errScope, s)
+			return nil, scopeError(s)
 		}
 		out = append(out, s)
 	}
@@ -56,6 +60,49 @@ func reachOf(scope string) (Grant, error) {
 // nothing for. It is the issuer's token and no forgery, so the boundary treats
 // its holder as anonymous without holding it against the address.
 var errScope = errors.New("identity: a scope this API does not grant")
+
+// scopeError is errScope naming the scope that refused the token.
+type scopeError string
+
+func (s scopeError) Error() string { return fmt.Sprintf("%v: %q", errScope, string(s)) }
+func (scopeError) Unwrap() error   { return errScope }
+
+// scopeLog holds the refusal of one token to one line an hour: its holder sends
+// it on every call and is anonymous on each, which says nothing new after the
+// first.
+var scopeLog = NewLogLimiter(time.Hour)
+
+// refusedScope writes why a verified token is anonymous here: the client it was
+// minted for and the scope this API does not grant. Silent, a client that asked
+// IAM for the wrong scope is a caller that is nobody with no trace of why. The
+// token is never written; a digest of it keys the once-per-token limit.
+func refusedScope(raw string, claims *authz.Claims, err error) {
+	var s scopeError
+	if !errors.As(err, &s) {
+		return
+	}
+	sum := sha256.Sum256([]byte(raw))
+	if ok, _ := scopeLog.Allow(string(sum[:])); !ok {
+		return
+	}
+	luxlog.Default().Warn("identity: a token names a scope this API does not grant; its holder is anonymous",
+		"client", printable(clientOf(claims), 96), "scope", printable(string(s), 64),
+		"issuer", printable(claims.Issuer, 96))
+}
+
+// clientOf is the app a token was minted for: its azp, else the client a
+// client-addressed audience names.
+func clientOf(c *authz.Claims) string {
+	if c.Azp != "" {
+		return c.Azp
+	}
+	for _, a := range c.Audience {
+		if !strings.Contains(a, "://") {
+			return a
+		}
+	}
+	return ""
+}
 
 // isRepoReadScoped reports whether verified claims carry a non-empty OAuth
 // `scope` consisting exclusively of standard read-only repository/package

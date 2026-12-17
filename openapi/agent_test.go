@@ -136,18 +136,25 @@ func TestTheCrawlableSetIsWhatAnswersOpen(t *testing.T) {
 
 // Each row answers where its scope holds and yields everywhere else: the API
 // host's documents on the API host alone, the agent's page on every host a brand
-// claims, the resource metadata on every host.
+// claims, the resource metadata on every host this binary answers as a resource
+// (brand.Resources) and nowhere else — not a console host, a brand's site, a
+// customer's site, or a host no server serves.
 func TestTheDoorAnswersEachRowWhereItsScopeHolds(t *testing.T) {
+	t.Setenv("CLOUD_DOMAIN", "")
 	app := doored(t)
 	for _, p := range pages {
+		site := p.scope == brandHost || p.scope == claimedHost
 		for host, want := range map[string]bool{
-			"api.hanzo.ai":     true,
-			"API.Hanzo.AI:443": true,
-			"api.lux.network":  true,
-			"console.hanzo.ai": p.scope != apiHost,
-			"hanzo.ai":         p.scope != apiHost,
-			"acme.hanzo.app":   p.scope == everyHost,
-			"karma.style":      p.scope == everyHost,
+			"api.hanzo.ai":      true,
+			"API.Hanzo.AI:443":  true,
+			"api.lux.network":   true,
+			"mcp.hanzo.ai":      p.scope == resourceHost || site,
+			"mcp.lux.network":   site,
+			"console.hanzo.ai":  site,
+			"platform.hanzo.ai": site,
+			"hanzo.ai":          site,
+			"acme.hanzo.app":    false,
+			"karma.style":       false,
 		} {
 			resp, body := hit(t, app, http.MethodGet, host, p.path, "")
 			if got := resp.StatusCode == http.StatusOK && body != "console"; got != want {
@@ -513,6 +520,33 @@ func TestNoForwardedHeaderNamesAHost(t *testing.T) {
 	}
 }
 
+// ONE LIST. The metadata answers on a host exactly when the resource it names is
+// one the bearer boundary admits (brand.Resource, which addressedHere asks): a
+// client is never sent to sign in for a resource whose token is then refused, and
+// no resource is admitted that no metadata names.
+func TestTheMetadataNamesExactlyTheResourcesAdmitted(t *testing.T) {
+	t.Setenv("CLOUD_DOMAIN", "localhost:8000")
+	app := doored(t)
+	for _, host := range []string{"api.hanzo.ai", "mcp.hanzo.ai", "API.Hanzo.AI:443", "api.lux.network", "api.zoo.ngo",
+		"localhost:8000", "localhost:3000", "cloud", "platform.hanzo.ai", "console.lux.cloud", "mcp.lux.network",
+		"mcp.zoo.ngo", "mcp.pars.network", "mcp.bootno.de", "factory.hanzo.ai", "hanzo.ai", "acme.hanzo.app", "karma.style"} {
+		for path, suffix := range map[string]string{mcp.Metadata: "", mcp.MetadataMCP: mcp.Path} {
+			resp, body := hit(t, app, http.MethodGet, host, path, "")
+			served := resp.StatusCode == http.StatusOK && body != "console"
+			named := brand.Origin(host) + suffix
+			if served {
+				var meta Resource
+				if err := json.Unmarshal([]byte(body), &meta); err != nil || meta.Resource != named {
+					t.Errorf("GET %s%s names %q (%v), want %q", host, path, meta.Resource, err, named)
+				}
+			}
+			if admitted := brand.Resource(named); served != admitted {
+				t.Errorf("%s%s: metadata served %v, its resource %s admitted %v", host, path, served, named, admitted)
+			}
+		}
+	}
+}
+
 // The resource metadata describes the host the request was sent to, and names
 // the identity host of that host's brand: a Lux caller signs in at lux.id, a Zoo
 // caller at zoolabs.id, never at Hanzo's; the deployment's own brand, and a host
@@ -520,6 +554,7 @@ func TestNoForwardedHeaderNamesAHost(t *testing.T) {
 // client asked about (RFC 9728 §3.3): the API's origin at the root address, the
 // MCP server's own URL at the path-suffixed one.
 func TestTheResourceMetadataIsTheHostsBrands(t *testing.T) {
+	t.Setenv("CLOUD_DOMAIN", "cloud")
 	app := trusting(t)
 	for _, tc := range []struct{ host, resource, issuer, name, docs string }{
 		{"api.hanzo.ai", "https://api.hanzo.ai", "https://hanzo.ai", "Hanzo API", brand.For("hanzo").Docs},

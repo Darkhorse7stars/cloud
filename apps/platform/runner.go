@@ -525,9 +525,11 @@ func build(s *cloud.Service[state], ctx context.Context, l lane, org string, req
 	req.Repo = strings.TrimSpace(req.Repo)
 	req.Image = strings.TrimSpace(req.Image)
 	ref := cmp.Or(strings.TrimSpace(req.SHA), strings.TrimSpace(req.Ref), strings.TrimSpace(req.Branch), "main")
-	// An estate build builds a repository org holds at a ref it publishes from;
-	// any other builds as a customer's (ownLane), recorded and charged as one.
-	l = ownLane(ctx, l, org, req.Repo, ref)
+	// An estate build builds a repository org holds at a ref it publishes from,
+	// and builds rev, the commit that ref named when GitHub was asked; any other
+	// builds as a customer's (ownLane), recorded and charged as one, at ref. The
+	// ref still names what the build publishes.
+	l, rev := ownLane(ctx, l, org, req.Repo, ref)
 
 	// EVERY BUILD HERE IS A TENANT'S BUILD, and the allowlist below is what bounds
 	// it: an ordinary build publishes ONE tenant's artifact into the namespace that
@@ -540,7 +542,7 @@ func build(s *cloud.Service[state], ctx context.Context, l lane, org string, req
 	// allocator reading the same registry cannot reserve anything the first one
 	// honours, so there is one.
 	if len(req.Binaries) > 0 {
-		return runnerArtifactBuild(s, ctx, l, req, ref, org)
+		return runnerArtifactBuild(s, ctx, l, req, ref, rev, org)
 	}
 	if req.Repo == "" || req.Image == "" {
 		return nil, zip.ErrBadRequest("repo and image are required")
@@ -620,7 +622,7 @@ func build(s *cloud.Service[state], ctx context.Context, l lane, org string, req
 		}
 	}()
 
-	jobName, err := s.State.k8s.launchCheckedBuild(ctx, l, org, "", req.Repo, ref, req.Image, strings.TrimSpace(req.Dockerfile), req.DockerTarget, req.Context, bldID, checkout, req.Args, platforms, tags...)
+	jobName, err := s.State.k8s.launchCheckedBuild(ctx, l, org, "", req.Repo, rev, req.Image, strings.TrimSpace(req.Dockerfile), req.DockerTarget, req.Context, bldID, checkout, req.Args, platforms, tags...)
 	if err != nil {
 		return nil, zip.Errorf(deployErrStatus(err), "launch build: %v", err)
 	}
@@ -641,12 +643,12 @@ func build(s *cloud.Service[state], ctx context.Context, l lane, org string, req
 	// Record the build under the organization its credential named. Best-effort:
 	// a record miss must not fail a launched build.
 	now := time.Now().Unix()
-	kept := buildRequest{Lane: l, Repo: req.Repo, Ref: ref, Image: req.Image, Dockerfile: strings.TrimSpace(req.Dockerfile), Target: req.DockerTarget, Dir: req.Context, Args: req.Args, Platforms: platforms, Tags: tags}
+	kept := buildRequest{Lane: l, Repo: req.Repo, Ref: rev, Image: req.Image, Dockerfile: strings.TrimSpace(req.Dockerfile), Target: req.DockerTarget, Dir: req.Context, Args: req.Args, Platforms: platforms, Tags: tags}
 	b := Build{ID: bldID, Org: org, Status: "queued", Image: req.Image, JobName: jobName, Platforms: platforms, Tags: tags, Request: kept.encode(), CreatedAt: now, UpdatedAt: now}
 	if err := s.State.store.InsertBuild(ctx, b); err != nil {
 		s.Log.Warn("runner build record insert failed (build already launched)", "job", jobName, "err", err)
 	}
-	s.Log.Info("runner build launched", "job", jobName, "image", req.Image, "tags", tags, "ref", ref, "repo", remote.Clean(req.Repo), "platforms", platforms)
+	s.Log.Info("runner build launched", "job", jobName, "image", req.Image, "tags", tags, "ref", ref, "rev", rev, "repo", remote.Clean(req.Repo), "platforms", platforms)
 
 	return &runnerBuildResp{
 		BuildJobID: bldID, Status: "queued", RunnerPool: "32g", Image: req.Image, Target: strings.TrimSpace(req.DockerTarget), Platforms: platforms, Tags: tags,
@@ -661,7 +663,7 @@ func build(s *cloud.Service[state], ctx context.Context, l lane, org string, req
 // lane adds are its own: the repo URL (the same allowlisted-git-host validator
 // the image lane uses), the recipe (binarySpec.validate), and the forge owner,
 // which must be one that organization owns.
-func runnerArtifactBuild(s *cloud.Service[state], ctx context.Context, l lane, req runnerBuildReq, ref, org string) (*runnerBuildResp, error) {
+func runnerArtifactBuild(s *cloud.Service[state], ctx context.Context, l lane, req runnerBuildReq, ref, rev, org string) (*runnerBuildResp, error) {
 	if strings.TrimSpace(req.Image) != "" {
 		return nil, zip.ErrBadRequest("a build produces binaries or an image, never both")
 	}
@@ -676,6 +678,9 @@ func runnerArtifactBuild(s *cloud.Service[state], ctx context.Context, l lane, r
 		return nil, zip.ErrBadRequest(err.Error())
 	}
 	if _, err := validateBuildRef(ref); err != nil {
+		return nil, zip.ErrBadRequest(err.Error())
+	}
+	if _, err := validateBuildRef(rev); err != nil {
 		return nil, zip.ErrBadRequest(err.Error())
 	}
 	for i := range req.Binaries {
@@ -704,7 +709,7 @@ func runnerArtifactBuild(s *cloud.Service[state], ctx context.Context, l lane, r
 	bldID := genID("bld")
 	slug := repoSlug(repoURL)
 	base := artifactBase(bucket, slug, tag)
-	jobName, err := s.State.k8s.launchArtifactBuild(ctx, l, org, repoURL, ref, tag, base, artifactPutBase(bucket, slug, tag), req.Binaries, bldID)
+	jobName, err := s.State.k8s.launchArtifactBuild(ctx, l, org, repoURL, rev, tag, base, artifactPutBase(bucket, slug, tag), req.Binaries, bldID)
 	if err != nil {
 		return nil, zip.Errorf(deployErrStatus(err), "launch build: %v", err)
 	}
@@ -717,7 +722,7 @@ func runnerArtifactBuild(s *cloud.Service[state], ctx context.Context, l lane, r
 	if err := s.State.store.InsertBuild(ctx, b); err != nil {
 		s.Log.Warn("runner artifact build record insert failed (build already launched)", "job", jobName, "err", err)
 	}
-	s.Log.Info("runner artifact build launched", "job", jobName, "index", index, "ref", ref, "repo", remote.Clean(repoURL), "binaries", len(req.Binaries))
+	s.Log.Info("runner artifact build launched", "job", jobName, "index", index, "ref", ref, "rev", rev, "repo", remote.Clean(repoURL), "binaries", len(req.Binaries))
 
 	return &runnerBuildResp{
 		BuildJobID: bldID, Status: "queued", RunnerPool: "32g", Index: index,

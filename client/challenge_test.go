@@ -32,6 +32,9 @@ func nowhere(string) (string, string, error) { return "", "", errors.New("no sub
 
 func post(t *testing.T, app *zip.App, path, body string, hdr map[string]string) (int, http.Header, string) {
 	t.Helper()
+	// The deployment these requests reach is the compose one, whose --domain is
+	// cloud: its own host is a resource it answers as.
+	t.Setenv("CLOUD_DOMAIN", "cloud")
 	req, err := http.NewRequest(http.MethodPost, "http://cloud"+path, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -186,6 +189,42 @@ func TestTheChallengeNamesTheRequestsOwnHost(t *testing.T) {
 	}
 	if strings.Contains(string(b), "red-probe") {
 		t.Errorf("the challenge body names the forwarded host: %s", b)
+	}
+}
+
+// A host this binary does not answer as a resource (brand.Resources) is challenged
+// with the scheme alone: naming metadata there would send the client to sign in
+// for a resource the boundary refuses (platform.hanzo.ai, a console host), or to
+// one no server serves (mcp.lux.network).
+func TestTheChallengeNamesNoMetadataOffAResource(t *testing.T) {
+	t.Setenv("CLOUD_DOMAIN", "")
+	app := zip.New(zip.Config{DisableStartupMessage: true, MCP: zip.MCPConfig{Disabled: true}})
+	client.Use(app, manifest.MCPPath, nil, nowhere)
+	for host, want := range map[string]string{
+		"platform.hanzo.ai": "Bearer",
+		"mcp.lux.network":   "Bearer",
+		"karma.style":       "Bearer",
+		"cloud":             "Bearer",
+		"mcp.hanzo.ai":      `Bearer resource_metadata="https://mcp.hanzo.ai` + mcp.MetadataMCP + `"`,
+		"api.hanzo.ai":      `Bearer resource_metadata="https://api.hanzo.ai` + mcp.MetadataMCP + `"`,
+	} {
+		req, err := http.NewRequest(http.MethodPost, "http://"+host+manifest.MCPPath, strings.NewReader(callWithoutTool))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if got := resp.Header.Get("WWW-Authenticate"); resp.StatusCode != http.StatusUnauthorized || got != want {
+			t.Errorf("tools/call on %s = %d, WWW-Authenticate %q, want 401 and %q", host, resp.StatusCode, got, want)
+		}
+		if want == "Bearer" && strings.Contains(string(b), "resource metadata") {
+			t.Errorf("tools/call on %s: the body names metadata the host does not serve: %s", host, b)
+		}
 	}
 }
 
