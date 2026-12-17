@@ -35,6 +35,7 @@ var Ops = []string{
 	client.IAMRoles,
 	client.IAMSeats,
 	iam.IAMSelf,
+	client.IAMSubject,
 }
 
 // IAMApproval whether the caller is off the waitlist.
@@ -133,4 +134,11 @@ func IAMSeats(ctx context.Context) (*client.Seats, error) {
 // Calls iam.IAMSelf on iam over the peer plane.
 func IAMSelf(ctx context.Context) (*iam.Self, error) {
 	return plane.Call[struct{}, iam.Self](ctx, App, iam.IAMSelf, &struct{}{})
+}
+
+// IAMSubject one subject as IAM holds it: whether it is held, and whether it is forbidden sign-in.
+//
+// Calls client.IAMSubject on iam over the peer plane.
+func IAMSubject(ctx context.Context, in *client.SubjectIn) (*client.Lapse, error) {
+	return plane.Call[client.SubjectIn, client.Lapse](ctx, App, client.IAMSubject, in)
 }

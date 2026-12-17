@@ -456,6 +456,11 @@ const (
 	// member of it, so the read crosses to the process that runs the ruler.
 	O11yAlerts = "o11y_alerts"
 
+	// O11yPage carries one line to the on-call on the egress chain
+	// /v1/o11y/alerts pages through. The platform alone may ask; a line no
+	// egress carried is an error.
+	O11yPage = "o11y_page"
+
 	// The durable engine's org-scoped read, across the process boundary. Each app
 	// embeds its OWN engine over its OWN data dir (durable.go: SQLite has one
 	// writer, so a shared store would be the collision a shared port already was),
@@ -1201,6 +1206,11 @@ const (
 	// is how "assign it to me" becomes a GitHub login without a table of our own
 	// mapping people to accounts. Absent means the caller never signed in with it.
 	IAMLinked = "iam_linked"
+
+	// IAMSubject is one subject as IAM holds it: whether IAM holds a live record
+	// for it, and whether IAM forbids it sign-in. The platform alone may ask. A
+	// sweep confirms each account it would bar with it, one subject at a time.
+	IAMSubject = "iam_subject"
 
 	// AdminAuditAppend appends one record to the deployment's audit trail. admin
 	// holds the trail — the one store /v1/admin/audit reads — and is its one
@@ -2759,6 +2769,14 @@ type Linked struct {
 	Subject string `json:"subject"`
 }
 
+// Lapse is a subject as IAM holds it.
+type Lapse struct {
+	// Held says IAM holds a live (undeleted) record for the subject.
+	Held bool `json:"held"`
+	// Forbidden says IAM forbids the subject sign-in.
+	Forbidden bool `json:"forbidden"`
+}
+
 // FwRef names one DocType by its address ("kb.page") in the caller's org.
 type FwRef struct {
 	Doctype string `json:"doctype" validate:"required"`
@@ -3251,6 +3269,16 @@ type Fired struct {
 // Firing is the platform's active alerts, the longest-firing first.
 type Firing struct {
 	Alerts []Fired `json:"alerts"`
+}
+
+// Page is one line for the on-call.
+type Page struct {
+	Text string `json:"text" validate:"required"`
+}
+
+// Paged names the egress that carried a page.
+type Paged struct {
+	Via string `json:"via"`
 }
 
 // Fleet is every app the observer can see for the calling org.

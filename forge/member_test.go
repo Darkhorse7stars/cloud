@@ -109,13 +109,26 @@ func (r *roll) serve(w http.ResponseWriter, q *http.Request) {
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	switch {
 	case path == "/admin/users" && q.Method == http.MethodGet:
-		src, _ := strconv.ParseInt(q.URL.Query().Get("source_id"), 10, 64)
-		name := q.URL.Query().Get("login_name")
+		qs := q.URL.Query()
+		src, _ := strconv.ParseInt(qs.Get("source_id"), 10, 64)
+		name := qs.Get("login_name")
+		// A search by login name, or a listing by the sign-in and admin filters.
+		match := func(p *person) bool {
+			if qs.Has("login_name") {
+				return (src == 0 || p.Source == src) && p.LoginName == name
+			}
+			return qs.Get("is_prohibit_login") == strconv.FormatBool(p.Prohibited) && qs.Get("is_admin") == strconv.FormatBool(p.Admin)
+		}
 		out := []*person{}
 		for _, p := range r.people {
-			if r.loose || ((src == 0 || p.Source == src) && p.LoginName == name) {
+			if r.loose || match(p) {
 				out = append(out, p)
 			}
+		}
+		if n, _ := strconv.Atoi(qs.Get("limit")); n > 0 && qs.Has("page") {
+			p, _ := strconv.Atoi(qs.Get("page"))
+			lo := min(max(p-1, 0)*n, len(out))
+			out = out[lo:min(lo+n, len(out))]
 		}
 		_ = json.NewEncoder(w).Encode(out)
 
@@ -172,8 +185,9 @@ func (r *roll) serve(w http.ResponseWriter, q *http.Request) {
 			fail(http.StatusInternalServerError, "edit refused")
 			return
 		}
-		// The forge's EditUser requires a login name and refuses a source it does not hold.
-		if name, _ := in["login_name"].(string); name == "" {
+		// The forge's EditUser requires a login name, sets it, and refuses a source it does not hold.
+		name, _ := in["login_name"].(string)
+		if name == "" {
 			fail(http.StatusUnprocessableEntity, "LoginName: Required")
 			return
 		}
@@ -181,6 +195,7 @@ func (r *roll) serve(w http.ResponseWriter, q *http.Request) {
 			fail(http.StatusUnprocessableEntity, fmt.Sprintf("login source does not exist [id: %d]", int64(src)))
 			return
 		}
+		p.LoginName = name
 		if v, ok := in["prohibit_login"].(bool); ok && !r.lax {
 			p.Prohibited = v
 		}
@@ -211,6 +226,25 @@ func (r *roll) serve(w http.ResponseWriter, q *http.Request) {
 			}
 		}
 		w.WriteHeader(http.StatusNoContent)
+
+	case path == "/admin/iam" && q.Method == http.MethodGet && r.links != nil:
+		// The forge's Links: individual accounts in account order, paged.
+		type link struct {
+			Login   string `json:"login"`
+			Subject string `json:"subject"`
+		}
+		out := []link{}
+		for _, p := range r.people {
+			for sub, login := range r.links {
+				if strings.EqualFold(login, p.Login) {
+					out = append(out, link{p.Login, sub})
+				}
+			}
+		}
+		n, _ := strconv.Atoi(q.URL.Query().Get("limit"))
+		pg, _ := strconv.Atoi(q.URL.Query().Get("page"))
+		lo := min(max(pg-1, 0)*n, len(out))
+		_ = json.NewEncoder(w).Encode(out[lo:min(lo+n, len(out))])
 
 	case len(parts) == 4 && parts[0] == "admin" && parts[1] == "users" && parts[3] == "iam" && q.Method == http.MethodPut && r.links != nil:
 		// The forge's Bind: a person's subject, an individual that is not a site
@@ -838,5 +872,106 @@ func TestEnrollMigratesPre725SeatOffRealEmail(t *testing.T) {
 	}
 	if strings.EqualFold(p.Email, josh.Address) || !strings.HasPrefix(p.Email, "seat-") {
 		t.Fatalf("seat email = %q, want synthetic seat-* address", p.Email)
+	}
+}
+
+// A NAMESPACE AT THE BOUND IS READ WHOLE: exactly maxPages full pages of teams
+// and no members team among them makes the team; one team more is refused.
+func TestEnrollReadsTeamsUpToTheBound(t *testing.T) {
+	for _, n := range []int{maxPages * page, maxPages*page + 1} {
+		r := newRoll(t, "acme")
+		for i := range n {
+			r.orgs["acme"] = append(r.orgs["acme"], &crew{ID: int64(i + 1), Name: fmt.Sprintf("team-%d", i), seats: map[string]bool{}})
+		}
+		r.nextID = int64(n)
+		got, err := r.machine(t).Enroll(context.Background(), "acme", josh)
+		if n == maxPages*page {
+			if err != nil || !got.Seated || !slices.Contains(r.wrote(), "POST /orgs/acme/teams") {
+				t.Fatalf("%d teams: Enroll = %+v, %v; wrote %v", n, got, err, r.wrote())
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "more than") {
+			t.Fatalf("%d teams: Enroll = %+v, %v; want refused", n, got, err)
+		}
+	}
+}
+
+// SIGNERS ARE THE ACCOUNTS A SUBJECT SIGNS IN TO, keyed on the subject linked to
+// each where the forge links one and on a UUID login_name otherwise: past the
+// first page, and never a seat, a barred account, a site administrator, an
+// account bound to no subject, or one linked to something that is not a person's
+// subject, even when the search ignores its filters.
+func TestSignersAreTheAccountsASubjectSignsInTo(t *testing.T) {
+	const sub = "0b9f5e2c-6a1d-4c3e-9f7a-2d4b8c1e0a55"
+	const other = "0b9f5e2c-6a1d-4c3e-9f7a-2d4b8c1e0a66"
+	for _, c := range []struct {
+		loose, linking bool
+	}{{false, false}, {true, false}, {false, true}, {true, true}} {
+		r := newRoll(t)
+		r.loose = c.loose
+		var want []Signer
+		for i := range page + 10 {
+			login := fmt.Sprintf("p%d", i)
+			name := fmt.Sprintf("%s%04d", sub[:32], i)
+			r.people = append(r.people, &person{ID: int64(i + 1), Login: login, LoginName: name, Restricted: true})
+			want = append(want, Signer{Login: login, Subject: name})
+		}
+		r.people = append(r.people,
+			&person{ID: 901, Login: "seat-x", LoginName: seat + sub, Prohibited: true, Restricted: true},
+			&person{ID: 902, Login: "gone", LoginName: sub, Prohibited: true},
+			&person{ID: 903, Login: "root", LoginName: sub, Admin: true},
+			&person{ID: 904, Login: "local", LoginName: "local"},
+			&person{ID: 905, Login: "bare"})
+		if c.linking {
+			r.links = map[string]string{other: "bare", sub: "p0", "admin/app": "local"}
+			want[0].Subject = sub
+			want = append(want, Signer{Login: "bare", Subject: other})
+		}
+		got, err := r.machine(t).Signers(context.Background())
+		if err != nil {
+			t.Fatalf("%+v: Signers: %v", c, err)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%+v: Signers = %v, want %v", c, got, want)
+		}
+	}
+}
+
+// BAR STOPS AN ACCOUNT SIGNING IN AND MARKS IT LAPSED; REINSTATE LIFTS ONLY THAT:
+// a barred account's login_name is lapsed:<subject> and Lapsed lists it, an
+// account an administrator barred is never listed, Reinstate gives sign-in and
+// the login_name back, and a subject that is no UUID is refused before anything
+// is written.
+func TestBarProhibitsSignInAndReinstateLiftsOnlyItsOwnBar(t *testing.T) {
+	const sub = "0b9f5e2c-6a1d-4c3e-9f7a-2d4b8c1e0a55"
+	const held = "0b9f5e2c-6a1d-4c3e-9f7a-2d4b8c1e0a66"
+	ctx := context.Background()
+	r := newRoll(t)
+	r.people = append(r.people,
+		&person{ID: 1, Login: "dave", LoginName: sub, Restricted: true},
+		&person{ID: 2, Login: "held", LoginName: held, Restricted: true, Prohibited: true})
+	m := r.machine(t)
+	if err := m.Bar(ctx, Signer{Login: "dave", Subject: "dave"}); err == nil || len(r.wrote()) != 0 {
+		t.Fatalf("Bar of a non-subject = %v, wrote %v", err, r.wrote())
+	}
+	if err := m.Bar(ctx, Signer{Login: "dave", Subject: sub}); err != nil {
+		t.Fatal(err)
+	}
+	if p := r.find("dave"); !p.Prohibited || p.LoginName != lapsed+sub {
+		t.Fatalf("after Bar: %+v", p)
+	}
+	got, err := m.Lapsed(ctx)
+	if err != nil || !slices.Equal(got, []Signer{{Login: "dave", Subject: sub}}) {
+		t.Fatalf("Lapsed = %v, %v; want dave alone", got, err)
+	}
+	if err := m.Reinstate(ctx, got[0]); err != nil {
+		t.Fatal(err)
+	}
+	if p := r.find("dave"); p.Prohibited || p.LoginName != sub {
+		t.Fatalf("after Reinstate: %+v", p)
+	}
+	if p := r.find("held"); !p.Prohibited || p.LoginName != held {
+		t.Fatalf("an administrator's bar moved: %+v", p)
 	}
 }

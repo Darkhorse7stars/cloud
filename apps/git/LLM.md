@@ -703,6 +703,24 @@ that name is never overwritten. The forge's push webhook (`apps/provider
 forge_webhook.go forgePush`, the system webhook's Push trigger) tells git as
 GitHub's does, for namespaces `forge.Org` maps.
 
+**Lapse** (`lapse.go`): every 15 minutes, on the process holding the `git:lapse`
+lease. First, an account the sweep barred (`forge.Client.Lapsed`: login_name
+`lapsed:<subject>`) whose subject IAM holds again is reinstated
+(`forge.Client.Reinstate`); a bar an administrator placed is never lifted. Then
+the forge's signing-in accounts (`forge.Client.Signers`: not admin, not barred,
+keyed on the subject linked to them via `GET /admin/iam`, else a UUID login_name)
+are checked against IAM's directory. Each account the directory leaves out or
+lists as forbidden is confirmed with one `iam_subject` read before it is barred
+(`forge.Client.Bar`). A forbidden subject is barred whatever the count. An absent
+one (IAM deletes outright, and a wrong or re-keyed store reads the same for
+everyone) is barred only while a pass finds at most max(5, a tenth of the
+signers); past it no absent subject is barred. A pass that holds absent subjects,
+or cannot read the directory, pages the on-call once through `o11y_page` (the
+`/v1/o11y/alerts` egress chain), and pages again only after a clean pass
+(`TestALapsedSubjectsAccountIsBarred`, `TestOnlyWhomIAMConfirmsIsBarred`,
+`TestAWrongStoreBarsNobody`, `TestAbsenceWithinTheCapIsBarred`, `TestAReinstatedSubjectsBarIsLifted`,
+`TestTheLinkedSubjectIsSwept`, `TestARefusingPassPagesOnce`).
+
 **There is no cache to bound.** `GIT_CACHE_BYTES` and the release of idle linked
 directories are gone with the directories: the copy is the bucket's. What a replica
 remembers is when it last asked each host (`cache`, 30 s). A row linked to another

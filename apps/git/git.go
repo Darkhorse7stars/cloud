@@ -272,6 +272,8 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 			}
 		})
 	}
+	// Bar the forge accounts whose IAM subject is deleted or forbidden (lapse.go).
+	s.State.vault.sweeping.Go(func() { runLapse(s, life) })
 	registerLifecycleReactors()
 	// Install the outbound-mirror controller so the universal sync engine's git
 	// provider can ensure/remove a repo's mirror target through the SAME store the

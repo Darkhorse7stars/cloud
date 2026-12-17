@@ -21,6 +21,7 @@ const App = "o11y"
 // plane_registry_test.go.
 var Ops = []string{
 	client.O11yAlerts,
+	client.O11yPage,
 }
 
 // O11yAlerts the platform's firing alerts.
@@ -28,4 +29,11 @@ var Ops = []string{
 // Calls client.O11yAlerts on o11y over the peer plane.
 func O11yAlerts(ctx context.Context) (*client.Firing, error) {
 	return plane.Call[struct{}, client.Firing](ctx, App, client.O11yAlerts, &struct{}{})
+}
+
+// O11yPage carry one line to the on-call.
+//
+// Calls client.O11yPage on o11y over the peer plane.
+func O11yPage(ctx context.Context, in *client.Page) (*client.Paged, error) {
+	return plane.Call[client.Page, client.Paged](ctx, App, client.O11yPage, in)
 }

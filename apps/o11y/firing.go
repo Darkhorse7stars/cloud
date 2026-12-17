@@ -16,6 +16,7 @@ package o11y
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	amalert "github.com/prometheus/alertmanager/api/v2/restapi/operations/alert"
 	"zap-proto.io/zip"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/env"
@@ -36,6 +38,33 @@ func exposeFiring() {
 	cloud.Plane().Post("/o11y/alerts", planeAlerts,
 		zip.WithOperationID(client.O11yAlerts),
 		zip.WithSummary("The platform's firing alerts"))
+	cloud.Plane().Post("/o11y/page", planePage,
+		zip.WithOperationID(client.O11yPage),
+		zip.WithSummary("Carry one line to the on-call"))
+}
+
+// planePage carries in.Text to the on-call on the chain an alert takes
+// (announce), records it in the replay ring, and names the egress that carried
+// it. The platform alone may ask. A line no egress carried is 503.
+func planePage(ctx context.Context, in *client.Page) (*client.Paged, error) {
+	if cloud.Who(ctx).Org != authz.AdminOrg {
+		return nil, zip.ErrForbidden("page: the platform pages")
+	}
+	text := strings.TrimSpace(in.Text)
+	if text == "" {
+		return nil, zip.ErrBadRequest("page: no text")
+	}
+	via, failures := announce(ctx, text)
+	for _, f := range failures {
+		record(fmt.Sprintf("ALERT-EGRESS-FAILED egress=%s receiver=page err=%v", f.egress, f.err))
+	}
+	if via == "" {
+		why := reason(failures)
+		record(fmt.Sprintf("ALERT-UNDELIVERED receiver=page alerts=1 :: %s", why))
+		return nil, zip.Errorf(http.StatusServiceUnavailable, "page: undelivered: %s", why)
+	}
+	record(fmt.Sprintf("ALERT-DELIVERED via=%s receiver=page alerts=1", via))
+	return &client.Paged{Via: via}, nil
 }
 
 // planeAlerts answers what the platform's own ruler holds firing: the active alerts

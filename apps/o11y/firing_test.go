@@ -16,6 +16,8 @@ package o11y
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,5 +84,35 @@ func TestPlaneAlertsIsSuperAdminOnlyAndNeverEmptyByDefault(t *testing.T) {
 	got, err := planeAlerts(super, &cloud.Unit{})
 	if err == nil || got != nil {
 		t.Fatalf("with no ruler a SuperAdmin got %+v, %v; want a refusal, not an empty list", got, err)
+	}
+}
+
+// THE PLATFORM PAGES, AND AN UNCARRIED PAGE IS AN ERROR: a caller in any other
+// org is refused, a page no egress carries is 503 rather than an answer, and
+// one an egress carries names it.
+func TestPlanePageIsThePlatformsAndSaysWhetherItLanded(t *testing.T) {
+	page := &client.Page{Text: "git: forge accounts stay able to sign in"}
+	var heard []string
+	swapEgress(t, egress{name: "webhook", send: func(_ context.Context, text string) error {
+		heard = append(heard, text)
+		return nil
+	}})
+	member := zip.WithCaller(context.Background(), zip.Caller{User: "eve", Org: "acme", Admin: true})
+	if _, err := planePage(member, page); err == nil || len(heard) != 0 {
+		t.Fatalf("an org member paged the on-call: %v, heard %v", err, heard)
+	}
+	platform := zip.WithCaller(context.Background(), zip.Caller{Org: "admin"})
+	got, err := planePage(platform, page)
+	if err != nil || got == nil || got.Via != "webhook" || len(heard) != 1 || heard[0] != page.Text {
+		t.Fatalf("carried: %+v, %v, heard %v", got, err, heard)
+	}
+
+	swapEgress(t, egress{name: "webhook", send: func(context.Context, string) error { return errors.New("refused") }})
+	if got, err := planePage(platform, page); err == nil || got != nil || !strings.Contains(err.Error(), "undelivered") {
+		t.Fatalf("uncarried: %+v, %v; want undelivered", got, err)
+	}
+	swapEgress(t)
+	if got, err := planePage(platform, page); err == nil || got != nil {
+		t.Fatalf("no egress: %+v, %v; want undelivered", got, err)
 	}
 }
