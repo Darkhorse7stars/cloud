@@ -303,6 +303,9 @@ func Shared(ns namespace.Namespace, subsystem string) (*sql.DB, string, error) {
 	if err := s.ensure(schema, ns, subsystem); err != nil {
 		return nil, "", fmt.Errorf("make the schema for %s/%s: %w", ns, subsystem, err)
 	}
+	if s.remote {
+		return remoteShared(schema), schema, nil
+	}
 	return s.shared.DB(), schema, nil
 }
 

@@ -122,6 +122,9 @@ func fileExists(path string) bool {
 func (s *server) state(ctx context.Context, schema string) (state string, failed int64, err error) {
 	ctx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()
+	if s.remote {
+		return remoteState(ctx, schema)
+	}
 	err = s.admin.QueryRowContext(ctx, `SELECT state, failed FROM `+registry+` WHERE schema = $1`, schema).Scan(&state, &failed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", 0, nil

@@ -155,6 +155,9 @@ func (s *server) moveHeld(ctx context.Context, schema string) (bool, error) {
 // hanzo-sql as it is long. A move a request asks for does not wait for it. The release
 // func gives it back.
 func Slot(ctx context.Context) (release func(), err error) {
+	if inSession() {
+		return nil, errHostMoves
+	}
 	s, err := serverOf(DSN())
 	if err != nil {
 		return nil, err
@@ -188,6 +191,9 @@ func Move(ctx context.Context, log luxlog.Logger, ns namespace.Namespace, subsys
 // how, when set, opens each side itself (see [shape]) in place of open.
 func move(ctx context.Context, log luxlog.Logger, ns namespace.Namespace, subsystem, dir, legacy string, open func(*sql.DB) (io.Closer, error), on *Online, how *shape) (Report, error) {
 	var rep Report
+	if inSession() {
+		return rep, errHostMoves
+	}
 	dsn := DSN()
 	if dsn == "" {
 		return rep, fmt.Errorf("postgres: %s is not set, so there is nowhere to move %s/%s to", Env, ns, subsystem)
@@ -577,6 +583,9 @@ type shape struct {
 // every table is read back and held to the file's row count and checksum before the
 // registry says moved.
 func MoveFile(ctx context.Context, log luxlog.Logger, ns namespace.Namespace, subsystem string, f Files) (Report, error) {
+	if inSession() {
+		return Report{}, errHostMoves
+	}
 	var rep Report
 	if DSN() == "" {
 		return rep, fmt.Errorf("postgres: %s is not set, so there is nowhere to move %s/%s to", Env, ns, subsystem)
@@ -612,6 +621,9 @@ func MoveFile(ctx context.Context, log luxlog.Logger, ns namespace.Namespace, su
 // schema since it was moved, because what was is not carried back to the file. It
 // takes the store's move lock, so it cannot run beside a move.
 func Revert(ctx context.Context, ns namespace.Namespace, subsystem string) error {
+	if inSession() {
+		return errHostMoves
+	}
 	if DSN() == "" {
 		return nil
 	}

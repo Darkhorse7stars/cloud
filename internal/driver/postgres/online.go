@@ -49,6 +49,9 @@ var freezeBound = 2 * time.Minute
 // migration included, run on the schema to make its tables; the handle is the store's
 // to close. The errors are [Move]'s.
 func MoveOnline(ctx context.Context, log luxlog.Logger, ns namespace.Namespace, subsystem, dir string, open func(*sql.DB) (io.Closer, error), on Online) (Report, error) {
+	if inSession() {
+		return Report{}, errHostMoves
+	}
 	return move(ctx, log, ns, subsystem, dir, "", open, &on, nil)
 }
 

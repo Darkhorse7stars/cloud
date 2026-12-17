@@ -2,7 +2,11 @@ package session
 
 import (
 	"context"
+	"errors"
 	"net"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -73,4 +77,17 @@ func (c *Conn) Close() error {
 		m.fail(ErrClosed)
 	}
 	return nil
+}
+
+// SocketName is the host's session socket inside the runtime directory.
+const SocketName = "session.sock"
+
+// DialRuntime names the host's session socket in the runtime directory every child is
+// started with (ZIP_RUNTIME_DIR), or reports that this process has no host.
+func DialRuntime() (*Conn, error) {
+	dir := strings.TrimSpace(os.Getenv("ZIP_RUNTIME_DIR"))
+	if dir == "" {
+		return nil, errors.New("session: no runtime directory, so no host to reach")
+	}
+	return Dial(filepath.Join(dir, SocketName)), nil
 }

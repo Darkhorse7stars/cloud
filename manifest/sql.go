@@ -308,20 +308,43 @@ func SQLOwners() []string {
 	return out
 }
 
-// sqlEnv is the CLOUD_SQL_CONNS this app's child is started with, or nothing when the
-// deployment keeps no stores on hanzo-sql.
-func (a App) sqlEnv() []string {
-	if strings.TrimSpace(os.Getenv(sqlDSNEnv)) == "" {
-		return nil
-	}
+// SQLShare is the most connections to hanzo-sql the named app's child may hold at once:
+// an equal part of the replica's budget for an app that opens stores, one for any other.
+// The host's SQL service enforces it, and the child is told it through its environment.
+func SQLShare(app string) int {
 	total := sqlConnsDefault
 	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(sqlConnsEnv))); err == nil && n > 0 {
 		total = n
 	}
 	owners := SQLOwners()
-	share := 1
-	if slices.Contains(owners, a.Name) {
-		share = max(sqlShareFloor, total/len(owners))
+	if slices.Contains(owners, app) {
+		return max(sqlShareFloor, total/len(owners))
 	}
-	return []string{sqlConnsEnv + "=" + strconv.Itoa(share)}
+	return 1
+}
+
+// SQLOwned is the subsystems whose stores the named app opens, sorted.
+func SQLOwned(app string) []string {
+	var out []string
+	for sub, owner := range SQLStores {
+		if owner == app {
+			out = append(out, sub)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// sqlMarker stands for the server's address in a child's environment. A child holds no
+// credential and dials nothing: every statement goes to the host over the session, and
+// the variable only says that stores live on hanzo-sql.
+const sqlMarker = "postgres://session@localhost/session?sslmode=disable"
+
+// sqlEnv is what this app's child is started with to reach hanzo-sql, or nothing when
+// the deployment keeps no stores on hanzo-sql.
+func (a App) sqlEnv() []string {
+	if strings.TrimSpace(os.Getenv(sqlDSNEnv)) == "" {
+		return nil
+	}
+	return []string{sqlDSNEnv + "=" + sqlMarker, sqlConnsEnv + "=" + strconv.Itoa(SQLShare(a.Name))}
 }

@@ -99,6 +99,9 @@ func (nopCloser) Close() error { return nil }
 // runs one dialect over its two databases). Nothing registers it and nothing lives
 // beyond drop.
 func Scratch(ctx context.Context) (Host, func(), error) {
+	if inSession() {
+		return nil, nil, errHostMoves
+	}
 	dsn := DSN()
 	if dsn == "" {
 		return nil, nil, errors.New("postgres: " + Env + " is not set, so there is no schema to make")
