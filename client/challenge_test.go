@@ -242,3 +242,40 @@ func TestAnExpiredBearerAtTheEdgeIsInvalidToken(t *testing.T) {
 		t.Errorf("the plane answered an expired bearer %d %s, want 200", code, body)
 	}
 }
+
+// Regression for hanzoai/cloud#148: per MCP Streamable HTTP (2025-11-25), a
+// stateless JSON-response server that does not offer standalone SSE or session
+// termination must answer GET and DELETE on /v1/mcp with 405 Method Not Allowed
+// and Allow: POST rather than 404 or fallback HTML.
+func TestStreamableHTTPMethodsRequirePost(t *testing.T) {
+	app := zip.New(zip.Config{DisableStartupMessage: true, MCP: zip.MCPConfig{Disabled: true}})
+	client.Use(app, manifest.MCPPath, nil, nowhere)
+
+	for _, tc := range []struct {
+		method string
+		accept string
+	}{
+		{http.MethodGet, "text/event-stream"},
+		{http.MethodDelete, "application/json"},
+	} {
+		req, err := http.NewRequest(tc.method, "http://cloud"+manifest.MCPPath, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.accept != "" {
+			req.Header.Set("Accept", tc.accept)
+		}
+		resp, err := app.Test(req, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusMethodNotAllowed {
+			t.Errorf("%s %s = %d (%s), want 405 Method Not Allowed", tc.method, manifest.MCPPath, resp.StatusCode, b)
+		}
+		if allow := resp.Header.Get("Allow"); !strings.Contains(allow, http.MethodPost) {
+			t.Errorf("%s %s Allow = %q, want POST", tc.method, manifest.MCPPath, allow)
+		}
+	}
+}
