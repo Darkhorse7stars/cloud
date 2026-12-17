@@ -219,7 +219,9 @@ func TestDevBootstrapStandsUpWorkingEncryptedIAM(t *testing.T) {
 		t.Fatalf("local dev auth/methods = %+v, want code=false with default auth enabled", got)
 	}
 
-	// Prove pure email signup (no email code) and Web3 nonce work out of the box.
+	// Prove a signup is refused without the code that proves its address — every account
+	// holds one, and a deployment with no transport cannot deliver it — and that the Web3
+	// nonce works out of the box.
 	var randBuf [8]byte
 	_, _ = rand.Read(randBuf[:])
 	payload := map[string]string{
@@ -238,8 +240,8 @@ func TestDevBootstrapStandsUpWorkingEncryptedIAM(t *testing.T) {
 	}
 	sRaw, _ := io.ReadAll(sResp.Body)
 	_ = sResp.Body.Close()
-	if sResp.StatusCode != http.StatusOK || !bytes.Contains(sRaw, []byte(`"status":"ok"`)) {
-		t.Fatalf("password signup without SMTP/Twilio failed: HTTP %d %s", sResp.StatusCode, string(sRaw))
+	if sResp.StatusCode != http.StatusBadRequest || !bytes.Contains(sRaw, []byte("the code sent to the email address is required")) {
+		t.Fatalf("password signup with no code: HTTP %d %s, want 400 asking for the code", sResp.StatusCode, string(sRaw))
 	}
 	// Prove Web3 wallet nonce endpoint works out of the box.
 	wResp, err := app2.Test(httptest.NewRequest(http.MethodGet, "/v1/iam/web3/nonce?chain=evm", nil),

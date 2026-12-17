@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -29,8 +30,39 @@ import (
 	"hanzo.ai/iam/pkg/model"
 	"hanzo.ai/iam/pkg/schema"
 	iamstore "hanzo.ai/iam/pkg/store"
+	iamserver "hanzo.ai/iam/server"
 	"hanzo.ai/orm"
 )
+
+// outbox records what IAM was asked to deliver, so a test can read the code a first-seen
+// wallet must present with its address.
+type outbox struct{ bodies []string }
+
+func (o *outbox) Send(_ context.Context, m iamserver.Message) error {
+	o.bodies = append(o.bodies, m.Body)
+	return nil
+}
+
+var sixDigits = regexp.MustCompile(`\d{6}`)
+
+// proven mails a code to address through IAM's own code endpoint and answers it: a wallet
+// that signs in for the first time proves an address in the same request.
+func proven(t *testing.T, app *zip.App, sent *outbox, address string) string {
+	t.Helper()
+	form := url.Values{"dest": {address}, "type": {"email"}, "applicationId": {"admin/hanzo-pay"}}
+	if code, raw := doIAMReq(t, app, http.MethodPost, "/v1/iam/verification-codes", form.Encode(),
+		map[string]string{"Content-Type": "application/x-www-form-urlencoded"}); code != http.StatusOK {
+		t.Fatalf("send a code to %s: %d %s", address, code, raw)
+	}
+	if len(sent.bodies) == 0 {
+		t.Fatal("no code was delivered")
+	}
+	digits := sixDigits.FindString(sent.bodies[len(sent.bodies)-1])
+	if digits == "" {
+		t.Fatalf("no code in %q", sent.bodies[len(sent.bodies)-1])
+	}
+	return digits
+}
 
 func setupWeb3IAMApp(t *testing.T) *zip.App {
 	t.Helper()
@@ -165,6 +197,9 @@ func buildChallengeMsg(t *testing.T, chain wc.Chain, addr string, env nonceEnvel
 
 func TestWeb3WalletLoginSameOrgPKCEAndDomainBinding(t *testing.T) {
 	app := setupWeb3IAMApp(t)
+	sent := &outbox{}
+	iamserver.BindSender(sent)
+	t.Cleanup(func() { iamserver.BindSender(nil) })
 
 	// Verify GET /v1/iam/auth/methods advertises web3: true and signup: true for hanzo-pay!
 	mCode, rawMethods := doIAMReq(t, app, http.MethodGet,
@@ -232,6 +267,8 @@ func TestWeb3WalletLoginSameOrgPKCEAndDomainBinding(t *testing.T) {
 		"address":   checksumAddr,
 		"message":   msg1,
 		"signature": sig1,
+		"email":     "payer@example.com",
+		"code":      proven(t, app, sent, "payer@example.com"),
 	})
 	code, rawVerify1 := doIAMReq(t, app, http.MethodPost,
 		"/v1/iam/web3/verify?"+verifyQuery.Encode(),
@@ -414,6 +451,8 @@ func TestWeb3WalletLoginSameOrgPKCEAndDomainBinding(t *testing.T) {
 		"redirect_uri":          "https://hanzo.app/auth/callback",
 		"code_challenge":        challenge,
 		"code_challenge_method": "S256",
+		"email":                 "sol@example.com",
+		"code":                  proven(t, app, sent, "sol@example.com"),
 	})
 	_, rawSolVerify := doIAMReq(t, app, http.MethodPost, "/v1/iam/web3/verify", string(solVerifyBody),
 		map[string]string{"Content-Type": "application/json", "Origin": "https://hanzo.app"})

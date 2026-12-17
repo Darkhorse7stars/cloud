@@ -18,7 +18,7 @@ const opSub = "6f6f6f6f-0000-4000-8000-000000000006"
 
 func TestRolesAdmitASuperAdminAssumedIntoTheOrg(t *testing.T) {
 	db := rolesStore(t)
-	seatUser(t, db, opSub, "admin", "op", false, false)
+	seatUser(t, db, opSub, "admin", "op", true, false)
 	// The boundary renders an assumed token as Admin (the SuperAdmin rule) and
 	// OrgAdmin (the role its signed `orgs` names for the acting org).
 	got := askFull(t, zip.Caller{User: opSub, Org: "client", Admin: true, OrgAdmin: true})
@@ -29,7 +29,7 @@ func TestRolesAdmitASuperAdminAssumedIntoTheOrg(t *testing.T) {
 
 func TestRolesRefuseASuperAdminWhoDidNotAssume(t *testing.T) {
 	db := rolesStore(t)
-	seatUser(t, db, opSub, "admin", "op", false, false)
+	seatUser(t, db, opSub, "admin", "op", true, false)
 	// Naming the org in a header moves the acting org and leaves the token's
 	// `orgs` without it, so OrgAdmin is false.
 	if got := askFull(t, zip.Caller{User: opSub, Org: "client", Admin: true}); len(got.Roles) != 0 || got.Admin {
@@ -39,7 +39,7 @@ func TestRolesRefuseASuperAdminWhoDidNotAssume(t *testing.T) {
 
 func TestRolesGiveNoSupportToARepointedCall(t *testing.T) {
 	db := rolesStore(t)
-	seatUser(t, db, opSub, "admin", "op", false, false)
+	seatUser(t, db, opSub, "admin", "op", true, false)
 	who := zip.Caller{User: opSub, Org: "client", Admin: true, OrgAdmin: true, ActedBy: "someone"}
 	if got := askFull(t, who); len(got.Roles) != 0 || got.Admin {
 		t.Fatalf("a call re-pointed into client holds %v admin=%v, want nothing", got.Roles, got.Admin)
@@ -59,7 +59,7 @@ func TestRolesKeepAnOrgAdminInTheirOwnOrg(t *testing.T) {
 // still carry says.
 func TestRolesRefuseAForbiddenSuperAdminCarryingAnAssume(t *testing.T) {
 	db := rolesStore(t)
-	seatUser(t, db, opSub, "admin", "op", false, true)
+	seatUser(t, db, opSub, "admin", "op", true, true)
 	if got := askFull(t, zip.Caller{User: opSub, Org: "client", Admin: true, OrgAdmin: true}); len(got.Roles) != 0 || got.Admin {
 		t.Fatalf("a forbidden SuperAdmin's assumed token holds %v admin=%v in client, want nothing", got.Roles, got.Admin)
 	}

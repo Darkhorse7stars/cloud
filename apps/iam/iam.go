@@ -274,6 +274,9 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// The beta site gate: bind the flag source IAM cannot import. With no flags
 	// app reachable the gate still answers, and IAM takes the error as a refusal.
 	bindBetaGate()
+	// The books IAM cannot read: a stranded account is founded its org only once the
+	// ledger holds nothing for it.
+	bindLedger()
 	iamserver.SetIdentifierAdmit(admitIdentifier)
 
 	// Seed is NON-FATAL: new-only + idempotent config bootstrap (orgs/apps/providers/
