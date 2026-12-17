@@ -26,6 +26,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -1107,6 +1108,21 @@ func handleViewFile(ctx context.Context, tx *sql.Tx, linkID, documentID string, 
 	resp, err := handleDocumentFile(ctx, tx, documentID)
 	if err != nil || resp.Status != http.StatusOK {
 		return resp, err
+	}
+	// The link's own terms travel with the file reference to the thing that streams it, so
+	// they decide what bytes leave rather than what a page shows: a link that does not
+	// allow downloads serves nothing that can only be downloaded, and a watermarked link
+	// serves each reader their own stamped copy.
+	var ref map[string]any
+	if err := json.Unmarshal(resp.Body, &ref); err != nil {
+		return nil, err
+	}
+	ref["noDownload"] = r.allowDownload == 0
+	if r.enableWatermark != 0 {
+		ref["watermark"] = stampWords(email, linkID, time.Now())
+	}
+	if resp, err = jsonResp(http.StatusOK, ref); err != nil {
+		return nil, err
 	}
 	// A read is recorded when it first serves a byte of the document in this session,
 	// whatever range it asked for, so a viewer that fetches a PDF in ranges leaves
