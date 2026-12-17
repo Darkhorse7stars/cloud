@@ -303,7 +303,7 @@ func run(addr, zapAddr string) (runErr error) {
 	// which is BEFORE its hooks have stopped the children, so a host that
 	// returned there exited under them — and on macOS, which has no Pdeathsig,
 	// every child outlived it holding its ports.
-	halt := haltOnce(app.Logger(), func(string, error) {
+	halt := haltOnce(app.Logger(), func(reason string, _ error) {
 		stopHost()
 		// Flip readiness BEFORE tearing anything down, so /readyz tells the
 		// truth for whatever window remains. The host cannot call
@@ -318,6 +318,15 @@ func run(addr, zapAddr string) (runErr error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		co.Leave(ctx)
 		cancel()
+		// Keep accepting while the edge finds out. It learns this host left by
+		// polling /readyz (hanzo-ingress: every 2s, 1s timeout) or by endpoint
+		// removal reaching kube-proxy, and until then it still sends requests;
+		// closing the listener inside that gap refuses connections sent in good
+		// faith. A host that was never serving has nobody to wait for.
+		if wait := lingers(reason); wait > 0 {
+			app.Logger().Info("draining: NotReady, still serving", "grace", wait)
+			time.Sleep(wait)
+		}
 		shutdown(app, shutdownGrace)
 	})
 	returnReason := "run_return"
@@ -753,6 +762,24 @@ func waitBound(ctx context.Context, addr string) error {
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
+}
+
+// drainGrace is how long a host that was asked to stop stays up and NotReady before its
+// listener closes: three polls of the slowest edge (hanzo-ingress asks /readyz every 2s
+// with a 1s timeout), and past the few seconds an endpoint removal takes to reach a
+// kube-proxy. It sits inside the pod's termination grace, ahead of shutdownGrace and the
+// 20s a child is given.
+const drainGrace = 6 * time.Second
+
+// lingers is how long halt keeps the listener open after readiness flips: drainGrace for a
+// host that was serving when it was told to stop (a signal, a lost deployment), nothing for
+// one that never served (a boot that failed, a listener that returned).
+func lingers(reason string) time.Duration {
+	switch reason {
+	case "boot_failure", "run_return", "unspecified":
+		return 0
+	}
+	return drainGrace
 }
 
 // shutdownGrace bounds how long shutdown waits for the requests in flight. The
