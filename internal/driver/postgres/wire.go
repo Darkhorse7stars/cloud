@@ -21,30 +21,30 @@ import (
 
 // Ops a child sends.
 const (
-	opConn      byte = iota + 1 // open: a connection of kind n for the schema in text
-	opExec                      // text is the statement, blob its arguments
-	opQuery                     // text is the statement, blob its arguments
-	opBegin                     // n is the isolation level, blob[0] is 1 for read-only
-	opCommit                    //
-	opRollback                  //
-	opCancel                    // seq names the request to stop
-	opEnsure                    // text is "namespace\x00subsystem"
-	opState                     // text is "namespace\x00subsystem"
-	opExists                    // text is "namespace\x00subsystem"
-	opStores                    // text is the subsystem
-	opSubsystems                // text is the namespace
-	opLease                     // text is "namespace\x00subsystem\x00holder", n the ttl in seconds
-	opUnlease                   // text is the holder
+	opConn       byte = iota + 1 // open: a connection of kind n for the schema in text
+	opExec                       // text is the statement, blob its arguments
+	opQuery                      // text is the statement, blob its arguments
+	opBegin                      // n is the isolation level, blob[0] is 1 for read-only
+	opCommit                     //
+	opRollback                   //
+	opCancel                     // seq names the request to stop
+	opEnsure                     // text is "namespace\x00subsystem"
+	opState                      // text is "namespace\x00subsystem"
+	opExists                     // text is "namespace\x00subsystem"
+	opStores                     // text is the subsystem
+	opSubsystems                 // text is the namespace
+	opLease                      // text is "namespace\x00subsystem\x00holder", n the ttl in seconds
+	opUnlease                    // text is the holder
 )
 
 // Ops the host answers with.
 const (
-	opOK     byte = iota + 64 // n is a result (rows affected, a flag, a count)
-	opErr                     // text is "SQLSTATE\x00message"
-	opCols                    // blob is the column names and type names
-	opRows                    // n rows, blob their values
-	opDone                    //
-	opNames                   // blob is a list of strings
+	opOK    byte = iota + 64 // n is a result (rows affected, a flag, a count)
+	opErr                    // text is "SQLSTATE\x00message"
+	opCols                   // blob is the column names and type names
+	opRows                   // n rows, blob their values
+	opDone                   //
+	opNames                  // blob is a list of strings
 )
 
 // connection kinds

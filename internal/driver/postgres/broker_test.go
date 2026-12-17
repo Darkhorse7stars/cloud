@@ -196,10 +196,10 @@ func newFleet(t *testing.T) *fleet {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	f := &fleet{dir: dir, apps: map[int]string{}}
-	f.srv = session.NewServer(session.Config{Identify: func(pid int) (string, error) {
+	f.srv = session.NewServer(session.Config{Identify: func(c session.Cred) (string, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if a, ok := f.apps[pid]; ok {
+		if a, ok := f.apps[c.PID]; ok {
 			return a, nil
 		}
 		return "", errors.New("not a child")
@@ -340,3 +340,17 @@ func TestAnUnknownProcessReachesNothing(t *testing.T) {
 	}
 	_ = locus.Env
 }
+
+type fleetHost struct{ f *fleet }
+
+func (h fleetHost) env() []string {
+	return []string{"ZIP_RUNTIME_DIR=" + h.f.dir, "CLOUD_SQL_DSN=postgres://session@localhost/session?sslmode=disable"}
+}
+
+func (h fleetHost) register(pid int, app string) {
+	h.f.mu.Lock()
+	h.f.apps[pid] = app
+	h.f.mu.Unlock()
+}
+
+func init() { makeBenchHost = func(t *testing.T) benchHost { return fleetHost{newFleet(t)} } }

@@ -1,0 +1,187 @@
+package postgres_test
+
+import (
+	"bufio"
+	"database/sql"
+	"fmt"
+	"os"
+	"os/exec"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"hanzo.ai/cloud/internal/sqltest"
+	"hanzo.ai/cloud/sdk/locus"
+	"hanzo.ai/namespace"
+)
+
+// benchHost is what a benchmark child is started under: how its environment names the
+// server and how the host learns who it is. It is nil when the child dials for itself.
+type benchHost interface {
+	env() []string
+	register(pid int, app string)
+}
+
+var makeBenchHost func(t *testing.T) benchHost
+
+const benchHold = 8 * time.Second
+
+// TestSessionBenchChild is one child of the benchmark: it opens a store, runs its first
+// query, times a thousand more and holds what it has.
+func TestSessionBenchChild(t *testing.T) {
+	if os.Getenv("SQL_BENCH_CHILD") == "" {
+		t.Skip("run by TestBenchSixtyChildren")
+	}
+	dir := t.TempDir()
+	began := time.Now()
+	db, err := locus.Open(namespace.MustOrg("acme"), "flags", dir)
+	if err != nil {
+		fmt.Println("FAIL", err)
+		os.Exit(1)
+	}
+	var one int
+	if err := db.QueryRow(`SELECT id FROM thing WHERE id = $1`, 1).Scan(&one); err != nil {
+		fmt.Println("FAIL", err)
+		os.Exit(1)
+	}
+	fmt.Println("FIRST", time.Since(began).Microseconds())
+	lat := make([]int64, 0, 1000)
+	for i := 0; i < 1000; i++ {
+		s := time.Now()
+		if err := db.QueryRow(`SELECT id FROM thing WHERE id = $1`, 1).Scan(&one); err != nil {
+			fmt.Println("FAIL", err)
+			os.Exit(1)
+		}
+		lat = append(lat, time.Since(s).Microseconds())
+	}
+	sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
+	fmt.Println("P50", lat[len(lat)/2])
+	fmt.Println("P99", lat[len(lat)*99/100])
+	fmt.Println("READY")
+	time.Sleep(benchHold)
+}
+
+func TestBenchSixtyChildren(t *testing.T) {
+	if os.Getenv("SQL_BENCH") == "" {
+		t.Skip("set SQL_BENCH=1")
+	}
+	dsn := sqltest.Server(t)
+	db, err := locus.Open(namespace.MustOrg("acme"), "flags", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE thing (id BIGINT PRIMARY KEY)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO thing VALUES (1)`); err != nil {
+		t.Fatal(err)
+	}
+	admin, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = admin.Close() }()
+	backends := func() int {
+		var n int
+		_ = admin.QueryRow(`SELECT COUNT(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'`).Scan(&n)
+		return n
+	}
+	before := backends()
+
+	var host benchHost
+	if makeBenchHost != nil {
+		host = makeBenchHost(t)
+	}
+	n := 60
+	if v, err := strconv.Atoi(os.Getenv("SQL_BENCH_N")); err == nil {
+		n = v
+	}
+	type result struct{ first, p50, p99 int64 }
+	var (
+		mu      sync.Mutex
+		results []result
+		ready   sync.WaitGroup
+		done    sync.WaitGroup
+	)
+	for i := 0; i < n; i++ {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestSessionBenchChild$", "-test.timeout=5m")
+		env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.Getenv("TMPDIR"),
+			"SQL_BENCH_CHILD=1", "CLOUD_ENV=test", "CLOUD_SQL_CONNS=4", "ZIP_ADDR=/unused.sock"}
+		if host != nil {
+			env = append(env, host.env()...)
+		} else {
+			env = append(env, "CLOUD_SQL_DSN="+os.Getenv(locus.Env), "CLOUD_SQL_DIAL_TIMEOUT=30s")
+		}
+		cmd.Env = env
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if host != nil {
+			host.register(cmd.Process.Pid, "flag")
+		}
+		ready.Add(1)
+		done.Add(1)
+		go func() {
+			defer done.Done()
+			var r result
+			signalled := false
+			sc := bufio.NewScanner(out)
+			for sc.Scan() {
+				f := strings.Fields(sc.Text())
+				if len(f) == 0 {
+					continue
+				}
+				v := int64(0)
+				if len(f) > 1 {
+					v, _ = strconv.ParseInt(f[1], 10, 64)
+				}
+				switch f[0] {
+				case "FIRST":
+					r.first = v
+				case "P50":
+					r.p50 = v
+				case "P99":
+					r.p99 = v
+				case "FAIL":
+					t.Error(sc.Text())
+				case "READY":
+					mu.Lock()
+					results = append(results, r)
+					mu.Unlock()
+					ready.Done()
+					signalled = true
+				}
+			}
+			if !signalled {
+				ready.Done()
+			}
+			_ = cmd.Wait()
+		}()
+	}
+	ready.Wait()
+	atReady := backends()
+	time.Sleep(3 * time.Second)
+	later := backends()
+	done.Wait()
+
+	pct := func(f func(result) int64, q int) int64 {
+		xs := make([]int64, len(results))
+		for i, r := range results {
+			xs[i] = f(r)
+		}
+		sort.Slice(xs, func(i, j int) bool { return xs[i] < xs[j] })
+		return xs[min(len(xs)-1, len(xs)*q/100)]
+	}
+	t.Logf("BENCH children=%d first_query_us p50=%d p95=%d max=%d | query_us p50(median child)=%d p99(median child)=%d p99(worst child)=%d | backends before=%d at_ready=%d 3s_later=%d",
+		len(results),
+		pct(func(r result) int64 { return r.first }, 50), pct(func(r result) int64 { return r.first }, 95), pct(func(r result) int64 { return r.first }, 100),
+		pct(func(r result) int64 { return r.p50 }, 50), pct(func(r result) int64 { return r.p99 }, 50), pct(func(r result) int64 { return r.p99 }, 100),
+		before, atReady, later)
+}

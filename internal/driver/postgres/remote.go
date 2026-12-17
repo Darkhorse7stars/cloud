@@ -173,7 +173,9 @@ func (c *remoteConn) Close() error {
 	return nil
 }
 
-func (c *remoteConn) Begin() (driver.Tx, error) { return c.BeginTx(context.Background(), driver.TxOptions{}) }
+func (c *remoteConn) Begin() (driver.Tx, error) {
+	return c.BeginTx(context.Background(), driver.TxOptions{})
+}
 
 func (c *remoteConn) BeginTx(ctx context.Context, o driver.TxOptions) (driver.Tx, error) {
 	m := msg{op: opBegin, n: int64(o.Isolation)}

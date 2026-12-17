@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"time"
@@ -15,16 +16,29 @@ type Peer struct {
 	PID int
 }
 
+// Cred is what the kernel says about the process on the other end of the socket: its id
+// and when it started. The start time is what tells a process from an earlier one that
+// had the same id.
+type Cred struct {
+	PID   int
+	Start time.Time
+}
+
 // Handler serves one stream. It returns when the exchange is over; the stream is closed
 // for it if it has not been.
 type Handler func(ctx context.Context, p Peer, open []byte, st *Stream)
 
 // Config is the host's side.
 type Config struct {
-	// Identify names the app running as process pid. It is retried for IdentifyWait,
-	// because a child may connect before the host has recorded its process.
-	Identify     func(pid int) (string, error)
+	// Identify names the app the host started as the process c, or refuses it. It is
+	// retried for IdentifyWait, because a child may connect before the host has recorded
+	// its process. It must check c.Start against when the host started that process, so
+	// that a process which reuses a dead child's id is not that child.
+	Identify     func(c Cred) (string, error)
 	IdentifyWait time.Duration
+	// Refs resolves the request references children present. Without it every stream
+	// that presents one is refused.
+	Refs Refs
 	// MaxStreams bounds the streams one child has open at once (0: unbounded).
 	MaxStreams int
 	Window     int
@@ -36,6 +50,9 @@ type Server struct {
 	cfg Config
 	mu  sync.RWMutex
 	svc map[string]Handler
+
+	cmu   sync.Mutex
+	conns map[string]*mux
 }
 
 // NewServer returns a server with no services.
@@ -49,7 +66,7 @@ func NewServer(cfg Config) *Server {
 	if cfg.IdentifyWait <= 0 {
 		cfg.IdentifyWait = 3 * time.Second
 	}
-	return &Server{cfg: cfg, svc: map[string]Handler{}}
+	return &Server{cfg: cfg, svc: map[string]Handler{}, conns: map[string]*mux{}}
 }
 
 // Handle registers a service.
@@ -70,6 +87,33 @@ func (s *Server) Serve(ln net.Listener) error {
 	}
 }
 
+// ErrNoChild is returned by Open for an app that has no connection to the host.
+var ErrNoChild = errors.New("session: that app is not connected")
+
+// Open starts a host-initiated stream to service on app's connection, for a handler the
+// child registered with Conn.Handle. A child that has reconnected is reached on its new
+// connection; one that has not connected is ErrNoChild.
+func (s *Server) Open(ctx context.Context, app, service string, open []byte) (*Stream, error) {
+	s.cmu.Lock()
+	m := s.conns[app]
+	s.cmu.Unlock()
+	if m == nil {
+		return nil, ErrNoChild
+	}
+	deadline, _ := ctx.Deadline()
+	m.mu.Lock()
+	id := m.next
+	m.next += 2
+	st := m.newStream(id)
+	m.streams[id] = st
+	m.mu.Unlock()
+	if err := m.write(id, kindOpen, 0, openFrame(service, "", deadline, open)); err != nil {
+		m.remove(st)
+		return nil, err
+	}
+	return st, nil
+}
+
 func (s *Server) serve(nc net.Conn) {
 	peer, err := s.identify(nc)
 	if err != nil {
@@ -77,20 +121,52 @@ func (s *Server) serve(nc net.Conn) {
 		return
 	}
 	m := newMux(nc, 2, s.cfg.Window, s.cfg.MaxMessage, s.cfg.MaxStreams)
-	m.accept = func(m *mux, st *Stream, service string, open []byte) {
+	m.accept = func(m *mux, st *Stream, service string, ref Ref, open []byte) {
 		s.mu.RLock()
 		h := s.svc[service]
 		s.mu.RUnlock()
-		defer m.remove(st)
-		defer st.cancel()
-		if h == nil {
-			st.Reset("unknown service " + service)
-			return
+		st.peer = peer
+		if ref != "" {
+			var who Caller
+			var ok bool
+			if s.cfg.Refs != nil {
+				who, ok = s.cfg.Refs.Resolve(peer.App, ref)
+			}
+			if !ok {
+				st.Reset("unknown request reference")
+				m.remove(st)
+				st.cancel()
+				return
+			}
+			st.caller, st.hasWho = who, true
 		}
-		h(st.ctx, peer, open, st)
-		_ = st.Close()
+		serveStream(m, st, h, service, peer, open)
+	}
+	s.cmu.Lock()
+	old := s.conns[peer.App]
+	s.conns[peer.App] = m
+	s.cmu.Unlock()
+	if old != nil {
+		old.fail(ErrClosed) // a child has one connection; the newer replaces it
 	}
 	m.readLoop()
+	s.cmu.Lock()
+	if s.conns[peer.App] == m {
+		delete(s.conns, peer.App)
+	}
+	s.cmu.Unlock()
+}
+
+func serveStream(m *mux, st *Stream, h Handler, service string, peer Peer, open []byte) {
+	defer m.remove(st)
+	defer st.cancel()
+	st.peer = peer
+	if h == nil {
+		st.Reset("unknown service " + service)
+		return
+	}
+	h(st.ctx, peer, open, st)
+	_ = st.Close()
 }
 
 func (s *Server) identify(nc net.Conn) (Peer, error) {
@@ -104,7 +180,13 @@ func (s *Server) identify(nc net.Conn) (Peer, error) {
 	}
 	deadline := time.Now().Add(s.cfg.IdentifyWait)
 	for {
-		app, err := s.cfg.Identify(pid)
+		var app string
+		start, serr := procStart(pid)
+		if serr == nil {
+			app, err = s.cfg.Identify(Cred{PID: pid, Start: start})
+		} else {
+			err = fmt.Errorf("session: process %d: %w", pid, serr)
+		}
 		if err == nil {
 			return Peer{App: app, PID: pid}, nil
 		}

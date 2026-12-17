@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -33,6 +33,11 @@ const (
 // ErrClosed is returned by operations on a connection that has ended.
 var ErrClosed = errors.New("session: connection closed")
 
+// ErrLost is the cause of a stream that ended because its connection did. What the peer
+// had done with the stream's last request is not known, so a caller must not repeat a
+// write on seeing it.
+var ErrLost = errors.New("session: connection lost")
+
 // ResetError is what a stream's other end said when it aborted the stream.
 type ResetError struct{ Reason string }
 
@@ -48,7 +53,7 @@ type mux struct {
 	streams map[uint32]*Stream
 	next    uint32
 	max     int
-	accept  func(m *mux, s *Stream, service string, open []byte)
+	accept  func(m *mux, s *Stream, service string, ref Ref, open []byte)
 	done    chan struct{}
 	once    sync.Once
 	cmu     sync.Mutex
@@ -115,7 +120,7 @@ func (m *mux) fail(err error) {
 		close(m.done)
 		_ = m.conn.Close()
 		for _, s := range all {
-			s.abort(&ResetError{Reason: "connection ended"})
+			s.abort(ErrLost)
 		}
 	})
 }
@@ -218,7 +223,11 @@ func (m *mux) onOpen(id uint32, p []byte) {
 		m.control(id, kindReset, []byte("not accepting streams"))
 		return
 	}
-	service, open, _ := strings.Cut(string(p), "\x00")
+	service, ref, deadline, open, err := parseOpen(p)
+	if err != nil {
+		m.control(id, kindReset, []byte(err.Error()))
+		return
+	}
 	m.mu.Lock()
 	if _, dup := m.streams[id]; dup {
 		m.mu.Unlock()
@@ -231,9 +240,52 @@ func (m *mux) onOpen(id uint32, p []byte) {
 		return
 	}
 	s := m.newStream(id)
+	if !deadline.IsZero() {
+		ctx, cancel := context.WithDeadline(s.ctx, deadline)
+		prev := s.cancel
+		s.ctx, s.cancel = ctx, func() { cancel(); prev() }
+		// A stream whose deadline passes is over for both ends, not only for the handler.
+		context.AfterFunc(ctx, func() {
+			if ctx.Err() == context.DeadlineExceeded {
+				s.Reset("deadline exceeded")
+			}
+		})
+	}
 	m.streams[id] = s
 	m.mu.Unlock()
-	go m.accept(m, s, service, []byte(open))
+	go m.accept(m, s, service, ref, open)
+}
+
+// openFrame is the payload of an open: service, request reference, deadline, and the
+// service's first message.
+func openFrame(service string, ref Ref, deadline time.Time, open []byte) []byte {
+	var dl uint64
+	if !deadline.IsZero() {
+		dl = uint64(deadline.UnixNano())
+	}
+	b := make([]byte, 0, 10+len(service)+len(ref)+len(open))
+	b = append(b, byte(len(service)))
+	b = append(b, service...)
+	b = append(b, byte(len(ref)))
+	b = append(b, ref...)
+	b = binary.BigEndian.AppendUint64(b, dl)
+	return append(b, open...)
+}
+
+func parseOpen(p []byte) (service string, ref Ref, deadline time.Time, open []byte, err error) {
+	bad := errors.New("malformed open")
+	if len(p) < 1 || len(p) < 1+int(p[0])+1 {
+		return "", "", time.Time{}, nil, bad
+	}
+	service, p = string(p[1:1+int(p[0])]), p[1+int(p[0]):]
+	if len(p) < 1+int(p[0])+8 {
+		return "", "", time.Time{}, nil, bad
+	}
+	ref, p = Ref(p[1:1+int(p[0])]), p[1+int(p[0]):]
+	if dl := binary.BigEndian.Uint64(p); dl != 0 {
+		deadline = time.Unix(0, int64(dl))
+	}
+	return service, ref, deadline, p[8:], nil
 }
 
 type inMsg struct {
@@ -248,6 +300,10 @@ type Stream struct {
 	ctx context.Context
 
 	cancel context.CancelFunc
+
+	peer   Peer
+	caller Caller
+	hasWho bool
 
 	mu         sync.Mutex
 	inbox      []inMsg
@@ -449,11 +505,25 @@ func (s *Stream) Close() error {
 // Reset aborts the stream: the peer's Recv and Send fail at once with reason.
 func (s *Stream) Reset(reason string) {
 	s.mu.Lock()
-	already := s.err != nil
+	already := s.err != nil || (s.localShut && s.peerClosed)
 	s.mu.Unlock()
 	if !already {
 		_ = s.m.write(s.id, kindReset, 0, []byte(reason))
 	}
 	s.abort(&ResetError{Reason: reason})
 	s.m.remove(s)
+}
+
+// Peer is the process on the other end of the stream.
+func (s *Stream) Peer() Peer { return s.peer }
+
+// Caller is the tenant and user the stream's request acts for, resolved by the host from
+// the reference the child presented. It is absent for a stream opened with none (a
+// background job), and a service that acts for a tenant must deny when it is.
+func (s *Stream) Caller() (Caller, bool) { return s.caller, s.hasWho }
+
+// Bind resets the stream when ctx ends, so a cancelled call stops work at the peer. The
+// returned function stops the watch.
+func (s *Stream) Bind(ctx context.Context) (stop func() bool) {
+	return context.AfterFunc(ctx, func() { s.Reset(context.Cause(ctx).Error()) })
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"hanzo.ai/cloud/internal/driver/postgres"
 	"hanzo.ai/cloud/internal/session"
@@ -42,7 +43,7 @@ func startSession(ctx context.Context, app *zip.App) error {
 		return err
 	}
 	srv := session.NewServer(session.Config{
-		Identify:   func(pid int) (string, error) { return childOf(app, pid) },
+		Identify:   func(c session.Cred) (string, error) { return childOf(app, c) },
 		MaxStreams: childStreams,
 	})
 	postgres.Serve(srv)
@@ -54,12 +55,23 @@ func startSession(ctx context.Context, app *zip.App) error {
 	return nil
 }
 
-// childOf is the app zip started as process pid.
-func childOf(app *zip.App, pid int) (string, error) {
+// startSlack is how far a process's start may be from when zip records starting it: the
+// two clocks are read a moment apart, and a process that reuses a dead child's id starts
+// long after.
+const startSlack = 5 * time.Second
+
+// childOf is the app zip started as the process c. The id must match the one zip holds
+// for a running child AND the process must have started when zip says it started that
+// child, so a later process that was given a dead child's id is nobody.
+func childOf(app *zip.App, c session.Cred) (string, error) {
 	for _, s := range app.Plugins() {
-		if s.Running && s.PID == pid {
-			return s.Name, nil
+		if !s.Running || s.PID != c.PID {
+			continue
 		}
+		if d := c.Start.Sub(s.Since); d < -startSlack || d > startSlack {
+			return "", fmt.Errorf("session: process %d did not start when %s was started", c.PID, s.Name)
+		}
+		return s.Name, nil
 	}
-	return "", fmt.Errorf("session: process %d is not a child of this host", pid)
+	return "", fmt.Errorf("session: process %d is not a child of this host", c.PID)
 }

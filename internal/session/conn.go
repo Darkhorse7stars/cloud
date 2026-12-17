@@ -19,8 +19,9 @@ const DialTimeout = 2 * time.Second
 type Conn struct {
 	path string
 
-	mu sync.Mutex
-	m  *mux
+	mu  sync.Mutex
+	m   *mux
+	svc map[string]Handler
 }
 
 // Dial names the host's socket. Nothing is connected until the first Open.
@@ -43,28 +44,55 @@ func (c *Conn) mux(ctx context.Context) (*mux, error) {
 		return nil, err
 	}
 	m := newMux(nc, 1, DefaultWindow, DefaultMaxMessage, 0)
+	if len(c.svc) > 0 {
+		svc := c.svc
+		m.accept = func(m *mux, st *Stream, service string, _ Ref, open []byte) {
+			serveStream(m, st, svc[service], service, Peer{App: "host"}, open)
+		}
+	}
 	go m.readLoop()
 	c.m = m
 	return m, nil
 }
 
-// Open starts a stream to service, whose first message is open.
+// Open starts a stream to service, whose first message is open. The request reference
+// on ctx (WithRef) and ctx's deadline travel with it: the host resolves the one and
+// enforces the other.
 func (c *Conn) Open(ctx context.Context, service string, open []byte) (*Stream, error) {
 	m, err := c.mux(ctx)
 	if err != nil {
 		return nil, err
 	}
+	deadline, _ := ctx.Deadline()
 	m.mu.Lock()
 	id := m.next
 	m.next += 2
 	s := m.newStream(id)
 	m.streams[id] = s
 	m.mu.Unlock()
-	if err := m.write(id, kindOpen, 0, append(append([]byte(service), 0), open...)); err != nil {
+	if err := m.write(id, kindOpen, 0, openFrame(service, RefOf(ctx), deadline, open)); err != nil {
 		m.remove(s)
 		return nil, err
 	}
 	return s, nil
+}
+
+// Handle registers a service the host may open streams to. It must be called before
+// Connect.
+func (c *Conn) Handle(service string, h Handler) {
+	c.mu.Lock()
+	if c.svc == nil {
+		c.svc = map[string]Handler{}
+	}
+	c.svc[service] = h
+	c.mu.Unlock()
+}
+
+// Connect dials now. A child that serves host-initiated streams connects at start so
+// the host can reach it; one that only calls out may leave it to the first Open.
+func (c *Conn) Connect(ctx context.Context) error {
+	_, err := c.mux(ctx)
+	return err
 }
 
 // Close ends the connection and every stream on it.

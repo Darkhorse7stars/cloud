@@ -27,8 +27,8 @@ func pair(t *testing.T, cfg Config) (*Server, *Conn) {
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 	if cfg.Identify == nil {
-		cfg.Identify = func(pid int) (string, error) {
-			if pid != os.Getpid() {
+		cfg.Identify = func(c Cred) (string, error) {
+			if c.PID != os.Getpid() || time.Since(c.Start) < 0 || time.Since(c.Start) > 24*time.Hour {
 				return "", errors.New("unknown pid")
 			}
 			return "child", nil
@@ -98,7 +98,7 @@ func TestPeerIsIdentifiedByTheKernelNotTheChild(t *testing.T) {
 
 func TestUnknownProcessIsRefused(t *testing.T) {
 	srv, c := pair(t, Config{
-		Identify:     func(int) (string, error) { return "", errors.New("not a child of mine") },
+		Identify:     func(Cred) (string, error) { return "", errors.New("not a child of mine") },
 		IdentifyWait: 50 * time.Millisecond,
 	})
 	srv.Handle("echo", echo)
@@ -255,5 +255,138 @@ func TestRedialAfterTheHostRestarts(t *testing.T) {
 	}
 	if m, err := st.Recv(ctx(t)); err != nil || string(m) != "2" {
 		t.Fatalf("after redial: %q %v", m, err)
+	}
+}
+
+func TestARequestReferenceResolvesToTheCallerTheHostIssued(t *testing.T) {
+	refs := NewRefTable()
+	srv, c := pair(t, Config{Refs: refs})
+	who := make(chan Caller, 1)
+	srv.Handle("who", func(_ context.Context, _ Peer, _ []byte, st *Stream) {
+		w, ok := st.Caller()
+		if ok {
+			who <- w
+		} else {
+			who <- Caller{}
+		}
+	})
+	ref := refs.Issue("child", Caller{Org: "acme", User: "u1"}, time.Minute)
+	if _, err := c.Open(WithRef(ctx(t), ref), "who", nil); err != nil {
+		t.Fatal(err)
+	}
+	if w := <-who; w != (Caller{Org: "acme", User: "u1"}) {
+		t.Fatalf("caller = %+v", w)
+	}
+	// no reference: no caller, and the service is told so
+	if _, err := c.Open(ctx(t), "who", nil); err != nil {
+		t.Fatal(err)
+	}
+	if w := <-who; w != (Caller{}) {
+		t.Fatalf("a stream with no reference had caller %+v", w)
+	}
+	// a reference nobody issued, one issued to another app, a revoked one and an expired one
+	other := refs.Issue("someone else", Caller{Org: "globex"}, time.Minute)
+	gone := refs.Issue("child", Caller{Org: "acme"}, time.Minute)
+	refs.Revoke(gone)
+	old := refs.Issue("child", Caller{Org: "acme"}, time.Nanosecond)
+	time.Sleep(time.Millisecond)
+	for name, r := range map[string]Ref{"invented": "00", "other app's": other, "revoked": gone, "expired": old} {
+		st, err := c.Open(WithRef(ctx(t), r), "who", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var re *ResetError
+		if _, err := st.Recv(ctx(t)); !errors.As(err, &re) {
+			t.Fatalf("%s reference: %v", name, err)
+		}
+	}
+	select {
+	case w := <-who:
+		t.Fatalf("a refused reference reached the service as %+v", w)
+	default:
+	}
+}
+
+func TestADeadlineEndsTheStreamAtBothEnds(t *testing.T) {
+	srv, c := pair(t, Config{})
+	ended := make(chan error, 1)
+	srv.Handle("hold", func(ctx context.Context, _ Peer, _ []byte, st *Stream) {
+		<-ctx.Done()
+		ended <- ctx.Err()
+	})
+	dctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	st, err := c.Open(dctx, "hold", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-ended; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("handler ended with %v", err)
+	}
+	var re *ResetError
+	if _, err := st.Recv(ctx(t)); !errors.As(err, &re) {
+		t.Fatalf("the caller's end: %v", err)
+	}
+}
+
+func TestACancelledCallResetsTheStream(t *testing.T) {
+	srv, c := pair(t, Config{})
+	ended := make(chan struct{})
+	srv.Handle("hold", func(ctx context.Context, _ Peer, _ []byte, st *Stream) {
+		<-ctx.Done()
+		close(ended)
+	})
+	st, _ := c.Open(ctx(t), "hold", nil)
+	cctx, cancel := context.WithCancel(context.Background())
+	st.Bind(cctx)
+	cancel()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the host kept working for a call that was cancelled")
+	}
+}
+
+func TestTheHostOpensAStreamToAChild(t *testing.T) {
+	srv, c := pair(t, Config{})
+	c.Handle("ping", func(_ context.Context, p Peer, open []byte, st *Stream) {
+		_ = st.Send(st.Context(), append([]byte("pong:"), open...))
+	})
+	if err := c.Connect(ctx(t)); err != nil {
+		t.Fatal(err)
+	}
+	var st *Stream
+	var err error
+	for i := 0; i < 100; i++ { // the server records the connection once it has named the child
+		if st, err = srv.Open(ctx(t), "child", "ping", []byte("x")); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, err := st.Recv(ctx(t)); err != nil || string(m) != "pong:x" {
+		t.Fatalf("host-initiated: %q %v", m, err)
+	}
+	if _, err := srv.Open(ctx(t), "nobody", "ping", nil); !errors.Is(err, ErrNoChild) {
+		t.Fatalf("an app that is not connected: %v", err)
+	}
+}
+
+func TestALostConnectionIsAnErrorNotARetry(t *testing.T) {
+	srv, c := pair(t, Config{})
+	srv.Handle("hold", func(ctx context.Context, _ Peer, _ []byte, st *Stream) { <-ctx.Done() })
+	st, _ := c.Open(ctx(t), "hold", nil)
+	c.mu.Lock()
+	m := c.m
+	c.mu.Unlock()
+	time.Sleep(50 * time.Millisecond)
+	m.fail(errors.New("cut"))
+	if _, err := st.Recv(ctx(t)); !errors.Is(err, ErrLost) {
+		t.Fatalf("a stream on a lost connection: %v", err)
+	}
+	if err := st.Send(ctx(t), []byte("x")); !errors.Is(err, ErrLost) {
+		t.Fatalf("a send on a lost connection: %v", err)
 	}
 }
