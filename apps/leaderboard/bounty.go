@@ -176,6 +176,11 @@ func (o boardOps) bountyBoard(ctx context.Context, in *bountyQuery) (*BountyBoar
 			if _, ok := l.entry(h.Org); ok {
 				h.Rank = len(out.Hunters) + 1
 				h.Handle = cmp.Or(strings.TrimSpace(c.Handle), mask(h.Org))
+				// The handle is how the board names a hunter; the slug beside it would
+				// undo a mask and a chosen name alike, so only the caller's own row has one.
+				if !h.Self {
+					h.Org = ""
+				}
 				out.Hunters = append(out.Hunters, h)
 			}
 		}

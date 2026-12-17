@@ -96,7 +96,7 @@ func TestThePublicBoardsNameOnlyTheListedAndConfirmed(t *testing.T) {
 			t.Fatalf("one confirmed, listed hunter and her two awards, nobody else: %s", body)
 		}
 		h := b.Hunters[0]
-		if h.Rank != 1 || h.Handle != "Alice A" || h.Org != "alice-co" || h.BugsReported != 1 || h.BountiesMerged != 1 || h.BountyPoints != 250 || h.CreditsEarnedCents != 2000 {
+		if h.Rank != 1 || h.Handle != "Alice A" || h.Org != "" || h.BugsReported != 1 || h.BountiesMerged != 1 || h.BountyPoints != 250 || h.CreditsEarnedCents != 2000 {
 			t.Fatalf("hunter: %+v", h)
 		}
 		if h.TotalScore != 250+500 || h.TokensUsed != 50_000_000 || h.GlobalTokenRank != 2 {

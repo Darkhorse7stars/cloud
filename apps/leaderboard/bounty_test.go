@@ -86,3 +86,43 @@ func TestBountyBoard_SeededAndAwardFlow(t *testing.T) {
 		}
 	})
 }
+
+// A row on the public bounty board names its hunter by the handle the org chose, or by a
+// masked slug. The org field carried the whole slug beside it, which undid both: it is
+// the caller's own row's alone.
+func TestBountyBoardNamesNoOrgButTheCallers(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		world(t, []iamOrg{{"valerypetrov", "2026-01-15T00:00:00Z"}, {"acme", "2026-02-01T00:00:00Z"}}, nil, nil, nil)
+		app := mountApp(t)
+		seedOrgOptin(t, "valerypetrov", "", true) // listed under a masked slug, no chosen handle
+
+		for who, headers := range map[string]map[string]string{
+			"anonymous":      nil,
+			"another org":    principalHeaders("acme", "alice"),
+			"the hunter org": principalHeaders("valerypetrov", "valerypetrov"),
+		} {
+			code, body := doGet(t, app, "/v1/leaderboard/bounty", headers)
+			if code != http.StatusOK {
+				t.Fatalf("%s: %d %s", who, code, body)
+			}
+			var board BountyBoard
+			if err := json.Unmarshal(body, &board); err != nil {
+				t.Fatal(err)
+			}
+			if len(board.Hunters) == 0 {
+				t.Fatalf("%s: the listed hunter is missing: %s", who, body)
+			}
+			for _, h := range board.Hunters {
+				if h.Org != "" && !h.Self {
+					t.Errorf("%s: a hunter row names its org %q", who, h.Org)
+				}
+			}
+			if who != "the hunter org" && strings.Contains(string(body), `"org":"valerypetrov"`) {
+				t.Errorf("%s: the slug is an org field on the public board: %s", who, body)
+			}
+			if who == "the hunter org" && (board.Self == nil || board.Self.Org != "valerypetrov") {
+				t.Errorf("the hunter's own row lost its org: %+v", board.Self)
+			}
+		}
+	})
+}
