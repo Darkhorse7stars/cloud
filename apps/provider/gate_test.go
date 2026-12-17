@@ -98,9 +98,13 @@ func TestJudge(t *testing.T) {
 			[]forge.Run{superseded(ran(8, 2, 1, "pull_request", "completed", "cancelled"))},
 			[][]forge.Job{{ranJob("review", "success"), job("gate", "completed", "cancelled")}}, "", "", "",
 		},
-		"a pass beside two later superseded runs is unproven": {
-			[]forge.Run{ran(7, 1, 1, "pull_request", "completed", "success"), superseded(ran(8, 2, 1, "pull_request", "completed", "cancelled")), superseded(ran(9, 3, 1, "pull_request", "completed", "cancelled"))},
+		"a pass beside two later superseded runs, the older a re-run, is unproven": {
+			[]forge.Run{ran(7, 1, 1, "pull_request", "completed", "success"), superseded(ran(8, 2, 2, "pull_request", "completed", "cancelled")), superseded(ran(9, 3, 1, "pull_request", "completed", "cancelled"))},
 			[][]forge.Job{win, nil, {job("gate", "completed", "cancelled")}}, gatePending, "superseded runs on the forge leave this commit unproven", gateRunA,
+		},
+		"a pass beside two later superseded runs that never started is success": {
+			[]forge.Run{ran(7, 1, 1, "pull_request", "completed", "success"), superseded(ran(8, 2, 1, "pull_request", "completed", "cancelled")), superseded(ran(9, 3, 1, "pull_request", "completed", "cancelled"))},
+			[][]forge.Job{win, nil, {job("gate", "completed", "cancelled")}}, gateSuccess, "passed on the forge", gateRunA,
 		},
 		"a later attempt is the one that speaks": {
 			[]forge.Run{ran(7, 1, 1, "pull_request", "completed", "failure"), ran(7, 1, 2, "pull_request", "completed", "success")},

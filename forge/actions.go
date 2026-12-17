@@ -381,15 +381,18 @@ var severity = map[string]int{None: 0, Passed: 1, Queued: 2, Running: 3, Failed:
 // does, and the newest superseded run, when it is numbered after that one, is
 // counted beside it for what it says ([Speaks]). Only the newest is counted, so
 // a key's jobs are read for two runs at most however often its head moved; a
-// key that leaves an older one out is not proven green ([Verdict]).
+// key that leaves out an older one that may have run a job is not proven green
+// ([Verdict]).
 func Counted(runs []Run) []int {
 	out, _ := counted(runs)
 	return out
 }
 
 // counted is [Counted], and whether it left out a superseded run numbered after
-// its key's latest run not superseded: one whose jobs no caller reads, so a job
-// of it may have failed unseen.
+// its key's latest run not superseded that may have run a job: one whose jobs no
+// caller reads, so a job of it may have failed unseen. A first attempt the forge
+// never started had no job a runner took; a later attempt may carry jobs that
+// ran in an earlier one.
 func counted(runs []Run) (out []int, unread bool) {
 	type key struct {
 		workflow, ref, event string
@@ -414,6 +417,7 @@ func counted(runs []Run) (out []int, unread bool) {
 	}
 	newest := map[key]int{}
 	var later []key
+	var eligible []int
 	for i, r := range runs {
 		if r.SupersededBy == 0 {
 			continue
@@ -426,9 +430,15 @@ func counted(runs []Run) (out []int, unread bool) {
 		if !ok {
 			later = append(later, k)
 		}
-		unread = unread || ok
 		if !ok || after(r, runs[q]) {
 			newest[k] = i
+		}
+		eligible = append(eligible, i)
+	}
+	for _, i := range eligible {
+		r := runs[i]
+		if newest[keyOf(r)] != i && (r.Attempt > 1 || !r.StartedAt.IsZero()) {
+			unread = true
 		}
 	}
 	out = make([]int, 0, len(order)+len(later))
@@ -446,8 +456,8 @@ func counted(runs []Run) (out []int, unread bool) {
 // failed, running, queued or none. A run not superseded is read whole; a
 // superseded run only for the jobs of it that [Speaks], so it can fail the
 // commit or hold it running and never make it green. A commit that would pass
-// while [Counted] left a superseded run out is none: a job of that run may have
-// failed, and green has to be proven.
+// while [Counted] left out a superseded run that may have run a job is none: that
+// job may have failed, and green has to be proven.
 func Verdict(runs []Run, jobs [][]Job) string {
 	out := None
 	see := func(status, conclusion string) {

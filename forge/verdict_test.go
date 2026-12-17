@@ -1,6 +1,9 @@
 package forge
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // run is one run on the commit and its jobs as (name, status, conclusion).
 type verdictRun struct {
@@ -212,6 +215,7 @@ func TestRedCapHidesAnOlderSupersededFailure(t *testing.T) {
 		return Run{ID: id, Number: n, Attempt: 1, Workflow: "cicd.yml", Ref: "main", Event: "push", Status: "completed", Conclusion: conclusion, SupersededBy: by}
 	}
 	green, lint, nothing := run(70, 70, "success", 0), run(71, 71, "cancelled", 72), run(73, 73, "cancelled", 74)
+	lint.StartedAt = time.Unix(1_800_000_000, 0) // its lint ran
 	jobs := [][]Job{{ran("lint", "success"), ran("test", "success")}, {ran("lint", "failure"), unrun}, {unrun}}
 	if got := Verdict([]Run{green, lint, nothing}, jobs); got != None {
 		t.Fatalf("a pass beside an unread superseded run with a failed job: verdict = %q, want none", got)
@@ -225,5 +229,25 @@ func TestRedCapHidesAnOlderSupersededFailure(t *testing.T) {
 	}
 	if got := Counted([]Run{green, lint, nothing}); len(got) != 2 || got[0] != 0 || got[1] != 2 {
 		t.Fatalf("counted = %v, want the green run and the newest superseded run, no more", got)
+	}
+}
+
+// A release commit: tag run green; main moved off and back twice, and both main
+// runs were superseded while queued, before any job started (first attempt,
+// no start time). No job of either can speak, read or unread.
+func TestRedUnstartedSupersededRunsLeaveTagGreen(t *testing.T) {
+	unrun := Job{Name: "test", Status: "completed", Conclusion: "cancelled"}
+	tag := Run{ID: 75, Number: 75, Attempt: 1, Workflow: "cicd.yml", Ref: "", Event: "push", Status: "completed", Conclusion: "success", StartedAt: time.Unix(1_800_000_000, 0)}
+	m1 := Run{ID: 76, Number: 76, Attempt: 1, Workflow: "cicd.yml", Ref: "main", Event: "push", Status: "completed", Conclusion: "cancelled", SupersededBy: 77}
+	m2 := Run{ID: 78, Number: 78, Attempt: 1, Workflow: "cicd.yml", Ref: "main", Event: "push", Status: "completed", Conclusion: "cancelled", SupersededBy: 79}
+	ran := Job{Name: "test", Status: "completed", Conclusion: "success", Steps: []Step{{Number: 1}}}
+	got := Verdict([]Run{tag, m1, m2}, [][]Job{{ran}, nil, {unrun}})
+	t.Logf("tag green + two never-started superseded main runs: %q", got)
+	if got != Passed {
+		t.Errorf("verdict = %q, want passed: neither superseded run ever started", got)
+	}
+	m1.Attempt = 2 // a re-run may carry jobs that ran in its first attempt
+	if got := Verdict([]Run{tag, m1, m2}, [][]Job{{ran}, nil, {unrun}}); got != None {
+		t.Errorf("a pass beside an unread superseded re-run: verdict = %q, want none", got)
 	}
 }
