@@ -33,7 +33,6 @@ package compute
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -282,82 +281,6 @@ func q(pairs ...string) string {
 		}
 	}
 	return v.Encode()
-}
-
-// doCtx issues one tenant-scoped request to Visor without requiring an HTTP *zip.Ctx
-// (used by internal plane RPCs such as ComputeListMachines).
-func (cl *computeClient) doCtx(ctx context.Context, org, user, method, path, query string, body any) ([]byte, error) {
-	u := cl.target + path
-	if query != "" {
-		u += "?" + query
-	}
-	var rdr io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return nil, zip.Errorf(http.StatusInternalServerError, "visor: encode request: %v", err)
-		}
-		rdr = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, u, rdr)
-	if err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "visor: build request: %v", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	if id, secret := serviceClientID(), serviceClientSecret(); id != "" && secret != "" {
-		req.SetBasicAuth(id, secret)
-	}
-	if org != "" {
-		req.Header.Set("X-Org-Id", org)
-	}
-	if user != "" {
-		req.Header.Set("X-User-Id", user)
-	}
-	resp, err := cl.cc.Do(req)
-	if err != nil {
-		return nil, zip.Errorf(http.StatusBadGateway, "visor: unreachable: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxBody))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, zip.Errorf(resp.StatusCode, "visor: upstream %d: %s", resp.StatusCode, snippet(raw))
-	}
-	return raw, nil
-}
-
-func (cl *computeClient) callCtx(ctx context.Context, org, user, method, path, query string, body any, out any) error {
-	raw, err := cl.doCtx(ctx, org, user, method, path, query, body)
-	if err != nil {
-		return err
-	}
-	var env envelope
-	if err := json.Unmarshal(raw, &env); err != nil {
-		return zip.Errorf(http.StatusBadGateway, "visor: decode envelope: %v", err)
-	}
-	if env.Status != "" && env.Status != "ok" {
-		return zip.Errorf(http.StatusBadGateway, "visor: %s", cmp.Or(strings.TrimSpace(env.Msg), "upstream error"))
-	}
-	if out != nil && len(env.Data) > 0 && string(env.Data) != "null" {
-		if err := json.Unmarshal(env.Data, out); err != nil {
-			return zip.Errorf(http.StatusBadGateway, "visor: decode data: %v", err)
-		}
-	}
-	return nil
-}
-
-func (cl *computeClient) opCtx(ctx context.Context, org, user, method, path, query string, body any, out any) error {
-	raw, err := cl.doCtx(ctx, org, user, method, path, query, body)
-	if err != nil {
-		return err
-	}
-	if out == nil || len(bytes.TrimSpace(raw)) == 0 {
-		return nil
-	}
-	if err := json.Unmarshal(raw, out); err != nil {
-		return zip.Errorf(http.StatusBadGateway, "visor: decode %s: %v", path, err)
-	}
-	return nil
 }
 
 func snippet(b []byte) string {

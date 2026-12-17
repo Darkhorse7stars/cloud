@@ -9,11 +9,19 @@
     "method": "POST",
     "url": "https://api.lux.network/v1/mcp"
   },
-  "skill_count": 2,
+  "skill_count": 4,
   "skills": [
     {
-      "description": "Read devices devices: Returns all active linked personal devices belonging to the signed-in person (desktops, phones, tablets, browsers, and CLIs), newest heartbeat first., Returns one of the signed-in person's own linked devices, including a revoked one whose state reads `revoke",
-      "digest": "sha256:e0a9727740e13f2177a0ad46c35aedfc87ad8eff6464841943a8b696f173573c",
+      "description": "Read devices accounts: Returns provider accounts with the route class each may run under: keys sealed into KMS, and logins/local AI engines reported by linked sources..",
+      "digest": "sha256:29175f3f63df80e03a16f0b859c1a17b85b08ef56f001fb22b02a0f5730a05e5",
+      "name": "devices_accounts",
+      "service": "devices",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/devices_accounts/SKILL.md"
+    },
+    {
+      "description": "Read devices devices: Returns the caller's active linked devices, newest heartbeat first., Returns one of the caller's own linked devices (including a revoked one whose state reads `revoked`)..",
+      "digest": "sha256:df68e6ed33824606db1ab479785c1db53e25337e03e48a826c9024a65c821c6c",
       "name": "devices_devices",
       "service": "devices",
       "type": "skill-md",
@@ -26,6 +34,14 @@
       "service": "devices",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/devices_usage/SKILL.md"
+    },
+    {
+      "description": "Read devices zap: Upgrades GET /v1/devices/:id/zap to a binary WebSocket carrying ZAP RPC envelopes..",
+      "digest": "sha256:2da6b38720463faca267316213a12a8c4844df356a63c6957a1c89b59170c4a8",
+      "name": "devices_zap",
+      "service": "devices",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/devices_zap/SKILL.md"
     }
   ],
   "spec_version": "8.0.0"

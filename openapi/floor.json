@@ -1,6 +1,6 @@
 {
-  "paths": 2302,
-  "operations": 3186,
+  "paths": 2291,
+  "operations": 3170,
   "products": {
     "account": 11,
     "ad": 7,
@@ -37,7 +37,7 @@
     "dataset": 7,
     "deploy": 22,
     "destination": 5,
-    "devices": 9,
+    "devices": 16,
     "dns": 12,
     "domain": 7,
     "edge": 9,
@@ -74,7 +74,6 @@
     "library": 6,
     "link": 11,
     "lsp": 5,
-    "machines": 12,
     "market": 5,
     "marketplace": 26,
     "meet": 7,
@@ -113,7 +112,6 @@
     "share": 3,
     "skills": 3,
     "social": 32,
-    "sources": 12,
     "space": 10,
     "standing": 1,
     "studio": 35,

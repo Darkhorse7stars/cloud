@@ -146,12 +146,12 @@ func TestTeamSharingDevicesMachinesAndDispatch(t *testing.T) {
 			t.Fatalf("bob must not see devices-scoped device, got %+v", bobTeam)
 		}
 
-		// 4. Alice opts into share_scope="team" on desktop and "org" on CLI (via /v1/sources alias).
+		// 4. Alice opts into share_scope="team" on desktop and "org" on CLI (via /v1/devices).
 		code, body = r.as(http.MethodPatch, "/v1/devices/"+macLinked.ID+"/share", "alice", "acme", map[string]string{"share_scope": "team"})
 		if code != http.StatusOK {
 			t.Fatalf("alice share=team: %d %s", code, body)
 		}
-		code, body = r.as(http.MethodPatch, "/v1/sources/"+cliLinked.ID+"/share", "alice", "acme", map[string]string{"share_scope": "org"})
+		code, body = r.as(http.MethodPatch, "/v1/devices/"+cliLinked.ID+"/share", "alice", "acme", map[string]string{"share_scope": "org"})
 		if code != http.StatusOK {
 			t.Fatalf("alice cli share=org: %d %s", code, body)
 		}
@@ -199,31 +199,7 @@ func TestTeamSharingDevicesMachinesAndDispatch(t *testing.T) {
 			t.Fatalf("ollama local_ai models missing: %+v", ol)
 		}
 
-		// 5. Bob's GET /v1/machines includes Alice's shared devices with origin="team", owned=false, owner_label="alice".
-		code, body = r.as(http.MethodGet, "/v1/machines", "bob", "acme", nil)
-		if code != http.StatusOK {
-			t.Fatalf("bob GET /v1/machines: %d %s", code, body)
-		}
-		var mlist MachineList
-		_ = json.Unmarshal([]byte(body), &mlist)
-		if len(mlist.Machines) != 3 {
-			t.Fatalf("bob unified machines: want 3 (1 linked + 2 team), got %d: %+v", len(mlist.Machines), mlist.Machines)
-		}
-		mByID := map[string]Machine{}
-		for _, m := range mlist.Machines {
-			mByID[m.ID] = m
-		}
-		if mByID[macLinked.ID].Origin != "team" || mByID[macLinked.ID].Owned || mByID[macLinked.ID].OwnerLabel != "alice" || mByID[macLinked.ID].ShareScope != "team" {
-			t.Fatalf("unexpected team machine entry: %+v", mByID[macLinked.ID])
-		}
-		if len(mByID[macLinked.ID].Providers) != 2 {
-			t.Fatalf("team machine leaked unshared providers: %+v", mByID[macLinked.ID].Providers)
-		}
-		if mByID[cliLinked.ID].Origin != "team" || mByID[cliLinked.ID].ShareScope != "org" {
-			t.Fatalf("unexpected org-shared CLI machine: %+v", mByID[cliLinked.ID])
-		}
-
-		// 6. Bob can dispatch to Alice's team-shared ollama local_ai engine AND org-shared CLI vllm engine!
+		// 5. Bob can dispatch to Alice's team-shared ollama local_ai engine AND org-shared CLI vllm engine!
 		code, body = r.as(http.MethodPost, "/v1/devices/"+macLinked.ID+"/dispatch", "bob", "acme", map[string]string{
 			"provider": "ollama", "instance": "ollama-local",
 		})
@@ -274,7 +250,7 @@ func TestTeamSharingDevicesMachinesAndDispatch(t *testing.T) {
 			t.Fatalf("bob dispatch private mlx: want 403 not_shared, got %d %s", code, body)
 		}
 
-		// 7. Cross-org caller CANNOT see or dispatch to ANY device even when share_scope=="org"!
+		// 6. Cross-org caller CANNOT see or dispatch to ANY device even when share_scope=="org"!
 		code, body = r.as(http.MethodGet, "/v1/devices?scope=team", "mallory", "other", nil)
 		var otherList DeviceList
 		_ = json.Unmarshal([]byte(body), &otherList)
@@ -293,7 +269,7 @@ func TestTeamSharingDevicesMachinesAndDispatch(t *testing.T) {
 			t.Fatalf("cross-org PATCH share: want 404, got %d", code)
 		}
 
-		// 8. Alice toggles back to "private": Bob immediately loses visibility and dispatch access.
+		// 7. Alice toggles back to "private": Bob immediately loses visibility and dispatch access.
 		if code, body := r.as(http.MethodPatch, "/v1/devices/"+macLinked.ID+"/share", "alice", "acme", map[string]string{"share_scope": "private"}); code != http.StatusOK {
 			t.Fatalf("alice revert to private: %d %s", code, body)
 		}
@@ -303,7 +279,7 @@ func TestTeamSharingDevicesMachinesAndDispatch(t *testing.T) {
 			t.Fatalf("bob dispatch after alice reverted to private: want 404, got %d", code)
 		}
 
-		// 9. Audit trail records device.share and source.dispatch with caller + owner.
+		// 8. Audit trail records device.share and source.dispatch with caller + owner.
 		recs, _, err := r.audit.Query(context.Background(), audit.Filter{Limit: 100})
 		if err != nil {
 			t.Fatalf("audit query: %v", err)
@@ -333,7 +309,7 @@ func TestTeamSharingAccounts(t *testing.T) {
 		r := mount(t)
 
 		// Alice creates two KMS-sealed API keys: default private.
-		code, body := r.as(http.MethodPost, "/v1/machines/accounts", "alice", "acme", newKey("anthropic", "alice-team-key"))
+		code, body := r.as(http.MethodPost, "/v1/devices/accounts", "alice", "acme", newKey("anthropic", "alice-team-key"))
 		if code != http.StatusCreated {
 			t.Fatalf("create key 1: %d %s", code, body)
 		}
@@ -343,7 +319,7 @@ func TestTeamSharingAccounts(t *testing.T) {
 			t.Fatalf("new key must default to private+owned, got %+v", key1)
 		}
 
-		code, body = r.as(http.MethodPost, "/v1/machines/accounts", "alice", "acme", newKey("openai", "alice-private-key"))
+		code, body = r.as(http.MethodPost, "/v1/devices/accounts", "alice", "acme", newKey("openai", "alice-private-key"))
 		if code != http.StatusCreated {
 			t.Fatalf("create key 2: %d %s", code, body)
 		}
@@ -351,15 +327,15 @@ func TestTeamSharingAccounts(t *testing.T) {
 		_ = json.Unmarshal([]byte(body), &key2)
 
 		// Non-owner and cross-org cannot change share_scope (404).
-		if code, _ := r.as(http.MethodPatch, "/v1/machines/accounts/"+key1.ID+"/share", "bob", "acme", map[string]string{"share_scope": "team"}); code != http.StatusNotFound {
+		if code, _ := r.as(http.MethodPatch, "/v1/devices/accounts/"+key1.ID+"/share", "bob", "acme", map[string]string{"share_scope": "team"}); code != http.StatusNotFound {
 			t.Fatalf("bob share alice's key: want 404, got %d", code)
 		}
-		if code, _ := r.as(http.MethodPatch, "/v1/sources/accounts/"+key1.ID+"/share", "alice", "other", map[string]string{"share_scope": "team"}); code != http.StatusNotFound {
+		if code, _ := r.as(http.MethodPatch, "/v1/devices/accounts/"+key1.ID+"/share", "alice", "other", map[string]string{"share_scope": "team"}); code != http.StatusNotFound {
 			t.Fatalf("cross-org share alice's key: want 404, got %d", code)
 		}
 
 		// Alice shares key1 with team.
-		code, body = r.as(http.MethodPatch, "/v1/machines/accounts/"+key1.ID+"/share", "alice", "acme", map[string]string{"share_scope": "team"})
+		code, body = r.as(http.MethodPatch, "/v1/devices/accounts/"+key1.ID+"/share", "alice", "acme", map[string]string{"share_scope": "team"})
 		if code != http.StatusOK {
 			t.Fatalf("alice share key1=team: %d %s", code, body)
 		}
@@ -370,11 +346,11 @@ func TestTeamSharingAccounts(t *testing.T) {
 		}
 
 		// Bob (same org): default GET returns 0; ?scope=team returns ONLY key1 (owned=false, owner_label=alice, NO secret!).
-		code, body = r.as(http.MethodGet, "/v1/machines/accounts", "bob", "acme", nil)
+		code, body = r.as(http.MethodGet, "/v1/devices/accounts", "bob", "acme", nil)
 		if code != http.StatusOK || body != `{"accounts":[]}` {
 			t.Fatalf("bob default accounts want empty, got %d %s", code, body)
 		}
-		code, body = r.as(http.MethodGet, "/v1/machines/accounts?scope=team", "bob", "acme", nil)
+		code, body = r.as(http.MethodGet, "/v1/devices/accounts?scope=team", "bob", "acme", nil)
 		if code != http.StatusOK {
 			t.Fatalf("bob team accounts: %d %s", code, body)
 		}
@@ -388,10 +364,10 @@ func TestTeamSharingAccounts(t *testing.T) {
 		}
 
 		// Cross-org caller sees ZERO accounts even when Alice shares key1 with "org".
-		if code, _ := r.as(http.MethodPatch, "/v1/sources/accounts/"+key1.ID+"/share", "alice", "acme", map[string]string{"share_scope": "org"}); code != http.StatusOK {
+		if code, _ := r.as(http.MethodPatch, "/v1/devices/accounts/"+key1.ID+"/share", "alice", "acme", map[string]string{"share_scope": "org"}); code != http.StatusOK {
 			t.Fatalf("alice share key1=org: want 200, got %d", code)
 		}
-		code, body = r.as(http.MethodGet, "/v1/machines/accounts?scope=team", "mallory", "other", nil)
+		code, body = r.as(http.MethodGet, "/v1/devices/accounts?scope=team", "mallory", "other", nil)
 		if code != http.StatusOK || body != `{"accounts":[]}` {
 			t.Fatalf("cross-org team accounts must be empty, got %d %s", code, body)
 		}

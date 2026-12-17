@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/spec"
 	"zap-proto.io/zip"
@@ -331,28 +332,40 @@ func usageMessage(id string, body []byte) []byte {
 
 // PutUsage replaces the source's cost rows by (day, provider, model) and its
 // snapshots by provider, so a resend never double counts. A revoked source is
-// errRevoked and a report under minUsage after the last is errUsageSoon.
+// errRevoked, a banned key (banned) errKeyRevoked, a report under minUsage after
+// the last errUsageSoon, and a cost model PostgreSQL would refuse dialect.ErrText.
 func (s *Store) PutUsage(ctx context.Context, owner, subject, id string, r *UsageReport, now time.Time) (int, error) {
+	if !deviceID(id) {
+		return 0, errNotFound
+	}
 	tx, err := s.d.BeginWrite(ctx, s.db)
 	if err != nil {
 		return 0, fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	var revoked, at int64
-	err = tx.QueryRowContext(ctx, `SELECT revoked_at, usage_at FROM sources WHERE subject=$1 AND id=$2`, subject, id).Scan(&revoked, &at)
+	var key string
+	err = tx.QueryRowContext(ctx, `SELECT revoked_at, usage_at, key FROM sources WHERE subject=$1 AND id=$2`, subject, id).Scan(&revoked, &at, &key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, errNotFound
 	}
 	if err != nil {
 		return 0, fmt.Errorf("get: %w", err)
 	}
-	switch {
-	case revoked != 0:
+	if revoked != 0 {
 		return 0, errRevoked
+	}
+	if err := banned(ctx, tx, key, subject); err != nil {
+		return 0, err
+	}
+	switch {
 	case at != 0 && now.Sub(time.Unix(at, 0)) < minUsage:
 		return 0, errUsageSoon
 	}
 	for _, c := range r.Cost {
+		if err := dialect.Text(*c.Model); err != nil {
+			return 0, fmt.Errorf("cost: %w", err)
+		}
 		var usd any
 		if c.CostUsd != nil {
 			usd = *c.CostUsd
@@ -458,13 +471,12 @@ type ReportAccepted struct {
 }
 
 func init() {
-	const desc = "Stores what a linked machine reports about its providers: per-day tokens and cost by model, and the latest limit windows, credits and status per provider. " +
+	const desc = "Stores what a linked device reports about its providers: per-day tokens and cost by model, and the latest limit windows, credits and status per provider. " +
 		"The body is the Dev usage model (@hanzodev/usage UsageReport: version 1, deviceId, from, to, cost, snapshots) and nothing else; a payload that breaks a rule is refused whole with 400, never trimmed. " +
-		"`account` must be absent and `error` a short code. The `x-hanzo-sig` header is the machine's ed25519 device-key signature, unpadded base64url, over " +
+		"`account` must be absent and `error` a short code. The `x-hanzo-sig` header is the device's ed25519 device-key signature, unpadded base64url, over " +
 		"`hanzo-source-usage/1\\n<id>\\n<lowercase hex sha256 of the body>\\n`; a bad one is 401. A resend replaces the same day, provider and model and the same provider snapshot, so it never double counts. " +
-		"At most one report per machine per 10 seconds and 1 MiB. A revoked machine is 410; another person's machine is 404. Answers `{\"accepted\": n}`."
-	spec.Describe("/v1/machines/{id}/usage", http.MethodPost, "Report a machine's usage", desc)
-	spec.Describe("/v1/sources/{id}/usage", http.MethodPost, "Report a source's usage", desc)
+		"At most one report per device per 10 seconds and 1 MiB. A revoked device is 410; another person's device is 404; an application token is 403. Answers `{\"accepted\": n}`."
+	spec.Describe("/v1/devices/{id}/usage", http.MethodPost, "Report a device's usage", desc)
 }
 
 // usage is the raw handler: the signature covers the exact body bytes and rides in
@@ -485,7 +497,7 @@ func (o ops) report(c *zip.Ctx) error {
 		return zip.ErrNotFound("source not found")
 	}
 	if err != nil {
-		return zip.Errorf(http.StatusInternalServerError, "source: %v", err)
+		return o.failed(err)
 	}
 	if r.RevokedAt != 0 {
 		return zip.Errorf(http.StatusGone, "source revoked")
@@ -510,12 +522,14 @@ func (o ops) report(c *zip.Ctx) error {
 	switch {
 	case errors.Is(err, errRevoked):
 		return zip.Errorf(http.StatusGone, "source revoked")
+	case errors.Is(err, errKeyRevoked):
+		return keyGone()
 	case errors.Is(err, errUsageSoon):
 		return zip.Errorf(http.StatusTooManyRequests, "usage reported too soon")
 	case errors.Is(err, errNotFound):
 		return zip.ErrNotFound("source not found")
 	case err != nil:
-		return zip.Errorf(http.StatusInternalServerError, "source: %v", err)
+		return o.failed(err)
 	}
 	return c.JSON(http.StatusOK, ReportAccepted{Accepted: n})
 }
@@ -577,11 +591,11 @@ func (o ops) usage(ctx context.Context, in *UsageQuery) (*UsageView, error) {
 	}
 	rows, err := sto.Rows(ctx, subject, in.By, from, to, in.By == "user" && orgAdmin(ctx, org))
 	if err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "source: %v", err)
+		return nil, o.failed(err)
 	}
 	snaps, err := sto.Snapshots(ctx, subject)
 	if err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "source: %v", err)
+		return nil, o.failed(err)
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Key < rows[j].Key })
 	return &UsageView{Rows: rows, Snapshots: snaps}, nil

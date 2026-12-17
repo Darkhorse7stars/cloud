@@ -207,7 +207,7 @@
     },
     {
       "name": "devices",
-      "skill_count": 2,
+      "skill_count": 4,
       "url": "/.well-known/agent-skills/_devices/index.json"
     },
     {
@@ -379,11 +379,6 @@
       "name": "link",
       "skill_count": 4,
       "url": "/.well-known/agent-skills/_link/index.json"
-    },
-    {
-      "name": "machines",
-      "skill_count": 3,
-      "url": "/.well-known/agent-skills/_machines/index.json"
     },
     {
       "name": "market",
@@ -566,11 +561,6 @@
       "url": "/.well-known/agent-skills/_social/index.json"
     },
     {
-      "name": "sources",
-      "skill_count": 3,
-      "url": "/.well-known/agent-skills/_sources/index.json"
-    },
-    {
       "name": "space",
       "skill_count": 3,
       "url": "/.well-known/agent-skills/_space/index.json"
@@ -706,7 +696,7 @@
       "url": "/.well-known/agent-skills/_x402/index.json"
     }
   ],
-  "skill_count": 784,
+  "skill_count": 780,
   "skills": [
     {
       "description": "Read account appearance: Returns the signed-in caller's own appearance preference — text size, density and accent — read from their IAM account so it is the same on every device and every Zoo surface..",
@@ -2842,8 +2832,16 @@
       "url": "/.well-known/agent-skills/dev_health/SKILL.md"
     },
     {
-      "description": "Read devices devices: Returns all active linked personal devices belonging to the signed-in person (desktops, phones, tablets, browsers, and CLIs), newest heartbeat first., Returns one of the signed-in person's own linked devices, including a revoked one whose state reads `revoke",
-      "digest": "sha256:4e878ab24a8dd0d008736d9a8b1ebe4b2751ab3ebceaaa32d08a11512034259b",
+      "description": "Read devices accounts: Returns provider accounts with the route class each may run under: keys sealed into KMS, and logins/local AI engines reported by linked sources..",
+      "digest": "sha256:be0478c00b5646e13afb565b59248777c32ca47d2839a8f683bffe79f2059132",
+      "name": "devices_accounts",
+      "service": "devices",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/devices_accounts/SKILL.md"
+    },
+    {
+      "description": "Read devices devices: Returns the caller's active linked devices, newest heartbeat first., Returns one of the caller's own linked devices (including a revoked one whose state reads `revoked`)..",
+      "digest": "sha256:2c2f5b7db67700abab414a8c4549cfe4243af23eeb107d93975342e189524316",
       "name": "devices_devices",
       "service": "devices",
       "type": "skill-md",
@@ -2856,6 +2854,14 @@
       "service": "devices",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/devices_usage/SKILL.md"
+    },
+    {
+      "description": "Read devices zap: Upgrades GET /v1/devices/:id/zap to a binary WebSocket carrying ZAP RPC envelopes..",
+      "digest": "sha256:741b75acc00e37dc0ee9b9f29869e76dc44ee7e37f690640da785904a172cccb",
+      "name": "devices_zap",
+      "service": "devices",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/devices_zap/SKILL.md"
     },
     {
       "description": "Read dns health: Check the DNS control plane.",
@@ -4358,30 +4364,6 @@
       "service": "link",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/link_usage/SKILL.md"
-    },
-    {
-      "description": "Read machines accounts: Returns the signed-in person's own provider accounts with the route class each may run under: the keys they sealed into KMS, and the logins their linked sources report..",
-      "digest": "sha256:1c3890ae211c5bd82eb74a35379f59ee0a8600dc1fcda9551d4164c74a38ac5a",
-      "name": "machines_accounts",
-      "service": "machines",
-      "type": "skill-md",
-      "url": "/.well-known/agent-skills/machines_accounts/SKILL.md"
-    },
-    {
-      "description": "Read machines machines: Returns EVERY machine available to the caller in one unified view: the signed-in person's linked desktops/devices (HIP-1350) PLUS the org's cloud compute instances, GPU nodes, and BYO fleet workers., Returns one machine by id: checks the caller's linked ma",
-      "digest": "sha256:7e10e0021c68c5349f82a3794b91f0b2ca0198fbcb74b20334c0d0a8f4615b5f",
-      "name": "machines_machines",
-      "service": "machines",
-      "type": "skill-md",
-      "url": "/.well-known/agent-skills/machines_machines/SKILL.md"
-    },
-    {
-      "description": "Read machines usage: Totals the signed-in person's own reported usage by source, provider, model, day or user between two days, with their latest snapshot per source and provider..",
-      "digest": "sha256:abc329c006c10a3ca2cf2ca148dc9d20db0fcdeb678f1d5892882beb86439ff8",
-      "name": "machines_usage",
-      "service": "machines",
-      "type": "skill-md",
-      "url": "/.well-known/agent-skills/machines_usage/SKILL.md"
     },
     {
       "description": "Read market chains: Answers every chain this deployment can read, what is deployed on each, and what its automated market maker amounts to..",
@@ -6310,30 +6292,6 @@
       "service": "social",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/social_summary/SKILL.md"
-    },
-    {
-      "description": "Read sources accounts: Returns the signed-in person's own provider accounts with the route class each may run under: the keys they sealed into KMS, and the logins their linked sources report..",
-      "digest": "sha256:3ba420b0669838e0e6f88ec8a74e7180ed992867a391064414e4d4ea6f739472",
-      "name": "sources_accounts",
-      "service": "sources",
-      "type": "skill-md",
-      "url": "/.well-known/agent-skills/sources_accounts/SKILL.md"
-    },
-    {
-      "description": "Read sources sources: Returns the signed-in person's own active sources, newest heartbeat first, each with its online state and provider state., Returns one of the signed-in person's own sources, including a revoked one, whose state reads `revoked`..",
-      "digest": "sha256:c68bef23432fbc72b5d7dda67bfb9f9a650f44bbf8f5d8071b488b1fdf68ade5",
-      "name": "sources_sources",
-      "service": "sources",
-      "type": "skill-md",
-      "url": "/.well-known/agent-skills/sources_sources/SKILL.md"
-    },
-    {
-      "description": "Read sources usage: Totals the signed-in person's own reported usage by source, provider, model, day or user between two days, with their latest snapshot per source and provider..",
-      "digest": "sha256:23e9d1d9c7e7c7854c09899420304203cf003ee1f10229f467e35a17988221ca",
-      "name": "sources_usage",
-      "service": "sources",
-      "type": "skill-md",
-      "url": "/.well-known/agent-skills/sources_usage/SKILL.md"
     },
     {
       "description": "Read space drives: Lists a space's drives., Lists one folder level of a drive., Mints a URL the caller downloads the file from DIRECTLY..",

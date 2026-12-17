@@ -1,7 +1,7 @@
 ---
 name: devices_devices
 version: "8.0.0"
-description: "Read devices devices: Returns all active linked personal devices belonging to the signed-in person (desktops, phones, tablets, browsers, and CLIs), newest heartbeat first., Returns one of the signed-in person's own linked devices, including a revoked one whose state reads `revoke"
+description: "Read devices devices: Returns the caller's active linked devices, newest heartbeat first., Returns one of the caller's own linked devices (including a revoked one whose state reads `revoked`).."
 ---
 
 # Zoo · DEVICES · devices
@@ -14,21 +14,23 @@ Bearer JWT issued by Zoo IAM (OIDC issuer `https://zoolabs.id`). Send it as `Aut
 
 ## Endpoints
 
-- `GET https://api.zoo.ngo/v1/devices` — Returns all active linked personal devices belonging to the signed-in person (desktops, phones, tablets, browsers, and CLIs), newest heartbeat first.
-- `GET https://api.zoo.ngo/v1/devices/{id}` — Returns one of the signed-in person's own linked devices, including a revoked one whose state reads `revoked`.
+- `GET https://api.zoo.ngo/v1/devices` — Returns the caller's active linked devices, newest heartbeat first.
+- `GET https://api.zoo.ngo/v1/devices/{id}` — Returns one of the caller's own linked devices (including a revoked one whose state reads `revoked`).
 
 ## Parameters
 
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `id` | path | yes | string | ID is the device identifier, from the path. |
+| `execution_class` | query | no | string |  |
 | `kind` | query | no | string |  |
+| `scope` | query | no | string |  |
 | `state` | query | no | string |  |
 
 ## Response
 
 - `/v1/devices` → `devices.DeviceList` object with fields: `devices`, `online`, `total`.
-- `/v1/devices/{id}` → `devices.Device` object with fields: `arch`, `id`, `kind`, `last_seen`, `linked_at`, `name`, `os`, `providers`, `routable`, `state`, `version`, `zap`.
+- `/v1/devices/{id}` → `devices.Device` object with fields: `accelerator`, `arch`, `execution_classes`, `fleet`, `id`, `kind`, `last_seen`, `linked_at`, `memory_gb`, `name`, `os`, `owned`.
 
 ## Example
 

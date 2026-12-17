@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/rendezvous"
+	iam "hanzo.ai/iam/pkg/model"
 	"zap-proto.io/go/rpc"
 	"zap-proto.io/go/transport/quic"
 )
@@ -31,9 +33,17 @@ func ownsAs(t *testing.T, rows map[string]string) {
 	t.Cleanup(func() { owned = old })
 }
 
+var hanzo = []iam.OrgRef{{Org: "hanzo", Role: "member"}}
+
 var tokens = accepts{
-	"mine":   {Owner: "hanzo", Subject: "sub-1"},
-	"theirs": {Owner: "hanzo", Subject: "sub-2"},
+	"mine":   {Owner: "hanzo", Subject: "sub-1", User: "sub-1", Orgs: hanzo},
+	"theirs": {Owner: "hanzo", Subject: "sub-2", User: "sub-2", Orgs: hanzo},
+	// An application whose raw sub equals a person's id.
+	"app": {Owner: "hanzo", Subject: "sub-1", User: "app:hanzo/sub-1", Kind: principal.App, Orgs: hanzo},
+	// The same person through another org's app: the owner claim names that app's org.
+	"viaApp": {Owner: "lux", Subject: "sub-1", User: "sub-1", Orgs: hanzo},
+	// A token naming no home org.
+	"homeless": {Owner: "hanzo", Subject: "sub-1", User: "sub-1"},
 }
 
 type wire struct{ got chan [3]any }
@@ -76,6 +86,49 @@ func TestANonOwnerIsRefusedOnEitherEnd(t *testing.T) {
 	}
 	if desktops.Find(context.Background(), "src_b") != nil {
 		t.Error("another person's desktop was attached")
+	}
+}
+
+// An application holds no session on either end, whatever its raw sub.
+func TestAnApplicationIsRefusedOnEitherEnd(t *testing.T) {
+	ownsAs(t, map[string]string{"src_a": "sub-1"})
+	for name, method := range map[string]uint32{"desktop": methodHost, "phone": 0} {
+		b := newBridge("src_a", wire{make(chan [3]any, 4)})
+		resp, _ := b.dispatch(rpc.BuildRequest(rpc.Call{Method: method, PromiseID: 1, Cap: []byte("app")}))
+		if status(t, resp) != http.StatusForbidden {
+			t.Errorf("%s as an application answered %d, want 403", name, status(t, resp))
+		}
+	}
+	if desktops.Find(context.Background(), "src_a") != nil {
+		t.Error("an application attached a desktop")
+	}
+}
+
+// The registry is asked in the person's home org, whichever app minted the token,
+// and a token naming no home org is refused before it is asked at all.
+func TestTheRegistryIsAskedInTheHomeOrg(t *testing.T) {
+	var asked []string
+	old := owned
+	owned = func(_ context.Context, org, subject, id string) error {
+		asked = append(asked, org)
+		if id == "src_h" && subject == "sub-1" && org == "hanzo" {
+			return nil
+		}
+		return errors.New("not found")
+	}
+	t.Cleanup(func() { owned = old })
+	host := newBridge("src_h", wire{make(chan [3]any, 4)})
+	resp, _ := host.dispatch(rpc.BuildRequest(rpc.Call{Method: methodHost, PromiseID: 1, Cap: []byte("viaApp")}))
+	if status(t, resp) != http.StatusOK {
+		t.Fatalf("attach through another org's app answered %d, want 200", status(t, resp))
+	}
+	desktops.Detach("src_h", host.rel.host)
+	resp, _ = newBridge("src_h", wire{make(chan [3]any, 4)}).dispatch(rpc.BuildRequest(rpc.Call{Method: methodHost, PromiseID: 1, Cap: []byte("homeless")}))
+	if status(t, resp) != rpc.StatusUnauthorized {
+		t.Errorf("a token naming no home org answered %d, want 401", status(t, resp))
+	}
+	if len(asked) != 1 || asked[0] != "hanzo" {
+		t.Errorf("the registry was asked in %v, want [hanzo]", asked)
 	}
 }
 

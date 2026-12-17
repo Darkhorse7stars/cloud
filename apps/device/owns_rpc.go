@@ -12,26 +12,26 @@ import (
 	"zap-proto.io/zip"
 )
 
-// Ownership and dispatch ops for linked sources, published on the internal plane.
+// Ownership and dispatch ops for linked devices, published on the internal plane.
 //
 // The Hanzo Link relay and /v1/dev session router (apps/dev) run in the sandbox
 // binary, and the registry lives in this app's per-org store, so both questions
 // cross a process boundary — which is what the plane is.
 
-// exposeOwns publishes the internal plane ops for apps/source. Use calls it.
+// exposeOwns publishes the internal plane ops for apps/dev. Use calls it.
 func exposeOwns() {
-	cloud.Plane().Post("/sources/owns",
+	cloud.Plane().Post("/devices/owns",
 		owns,
-		zip.WithOperationID(client.SourcesOwns),
-		zip.WithSummary("Whether a person owns a linked source"))
-	cloud.Plane().Post("/sources/dispatch",
+		zip.WithOperationID(client.DevicesOwns),
+		zip.WithSummary("Whether a person owns a linked device"))
+	cloud.Plane().Post("/devices/dispatch",
 		dispatchRPC,
-		zip.WithOperationID(client.SourcesDispatch),
+		zip.WithOperationID(client.DevicesDispatch),
 		zip.WithSummary("Resolve and lease a linked desktop login for a /v1/dev session"))
-	cloud.Plane().Post("/sources/release",
+	cloud.Plane().Post("/devices/release",
 		releaseRPC,
-		zip.WithOperationID(client.SourcesRelease),
-		zip.WithSummary("Release a lease taken by SourcesDispatch"))
+		zip.WithOperationID(client.DevicesRelease),
+		zip.WithSummary("Release a lease taken by DevicesDispatch"))
 }
 
 // owns answers for the caller's org: the subject owns id and it is not revoked.
@@ -47,7 +47,7 @@ func owns(ctx context.Context, in *client.SourceOwnsIn) (*client.SourceOwned, er
 	return &client.SourceOwned{Owned: Owns(ctx, org, subject, id) == nil}, nil
 }
 
-// dispatchRPC runs the same dispatch policy, leasing and audit as POST /v1/sources/:id/dispatch.
+// dispatchRPC runs the same dispatch policy, leasing and audit as POST /v1/devices/:id/dispatch.
 func dispatchRPC(ctx context.Context, in *client.SourceDispatchIn) (*client.SourceRouteOut, error) {
 	org := strings.TrimSpace(cloud.Who(ctx).Org)
 	if org == "" {
@@ -57,8 +57,8 @@ func dispatchRPC(ctx context.Context, in *client.SourceDispatchIn) (*client.Sour
 	if id == "" || subject == "" {
 		return nil, zip.ErrBadRequest("dispatch: id and subject are required")
 	}
-	if strings.HasPrefix(subject, appSubject) {
-		return nil, zip.ErrForbidden("sources belong to a person: a machine token cannot dispatch one")
+	if fleet(subject) {
+		return nil, personOnly()
 	}
 	if mounted == nil {
 		return nil, zip.Errorf(http.StatusServiceUnavailable, "source: not mounted")
@@ -95,8 +95,8 @@ func releaseRPC(ctx context.Context, in *client.SourceLeaseIn) (*client.SourceRe
 	if id == "" || subject == "" || lease == "" {
 		return nil, zip.ErrBadRequest("release: id, subject and lease are required")
 	}
-	if strings.HasPrefix(subject, appSubject) {
-		return nil, zip.ErrForbidden("sources belong to a person: a machine token cannot release one")
+	if fleet(subject) {
+		return nil, personOnly()
 	}
 	if mounted == nil {
 		return nil, zip.Errorf(http.StatusServiceUnavailable, "source: not mounted")

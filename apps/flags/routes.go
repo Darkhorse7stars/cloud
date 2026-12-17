@@ -346,7 +346,7 @@ func (o ops) getDef(ctx context.Context, in *keyIn) (*DefRow, error) {
 // "key" is forced to the key in the URL, so a document can never be filed under a
 // name other than the one it was addressed by. Every write bumps the version and
 // appends to the change log under the caller's identity. A key that lets an org
-// into a capability that is not ga — research, machines — is a SuperAdmin's to
+// into a capability that is not ga — research, worlds — is a SuperAdmin's to
 // set, never an org admin's, and its write is on the audit trail before it lands;
 // every other key is an owner's or admin's of the org, never a member's.
 //

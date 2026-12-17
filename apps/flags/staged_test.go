@@ -20,10 +20,9 @@ import (
 	"zap-proto.io/zip"
 )
 
-// worlds is a manifest row and machines a surface; both are alpha, and a key
-// that gates nothing is no stage.
+// worlds is a manifest row and alpha, and a key that gates nothing is no stage.
 func TestTheStagedKeysAreDefined(t *testing.T) {
-	for key, want := range map[string]string{"worlds": "alpha", "machines": "alpha", "waitlist_open": "", "new-editor": ""} {
+	for key, want := range map[string]string{"worlds": "alpha", "waitlist_open": "", "new-editor": ""} {
 		if got := Stage(key); got != want {
 			t.Errorf("Stage(%q) = %q, want %q", key, got, want)
 		}
@@ -119,7 +118,7 @@ const on = `{"key":"worlds","active":true,"filters":{"groups":[{"rollout_percent
 // other key is the org's to set, as it always was.
 func TestAStagedKeyIsASuperAdminsToSet(t *testing.T) {
 	app, rec := mountTrailed(t)
-	for _, key := range []string{"worlds", "machines"} {
+	for _, key := range []string{"worlds"} {
 		for _, role := range []string{"member", "orgadmin"} {
 			if code := as(t, app, role, http.MethodPut, "/v1/flag/defs/"+key, "hanzo", on); code != http.StatusForbidden {
 				t.Fatalf("%s set %s: %d, want 403", role, key, code)
@@ -133,7 +132,7 @@ func TestAStagedKeyIsASuperAdminsToSet(t *testing.T) {
 		t.Fatalf("a refused write reached the trail: %+v", rows)
 	}
 
-	for _, key := range []string{"worlds", "machines"} {
+	for _, key := range []string{"worlds"} {
 		if code := as(t, app, "super", http.MethodPut, "/v1/flag/defs/"+key, "hanzo", on); code != http.StatusOK {
 			t.Fatalf("SuperAdmin set %s: %d", key, code)
 		}
@@ -147,8 +146,8 @@ func TestAStagedKeyIsASuperAdminsToSet(t *testing.T) {
 	if code := as(t, app, "orgadmin", http.MethodDelete, "/v1/flag/defs/worlds", "hanzo", ""); code != http.StatusForbidden {
 		t.Fatalf("an org admin removed a staged key: %d", code)
 	}
-	if code := as(t, app, "super", http.MethodDelete, "/v1/flag/defs/machines", "hanzo", ""); code != http.StatusOK {
-		t.Fatalf("SuperAdmin removed machines: %d", code)
+	if code := as(t, app, "super", http.MethodDelete, "/v1/flag/defs/worlds", "hanzo", ""); code != http.StatusOK {
+		t.Fatalf("SuperAdmin removed worlds: %d", code)
 	}
 	rows, _, err := rec.Query(context.Background(), audit.Filter{Org: "hanzo"})
 	if err != nil {
@@ -161,7 +160,7 @@ func TestAStagedKeyIsASuperAdminsToSet(t *testing.T) {
 			t.Fatalf("the trail names %q, not the SuperAdmin", r.Actor.Sub)
 		}
 	}
-	want := map[string]int{"flag.stage.put worlds": 1, "flag.stage.put machines": 1, "flag.stage.delete machines": 1}
+	want := map[string]int{"flag.stage.put worlds": 1, "flag.stage.delete worlds": 1}
 	if len(trail) != len(want) {
 		t.Fatalf("trail %v, want %v", trail, want)
 	}

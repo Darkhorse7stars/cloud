@@ -20,28 +20,28 @@ const App = "devices"
 // from source without the document drifting away from the program. See
 // plane_registry_test.go.
 var Ops = []string{
-	client.SourcesDispatch,
-	client.SourcesOwns,
-	client.SourcesRelease,
+	client.DevicesDispatch,
+	client.DevicesOwns,
+	client.DevicesRelease,
 }
 
-// SourcesDispatch resolve and lease a linked desktop login for a /v1/dev session.
+// DevicesDispatch resolve and lease a linked desktop login for a /v1/dev session.
 //
-// Calls client.SourcesDispatch on devices over the peer plane.
-func SourcesDispatch(ctx context.Context, in *client.SourceDispatchIn) (*client.SourceRouteOut, error) {
-	return plane.Call[client.SourceDispatchIn, client.SourceRouteOut](ctx, App, client.SourcesDispatch, in)
+// Calls client.DevicesDispatch on devices over the peer plane.
+func DevicesDispatch(ctx context.Context, in *client.SourceDispatchIn) (*client.SourceRouteOut, error) {
+	return plane.Call[client.SourceDispatchIn, client.SourceRouteOut](ctx, App, client.DevicesDispatch, in)
 }
 
-// SourcesOwns whether a person owns a linked source.
+// DevicesOwns whether a person owns a linked device.
 //
-// Calls client.SourcesOwns on devices over the peer plane.
-func SourcesOwns(ctx context.Context, in *client.SourceOwnsIn) (*client.SourceOwned, error) {
-	return plane.Call[client.SourceOwnsIn, client.SourceOwned](ctx, App, client.SourcesOwns, in)
+// Calls client.DevicesOwns on devices over the peer plane.
+func DevicesOwns(ctx context.Context, in *client.SourceOwnsIn) (*client.SourceOwned, error) {
+	return plane.Call[client.SourceOwnsIn, client.SourceOwned](ctx, App, client.DevicesOwns, in)
 }
 
-// SourcesRelease release a lease taken by SourcesDispatch.
+// DevicesRelease release a lease taken by DevicesDispatch.
 //
-// Calls client.SourcesRelease on devices over the peer plane.
-func SourcesRelease(ctx context.Context, in *client.SourceLeaseIn) (*client.SourceReleasedOut, error) {
-	return plane.Call[client.SourceLeaseIn, client.SourceReleasedOut](ctx, App, client.SourcesRelease, in)
+// Calls client.DevicesRelease on devices over the peer plane.
+func DevicesRelease(ctx context.Context, in *client.SourceLeaseIn) (*client.SourceReleasedOut, error) {
+	return plane.Call[client.SourceLeaseIn, client.SourceReleasedOut](ctx, App, client.DevicesRelease, in)
 }

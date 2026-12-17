@@ -10,10 +10,11 @@ import (
 	// devmaster keys this test binary: cek opens nothing without a master.
 	_ "hanzo.ai/cloud/sdk/kit/master"
 
+	luxlog "github.com/luxfi/log"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/locus"
-	luxlog "github.com/luxfi/log"
+	"hanzo.ai/cloud/sdk/mint"
 )
 
 // sqlite runs a test body on both engines (SQLite and PostgreSQL): "sources" is
@@ -42,7 +43,7 @@ func key(n int) string { return fmt.Sprintf("key-%d", n) }
 func link(t *testing.T, s *Store, subject string, n int, at time.Time) (row, bool, error) {
 	t.Helper()
 	return s.Link(context.Background(), "acme", row{Subject: subject, Kind: "desktop", Name: "mac", OS: "darwin", Arch: "arm64", Version: "1", Key: key(n)},
-		fmt.Sprintf("src_%s_%d", subject, n), at)
+		mint.ID("src"), at)
 }
 
 func TestStoreLink(t *testing.T) {
@@ -63,13 +64,16 @@ func TestStoreLink(t *testing.T) {
 		if err != nil || !created || b.ID == a.ID {
 			t.Fatalf("bob same key: %+v created=%v err=%v", b, created, err)
 		}
-		// A revoked source's key links anew.
-		if _, err := s.Revoke(context.Background(), "alice", a.ID, t0.Add(time.Minute)); err != nil {
+		// A revoked key stays revoked for its subject; another subject's link of the
+		// same key is its own.
+		if _, _, err := s.Revoke(context.Background(), "alice", a.ID, t0.Add(time.Minute)); err != nil {
 			t.Fatal(err)
 		}
-		c, created, err := s.Link(context.Background(), "acme", row{Subject: "alice", Kind: "desktop", Name: "mac", OS: "darwin", Arch: "arm64", Version: "1", Key: key(1)}, "src_new", t0.Add(2*time.Minute))
-		if err != nil || !created || c.ID != "src_new" {
-			t.Fatalf("relink after revoke: %+v created=%v err=%v", c, created, err)
+		if _, _, err := s.Link(context.Background(), "acme", row{Subject: "alice", Kind: "desktop", Name: "mac", OS: "darwin", Arch: "arm64", Version: "1", Key: key(1)}, "src_new", t0.Add(2*time.Minute)); !errors.Is(err, errKeyRevoked) {
+			t.Fatalf("relink after revoke: err=%v, want errKeyRevoked", err)
+		}
+		if again, created, err := s.Link(context.Background(), "acme", row{Subject: "bob", Kind: "desktop", Name: "mac", OS: "darwin", Arch: "arm64", Version: "1", Key: key(1)}, "src_bob2", t0.Add(2*time.Minute)); err != nil || created || again.ID != b.ID {
+			t.Fatalf("bob after alice's revoke: %+v created=%v err=%v", again, created, err)
 		}
 	})
 }
@@ -120,7 +124,7 @@ func TestStoreIsolationAndRevoke(t *testing.T) {
 		if _, err := s.Get(ctx, "bob", a.ID); !errors.Is(err, errNotFound) {
 			t.Errorf("bob Get alice's: want errNotFound, got %v", err)
 		}
-		if _, err := s.Revoke(ctx, "bob", a.ID, t0); !errors.Is(err, errNotFound) {
+		if _, _, err := s.Revoke(ctx, "bob", a.ID, t0); !errors.Is(err, errNotFound) {
 			t.Errorf("bob Revoke alice's: want errNotFound, got %v", err)
 		}
 		if err := s.Beat(ctx, "bob", a.ID, beat{At: 1}, t0); !errors.Is(err, errNotFound) {
@@ -136,7 +140,7 @@ func TestStoreIsolationAndRevoke(t *testing.T) {
 		if err := s.Beat(ctx, "alice", a.ID, beat{At: 100, Version: "1", Providers: []prov{{Provider: "claude", Instance: "claude-1", Kind: "login", State: "ready", Plan: "max"}}}, t0); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.Revoke(ctx, "alice", a.ID, t0.Add(time.Hour)); err != nil {
+		if _, _, err := s.Revoke(ctx, "alice", a.ID, t0.Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 		first, _ := s.Get(ctx, "alice", a.ID)
@@ -144,7 +148,7 @@ func TestStoreIsolationAndRevoke(t *testing.T) {
 			t.Errorf("revoked row: %+v", first)
 		}
 		// Revoking again keeps the first revoked_at.
-		if _, err := s.Revoke(ctx, "alice", a.ID, t0.Add(2*time.Hour)); err != nil {
+		if _, _, err := s.Revoke(ctx, "alice", a.ID, t0.Add(2*time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 		if second, _ := s.Get(ctx, "alice", a.ID); second.RevokedAt != first.RevokedAt {

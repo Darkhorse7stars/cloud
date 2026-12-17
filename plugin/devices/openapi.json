@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Hanzo Cloud API",
-    "description": "Package device is the registry of a person's linked Hanzo devices (desktops, phones, tablets, browser extensions, and CLIs): link, list, read, revoke, heartbeat, dispatch, and usage, served at /v1/devices (and unified with org cloud compute at /v1/machines).",
+    "description": "Package device is the one registry of linked devices, served at /v1/devices: a device is any endpoint holding an Ed25519 key (a desktop app, phone, tablet, browser extension, CLI, or headless node), linked, listed, read, revoked, heartbeated, dispatched to, and metered here.",
     "version": "v1"
   },
   "servers": [
@@ -24,8 +24,8 @@
     "/v1/devices": {
       "get": {
         "operationId": "get_devices",
-        "summary": "Returns all active linked personal devices belonging to the signed-in person (desktops, phones, tablets, browsers, and CLIs), newest heartbeat first.",
-        "description": "Returns all active linked personal devices belonging to the\nsigned-in person (desktops, phones, tablets, browsers, and CLIs), newest\nheartbeat first. Does not include cloud compute VMs or provider API keys.",
+        "summary": "Returns the caller's active linked devices, newest heartbeat first.",
+        "description": "Returns the caller's active linked devices, newest heartbeat first.\nFor a person, `scope=team` or `scope=all` also includes non-revoked devices in\nthe same org whose `share_scope` is `team` or `org`, and the org's fleet devices\n(filtering out unshared providers). An application lists only the devices it\nlinked. Does not include cloud compute VMs or provider API keys.",
         "tags": [
           "devices"
         ],
@@ -40,6 +40,22 @@
           },
           {
             "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "execution_class",
             "in": "query",
             "required": false,
             "schema": {
@@ -74,8 +90,8 @@
       },
       "post": {
         "operationId": "post_devices",
-        "summary": "Links a personal device (desktop, mobile, tablet, browser, or cli) to the signed-in person, or refreshes the device that already holds the same ed25519 device key and answers with its existing id.",
-        "description": "Links a personal device (desktop, mobile, tablet, browser, or cli)\nto the signed-in person, or refreshes the device that already holds the same\ned25519 device key and answers with its existing id.",
+        "summary": "Links a device to the caller, or refreshes the device that already holds the same ed25519 device key and answers with its existing id.",
+        "description": "Links a device to the caller, or refreshes the device that already\nholds the same ed25519 device key and answers with its existing id. A person's\ntoken links a personal device (desktop, mobile, tablet, browser, cli, or node);\nthe org's application identity links a fleet node the org owns, and links only\nkind `node`. Identity comes from the validated token, never the body. A person\nholds at most 25 active devices and links 10 new ones an hour; the org's fleet\nholds at most 1024 and links 128 an hour.",
         "tags": [
           "devices"
         ],
@@ -103,6 +119,253 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/devices.DeviceLinked"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/devices/accounts": {
+      "get": {
+        "operationId": "get_devices_accounts",
+        "summary": "Returns provider accounts with the route class each may run under: keys sealed into KMS, and logins/local AI engines reported by linked sources.",
+        "description": "Returns provider accounts with the route class each may run under:\nkeys sealed into KMS, and logins/local AI engines reported by linked sources.\nWith `scope=team` or `scope=all`, it also includes same-org accounts explicitly\nshared with the team/org (`owned: false`), never returning any secret values.",
+        "tags": [
+          "devices"
+        ],
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/devices.AccountList"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      },
+      "post": {
+        "operationId": "post_devices_accounts",
+        "summary": "Seals a provider API key into KMS and records a reference to it.",
+        "description": "Seals a provider API key into KMS and records a reference to it.\nKMS keeps the value at kms://orgs/\u003corg\u003e/users/\u003cperson\u003e/providers/\u003cprovider\u003e/\u003cid\u003e;\nthe row keeps that path, the label and a fingerprint, and nothing else. The value\nis in no response, log, trace or audit field, and not even the owner can read it\nback: the gateway resolves it at call time. Only `kind: \"key\"` is accepted, for a\nprovider that takes a key.",
+        "tags": [
+          "devices"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "kind": "key",
+                "label": "work",
+                "provider": "anthropic",
+                "value": "sk-ant-…"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/devices.AccountNew"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/devices.Account"
+                }
+              }
+            },
+            "description": "created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/devices/accounts/{id}": {
+      "delete": {
+        "operationId": "delete_devices_accounts_by_id",
+        "summary": "Removes one of the signed-in person's own provider keys.",
+        "description": "Removes one of the signed-in person's own provider keys. KMS is\nasked to delete the secret first and the row goes only after it has; if KMS\ncannot, the answer is 502 and the account stays. Another person's id is 404. A\nlogin cannot be deleted here: it goes when the person logs out on its source.",
+        "tags": [
+          "devices"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "ID is the account, from the path.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "acct_0123456789abcdef0123456789abcdef"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/devices.AccountDeleted"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/devices/accounts/{id}/share": {
+      "patch": {
+        "operationId": "patch_devices_accounts_by_id_share",
+        "summary": "Updates the opt-in sharing scope (`private`, `devices`, `team`, or `org`) of one of the signed-in person's own KMS-sealed API key accounts.",
+        "description": "Updates the opt-in sharing scope (`private`, `devices`, `team`, or\n`org`) of one of the signed-in person's own KMS-sealed API key accounts. Strictly\nowner-only: another person's account answers 404. Never exposes key values. Audited.",
+        "tags": [
+          "devices"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "ID is the account identifier, from the path.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "acct_0123456789abcdef0123456789abcdef"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "id": "acct_0123456789abcdef0123456789abcdef",
+                "share_scope": "team"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/devices.AccountShare"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/devices.Account"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/devices/revoke": {
+      "post": {
+        "operationId": "post_devices_revoke",
+        "summary": "Revokes up to 1024 of the org's fleet devices at once, for an org admin acting in their own org; anyone else is 403.",
+        "description": "Revokes up to 1024 of the org's fleet devices at once, for an org\nadmin acting in their own org; anyone else is 403. Each revoked key cannot link\nagain, and each revoke is audited. An id that names no fleet device of the org\nis answered in missing, never as another person's device.",
+        "tags": [
+          "devices"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "ids": [
+                  "dev_0123456789abcdef0123456789abcdef"
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/devices.FleetRevoke"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/devices.FleetRevoked"
                 }
               }
             },
@@ -192,8 +455,8 @@
     "/v1/devices/{id}": {
       "delete": {
         "operationId": "delete_devices_by_id",
-        "summary": "Unlinks one of the signed-in person's own devices and drops its active routing state so nothing dispatches to it.",
-        "description": "Unlinks one of the signed-in person's own devices and drops its\nactive routing state so nothing dispatches to it.",
+        "summary": "Unlinks one of the caller's own devices, or, for an org admin acting in their own org, one of the org's fleet devices, and drops its active routing state so nothing dispatches to it.",
+        "description": "Unlinks one of the caller's own devices, or, for an org admin acting\nin their own org, one of the org's fleet devices, and drops its active routing\nstate so nothing dispatches to it. A revoked key cannot link again. An\napplication token is refused: every seat of a fleet holds the same one.",
         "tags": [
           "devices"
         ],
@@ -235,8 +498,8 @@
       },
       "get": {
         "operationId": "get_devices_by_id",
-        "summary": "Returns one of the signed-in person's own linked devices, including a revoked one whose state reads `revoked`.",
-        "description": "Returns one of the signed-in person's own linked devices, including\na revoked one whose state reads `revoked`. Another person's id and an unknown\nid answer the same 404.",
+        "summary": "Returns one of the caller's own linked devices (including a revoked one whose state reads `revoked`).",
+        "description": "Returns one of the caller's own linked devices (including a revoked\none whose state reads `revoked`). A person may also read an active same-org\ndevice its owner shared with the team/org, and an active fleet device of the\norg. Another person's private or revoked device and an unknown id answer the\nsame 404.",
         "tags": [
           "devices"
         ],
@@ -280,8 +543,8 @@
     "/v1/devices/{id}/dispatch": {
       "post": {
         "operationId": "post_devices_by_id_dispatch",
-        "summary": "Looks up where a session may run on one of the caller's own linked desktops and takes the lease for it; it is the lookup the /v1/dev execution field calls, and frames then flow from the browser to the desktop, not through cloud.",
-        "description": "Looks up where a session may run on one of the caller's own linked\ndesktops and takes the lease for it; it is the lookup the /v1/dev execution field\ncalls, and frames then flow from the browser to the desktop, not through cloud. It\ngrants only when the caller owns the source (another person's is 404, with no\nadmin or SuperAdmin path), the source is not revoked, is a desktop with a ZAP\nendpoint and a heartbeat in the last 90 seconds, the login instance is `ready`\nand shared, the provider's classes include `desktop`, and no live lease holds the\ninstance (one run per login at a time, 15 minutes). Every grant and refusal is\naudited. A refusal carries `code`: revoked (410), class (403), no_endpoint,\noffline, not_ready, not_shared, busy (409).",
+        "summary": "Looks up where a session may run on a linked device and takes the exclusive lease for it; it is the lookup the /v1/dev execution field calls, and frames then flow to the device, not through cloud.",
+        "description": "Looks up where a session may run on a linked device and takes\nthe exclusive lease for it; it is the lookup the /v1/dev execution field calls,\nand frames then flow to the device, not through cloud. It grants when:\n  - the caller owns the device (desktop login with `desktop` class, or desktop/cli\n    `local_ai` engine with `local_ai` class), OR\n  - the caller is a validated member of the SAME org and the owner explicitly\n    shared the device and provider with the `team` or `org`.\n\nCross-org callers and non-owners targeting `private`, `devices`, or revoked\ndevices answer 404 (fail-closed). Every grant and refusal is audited with both\ncaller subject and device owner. A refusal carries `code`: revoked (410),\nclass (403), no_endpoint, offline, not_ready, not_shared (409/403), busy (409).",
         "tags": [
           "devices"
         ],
@@ -397,8 +660,8 @@
     "/v1/devices/{id}/heartbeat": {
       "post": {
         "operationId": "post_devices_by_id_heartbeat",
-        "summary": "Records that a source is alive and what its providers can do, and answers the interval and usage level.",
-        "description": "Records that a source is alive and what its providers can do, and\nanswers the interval and usage level. The beat is signed by the source's device\nkey, so a stolen token alone cannot impersonate it: a bad or missing signature is\n401. A revoked source is answered 410 and should forget the link. A source is\nonline for 90 seconds after a beat; beats closer than 10 seconds are refused 429.\nProviders are state only and carry no token, email or key material.",
+        "summary": "Records that a device is alive and what its providers can do, and answers the interval and usage level.",
+        "description": "Records that a device is alive and what its providers can do, and\nanswers the interval and usage level. The beat document is signed by the device\nkey, so a stolen token alone cannot impersonate it or rewrite what it reports: a\nbad or missing signature is 401. A revoked device is answered 410 and should stop\nbeating; its key cannot link again. A device is online for 90 seconds after a\nbeat; beats closer than 10 seconds are refused 429. A fleet device advertises no\nzap. Providers are state only and carry no token, email or key material.",
         "tags": [
           "devices"
         ],
@@ -407,32 +670,20 @@
             "name": "id",
             "in": "path",
             "required": true,
-            "description": "ID is the source, from the path.",
+            "description": "ID is the device, from the path.",
             "schema": {
               "type": "string"
             },
-            "example": "src_0123456789abcdef0123456789abcdef"
+            "example": "dev_0123456789abcdef0123456789abcdef"
           }
         ],
         "requestBody": {
           "content": {
             "application/json": {
               "example": {
-                "at": "2026-11-20T10:00:00Z",
-                "busy": 0,
-                "id": "src_0123456789abcdef0123456789abcdef",
-                "providers": [
-                  {
-                    "instance": "claude-1",
-                    "kind": "login",
-                    "plan": "max",
-                    "provider": "claude",
-                    "state": "ready"
-                  }
-                ],
-                "sig": "c2lnbmF0dXJl",
-                "version": "1.8.4",
-                "zap": ""
+                "beat": "{\"at\":\"2026-11-20T10:00:00Z\",\"version\":\"1.8.4\",\"zap\":\"\",\"providers\":[{\"provider\":\"claude\",\"instance\":\"claude-1\",\"kind\":\"login\",\"state\":\"ready\",\"plan\":\"max\",\"shared\":false}],\"busy\":0}",
+                "id": "dev_0123456789abcdef0123456789abcdef",
+                "sig": "c2lnbmF0dXJl"
               },
               "schema": {
                 "$ref": "#/components/schemas/devices.SourceBeat"
@@ -447,6 +698,66 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/devices.SourceBeatReply"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/devices/{id}/share": {
+      "patch": {
+        "operationId": "patch_devices_by_id_share",
+        "summary": "Sets the opt-in sharing scope (`private`, `devices`, `team`, or `org`) of one of the signed-in person's own active devices.",
+        "description": "Sets the opt-in sharing scope (`private`, `devices`, `team`, or `org`)\nof one of the signed-in person's own active devices. Strictly owner-only: another\nperson's device answers 404. Audited.",
+        "tags": [
+          "devices"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "ID is the device identifier, from the path.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "dev_0123456789abcdef0123456789abcdef"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "id": "dev_0123456789abcdef0123456789abcdef",
+                "share_scope": "team"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/devices.DeviceShare"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/devices.Device"
                 }
               }
             },
@@ -487,22 +798,196 @@
         ],
         "x-public": true
       }
+    },
+    "/v1/devices/{id}/zap": {
+      "get": {
+        "operationId": "get_devices_by_id_zap",
+        "summary": "Upgrades GET /v1/devices/:id/zap to a binary WebSocket carrying ZAP RPC envelopes.",
+        "description": "Upgrades GET /v1/devices/:id/zap to a binary WebSocket carrying ZAP RPC\nenvelopes.",
+        "tags": [
+          "devices"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "x-public": true
+      }
     }
   },
   "components": {
     "schemas": {
+      "devices.Account": {
+        "properties": {
+          "classes": {
+            "description": "Classes are where it may run: `key`, `desktop`, `local_ai`, and `local`, from\nthe provider policy. A browser source's logins are `local` only.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "created": {
+            "description": "Created is when the key was sealed, or the login's source was linked, RFC 3339 UTC.",
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "Fingerprint is the first 8 hex digits of sha256 of a key's value. Keys only.",
+            "type": "string"
+          },
+          "id": {
+            "description": "ID is the account id. A login's is `\u003csource id\u003e:\u003cinstance\u003e`.",
+            "type": "string"
+          },
+          "instance": {
+            "description": "Instance is the instance id on that source.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Kind is `key`, `login`, or `local_ai`.",
+            "type": "string"
+          },
+          "label": {
+            "description": "Label is the name the person gave a key, or the instance of a login/local engine.",
+            "type": "string"
+          },
+          "models": {
+            "description": "Models lists local or advertised model IDs when reported by the source.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "owned": {
+            "description": "Owned is true when the signed-in caller owns this account, and false for org-shared accounts.",
+            "type": "boolean"
+          },
+          "owner_label": {
+            "description": "OwnerLabel is a safe non-secret display handle identifying the teammate who owns a shared account.",
+            "type": "string"
+          },
+          "plan": {
+            "description": "Plan is a login's plan label. Logins only.",
+            "type": "string"
+          },
+          "provider": {
+            "description": "Provider is the provider's catalog name, for example `anthropic` or `ollama`.",
+            "type": "string"
+          },
+          "share_scope": {
+            "description": "ShareScope controls opt-in sharing visibility: `private` (default), `devices`, `team`, or `org`.",
+            "type": "string"
+          },
+          "shared": {
+            "description": "Shared is whether the person offered this login to their other surfaces. Source-reported accounts only.",
+            "type": "boolean"
+          },
+          "sourceId": {
+            "description": "SourceID is the source that reported a login or local AI engine.",
+            "type": "string"
+          },
+          "state": {
+            "description": "State is `ready`, `needs_login` or `limited`. Source-reported accounts only.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "devices.AccountDeleted": {
+        "properties": {
+          "deleted": {
+            "description": "Deleted is true.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "ID is the account that was removed.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "devices.AccountList": {
+        "properties": {
+          "accounts": {
+            "description": "Accounts are the caller's keys, then the logins their sources report (plus org-shared team accounts when `scope=team`).",
+            "items": {
+              "$ref": "#/components/schemas/devices.Account"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "devices.AccountNew": {
+        "properties": {
+          "kind": {
+            "description": "Kind is `key`. A login cannot be created here: it appears when a source reports it.",
+            "type": "string"
+          },
+          "label": {
+            "description": "Label names the key, up to 64 characters. Required.",
+            "type": "string"
+          },
+          "provider": {
+            "description": "Provider is the provider the key is for, for example `anthropic`. It must be one\nthat takes a key.",
+            "type": "string"
+          },
+          "share_scope": {
+            "description": "ShareScope optionally sets sharing visibility: `private` (default), `devices`, `team`, or `org`.",
+            "type": "string"
+          },
+          "value": {
+            "description": "Value is the key. It is sealed into KMS and appears in no response, log or audit.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "devices.AccountShare": {
+        "properties": {
+          "id": {
+            "description": "ID is the account identifier, from the path.",
+            "type": "string"
+          },
+          "share_scope": {
+            "description": "ShareScope is the new sharing scope: `private`, `devices`, `team`, or `org`.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "devices.Device": {
         "properties": {
+          "accelerator": {
+            "description": "Accelerator names the primary hardware accelerator (e.g. \"NVIDIA GB10\", \"AMD Strix Halo\", \"Apple M3 Ultra\").",
+            "type": "string"
+          },
           "arch": {
             "description": "Arch is the CPU architecture (`arm64`, `amd64`, etc.).",
             "type": "string"
+          },
+          "execution_classes": {
+            "description": "ExecutionClasses lists supported hardware/workload execution classes (e.g. `cpu`, `cuda`, `rocm`, `metal`, `vulkan`, `inference`, `train`).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "fleet": {
+            "description": "Fleet is true for a device the org's application identity linked: the org owns it, not a person.",
+            "type": "boolean"
           },
           "id": {
             "description": "ID is the device's identifier (`dev_...` for devices linked on /v1/devices,\nor `src_...` for previously linked installs).",
             "type": "string"
           },
           "kind": {
-            "description": "Kind classifies the device: `desktop`, `mobile`, `tablet`, `browser`, or `cli`.",
+            "description": "Kind classifies the device: `desktop`, `mobile`, `tablet`, `browser`, `cli`, or `node`.",
             "type": "string"
           },
           "last_seen": {
@@ -513,12 +998,25 @@
             "description": "LinkedAt is when the device was linked, RFC 3339 UTC.",
             "type": "string"
           },
+          "memory_gb": {
+            "description": "MemoryGB is the device's unified or accelerator memory capacity in GiB, when reported.",
+            "format": "int64",
+            "type": "integer"
+          },
           "name": {
             "description": "Name is the human-readable label for this device (e.g. \"MacBook Pro\", \"iPhone Z\").",
             "type": "string"
           },
           "os": {
             "description": "OS is the operating system (`darwin`, `ios`, `android`, `linux`, `windows`).",
+            "type": "string"
+          },
+          "owned": {
+            "description": "Owned is true when the signed-in caller owns this device and false for org-shared team devices.",
+            "type": "boolean"
+          },
+          "owner_label": {
+            "description": "OwnerLabel is a safe non-secret display handle identifying the teammate who owns a shared device.",
             "type": "string"
           },
           "providers": {
@@ -531,6 +1029,10 @@
           "routable": {
             "description": "Routable is true when the device is online and advertises an https/wss ZAP endpoint.",
             "type": "boolean"
+          },
+          "share_scope": {
+            "description": "ShareScope controls opt-in visibility and dispatch sharing: `private` (default, owner only), `devices`, `team`, or `org`.",
+            "type": "string"
           },
           "state": {
             "description": "State is availability: `online` (heartbeat within 90s), `offline`, or `revoked`.",
@@ -549,17 +1051,33 @@
       },
       "devices.DeviceLink": {
         "properties": {
+          "accelerator": {
+            "description": "Accelerator optionally names the primary hardware accelerator (up to 128 chars).",
+            "type": "string"
+          },
           "arch": {
             "description": "Arch is the CPU architecture, for example `arm64` or `amd64`. Required.",
             "type": "string"
+          },
+          "execution_classes": {
+            "description": "ExecutionClasses optionally declares supported execution classes (`cpu`, `cuda`, `rocm`, `metal`, `vulkan`, `inference`, `train`).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "key": {
             "description": "Key is the device's own ed25519 public key, 32 bytes as unpadded base64url. Required.",
             "type": "string"
           },
           "kind": {
-            "description": "Kind is `desktop`, `mobile`, `tablet`, `browser`, or `cli`. Fixed once linked.",
+            "description": "Kind is `desktop`, `mobile`, `tablet`, `browser`, `cli`, or `node`. Fixed once linked. An application links only `node`.",
             "type": "string"
+          },
+          "memory_gb": {
+            "description": "MemoryGB optionally reports device memory in GiB (non-negative).",
+            "format": "int64",
+            "type": "integer"
           },
           "name": {
             "description": "Name is the label to show for this device, up to 128 characters. Required.",
@@ -629,6 +1147,50 @@
           "revoked": {
             "description": "Revoked is true.",
             "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "devices.DeviceShare": {
+        "properties": {
+          "id": {
+            "description": "ID is the device identifier, from the path.",
+            "type": "string"
+          },
+          "share_scope": {
+            "description": "ShareScope is the new sharing scope: `private`, `devices`, `team`, or `org`.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "devices.FleetRevoke": {
+        "properties": {
+          "ids": {
+            "description": "IDs are the fleet devices to revoke: 1 to 1024, each a fleet device of the\ncaller's org.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "devices.FleetRevoked": {
+        "properties": {
+          "missing": {
+            "description": "Missing are the ids that name no fleet device of the org.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "revoked": {
+            "description": "Revoked are the ids now revoked, including any already revoked.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -707,36 +1269,16 @@
       },
       "devices.SourceBeat": {
         "properties": {
-          "at": {
-            "description": "At is when the source made the beat, RFC 3339. It must be within five\nminutes of the server clock and newer than the last accepted beat.",
+          "beat": {
+            "description": "Beat is the heartbeat document, a JSON object written as a string so the\nsignature covers its exact bytes (at most 64 KiB). Its fields: `at` (RFC 3339,\nwithin five minutes of the server clock and newer than the last accepted beat),\n`version`, `zap` (the reachable ZAP endpoint; empty clears it, and a fleet\ndevice sends none), `providers` (state only, at most 32, replacing the last\nset), `busy`, and optionally `execution_classes`, `accelerator` and\n`memory_gb`. A field it does not name is refused.",
             "type": "string"
-          },
-          "busy": {
-            "description": "Busy is how many runs the source is executing.",
-            "format": "int64",
-            "type": "integer"
           },
           "id": {
-            "description": "ID is the source, from the path.",
+            "description": "ID is the device, from the path.",
             "type": "string"
-          },
-          "providers": {
-            "description": "Providers is the state of each provider instance on the source, replacing\nthe last set. State only; at most 32.",
-            "items": {
-              "$ref": "#/components/schemas/devices.SourceProvider"
-            },
-            "type": "array"
           },
           "sig": {
-            "description": "Sig is the ed25519 signature by the device key over the beat, unpadded base64url.\nThe signed message is `hanzo-source-heartbeat/1`, then one line each (LF\nterminated) for id, at, version, zap, busy, and per provider in order\n`provider,instance,kind,state,plan,shared` (shared as `true` or `false`).",
-            "type": "string"
-          },
-          "version": {
-            "description": "Version is the Dev app version now.",
-            "type": "string"
-          },
-          "zap": {
-            "description": "Zap is the source's reachable ZAP endpoint now. Empty clears it.",
+            "description": "Sig is the ed25519 signature by the device key, unpadded base64url, over\n`hanzo-source-heartbeat/2\\n\u003cid\u003e\\n\u003clowercase hex sha256 of beat\u003e\\n`.",
             "type": "string"
           }
         },
@@ -780,19 +1322,30 @@
       "devices.SourceProvider": {
         "properties": {
           "instance": {
-            "description": "Instance names this login or key on the source, for example `claude-1`.",
+            "description": "Instance names this login, key, or local AI engine on the source, for example `claude-1` or `ollama-local`.",
             "type": "string"
           },
           "kind": {
-            "description": "Kind is `login` (a subscription session that stays on the source) or `key`.",
+            "description": "Kind is `login` (a subscription session that stays on the source), `key`, or `local_ai` (a local private AI engine).",
             "type": "string"
+          },
+          "models": {
+            "description": "Models lists optional local or advertised model IDs exposed by this provider instance (at most 128).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "plan": {
             "description": "Plan is the plan label the provider reports, for example `max`. May be empty.",
             "type": "string"
           },
           "provider": {
-            "description": "Provider is the provider's catalog name, for example `claude`.",
+            "description": "Provider is the provider's catalog name, for example `claude` or `ollama`.",
+            "type": "string"
+          },
+          "share_scope": {
+            "description": "ShareScope optionally overrides the device's share_scope for this provider (`private`, `devices`, `team`, `org`); empty inherits from the device.",
             "type": "string"
           },
           "shared": {

@@ -74,8 +74,8 @@ var unextracted = []string{
 	"patent",
 	"code", "coding", "company", "compliance", "content",
 	"crawl", "crm", "dataset", "graph",
-	// device is the registry of a person's linked devices (desktops, phones,
-	// tablets, browsers, CLIs) at /v1/devices and /v1/machines. No hanzoai/device
+	// device is the registry of linked devices (a person's desktops, phones,
+	// tablets, browsers, CLIs, and the org's fleet nodes) at /v1/devices. No hanzoai/device
 	// exists to mount; the store is a per-org table of device keys and state.
 	"device",
 	"destination", "domain",

@@ -489,7 +489,6 @@ func init() {
 	zip.Describe("hanzo.ai/cloud/apps/compute GET /v1/compute/sizes", zip.Doc{
 		Description: "Lists the machine sizes available to launch, with their specifications.\n\nGlobal and org-gated, exactly as the region catalog is, and for the same reasons.",
 	})
-	zip.Describe("hanzo.ai/cloud/apps/compute POST /compute/machines/list", zip.Doc{})
 	zip.Describe("hanzo.ai/cloud/apps/compute POST /v1/compute/clusters", zip.Doc{
 		Description: "Attaches a BYO cluster to the caller's org — the kubeconfig is\nvalidated, KMS-sealed and added to the fleet — and answers 201 with the cluster\nas it now appears on GET /v1/compute/clusters. Billed the nominal management fee: the\ncustomer brings the compute, Hanzo meters the management plane.",
 		Fields: map[string]string{

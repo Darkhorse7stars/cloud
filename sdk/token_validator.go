@@ -54,6 +54,9 @@ type VerifiedIdentity struct {
 	// carries none. It is the one value that identifies exactly one IAM identity,
 	// so it is the key every account lookup uses.
 	Subject string
+	// Kind is the credential's kind as the identity boundary reads it
+	// (principal.Kind): a person's token, or an application acting as itself.
+	Kind principal.Kind
 	// Username is the IAM username — the `name` half of `<owner>/<name>`.
 	Username string
 	// Account is the person's IAM id, "<home org>/<username>" — who they are,
@@ -148,6 +151,7 @@ func (t *TokenValidator) Validate(raw string) (VerifiedIdentity, error) {
 		Super:     sudo(&claims.Claims),
 		User:      claims.userID(),
 		Subject:   strings.TrimSpace(claims.Subject),
+		Kind:      claims.kind(),
 		Username:  claims.username(),
 		Email:     claims.Email,
 		IsAdmin:   claims.IsAdmin,

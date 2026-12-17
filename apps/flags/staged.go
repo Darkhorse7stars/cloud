@@ -12,10 +12,8 @@ package flags
 // of the org, whose authority is the org's own — and is on the platform's audit
 // trail before it lands. A change the trail cannot record is refused.
 //
-// A staged key is a manifest row's name, or a SURFACE: a screen the console shows
-// an org that holds the flag of its name, with no address of its own for
-// cloud.Stage to refuse. Every other key is the org's owners' and admins' to set
-// (routes.go authoring).
+// A staged key is a manifest row's name. Every other key is the org's owners' and
+// admins' to set (routes.go authoring).
 
 import (
 	"context"
@@ -28,22 +26,9 @@ import (
 	"zap-proto.io/zip"
 )
 
-// surfaces are the staged capabilities that are screens, by key, with their
-// stage. research is a manifest row (manifest/apps.go), so it is not here.
-var surfaces = map[string]string{
-	// machines is the console's Machines screen: the caller's linked machines
-	// and their network, over addresses that are ga on their own.
-	"machines": manifest.Alpha,
-}
-
-// Stage is the stage a flag key gates — the manifest row of that name, else the
-// surface — or "" for a key that gates no staged capability.
-func Stage(key string) string {
-	if s := manifest.StageOf(key); s != "" {
-		return s
-	}
-	return surfaces[key]
-}
+// Stage is the stage a flag key gates — the manifest row of that name — or "" for
+// a key that gates no staged capability.
+func Stage(key string) string { return manifest.StageOf(key) }
 
 // staging refuses a write of a staged key by anyone but a SuperAdmin, and puts
 // the SuperAdmin's write on the audit trail before it is made. A key that gates

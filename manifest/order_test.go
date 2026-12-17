@@ -32,7 +32,7 @@ var frozen = []string{
 	"campaign", "validator", "social", "standing", "event", "ci", "git", "sync",
 	"compute", "captable", "code", "lsp", "network", "share", "patent", "form", "review",
 	"dataroom", "explorer", "market", "security", "cyber", "provider", "destination", "edge", "cloudflare",
-	"sbom", "team", "meet", "settings", "pref", "devices", "machines", "sources", "notify", "email",
+	"sbom", "team", "meet", "settings", "pref", "devices", "notify", "email",
 	"transport", "gateway", "entitlement", "exec", "sandbox", "websearch", "crawl", "seo",
 	"index", "catalog", "taxonomy", "world", "worlds", "web3", "bot", "node", "author",
 	"audit", "affiliate", "esign", "search", "eval",

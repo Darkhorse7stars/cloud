@@ -615,14 +615,20 @@
  },
  "devices": {
   "ops": [
+   "delete_devices_accounts_by_id",
    "delete_devices_by_id",
    "delete_devices_by_id_dispatch_by_lease",
    "get_devices",
+   "get_devices_accounts",
    "get_devices_by_id",
    "get_devices_usage",
+   "patch_devices_accounts_by_id_share",
+   "patch_devices_by_id_share",
    "post_devices",
+   "post_devices_accounts",
    "post_devices_by_id_dispatch",
-   "post_devices_by_id_heartbeat"
+   "post_devices_by_id_heartbeat",
+   "post_devices_revoke"
   ]
  },
  "domain": {
@@ -1161,21 +1167,6 @@
    "post_lsp_hover",
    "post_lsp_locate",
    "post_lsp_symbols"
-  ]
- },
- "machines": {
-  "ops": [
-   "delete_machines_accounts_by_id",
-   "delete_machines_by_id",
-   "delete_machines_by_id_dispatch_by_lease",
-   "get_machines",
-   "get_machines_accounts",
-   "get_machines_by_id",
-   "get_machines_usage",
-   "post_machines",
-   "post_machines_accounts",
-   "post_machines_by_id_dispatch",
-   "post_machines_by_id_heartbeat"
   ]
  },
  "market": {
@@ -2075,21 +2066,6 @@
    "put_post_by_id",
    "put_social_accounts_by_id",
    "put_social_posts_by_id"
-  ]
- },
- "sources": {
-  "ops": [
-   "delete_sources_accounts_by_id",
-   "delete_sources_by_id",
-   "delete_sources_by_id_dispatch_by_lease",
-   "get_sources",
-   "get_sources_accounts",
-   "get_sources_by_id",
-   "get_sources_usage",
-   "post_sources",
-   "post_sources_accounts",
-   "post_sources_by_id_dispatch",
-   "post_sources_by_id_heartbeat"
   ]
  },
  "space": {

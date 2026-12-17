@@ -15,9 +15,15 @@ import (
 	"zap-proto.io/go/rpc"
 
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/mint"
+	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/rendezvous"
+	model "hanzo.ai/iam/pkg/model"
 	"zap-proto.io/zip"
 )
+
+// home is a signed membership set whose home org is org.
+func home(org string) []model.OrgRef { return []model.OrgRef{{Org: org, Role: "member"}} }
 
 type stubWSVerifier struct {
 	tokens map[string]cloud.VerifiedIdentity
@@ -48,15 +54,17 @@ func TestDeviceWSZapRelay(t *testing.T) {
 		Arch:    "arm64",
 		Version: "1.1.88",
 		Key:     "dGhpcyBpcyBhIDMyIGJ5dGUgZGV2aWNlIGtleSEhISE",
-	}, "dev_test_ra", time.Now())
+	}, mint.ID("dev"), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	valid := stubWSVerifier{
 		tokens: map[string]cloud.VerifiedIdentity{
-			"tok-alice": {Subject: "alice", Owner: "acme"},
-			"tok-bob":   {Subject: "bob", Owner: "acme"},
+			"tok-alice": {Subject: "alice", User: "alice", Owner: "acme", Orgs: home("acme")},
+			"tok-bob":   {Subject: "bob", User: "bob", Owner: "acme", Orgs: home("acme")},
+			// An application whose raw sub is a person's id still holds no session.
+			"tok-app": {Subject: "alice", User: "app:acme/alice", Kind: principal.App, Owner: "acme", Orgs: home("acme")},
 		},
 	}
 	hub := rendezvous.New(nil, "device", "device offline")
@@ -133,6 +141,23 @@ func TestDeviceWSZapRelay(t *testing.T) {
 	bobResp, _ := rpc.ParseResponse(bobRaw)
 	if bobResp.Status != http.StatusForbidden {
 		t.Fatalf("expected 403 for bob, got %d", bobResp.Status)
+	}
+
+	// 3b. An application is refused, whatever its raw sub.
+	appConn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer appConn.CloseNow()
+	if err := appConn.Write(ctx, websocket.MessageBinary, rpc.BuildRequest(rpc.Call{PromiseID: 1, Method: 42, Cap: []byte("tok-app")})); err != nil {
+		t.Fatal(err)
+	}
+	_, appRaw, err := appConn.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if appResp, _ := rpc.ParseResponse(appRaw); appResp.Status != http.StatusForbidden {
+		t.Fatalf("expected 403 for an application, got %d", appResp.Status)
 	}
 
 	// 4. Alice's web peer sends request -> host receives channel-framed request -> replies -> peer gets response.

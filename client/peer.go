@@ -1108,15 +1108,12 @@ const (
 	// the product — so there is nothing finer to name and no argument that could
 	// name it.
 	FlagsHold = "flags_hold"
-	// SourcesOwns answers whether a person owns a linked source that is not revoked.
-	SourcesOwns = "sources_owns"
-	// SourcesDispatch resolves and leases a linked desktop login for a /v1/dev session.
-	SourcesDispatch = "sources_dispatch"
-	// SourcesRelease drops a lease taken by SourcesDispatch.
-	SourcesRelease = "sources_release"
-	// ComputeListMachines returns the caller org's cloud compute & BYO fleet machines
-	// so /v1/machines can present linked desktops and cloud compute in one unified inventory.
-	ComputeListMachines = "compute_list_machines"
+	// DevicesOwns answers whether a person owns a linked device that is not revoked.
+	DevicesOwns = "devices_owns"
+	// DevicesDispatch resolves and leases a linked desktop login for a /v1/dev session.
+	DevicesDispatch = "devices_dispatch"
+	// DevicesRelease drops a lease taken by DevicesDispatch.
+	DevicesRelease = "devices_release"
 	// FlagsValue resolves one flag's value for the caller's org.
 	FlagsValue = "flags_value"
 	// FlagsBoard is the operator switchboard: every declared flag with the value
@@ -2140,7 +2137,7 @@ type SourceOwnsIn struct {
 	Subject string `json:"subject"` // the person's IAM subject
 }
 
-// SourceOwned is the answer to SourcesOwns.
+// SourceOwned is the answer to DevicesOwns.
 type SourceOwned struct {
 	Owned bool `json:"owned"`
 }
@@ -2154,7 +2151,7 @@ type SourceDispatchIn struct {
 	Instance string `json:"instance"` // the login instance id on the source, e.g. claude-1
 }
 
-// SourceRouteOut is the answer to SourcesDispatch.
+// SourceRouteOut is the answer to DevicesDispatch.
 type SourceRouteOut struct {
 	Zap      string `json:"zap"`
 	Provider string `json:"provider"`
@@ -2167,36 +2164,13 @@ type SourceRouteOut struct {
 type SourceLeaseIn struct {
 	ID      string `json:"id"`      // the source id
 	Subject string `json:"subject"` // the person's IAM subject
-	Lease   string `json:"lease"`   // the lease id returned by SourcesDispatch
+	Lease   string `json:"lease"`   // the lease id returned by DevicesDispatch
 }
 
-// SourceReleasedOut is the answer to SourcesRelease.
+// SourceReleasedOut is the answer to DevicesRelease.
 type SourceReleasedOut struct {
 	Lease    string `json:"lease"`
 	Released bool   `json:"released"`
-}
-
-// ComputeMachine is one cloud-compute or BYO fleet machine returned by ComputeListMachines.
-type ComputeMachine struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Provider    string `json:"provider,omitempty"`
-	Region      string `json:"region,omitempty"`
-	Type        string `json:"type,omitempty"`
-	Status      string `json:"status,omitempty"`
-	PublicIP    string `json:"public_ip,omitempty"`
-	PrivateIP   string `json:"private_ip,omitempty"`
-	OS          string `json:"os,omitempty"`
-	GPU         string `json:"gpu,omitempty"`
-	Mem         string `json:"mem,omitempty"`
-	Vcpu        *int   `json:"vcpu,omitempty"`
-	Agent       string `json:"agent,omitempty"`
-	CreatedTime string `json:"created_time,omitempty"`
-}
-
-// ComputeMachinesOut is the answer to ComputeListMachines.
-type ComputeMachinesOut struct {
-	Machines []ComputeMachine `json:"machines"`
 }
 
 type FlagIn struct {

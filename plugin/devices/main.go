@@ -10,8 +10,8 @@ import (
 	"hanzo.ai/cloud/sdk"
 )
 
-// Standalone entry for the devices app (/v1/devices — linked personal devices:
-// desktops, phones, tablets, browsers, and CLIs).
+// Standalone entry for the devices app (/v1/devices — every linked endpoint: a
+// person's desktops, phones, tablets, browsers and CLIs, and the org's fleet nodes).
 func main() {
 	if err := cloud.Listen([]cloud.Plugin{{
 		Name:     "devices",

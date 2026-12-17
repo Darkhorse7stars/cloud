@@ -103,7 +103,7 @@ func Bridge() zip.Handler {
 // so an op cannot tell which way it was reached and has no second way to fail.
 func bind(ctx context.Context, c *zip.Ctx) (context.Context, *bound) {
 	b := &bound{req: c}
-	ctx = principal.WithAct(principal.WithSubject(principal.WithOrgs(principal.WithProject(principal.WithBrand(principal.WithValidated(principal.WithOrg(ctx, c), c), c), c), c), c), c)
+	ctx = principal.WithApp(principal.WithAct(principal.WithSubject(principal.WithOrgs(principal.WithProject(principal.WithBrand(principal.WithValidated(principal.WithOrg(ctx, c), c), c), c), c), c), c), c)
 	return context.WithValue(ctx, boundKey{}, b), b
 }
 

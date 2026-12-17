@@ -9,11 +9,19 @@
     "method": "POST",
     "url": "https://api.hanzo.ai/v1/mcp"
   },
-  "skill_count": 2,
+  "skill_count": 4,
   "skills": [
     {
-      "description": "Read devices devices: Returns all active linked personal devices belonging to the signed-in person (desktops, phones, tablets, browsers, and CLIs), newest heartbeat first., Returns one of the signed-in person's own linked devices, including a revoked one whose state reads `revoke",
-      "digest": "sha256:caa72b42a1a2d3afbadfd0690268964b554be041c9fb596ebeb7289c3cd6b207",
+      "description": "Read devices accounts: Returns provider accounts with the route class each may run under: keys sealed into KMS, and logins/local AI engines reported by linked sources..",
+      "digest": "sha256:03d94dc45f5f534d4b9a1973c7492407a9d0deade6d225c4e3bbc854d86147b5",
+      "name": "devices_accounts",
+      "service": "devices",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/devices_accounts/SKILL.md"
+    },
+    {
+      "description": "Read devices devices: Returns the caller's active linked devices, newest heartbeat first., Returns one of the caller's own linked devices (including a revoked one whose state reads `revoked`)..",
+      "digest": "sha256:93944c9d74105a3f5007da7d07bf14180fcef0da5fc9b4f726c8ced84a3c8814",
       "name": "devices_devices",
       "service": "devices",
       "type": "skill-md",
@@ -26,6 +34,14 @@
       "service": "devices",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/devices_usage/SKILL.md"
+    },
+    {
+      "description": "Read devices zap: Upgrades GET /v1/devices/:id/zap to a binary WebSocket carrying ZAP RPC envelopes..",
+      "digest": "sha256:2acbb3fc118c08006e73924771692fffcf4780184cfc73d405e0c0e439381c2c",
+      "name": "devices_zap",
+      "service": "devices",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/devices_zap/SKILL.md"
     }
   ],
   "spec_version": "8.0.0"

@@ -28,9 +28,9 @@ import (
 	"github.com/valyala/fasthttp"
 	"zap-proto.io/go/rpc"
 
-	"hanzo.ai/cloud/sdk/rendezvous"
-
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/principal"
+	"hanzo.ai/cloud/sdk/rendezvous"
 	"zap-proto.io/zip"
 	"zap-proto.io/zip/wsx"
 )
@@ -68,8 +68,8 @@ type relayPush = rendezvous.Push
 // newService replaces it with one on the deployment's coord.
 var liveDevices = rendezvous.New(nil, "device", "device offline")
 
-// zapWS upgrades GET /v1/devices/:id/zap (and /v1/sources/:id/zap) to a binary
-// WebSocket carrying ZAP RPC envelopes.
+// zapWS upgrades GET /v1/devices/:id/zap to a binary WebSocket carrying ZAP RPC
+// envelopes.
 func (o ops) zapWS(c *zip.Ctx) error {
 	return o.serveZapWS(c, defaultDeviceWSValidator(), liveDevices)
 }
@@ -88,19 +88,14 @@ func (o ops) serveZapWS(c *zip.Ctx, valid wsVerifier, hub *rendezvous.Hub) error
 	})(c)
 }
 
+// checkOwnership is Owns on this service's stores: the relay's rule for a host or a
+// peer of the device's session.
 func (o ops) checkOwnership(ctx context.Context, org, subject, id string) error {
 	sto, err := o.s.State.stores.For(namespaceOf(org))
 	if err != nil {
 		return err
 	}
-	r, err := sto.Get(ctx, subject, id)
-	if err != nil {
-		return err
-	}
-	if r.RevokedAt != 0 {
-		return errNotFound
-	}
-	return nil
+	return sto.owned(ctx, subject, id)
 }
 
 func (o ops) runDeviceRelay(conn *wsx.Conn, id string, valid wsVerifier, hub *rendezvous.Hub) {
@@ -186,20 +181,30 @@ func (o ops) runDeviceRelay(conn *wsx.Conn, id string, valid wsVerifier, hub *re
 				_ = writeBin(rpc.BuildResponse(rpc.StatusUnauthorized, call.PromiseID, []byte("the first envelope carries the IAM bearer")))
 				continue
 			}
+			// The org is the person's home tenant (Home), the org a link over HTTP acts
+			// in unselected; the `owner` claim names the app the token was minted
+			// through and selects no store.
 			who, err := valid.Validate(string(call.Cap))
-			if err != nil || who.Subject == "" || who.Owner == "" {
+			org := who.Home()
+			if err != nil || who.Subject == "" || org == "" {
 				_ = writeBin(rpc.BuildResponse(rpc.StatusUnauthorized, call.PromiseID, []byte("the bearer is not valid")))
 				continue
 			}
+			// A device is keyed on the caller's user id, the subject the registry
+			// stores; an application holds no session.
+			if consistent(who.User, who.Kind == principal.App) != nil || fleet(who.User) {
+				_ = writeBin(rpc.BuildResponse(http.StatusForbidden, call.PromiseID, []byte("an application holds no session")))
+				continue
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			ownErr := o.checkOwnership(ctx, who.Owner, who.Subject, id)
+			ownErr := o.checkOwnership(ctx, org, who.User, id)
 			cancel()
 			if ownErr != nil {
 				_ = writeBin(rpc.BuildResponse(http.StatusForbidden, call.PromiseID, []byte("this device is not yours")))
 				continue
 			}
 			if call.Method == methodHost {
-				host = hub.Attach(id, rendezvous.Who{Owner: who.Owner, Subject: who.Subject}, pushFn, call.PromiseID)
+				host = hub.Attach(id, rendezvous.Who{Owner: org, Subject: who.User}, pushFn, call.PromiseID)
 				if err := writeBin(rpc.BuildResponse(http.StatusOK, call.PromiseID, nil)); err != nil {
 					return
 				}
@@ -210,7 +215,7 @@ func (o ops) runDeviceRelay(conn *wsx.Conn, id string, valid wsVerifier, hub *re
 				_ = writeBin(rpc.BuildResponse(http.StatusConflict, call.PromiseID, []byte("device offline")))
 				continue
 			}
-			if h.Who() != (rendezvous.Who{Owner: who.Owner, Subject: who.Subject}) {
+			if h.Who() != (rendezvous.Who{Owner: org, Subject: who.User}) {
 				_ = writeBin(rpc.BuildResponse(http.StatusForbidden, call.PromiseID, []byte("this device is not yours")))
 				continue
 			}

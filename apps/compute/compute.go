@@ -233,8 +233,6 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// and turn a passthrough into a second answer.
 	g.Raw(http.MethodPost, "/machines/:id/:action", cloud.Handle(s, botAction))
 
-	exposeMachinesRPC(s)
-
 	s.Log.Info("visor compute surface mounted", "target", s.State.cl.target,
 		"serviceAuth", serviceClientID() != "", "brand", cloud.Brand())
 	return nil

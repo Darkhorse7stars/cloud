@@ -59,7 +59,7 @@ func report(id string, mut func(m map[string]any)) []byte {
 }
 
 func (r *rig) report(user, org string, d device, id string, body []byte) (int, string) {
-	return r.send("/v1/sources/"+id+"/usage", user, org, body, d.sign(id, body))
+	return r.send("/v1/devices/"+id+"/usage", user, org, body, d.sign(id, body))
 }
 
 func TestUsageReportAndReplay(t *testing.T) {
@@ -72,13 +72,13 @@ func TestUsageReportAndReplay(t *testing.T) {
 		if code != 200 || out != `{"accepted":3}` {
 			t.Fatalf("report: %d %s", code, out)
 		}
-		_, first := r.as("GET", "/v1/sources/usage?by=provider", "alice", "acme", nil)
+		_, first := r.as("GET", "/v1/devices/usage?by=provider", "alice", "acme", nil)
 		// Replay of the same report, after the 10 s gap, changes nothing.
 		r.now = t0.Add(11 * time.Second)
 		if code, out = r.report("alice", "acme", d, id, body); code != 200 || out != `{"accepted":3}` {
 			t.Fatalf("replay: %d %s", code, out)
 		}
-		if _, again := r.as("GET", "/v1/sources/usage?by=provider", "alice", "acme", nil); again != first {
+		if _, again := r.as("GET", "/v1/devices/usage?by=provider", "alice", "acme", nil); again != first {
 			t.Errorf("replay double counted\n first %s\n again %s", first, again)
 		}
 		want := `{"rows":[{"key":"anthropic","inputTokens":100,"outputTokens":50,"cacheTokens":10,"costUsd":0.5},{"key":"openai","inputTokens":7,"outputTokens":3,"cacheTokens":0,"costUsd":0}],"snapshots":[{"sourceId":"` + id +
@@ -92,11 +92,11 @@ func TestUsageReportAndReplay(t *testing.T) {
 			m["cost"] = []any{map[string]any{"day": "2026-11-20", "provider": "anthropic", "model": "sonnet", "inputTokens": 1, "outputTokens": 1, "cacheTokens": 1}}
 		})
 		r.report("alice", "acme", d, id, fix)
-		_, got := r.as("GET", "/v1/sources/usage?by=model&from=2026-11-20&to=2026-11-20", "alice", "acme", nil)
+		_, got := r.as("GET", "/v1/devices/usage?by=model&from=2026-11-20&to=2026-11-20", "alice", "acme", nil)
 		if !strings.Contains(got, `{"key":"sonnet","inputTokens":1,"outputTokens":1,"cacheTokens":1,"costUsd":0}`) || !strings.Contains(got, `"key":"gpt"`) {
 			t.Errorf("replace by (day, provider, model): %s", got)
 		}
-		if _, got := r.as("GET", "/v1/sources/usage?by=source&from=2026-12-01", "alice", "acme", nil); !strings.HasPrefix(got, `{"rows":[]`) {
+		if _, got := r.as("GET", "/v1/devices/usage?by=source&from=2026-12-01", "alice", "acme", nil); !strings.HasPrefix(got, `{"rows":[]`) {
 			t.Errorf("day filter: %s", got)
 		}
 	})
@@ -110,17 +110,17 @@ func TestUsageRefusals(t *testing.T) {
 		ok := report(id, nil)
 
 		// Signature: absent, another key's, and over other bytes.
-		if code, _ := r.send("/v1/sources/"+id+"/usage", "alice", "acme", ok, ""); code != 401 {
+		if code, _ := r.send("/v1/devices/"+id+"/usage", "alice", "acme", ok, ""); code != 401 {
 			t.Errorf("unsigned: want 401, got %d", code)
 		}
-		if code, _ := r.send("/v1/sources/"+id+"/usage", "alice", "acme", ok, other.sign(id, ok)); code != 401 {
+		if code, _ := r.send("/v1/devices/"+id+"/usage", "alice", "acme", ok, other.sign(id, ok)); code != 401 {
 			t.Errorf("wrong key: want 401, got %d", code)
 		}
-		if code, _ := r.send("/v1/sources/"+id+"/usage", "alice", "acme", ok, d.sign(id, report(id, func(m map[string]any) { m["to"] = "2026-11-21T00:00:00Z" }))); code != 401 {
+		if code, _ := r.send("/v1/devices/"+id+"/usage", "alice", "acme", ok, d.sign(id, report(id, func(m map[string]any) { m["to"] = "2026-11-21T00:00:00Z" }))); code != 401 {
 			t.Errorf("signature over other bytes: want 401, got %d", code)
 		}
 		// Identity: nobody, a machine, another person, another org.
-		if code, _ := r.send("/v1/sources/"+id+"/usage", "", "acme", ok, d.sign(id, ok)); code != 401 {
+		if code, _ := r.send("/v1/devices/"+id+"/usage", "", "acme", ok, d.sign(id, ok)); code != 401 {
 			t.Errorf("anonymous: want 401, got %d", code)
 		}
 		if code, _ := r.report("app:acme/ci", "acme", d, id, ok); code != 403 {
@@ -169,7 +169,7 @@ func TestUsageRefusals(t *testing.T) {
 				t.Errorf("%s: want 400, got %d %s", name, code, out)
 			}
 		}
-		if _, got := r.as("GET", "/v1/sources/usage?by=source", "alice", "acme", nil); got != `{"rows":[],"snapshots":[]}` {
+		if _, got := r.as("GET", "/v1/devices/usage?by=source", "alice", "acme", nil); got != `{"rows":[],"snapshots":[]}` {
 			t.Errorf("a refused report stored something: %s", got)
 		}
 		// An empty account and an error code are accepted.
@@ -180,7 +180,7 @@ func TestUsageRefusals(t *testing.T) {
 		if code, out := r.report("alice", "acme", d, id, accepted); code != 200 {
 			t.Errorf("empty account and a code: %d %s", code, out)
 		}
-		_, got := r.as("GET", "/v1/sources/usage?by=source", "alice", "acme", nil)
+		_, got := r.as("GET", "/v1/devices/usage?by=source", "alice", "acme", nil)
 		if strings.Contains(got, `"account"`) || !strings.Contains(got, `"error":"auth_expired"`) {
 			t.Errorf("stored snapshot: %s", got)
 		}
@@ -210,50 +210,50 @@ func TestUsageRevokedAndIsolated(t *testing.T) {
 		}))
 		// Each person reads their own and only theirs, in every grouping.
 		for _, by := range []string{"source", "provider", "model", "day", "user"} {
-			_, got := r.as("GET", "/v1/sources/usage?by="+by, "alice", "acme", nil)
+			_, got := r.as("GET", "/v1/devices/usage?by="+by, "alice", "acme", nil)
 			if strings.Contains(got, "grok") || strings.Contains(got, b) || strings.Contains(got, "xai") {
 				t.Errorf("alice by=%s reads bob's: %s", by, got)
 			}
 		}
 		// Another org has nothing; an org admin by=user sees totals, not sources.
-		if _, got := r.as("GET", "/v1/sources/usage?by=provider", "alice", "other", nil); got != `{"rows":[],"snapshots":[]}` {
+		if _, got := r.as("GET", "/v1/devices/usage?by=provider", "alice", "other", nil); got != `{"rows":[],"snapshots":[]}` {
 			t.Errorf("another org: %s", got)
 		}
 		r.hdr = map[string]string{"X-User-IsOrgAdmin": "true", "X-User-Owner": "acme"}
-		_, got := r.as("GET", "/v1/sources/usage?by=user", "carol", "acme", nil)
+		_, got := r.as("GET", "/v1/devices/usage?by=user", "carol", "acme", nil)
 		if !strings.Contains(got, `"key":"alice"`) || !strings.Contains(got, `"key":"bob"`) || strings.Contains(got, `"snapshots":[{`) {
 			t.Errorf("org admin by=user: %s", got)
 		}
-		if _, got := r.as("GET", "/v1/sources/usage?by=provider", "carol", "acme", nil); strings.Contains(got, "xai") || strings.Contains(got, "anthropic") {
+		if _, got := r.as("GET", "/v1/devices/usage?by=provider", "carol", "acme", nil); strings.Contains(got, "xai") || strings.Contains(got, "anthropic") {
 			t.Errorf("org admin by=provider reads others: %s", got)
 		}
-		if _, got := r.as("GET", "/v1/sources/usage?by=day", "carol", "acme", nil); got != `{"rows":[],"snapshots":[]}` {
+		if _, got := r.as("GET", "/v1/devices/usage?by=day", "carol", "acme", nil); got != `{"rows":[],"snapshots":[]}` {
 			t.Errorf("org admin by=day reads others: %s", got)
 		}
-		if code, _ := r.as("GET", "/v1/sources/"+a, "carol", "acme", nil); code != 404 {
+		if code, _ := r.as("GET", "/v1/devices/"+a, "carol", "acme", nil); code != 404 {
 			t.Errorf("org admin reads alice's source: want 404, got %d", code)
 		}
 		// A SuperAdmin acting in acme from the admin org has no org-admin read.
 		r.hdr = map[string]string{"X-User-IsOrgAdmin": "true", "X-User-IsAdmin": "true", "X-User-Owner": "admin"}
-		if _, got := r.as("GET", "/v1/sources/usage?by=user", "root", "acme", nil); strings.Contains(got, `"key":"alice"`) || strings.Contains(got, `"key":"bob"`) {
+		if _, got := r.as("GET", "/v1/devices/usage?by=user", "root", "acme", nil); strings.Contains(got, `"key":"alice"`) || strings.Contains(got, `"key":"bob"`) {
 			t.Errorf("SuperAdmin by=user: %s", got)
 		}
 		// A plain member's by=user is their own row.
 		r.hdr = nil
-		if _, got := r.as("GET", "/v1/sources/usage?by=user", "alice", "acme", nil); strings.Contains(got, "bob") {
+		if _, got := r.as("GET", "/v1/devices/usage?by=user", "alice", "acme", nil); strings.Contains(got, "bob") {
 			t.Errorf("member by=user: %s", got)
 		}
-		if code, _ := r.as("GET", "/v1/sources/usage?by=nothing", "alice", "acme", nil); code != 400 {
+		if code, _ := r.as("GET", "/v1/devices/usage?by=nothing", "alice", "acme", nil); code != 400 {
 			t.Errorf("bad by: want 400, got %d", code)
 		}
 
 		// Revoke: 410 on the next report, and the snapshots go with the source.
-		r.as("DELETE", "/v1/sources/"+a, "alice", "acme", nil)
+		r.as("DELETE", "/v1/devices/"+a, "alice", "acme", nil)
 		r.now = t0.Add(time.Minute)
 		if code, _ := r.report("alice", "acme", d, a, report(a, nil)); code != 410 {
 			t.Errorf("report after revoke: want 410, got %d", code)
 		}
-		if _, got := r.as("GET", "/v1/sources/usage?by=provider", "alice", "acme", nil); strings.Contains(got, `"snapshots":[{`) {
+		if _, got := r.as("GET", "/v1/devices/usage?by=provider", "alice", "acme", nil); strings.Contains(got, `"snapshots":[{`) {
 			t.Errorf("a revoked source's snapshot is still served: %s", got)
 		}
 	})
@@ -276,13 +276,13 @@ func TestUsageByDay(t *testing.T) {
 			t.Fatalf("report: %d %s", code, out)
 		}
 		// Per-day split sums across providers/models within each day, ordered by day.
-		code, got := r.as("GET", "/v1/sources/usage?by=day", "alice", "acme", nil)
+		code, got := r.as("GET", "/v1/devices/usage?by=day", "alice", "acme", nil)
 		want := `{"rows":[{"key":"2026-11-19","inputTokens":200,"outputTokens":80,"cacheTokens":20,"costUsd":1.25},{"key":"2026-11-20","inputTokens":107,"outputTokens":53,"cacheTokens":10,"costUsd":0.75}],"snapshots":[]}`
 		if code != 200 || got != want {
 			t.Errorf("by=day\n got %d %s\nwant 200 %s", code, got, want)
 		}
 		// Date range filter narrows by=day to the requested window.
-		code, got = r.as("GET", "/v1/sources/usage?by=day&from=2026-11-20&to=2026-11-20", "alice", "acme", nil)
+		code, got = r.as("GET", "/v1/devices/usage?by=day&from=2026-11-20&to=2026-11-20", "alice", "acme", nil)
 		want = `{"rows":[{"key":"2026-11-20","inputTokens":107,"outputTokens":53,"cacheTokens":10,"costUsd":0.75}],"snapshots":[]}`
 		if code != 200 || got != want {
 			t.Errorf("by=day range\n got %d %s\nwant 200 %s", code, got, want)

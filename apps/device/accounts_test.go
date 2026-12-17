@@ -76,7 +76,7 @@ func TestAccountLifecycleAndOrder(t *testing.T) {
 			seen.WriteString(b + "\n")
 			return c, b
 		}
-		code, body := do("POST", "/v1/sources/accounts", "alice", "acme", newKey("anthropic", "work"))
+		code, body := do("POST", "/v1/devices/accounts", "alice", "acme", newKey("anthropic", "work"))
 		if code != 201 {
 			t.Fatalf("create: %d %s", code, body)
 		}
@@ -95,16 +95,16 @@ func TestAccountLifecycleAndOrder(t *testing.T) {
 			t.Fatalf("the sealed value is not at the path it was sealed to: %q %v", got, err)
 		}
 		// Reads: list, never the value.
-		_, list := do("GET", "/v1/sources/accounts", "alice", "acme", nil)
+		_, list := do("GET", "/v1/devices/accounts", "alice", "acme", nil)
 		if !strings.Contains(list, id) || strings.Contains(list, "value") {
 			t.Errorf("list: %s", list)
 		}
 		// Isolation: another person, another org.
 		for _, c := range []struct{ u, o string }{{"bob", "acme"}, {"alice", "other"}} {
-			if _, l := do("GET", "/v1/sources/accounts", c.u, c.o, nil); strings.Contains(l, id) {
+			if _, l := do("GET", "/v1/devices/accounts", c.u, c.o, nil); strings.Contains(l, id) {
 				t.Errorf("%s/%s lists alice's account: %s", c.o, c.u, l)
 			}
-			if code, _ := do("DELETE", "/v1/sources/accounts/"+id, c.u, c.o, nil); code != 404 {
+			if code, _ := do("DELETE", "/v1/devices/accounts/"+id, c.u, c.o, nil); code != 404 {
 				t.Errorf("%s/%s delete: want 404, got %d", c.o, c.u, code)
 			}
 		}
@@ -114,27 +114,27 @@ func TestAccountLifecycleAndOrder(t *testing.T) {
 
 		// Delete order: KMS first, and a KMS that fails leaves the account.
 		r.kms.failDel = true
-		if code, _ := do("DELETE", "/v1/sources/accounts/"+id, "alice", "acme", nil); code != 502 {
+		if code, _ := do("DELETE", "/v1/devices/accounts/"+id, "alice", "acme", nil); code != 502 {
 			t.Errorf("kms down: want 502, got %d", code)
 		}
-		if _, l := do("GET", "/v1/sources/accounts", "alice", "acme", nil); !strings.Contains(l, id) {
+		if _, l := do("GET", "/v1/devices/accounts", "alice", "acme", nil); !strings.Contains(l, id) {
 			t.Error("the row went although KMS did not forget the key")
 		}
 		r.kms.failDel = false
 		r.kms.calls = nil
-		code, body = do("DELETE", "/v1/sources/accounts/"+id, "alice", "acme", nil)
+		code, body = do("DELETE", "/v1/devices/accounts/"+id, "alice", "acme", nil)
 		if code != 200 || body != `{"id":"`+id+`","deleted":true}` {
 			t.Fatalf("delete: %d %s", code, body)
 		}
 		if len(r.kms.calls) != 1 || !strings.HasPrefix(r.kms.calls[0], "delete ") || len(r.kms.vals) != 0 {
 			t.Errorf("kms after delete: %v %v", r.kms.calls, r.kms.vals)
 		}
-		if _, l := do("GET", "/v1/sources/accounts", "alice", "acme", nil); strings.Contains(l, id) {
+		if _, l := do("GET", "/v1/devices/accounts", "alice", "acme", nil); strings.Contains(l, id) {
 			t.Error("the row survived the delete")
 		}
 
 		// The value is in no response, no row, no audit record and no byte of the file.
-		do("POST", "/v1/sources/accounts", "alice", "acme", newKey("openai", "second"))
+		do("POST", "/v1/devices/accounts", "alice", "acme", newKey("openai", "second"))
 		if strings.Contains(seen.String(), keyValue) || strings.Contains(seen.String(), "THIS-IS-A-SECRET") {
 			t.Error("the key value appears in a response")
 		}
@@ -205,14 +205,14 @@ func TestAccountRefusals(t *testing.T) {
 			"machine token": {"app:acme/ci", newKey("openai", "x"), 403},
 			"no principal":  {"", newKey("openai", "x"), 401},
 		} {
-			if code, body := r.as("POST", "/v1/sources/accounts", c.user, "acme", c.body); code != c.want {
+			if code, body := r.as("POST", "/v1/devices/accounts", c.user, "acme", c.body); code != c.want {
 				t.Errorf("%s: want %d, got %d %s", name, c.want, code, body)
 			}
 		}
 		if len(r.kms.calls) != 0 {
 			t.Errorf("a refused request reached KMS: %v", r.kms.calls)
 		}
-		if code, _ := r.as("GET", "/v1/sources/accounts", "app:acme/ci", "acme", nil); code != 403 {
+		if code, _ := r.as("GET", "/v1/devices/accounts", "app:acme/ci", "acme", nil); code != 403 {
 			t.Errorf("machine list: want 403, got %d", code)
 		}
 	})
@@ -224,25 +224,25 @@ func TestLoginsAreDerivedAndReadOnly(t *testing.T) {
 		d := newDevice(t)
 		id := r.link("alice", "acme", d)
 		beat := d.beat(id, t0, []SourceProvider{{Provider: "claude", Instance: "claude-1", Kind: "login", State: "ready", Plan: "max"}, {Provider: "anthropic", Instance: "key-1", Kind: "key", State: "ready"}})
-		if code, body := r.as("POST", "/v1/sources/"+id+"/heartbeat", "alice", "acme", beat); code != 200 {
+		if code, body := r.as("POST", "/v1/devices/"+id+"/heartbeat", "alice", "acme", beat); code != 200 {
 			t.Fatalf("beat: %d %s", code, body)
 		}
-		_, list := r.as("GET", "/v1/sources/accounts", "alice", "acme", nil)
+		_, list := r.as("GET", "/v1/devices/accounts", "alice", "acme", nil)
 		want := `{"accounts":[{"id":"` + id + `:claude-1","provider":"claude","kind":"login","label":"claude-1","created":"2026-11-20T10:00:00Z","classes":["local","desktop"],"sourceId":"` + id + `","instance":"claude-1","state":"ready","plan":"max","shared":false,"share_scope":"private","owned":true}]}`
 		if list != want {
 			t.Errorf("logins\n got %s\nwant %s", list, want)
 		}
-		if code, _ := r.as("DELETE", "/v1/sources/accounts/"+id+":claude-1", "alice", "acme", nil); code != 400 {
+		if code, _ := r.as("DELETE", "/v1/devices/accounts/"+id+":claude-1", "alice", "acme", nil); code != 400 {
 			t.Errorf("delete a login: want 400, got %d", code)
 		}
 		// Logging out on the source removes it from the list.
 		r.now = t0.Add(time.Minute)
-		r.as("POST", "/v1/sources/"+id+"/heartbeat", "alice", "acme", d.beat(id, r.now, nil))
-		if _, l := r.as("GET", "/v1/sources/accounts", "alice", "acme", nil); l != `{"accounts":[]}` {
+		r.as("POST", "/v1/devices/"+id+"/heartbeat", "alice", "acme", d.beat(id, r.now, nil))
+		if _, l := r.as("GET", "/v1/devices/accounts", "alice", "acme", nil); l != `{"accounts":[]}` {
 			t.Errorf("after logout: %s", l)
 		}
 		// Another person never lists it.
-		if _, l := r.as("GET", "/v1/sources/accounts", "bob", "acme", nil); l != `{"accounts":[]}` {
+		if _, l := r.as("GET", "/v1/devices/accounts", "bob", "acme", nil); l != `{"accounts":[]}` {
 			t.Errorf("bob: %s", l)
 		}
 	})

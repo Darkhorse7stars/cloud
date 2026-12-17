@@ -103,6 +103,9 @@ func readAccounts(rows *sql.Rows) ([]account, error) {
 }
 
 func (s *Store) account(ctx context.Context, subject, id string) (account, error) {
+	if !minted(id, "acct") {
+		return account{}, errNotFound
+	}
 	var a account
 	err := s.db.QueryRowContext(ctx,
 		`SELECT id, subject, provider, label, key_ref, fingerprint, created_at, share_scope FROM provider_accounts WHERE subject=$1 AND id=$2`, subject, id).
@@ -118,7 +121,10 @@ func (s *Store) account(ctx context.Context, subject, id string) (account, error
 }
 
 func (s *Store) setAccountShareScope(ctx context.Context, subject, id, scope string) (account, error) {
-	if err := dialect.Text(subject, id, scope); err != nil {
+	if !minted(id, "acct") {
+		return account{}, errNotFound
+	}
+	if err := dialect.Text(subject, scope); err != nil {
 		return account{}, fmt.Errorf("account: %w", err)
 	}
 	tx, err := s.d.BeginWrite(ctx, s.db)
@@ -206,7 +212,7 @@ type Account struct {
 	OwnerLabel string `json:"owner_label,omitempty"`
 }
 
-// AccountQuery optionally filters GET /v1/machines/accounts and GET /v1/sources/accounts.
+// AccountQuery optionally filters GET /v1/devices/accounts.
 type AccountQuery struct {
 	// Scope selects visibility: empty or `mine` returns only the caller's own accounts; `team` or `all` also includes org-shared accounts (`share_scope` in `team`, `org`).
 	Scope string `json:"-" url:"scope"`
@@ -294,20 +300,20 @@ func (o ops) accounts(ctx context.Context, in *AccountQuery) (*AccountList, erro
 	case "", "mine":
 		keys, err = sto.accounts(ctx, subject)
 		if err != nil {
-			return nil, zip.Errorf(http.StatusInternalServerError, "source: %v", err)
+			return nil, o.failed(err)
 		}
 		srcs, err = sto.List(ctx, subject)
 		if err != nil {
-			return nil, zip.Errorf(http.StatusInternalServerError, "source: %v", err)
+			return nil, o.failed(err)
 		}
 	case "team", "all":
 		keys, err = sto.accountsTeam(ctx, subject)
 		if err != nil {
-			return nil, zip.Errorf(http.StatusInternalServerError, "source: %v", err)
+			return nil, o.failed(err)
 		}
-		srcs, err = sto.ListTeam(ctx, subject)
+		srcs, err = sto.ListOrg(ctx, subject)
 		if err != nil {
-			return nil, zip.Errorf(http.StatusInternalServerError, "source: %v", err)
+			return nil, o.failed(err)
 		}
 	default:
 		return nil, zip.ErrBadRequest("scope must be mine, team, or all")
@@ -416,7 +422,7 @@ func (o ops) createAccount(ctx context.Context, in *AccountNew) (*Account, error
 		if errors.Is(err, errAccountCap) {
 			return nil, zip.Errorf(http.StatusConflict, "at most %d provider accounts: delete one first", maxAccounts)
 		}
-		return nil, zip.Errorf(http.StatusInternalServerError, "source: %v", err)
+		return nil, o.failed(err)
 	}
 	o.record(ctx, "provider.account.create", id)
 	v := o.accountViewFor(a, subject)
@@ -445,7 +451,7 @@ func (o ops) shareAccount(ctx context.Context, in *AccountShare) (*Account, erro
 		return nil, zip.ErrNotFound("account not found")
 	}
 	if err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "source: %v", err)
+		return nil, o.failed(err)
 	}
 	o.recordWith(ctx, "provider.account.share", a.ID, "success", "", map[string]string{"share_scope": a.ShareScope})
 	v := o.accountViewFor(a, subject)
@@ -481,7 +487,7 @@ func (o ops) deleteAccount(ctx context.Context, in *AccountRef) (*AccountDeleted
 		return nil, zip.ErrNotFound("account not found")
 	}
 	if err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "source: %v", err)
+		return nil, o.failed(err)
 	}
 	if o.s.State.kms == nil {
 		return nil, zip.Errorf(http.StatusServiceUnavailable, "no KMS is configured, so a key cannot be removed")
@@ -490,7 +496,7 @@ func (o ops) deleteAccount(ctx context.Context, in *AccountRef) (*AccountDeleted
 		return nil, zip.Errorf(http.StatusBadGateway, "KMS did not forget the key, so the account stays")
 	}
 	if err := sto.dropAccount(ctx, subject, a.ID); err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "source: %v", err)
+		return nil, o.failed(err)
 	}
 	o.record(ctx, "provider.account.delete", a.ID)
 	return &AccountDeleted{ID: a.ID, Deleted: true}, nil

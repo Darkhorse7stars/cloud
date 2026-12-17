@@ -103,6 +103,20 @@ func IsOrgAdmin(c *zip.Ctx) bool { return c.Header("X-User-IsOrgAdmin") == "true
 // such a call carry the org it acts for instead of a shared secret naming none.
 func IsApp(c *zip.Ctx) bool { return c.Header("X-User-IsApp") == "true" }
 
+type appKey struct{}
+
+// WithApp parks IsApp for a typed op, which has no request to ask.
+func WithApp(ctx context.Context, c *zip.Ctx) context.Context {
+	return context.WithValue(ctx, appKey{}, IsApp(c))
+}
+
+// AppFrom is IsApp for a typed op: what WithApp parked. False off the HTTP path,
+// where no boundary attested the caller's kind.
+func AppFrom(ctx context.Context) bool {
+	app, _ := ctx.Value(appKey{}).(bool)
+	return app
+}
+
 // Org resolves the caller's org — the org-isolation KEY — for the common
 // verbatim case (crm, prompts, agents, functions, git, eval). It returns
 // ("", false), and the caller MUST refuse (Refused), unless BOTH hold:

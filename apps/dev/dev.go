@@ -246,23 +246,23 @@ func on(ctx context.Context) (context.Context, func(), error) {
 }
 
 // dispatchSource resolves a linked desktop login and takes a lease through
-// apps/source on the internal plane; a test replaces it.
+// apps/device on the internal plane; a test replaces it.
 var dispatchSource = func(ctx context.Context, org, subject, id, provider, instance string) (*client.SourceRouteOut, error) {
 	return cloud.Ask[client.SourceDispatchIn, client.SourceRouteOut](
-		zip.WithCaller(ctx, zip.Caller{Org: org, User: subject}), "sources", client.SourcesDispatch,
+		zip.WithCaller(ctx, zip.Caller{Org: org, User: subject}), "devices", client.DevicesDispatch,
 		&client.SourceDispatchIn{ID: id, Subject: subject, Provider: provider, Instance: instance})
 }
 
-// releaseSource releases a dispatch lease through apps/source on the internal
+// releaseSource releases a dispatch lease through apps/device on the internal
 // plane; a test replaces it.
 var releaseSource = func(ctx context.Context, org, subject, id, lease string) error {
 	_, err := cloud.Ask[client.SourceLeaseIn, client.SourceReleasedOut](
-		zip.WithCaller(ctx, zip.Caller{Org: org, User: subject}), "sources", client.SourcesRelease,
+		zip.WithCaller(ctx, zip.Caller{Org: org, User: subject}), "devices", client.DevicesRelease,
 		&client.SourceLeaseIn{ID: id, Subject: subject, Lease: lease})
 	return err
 }
 
-// openDesktop resolves a linked desktop login via apps/source Dispatch and returns
+// openDesktop resolves a linked desktop login via apps/device Dispatch and returns
 // its ZAP endpoint and lease. A refusal from Dispatch is returned untouched and
 // never silently falls back to a cloud cell or another credential.
 func openDesktop(ctx context.Context, exec *Execution) (*Session, error) {

@@ -311,7 +311,7 @@
       "put": {
         "operationId": "put_flag_defs_by_key",
         "summary": "Creates or replaces the flag definition at the path's key and returns the stored row.",
-        "description": "Creates or replaces the flag definition at the path's key and\nreturns the stored row. The BODY IS THE DEFINITION DOCUMENT — the flag-definition\nJSON object the evaluator consumes — and it is stored verbatim except that its\n\"key\" is forced to the key in the URL, so a document can never be filed under a\nname other than the one it was addressed by. Every write bumps the version and\nappends to the change log under the caller's identity. A key that lets an org\ninto a capability that is not ga — research, machines — is a SuperAdmin's to\nset, never an org admin's, and its write is on the audit trail before it lands;\nevery other key is an owner's or admin's of the org, never a member's.",
+        "description": "Creates or replaces the flag definition at the path's key and\nreturns the stored row. The BODY IS THE DEFINITION DOCUMENT — the flag-definition\nJSON object the evaluator consumes — and it is stored verbatim except that its\n\"key\" is forced to the key in the URL, so a document can never be filed under a\nname other than the one it was addressed by. Every write bumps the version and\nappends to the change log under the caller's identity. A key that lets an org\ninto a capability that is not ga — research, worlds — is a SuperAdmin's to\nset, never an org admin's, and its write is on the audit trail before it lands;\nevery other key is an owner's or admin's of the org, never a member's.",
         "tags": [
           "flag"
         ],

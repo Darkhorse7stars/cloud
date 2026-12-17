@@ -12,6 +12,7 @@ import (
 	"zap-proto.io/go/rpc"
 
 	"hanzo.ai/cloud/sdk"
+	iam "hanzo.ai/iam/pkg/model"
 	"zap-proto.io/zip"
 )
 
@@ -31,7 +32,7 @@ func TestDevWSZapRelayAndAuth(t *testing.T) {
 	owned = func(_ context.Context, _, _, _ string) error { return nil }
 	t.Cleanup(func() { owned = origOwned })
 
-	valid := wsTestVerifier{id: cloud.VerifiedIdentity{Subject: "alice", Owner: "acme"}}
+	valid := wsTestVerifier{id: cloud.VerifiedIdentity{Subject: "alice", Owner: "acme", Orgs: []iam.OrgRef{{Org: "acme", Role: "member"}}}}
 	app := zip.New(zip.Config{})
 	app.Raw(http.MethodGet, "/v1/dev/zap/:id", func(c *zip.Ctx) error {
 		return serveWSZap(c, valid)

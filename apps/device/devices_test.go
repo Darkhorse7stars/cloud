@@ -9,19 +9,10 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"hanzo.ai/cloud/client"
 )
 
 func TestDevicesLifecycleAndFiltering(t *testing.T) {
 	r := mount(t)
-
-	// Stub cloud compute to prove GET /v1/devices strictly returns personal devices (never cloud VMs).
-	r.svc.State.compute = func(_ context.Context, _ string, _ string) ([]client.ComputeMachine, error) {
-		return []client.ComputeMachine{
-			{ID: "gpu-h100-1", Name: "H100 Node", Provider: "digitalocean", Status: "running", GPU: "8× H100"},
-		}, nil
-	}
 
 	mac := newDevice(t)
 	iphone := newDevice(t)
@@ -156,16 +147,6 @@ func TestDevicesLifecycleAndFiltering(t *testing.T) {
 		t.Fatalf("expected 2 active devices after revoke, got %d", list.Total)
 	}
 
-	// 6. Cross-surface parity: GET /v1/machines still sees the linked devices + cloud GPU.
-	code, body = r.as(http.MethodGet, "/v1/machines", "alice", "acme", nil)
-	if code != http.StatusOK {
-		t.Fatalf("GET /v1/machines: status=%d body=%s", code, body)
-	}
-	var mlist MachineList
-	_ = json.Unmarshal([]byte(body), &mlist)
-	if len(mlist.Machines) != 3 { // 2 active devices + 1 cloud GPU
-		t.Fatalf("expected 3 unified machines (2 linked devices + 1 GPU), got %d", len(mlist.Machines))
-	}
 }
 
 func TestDeviceCapabilitiesFilteringAndLegacyCompatibility(t *testing.T) {
@@ -318,10 +299,11 @@ func TestDeviceCapabilitiesFilteringAndLegacyCompatibility(t *testing.T) {
 		}
 
 		// Heartbeat can update capability fields on an existing device.
-		hbUpdate := legacy.beat(legacyLinked.ID, r.now.Add(15*time.Second), nil)
-		hbUpdate.ExecutionClasses = []string{"ROCm", "inference"}
-		hbUpdate.Accelerator = "AMD Strix Halo"
-		hbUpdate.MemoryGB = 128
+		upd := doc(r.now.Add(15*time.Second), nil)
+		upd.ExecutionClasses = []string{"ROCm", "inference"}
+		upd.Accelerator = "AMD Strix Halo"
+		upd.MemoryGB = 128
+		hbUpdate := legacy.signBeat(legacyLinked.ID, upd)
 		r.now = r.now.Add(15 * time.Second)
 		if c, b := r.as(http.MethodPost, "/v1/devices/"+legacyLinked.ID+"/heartbeat", "alice", "acme", hbUpdate); c != http.StatusOK {
 			t.Fatalf("heartbeat capability update: status=%d body=%s", c, b)

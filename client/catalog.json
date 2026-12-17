@@ -2416,8 +2416,12 @@
  ],
  "devices": [
   {
+   "id": "delete_devices_accounts_by_id",
+   "doc": "Removes one of the signed-in person's own provider keys. KMS is\nasked to delete the secret first and the row goes only after it has; if KMS\ncannot, the answer is 502 and the account stays. Another person's id is 404. A\nlogin cannot be deleted here: it goes when the person logs out on its source."
+  },
+  {
    "id": "delete_devices_by_id",
-   "doc": "Unlinks one of the signed-in person's own devices and drops its\nactive routing state so nothing dispatches to it."
+   "doc": "Unlinks one of the caller's own devices, or, for an org admin acting\nin their own org, one of the org's fleet devices, and drops its active routing\nstate so nothing dispatches to it. A revoked key cannot link again. An\napplication token is refused: every seat of a fleet holds the same one."
   },
   {
    "id": "delete_devices_by_id_dispatch_by_lease",
@@ -2425,12 +2429,17 @@
   },
   {
    "id": "get_devices",
-   "doc": "Returns all active linked personal devices belonging to the\nsigned-in person (desktops, phones, tablets, browsers, and CLIs), newest\nheartbeat first. Does not include cloud compute VMs or provider API keys.",
+   "doc": "Returns the caller's active linked devices, newest heartbeat first.\nFor a person, `scope=team` or `scope=all` also includes non-revoked devices in\nthe same org whose `share_scope` is `team` or `org`, and the org's fleet devices\n(filtering out unshared providers). An application lists only the devices it\nlinked. Does not include cloud compute VMs or provider API keys.",
+   "read": true
+  },
+  {
+   "id": "get_devices_accounts",
+   "doc": "Returns provider accounts with the route class each may run under:\nkeys sealed into KMS, and logins/local AI engines reported by linked sources.\nWith `scope=team` or `scope=all`, it also includes same-org accounts explicitly\nshared with the team/org (`owned: false`), never returning any secret values.",
    "read": true
   },
   {
    "id": "get_devices_by_id",
-   "doc": "Returns one of the signed-in person's own linked devices, including\na revoked one whose state reads `revoked`. Another person's id and an unknown\nid answer the same 404.",
+   "doc": "Returns one of the caller's own linked devices (including a revoked\none whose state reads `revoked`). A person may also read an active same-org\ndevice its owner shared with the team/org, and an active fleet device of the\norg. Another person's private or revoked device and an unknown id answer the\nsame 404.",
    "read": true
   },
   {
@@ -2439,16 +2448,32 @@
    "read": true
   },
   {
+   "id": "patch_devices_accounts_by_id_share",
+   "doc": "Updates the opt-in sharing scope (`private`, `devices`, `team`, or\n`org`) of one of the signed-in person's own KMS-sealed API key accounts. Strictly\nowner-only: another person's account answers 404. Never exposes key values. Audited."
+  },
+  {
+   "id": "patch_devices_by_id_share",
+   "doc": "Sets the opt-in sharing scope (`private`, `devices`, `team`, or `org`)\nof one of the signed-in person's own active devices. Strictly owner-only: another\nperson's device answers 404. Audited."
+  },
+  {
    "id": "post_devices",
-   "doc": "Links a personal device (desktop, mobile, tablet, browser, or cli)\nto the signed-in person, or refreshes the device that already holds the same\ned25519 device key and answers with its existing id."
+   "doc": "Links a device to the caller, or refreshes the device that already\nholds the same ed25519 device key and answers with its existing id. A person's\ntoken links a personal device (desktop, mobile, tablet, browser, cli, or node);\nthe org's application identity links a fleet node the org owns, and links only\nkind `node`. Identity comes from the validated token, never the body. A person\nholds at most 25 active devices and links 10 new ones an hour; the org's fleet\nholds at most 1024 and links 128 an hour."
+  },
+  {
+   "id": "post_devices_accounts",
+   "doc": "Seals a provider API key into KMS and records a reference to it.\nKMS keeps the value at kms://orgs/\u003corg\u003e/users/\u003cperson\u003e/providers/\u003cprovider\u003e/\u003cid\u003e;\nthe row keeps that path, the label and a fingerprint, and nothing else. The value\nis in no response, log, trace or audit field, and not even the owner can read it\nback: the gateway resolves it at call time. Only `kind: \"key\"` is accepted, for a\nprovider that takes a key."
   },
   {
    "id": "post_devices_by_id_dispatch",
-   "doc": "Looks up where a session may run on one of the caller's own linked\ndesktops and takes the lease for it; it is the lookup the /v1/dev execution field\ncalls, and frames then flow from the browser to the desktop, not through cloud. It\ngrants only when the caller owns the source (another person's is 404, with no\nadmin or SuperAdmin path), the source is not revoked, is a desktop with a ZAP\nendpoint and a heartbeat in the last 90 seconds, the login instance is `ready`\nand shared, the provider's classes include `desktop`, and no live lease holds the\ninstance (one run per login at a time, 15 minutes). Every grant and refusal is\naudited. A refusal carries `code`: revoked (410), class (403), no_endpoint,\noffline, not_ready, not_shared, busy (409)."
+   "doc": "Looks up where a session may run on a linked device and takes\nthe exclusive lease for it; it is the lookup the /v1/dev execution field calls,\nand frames then flow to the device, not through cloud. It grants when:\n  - the caller owns the device (desktop login with `desktop` class, or desktop/cli\n    `local_ai` engine with `local_ai` class), OR\n  - the caller is a validated member of the SAME org and the owner explicitly\n    shared the device and provider with the `team` or `org`.\n\nCross-org callers and non-owners targeting `private`, `devices`, or revoked\ndevices answer 404 (fail-closed). Every grant and refusal is audited with both\ncaller subject and device owner. A refusal carries `code`: revoked (410),\nclass (403), no_endpoint, offline, not_ready, not_shared (409/403), busy (409)."
   },
   {
    "id": "post_devices_by_id_heartbeat",
-   "doc": "Records that a source is alive and what its providers can do, and\nanswers the interval and usage level. The beat is signed by the source's device\nkey, so a stolen token alone cannot impersonate it: a bad or missing signature is\n401. A revoked source is answered 410 and should forget the link. A source is\nonline for 90 seconds after a beat; beats closer than 10 seconds are refused 429.\nProviders are state only and carry no token, email or key material."
+   "doc": "Records that a device is alive and what its providers can do, and\nanswers the interval and usage level. The beat document is signed by the device\nkey, so a stolen token alone cannot impersonate it or rewrite what it reports: a\nbad or missing signature is 401. A revoked device is answered 410 and should stop\nbeating; its key cannot link again. A device is online for 90 seconds after a\nbeat; beats closer than 10 seconds are refused 429. A fleet device advertises no\nzap. Providers are state only and carry no token, email or key material."
+  },
+  {
+   "id": "post_devices_revoke",
+   "doc": "Revokes up to 1024 of the org's fleet devices at once, for an org\nadmin acting in their own org; anyone else is 403. Each revoked key cannot link\nagain, and each revoke is audited. An id that names no fleet device of the org\nis answered in missing, never as another person's device."
   }
  ],
  "dns": [],
@@ -3028,7 +3053,7 @@
   },
   {
    "id": "put_flag_defs_by_key",
-   "doc": "Creates or replaces the flag definition at the path's key and\nreturns the stored row. The BODY IS THE DEFINITION DOCUMENT — the flag-definition\nJSON object the evaluator consumes — and it is stored verbatim except that its\n\"key\" is forced to the key in the URL, so a document can never be filed under a\nname other than the one it was addressed by. Every write bumps the version and\nappends to the change log under the caller's identity. A key that lets an org\ninto a capability that is not ga — research, machines — is a SuperAdmin's to\nset, never an org admin's, and its write is on the audit trail before it lands;\nevery other key is an owner's or admin's of the org, never a member's."
+   "doc": "Creates or replaces the flag definition at the path's key and\nreturns the stored row. The BODY IS THE DEFINITION DOCUMENT — the flag-definition\nJSON object the evaluator consumes — and it is stored verbatim except that its\n\"key\" is forced to the key in the URL, so a document can never be filed under a\nname other than the one it was addressed by. Every write bumps the version and\nappends to the change log under the caller's identity. A key that lets an org\ninto a capability that is not ga — research, worlds — is a SuperAdmin's to\nset, never an org admin's, and its write is on the audit trail before it lands;\nevery other key is an owner's or admin's of the org, never a member's."
   },
   {
    "id": "put_flag_optin",
@@ -4705,56 +4730,6 @@
   {
    "id": "post_lsp_symbols",
    "doc": "Outlines one file: every declaration in it, with its kind and its span.\nThe position is ignored — the answer is the whole file."
-  }
- ],
- "machines": [
-  {
-   "id": "delete_machines_accounts_by_id",
-   "doc": "Removes one of the signed-in person's own provider keys. KMS is\nasked to delete the secret first and the row goes only after it has; if KMS\ncannot, the answer is 502 and the account stays. Another person's id is 404. A\nlogin cannot be deleted here: it goes when the person logs out on its source."
-  },
-  {
-   "id": "delete_machines_by_id",
-   "doc": "Unlinks one of the signed-in person's own sources and drops its\nprovider state, so nothing routes through it. The act is audited. The source's\nnext heartbeat answers 410 and it forgets the link. Revoking twice is the same\nanswer as once."
-  },
-  {
-   "id": "delete_machines_by_id_dispatch_by_lease",
-   "doc": "Ends a run's hold on a login instance, so the next run can start\nbefore the lease lapses. Only the person who holds the lease can release it; any\nother lease or source is 404."
-  },
-  {
-   "id": "get_machines",
-   "doc": "Returns EVERY machine available to the caller in one unified view:\nthe signed-in person's linked desktops/devices (HIP-1350) PLUS the org's cloud\ncompute instances, GPU nodes, and BYO fleet workers.",
-   "read": true
-  },
-  {
-   "id": "get_machines_accounts",
-   "doc": "Returns the signed-in person's own provider accounts with the route\nclass each may run under: the keys they sealed into KMS, and the logins their\nlinked sources report. A key shows a label and fingerprint, never its value. A\nlogin is read-only here and disappears when its source stops reporting it.",
-   "read": true
-  },
-  {
-   "id": "get_machines_by_id",
-   "doc": "Returns one machine by id: checks the caller's linked machines first,\nthen falls back to the org's cloud compute \u0026 BYO fleet machines.",
-   "read": true
-  },
-  {
-   "id": "get_machines_usage",
-   "doc": "Totals the signed-in person's own reported usage by source,\nprovider, model, day or user between two days, with their latest snapshot per\nsource and provider. An org admin asking by=user gets every person's totals in\nthe org (key is the person's subject) and nothing else of theirs: no source,\nsnapshot, plan or label of another person is readable, and a SuperAdmin has no\nextra read. For anyone else by=user is their own single row.",
-   "read": true
-  },
-  {
-   "id": "post_machines",
-   "doc": "Links this install to the signed-in person, or refreshes the install that\nalready holds the same device key and answers with its existing id. The person\nand org come from the validated token and never from the body; a machine token\nis refused. A person holds at most 25 active sources and may link 10 new ones\nan hour."
-  },
-  {
-   "id": "post_machines_accounts",
-   "doc": "Seals a provider API key into KMS and records a reference to it.\nKMS keeps the value at kms://orgs/\u003corg\u003e/users/\u003cperson\u003e/providers/\u003cprovider\u003e/\u003cid\u003e;\nthe row keeps that path, the label and a fingerprint, and nothing else. The value\nis in no response, log, trace or audit field, and not even the owner can read it\nback: the gateway resolves it at call time. Only `kind: \"key\"` is accepted, for a\nprovider that takes a key."
-  },
-  {
-   "id": "post_machines_by_id_dispatch",
-   "doc": "Looks up where a session may run on one of the caller's own linked\ndesktops and takes the lease for it; it is the lookup the /v1/dev execution field\ncalls, and frames then flow from the browser to the desktop, not through cloud. It\ngrants only when the caller owns the source (another person's is 404, with no\nadmin or SuperAdmin path), the source is not revoked, is a desktop with a ZAP\nendpoint and a heartbeat in the last 90 seconds, the login instance is `ready`\nand shared, the provider's classes include `desktop`, and no live lease holds the\ninstance (one run per login at a time, 15 minutes). Every grant and refusal is\naudited. A refusal carries `code`: revoked (410), class (403), no_endpoint,\noffline, not_ready, not_shared, busy (409)."
-  },
-  {
-   "id": "post_machines_by_id_heartbeat",
-   "doc": "Records that a source is alive and what its providers can do, and\nanswers the interval and usage level. The beat is signed by the source's device\nkey, so a stolen token alone cannot impersonate it: a bad or missing signature is\n401. A revoked source is answered 410 and should forget the link. A source is\nonline for 90 seconds after a beat; beats closer than 10 seconds are refused 429.\nProviders are state only and carry no token, email or key material."
   }
  ],
  "market": [
@@ -8418,56 +8393,6 @@
   {
    "id": "put_social_posts_by_id",
    "doc": "Replaces the post's content, channel, status, scheduled time and media\nwith what the body carries, and answers with the stored row.\n\nA REPLACEMENT, not a merge: an omitted field is written as its default, so\nomitting media clears it and omitting the status resets the post to draft.\n`content` is required on every update. Unlike create, this never triggers a\npublish — moving a post's scheduled time into the past here leaves it for the\nscheduler; publish now is its own operation."
-  }
- ],
- "sources": [
-  {
-   "id": "delete_sources_accounts_by_id",
-   "doc": "Removes one of the signed-in person's own provider keys. KMS is\nasked to delete the secret first and the row goes only after it has; if KMS\ncannot, the answer is 502 and the account stays. Another person's id is 404. A\nlogin cannot be deleted here: it goes when the person logs out on its source."
-  },
-  {
-   "id": "delete_sources_by_id",
-   "doc": "Unlinks one of the signed-in person's own sources and drops its\nprovider state, so nothing routes through it. The act is audited. The source's\nnext heartbeat answers 410 and it forgets the link. Revoking twice is the same\nanswer as once."
-  },
-  {
-   "id": "delete_sources_by_id_dispatch_by_lease",
-   "doc": "Ends a run's hold on a login instance, so the next run can start\nbefore the lease lapses. Only the person who holds the lease can release it; any\nother lease or source is 404."
-  },
-  {
-   "id": "get_sources",
-   "doc": "Returns the signed-in person's own active sources, newest\nheartbeat first, each with its online state and provider state. There is no\nread of another person's sources: not for an org admin, not for a SuperAdmin.",
-   "read": true
-  },
-  {
-   "id": "get_sources_accounts",
-   "doc": "Returns the signed-in person's own provider accounts with the route\nclass each may run under: the keys they sealed into KMS, and the logins their\nlinked sources report. A key shows a label and fingerprint, never its value. A\nlogin is read-only here and disappears when its source stops reporting it.",
-   "read": true
-  },
-  {
-   "id": "get_sources_by_id",
-   "doc": "Returns one of the signed-in person's own sources, including a\nrevoked one, whose state reads `revoked`. Another person's id and an unknown id\nanswer the same 404.",
-   "read": true
-  },
-  {
-   "id": "get_sources_usage",
-   "doc": "Totals the signed-in person's own reported usage by source,\nprovider, model, day or user between two days, with their latest snapshot per\nsource and provider. An org admin asking by=user gets every person's totals in\nthe org (key is the person's subject) and nothing else of theirs: no source,\nsnapshot, plan or label of another person is readable, and a SuperAdmin has no\nextra read. For anyone else by=user is their own single row.",
-   "read": true
-  },
-  {
-   "id": "post_sources",
-   "doc": "Links this install to the signed-in person, or refreshes the install that\nalready holds the same device key and answers with its existing id. The person\nand org come from the validated token and never from the body; a machine token\nis refused. A person holds at most 25 active sources and may link 10 new ones\nan hour."
-  },
-  {
-   "id": "post_sources_accounts",
-   "doc": "Seals a provider API key into KMS and records a reference to it.\nKMS keeps the value at kms://orgs/\u003corg\u003e/users/\u003cperson\u003e/providers/\u003cprovider\u003e/\u003cid\u003e;\nthe row keeps that path, the label and a fingerprint, and nothing else. The value\nis in no response, log, trace or audit field, and not even the owner can read it\nback: the gateway resolves it at call time. Only `kind: \"key\"` is accepted, for a\nprovider that takes a key."
-  },
-  {
-   "id": "post_sources_by_id_dispatch",
-   "doc": "Looks up where a session may run on one of the caller's own linked\ndesktops and takes the lease for it; it is the lookup the /v1/dev execution field\ncalls, and frames then flow from the browser to the desktop, not through cloud. It\ngrants only when the caller owns the source (another person's is 404, with no\nadmin or SuperAdmin path), the source is not revoked, is a desktop with a ZAP\nendpoint and a heartbeat in the last 90 seconds, the login instance is `ready`\nand shared, the provider's classes include `desktop`, and no live lease holds the\ninstance (one run per login at a time, 15 minutes). Every grant and refusal is\naudited. A refusal carries `code`: revoked (410), class (403), no_endpoint,\noffline, not_ready, not_shared, busy (409)."
-  },
-  {
-   "id": "post_sources_by_id_heartbeat",
-   "doc": "Records that a source is alive and what its providers can do, and\nanswers the interval and usage level. The beat is signed by the source's device\nkey, so a stolen token alone cannot impersonate it: a bad or missing signature is\n401. A revoked source is answered 410 and should forget the link. A source is\nonline for 90 seconds after a beat; beats closer than 10 seconds are refused 429.\nProviders are state only and carry no token, email or key material."
   }
  ],
  "space": [

@@ -36,7 +36,7 @@ func TestOwnsAnswersForTheOwnerOnly(t *testing.T) {
 		if ask("acme", "bob") || ask("other", "alice") {
 			t.Fatal("someone other than the owner was answered yes")
 		}
-		if code, _ := r.as("DELETE", "/v1/sources/"+id, "alice", "acme", nil); code != 200 {
+		if code, _ := r.as("DELETE", "/v1/devices/"+id, "alice", "acme", nil); code != 200 {
 			t.Fatalf("revoke: %d", code)
 		}
 		if ask("acme", "alice") {
