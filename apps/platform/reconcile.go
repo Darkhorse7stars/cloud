@@ -270,17 +270,17 @@ func markBuilding(s *cloud.Service[state], ctx context.Context, b Build) {
 }
 
 // giveUp records a build failed at its deadline, after giving back the build slot
-// of every Job it launched that never reached a node. A release that fails leaves
-// the row unfinished, so the next tick tries both again: a row marked failed is
-// never revisited, and a Job left behind would keep its slot.
+// of every Job it launched that nothing else will end (releaseOverdue). A release
+// that fails leaves the row unfinished, so the next tick tries both again: a row
+// marked failed is never revisited, and a Job left behind would keep its slot.
 func giveUp(s *cloud.Service[state], ctx context.Context, b Build) {
-	n, err := s.State.k8s.releaseUnscheduled(ctx, b)
+	n, err := s.State.k8s.releaseOverdue(ctx, b)
 	if err != nil {
 		s.Log.Warn("reconcile: release a stuck build's Jobs", "build", b.ID, "err", err)
 		return
 	}
 	if n > 0 {
-		s.Log.Info("reconcile: released an unscheduled build's slot", "build", b.ID, "jobs", n)
+		s.Log.Info("reconcile: released a stuck build's slot", "build", b.ID, "jobs", n)
 	}
 	finishDirectBuild(s, ctx, b, "failed", stuckReason(s, ctx, b), "")
 }
@@ -406,7 +406,7 @@ func reconcileBuild(s *cloud.Service[state], ctx context.Context, d Deployment) 
 		overdue, queued := buildOverdue(s, ctx, b, buildDeadline)
 		switch {
 		case overdue:
-			if _, err := s.State.k8s.releaseUnscheduled(ctx, b); err != nil {
+			if _, err := s.State.k8s.releaseOverdue(ctx, b); err != nil {
 				s.Log.Warn("reconcile: release a stuck build's Job", "build", b.ID, "err", err)
 				return
 			}

@@ -2437,16 +2437,18 @@ func jobFinished(job *unstructured.Unstructured) bool {
 	return done
 }
 
-// releaseUnscheduled deletes each of b's unfinished Jobs whose pod never reached
-// a node, and reports how many it deleted.
+// releaseOverdue deletes each of b's unfinished Jobs that nothing else will end,
+// and reports how many it deleted. The reconciler calls it once it has recorded
+// the build failed, so a Job left behind holds its org's place and its share of
+// the build quota for a build nobody is waiting on.
 //
-// An unfinished Job holds one of its org's places, and a pod that never schedules
-// never finishes. Past the deadline the reconciler records the build failed, and
-// without this the Job went on holding its place until a node came free. A Job
-// that never started did no work, so deleting it loses nothing. A Job that did
-// start is left alone: slow is not stuck, and an artifact build runs past
-// buildDeadline and still publishes.
-func (k *k8sClient) releaseUnscheduled(ctx context.Context, b Build) (int, error) {
+//   - A Job whose pod never reached a node never finishes. It did no work.
+//   - A running Job with no activeDeadlineSeconds, or past it, ends only when its
+//     work does, and a build blocked on a slow fetch never does.
+//
+// A running Job inside its own activeDeadlineSeconds is left alone: the Job
+// controller ends it at that deadline, and slow is not stuck.
+func (k *k8sClient) releaseOverdue(ctx context.Context, b Build) (int, error) {
 	if err := k.ready(); err != nil {
 		return 0, err
 	}
@@ -2481,7 +2483,7 @@ func (k *k8sClient) releaseUnscheduled(ctx context.Context, b Build) (int, error
 		if slices.ContainsFunc(list.Items, func(p unstructured.Unstructured) bool {
 			node, _, _ := unstructured.NestedString(p.Object, "spec", "nodeName")
 			return node != ""
-		}) {
+		}) && withinOwnDeadline(job, time.Now()) {
 			continue
 		}
 		if err := jobs.Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: &policy}); err != nil && !apierrors.IsNotFound(err) {
@@ -2490,6 +2492,21 @@ func (k *k8sClient) releaseUnscheduled(ctx context.Context, b Build) (int, error
 		released++
 	}
 	return released, nil
+}
+
+// withinOwnDeadline reports whether a Job carries activeDeadlineSeconds and has
+// not yet run past it, counted from status.startTime as the Job controller counts.
+func withinOwnDeadline(job *unstructured.Unstructured, now time.Time) bool {
+	limit, ok, _ := unstructured.NestedInt64(job.Object, "spec", "activeDeadlineSeconds")
+	if !ok || limit <= 0 {
+		return false
+	}
+	raw, _, _ := unstructured.NestedString(job.Object, "status", "startTime")
+	started, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return true // not started by the Job controller's clock yet
+	}
+	return now.Before(started.Add(time.Duration(limit) * time.Second))
 }
 
 // releasePods deletes the pods of the named build Jobs and leaves the Jobs: a

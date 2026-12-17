@@ -2,8 +2,10 @@ package platform
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"hanzo.ai/cloud/k8s"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -77,7 +79,7 @@ func TestAStuckBuildGivesBackItsSlot(t *testing.T) {
 	if n, err := placesHeld(ctx, k, "hanzo"); err != nil || n != 1 {
 		t.Fatalf("a Pending half should hold one slot, got %d (%v)", n, err)
 	}
-	released, err := k.releaseUnscheduled(ctx, b)
+	released, err := k.releaseOverdue(ctx, b)
 	if err != nil || released != 1 {
 		t.Fatalf("released %d Jobs (%v), want the one Pending half", released, err)
 	}
@@ -92,9 +94,9 @@ func TestAStuckBuildGivesBackItsSlot(t *testing.T) {
 	}
 }
 
-// A Job whose pod reached a node is doing work, and a build that is slow is not
-// stuck: an artifact build runs past buildDeadline and still publishes. It keeps
-// its slot.
+// A Job whose pod reached a node and that is still inside its own
+// activeDeadlineSeconds is doing work, and slow is not stuck: the Job controller
+// ends it at that deadline. It keeps its slot.
 func TestAStartedBuildKeepsItsSlot(t *testing.T) {
 	ctx := context.Background()
 	k := fakeK8s()
@@ -105,7 +107,7 @@ func TestAStartedBuildKeepsItsSlot(t *testing.T) {
 	b := Build{ID: "bld_slow", Org: "hanzo", JobName: buildJobName("bld_slow", "")}
 	jobPod(t, k, b.JobName, "node-amd64")
 
-	released, err := k.releaseUnscheduled(ctx, b)
+	released, err := k.releaseOverdue(ctx, b)
 	if err != nil || released != 0 {
 		t.Fatalf("released %d Jobs (%v) from a build that is running", released, err)
 	}
@@ -114,6 +116,126 @@ func TestAStartedBuildKeepsItsSlot(t *testing.T) {
 	}
 	if n, _ := placesHeld(ctx, k, "hanzo"); n != 1 {
 		t.Fatalf("a running build holds %d slots, want 1", n)
+	}
+}
+
+// RED R2-1: four artifact builds blocked on a fetch that never returns held the
+// whole build quota after the reconciler had recorded them failed, because only
+// a Job that never reached a node was released. Every artifact Job now ends at
+// the paid deadline, and one running past its deadline, or carrying none, is
+// released at the reconciler's: the four places come back and the line moves.
+func TestOverdueRunningArtifactBuildsGiveBackTheirSlots(t *testing.T) {
+	ctx := context.Background()
+	k := fakeK8s()
+	bins := []binarySpec{{Name: "cloud", Main: "./cmd/cloud", Platforms: []string{"linux/amd64"}}}
+	if err := bins[0].validate(); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+	jobs := k.dyn.Resource(jobsGVR).Namespace(k.buildNS)
+	var builds []Build
+	for i := range 5 {
+		name := fmt.Sprintf("pf-artifact-tarpit%d", i)
+		job := k.artifactJobSpec(name, "acme", "https://github.com/acme/tool", "v1.0.0", "v1.0.0",
+			"https://s3.hanzo.ai/bin", "http://s3.hanzo.svc:9000/bin", bins)
+		if got, _, _ := unstructured.NestedInt64(job.Object, "spec", "activeDeadlineSeconds"); got != buildDeadlineForTier(tierPaid) {
+			t.Fatalf("artifact Job activeDeadlineSeconds = %d, want the paid deadline %d", got, buildDeadlineForTier(tierPaid))
+		}
+		if i == 3 {
+			// One created before artifact Jobs carried a deadline.
+			unstructured.RemoveNestedField(job.Object, "spec", "activeDeadlineSeconds")
+		}
+		// Joined the line suspended, as createBuildJob leaves it; the ceilings
+		// below decide who starts.
+		if _, err := jobs.Create(ctx, job, metav1.CreateOptions{}); err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+		builds = append(builds, Build{ID: fmt.Sprintf("bld_tarpit%d", i), Org: "acme", JobName: name})
+	}
+	if err := k.dispatchBuilds(ctx, 4, 4); err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	waiting := ""
+	for _, b := range builds {
+		job, err := jobs.Get(ctx, b.JobName, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get %s: %v", b.JobName, err)
+		}
+		if suspended, _, _ := unstructured.NestedBool(job.Object, "spec", "suspend"); suspended {
+			waiting = b.JobName
+			continue
+		}
+		// Started an hour ago, past the paid deadline, and still running.
+		_ = unstructured.SetNestedField(job.Object, time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), "status", "startTime")
+		_ = unstructured.SetNestedField(job.Object, int64(1), "status", "active")
+		if _, err := jobs.Update(ctx, job, metav1.UpdateOptions{}); err != nil {
+			t.Fatalf("update %s: %v", b.JobName, err)
+		}
+		jobPod(t, k, b.JobName, "node-amd64")
+	}
+	if waiting == "" {
+		t.Fatal("five artifact builds under a ceiling of four all started")
+	}
+	if n, _ := placesHeld(ctx, k, "acme"); n != 5 {
+		t.Fatalf("acme holds %d places, want 5 (four running, one waiting)", n)
+	}
+
+	released := 0
+	for _, b := range builds {
+		if b.JobName == waiting {
+			continue
+		}
+		n, err := k.releaseOverdue(ctx, b)
+		if err != nil {
+			t.Fatalf("release %s: %v", b.JobName, err)
+		}
+		released += n
+		if jobExists(k, b.JobName) {
+			t.Errorf("overdue running %s is still there", b.JobName)
+		}
+	}
+	if released != 4 {
+		t.Fatalf("released %d Jobs, want the four overdue running ones", released)
+	}
+	if n, _ := placesHeld(ctx, k, "acme"); n != 1 {
+		t.Fatalf("acme holds %d places, want only the waiting build's", n)
+	}
+	if err := k.dispatchBuilds(ctx, 4, 4); err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	job, err := jobs.Get(ctx, waiting, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get %s: %v", waiting, err)
+	}
+	if suspended, _, _ := unstructured.NestedBool(job.Object, "spec", "suspend"); suspended {
+		t.Error("the freed places did not start the waiting build")
+	}
+}
+
+// A running Job inside its own deadline keeps its place; past it, it does not.
+func TestWithinOwnDeadline(t *testing.T) {
+	now := time.Now()
+	job := func(limit int64, started time.Time) *unstructured.Unstructured {
+		j := &unstructured.Unstructured{Object: map[string]any{"spec": map[string]any{}}}
+		if limit > 0 {
+			_ = unstructured.SetNestedField(j.Object, limit, "spec", "activeDeadlineSeconds")
+		}
+		if !started.IsZero() {
+			_ = unstructured.SetNestedField(j.Object, started.UTC().Format(time.RFC3339), "status", "startTime")
+		}
+		return j
+	}
+	for name, c := range map[string]struct {
+		job  *unstructured.Unstructured
+		want bool
+	}{
+		"inside its deadline":       {job(1800, now.Add(-10*time.Minute)), true},
+		"past its deadline":         {job(1800, now.Add(-31*time.Minute)), false},
+		"no deadline":               {job(0, now.Add(-time.Minute)), false},
+		"deadline, not yet started": {job(1800, time.Time{}), true},
+	} {
+		if got := withinOwnDeadline(c.job, now); got != c.want {
+			t.Errorf("%s: withinOwnDeadline = %v, want %v", name, got, c.want)
+		}
 	}
 }
 
@@ -127,7 +249,7 @@ func TestABuildWithNoPodGivesBackItsSlot(t *testing.T) {
 		t.Fatalf("launch: %v", err)
 	}
 	b := Build{ID: "bld_nopod", Org: "hanzo", JobName: buildJobName("bld_nopod", "")}
-	if released, err := k.releaseUnscheduled(ctx, b); err != nil || released != 1 {
+	if released, err := k.releaseOverdue(ctx, b); err != nil || released != 1 {
 		t.Fatalf("released %d Jobs (%v), want 1", released, err)
 	}
 	if n, _ := placesHeld(ctx, k, "hanzo"); n != 0 {

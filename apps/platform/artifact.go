@@ -566,8 +566,12 @@ func (k *k8sClient) artifactJobSpec(jobName, org, repoURL, ref, tag, base, putBa
 			},
 		},
 		"spec": map[string]any{
-			"suspend":                 true, // the Job is its place in the line (dispatch.go)
-			"backoffLimit":            int64(0),
+			"suspend":      true, // the Job is its place in the line (dispatch.go)
+			"backoffLimit": int64(0),
+			// An artifact build is admitted as a paid one (admitBuild), so it ends
+			// at the paid deadline: without one, a build blocked on a slow fetch
+			// held its share of the build quota until someone deleted it.
+			"activeDeadlineSeconds":   buildDeadlineForTier(tierPaid),
 			"podFailurePolicy":        lostNodeRetries(),
 			"ttlSecondsAfterFinished": int64(3600),
 			"template": map[string]any{

@@ -203,6 +203,11 @@ A build row is `queued` until its first Job starts, then `building`; `GET /v1/bu
 `position` while it is queued. The 45-minute deadline runs from the first Job's `startTime`
 (`buildOverdue`), so waiting is not running.
 
+Every build Job carries `activeDeadlineSeconds` (artifact Jobs the paid tier's,
+`buildDeadlineForTier(tierPaid)`). When the reconciler gives a build up, `releaseOverdue` deletes
+each unfinished Job nothing else will end: one whose pod never reached a node, and a running one
+with no deadline or past its own. A running Job inside its deadline is the Job controller's to end.
+
 A door build keeps what it was asked (`Build.Request`, `Attempt`; retry.go). When its source fetch
 fails for the forge's sake (`failed to fetch remote … error: 5xx`, a timeout, a dropped connection)
 a single-platform build is launched again under its own Job name, up to three times after 30 s,
