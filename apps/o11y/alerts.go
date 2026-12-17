@@ -219,6 +219,7 @@ func mountAlerts(a *zip.App) {
 func receive(c *zip.Ctx) error {
 	if !alertSender(c) {
 		anonymousAlerts.Add(1)
+		host.ObserveAlertDelivery("receiver", "failed")
 		if !principal.Validated(c) {
 			return principal.Refused(c)
 		}

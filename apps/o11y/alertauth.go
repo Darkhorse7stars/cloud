@@ -12,6 +12,7 @@ import (
 	"zap-proto.io/zip"
 
 	"hanzo.ai/authz"
+	"hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk/iam"
 	"hanzo.ai/cloud/sdk/principal"
 )
@@ -61,6 +62,7 @@ func startAlertToken(log luxlog.Logger) {
 	src := iam.Machine()
 	dir := runtimeDir()
 	if src == nil || dir == "" {
+		host.ObserveAlertDelivery("receiver", "failed")
 		log.Warn("alert manager token not kept: no machine identity or run directory")
 		return
 	}
@@ -74,10 +76,12 @@ func startAlertToken(log luxlog.Logger) {
 		for {
 			wait := time.Minute
 			if t, err := src.Token(); err != nil {
+				host.ObserveAlertDelivery("receiver", "failed")
 				log.Warn("alert manager token not refreshed", "err", err)
 				wait = 10 * time.Second
 			} else if t.AccessToken != last {
 				if err := writeFileAtomic(path, t.AccessToken); err != nil {
+					host.ObserveAlertDelivery("receiver", "failed")
 					log.Warn("alert manager token not written", "err", err)
 				} else {
 					last = t.AccessToken

@@ -140,7 +140,7 @@ func seedCounters() {
 	// for the first time is unambiguous; a `failed` series that does not exist
 	// until the first failure would leave the meta-alert unable to distinguish
 	// "no failures" from "nothing is even trying".
-	for _, e := range []string{"slack", "webhook", "none"} {
+	for _, e := range []string{"slack", "webhook", "none", "receiver"} {
 		if alertEgress != nil {
 			alertEgress.Add(ctx, 0, metric.WithAttributes(
 				attribute.String("egress", e),
