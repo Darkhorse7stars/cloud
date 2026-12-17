@@ -124,7 +124,9 @@ func serve(f *os.File, pid int, claimed string, who Identify, rec Recorder) {
 		for {
 			var n notif
 			if err := ioctl(fd, ioctlRecv, unsafe.Pointer(&n)); err != nil {
-				if errors.Is(err, syscall.EINTR) {
+				// A refused call that a signal cut short (Go preempts with one) has no
+				// notification left to read: wait for the next, do not give up the plugin.
+				if errors.Is(err, syscall.EINTR) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.EAGAIN) {
 					continue
 				}
 				return // the plugin is gone

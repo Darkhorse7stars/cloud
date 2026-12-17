@@ -166,6 +166,7 @@ func probe(args []string) {
 	}{1, [6]byte{}, unsafe.Pointer(&allowAll[0])}
 	_ = sys(unix.SYS_SECCOMP, 1, 0, uintptr(unsafe.Pointer(&prog)))
 	set("tcp4-after-loosening", dialTCP(tcp))
+	set("x32-socket", sys(0x40000000+41, 2, 1, 0)) // x32 numbers; meaningful on amd64 only
 	set("clone-thread-ok", func() string {
 		done := make(chan string)
 		go func() { runtime.LockOSThread(); done <- "ok" }()

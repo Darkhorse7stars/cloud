@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +31,14 @@ var (
 func launcher(t *testing.T) string {
 	t.Helper()
 	launchOnce.Do(func() {
+		// A launcher built for this machine and put beside the test binary is used as
+		// it is (a machine with no Go toolchain, such as an emulated one).
+		if self, err := os.Executable(); err == nil {
+			if p := filepath.Join(filepath.Dir(self), "confine"); fileExists(p) {
+				launchPath = p
+				return
+			}
+		}
 		dir, err := os.MkdirTemp("", "confine-launcher")
 		if err != nil {
 			launchErr = err
@@ -153,6 +162,9 @@ func TestEveryRouteToANetworkIsRefused(t *testing.T) {
 			t.Errorf("%s = %q, want EPERM", k, r.got[k])
 		}
 	}
+	if runtime.GOARCH == "amd64" && r.got["x32-socket"] != "EPERM" {
+		t.Errorf("x32 socket = %q", r.got["x32-socket"])
+	}
 	if r.got["no_new_privs"] != "1" {
 		t.Errorf("no_new_privs = %s", r.got["no_new_privs"])
 	}
@@ -218,3 +230,5 @@ func TestWhatItDoesNotStop(t *testing.T) {
 	t.Logf("abstract unix socket in this network namespace: %s", r.got["unix-connect-abstract"])
 	t.Logf("a same-user process's /proc/<pid>/mem open: %s; its fd list: %s", r.got["proc-sibling-mem-open"], r.got["proc-sibling-fd-list"])
 }
+
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }

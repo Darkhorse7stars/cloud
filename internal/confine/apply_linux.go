@@ -64,10 +64,12 @@ func install(deny uint32, flags uintptr) (int, error) {
 	return int(r), nil
 }
 
-// Tidy closes every descriptor above 2 except keep, and replaces a socket among 0, 1
-// and 2 with /dev/null: a connection the host did not mean to hand over is not a
-// way out. The launcher does it before the plugin runs.
-func Tidy(keep ...int) error {
+// Tidy makes every descriptor above 2 close when the process executes the plugin,
+// and replaces a socket among 0, 1 and 2 with /dev/null: a connection the host did
+// not mean to hand over is not a way out. The launcher does it just before the plugin
+// runs. The descriptors are marked, not closed now: the launcher's own runtime still
+// holds descriptors (its poller), and closing them under its threads crashes it.
+func Tidy() error {
 	for fd := 0; fd <= 2; fd++ {
 		var st unix.Stat_t
 		if err := unix.Fstat(fd, &st); err != nil || st.Mode&unix.S_IFMT != unix.S_IFSOCK {
@@ -83,49 +85,18 @@ func Tidy(keep ...int) error {
 			return err
 		}
 	}
-	// Close ranges between the descriptors to keep.
-	lo := 3
-	for _, k := range sortedAbove(keep, 2) {
-		if k > lo {
-			if err := closeRange(lo, k-1); err != nil {
-				return err
-			}
-		}
-		lo = k + 1
-	}
-	return closeRange(lo, 1<<31-1)
-}
-
-func sortedAbove(in []int, floor int) []int {
-	var out []int
-	for _, v := range in {
-		if v > floor {
-			out = append(out, v)
-		}
-	}
-	for i := range out {
-		for j := i + 1; j < len(out); j++ {
-			if out[j] < out[i] {
-				out[i], out[j] = out[j], out[i]
-			}
-		}
-	}
-	return out
-}
-
-func closeRange(lo, hi int) error {
-	if err := unix.CloseRange(uint(lo), uint(hi), 0); err == nil {
+	if err := unix.CloseRange(3, 1<<31-1, unix.CLOSE_RANGE_CLOEXEC); err == nil {
 		return nil
 	}
-	// Before 5.9: close what /proc says is open.
+	// Before 5.11: mark what /proc says is open.
 	ents, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
 		return err
 	}
 	for _, e := range ents {
 		var n int
-		if _, err := fmt.Sscan(e.Name(), &n); err == nil && n >= lo && n <= hi {
-			unix.Close(n)
+		if _, err := fmt.Sscan(e.Name(), &n); err == nil && n > 2 {
+			unix.CloseOnExec(n)
 		}
 	}
 	return nil

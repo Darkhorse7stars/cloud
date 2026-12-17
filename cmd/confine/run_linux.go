@@ -29,13 +29,13 @@ func run(s confine.Spec, path string) error {
 		return err
 	}
 	if listener >= 0 {
-		if err := handOver(listener); err != nil {
+		if err := handOver(listener, s.Name); err != nil {
 			// The block holds; the host will not hear of refusals.
 			fmt.Fprintln(os.Stderr, "confine: refusals will not be reported:", err)
 		}
 		unix.Close(listener)
 	}
-	if err := confine.Tidy(int(f.Fd())); err != nil {
+	if err := confine.Tidy(); err != nil {
 		return err
 	}
 	err = syscall.Exec(exe, append([]string{s.Name}, s.Args...), os.Environ())
@@ -44,7 +44,7 @@ func run(s confine.Spec, path string) error {
 }
 
 // handOver gives the host the notification descriptor, over its confine socket.
-func handOver(fd int) error {
+func handOver(fd int, name string) error {
 	dir := os.Getenv("ZIP_RUNTIME_DIR")
 	if dir == "" {
 		return fmt.Errorf("no runtime directory")
@@ -54,6 +54,6 @@ func handOver(fd int) error {
 		return err
 	}
 	defer c.Close()
-	_, _, err = c.(*net.UnixConn).WriteMsgUnix([]byte{0}, unix.UnixRights(fd), nil)
+	_, _, err = c.(*net.UnixConn).WriteMsgUnix([]byte(name), unix.UnixRights(fd), nil)
 	return err
 }
