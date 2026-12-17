@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"mime"
 	"net/http"
 	"path"
@@ -383,8 +382,8 @@ func init() {
 			"`Accept-Ranges: bytes`, a single `Range: bytes=…` is answered 206 with its "+
 			"`Content-Range`, a range that starts past the end is 416, and a malformed or "+
 			"multi-part range is ignored and the whole file is sent. Reading a file is written to "+
-			"the audit trail once, when a read starts at byte 0; the ranges fetched after it are "+
-			"the same read.")
+			"the audit trail once per session, when its first byte is served whatever range asked "+
+			"for it; the ranges fetched after it are the same read.")
 }
 
 // === who manages the data room ===============================================
@@ -557,16 +556,10 @@ func viewerDownload(s *cloud.Service[state], c *zip.Ctx) error {
 	if err != nil || !ok {
 		return zip.ErrNotFound("link not found")
 	}
-	// A read that starts at byte 0 is the visitor opening the file, which the trail
-	// records; the ranges a viewer fetches after it are the same read.
-	opening := "0"
-	if from, _, _, _ := byteRange(c.Header("Range"), c.Header("If-Range"), math.MaxInt); from == 0 {
-		opening = "1"
-	}
 	resp, err := s.State.host.Dispatch(c.Context(), org, goja.BaseRequest{
 		Route:  "view.file",
 		Params: map[string]string{"linkId": linkID, "documentId": c.Param("documentId")},
-		Query:  map[string]string{"viewId": c.Query("viewId"), "download": c.Query("download"), "opening": opening},
+		Query:  map[string]string{"viewId": c.Query("viewId"), "download": c.Query("download")},
 	})
 	if err != nil {
 		return zip.Errorf(http.StatusInternalServerError, "dataroom dispatch failed")

@@ -338,3 +338,52 @@ func TestTrustAndDriveActionsAreInTheTrail(t *testing.T) {
 		}
 	})
 }
+
+// A read is recorded when it first serves a byte of the document in a session, whatever
+// range it asked for. The row used to be written only for a read that started at byte 0,
+// so a visitor who asked for bytes=1- got the whole file and left nothing; the ranges that
+// follow the first are the same read, and a new session is a new read.
+func TestAReadIsRecordedAtItsFirstByteWhateverTheRange(t *testing.T) {
+	app, _ := mountFlowApp(t)
+	const org = "acme"
+	r := newRoom(t, app, org, "Deck")
+	linkID := newLink(t, app, org, r.id, map[string]any{"emailProtected": false})
+	file := "/v1/dataroom/view/" + linkID + "/document/" + r.docs[0] + "/file"
+	reads := func() int {
+		n := 0
+		for _, e := range trailOf(t, func(q string) (int, map[string]any) {
+			return jsonReq(t, app, http.MethodGet, "/v1/dataroom/audit"+q, org, nil)
+		}) {
+			if e["action"] == "view.file" && e["outcome"] == "ok" {
+				n++
+			}
+		}
+		return n
+	}
+	get := func(viewID, rng string) {
+		t.Helper()
+		var hdr map[string]string
+		if rng != "" {
+			hdr = map[string]string{"Range": rng}
+		}
+		if code, _, _ := getWith(t, app, file+"?viewId="+viewID, "", hdr); code != 200 && code != 206 {
+			t.Fatalf("GET %q: %d", rng, code)
+		}
+	}
+
+	first := enter(t, app, linkID, map[string]any{"email": "ceo@investor.example"})
+	get(first, "bytes=1-")
+	if n := reads(); n != 1 {
+		t.Fatalf("a read that began after byte 0 left %d rows, want 1", n)
+	}
+	for _, rng := range []string{"bytes=0-4", "bytes=9-", ""} {
+		get(first, rng)
+	}
+	if n := reads(); n != 1 {
+		t.Fatalf("the rest of the same session's reads left %d rows, want still 1", n)
+	}
+	get(enter(t, app, linkID, map[string]any{"email": "ceo@investor.example"}), "bytes=7-")
+	if n := reads(); n != 2 {
+		t.Fatalf("a second session's read left %d rows in all, want 2", n)
+	}
+}
