@@ -199,6 +199,66 @@ func TestAPodItsJobDoesNotControlGivesBackItsSlot(t *testing.T) {
 	}
 }
 
+// A stray pod is released every tick, not only when the reconciler gives up on
+// its build: a build whose Job failed, finished, or was deleted without cascading
+// leaves its strays to nothing else. Each tick deletes the pods of the build
+// namespace whose labelled Job does not control them, once, and leaves the pods a
+// Job controls, the pods of other namespaces and the pods no Job labels.
+func TestStrayPodsAreReleasedEveryTick(t *testing.T) {
+	ctx := context.Background()
+	k := fakeK8s()
+	launch := func(id string) string {
+		if _, err := k.launchDirectBuild(ctx, estate, "hanzo", "", "https://github.com/hanzoai/app", "main",
+			"ghcr.io/hanzoai/app:v1", "Dockerfile", "", "", id, nil, []string{"linux/amd64"}); err != nil {
+			t.Fatalf("launch: %v", err)
+		}
+		return buildJobName(id, "")
+	}
+	pod := func(ns, name string, labels map[string]any, owners ...any) {
+		p := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Pod",
+			"metadata": map[string]any{"name": name, "namespace": ns, "labels": labels, "ownerReferences": owners}}}
+		if _, err := k.dyn.Resource(k8s.Pods).Namespace(ns).Create(ctx, p, metav1.CreateOptions{}); err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+	}
+	of := func(job string) map[string]any { return map[string]any{jobNameLabel: job, "job-name": job} }
+	owner := func(uid string) any {
+		return map[string]any{"apiVersion": "batch/v1", "kind": "Job", "name": "x", "uid": uid, "controller": true}
+	}
+
+	running := launch("bld_tick_running")
+	jobPod(t, k, running, "node-amd64") // its own pod: stays
+	failed := launch("bld_tick_failed")
+	jobPod(t, k, failed, "node-amd64")
+	if err := k.dyn.Resource(jobsGVR).Namespace(k.buildNS).Delete(ctx, failed, metav1.DeleteOptions{}); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	pod(k.buildNS, "replaced", of(running), owner("uid-an-earlier-job")) // a Job of the same name, gone
+	pod(k.buildNS, "ownerless", of(running))
+	pod("tenant-x", "elsewhere", of("bld-gone"))   // not the build namespace
+	pod(k.buildNS, "unlabelled", map[string]any{}) // no Job's pod
+
+	if n, err := k.releaseStrays(ctx); err != nil || n != 3 {
+		t.Fatalf("released %d (%v), want the orphaned, the replaced and the ownerless pod", n, err)
+	}
+	for _, gone := range []string{failed + "-x", "replaced", "ownerless"} {
+		if podExists(k, gone) {
+			t.Errorf("%s is a stray and still holds its share of the build quota", gone)
+		}
+	}
+	for _, kept := range []string{running + "-x", "unlabelled"} {
+		if !podExists(k, kept) {
+			t.Errorf("%s was deleted", kept)
+		}
+	}
+	if _, err := k.dyn.Resource(k8s.Pods).Namespace("tenant-x").Get(ctx, "elsewhere", metav1.GetOptions{}); err != nil {
+		t.Errorf("a pod outside the build namespace was deleted: %v", err)
+	}
+	if n, err := k.releaseStrays(ctx); err != nil || n != 0 {
+		t.Fatalf("a second tick released %d (%v), want none", n, err)
+	}
+}
+
 // RED R2-1: four artifact builds blocked on a fetch that never returns held the
 // whole build quota after the reconciler had recorded them failed, because only
 // a Job that never reached a node was released. Every artifact Job now ends at

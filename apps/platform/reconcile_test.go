@@ -468,3 +468,22 @@ func TestListLiveDeployingIsTheOnesAnAppServesNow(t *testing.T) {
 		}
 	})
 }
+
+// Every tick releases the build namespace's stray pods, whatever became of their
+// builds: here a pod whose Job is gone and whose build no row remembers.
+func TestATickReleasesStrayPods(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		ctx := context.Background()
+		k := fakeK8s()
+		s := &cloud.Service[state]{Log: luxlog.New("test"), State: state{store: newTestStore(t), k8s: k}}
+		stray := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Pod",
+			"metadata": map[string]any{"name": "stray", "namespace": k.buildNS, "labels": map[string]any{jobNameLabel: "pf-runner-gone"}}}}
+		if _, err := k.dyn.Resource(k8s.Pods).Namespace(k.buildNS).Create(ctx, stray, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		reconcileOnce(s, ctx)
+		if podExists(k, "stray") {
+			t.Fatal("a tick left a pod whose Job is gone")
+		}
+	})
+}

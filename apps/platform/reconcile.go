@@ -66,17 +66,26 @@ func runBuildReconciler(s *cloud.Service[state], ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			lead.Do(ctx, func(ctx context.Context) {
-				if err := s.State.k8s.dispatch(ctx); err != nil {
-					s.Log.Warn("reconcile: dispatch builds", "err", err)
-				}
-				reconcileBuilds(s, ctx)
-				reconcileDirectBuilds(s, ctx)
-				reconcileLive(s, ctx)
-				s.State.k8s.sleepBuilders(ctx)
-			})
+			lead.Do(ctx, func(ctx context.Context) { reconcileOnce(s, ctx) })
 		}
 	}
+}
+
+// reconcileOnce is one tick: start what may start, record what ended, give back
+// what nothing will end, and sleep idle builders.
+func reconcileOnce(s *cloud.Service[state], ctx context.Context) {
+	if err := s.State.k8s.dispatch(ctx); err != nil {
+		s.Log.Warn("reconcile: dispatch builds", "err", err)
+	}
+	reconcileBuilds(s, ctx)
+	reconcileDirectBuilds(s, ctx)
+	if n, err := s.State.k8s.releaseStrays(ctx); err != nil {
+		s.Log.Warn("reconcile: release stray build pods", "err", err)
+	} else if n > 0 {
+		s.Log.Info("reconcile: released stray build pods", "deleted", n)
+	}
+	reconcileLive(s, ctx)
+	s.State.k8s.sleepBuilders(ctx)
 }
 
 // reconcileLive moves a deployment from "deploying" to "live" once the Service its app

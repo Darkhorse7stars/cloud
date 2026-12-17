@@ -2508,14 +2508,14 @@ func (k *k8sClient) releaseOverdue(ctx context.Context, b Build) (int, error) {
 		if err != nil && !gone {
 			return released, err
 		}
-		list, err := pods.List(ctx, metav1.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + name})
+		list, err := pods.List(ctx, metav1.ListOptions{LabelSelector: jobNameLabel + "=" + name})
 		if err != nil {
 			return released, err
 		}
 		onNode := false
 		for i := range list.Items {
 			p := &list.Items[i]
-			if ref := metav1.GetControllerOfNoCopy(p); !gone && ref != nil && ref.UID == job.GetUID() {
+			if !gone && controls(job.GetUID(), p) {
 				node, _, _ := unstructured.NestedString(p.Object, "spec", "nodeName")
 				onNode = onNode || node != ""
 				continue
@@ -2529,6 +2529,61 @@ func (k *k8sClient) releaseOverdue(ctx context.Context, b Build) (int, error) {
 			continue
 		}
 		if err := jobs.Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: &policy}); err != nil && !apierrors.IsNotFound(err) {
+			return released, err
+		}
+		released++
+	}
+	return released, nil
+}
+
+// jobNameLabel is the label the Job controller puts on every pod it makes, its
+// Job's name (pkg/controller/job; batch.kubernetes.io/job-name from 1.27).
+const jobNameLabel = "batch.kubernetes.io/job-name"
+
+// controls reports whether the Job with uid is p's controller. A pod's Job is
+// its controller reference, never its label: a label survives the Job.
+func controls(uid k8stypes.UID, p *unstructured.Unstructured) bool {
+	ref := metav1.GetControllerOfNoCopy(p)
+	return uid != "" && ref != nil && ref.UID == uid
+}
+
+// releaseStrays deletes every pod in the build namespace labelled with a Job's
+// name that the Job does not control, and reports how many it deleted. Such a
+// pod outlived its Job (a delete that orphaned it), or its Job is another object
+// of the same name, or it has another controller or none. Nothing else ends it:
+// a Job's deadline, its TTL and a Background delete reach only the pods it
+// controls, and releaseOverdue only the builds the reconciler gives up on. The
+// reconciler runs this every tick, so a stray goes however its build ended,
+// whether cloud saw it end or not.
+//
+// Pods are read before Jobs. A pod is made after its Job, so a build that starts
+// between the two reads has its Job in the second, and its pod is never taken for
+// a stray.
+func (k *k8sClient) releaseStrays(ctx context.Context) (int, error) {
+	if err := k.ready(); err != nil {
+		return 0, err
+	}
+	pods := k.dyn.Resource(k8s.Pods).Namespace(k.buildNS)
+	list, err := pods.List(ctx, metav1.ListOptions{LabelSelector: jobNameLabel})
+	if err != nil || len(list.Items) == 0 {
+		return 0, err
+	}
+	jobs, err := k.dyn.Resource(jobsGVR).Namespace(k.buildNS).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return 0, err
+	}
+	uid := make(map[string]k8stypes.UID, len(jobs.Items))
+	for _, j := range jobs.Items {
+		uid[j.GetName()] = j.GetUID()
+	}
+	policy := metav1.DeletePropagationBackground
+	released := 0
+	for i := range list.Items {
+		p := &list.Items[i]
+		if p.GetDeletionTimestamp() != nil || controls(uid[p.GetLabels()[jobNameLabel]], p) {
+			continue
+		}
+		if err := pods.Delete(ctx, p.GetName(), metav1.DeleteOptions{PropagationPolicy: &policy}); err != nil && !apierrors.IsNotFound(err) {
 			return released, err
 		}
 		released++
@@ -2564,7 +2619,7 @@ func (k *k8sClient) releasePods(ctx context.Context, jobs ...string) error {
 	pods := k.dyn.Resource(k8s.Pods).Namespace(k.buildNS)
 	policy := metav1.DeletePropagationBackground
 	for _, name := range jobs {
-		list, err := pods.List(ctx, metav1.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + name})
+		list, err := pods.List(ctx, metav1.ListOptions{LabelSelector: jobNameLabel + "=" + name})
 		if err != nil {
 			return err
 		}
