@@ -122,6 +122,36 @@ func TestTheRootListsTheCustomerSurfaceAndNothingBeside(t *testing.T) {
 	}
 }
 
+// The root links auth only on a host this deployment answers as a resource: the
+// link is relative, and anywhere else the metadata it names is not served.
+func TestTheRootLinksAuthOnlyWhereTheMetadataIsServed(t *testing.T) {
+	t.Setenv("CLOUD_BRAND", "")
+	t.Setenv("CLOUD_DOMAIN", "")
+	app := doored(t)
+	for host, want := range map[string]bool{
+		"api.hanzo.ai":      true,
+		"mcp.hanzo.ai":      true,
+		"platform.hanzo.ai": false,
+		"cloud.hanzo.ai":    false,
+		"attacker.example":  false,
+	} {
+		resp, body := hit(t, app, http.MethodGet, host, spec.RootPath, "")
+		var root Root
+		if err := json.Unmarshal([]byte(body), &root); resp.StatusCode != http.StatusOK || err != nil {
+			t.Fatalf("GET %s%s = %d %v", host, spec.RootPath, resp.StatusCode, err)
+		}
+		if _, has := root.Links["auth"]; has != want {
+			t.Errorf("GET %s%s links auth %v, want %v", host, spec.RootPath, has, want)
+		}
+		if root.Links["self"].Href != spec.RootPath {
+			t.Errorf("GET %s%s lost its other links: %v", host, spec.RootPath, root.Links)
+		}
+		if served, _ := hit(t, app, http.MethodGet, host, mcp.Metadata, ""); (served.StatusCode == http.StatusOK) != want {
+			t.Errorf("%s%s served %d, the root linking it %v", host, mcp.Metadata, served.StatusCode, want)
+		}
+	}
+}
+
 // A capability's index is exactly its own operations — the address to send, the
 // method, the name to call it by, and the sentence lifted from its handler.
 func TestACapabilityIndexIsExactlyItsOwnOperations(t *testing.T) {

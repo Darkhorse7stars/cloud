@@ -119,7 +119,7 @@ type kmsToken struct {
 // to 401; a 5xx or transport failure maps to 502 (upstream).
 func brokerIAMToken(s *cloud.Service[state], ctx context.Context, clientID, clientSecret string) (token string, expiresIn int64, status int) {
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, loginHTTPClient)
-	tok, err := iam.ClientCredentials(clientID, clientSecret, s.State.iamTokenURL, "").Token(ctx)
+	tok, err := iam.ClientCredentials(ctx, clientID, clientSecret, s.State.iamTokenURL, "").Token()
 	if err != nil {
 		var refused *oauth2.RetrieveError
 		var transport *url.Error

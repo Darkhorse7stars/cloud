@@ -273,16 +273,15 @@ func HTTPM2M(baseURL, tokenURL, clientID, clientSecret string, defaultModel Mode
 // leg rides rt — the token exchange keeps the default transport, because IAM is
 // a different peer and naming it is a separate question.
 func HTTPM2MOn(baseURL, tokenURL, clientID, clientSecret string, defaultModel ModelFor, rt http.RoundTripper) Client {
-	cc := iam.ClientCredentials(clientID, clientSecret, tokenURL, "")
 	base := strings.TrimRight(baseURL, "/")
 	// The token is minted over the DEFAULT transport (IAM is its own peer) by a
 	// client bounded at tokenTimeout, and carried as a Bearer onto rt for the
-	// inference call, which has no wall clock (see HTTPOn). Not cc.Client:
+	// inference call, which has no wall clock (see HTTPOn). Not an oauth2 client:
 	// oauth2.NewClient copies the minting client's Timeout onto the client it
 	// returns, which cut every M2M completion and stream at 30s while the model
 	// went on generating for nobody.
 	mint := context.WithValue(context.Background(), oauth2.HTTPClient, &http.Client{Timeout: tokenTimeout})
-	authed := &http.Client{Transport: &oauth2.Transport{Source: cc.TokenSource(mint), Base: rt}}
+	authed := &http.Client{Transport: &oauth2.Transport{Source: iam.ClientCredentials(mint, clientID, clientSecret, tokenURL, ""), Base: rt}}
 	cfg := openai.DefaultConfig("") // empty authToken → go-openai adds no header
 	cfg.BaseURL = base
 	cfg.HTTPClient = authed

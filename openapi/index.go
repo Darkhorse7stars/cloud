@@ -338,7 +338,14 @@ func Read(subsets func() ([]Part, error)) *Reading {
 				return nil, err
 			}
 		}
-		return &rendered{endpoints: out, known: addressesOf(d), pages: crawlable(d, per)}, nil
+		// The root without its auth link, for a host this deployment does not
+		// answer as a resource, where the metadata it names is not served.
+		delete(root.Links, "auth")
+		bare, err := json.Marshal(root)
+		if err != nil {
+			return nil, err
+		}
+		return &rendered{endpoints: out, bare: bare, known: addressesOf(d), pages: crawlable(d, per)}, nil
 	})}
 }
 
@@ -386,6 +393,9 @@ func answer(c *zip.Ctx, r *rendered) ([]byte, bool) {
 	path := c.Path()
 	if path != spec.RootPath && leaf(path) == "" {
 		return nil, false
+	}
+	if path == spec.RootPath {
+		return r.root(addressed(c)), true
 	}
 	body, mine := r.endpoints[path]
 	return body, mine
@@ -502,8 +512,19 @@ func leaf(path string) string {
 // the small residue of it. Per address that is a method list and two booleans.
 type rendered struct {
 	endpoints map[string][]byte
+	bare      []byte // the root without its auth link
 	known     *addresses
 	pages     []string
+}
+
+// root is the API root as host is answered it: with its auth link only on a host
+// this deployment answers as a resource (brand.Resources), the one place the
+// metadata that link names is served.
+func (r *rendered) root(host string) []byte {
+	if brand.Resource(brand.Origin(host)) {
+		return r.endpoints[spec.RootPath]
+	}
+	return r.bare
 }
 
 // at reports what the contract says about the address this path matched.

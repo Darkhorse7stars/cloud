@@ -246,10 +246,17 @@ func TestSelfIsTheDeploymentsOwnOrigin(t *testing.T) {
 // the deployment no resource of its own, and every resource token refused.
 func TestCheckRefusesADomainThatIsNoHost(t *testing.T) {
 	t.Setenv("CLOUD_BRAND", "")
-	for _, d := range []string{"https://api.hanzo.ai", "api.hanzo.ai/", "api.hanzo.ai/v1", "user@api.hanzo.ai", "api.hanzo.ai?x=1", "api.hanzo.ai#f"} {
+	for _, d := range []string{"https://api.hanzo.ai", "api.hanzo.ai/", "api.hanzo.ai/v1", "user@api.hanzo.ai", "api.hanzo.ai?x=1", "api.hanzo.ai#f",
+		":8000", ".", "-", "-api.hanzo.ai", "api..hanzo.ai", "api.hanzo.ai:", "api.hanzo.ai:0", "api.hanzo.ai:99999", "api.hanzo.ai:http"} {
 		t.Setenv("CLOUD_DOMAIN", d)
 		if Check() == nil {
 			t.Errorf("Check(%q) = nil, want a refusal", d)
+		}
+	}
+	for _, d := range []string{"api.hanzo.ai", "API.hanzo.ai", "api.hanzo.ai.", "api.hanzo.ai:443", "localhost:8000", "cloud", "127.0.0.1:8000", "[::1]:8000"} {
+		t.Setenv("CLOUD_DOMAIN", d)
+		if err := Check(); err != nil {
+			t.Errorf("Check(%q): %v", d, err)
 		}
 	}
 }

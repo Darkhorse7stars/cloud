@@ -1,6 +1,7 @@
 package iam
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"os"
@@ -97,7 +98,9 @@ func MachineFor(resource string) oauth2.TokenSource {
 	if !ok {
 		return nil
 	}
-	return newAhead(ClientCredentials(id, secret, endpoint, resource).Token)
+	return newAhead(func(ctx context.Context) (*oauth2.Token, error) {
+		return ClientCredentials(ctx, id, secret, endpoint, resource).Token()
+	})
 }
 
 // MachineScope is the scope every client_credentials mint asks for. IAM answers a
@@ -110,9 +113,11 @@ const MachineScope = "openid"
 
 // ClientCredentials is the client_credentials grant (RFC 6749 §4.4) of one IAM
 // client at tokenURL, asking [MachineScope] and, when resource is non-empty,
-// addressed to it (RFC 8707). Every client_credentials mint in this module is
-// built here, so none asks for the declared list by asking for nothing.
-func ClientCredentials(id, secret, tokenURL, resource string) *clientcredentials.Config {
+// addressed to it (RFC 8707), as a source of its tokens fetched with ctx's HTTP
+// client (oauth2.HTTPClient). Every client_credentials mint in this module is
+// built here, and a caller holds the source and never the grant, so none asks
+// for the declared list by asking for nothing, or for a scope of its own.
+func ClientCredentials(ctx context.Context, id, secret, tokenURL, resource string) oauth2.TokenSource {
 	cc := &clientcredentials.Config{
 		ClientID:     id,
 		ClientSecret: secret,
@@ -124,7 +129,7 @@ func ClientCredentials(id, secret, tokenURL, resource string) *clientcredentials
 	if resource != "" {
 		cc.EndpointParams = url.Values{"resource": {resource}}
 	}
-	return cc
+	return cc.TokenSource(ctx)
 }
 
 // machineClient is this deployment's IAM client credential and the token endpoint

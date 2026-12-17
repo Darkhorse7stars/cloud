@@ -621,7 +621,10 @@ either show this brand on it or name a server this is not
   manifest row claiming one would shadow it (`TestNoAppClaimsAHostEndpoint`).
 - **One reading.** `openapi.Read(subsets)` is the index's once-render; `UseIndex`
   and `UseAgent` share it, so `/v1`, the JSON home, the sitemap and robots are one
-  compose. `rendered.pages` is the crawlable set.
+  compose. `rendered.pages` is the crawlable set. The root's `auth` link (the
+  relative metadata address) is in `GET /v1`, and in the JSON home, only on a
+  host this deployment answers as a resource (`rendered.root`); elsewhere that
+  metadata is not served (`TestTheRootLinksAuthOnlyWhereTheMetadataIsServed`).
 - **Every address answers.** `cmd/cloud` `TestEveryAddressTheDoorNamesAnswers`
   GETs every sitemap URL, catalog href and home link on the composed host. robots
   allows exactly the sitemap under /v1/ so an obeying crawler never meets a 401.

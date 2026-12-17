@@ -334,7 +334,7 @@ func kmsPut(ctx context.Context, path, name, value string) error {
 	issuer := strings.TrimRight(env.Or("IAM_ADDR", "http://iam.hanzo.svc"), "/")
 	org := env.Or("KMS_ORG", "hanzo")
 
-	tok, err := iam.ClientCredentials(env.Or("KMS_CLIENT_ID", ""), env.Or("KMS_CLIENT_SECRET", ""), issuer+"/v1/iam/oauth/token", "").Token(ctx)
+	tok, err := iam.ClientCredentials(ctx, env.Or("KMS_CLIENT_ID", ""), env.Or("KMS_CLIENT_SECRET", ""), issuer+"/v1/iam/oauth/token", "").Token()
 	if err != nil {
 		return fmt.Errorf("iam token: %w", err)
 	}

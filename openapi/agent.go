@@ -429,7 +429,7 @@ func (d *door) home() (*zip.Body, error) {
 			if err != nil {
 				return nil, err
 			}
-			root = r.endpoints[spec.RootPath]
+			root = r.root(d.host)
 		}
 		out = body(mediaJSON, root)
 	default:

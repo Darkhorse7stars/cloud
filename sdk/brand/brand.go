@@ -5,7 +5,9 @@ import (
 	"maps"
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/net/publicsuffix"
@@ -722,15 +724,39 @@ func Resources() []string {
 // document and the audience of every token this deployment mints for itself.
 func Self() string { return site(Host()) }
 
-// Check refuses a Host that is not a bare host[:port]: a URL or a path there
-// would make Self empty or another origin, and every resource-addressed token
-// would be refused for it.
+// Check refuses a Host that is not a bare host[:port]: a URL, a path, an empty
+// name or a port outside 1–65535 there would make Self empty or another origin,
+// and every resource-addressed token would be refused for it.
 func Check() error {
-	h := Host()
-	if u, err := url.Parse("//" + h); err != nil || h == "" || u.Host != h || Self() == "" {
+	if h := Host(); !bare(h) || Self() == "" {
 		return fmt.Errorf("brand: the domain %q is not a host (give api.example.com, not a URL)", h)
 	}
 	return nil
+}
+
+// label is one DNS label (RFC 1123 §2.1): letters, digits and inner hyphens.
+var label = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+
+// bare reports whether h is a host[:port]: an IP address, or a name each of whose
+// labels is a [label] (a root dot allowed), and a port in 1–65535 when one is
+// given.
+func bare(h string) bool {
+	name := h
+	if n, p, err := net.SplitHostPort(h); err == nil {
+		if port, err := strconv.Atoi(p); err != nil || port < 1 || port > 65535 {
+			return false
+		}
+		name = n
+	}
+	if net.ParseIP(name) != nil {
+		return true
+	}
+	for _, l := range strings.Split(strings.TrimSuffix(name, "."), ".") {
+		if !label.MatchString(l) {
+			return false
+		}
+	}
+	return true
 }
 
 // site is host as an origin, in [normal] form, and empty when it is none.

@@ -1,12 +1,16 @@
 package iam
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"golang.org/x/oauth2"
 )
 
 // declared is hanzo-cloud's scope list once universe#505 lands. hanzo.ai/iam
@@ -49,5 +53,30 @@ func TestRedMachineTokenNeverCarriesForgeAdmin(t *testing.T) {
 	granted, _ := tok.Extra("scope").(string)
 	if strings.Contains(" "+granted+" ", " write:admin ") {
 		t.Fatalf("Machine() asked scope %q and was granted %q: every hanzo-cloud machine token is a forge site-admin bearer", asked.Load(), granted)
+	}
+}
+
+// ClientCredentials hands a caller a source of tokens and never the grant: every
+// token it fetches asks MachineScope, with the client in the form body and the
+// resource when one is named, and the caller holds nothing to change that with.
+func TestClientCredentialsIsASourceThatAsksTheMachineScope(t *testing.T) {
+	var form atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		form.Store(r.PostForm)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "eyA.e30.m", "token_type": "Bearer", "expires_in": 3600})
+	}))
+	defer srv.Close()
+	for _, resource := range []string{"", "https://api.example.test"} {
+		var src oauth2.TokenSource = ClientCredentials(context.Background(), "hanzo-cloud", "s", srv.URL, resource)
+		if _, err := src.Token(); err != nil {
+			t.Fatal(err)
+		}
+		f := form.Load().(url.Values)
+		if f.Get("grant_type") != "client_credentials" || f.Get("scope") != MachineScope ||
+			f.Get("client_id") != "hanzo-cloud" || f.Get("client_secret") != "s" || f.Get("resource") != resource {
+			t.Errorf("resource %q: IAM was asked %v", resource, f)
+		}
 	}
 }
