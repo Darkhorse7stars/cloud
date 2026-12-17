@@ -58,6 +58,7 @@ type RefTable struct {
 	mu    sync.Mutex
 	m     map[Ref]refEntry
 	swept time.Time
+	now   func() time.Time
 }
 
 type refEntry struct {
@@ -67,14 +68,26 @@ type refEntry struct {
 }
 
 // NewRefTable returns an empty table.
-func NewRefTable() *RefTable { return &RefTable{m: map[Ref]refEntry{}} }
+func NewRefTable() *RefTable { return &RefTable{m: map[Ref]refEntry{}, now: time.Now} }
+
+// NewRefTableClock is a table that reads time from now, so a test can hold a reference
+// past its natural lifetime without waiting.
+func NewRefTableClock(now func() time.Time) *RefTable {
+	return &RefTable{m: map[Ref]refEntry{}, now: now}
+}
 
 // Issue records that app serves a request for who, for ttl, and returns its reference.
 func (t *RefTable) Issue(app string, who Caller, ttl time.Duration) Ref {
+	return t.IssueUntil(app, who, t.now().Add(ttl))
+}
+
+// IssueUntil is Issue for a reference that lives until a given time: the expiry of the
+// credential behind a long-lived connection.
+func (t *RefTable) IssueUntil(app string, who Caller, expires time.Time) Ref {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
 	r := Ref(hex.EncodeToString(b[:]))
-	now := time.Now()
+	now := t.now()
 	t.mu.Lock()
 	if now.Sub(t.swept) >= time.Second { // expired entries go once a second, not on every issue
 		t.swept = now
@@ -84,7 +97,7 @@ func (t *RefTable) Issue(app string, who Caller, ttl time.Duration) Ref {
 			}
 		}
 	}
-	t.m[r] = refEntry{app: app, who: who, expires: now.Add(ttl)}
+	t.m[r] = refEntry{app: app, who: who, expires: expires}
 	t.mu.Unlock()
 	return r
 }
@@ -121,7 +134,7 @@ func (t *RefTable) Resolve(app string, r Ref) (Caller, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	e, ok := t.m[r]
-	if !ok || e.app != app || time.Now().After(e.expires) {
+	if !ok || e.app != app || t.now().After(e.expires) {
 		return Caller{}, false
 	}
 	return e.who, true

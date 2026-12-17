@@ -411,7 +411,12 @@ func run(addr, zapAddr string) (runErr error) {
 	// credential once, with the identity boundary's own key cache, issues a reference
 	// for the org and user it attested, and revokes it when the response is done. A
 	// child presents it to the host on the streams it opens; it never names a tenant.
-	refGate, refIssue := cloud.IssueRefs(cloud.BoundaryOf(cloud.LoadConfig()), refs)
+	boundary, err := cloud.NewBoundary(cloud.LoadConfig())
+	if err != nil {
+		stopHost()
+		return err
+	}
+	refGate, refIssue := cloud.IssueRefs(hostCtx, boundary, refs)
 	app.Use(refGate)
 	app.Use(refIssue)
 

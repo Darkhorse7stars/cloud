@@ -1,6 +1,7 @@
 package cloud
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"fmt"
@@ -46,7 +47,7 @@ func newRefRig(t *testing.T) *refRig {
 	if r.owner == "" || manifest.OwnerOf(r.path) != r.owner {
 		t.Fatal("no routed app in the manifest")
 	}
-	gate, issue := IssueRefs(v, r.refs)
+	gate, issue := IssueRefs(context.Background(), v, r.refs)
 	r.app = zip.New(zip.Config{})
 	r.app.Use(gate)
 	r.app.Use(issue)
@@ -218,7 +219,7 @@ func BenchmarkReferenceIssue(b *testing.B) {
 	}
 	b.Run("identity-only", func(b *testing.B) { run(b, func(a *zip.App) { a.Use(SanitizeIdentity(v)) }) })
 	b.Run("identity+reference", func(b *testing.B) {
-		gate, issue := IssueRefs(v, session.NewRefTable())
+		gate, issue := IssueRefs(context.Background(), v, session.NewRefTable())
 		run(b, func(a *zip.App) { a.Use(gate); a.Use(issue) })
 	})
 }

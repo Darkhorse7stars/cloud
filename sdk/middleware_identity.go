@@ -38,6 +38,7 @@ package cloud
 // that is never sent.
 
 import (
+	"fmt"
 	"cmp"
 	"context"
 	"errors"
@@ -425,11 +426,7 @@ func IdentityMiddleware(cfg *Config) zip.Handler {
 // issuer its own document names), and panics on a configuration that names none: a
 // binary with no one to trust must not start as one that trusts anyone.
 func BoundaryOf(cfg *Config) *Boundary {
-	var opts []authz.VerifyOption
-	if cfg != nil && cfg.AllowLegacyClassicalCrypto {
-		opts = append(opts, authz.WithLegacyClassicalCrypto())
-	}
-	return boundaryOf(cfg, opts...)
+	return boundaryOf(cfg, legacyOpts(cfg)...)
 }
 
 func boundaryOf(cfg *Config, opts ...authz.VerifyOption) *Boundary {
@@ -438,6 +435,23 @@ func boundaryOf(cfg *Config, opts ...authz.VerifyOption) *Boundary {
 		panic(err)
 	}
 	return b
+}
+
+// NewBoundary is BoundaryOf for a caller that can refuse to start: a configuration
+// that names no provider to trust is returned as an error, not a panic.
+func NewBoundary(cfg *Config) (*Boundary, error) {
+	b, err := newBoundary(discoveryURLs(cfg), cfg.DiscoveryClient, 0, legacyOpts(cfg)...)
+	if err != nil {
+		return nil, fmt.Errorf("identity: no IAM issuer to trust: %w", err)
+	}
+	return b, nil
+}
+
+func legacyOpts(cfg *Config) []authz.VerifyOption {
+	if cfg != nil && cfg.AllowLegacyClassicalCrypto {
+		return []authz.VerifyOption{authz.WithLegacyClassicalCrypto()}
+	}
+	return nil
 }
 
 // discoveryURLs are the providers cfg trusts: the one it names, and each registered

@@ -168,7 +168,10 @@ func TestBenchSixtyChildren(t *testing.T) {
 		if host != nil {
 			env = append(env, host.env()...)
 		} else {
-			env = append(env, "CLOUD_SQL_DSN="+os.Getenv(locus.Env), "CLOUD_SQL_DIAL_TIMEOUT=30s")
+			env = append(env, "CLOUD_SQL_DSN="+os.Getenv(locus.Env))
+			if d := os.Getenv("SQL_BENCH_DIAL"); d != "" {
+				env = append(env, "CLOUD_SQL_DIAL_TIMEOUT="+d)
+			}
 		}
 		cmd.Env = env
 		out, err := cmd.StdoutPipe()
