@@ -313,13 +313,16 @@ type esignValueIn struct {
 	// FieldID is the field being filled. It must belong to this recipient: another
 	// recipient's field is refused even under a valid token.
 	FieldID string `json:"-" url:"fieldId"`
-	// Value is what goes in the field. A signature takes the drawn image bytes or a
-	// typed name; a DATE, NAME or EMAIL field falls back to today, the recipient's
-	// name or their email when this is omitted; every other type requires it.
+	// Value is what goes in the field. A signature takes a drawn image — base64 or a
+	// `data:image/…;base64,` URL, a PNG or JPEG of at most 2 MiB and 4096 pixels a
+	// side — or a typed name of at most 200 characters; a DATE, NAME or EMAIL field
+	// falls back to today, the recipient's name or their email when this is omitted;
+	// every other type requires it.
 	Value goja.Scalar `json:"value,omitempty" url:"-"`
 	// IsBase64 marks Value as drawn signature image bytes rather than a typed
 	// signature. Only a signature field reads it, and a `data:` URL prefix is
-	// stripped.
+	// stripped. A Value that is a `data:image/` URL is an image whether or not this
+	// is set, since a typed name is never one.
 	IsBase64 goja.Scalar `json:"isBase64,omitempty" url:"-"`
 }
 
@@ -576,7 +579,8 @@ type esignLinks struct {
 	Status string `json:"status"`
 }
 
-// esignPDF is the document's current PDF.
+// esignPDF is the document's current PDF: the sender's download, and a signer's
+// once the document is complete.
 type esignPDF struct {
 	// Filename is the name to save it under, built from the title and marked
 	// _signed once it is sealed.
@@ -952,9 +956,15 @@ func (o ops) viewSigning(ctx context.Context, in *esignTokenRef) (*esignSession,
 // SignField fills in one of your fields.
 //
 // It records a value for one field and marks it inserted. A signature field takes
-// a value with isBase64 true for drawn image bytes, or false for a typed
-// signature; a date, name or email field falls back to today, the recipient's name
-// or their email when the value is omitted; any other type requires one.
+// a drawn image — base64 with isBase64 true, or a data: URL — or a typed name; a
+// date, name or email field falls back to today, the recipient's name or their
+// email when the value is omitted; any other type requires one.
+//
+// A drawn signature must be a PNG or JPEG the seal can set on the page, within 2
+// MiB and 4096 pixels a side, and a typed one at most 200 characters; anything else
+// is a 400 here, at the field. A filled field is never reopened, so an image
+// accepted now that the seal could not set would leave the document unable to
+// complete for anyone.
 //
 // Nothing is sealed here — filling every field still leaves the document pending
 // until the completion call. The token is the whole credential and it bounds what
@@ -998,6 +1008,28 @@ func (o ops) completeSigning(ctx context.Context, in *esignCompletionIn) (*esign
 		return nil, err
 	}
 	return o.doCompleteSigning(ctx, org, in)
+}
+
+// DownloadSigning returns the sealed PDF to a signer, once the document is
+// complete.
+//
+// It answers the finished document — the field values rendered onto the page, the
+// certificate of completion as its final page, and the PKCS#7 signature over all of
+// it — as base64 with sealed true and a filename, to anyone the document has a
+// signing link for. That is how a signer keeps their own signed copy without an
+// account.
+//
+// Only a COMPLETED document is served: one still out for signature, or rejected, is
+// a 409, because what is stored is the original upload and a signer's token is not
+// a way to read that again; a voided document is a 410 as it is on every signer
+// route. The token is the whole credential and a token that does not resolve under
+// the org segment is a 404, the same one an unknown token gets.
+func (o ops) downloadSigning(ctx context.Context, in *esignTokenRef) (*esignPDF, error) {
+	org, err := o.signer(*in)
+	if err != nil {
+		return nil, err
+	}
+	return o.doDownloadSigned(ctx, org, in.Token)
 }
 
 // RejectSigning declines to sign, with an optional reason.
@@ -1078,4 +1110,5 @@ func declare(app cloud.Router, s *cloud.Service[state]) {
 	g.Post("/o/:org/sign/:token/fields/:fieldId", o.signField)
 	g.Post("/o/:org/sign/:token/complete", o.completeSigning)
 	g.Post("/o/:org/sign/:token/reject", o.rejectSigning)
+	g.Get("/o/:org/sign/:token/download", o.downloadSigning)
 }

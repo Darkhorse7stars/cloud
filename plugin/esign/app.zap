@@ -217,6 +217,19 @@ interface esign {
     # that answer. An unknown or wrong-org token is one and the same 404, never a
     # hint that some other document exists.
     get_esign_o_by_org_sign_by_token(req: esignTokenRef) returns (rep: esignSession)
+    # Returns the sealed PDF to a signer, once the document is
+    # complete.
+    # It answers the finished document — the field values rendered onto the page, the
+    # certificate of completion as its final page, and the PKCS#7 signature over all of
+    # it — as base64 with sealed true and a filename, to anyone the document has a
+    # signing link for. That is how a signer keeps their own signed copy without an
+    # account.
+    # Only a COMPLETED document is served: one still out for signature, or rejected, is
+    # a 409, because what is stored is the original upload and a signer's token is not
+    # a way to read that again; a voided document is a 410 as it is on every signer
+    # route. The token is the whole credential and a token that does not resolve under
+    # the org segment is a 404, the same one an unknown token gets.
+    get_esign_o_by_org_sign_by_token_download(req: esignTokenRef) returns (rep: esignPDF)
     # Uploads a PDF and opens a draft ready for recipients and fields.
     # It answers 201 with the document in DRAFT — the state where recipients and
     # fields may still be added, and the only state they may. The bytes go to object
@@ -301,9 +314,14 @@ interface esign {
     post_esign_o_by_org_sign_by_token_complete(req: esignCompletionIn) returns (rep: esignCompletion)
     # Fills in one of your fields.
     # It records a value for one field and marks it inserted. A signature field takes
-    # a value with isBase64 true for drawn image bytes, or false for a typed
-    # signature; a date, name or email field falls back to today, the recipient's name
-    # or their email when the value is omitted; any other type requires one.
+    # a drawn image — base64 with isBase64 true, or a data: URL — or a typed name; a
+    # date, name or email field falls back to today, the recipient's name or their
+    # email when the value is omitted; any other type requires one.
+    # A drawn signature must be a PNG or JPEG the seal can set on the page, within 2
+    # MiB and 4096 pixels a side, and a typed one at most 200 characters; anything else
+    # is a 400 here, at the field. A filled field is never reopened, so an image
+    # accepted now that the seal could not set would leave the document unable to
+    # complete for anyone.
     # Nothing is sealed here — filling every field still leaves the document pending
     # until the completion call. The token is the whole credential and it bounds what
     # can be written: a field belonging to another recipient is refused with 401 even
@@ -326,7 +344,7 @@ interface esign {
 }
 
 # ---------------------------------------------------------------------
-# 14 op(s) here. What follows is what this schema does not carry.
+# 15 op(s) here. What follows is what this schema does not carry.
 #
 # dropped (11) — the value does not cross, and nothing fails:
 #   esignCompletionIn.SizedIn  goja.SizedIn  (empty message)

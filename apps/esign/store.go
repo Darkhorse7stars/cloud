@@ -10,11 +10,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"math"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"hanzo.ai/cloud/goja"
 	"hanzo.ai/cloud/sdk"
@@ -1158,19 +1160,69 @@ func (o ops) doDownloadDocument(ctx context.Context, org, docID string) (*esignP
 		if err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT data FROM document_data WHERE id = $1`, doc.documentDataID).Scan(&dataKey); errors.Is(err, sql.ErrNoRows) {
-			return errResp(http.StatusNotFound, "document data not found")
-		} else if err != nil {
-			return err
-		}
-		return nil
+		dataKey, err = currentKey(ctx, tx, doc)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	raw, err := o.getBlob(ctx, org, dataKey)
+	return o.servePDF(ctx, org, doc, dataKey)
+}
+
+// doDownloadSigned is a signer's copy of the finished document: the sealed PDF, for
+// any recipient the document has, and only once it is COMPLETED. Until then the
+// document is still being signed and what is stored is the original upload, which a
+// token has no use for; a voided document is gone, as it is on every other signer
+// route.
+func (o ops) doDownloadSigned(ctx context.Context, org, token string) (*esignPDF, error) {
+	if err := dialect.Text(token); err != nil {
+		return nil, errResp(http.StatusBadRequest, err.Error())
+	}
+	var (
+		doc     *docRow
+		dataKey string
+	)
+	err := o.tx(ctx, org, func(tx *sql.Tx) error {
+		rec, err := loadRecipientByToken(ctx, tx, token)
+		if err != nil {
+			return err
+		}
+		doc, err = loadDocRow(ctx, tx, rec.documentID)
+		if err != nil {
+			return err
+		}
+		switch doc.status {
+		case "COMPLETED":
+		case "VOIDED":
+			return errResp(http.StatusGone, "document has been voided")
+		default:
+			return errResp(http.StatusConflict, "document is not completed")
+		}
+		dataKey, err = currentKey(ctx, tx, doc)
+		return err
+	})
 	if err != nil {
-		o.s.Log.Error("esign blob read failed", "doc", docID, "err", err)
+		return nil, err
+	}
+	return o.servePDF(ctx, org, doc, dataKey)
+}
+
+// currentKey is the object-storage key of the document's current PDF: the sealed one
+// once it is complete, the upload before.
+func currentKey(ctx context.Context, tx *sql.Tx, doc *docRow) (string, error) {
+	var key string
+	err := tx.QueryRowContext(ctx, `SELECT data FROM document_data WHERE id = $1`, doc.documentDataID).Scan(&key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errResp(http.StatusNotFound, "document data not found")
+	}
+	return key, err
+}
+
+// servePDF reads the PDF at key and answers it for doc.
+func (o ops) servePDF(ctx context.Context, org string, doc *docRow, key string) (*esignPDF, error) {
+	raw, err := o.getBlob(ctx, org, key)
+	if err != nil {
+		o.s.Log.Error("esign blob read failed", "doc", doc.id, "err", err)
 		return nil, zip.Errorf(http.StatusInternalServerError, "failed to load document PDF")
 	}
 	sealed := doc.status == "COMPLETED"
@@ -1268,6 +1320,36 @@ func (o ops) doViewSigning(ctx context.Context, org, token string) (*esignSessio
 	return &session, nil
 }
 
+// What a signature may be. A drawn one is a PNG or JPEG, because those are what the
+// sealing step can set on a page; an image it cannot decode would fail the seal for
+// the document's last signer and leave it unsignable, since a filled field is never
+// reopened. The limits are far past a signature drawn on a canvas.
+const (
+	maxSignatureBytes = 2 << 20 // decoded
+	maxSignatureSide  = 4096    // pixels, either way
+	maxTyped          = 200     // characters of a typed signature
+)
+
+// checkSignatureImage refuses a signature image the seal could not set: base64 that
+// is not base64, bytes that are not a PNG or JPEG, or one too large.
+func checkSignatureImage(b64 string) error {
+	raw, err := decodeBase64(b64)
+	if err != nil {
+		return errors.New("invalid base64 signature image")
+	}
+	if len(raw) > maxSignatureBytes {
+		return fmt.Errorf("a signature image is at most %d MiB", maxSignatureBytes>>20)
+	}
+	cfg, kind, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || (kind != "png" && kind != "jpeg") {
+		return errors.New("a signature image must be a PNG or JPEG")
+	}
+	if cfg.Width < 1 || cfg.Height < 1 || cfg.Width > maxSignatureSide || cfg.Height > maxSignatureSide {
+		return fmt.Errorf("a signature image is at most %d pixels on a side", maxSignatureSide)
+	}
+	return nil
+}
+
 func (o ops) doSignField(ctx context.Context, org string, in *esignValueIn) (*esignInsertion, error) {
 	if in.Oversize() {
 		return nil, zip.Errorf(http.StatusRequestEntityTooLarge, "request body too large")
@@ -1330,10 +1412,12 @@ func (o ops) doSignField(ctx context.Context, org string, in *esignValueIn) (*es
 			if err != nil {
 				return err
 			}
-			if isBase64 {
+			// A drawn signature is image bytes: said so by isBase64, or by being a
+			// data: URL, which is what a canvas hands a page and is never a typed name.
+			if isBase64 || strings.HasPrefix(strings.ToLower(trimmed), "data:image/") {
 				imgB64 := stripDataURL(trimmed)
-				if _, err := decodeBase64(imgB64); err != nil {
-					return errResp(http.StatusBadRequest, "invalid base64 signature image")
+				if err := checkSignatureImage(imgB64); err != nil {
+					return errResp(http.StatusBadRequest, err.Error())
 				}
 				if _, err := tx.ExecContext(ctx,
 					`INSERT INTO signatures (id, field_id, recipient_id, image_base64, typed_signature, created_at)
@@ -1343,6 +1427,9 @@ func (o ops) doSignField(ctx context.Context, org string, in *esignValueIn) (*es
 					return err
 				}
 			} else {
+				if utf8.RuneCountInString(trimmed) > maxTyped {
+					return errResp(http.StatusBadRequest, fmt.Sprintf("a typed signature is at most %d characters", maxTyped))
+				}
 				if _, err := tx.ExecContext(ctx,
 					`INSERT INTO signatures (id, field_id, recipient_id, image_base64, typed_signature, created_at)
 					 VALUES ($1, $2, $3, NULL, $4, $5)`,
