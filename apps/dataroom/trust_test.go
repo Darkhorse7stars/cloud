@@ -677,3 +677,68 @@ func TestAttesterIsRequired(t *testing.T) {
 		}
 	})
 }
+
+// TestAHeldNameIsNoOneElsesAddress: the public address is first come, first served, so a
+// customer could claim the platform's own name or a brand's and answer there as it. A
+// held name (authz.IsHeldOrg) is published only by the org that bears it.
+func TestAHeldNameIsNoOneElsesAddress(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app, _ := mountTrust(t)
+		for _, slug := range []string{"hanzo", "lux", "zoo", "pars", "admin", "hanzo-id"} {
+			code, body := hit(t, app, admin("acme"), http.MethodPut, "/v1/dataroom/trust", map[string]any{
+				"name": "Acme", "slug": slug, "publish": true,
+			})
+			if code != http.StatusBadRequest {
+				t.Errorf("acme published at the held name %q: %d %s, want 400", slug, code, body)
+			}
+			if code, _ := hit(t, app, caller{}, http.MethodGet, "/v1/dataroom/trust/center/"+slug, nil); code != http.StatusNotFound {
+				t.Errorf("a refused claim on %q answers: %d, want 404", slug, code)
+			}
+		}
+		// The org that bears the name publishes at it.
+		publishCenter(t, app, "hanzo", "hanzo", "")
+	})
+}
+
+// TestWhatAnAnonymousCallerStatesIsCapped: an anonymous caller's address, party and
+// reason are stored verbatim in the tenant's store and in its audit trail, so each is
+// bounded where it enters. A megabyte of "address" used to be kept, in full, as the
+// actor of the refusal's own row.
+func TestWhatAnAnonymousCallerStatesIsCapped(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app, _ := mountTrust(t)
+		publishCenter(t, app, "acme", "acme", "")
+		big := strings.Repeat("a", 900_000)
+
+		for what, body := range map[string]map[string]any{
+			"an address": {"email": big + "@x.example"},
+			"a party":    {"email": "ceo@investor.example", "party": big},
+			"a reason":   {"email": "ceo@investor.example", "reason": strings.Repeat("r", 5_000)},
+			"an item":    {"email": "ceo@investor.example", "item": strings.Repeat("i", 500)},
+		} {
+			if code, got := hit(t, app, caller{}, http.MethodPost, "/v1/dataroom/trust/center/acme/requests", body); code != http.StatusBadRequest && code != http.StatusRequestEntityTooLarge {
+				t.Errorf("ask with %s: %d %s, want it refused", what, code, got)
+			}
+		}
+		if code, got := hit(t, app, caller{}, http.MethodPost, "/v1/dataroom/trust/center/acme/requests",
+			map[string]any{"email": "ceo@investor.example", "party": "Investor LLC", "reason": "diligence"}); code != http.StatusOK {
+			t.Fatalf("a plain ask: %d %s", code, got)
+		}
+
+		// A visitor on a gated link states an address the same way.
+		room := newRoom(t, app, "acme", "Deck")
+		link := newLink(t, app, "acme", room.id, map[string]any{"password": "s3cret-phrase"})
+		if code, _ := jsonReq(t, app, http.MethodPost, "/v1/dataroom/view/"+link+"/authenticate", "",
+			map[string]any{"email": big + "@x.example", "password": "wrong"}); code != http.StatusBadRequest {
+			t.Errorf("authenticate with a megabyte address: %d, want 400", code)
+		}
+		trail := trailOf(t, func(q string) (int, map[string]any) {
+			return jsonReq(t, app, http.MethodGet, "/v1/dataroom/audit"+q, "acme", nil)
+		})
+		for _, e := range trail {
+			if a, _ := e["actor"].(string); len(a) > 320 {
+				t.Errorf("the audit trail kept a %d-byte actor on %v", len(a), e["action"])
+			}
+		}
+	})
+}

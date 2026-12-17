@@ -806,6 +806,12 @@ func handleViewAuthenticate(ctx context.Context, tx *sql.Tx, linkID string, req 
 	m := bodyMap(req.Body)
 	email := strings.ToLower(strings.TrimSpace(scalarStr(m["email"])))
 	password := scalarStr(m["password"])
+	// What is stated here is stored verbatim as the visitor's actor in the trail, refusals
+	// included, so it is bounded before anything is recorded.
+	if len(email) > maxAddress || len(password) > maxPassword {
+		return deny(ctx, http.StatusBadRequest, "a valid email address is required",
+			visitorEvent("view.authenticate", "", linkID, "", "address or password too long"))
+	}
 	refuse := func(status int, msg, why string) (*goja.Response, error) {
 		return deny(ctx, status, msg, visitorEvent("view.authenticate", email, linkID, "", why))
 	}

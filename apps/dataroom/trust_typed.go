@@ -34,6 +34,7 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/goja"
 	"hanzo.ai/cloud/sdk"
 	"zap-proto.io/zip"
@@ -206,6 +207,15 @@ func (o ops) askCenter(ctx context.Context, in *trustAsk) (*trustAsked, error) {
 		return nil, err
 	}
 	email := strings.ToLower(strings.TrimSpace(in.Email))
+	for _, f := range []struct {
+		what  string
+		limit int
+		value string
+	}{{"the address", maxAddress, email}, {"the party", maxParty, in.Party}, {"the reason", maxReason, in.Reason}, {"the item", maxItem, in.Item}} {
+		if err := within(f.what, f.limit, f.value); err != nil {
+			return nil, err
+		}
+	}
 	if !mailRe.MatchString(email) {
 		return nil, zip.ErrBadRequest("a reachable email address is required")
 	}
@@ -489,6 +499,11 @@ func (o ops) setCenter(ctx context.Context, in *trustSettings) (*trustDesk, erro
 		}
 		if !slugRe.MatchString(c.Slug) {
 			return nil, zip.ErrBadRequest("an address is 2-63 characters of lowercase letters, digits and hyphens")
+		}
+		// The address is first come, first served, so a name the platform holds — its
+		// own, a brand's, a directory's — is published only by the org that bears it.
+		if authz.IsHeldOrg(c.Slug) && c.Slug != strings.ToLower(org) {
+			return nil, zip.ErrBadRequest("that address is held by the platform")
 		}
 		switch err := o.s.State.index.publish(c.Slug, org); {
 		case err == errSlugTaken:

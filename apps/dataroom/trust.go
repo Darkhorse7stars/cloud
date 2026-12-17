@@ -41,6 +41,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -146,6 +147,26 @@ func flag(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// What an anonymous caller may state, in bytes. Each is stored verbatim in the tenant's own
+// store and in its audit trail, so each is bounded where it enters: an address as long as
+// RFC 5321 lets a path be, a company and a reason as long as a form has any use for, and a
+// password no longer than bcrypt reads.
+const (
+	maxAddress  = 254
+	maxParty    = 200
+	maxReason   = 2000
+	maxItem     = 64
+	maxPassword = 256
+)
+
+// within refuses a value longer than limit bytes, naming what it was.
+func within(what string, limit int, value string) error {
+	if len(value) > limit {
+		return zip.ErrBadRequest(what + " may be at most " + strconv.Itoa(limit) + " bytes")
+	}
+	return nil
 }
 
 // clean refuses text PostgreSQL would refuse (a NUL byte, bytes that are not UTF-8)
