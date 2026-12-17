@@ -370,3 +370,27 @@ func TestGenesisLedgerSixStatesAttestationsAndProvenance(t *testing.T) {
 		t.Fatalf("cross-org provenance: got %d, want 403", code)
 	}
 }
+
+// A commit qualifies as forge.Counted judges it: every workflow on every ref,
+// its latest run not superseded. A superseded run's cancel neither blocks the
+// commit nor qualifies it; a plain cancel, or a red run on another ref, blocks.
+func TestQualificationPassesOverSupersededRuns(t *testing.T) {
+	run := func(id int64, ref, conclusion string, by int64) RunEventRecord {
+		return RunEventRecord{RunID: id, Attempt: 1, Repo: "hanzo-inc/cloud", Ref: ref, Workflow: "cicd.yml", Conclusion: conclusion, SupersededBy: by}
+	}
+	for _, c := range []struct {
+		name string
+		runs []RunEventRecord
+		want bool
+	}{
+		{"a superseded branch run after the green tag run", []RunEventRecord{run(10, "v1.2.3", "success", 0), run(11, "main", "cancelled", 12)}, true},
+		{"a superseded run after a green run of its ref", []RunEventRecord{run(10, "main", "success", 0), run(11, "main", "cancelled", 12)}, true},
+		{"only a superseded run", []RunEventRecord{run(11, "main", "cancelled", 12)}, false},
+		{"a plain cancel after the green tag run", []RunEventRecord{run(10, "v1.2.3", "success", 0), run(11, "main", "cancelled", 0)}, false},
+		{"a red branch run beside a green tag run", []RunEventRecord{run(10, "main", "failure", 0), run(11, "v1.2.3", "success", 0)}, false},
+	} {
+		if got, _ := qualifiedRuns(c.runs); got != c.want {
+			t.Errorf("%s: qualified = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

@@ -224,3 +224,57 @@ func TestReleaseIsScopedLikeLive(t *testing.T) {
 		}
 	}
 }
+
+// A run a newer run superseded is judged by the jobs that ran and did not pass:
+// a job that ran and failed still fails the release check, the jobs it
+// cancelled before a runner took them are no failure, and what ran green is no
+// proof, since a job of it never ran.
+func TestASupersededRunFailsOnlyByTheJobsThatRan(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		test  string
+		state string
+		fail  []string
+	}{
+		{"a job that ran and failed", "failure", forge.Failed, []string{"test-amd64"}},
+		{"every job that ran passed is no proof", "success", forge.None, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				enc := json.NewEncoder(w)
+				switch strings.TrimPrefix(r.URL.Path, forge.API+"/repos/hanzo-inc/cloud") {
+				case "/actions/runs":
+					_ = enc.Encode(map[string]any{"total_count": 1, "workflow_runs": []any{map[string]any{
+						"id": 17660, "run_number": 1424, "run_attempt": 1, "path": "cicd.yml@refs/heads/main", "event": "push",
+						"head_branch": "main", "head_sha": sha1131, "status": "completed", "conclusion": "cancelled", "superseded_by": 17661,
+					}}})
+				case "/actions/runs/17660/jobs":
+					_ = enc.Encode(map[string]any{"total_count": 2, "jobs": []any{
+						map[string]any{"id": 1, "run_id": 17660, "name": "test-amd64", "status": "completed", "conclusion": c.test,
+							"steps": []any{map[string]any{"number": 1, "name": "run", "status": "completed", "conclusion": c.test}}},
+						map[string]any{"id": 2, "run_id": 17660, "name": "image", "status": "completed", "conclusion": "cancelled", "steps": []any{}},
+					}})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			fc, err := forge.New(srv.URL, "tok")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var logs atomic.Int32
+			b, err := built(context.Background(), fc.Machine(), "hanzo-inc", "cloud", sha1131, &logs)
+			if err != nil {
+				t.Fatalf("built: %v", err)
+			}
+			names := []string{}
+			for _, f := range b.Failed {
+				names = append(names, f.Name)
+			}
+			if b.State != c.state || strings.Join(names, ",") != strings.Join(c.fail, ",") {
+				t.Fatalf("built = %s failing %v, want %s failing %v", b.State, names, c.state, c.fail)
+			}
+		})
+	}
+}

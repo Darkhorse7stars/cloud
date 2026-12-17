@@ -113,7 +113,9 @@ type Built struct {
 	// Commit is the source commit.
 	Commit string `json:"commit"`
 	// State answers "is this commit green?": passed, failed, running, queued or
-	// none, over the latest attempt of each workflow on it.
+	// none, over the latest attempt of each workflow on it. A superseded attempt
+	// counts only for a job of it that ran and did not pass (forge.Speaks): it
+	// can fail the commit, never pass it.
 	State string `json:"state"`
 	// Run is the newest run on the commit, by its id on the forge, as `hanzo git
 	// runs get` takes it with the repository.
@@ -412,7 +414,7 @@ func stuck(r *Release) string {
 // said is what a commit's runs said, in a clause.
 func said(b Built) string {
 	if b.State == forge.None {
-		return "nothing ran on it"
+		return "no run on it says whether it passed"
 	}
 	names := make([]string, 0, len(b.Failed))
 	for _, f := range b.Failed {

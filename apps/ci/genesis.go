@@ -230,7 +230,7 @@ type ImageProvenance struct {
 
 func (s *eventStore) runsOnCommit(ctx context.Context, repo, sha string) ([]RunEventRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT idempotency_key, org, repo, run_id, attempt, sha, ref, workflow, conclusion,
+		SELECT idempotency_key, org, repo, run_id, attempt, sha, ref, workflow, conclusion, superseded_by,
 		       provenance, delivery_state, matched_flows, attempts, last_error, created_at, delivered_at
 		FROM ci_run_events
 		WHERE lower(repo) = lower($1) AND lower(sha) = lower($2)
@@ -247,7 +247,7 @@ func (s *eventStore) recentRunsForRepo(ctx context.Context, repo string, limit i
 		limit = 200
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT idempotency_key, org, repo, run_id, attempt, sha, ref, workflow, conclusion,
+		SELECT idempotency_key, org, repo, run_id, attempt, sha, ref, workflow, conclusion, superseded_by,
 		       provenance, delivery_state, matched_flows, attempts, last_error, created_at, delivered_at
 		FROM ci_run_events
 		WHERE lower(repo) = lower($1)
@@ -271,7 +271,7 @@ func scanRunEvents(rows interface {
 		var createdUnix, deliveredUnix int64
 		if err := rows.Scan(
 			&r.IdempotencyKey, &r.Org, &r.Repo, &r.RunID, &r.Attempt, &r.SHA,
-			&r.Ref, &r.Workflow, &r.Conclusion, &r.Provenance, &r.DeliveryState,
+			&r.Ref, &r.Workflow, &r.Conclusion, &r.SupersededBy, &r.Provenance, &r.DeliveryState,
 			&r.MatchedFlows, &r.Attempts, &r.LastError, &createdUnix, &deliveredUnix,
 		); err != nil {
 			return nil, err
@@ -468,12 +468,20 @@ func (s *eventStore) listAttestationsUnlocked(ctx context.Context, repo, commit,
 
 // qualifiedRuns evaluates completed runs for one commit. A commit is natively
 // qualified when at least one completed run exists and the latest attempt
-// (highest RunID, tie-broken by highest Attempt) of every workflow concluded
-// with "success". Cancelled and skipped runs are not success.
+// (highest RunID, tie-broken by highest Attempt) of every workflow on every ref
+// concluded with "success", as forge.Counted judges a commit: a tag and the
+// branch it was cut from are judged apart, so a green one never hides a red one.
+// Cancelled and skipped runs are not success. A superseded run is not read: its
+// conclusion reads cancelled whatever its jobs did, and it never proves a commit
+// green, so the latest run not superseded of its workflow and ref decides.
 func qualifiedRuns(events []RunEventRecord) (bool, []RunEventRecord) {
-	best := make(map[string]RunEventRecord, len(events))
+	type key struct{ workflow, ref string }
+	best := make(map[key]RunEventRecord, len(events))
 	for _, e := range events {
-		k := strings.TrimSpace(e.Workflow)
+		if e.SupersededBy != 0 {
+			continue
+		}
+		k := key{strings.TrimSpace(e.Workflow), strings.TrimSpace(e.Ref)}
 		if b, seen := best[k]; !seen || e.RunID > b.RunID || (e.RunID == b.RunID && e.Attempt > b.Attempt) {
 			best[k] = e
 		}
@@ -488,6 +496,9 @@ func qualifiedRuns(events []RunEventRecord) (bool, []RunEventRecord) {
 	sort.Slice(latest, func(i, j int) bool {
 		if latest[i].Workflow != latest[j].Workflow {
 			return latest[i].Workflow < latest[j].Workflow
+		}
+		if latest[i].Ref != latest[j].Ref {
+			return latest[i].Ref < latest[j].Ref
 		}
 		return latest[i].RunID > latest[j].RunID
 	})
@@ -882,7 +893,7 @@ func (o ops) genesisLedger(ctx context.Context, in *LedgerQuery) (*GenesisLedger
 	case passed:
 		add(StateNativeCI, true, "", runsToEvidence(latest)...)
 	case len(latest) == 0:
-		add(StateNativeCI, false, "no completed run is recorded for this commit")
+		add(StateNativeCI, false, "no completed run that a newer run did not supersede is recorded for this commit")
 	default:
 		add(StateNativeCI, false, "a workflow's latest attempt did not succeed: "+failingWorkflows(latest), runsToEvidence(latest)...)
 	}

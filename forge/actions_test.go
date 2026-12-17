@@ -2,6 +2,7 @@ package forge
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -150,6 +151,34 @@ func TestRunReadsOneRun(t *testing.T) {
 	}
 	if r.ID != 7 || r.Number != 41 || r.Attempt != 2 || r.Workflow != "cicd.yml" || r.Actor != "z" || r.Status != "in_progress" || !r.EndedAt.IsZero() {
 		t.Fatalf("run = %+v", r)
+	}
+	if r.SupersededBy != 0 || r.Pull != 0 {
+		t.Fatalf("a run the forge wrote no superseded_by or pull request for = %+v", r)
+	}
+}
+
+// superseded_by is read as the forge writes it, and a forge that writes none
+// supersedes nothing. A pull request event's run names its pull request; a
+// push's run lists the open pull requests of its branch, none of which started
+// it, so it names none.
+func TestARunReadsWhatSupersededItAndItsPullRequest(t *testing.T) {
+	for _, c := range []struct {
+		body string
+		pull int
+		by   int64
+	}{
+		{`{"id":8,"event":"pull_request","status":"completed","conclusion":"cancelled","superseded_by":9,"pull_requests":[{"number":12}]}`, 12, 9},
+		{`{"id":8,"event":"pull_request","status":"completed","conclusion":"cancelled","pull_requests":[{"number":12}]}`, 12, 0},
+		{`{"id":8,"event":"pull_request","pull_requests":[]}`, 0, 0},
+		{`{"id":8,"event":"push","pull_requests":[{"number":12}]}`, 0, 0},
+	} {
+		var w runWire
+		if err := json.Unmarshal([]byte(c.body), &w); err != nil {
+			t.Fatalf("%s: %v", c.body, err)
+		}
+		if r := w.run(); r.Pull != c.pull || r.SupersededBy != c.by {
+			t.Errorf("%s: pull %d superseded by %d, want %d and %d", c.body, r.Pull, r.SupersededBy, c.pull, c.by)
+		}
 	}
 }
 

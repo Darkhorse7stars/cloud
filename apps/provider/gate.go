@@ -226,6 +226,9 @@ func gateJob(ctx context.Context, s *cloud.Service[state], owner, repo string, i
 		}
 	}
 	state, text, target := judge(runs, jobs)
+	if state == "" {
+		return nil
+	}
 	tok, err := gateToken(ctx, owner, repo)
 	if err != nil {
 		return err
@@ -235,15 +238,27 @@ func gateJob(ctx context.Context, s *cloud.Service[state], owner, repo string, i
 
 // judge is the status the runs on one commit add up to, and the run it speaks
 // for. jobs[i] are runs[i]'s, and only the counted runs' are read. No run is
-// pending; success is every run completed as success with a job that ran.
+// pending; success is every run not superseded completed as success with a job
+// that ran. A superseded run (forge.Counted, forge.Speaks) counts only for a job
+// of it that ran and did not pass: it fails the commit or holds it running, and
+// its cancel is never an error. When every counted run was superseded and none
+// of their jobs speaks, there is no state, and no status is written, as the
+// forge posts none for a superseded job.
 func judge(runs []forge.Run, jobs [][]forge.Job) (state, text, target string) {
 	counted := forge.Counted(runs)
 	if len(counted) == 0 {
 		return gatePending, "waiting for the forge to run this commit", ""
 	}
-	// The newest the forge numbered speaks, a later attempt beating an earlier one.
+	// The newest the forge numbered speaks, a later attempt beating an earlier
+	// one, and a run not superseded beating one that was.
+	live := func(i int) int {
+		if runs[i].SupersededBy == 0 {
+			return 1
+		}
+		return 0
+	}
 	speaks := slices.MaxFunc(counted, func(a, b int) int {
-		return cmp.Or(cmp.Compare(runs[a].Number, runs[b].Number), cmp.Compare(runs[a].Attempt, runs[b].Attempt))
+		return cmp.Or(cmp.Compare(live(a), live(b)), cmp.Compare(runs[a].Number, runs[b].Number), cmp.Compare(runs[a].Attempt, runs[b].Attempt))
 	})
 	target = runs[speaks].URL
 	attempt := ""
@@ -258,7 +273,7 @@ func judge(runs []forge.Run, jobs [][]forge.Job) (state, text, target string) {
 	case forge.Failed:
 		for _, i := range counted {
 			for _, j := range jobs[i] {
-				if j.Conclusion != "" && j.Conclusion != "success" && j.Conclusion != "skipped" {
+				if forge.Speaks(runs[i], j) && j.Conclusion != "" && j.Conclusion != "success" && j.Conclusion != "skipped" {
 					state = gateFailure
 					if j.Conclusion == "cancelled" {
 						state = gateError
@@ -270,13 +285,16 @@ func judge(runs []forge.Run, jobs [][]forge.Job) (state, text, target string) {
 		return gateFailure, runs[speaks].Workflow + " " + runs[speaks].Conclusion + attempt, target
 	case forge.Passed:
 		for _, i := range counted {
+			if live(i) == 0 {
+				continue
+			}
 			if runs[i].Conclusion != "success" || !slices.ContainsFunc(jobs[i], func(j forge.Job) bool { return j.Conclusion == "success" }) {
 				return gateError, "the forge ran none of this change's jobs" + attempt, target
 			}
 		}
 		return gateSuccess, "passed on the forge" + attempt, target
 	}
-	return gatePending, "waiting for the forge to run this commit", ""
+	return "", "", ""
 }
 
 // gateWrite sets the status on a commit of owner/repo, linked to target when the

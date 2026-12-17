@@ -46,6 +46,13 @@ type Run struct {
 	URL string
 	// Actor is the forge login that started the run, or the pusher of its commit.
 	Actor string
+	// Pull is the number of the pull request a run of a pull request event was
+	// started for, and 0 for any other run.
+	Pull int
+	// SupersededBy is the id of the newer run of the same ref and workflow that
+	// cancelled the queued jobs of this attempt, and 0 when none did. Such a
+	// run's own conclusion reads cancelled; [Speaks] says which of its jobs count.
+	SupersededBy int64
 	// StartedAt and EndedAt are zero while unknown; the forge reports an unset
 	// time as the Unix epoch, which is read as unset.
 	StartedAt time.Time
@@ -84,10 +91,17 @@ type runWire struct {
 	Actor      *struct {
 		Login string `json:"login"`
 	} `json:"actor"`
+	Pulls []struct {
+		Number int `json:"number"`
+	} `json:"pull_requests"`
+	SupersededBy int64 `json:"superseded_by"`
 }
 
 // run reads the forge's answer: the workflow without the ref the forge appends
-// to its path, and the times as [when] reads them.
+// to its path, the times as [when] reads them, and the pull request a pull
+// request event's run names (a push's run lists the open pull requests of its
+// branch, which did not start it). A forge that writes no superseded_by
+// supersedes nothing.
 func (r runWire) run() Run {
 	workflow, _, _ := strings.Cut(r.Path, "@")
 	out := Run{
@@ -95,9 +109,13 @@ func (r runWire) run() Run {
 		Title: r.Title, Event: r.Event, Ref: r.Branch, SHA: r.SHA,
 		Status: r.Status, Conclusion: r.Conclusion, URL: r.URL,
 		StartedAt: when(r.Started), EndedAt: when(r.Completed),
+		SupersededBy: r.SupersededBy,
 	}
 	if r.Actor != nil {
 		out.Actor = r.Actor.Login
+	}
+	if strings.HasPrefix(r.Event, "pull_request") && len(r.Pulls) > 0 {
+		out.Pull = r.Pulls[0].Number
 	}
 	return out
 }
@@ -352,35 +370,73 @@ const (
 var severity = map[string]int{None: 0, Passed: 1, Queued: 2, Running: 3, Failed: 4}
 
 // Counted are the runs a commit is judged by, as indices into runs: the latest
-// attempt of each workflow, per ref and per event that started it. The one the
-// forge numbered last stands, a later attempt of the same run beating an
-// earlier one. A tag and the branch it was cut from are different refs, and a
-// push and a pull request are different events, so each is judged on its own
-// and a green one never hides a red one.
+// attempt of each workflow, per ref, per event that started it and per pull
+// request. The one the forge numbered last stands, a later attempt of the same
+// run beating an earlier one. A tag and the branch it was cut from are different
+// refs, a push and a pull request are different events, and two pull requests
+// of one commit are different pull requests, so each is judged on its own and a
+// green one never hides a red one.
+//
+// A superseded run never stands for its key: the latest run not superseded
+// does, and the newest superseded run, when it is numbered after that one, is
+// counted beside it for what it says ([Speaks]). An older superseded run is
+// history, as an earlier attempt is, so a key's jobs are read for two runs at
+// most however often its head moved.
 func Counted(runs []Run) []int {
-	type key struct{ workflow, ref, event string }
+	type key struct {
+		workflow, ref, event string
+		pull                 int
+	}
+	keyOf := func(r Run) key { return key{r.Workflow, r.Ref, r.Event, r.Pull} }
+	after := func(a, b Run) bool { return a.Number > b.Number || a.Number == b.Number && a.Attempt > b.Attempt }
 	latest := map[key]int{}
 	var order []key
 	for i, r := range runs {
-		k := key{r.Workflow, r.Ref, r.Event}
+		if r.SupersededBy != 0 {
+			continue
+		}
+		k := keyOf(r)
 		p, ok := latest[k]
 		if !ok {
 			order = append(order, k)
 		}
-		if !ok || r.Number > runs[p].Number || r.Number == runs[p].Number && r.Attempt > runs[p].Attempt {
+		if !ok || after(r, runs[p]) {
 			latest[k] = i
 		}
 	}
-	out := make([]int, 0, len(order))
+	newest := map[key]int{}
+	var later []key
+	for i, r := range runs {
+		if r.SupersededBy == 0 {
+			continue
+		}
+		k := keyOf(r)
+		if p, ok := latest[k]; ok && !after(r, runs[p]) {
+			continue
+		}
+		q, ok := newest[k]
+		if !ok {
+			later = append(later, k)
+		}
+		if !ok || after(r, runs[q]) {
+			newest[k] = i
+		}
+	}
+	out := make([]int, 0, len(order)+len(later))
 	for _, k := range order {
 		out = append(out, latest[k])
+	}
+	for _, k := range later {
+		out = append(out, newest[k])
 	}
 	return out
 }
 
 // Verdict answers "is this commit green?" from the runs on it and each run's
 // jobs (jobs[i] are runs[i]'s, and only the [Counted] runs' are read): passed,
-// failed, running, queued or none.
+// failed, running, queued or none. A run not superseded is read whole; a
+// superseded run only for the jobs of it that [Speaks], so it can fail the
+// commit or hold it running and never make it green.
 func Verdict(runs []Run, jobs [][]Job) string {
 	out := None
 	see := func(status, conclusion string) {
@@ -389,12 +445,26 @@ func Verdict(runs []Run, jobs [][]Job) string {
 		}
 	}
 	for _, i := range Counted(runs) {
-		see(runs[i].Status, runs[i].Conclusion)
+		if runs[i].SupersededBy == 0 {
+			see(runs[i].Status, runs[i].Conclusion)
+		}
 		for _, j := range jobs[i] {
-			see(j.Status, j.Conclusion)
+			if Speaks(runs[i], j) {
+				see(j.Status, j.Conclusion)
+			}
 		}
 	}
 	return out
+}
+
+// Speaks is whether job j of run r says anything about the commit. Every job of
+// a run not superseded does. The forge marks a run superseded only when it
+// cancelled a job of it that no runner had taken, so a superseded run never
+// proves the commit green: only a job of it that a runner ran (it has steps)
+// and that did not pass speaks, failed or still running. A reusable workflow's
+// caller has no steps; the jobs it called speak for it.
+func Speaks(r Run, j Job) bool {
+	return r.SupersededBy == 0 || len(j.Steps) > 0 && stateOf(j.Status, j.Conclusion) != Passed
 }
 
 // stateOf reads one run's or one job's status and conclusion as a state.

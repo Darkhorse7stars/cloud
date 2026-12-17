@@ -174,8 +174,15 @@ holds. `gate.go`: a GitHub `pull_request` event or a forge `push` of the branch 
 the forge hold the same proposal (`gateOpen`); every forge job delivery
 (`forge_webhook.go`) writes the status `hanzo/ci` to the commit as the App, linked to
 its run (`gateJob`). Green is proven (`judge`); a fork is never held on the forge and
-gets an error status; the status is not a required check. Proof: `TestJudge`,
-`TestAJobOfAPullRequestWritesItsVerdictToTheHead`, `TestTheForgeHoldsThePullRequestItWillRun`.
+gets an error status; the status is not a required check. A run the forge marks
+`superseded_by` (a newer run of its ref cancelled its queued jobs) never stands for its
+key in `forge.Counted`: the newest run not superseded speaks, and a superseded run
+counts only for a job of it that ran and did not pass (`forge.Speaks`), so it can fail
+the commit, never pass it, and its cancel is never "error". A commit whose every pull
+request run was superseded with nothing failed gets no status. Runs of two pull
+requests on one commit are counted apart by `pull_requests[].number`, never by
+`head_branch`. Proof: `TestJudge`, `TestAJobOfAPullRequestWritesItsVerdictToTheHead`,
+`TestTheForgeHoldsThePullRequestItWillRun`, `TestASupersededRunIsNotTheVerdict`.
 
 ## A GitHub connect starts at the authorization page, and offers what is installed
 
