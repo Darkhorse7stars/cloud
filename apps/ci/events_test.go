@@ -409,7 +409,7 @@ CREATE TABLE ci_run_events (
 		if _, err := openEventStore(db); err != nil {
 			t.Fatalf("open again: %v", err)
 		}
-		if _, _, err := es.record(t.Context(), RunEventRecord{IdempotencyKey: "8:1:" + sha, Org: "hanzo", Repo: "hanzoai/cloud",
+		if _, _, _, err := es.record(t.Context(), RunEventRecord{IdempotencyKey: "8:1:" + sha, Org: "hanzo", Repo: "hanzoai/cloud",
 			RunID: 8, Attempt: 1, SHA: sha, Conclusion: "cancelled", SupersededBy: 9, Provenance: "poller:forge", CreatedAt: time.Unix(2, 0)}, "{}"); err != nil {
 			t.Fatalf("record: %v", err)
 		}
@@ -520,4 +520,42 @@ func TestRedHeldCancelledRunLandsAfterOutage(t *testing.T) {
 		t.Fatalf("recorded %+v", recs)
 	}
 	t.Logf("forge reads: %d", reads.Load())
+}
+
+// Auto is down when a superseded run is first recorded; the next poll
+// redelivers it. What Auto receives must still say what superseded it.
+func TestRedRedeliveryKeepsSupersededBy(t *testing.T) {
+	fc := newMockForgeAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != forge.API+"/repos/hanzoai/cloud/actions/runs/50005" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": 50005, "run_attempt": 1, "event": "push", "status": "completed", "conclusion": "cancelled", "superseded_by": 50006})
+	})
+	var runs atomic.Value
+	runs.Store([]upstream.Execution{
+		{ID: 50005, Number: 5, Org: "hanzoai", Repo: "cloud", Workflow: "cicd.yml", Event: "push", Status: "completed", Conclusion: "cancelled", Branch: "main", SHA: redSHA},
+	})
+	st := redState(t, &runs, fc)
+	var up atomic.Bool
+	var got []map[string]any
+	st.emitEvent = func(_ context.Context, ev *client.ProductEvent) (*client.ProductEventDelivered, error) {
+		if !up.Load() {
+			return nil, errors.New("auto down")
+		}
+		var p map[string]any
+		_ = json.Unmarshal(ev.Payload, &p)
+		got = append(got, p)
+		return &client.ProductEventDelivered{Matched: 1}, nil
+	}
+	st.observeCompletedRuns(t.Context())
+	up.Store(true)
+	st.observeCompletedRuns(t.Context())
+	if len(got) != 1 {
+		t.Fatalf("deliveries = %d", len(got))
+	}
+	if by := got[0]["supersededBy"]; by != float64(50006) {
+		t.Errorf("redelivered supersededBy = %v, want 50006", by)
+	}
 }

@@ -178,8 +178,9 @@ gets an error status; the status is not a required check. A run the forge marks
 `superseded_by` (a newer run of its ref cancelled its queued jobs) never stands for its
 key in `forge.Counted`: the newest run not superseded speaks, and a superseded run
 counts only for a job of it that ran and did not pass (`forge.Speaks`), so it can fail
-the commit, never pass it, and its cancel is never "error". A commit whose every pull
-request run was superseded with nothing failed gets no status. Runs of two pull
+the commit, never pass it, and its cancel is never "error". Only the newest superseded
+run of a key is read; a pass beside an older one left unread is pending, not success.
+A commit whose every pull request run was superseded with nothing failed gets no status. Runs of two pull
 requests on one commit are counted apart by `pull_requests[].number`, never by
 `head_branch`. Proof: `TestJudge`, `TestAJobOfAPullRequestWritesItsVerdictToTheHead`,
 `TestTheForgeHoldsThePullRequestItWillRun`, `TestASupersededRunIsNotTheVerdict`.

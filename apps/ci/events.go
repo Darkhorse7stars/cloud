@@ -298,7 +298,11 @@ func (s *state) storeFor(org string) (*eventStore, error) {
 	return s.stores.For(ns)
 }
 
-func (s *eventStore) record(ctx context.Context, rec RunEventRecord, payloadJSON string) (existing *RunEventRecord, duplicate bool, err error) {
+// record stores rec with its payload, once per idempotency key. It returns the
+// event as stored and the payload to deliver: rec's when it is new, and the one
+// stored with it when the key is a duplicate, so a delivery retried from a later
+// observation sends what was first recorded rather than what was observed again.
+func (s *eventStore) record(ctx context.Context, rec RunEventRecord, payloadJSON string) (existing *RunEventRecord, payload string, duplicate bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -306,12 +310,12 @@ func (s *eventStore) record(ctx context.Context, rec RunEventRecord, payloadJSON
 	var createdUnix, deliveredUnix int64
 	row := s.db.QueryRowContext(ctx, `
 		SELECT idempotency_key, org, repo, run_id, attempt, sha, ref, workflow, conclusion, superseded_by,
-		       provenance, delivery_state, matched_flows, attempts, last_error, created_at, delivered_at
+		       provenance, delivery_state, matched_flows, attempts, last_error, created_at, delivered_at, payload_json
 		FROM ci_run_events WHERE idempotency_key = $1`, rec.IdempotencyKey)
 	scanErr := row.Scan(
 		&cur.IdempotencyKey, &cur.Org, &cur.Repo, &cur.RunID, &cur.Attempt, &cur.SHA,
 		&cur.Ref, &cur.Workflow, &cur.Conclusion, &cur.SupersededBy, &cur.Provenance, &cur.DeliveryState,
-		&cur.MatchedFlows, &cur.Attempts, &cur.LastError, &createdUnix, &deliveredUnix,
+		&cur.MatchedFlows, &cur.Attempts, &cur.LastError, &createdUnix, &deliveredUnix, &payload,
 	)
 	if scanErr == nil {
 		cur.Event = EventNameRunCompleted
@@ -320,12 +324,12 @@ func (s *eventStore) record(ctx context.Context, rec RunEventRecord, payloadJSON
 			cur.DeliveredAt = time.Unix(deliveredUnix, 0).UTC()
 		}
 		if !strings.EqualFold(cur.Repo, rec.Repo) || !strings.EqualFold(cur.Conclusion, rec.Conclusion) {
-			return &cur, true, errIdempotencyConflict
+			return &cur, payload, true, errIdempotencyConflict
 		}
-		return &cur, true, nil
+		return &cur, payload, true, nil
 	}
 	if !errors.Is(scanErr, sql.ErrNoRows) {
-		return nil, false, scanErr
+		return nil, "", false, scanErr
 	}
 
 	_, err = s.db.ExecContext(ctx, `
@@ -339,11 +343,11 @@ func (s *eventStore) record(ctx context.Context, rec RunEventRecord, payloadJSON
 		rec.CreatedAt.Unix(),
 	)
 	if err != nil {
-		return nil, false, err
+		return nil, "", false, err
 	}
 	rec.Event = EventNameRunCompleted
 	rec.DeliveryState = "pending"
-	return &rec, false, nil
+	return &rec, payloadJSON, false, nil
 }
 
 // latestAttempt is the newest attempt of run recorded on sha, and its
@@ -691,7 +695,7 @@ func (s *state) publishRunCompleted(ctx context.Context, iamOrg, provenance stri
 		Provenance:     provenance,
 		CreatedAt:      nowFn().UTC(),
 	}
-	saved, duplicate, err := st.record(ctx, rec, string(payloadBytes))
+	saved, payload, duplicate, err := st.record(ctx, rec, string(payloadBytes))
 	if errors.Is(err, errIdempotencyConflict) {
 		return nil, zip.Errorf(http.StatusConflict, "idempotency key %s already exists with conflicting repo or conclusion", key)
 	}
@@ -722,7 +726,7 @@ func (s *state) publishRunCompleted(ctx context.Context, iamOrg, provenance stri
 	}
 
 	// Emit immediately over ZAP peer plane to Hanzo Auto.
-	matched, derr := s.deliverToAuto(ctx, iamOrg, key, payloadBytes)
+	matched, derr := s.deliverToAuto(ctx, iamOrg, key, []byte(payload))
 	if derr != nil {
 		_ = st.markAttemptFailed(ctx, key, derr.Error())
 		receipt.DeliveryState = "pending"

@@ -241,9 +241,10 @@ func gateJob(ctx context.Context, s *cloud.Service[state], owner, repo string, i
 // pending; success is every run not superseded completed as success with a job
 // that ran. A superseded run (forge.Counted, forge.Speaks) counts only for a job
 // of it that ran and did not pass: it fails the commit or holds it running, and
-// its cancel is never an error. When every counted run was superseded and none
-// of their jobs speaks, there is no state, and no status is written, as the
-// forge posts none for a superseded job.
+// its cancel is never an error. A commit forge.Verdict leaves unproven, its runs
+// passed beside a superseded run it did not read, is pending. When every counted
+// run was superseded and none of their jobs speaks, there is no state, and no
+// status is written, as the forge posts none for a superseded job.
 func judge(runs []forge.Run, jobs [][]forge.Job) (state, text, target string) {
 	counted := forge.Counted(runs)
 	if len(counted) == 0 {
@@ -293,6 +294,9 @@ func judge(runs []forge.Run, jobs [][]forge.Job) (state, text, target string) {
 			}
 		}
 		return gateSuccess, "passed on the forge" + attempt, target
+	}
+	if live(speaks) == 1 {
+		return gatePending, "superseded runs on the forge leave this commit unproven" + attempt, target
 	}
 	return "", "", ""
 }

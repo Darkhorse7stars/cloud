@@ -379,10 +379,18 @@ var severity = map[string]int{None: 0, Passed: 1, Queued: 2, Running: 3, Failed:
 //
 // A superseded run never stands for its key: the latest run not superseded
 // does, and the newest superseded run, when it is numbered after that one, is
-// counted beside it for what it says ([Speaks]). An older superseded run is
-// history, as an earlier attempt is, so a key's jobs are read for two runs at
-// most however often its head moved.
+// counted beside it for what it says ([Speaks]). Only the newest is counted, so
+// a key's jobs are read for two runs at most however often its head moved; a
+// key that leaves an older one out is not proven green ([Verdict]).
 func Counted(runs []Run) []int {
+	out, _ := counted(runs)
+	return out
+}
+
+// counted is [Counted], and whether it left out a superseded run numbered after
+// its key's latest run not superseded: one whose jobs no caller reads, so a job
+// of it may have failed unseen.
+func counted(runs []Run) (out []int, unread bool) {
 	type key struct {
 		workflow, ref, event string
 		pull                 int
@@ -418,25 +426,28 @@ func Counted(runs []Run) []int {
 		if !ok {
 			later = append(later, k)
 		}
+		unread = unread || ok
 		if !ok || after(r, runs[q]) {
 			newest[k] = i
 		}
 	}
-	out := make([]int, 0, len(order)+len(later))
+	out = make([]int, 0, len(order)+len(later))
 	for _, k := range order {
 		out = append(out, latest[k])
 	}
 	for _, k := range later {
 		out = append(out, newest[k])
 	}
-	return out
+	return out, unread
 }
 
 // Verdict answers "is this commit green?" from the runs on it and each run's
 // jobs (jobs[i] are runs[i]'s, and only the [Counted] runs' are read): passed,
 // failed, running, queued or none. A run not superseded is read whole; a
 // superseded run only for the jobs of it that [Speaks], so it can fail the
-// commit or hold it running and never make it green.
+// commit or hold it running and never make it green. A commit that would pass
+// while [Counted] left a superseded run out is none: a job of that run may have
+// failed, and green has to be proven.
 func Verdict(runs []Run, jobs [][]Job) string {
 	out := None
 	see := func(status, conclusion string) {
@@ -444,7 +455,8 @@ func Verdict(runs []Run, jobs [][]Job) string {
 			out = s
 		}
 	}
-	for _, i := range Counted(runs) {
+	idx, unread := counted(runs)
+	for _, i := range idx {
 		if runs[i].SupersededBy == 0 {
 			see(runs[i].Status, runs[i].Conclusion)
 		}
@@ -453,6 +465,9 @@ func Verdict(runs []Run, jobs [][]Job) string {
 				see(j.Status, j.Conclusion)
 			}
 		}
+	}
+	if out == Passed && unread {
+		return None
 	}
 	return out
 }

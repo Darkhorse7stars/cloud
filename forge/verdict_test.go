@@ -197,3 +197,33 @@ func TestTwoPullRequestsOfOneCommitAreCountedApart(t *testing.T) {
 		t.Fatalf("pull request 12's newer green run did not stand: %q", got)
 	}
 }
+
+// Counted reads one superseded run of a key, the newest; an older one is left
+// out unread, and a job of it may have failed. Run 70 passed; 71 was superseded
+// after lint ran and failed; 73 was superseded before anything ran. Counting 73
+// alone would read "passed" over lint's failure, so the commit is not proven: it
+// is none. A key with no run not superseded is the same beside a green tag run.
+func TestRedCapHidesAnOlderSupersededFailure(t *testing.T) {
+	ran := func(name, conclusion string) Job {
+		return Job{Name: name, Status: "completed", Conclusion: conclusion, Steps: []Step{{Number: 1}}}
+	}
+	unrun := Job{Name: "test", Status: "completed", Conclusion: "cancelled"}
+	run := func(id int64, n int, conclusion string, by int64) Run {
+		return Run{ID: id, Number: n, Attempt: 1, Workflow: "cicd.yml", Ref: "main", Event: "push", Status: "completed", Conclusion: conclusion, SupersededBy: by}
+	}
+	green, lint, nothing := run(70, 70, "success", 0), run(71, 71, "cancelled", 72), run(73, 73, "cancelled", 74)
+	jobs := [][]Job{{ran("lint", "success"), ran("test", "success")}, {ran("lint", "failure"), unrun}, {unrun}}
+	if got := Verdict([]Run{green, lint, nothing}, jobs); got != None {
+		t.Fatalf("a pass beside an unread superseded run with a failed job: verdict = %q, want none", got)
+	}
+	if got := Verdict([]Run{green, nothing}, [][]Job{jobs[0], jobs[2]}); got != Passed {
+		t.Fatalf("a pass beside one superseded run that ran nothing: verdict = %q, want passed", got)
+	}
+	tag := Run{ID: 75, Number: 75, Attempt: 1, Workflow: "cicd.yml", Ref: "v1.2.3", Event: "push", Status: "completed", Conclusion: "success"}
+	if got := Verdict([]Run{tag, lint, nothing}, [][]Job{jobs[0], jobs[1], jobs[2]}); got != None {
+		t.Fatalf("a green tag run beside two superseded branch runs: verdict = %q, want none", got)
+	}
+	if got := Counted([]Run{green, lint, nothing}); len(got) != 2 || got[0] != 0 || got[1] != 2 {
+		t.Fatalf("counted = %v, want the green run and the newest superseded run, no more", got)
+	}
+}
