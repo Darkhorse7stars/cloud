@@ -89,7 +89,8 @@ func forgeToken(ctx context.Context, k *link) (string, error) {
 	return s.Token, nil
 }
 
-// issued checks that IAM answered for the subject and the audience asked.
+// issued checks that IAM answered for the subject, the audience and the scope
+// asked.
 func issued(s iam.Session, subject, audience string) error {
 	switch {
 	case s.Token == "":
@@ -98,6 +99,10 @@ func issued(s iam.Session, subject, audience string) error {
 		return fmt.Errorf("IAM answered a token for another subject")
 	case !slices.Contains(s.Audience, audience):
 		return fmt.Errorf("IAM answered a token for another audience than %s", audience)
+	case strings.Join(strings.Fields(s.Scope), " ") != forgeScope:
+		// IAM drops a forge scope the exchanging application does not declare, and
+		// the forge reads a token with none as its default reach.
+		return fmt.Errorf("IAM answered a token with scope %q, not %q: the exchanging application declares no %s", s.Scope, forgeScope, forgeScope)
 	}
 	return nil
 }

@@ -669,8 +669,10 @@ cloud relays the caller's own bearer, exchanged at IAM (`exchange.go`
 `forgeToken`, RFC 8693, client `IAM_GIT_CLIENT_ID`/`_SECRET`) for one of the same
 subject addressed to the audience the forge publishes (`forge.Discover`),
 `write:repository` only, living at most `relayTimeout`, and only for a
-`principal.Signed` caller; IAM's answer must name that subject and audience, and
-nothing is cached (`TestAPushToAForgeLinkGoesAsThePusher`,
+`principal.Signed` caller; IAM's answer must name that subject and audience and
+carry exactly `write:repository` (IAM drops a scope the exchanging application
+does not declare, and the forge reads none as its default reach), and nothing
+is cached (`TestAPushToAForgeLinkGoesAsThePusher`,
 `TestAPushGoesUpOnlyUnderAnExchangeForThePusher`). What
 that needs and does not have: a person who never signed in to the forge has no
 linked account there, so their token resolves to nobody and the push is 401;

@@ -14,6 +14,7 @@ package iam
 // the application grants changes nothing.
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -45,6 +46,7 @@ type Session struct {
 	Expiry   time.Time
 	Subject  string   // the token's sub
 	Audience []string // the token's aud
+	Scope    string   // the token's scope, as IAM signed it
 	Owner    string   // the org the subject belongs to
 	User     string   // the username within that org
 	Email    string
@@ -121,23 +123,23 @@ func Exchange(ctx context.Context, base, clientID, clientSecret, subject string,
 		}
 		return Session{}, fmt.Errorf("iam exchange refused: %s", reason)
 	}
-	s := Session{Token: out.Access}
+	s := stamped(out.Access)
+	s.Token = out.Access
 	if out.ExpiresIn > 0 {
 		s.Expiry = time.Now().Add(time.Duration(out.ExpiresIn) * time.Second)
 	}
-	s.Subject, s.Audience, s.Owner, s.User, s.Email, s.Display = subjectOf(out.Access)
 	return s, nil
 }
 
-// subjectOf reads the subject, the audience and the display identity off a token
-// IAM has just handed back.
+// stamped is the Session IAM's claims on token describe: subject, audience,
+// scope and the display identity, read off a token IAM has just handed back.
 //
 // It does NOT verify the signature, and does not need to: the bytes came from the
 // issuer over this deployment's own IAM address, and what is read fills in a git
 // author and a shell identity, or confirms IAM answered for the subject and the
 // audience that were asked. The token's AUTHORITY is established by every service
 // that receives it, each of which verifies it in full.
-func subjectOf(token string) (sub string, aud []string, owner, user, email, display string) {
+func stamped(token string) (s Session) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return
@@ -149,6 +151,7 @@ func subjectOf(token string) (sub string, aud []string, owner, user, email, disp
 	var c struct {
 		Sub         string          `json:"sub"`
 		Aud         json.RawMessage `json:"aud"`
+		Scope       string          `json:"scope"`
 		Owner       string          `json:"owner"`
 		Name        string          `json:"name"`
 		Preferred   string          `json:"preferred_username"`
@@ -161,18 +164,12 @@ func subjectOf(token string) (sub string, aud []string, owner, user, email, disp
 	// aud is a string or an array of strings (RFC 7519 §4.1.3).
 	var one string
 	if json.Unmarshal(c.Aud, &one) == nil {
-		aud = []string{one}
+		s.Audience = []string{one}
 	} else {
-		_ = json.Unmarshal(c.Aud, &aud)
+		_ = json.Unmarshal(c.Aud, &s.Audience)
 	}
-	sub = c.Sub
-	user = c.Name
-	if user == "" {
-		user = c.Preferred
-	}
-	display = c.DisplayName
-	if display == "" {
-		display = user
-	}
-	return sub, aud, c.Owner, user, c.Email, display
+	s.Subject, s.Scope, s.Owner, s.Email = c.Sub, c.Scope, c.Owner, c.Email
+	s.User = cmp.Or(c.Name, c.Preferred)
+	s.Display = cmp.Or(c.DisplayName, s.User)
+	return s
 }

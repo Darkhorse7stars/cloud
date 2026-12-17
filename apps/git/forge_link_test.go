@@ -549,7 +549,7 @@ type exchanged struct {
 	mu    sync.Mutex
 	asked []exchangeAsk
 	// answer, when set, replaces IAM's answer to every exchange.
-	answer func(bearer string) (iam.Session, error)
+	answer func(bearer, resource string) (iam.Session, error)
 }
 
 // exchangeAsk is one exchange as IAM was asked it.
@@ -582,13 +582,13 @@ func exchanging(t *testing.T, subjects map[string]string) *exchanged {
 		answer := ex.answer
 		ex.mu.Unlock()
 		if answer != nil {
-			return answer(bearer)
+			return answer(bearer, resource)
 		}
 		sub, ok := subjects[bearer]
 		if !ok {
 			return iam.Session{}, errors.New("iam exchange refused: invalid_grant")
 		}
-		return iam.Session{Token: "fx:" + bearer, Subject: sub, Audience: []string{resource}}, nil
+		return iam.Session{Token: "fx:" + bearer, Subject: sub, Audience: []string{resource}, Scope: scope}, nil
 	}
 	return ex
 }
@@ -690,19 +690,26 @@ func basicOf(user, pass string) string {
 func TestAPushGoesUpOnlyUnderAnExchangeForThePusher(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		for name, c := range map[string]struct {
-			answer func(string) (iam.Session, error)
+			answer func(bearer, resource string) (iam.Session, error)
 			client bool
 			want   int
 		}{
 			"no client": {nil, false, http.StatusServiceUnavailable},
-			"refused": {func(string) (iam.Session, error) {
+			"refused": {func(string, string) (iam.Session, error) {
 				return iam.Session{}, errors.New("iam exchange refused: access_denied")
 			}, true, http.StatusForbidden},
-			"other subject": {func(b string) (iam.Session, error) {
-				return iam.Session{Token: "fx:" + b, Subject: "eve", Audience: []string{"https://x"}}, nil
+			"other subject": {func(b, r string) (iam.Session, error) {
+				return iam.Session{Token: "fx:" + b, Subject: "eve", Audience: []string{r}, Scope: forgeScope}, nil
 			}, true, http.StatusBadGateway},
-			"other audience": {func(b string) (iam.Session, error) {
-				return iam.Session{Token: "fx:" + b, Subject: "dave", Audience: []string{"https://kms.example"}}, nil
+			"other audience": {func(b, _ string) (iam.Session, error) {
+				return iam.Session{Token: "fx:" + b, Subject: "dave", Audience: []string{"https://kms.example"}, Scope: forgeScope}, nil
+			}, true, http.StatusBadGateway},
+			// IAM drops a scope the exchanging application does not declare.
+			"scope dropped": {func(b, r string) (iam.Session, error) {
+				return iam.Session{Token: "fx:" + b, Subject: "dave", Audience: []string{r}}, nil
+			}, true, http.StatusBadGateway},
+			"scope widened": {func(b, r string) (iam.Session, error) {
+				return iam.Session{Token: "fx:" + b, Subject: "dave", Audience: []string{r}, Scope: forgeScope + " write:package"}, nil
 			}, true, http.StatusBadGateway},
 		} {
 			t.Run(name, func(t *testing.T) {

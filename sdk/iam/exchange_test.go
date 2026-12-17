@@ -133,7 +133,7 @@ func TestExchangeAsksForTheResourceAndScope(t *testing.T) {
 		_ = r.ParseForm()
 		form = r.PostForm
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"access_token": token(map[string]any{"sub": "u-1", "aud": "https://git.example"}),
+			"access_token": token(map[string]any{"sub": "u-1", "aud": "https://git.example", "scope": "write:repository"}),
 			"expires_in":   600,
 		})
 	}))
@@ -145,7 +145,7 @@ func TestExchangeAsksForTheResourceAndScope(t *testing.T) {
 	if form.Get("resource") != "https://git.example" || form.Get("scope") != "write:repository" {
 		t.Errorf("resource %q scope %q", form.Get("resource"), form.Get("scope"))
 	}
-	if s.Subject != "u-1" || len(s.Audience) != 1 || s.Audience[0] != "https://git.example" {
+	if s.Subject != "u-1" || len(s.Audience) != 1 || s.Audience[0] != "https://git.example" || s.Scope != "write:repository" {
 		t.Errorf("session %+v", s)
 	}
 }
