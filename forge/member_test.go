@@ -59,12 +59,12 @@ type roll struct {
 	nextID  int64
 	created []map[string]any
 	edited  []map[string]any
-	links   map[string]string // IAM subject → login, the forge's external links; nil is a forge without the link route
+	links   map[string]string // IAM subject → login, the forge's external links; nil answers the link route 404
 }
 
 func newRoll(t *testing.T, orgs ...string) *roll {
 	t.Helper()
-	r := &roll{orgs: map[string][]*crew{}, nextID: 100}
+	r := &roll{orgs: map[string][]*crew{}, nextID: 100, links: map[string]string{}}
 	for _, o := range orgs {
 		r.orgs[o] = nil
 	}
@@ -690,12 +690,11 @@ func TestProvisionConfinesOnlyAFoundProvisionAccount(t *testing.T) {
 // WHAT PROVISION CONFINES IT LINKS TO THE SUBJECT AT THE FORGE: the account it
 // makes and a found account of its shape resolve from the subject's link, and
 // provisioning again changes nothing; the person's own account and a site
-// administrator's are never linked; a forge without the link route (404) still
-// provisions, resolving the subject by login name.
+// administrator's are never linked; an older forge, which lacks the link route
+// (404), still provisions, resolving the subject by login name.
 func TestProvisionLinksWhatItConfines(t *testing.T) {
 	ctx := context.Background()
 	r := newRoll(t)
-	r.links = map[string]string{}
 	m := r.machine(t)
 	for range 2 {
 		if login, _, err := m.Provision(ctx, josh); err != nil || login != "josh" || r.links[josh.Subject] != "josh" {
@@ -716,7 +715,6 @@ func TestProvisionLinksWhatItConfines(t *testing.T) {
 		{"administrator", true, true, false},
 	} {
 		r := newRoll(t)
-		r.links = map[string]string{}
 		r.people = append(r.people, &person{ID: 1, Login: "josh", Email: josh.Address, LoginName: josh.Subject,
 			Restricted: c.restricted, Admin: c.admin, MaxRepos: -1, MakesOrgs: true})
 		if login, made, err := r.machine(t).Provision(ctx, josh); err != nil || made || login != "josh" {
@@ -728,11 +726,32 @@ func TestProvisionLinksWhatItConfines(t *testing.T) {
 	}
 
 	old := newRoll(t)
-	if login, made, err := old.machine(t).Provision(ctx, josh); err != nil || !made || login != "josh" {
+	old.links = nil
+	c := old.machine(t)
+	c.old = true
+	if login, made, err := c.Provision(ctx, josh); err != nil || !made || login != "josh" {
 		t.Fatalf("a forge without the link route: Provision = %q, %v, %v", login, made, err)
 	}
 	if !slices.Contains(old.wrote(), "PUT /admin/users/josh/iam") {
 		t.Fatalf("no link was asked: %v", old.wrote())
+	}
+}
+
+// A 404 FROM A FORGE THAT NAMES ITS AUDIENCE IS NO ANSWER: that forge has the
+// link route, so the 404 is the account gone, never an older forge. Provision
+// answers no account, deletes the one it made, and links nothing.
+func TestALinkNotFoundOnACurrentForgeIsRefused(t *testing.T) {
+	ctx := context.Background()
+	r := newRoll(t)
+	r.links = nil
+	if login, made, err := r.machine(t).Provision(ctx, josh); !errors.Is(err, ErrNotFound) || login != "" || made {
+		t.Fatalf("Provision = %q, %v, %v; want the 404 as an error", login, made, err)
+	}
+	if p := r.find("josh"); p != nil {
+		t.Fatalf("the made account %+v was left", p)
+	}
+	if !slices.Contains(r.wrote(), "PUT /admin/users/josh/iam") || !slices.Contains(r.wrote(), "DELETE /admin/users/josh") {
+		t.Fatalf("wrote %v; want the link asked and the account deleted", r.wrote())
 	}
 }
 

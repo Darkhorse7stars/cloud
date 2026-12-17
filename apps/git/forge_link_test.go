@@ -268,6 +268,7 @@ type forgeACL struct {
 	owner    string
 	bearers  map[string]string // bearer -> IAM subject
 	accounts map[string]string // IAM subject (login_name) -> login
+	links    map[string]string // IAM subject -> login, the forge's external links
 	edits    []map[string]any  // the admin edits made to accounts
 	teams    []*aclTeam
 	next     int64
@@ -290,7 +291,7 @@ func serveACL(t *testing.T, h *hostServer, owner string) *forgeACL {
 	writes := func(id int64, name string) *aclTeam {
 		return &aclTeam{ID: id, Name: name, Perm: "write", Units: map[string]string{"repo.code": "write"}, seats: map[string]bool{}}
 	}
-	f := &forgeACL{owner: owner, bearers: map[string]string{}, accounts: map[string]string{}, next: 10,
+	f := &forgeACL{owner: owner, bearers: map[string]string{}, accounts: map[string]string{}, links: map[string]string{}, next: 10,
 		teams: []*aclTeam{writes(1, "members"), writes(2, "core")}}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
@@ -331,6 +332,13 @@ func (f *forgeACL) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.accounts[in.LoginName] = in.Username
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]any{"login": in.Username, "login_name": in.LoginName})
+	case len(parts) == 4 && parts[0] == "admin" && parts[1] == "users" && parts[3] == "iam" && r.Method == http.MethodPut:
+		var in struct {
+			Subject string `json:"subject"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.links[in.Subject] = parts[2]
+		w.WriteHeader(http.StatusNoContent)
 	case len(parts) == 3 && parts[0] == "admin" && parts[1] == "users" && r.Method == http.MethodPatch:
 		var in map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&in)
@@ -425,10 +433,10 @@ func TestA401PushLinksThePusherAndSeatsThemNowhere(t *testing.T) {
 			t.Fatalf("a member in no team that writes: push answered %d, want 403", code)
 		}
 		acl.mu.Lock()
-		login := acl.accounts["dave"]
+		login, linked := acl.accounts["dave"], acl.links["dave"]
 		acl.mu.Unlock()
-		if login == "" {
-			t.Fatal("the 401 made no account bound to dave's subject")
+		if login == "" || linked != login {
+			t.Fatalf("the 401 made no account bound and linked to dave's subject: account %q, link %q", login, linked)
 		}
 		if in := acl.seats(login); len(in) != 0 {
 			t.Fatalf("dave sits in %v, want no team", keys(in))

@@ -41,42 +41,43 @@ var ErrNoIdentity = errors.New("forge: this process has no workload identity")
 // pod's projected assertion is then exchanged (RFC 7523) for a short-lived JWT
 // carrying [Scope] whose `aud` is the audience the forge named (RFC 8707
 // resource); [secret.WorkloadToken] refuses one IAM did not grant every scope of.
-// There is no other credential to fall back to.
-func (s *Source) iamToken(ctx context.Context, domain string) (string, time.Duration, error) {
+// There is no other credential to fall back to. The forge's answer is returned
+// with the credential minted under it.
+func (s *Source) iamToken(ctx context.Context, domain string) (string, Authority, time.Duration, error) {
 	issuer := strings.TrimRight(strings.TrimSpace(os.Getenv("HANZO_IAM_ISSUER")), "/")
 	if issuer == "" {
 		issuer = brand.IssuerFor(brand.Default)
 	}
 	if _, err := origin(issuer); err != nil {
-		return "", 0, fmt.Errorf("forge: invalid IAM issuer")
+		return "", Authority{}, 0, fmt.Errorf("forge: invalid IAM issuer")
 	}
 	mint := s.WorkloadToken
 	if mint == nil {
 		// A process with no workload assertion has no identity to bind, and says
 		// so before the forge is dialed.
 		if err := secret.Projected(); errors.Is(err, fs.ErrNotExist) {
-			return "", 0, fmt.Errorf("%w: %w", ErrNoIdentity, err)
+			return "", Authority{}, 0, fmt.Errorf("%w: %w", ErrNoIdentity, err)
 		}
 		mint = secret.WorkloadToken
 	}
 	authority, err := Discover(ctx, s.HTTPClient, s.host(domain), issuer)
 	if err != nil {
-		return "", 0, err
+		return "", Authority{}, 0, err
 	}
 	token, err := mint(ctx, Scope, authority.Audience)
 	if err != nil {
 		// The cause says which half failed: no workload assertion on this host
 		// (a process outside a pod has no projected token) or IAM refusing it.
 		if errors.Is(err, fs.ErrNotExist) {
-			return "", 0, fmt.Errorf("%w: %w", ErrNoIdentity, err)
+			return "", Authority{}, 0, fmt.Errorf("%w: %w", ErrNoIdentity, err)
 		}
-		return "", 0, fmt.Errorf("forge: IAM did not issue a machine access token: %w", err)
+		return "", Authority{}, 0, fmt.Errorf("forge: IAM did not issue a machine access token: %w", err)
 	}
 	if token == nil || !jwt(token.AccessToken) || token.Expiry.Before(time.Now().Add(30*time.Second)) {
-		return "", 0, fmt.Errorf("forge: IAM returned no usable short-lived JWT")
+		return "", Authority{}, 0, fmt.Errorf("forge: IAM returned no usable short-lived JWT")
 	}
 	ttl := min(fresh, time.Until(token.Expiry)-30*time.Second)
-	return token.AccessToken, ttl, nil
+	return token.AccessToken, authority, ttl, nil
 }
 
 // jwt reports whether token has the shape of a compact JWS, the only credential

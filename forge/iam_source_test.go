@@ -235,12 +235,17 @@ func nativeWorkload(t *testing.T, issuer string) {
 
 // THE TOKEN IS MINTED FOR THE AUDIENCE THE FORGE NAMES, AND THAT IS THE ORIGIN
 // THAT REACHED IT. A forge naming any other origin mints nothing: the token is
-// addressed to no host this process does not dial.
+// addressed to no host this process does not dial. Its client is not an older
+// forge's.
 func TestSourceMintsForTheAudienceTheForgeAdvertises(t *testing.T) {
 	f := standForgeAs(t, "", 3600, nil, nil)
 	f.audience = f.srv.URL
-	if _, err := (&Source{Host: f.srv.URL}).Client(t.Context(), &pinOnly{}, "api.hanzo.ai"); err != nil {
+	c, err := (&Source{Host: f.srv.URL}).Client(t.Context(), &pinOnly{}, "api.hanzo.ai")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if c.old {
+		t.Fatal("a forge naming its audience was read as an older forge")
 	}
 	if got := f.resource.Load(); got != f.srv.URL {
 		t.Fatalf("resource = %q, want the advertised audience %q", got, f.srv.URL)
@@ -257,14 +262,18 @@ func TestSourceMintsForTheAudienceTheForgeAdvertises(t *testing.T) {
 }
 
 // AN OLDER FORGE, WHICH NAMES NO AUDIENCE, IS THE ONE CASE THE DIALED ORIGIN IS
-// THE AUDIENCE.
+// THE AUDIENCE, and its client is an older forge's.
 func TestSourceFallsBackToTheDialedOriginOnlyWithoutTheField(t *testing.T) {
 	var f *stood
 	f = standForge(t, 3600, func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": f.srv.URL})
 	}, nil)
-	if _, err := (&Source{Host: f.srv.URL}).Client(t.Context(), &pinOnly{}, "api.hanzo.ai"); err != nil {
+	c, err := (&Source{Host: f.srv.URL}).Client(t.Context(), &pinOnly{}, "api.hanzo.ai")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if !c.old {
+		t.Fatal("a forge naming no audience was not read as an older forge")
 	}
 	if got := f.resource.Load(); got != f.srv.URL {
 		t.Fatalf("resource = %q, want the dialed origin %q", got, f.srv.URL)

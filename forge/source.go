@@ -150,7 +150,7 @@ func (s *Source) Client(ctx context.Context, kms Secrets, domain string) (*Clien
 	rctx, cancel := context.WithCancel(plane.For(context.Background(), cluster.Platform))
 	defer cancel()
 	defer context.AfterFunc(ctx, cancel)()
-	token, ttl, err := s.iamToken(rctx, domain)
+	token, authority, ttl, err := s.iamToken(rctx, domain)
 	if err != nil {
 		return nil, err
 	}
@@ -158,6 +158,7 @@ func (s *Source) Client(ctx context.Context, kms Secrets, domain string) (*Clien
 	if err != nil {
 		return nil, err
 	}
+	c.old = !authority.Advertised
 	if s.HTTPClient != nil {
 		c.http = s.HTTPClient
 	}

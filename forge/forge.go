@@ -175,6 +175,10 @@ type Client struct {
 	// rests on an empty actor meaning a bug, and a magic string would erase that.
 	machine bool
 	http    *http.Client
+	// old is a forge that named no audience when this client's credential was
+	// minted ([Authority.Advertised] false): it predates the IAM link route
+	// ([Client.link]). False for a client [New] built without asking.
+	old bool
 
 	// The two list endpoints that cost seconds rather than milliseconds are
 	// answered through a read cache keyed by (actor, org) — see cache.go for

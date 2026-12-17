@@ -247,8 +247,10 @@ func (c *Client) Provision(ctx context.Context, p Person) (string, bool, error) 
 // link records at the forge that IAM subject's tokens name the account login
 // (PUT /admin/users/{login}/iam): a forge that resolves a subject by its external
 // link alone finds a provisioned account only through it. The forge refuses to
-// move a link (409) and to link a site administrator (422). A forge without the
-// route (404) resolves the subject by the login name confine set.
+// move a link (409) and to link a site administrator (422). A 404 from a forge
+// that names its audience is the account gone, and an error; only an older forge
+// ([Client.old]) lacks the route, and resolves the subject by the login name
+// confine set.
 func (c *Client) link(ctx context.Context, login, subject string) error {
 	err := c.send(ctx, sendOpts{
 		method: http.MethodPut,
@@ -256,7 +258,7 @@ func (c *Client) link(ctx context.Context, login, subject string) error {
 		body:   map[string]string{"subject": subject},
 	})
 	switch {
-	case errors.Is(err, ErrNotFound):
+	case errors.Is(err, ErrNotFound) && c.old:
 		slog.Warn("forge: no IAM link route; the account resolves by its login name", "login", login)
 		return nil
 	case err != nil:
