@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -756,7 +755,8 @@ func handleListShares(ctx context.Context, tx *sql.Tx, org string) (*goja.Respon
 		SELECT sh.id, sh.stakeholder_id, st.name, sh.share_class_id,
 		       sc.name, sc.class_type, sh.status, sh.certificate_id,
 		       sh.quantity, sh.price_per_share, sh.capital_contribution,
-		       sh.company_legends, sh.issue_date
+		       sh.company_legends, sh.issue_date, sh.cliff_years, sh.vesting_years,
+		       sh.vesting_start_date
 		FROM share sh
 		JOIN stakeholder st ON st.id = sh.stakeholder_id
 		JOIN share_class sc ON sc.id = sh.share_class_id
@@ -772,14 +772,21 @@ func handleListShares(ctx context.Context, tx *sql.Tx, org string) (*goja.Respon
 		var r captableShare
 		var price, capContrib sql.NullFloat64
 		var legendsJSON string
-		var issueDate sql.NullString
+		var issueDate, vestingStart sql.NullString
+		var cliffYears, vestingYears int64
 		if err := rows.Scan(
 			&r.ID, &r.StakeholderID, &r.StakeholderName, &r.ShareClassID,
 			&r.ShareClassName, &r.ShareClassType, &r.Status, &r.CertificateID,
 			&r.Quantity, &price, &capContrib, &legendsJSON, &issueDate,
+			&cliffYears, &vestingYears, &vestingStart,
 		); err != nil {
 			return nil, err
 		}
+		start := vestingStart.String
+		if start == "" {
+			start = issueDate.String
+		}
+		r.Vested = vestedToday(r.Quantity, start, cliffYears, vestingYears)
 		r.PricePerShare = nullFloatPtr(price)
 		r.CapitalContribution = nullFloatPtr(capContrib)
 		r.IssueDate = nullStrPtr(issueDate)
@@ -1062,7 +1069,8 @@ func handleListOptions(ctx context.Context, tx *sql.Tx, org string) (*goja.Respo
 	rows, err := tx.QueryContext(ctx, `
 		SELECT o.id, o.stakeholder_id, st.name, o.equity_plan_id, ep.name,
 		       o.grant_id, o.quantity, o.exercise_price, o.type, o.status,
-		       o.cliff_years, o.vesting_years, o.issue_date, o.expiration_date
+		       o.cliff_years, o.vesting_years, o.issue_date, o.expiration_date,
+		       o.vesting_start_date
 		FROM option o
 		JOIN stakeholder st ON st.id = o.stakeholder_id
 		JOIN equity_plan ep ON ep.id = o.equity_plan_id
@@ -1076,14 +1084,15 @@ func handleListOptions(ctx context.Context, tx *sql.Tx, org string) (*goja.Respo
 	out := captableOptions{Data: make([]captableOption, 0)}
 	for rows.Next() {
 		var r captableOption
-		var issueDate, expDate sql.NullString
+		var issueDate, expDate, vestingStart sql.NullString
 		if err := rows.Scan(
 			&r.ID, &r.StakeholderID, &r.StakeholderName, &r.EquityPlanID, &r.EquityPlanName,
 			&r.GrantID, &r.Quantity, &r.ExercisePrice, &r.Type, &r.Status,
-			&r.CliffYears, &r.VestingYears, &issueDate, &expDate,
+			&r.CliffYears, &r.VestingYears, &issueDate, &expDate, &vestingStart,
 		); err != nil {
 			return nil, err
 		}
+		r.Vested = vestedToday(r.Quantity, vestingStart.String, r.CliffYears, r.VestingYears)
 		r.IssueDate = nullStrPtr(issueDate)
 		r.ExpirationDate = nullStrPtr(expDate)
 		out.Data = append(out.Data, r)
@@ -1555,7 +1564,15 @@ func handleGetRound(ctx context.Context, tx *sql.Tx, org, id string) (*goja.Resp
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	converting := []captableConversion{}
+	if round.RoundType == "PRICED" && round.PricePerShare != nil {
+		converting, err = conversions(ctx, tx, org, *round.PricePerShare, round.CloseDate)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return jsonResponse(http.StatusOK, captableRoundDetail{
+		Conversions: converting,
 		Investments: investments,
 		Round:       round,
 	})
@@ -1672,7 +1689,10 @@ func handleAddInvestment(ctx context.Context, tx *sql.Tx, org, roundID string, b
 	var newShareID *string
 
 	if roundType == "PRICED" && pricePerShare.Valid && pricePerShare.Float64 > 0 && shareClassID.Valid {
-		shares = int64(math.Floor(amount / pricePerShare.Float64))
+		var fits bool
+		if shares, fits = wholeShares(amount, pricePerShare.Float64); !fits {
+			return validationResp("amount is too large")
+		}
 		if shares < 1 {
 			return validationResp("amount is too small to issue at least one share")
 		}
@@ -1743,10 +1763,11 @@ func handleAddInvestment(ctx context.Context, tx *sql.Tx, org, roundID string, b
 // ---- computed cap table summary ----
 
 // handleSummary computes the tenant's deterministic fully-diluted cap table:
-// outstanding shares, non-terminal granted options (excluding EXERCISED,
-// EXPIRED and CANCELLED so equity is never double-counted), per-stakeholder
-// ownership percentages rounded to two decimal places, per-share-class
-// authorized vs. issued totals, unconverted SAFE/note capital, and round totals.
+// outstanding shares, non-terminal granted options (excluding EXERCISED, EXPIRED
+// and CANCELLED so equity is never double-counted), the option pool, per-stakeholder
+// and per-class ownership percentages in hundredths of a percent that add to
+// exactly 100.00, per-share-class authorized vs. issued totals, unconverted
+// SAFE/note capital, and round totals.
 func handleSummary(ctx context.Context, tx *sql.Tx, org string) (*goja.Response, error) {
 	var company captableSummaryCompany
 	err := tx.QueryRowContext(ctx, `SELECT id, name FROM company WHERE id = $1`, org).Scan(&company.ID, &company.Name)
@@ -1868,15 +1889,11 @@ func handleSummary(ctx context.Context, tx *sql.Tx, org string) (*goja.Response,
 
 	fullyDilutedShares := outstandingShares + grantedOptions
 
-	// Compute per-stakeholder fully-diluted totals and ownership percentages,
-	// ordered largest holding first with deterministic tie-breaking.
+	// Per-stakeholder fully-diluted totals, ordered largest holding first with
+	// deterministic tie-breaking, then their ownership percentages shared out so
+	// they add to exactly 100.00.
 	for i := range byStakeholder {
-		fd := byStakeholder[i].Shares + byStakeholder[i].Options
-		byStakeholder[i].FullyDiluted = fd
-		if fullyDilutedShares > 0 {
-			pct := (float64(fd) / float64(fullyDilutedShares)) * 100.0
-			byStakeholder[i].OwnershipPct = math.Round(pct*100.0) / 100.0
-		}
+		byStakeholder[i].FullyDiluted = byStakeholder[i].Shares + byStakeholder[i].Options
 	}
 	sort.Slice(byStakeholder, func(i, j int) bool {
 		if byStakeholder[i].FullyDiluted != byStakeholder[j].FullyDiluted {
@@ -1887,6 +1904,25 @@ func handleSummary(ctx context.Context, tx *sql.Tx, org string) (*goja.Response,
 		}
 		return byStakeholder[i].StakeholderID < byStakeholder[j].StakeholderID
 	})
+	held := make([]int64, len(byStakeholder))
+	for i, h := range byStakeholder {
+		held[i] = h.FullyDiluted
+	}
+	for i, p := range points(held) {
+		byStakeholder[i].OwnershipPct = percent(p)
+	}
+	issued := make([]int64, len(byClass))
+	for i, c := range byClass {
+		issued[i] = c.Issued
+	}
+	for i, p := range points(issued) {
+		byClass[i].OwnershipPct = percent(p)
+	}
+
+	plans, err := loadPool(ctx, tx, org)
+	if err != nil {
+		return nil, err
+	}
 
 	// Aggregate SAFEs.
 	var safes captableInstrumentTotal
@@ -1961,9 +1997,12 @@ func handleSummary(ctx context.Context, tx *sql.Tx, org string) (*goja.Response,
 		},
 		Rounds: rounds,
 		Totals: captableTotals{
+			AvailableOptions:   plans.available,
+			ExercisedOptions:   plans.exercised,
 			FullyDilutedShares: fullyDilutedShares,
 			GrantedOptions:     grantedOptions,
 			OutstandingShares:  outstandingShares,
+			ReservedOptions:    plans.reserved,
 			ShareClasses:       int64(len(byClass)),
 			Stakeholders:       int64(len(byStakeholder)),
 		},

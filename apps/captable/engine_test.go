@@ -299,10 +299,12 @@ func TestCleanRoomEngineEdgeCases(t *testing.T) {
 		}
 
 		// 6. Verify deterministic fully-diluted cap table math:
-		// Alice: 700 shares, 0 options = 700 (58.33%)
+		// Alice: 700 shares, 0 options = 700 (58.34%)
 		// Carol: 300 (CS-2) + 100 (Series A) = 400 shares, 0 options = 400 (33.33%)
 		// Bob: 0 shares, 100 options = 100 (8.33%)
 		// Dave: 0 shares, 0 options = 0 (0%)
+		// Each is a third of a point over a hundredth, so rounding them alone gives
+		// 99.99; the point left over goes to the largest holder, and they add to 100.00.
 		// Total outstanding = 1100, grantedOptions = 100, fullyDiluted = 1200.
 		code, body = req(t, app, http.MethodGet, "/v1/captable/summary", org, nil)
 		if code != http.StatusOK {
@@ -323,7 +325,7 @@ func TestCleanRoomEngineEdgeCases(t *testing.T) {
 			t.Fatalf("unexpected rounds: %+v", sum.Rounds)
 		}
 		if len(sum.ByStakeholder) != 4 ||
-			sum.ByStakeholder[0].Name != "Alice" || sum.ByStakeholder[0].OwnershipPct != 58.33 ||
+			sum.ByStakeholder[0].Name != "Alice" || sum.ByStakeholder[0].OwnershipPct != 58.34 ||
 			sum.ByStakeholder[1].Name != "Carol VC" || sum.ByStakeholder[1].OwnershipPct != 33.33 ||
 			sum.ByStakeholder[2].Name != "Bob" || sum.ByStakeholder[2].OwnershipPct != 8.33 ||
 			sum.ByStakeholder[3].Name != "Dave" || sum.ByStakeholder[3].OwnershipPct != 0 {

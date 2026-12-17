@@ -19028,6 +19028,13 @@ components:
         name:
           description: Name is the class name.
           type: string
+        ownershipPct:
+          description: |-
+            OwnershipPct is issued as a percentage of the company's outstandingShares, to
+            two decimals. The classes' percentages add to exactly 100.00, shared out by the
+            largest remainder; 0 when nothing is issued.
+          format: double
+          type: number
         shareClassId:
           description: ShareClassID addresses the class this position is for.
           type: string
@@ -19084,6 +19091,38 @@ components:
             Name is the company's legal name. Required, and it must be a non-empty
             string — anything else is refused with the cap table's own validation
             error.
+      type: object
+    captable.captableConversion:
+      properties:
+        capital:
+          description: |-
+            Capital is the money converting: a SAFE's purchase amount or a note's
+            principal.
+          format: double
+          type: number
+        instrument:
+          description: Instrument is SAFE or NOTE.
+          type: string
+        interest:
+          description: |-
+            Interest is the simple interest a note has earned by the day the round closed
+            (today while it is open), to the cent; 0 for a SAFE. It converts with the
+            principal.
+          format: double
+          type: number
+        publicId:
+          description: PublicID is the SAFE's or note's own number.
+          type: string
+        shares:
+          description: Shares is the whole shares it converts into, rounded down.
+          format: int64
+          type: integer
+        stakeholderId:
+          description: StakeholderID is the investor.
+          type: string
+        stakeholderName:
+          description: StakeholderName is that investor's name.
+          type: string
       type: object
     captable.captableConvertibleIn:
       properties:
@@ -19229,7 +19268,8 @@ components:
         ownershipPct:
           description: |-
             OwnershipPct is fullyDiluted as a percentage of the company's
-            fullyDilutedShares, rounded to two decimals; 0 when nothing is issued.
+            fullyDilutedShares, to two decimals. The holders' percentages are shared out by
+            the largest remainder, so they add to exactly 100.00; 0 when nothing is issued.
           format: double
           type: number
         shares:
@@ -19521,6 +19561,14 @@ components:
         type:
           description: 'Type is the grant kind: ISO, NSO or RSU.'
           type: string
+        vested:
+          description: |-
+            Vested is how many of the grant's shares have vested today (UTC): monthly from
+            the vesting start date over vestingYears, with nothing before the cliff. A
+            grant with no vesting term is fully vested; one whose start date cannot be read
+            has vested nothing.
+          format: int64
+          type: integer
         vestingYears:
           description: VestingYears is the total vesting period in years.
           format: int64
@@ -19632,6 +19680,18 @@ components:
       type: object
     captable.captableRoundDetail:
       properties:
+        conversions:
+          description: |-
+            Conversions is what the company's ACTIVE SAFEs and convertible notes would
+            convert into at this round's price per share, in the order they were issued;
+            empty unless the round is PRICED. Each converts at the best price its terms
+            give: the round price, its discount price, or its valuation cap measured
+            against the shares in the company before the round (issued, granted and the
+            available pool) — and for a post-money SAFE cap, against that count plus every
+            converting security. Nothing is issued by this answer.
+          items:
+            $ref: '#/components/schemas/captable.captableConversion'
+          type: array
         investments:
           description: Investments is every investment into this round, oldest first.
           items:
@@ -19840,6 +19900,14 @@ components:
         status:
           description: Status is ACTIVE, DRAFT, SIGNED or PENDING.
           type: string
+        vested:
+          description: |-
+            Vested is how many of the certificate's shares have vested today (UTC): from
+            the vesting start date, or the issue date when none was given, monthly over
+            vestingYears with nothing before the cliff. A certificate with no vesting term
+            is fully vested.
+          format: int64
+          type: integer
       type: object
     captable.captableShareClass:
       properties:
@@ -20223,8 +20291,26 @@ components:
       type: object
     captable.captableTotals:
       properties:
+        availableOptions:
+          description: |-
+            AvailableOptions is what the equity plans can still grant: each plan's
+            reserve less its grants that are DRAFT, ACTIVE or EXERCISED, and less its
+            EXPIRED or CANCELLED grants too unless the plan returns cancelled grants to
+            the pool (RETURN_TO_POOL). It is not part of fullyDilutedShares.
+          format: int64
+          type: integer
+        exercisedOptions:
+          description: |-
+            ExercisedOptions is the shares of grants marked EXERCISED. They are no longer
+            in grantedOptions; the shares they became are in outstandingShares once a
+            certificate is issued for them.
+          format: int64
+          type: integer
         fullyDilutedShares:
-          description: FullyDilutedShares is outstandingShares plus grantedOptions.
+          description: |-
+            FullyDilutedShares is outstandingShares plus grantedOptions. It counts what is
+            issued and what is granted; the unissued pool (availableOptions) and the
+            capital on unconverted SAFEs and notes are not in it.
           format: int64
           type: integer
         grantedOptions:
@@ -20234,7 +20320,13 @@ components:
           format: int64
           type: integer
         outstandingShares:
-          description: OutstandingShares is the sum of every issued share certificate.
+          description: |-
+            OutstandingShares is the sum of every share certificate on the table, whatever
+            its status; delete a certificate to take it off.
+          format: int64
+          type: integer
+        reservedOptions:
+          description: ReservedOptions is the shares the equity plans set aside.
           format: int64
           type: integer
         shareClasses:
@@ -118085,7 +118177,8 @@ paths:
     get:
       description: |-
         Returns one of the caller org's fundraising rounds together with every
-        investment written into it, oldest first. A round id that does not exist in the
+        investment written into it, oldest first, and — for a priced round — what the
+        company's SAFEs and notes would convert into at its price. A round id that does not exist in the
         caller's org is not found — including one that exists in another tenant, since
         the org comes from the caller's principal and is part of the lookup.
 
@@ -118116,7 +118209,8 @@ paths:
                 $ref: '#/components/schemas/problem-details'
           description: refused
       summary: Returns one of the caller org's fundraising rounds together with every
-        investment written into it, oldest first.
+        investment written into it, oldest first, and — for a priced round — what
+        the company's SAFEs and notes would convert into at its price.
       tags:
       - captable
       x-app: captable

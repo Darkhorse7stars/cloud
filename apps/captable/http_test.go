@@ -27,11 +27,14 @@ func compose(app *zip.App) { app.Use(cloud.Bridge()) }
 // mounts the captable leaf on it. This exercises the REAL HTTP path: routing →
 // body decode → principal gate → engine → per-tenant store → response,
 // the same path the live binary serves under CLOUD_ENABLE=captable.
-func mountApp(t *testing.T) *zip.App {
+func mountApp(t *testing.T) *zip.App { return mountAt(t, t.TempDir()) }
+
+// mountAt is mountApp over a data directory that may already hold tenant stores.
+func mountAt(t *testing.T, dir string) *zip.App {
 	t.Helper()
 	app := zip.New(zip.Config{Logger: luxlog.New("test")})
 	compose(app)
-	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
+	t.Setenv("CLOUD_DATA_DIR", dir)
 	if err := Use(app, cloud.Deps{}); err != nil {
 		t.Fatalf("Use:  %v", err)
 	}

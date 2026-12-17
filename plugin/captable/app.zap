@@ -122,8 +122,9 @@ struct captableRoundCloseRequest {
 }
 
 struct captableRoundDetail {
-    Investments list<bytes> @0
-    Round       bytes       @8
+    Conversions list<bytes> @0
+    Investments list<bytes> @8
+    Round       bytes       @16
 }
 
 struct captableRoundIn {
@@ -384,7 +385,8 @@ interface captable {
     # refused 403.
     get_captable_rounds() returns (rep: captableRounds)
     # Returns one of the caller org's fundraising rounds together with every
-    # investment written into it, oldest first. A round id that does not exist in the
+    # investment written into it, oldest first, and — for a priced round — what the
+    # company's SAFEs and notes would convert into at its price. A round id that does not exist in the
     # caller's org is not found — including one that exists in another tenant, since
     # the org comes from the caller's principal and is part of the lookup.
     # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
@@ -533,7 +535,7 @@ interface captable {
 #   captableShareTransfer.SizedIn  goja.SizedIn  (empty message)
 #   captableStakeholderPatch.SizedIn  goja.SizedIn  (empty message)
 #
-# opaque (29) — crosses, arrives without its name:
+# opaque (30) — crosses, arrives without its name:
 #   captableCompanyUpdate.SizedIn  goja.SizedIn
 #   captableConvertibleIn.SizedIn  goja.SizedIn
 #   captableEquityPlanIn.SizedIn  goja.SizedIn
@@ -545,6 +547,7 @@ interface captable {
 #   captableOptionIn.SizedIn  goja.SizedIn
 #   captableOptions.Data  captable.captableOption (list element)
 #   captableRoundCloseRequest.SizedIn  goja.SizedIn
+#   captableRoundDetail.Conversions  captable.captableConversion (list element)
 #   captableRoundDetail.Investments  captable.captableRoundInvestment (list element)
 #   captableRoundDetail.Round  captable.captableRound
 #   captableRoundIn.SizedIn  goja.SizedIn

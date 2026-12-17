@@ -335,6 +335,11 @@ type captableShare struct {
 	StakeholderName string `json:"stakeholderName"`
 	// Status is ACTIVE, DRAFT, SIGNED or PENDING.
 	Status string `json:"status"`
+	// Vested is how many of the certificate's shares have vested today (UTC): from
+	// the vesting start date, or the issue date when none was given, monthly over
+	// vestingYears with nothing before the cliff. A certificate with no vesting term
+	// is fully vested.
+	Vested int64 `json:"vested"`
 }
 
 // captableShares is the caller org's issued share certificates.
@@ -388,6 +393,11 @@ type captableOption struct {
 	Status string `json:"status"`
 	// Type is the grant kind: ISO, NSO or RSU.
 	Type string `json:"type"`
+	// Vested is how many of the grant's shares have vested today (UTC): monthly from
+	// the vesting start date over vestingYears, with nothing before the cliff. A
+	// grant with no vesting term is fully vested; one whose start date cannot be read
+	// has vested nothing.
+	Vested int64 `json:"vested"`
 	// VestingYears is the total vesting period in years.
 	VestingYears int64 `json:"vestingYears"`
 }
@@ -590,8 +600,38 @@ type captableRoundInvestment struct {
 	StakeholderName string `json:"stakeholderName"`
 }
 
+// captableConversion is what one SAFE or convertible note would convert into at a
+// priced round's price.
+type captableConversion struct {
+	// Capital is the money converting: a SAFE's purchase amount or a note's
+	// principal.
+	Capital float64 `json:"capital"`
+	// Instrument is SAFE or NOTE.
+	Instrument string `json:"instrument"`
+	// Interest is the simple interest a note has earned by the day the round closed
+	// (today while it is open), to the cent; 0 for a SAFE. It converts with the
+	// principal.
+	Interest float64 `json:"interest"`
+	// PublicID is the SAFE's or note's own number.
+	PublicID string `json:"publicId"`
+	// Shares is the whole shares it converts into, rounded down.
+	Shares int64 `json:"shares"`
+	// StakeholderID is the investor.
+	StakeholderID string `json:"stakeholderId"`
+	// StakeholderName is that investor's name.
+	StakeholderName string `json:"stakeholderName"`
+}
+
 // captableRoundDetail is one round and every cheque written into it.
 type captableRoundDetail struct {
+	// Conversions is what the company's ACTIVE SAFEs and convertible notes would
+	// convert into at this round's price per share, in the order they were issued;
+	// empty unless the round is PRICED. Each converts at the best price its terms
+	// give: the round price, its discount price, or its valuation cap measured
+	// against the shares in the company before the round (issued, granted and the
+	// available pool) — and for a post-money SAFE cap, against that count plus every
+	// converting security. Nothing is issued by this answer.
+	Conversions []captableConversion `json:"conversions"`
 	// Investments is every investment into this round, oldest first.
 	Investments []captableRoundInvestment `json:"investments"`
 	// Round is the round's own terms — name, type, valuation, target and status —
@@ -600,7 +640,8 @@ type captableRoundDetail struct {
 }
 
 // GetRound returns one of the caller org's fundraising rounds together with every
-// investment written into it, oldest first. A round id that does not exist in the
+// investment written into it, oldest first, and — for a priced round — what the
+// company's SAFEs and notes would convert into at its price. A round id that does not exist in the
 // caller's org is not found — including one that exists in another tenant, since
 // the org comes from the caller's principal and is part of the lookup.
 //
@@ -669,13 +710,27 @@ type captableSummaryCompany struct {
 
 // captableTotals is the company-wide share count.
 type captableTotals struct {
-	// FullyDilutedShares is outstandingShares plus grantedOptions.
+	// AvailableOptions is what the equity plans can still grant: each plan's
+	// reserve less its grants that are DRAFT, ACTIVE or EXERCISED, and less its
+	// EXPIRED or CANCELLED grants too unless the plan returns cancelled grants to
+	// the pool (RETURN_TO_POOL). It is not part of fullyDilutedShares.
+	AvailableOptions int64 `json:"availableOptions"`
+	// ExercisedOptions is the shares of grants marked EXERCISED. They are no longer
+	// in grantedOptions; the shares they became are in outstandingShares once a
+	// certificate is issued for them.
+	ExercisedOptions int64 `json:"exercisedOptions"`
+	// FullyDilutedShares is outstandingShares plus grantedOptions. It counts what is
+	// issued and what is granted; the unissued pool (availableOptions) and the
+	// capital on unconverted SAFEs and notes are not in it.
 	FullyDilutedShares int64 `json:"fullyDilutedShares"`
 	// GrantedOptions is the shares under non-terminal option grants — grants that
 	// are EXERCISED, EXPIRED or CANCELLED are excluded, so nothing double-counts.
 	GrantedOptions int64 `json:"grantedOptions"`
-	// OutstandingShares is the sum of every issued share certificate.
+	// OutstandingShares is the sum of every share certificate on the table, whatever
+	// its status; delete a certificate to take it off.
 	OutstandingShares int64 `json:"outstandingShares"`
+	// ReservedOptions is the shares the equity plans set aside.
+	ReservedOptions int64 `json:"reservedOptions"`
 	// ShareClasses is how many share classes the company has authorized.
 	ShareClasses int64 `json:"shareClasses"`
 	// Stakeholders is how many stakeholders the company has.
@@ -691,7 +746,8 @@ type captableHolding struct {
 	// Options is the shares under this stakeholder's non-terminal option grants.
 	Options int64 `json:"options"`
 	// OwnershipPct is fullyDiluted as a percentage of the company's
-	// fullyDilutedShares, rounded to two decimals; 0 when nothing is issued.
+	// fullyDilutedShares, to two decimals. The holders' percentages are shared out by
+	// the largest remainder, so they add to exactly 100.00; 0 when nothing is issued.
 	OwnershipPct float64 `json:"ownershipPct"`
 	// Shares is the shares this stakeholder holds by certificate.
 	Shares int64 `json:"shares"`
@@ -709,6 +765,10 @@ type captableClassHolding struct {
 	Issued int64 `json:"issued"`
 	// Name is the class name.
 	Name string `json:"name"`
+	// OwnershipPct is issued as a percentage of the company's outstandingShares, to
+	// two decimals. The classes' percentages add to exactly 100.00, shared out by the
+	// largest remainder; 0 when nothing is issued.
+	OwnershipPct float64 `json:"ownershipPct"`
 	// ShareClassID addresses the class this position is for.
 	ShareClassID string `json:"shareClassId"`
 }
