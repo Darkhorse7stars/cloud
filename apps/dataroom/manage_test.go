@@ -142,6 +142,7 @@ func TestOnlyAnAdminManagesTheDataRoom(t *testing.T) {
 			{http.MethodGet, "/v1/dataroom/links", "", nil},
 			{http.MethodPost, "/v1/dataroom/links", "application/json", []byte(`{"dataroomId":"` + roomID + `","name":"Mine"}`)},
 			{http.MethodPost, "/v1/dataroom/links/" + spareID + "/archive", "", nil},
+			{http.MethodGet, "/v1/dataroom/audit", "", nil},
 			{http.MethodGet, "/v1/dataroom/analytics/link/" + linkID, "", nil},
 			{http.MethodGet, "/v1/dataroom/analytics/dataroom/" + roomID, "", nil},
 			{http.MethodGet, "/v1/dataroom/trust", "", nil},

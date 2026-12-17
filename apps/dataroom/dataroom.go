@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"mime"
 	"net/http"
 	"path"
@@ -174,6 +175,7 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	g.Get("/links", o.listDataroomLinks)
 	g.Post("/links", o.createDataroomLink)
 	g.Post("/links/:linkId/archive", o.archiveDataroomLink)
+	g.Get("/audit", o.listAudit)
 	g.Get("/analytics/link/:linkId", o.getLinkAnalytics)
 	g.Get("/analytics/dataroom/:dataroomId", o.getDataroomAnalytics)
 
@@ -340,7 +342,9 @@ func init() {
 			"The address is taken as stated and recorded UNVERIFIED: it names a viewer for "+
 			"analytics and repeat visits from it reuse one viewer record, but it proves nothing "+
 			"about who is on the other end. A link gated only by email is openable by anyone the "+
-			"link reaches.")
+			"link reaches.\n\n"+
+			"Every attempt is written to the org's audit trail (GET /v1/dataroom/audit) with the "+
+			"address as stated and, for a refusal, the reason — never the password tried.")
 
 	spec.Describe("/v1/dataroom/view/:linkId/pageview", http.MethodPost,
 		"Record one page-view against an open viewing session",
@@ -378,7 +382,9 @@ func init() {
 			"The stream is range-safe, which is what a PDF viewer needs: every answer says "+
 			"`Accept-Ranges: bytes`, a single `Range: bytes=…` is answered 206 with its "+
 			"`Content-Range`, a range that starts past the end is 416, and a malformed or "+
-			"multi-part range is ignored and the whole file is sent.")
+			"multi-part range is ignored and the whole file is sent. Reading a file is written to "+
+			"the audit trail once, when a read starts at byte 0; the ranges fetched after it are "+
+			"the same read.")
 }
 
 // === who manages the data room ===============================================
@@ -551,10 +557,16 @@ func viewerDownload(s *cloud.Service[state], c *zip.Ctx) error {
 	if err != nil || !ok {
 		return zip.ErrNotFound("link not found")
 	}
+	// A read that starts at byte 0 is the visitor opening the file, which the trail
+	// records; the ranges a viewer fetches after it are the same read.
+	opening := "0"
+	if from, _, _, _ := byteRange(c.Header("Range"), c.Header("If-Range"), math.MaxInt); from == 0 {
+		opening = "1"
+	}
 	resp, err := s.State.host.Dispatch(c.Context(), org, goja.BaseRequest{
 		Route:  "view.file",
 		Params: map[string]string{"linkId": linkID, "documentId": c.Param("documentId")},
-		Query:  map[string]string{"viewId": c.Query("viewId"), "download": c.Query("download")},
+		Query:  map[string]string{"viewId": c.Query("viewId"), "download": c.Query("download"), "opening": opening},
 	})
 	if err != nil {
 		return zip.Errorf(http.StatusInternalServerError, "dataroom dispatch failed")

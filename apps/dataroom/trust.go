@@ -12,7 +12,8 @@ package dataroom
 // IT IS NOT A SECOND DOCUMENT STORE. The bytes are a dataroom document, a grant is
 // a dataroom link — time-boxed, addressed to one party, never a public URL — and
 // who opened what, page by page, is the view and page_view rows the data room
-// already writes. That last one matters more than it looks: the access record a
+// already writes, with the data room's audit trail (audit.go) carrying the grant
+// itself and every refusal. That matters more than it looks: the access record a
 // compliance programme owes is exactly the record the data room keeps anyway, so
 // it is READ from there rather than logged somewhere new, and the two can never
 // disagree about who saw a report.

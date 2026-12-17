@@ -19,10 +19,12 @@ import (
 	"hanzo.ai/namespace"
 )
 
-// beforeTheTrail is the schema as the earlier engine left it: its BIGINT columns
-// were INTEGER, which SQLite gives the same affinity.
+// beforeTheTrail is the schema as the earlier engine left it: today's DDL without
+// the audit table, which is added to a store the first time it is opened.
 func beforeTheTrail() string {
-	return strings.NewReplacer("BIGINT", "INTEGER").Replace(schema)
+	before, rest, _ := strings.Cut(schema, "-- The audit trail")
+	_, after, _ := strings.Cut(rest, "-- === trust center")
+	return strings.NewReplacer("BIGINT", "INTEGER").Replace(before + "-- === trust center" + after)
 }
 
 // TestAStoreTheEarlierEngineWroteReadsThroughEveryRoute builds a tenant file with
@@ -147,6 +149,13 @@ func TestAStoreTheEarlierEngineWroteReadsThroughEveryRoute(t *testing.T) {
 	// The archived one stays closed.
 	if code, _ = jsonReq(t, app, http.MethodGet, "/v1/dataroom/view/"+goneID, "", nil); code != http.StatusNotFound {
 		t.Fatalf("an earlier archived link answered %d, want 404", code)
+	}
+
+	// The store was upgraded in place: the trail exists and holds what just happened.
+	code, m = jsonReq(t, app, http.MethodGet, "/v1/dataroom/audit", org, nil)
+	events, _ := m["events"].([]any)
+	if code != http.StatusOK || len(events) < 4 {
+		t.Fatalf("the upgraded store has no trail: %d %v", code, m)
 	}
 
 	// And it takes today's writes alongside the earlier rows.

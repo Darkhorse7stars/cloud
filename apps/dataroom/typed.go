@@ -6,7 +6,7 @@ package dataroom
 // and a method and nothing else.
 //
 // WHAT IS TYPED. Every JSON route on the ADMIN surface: the collection and detail
-// reads, the analytics rollups, and the writes. Each runs one
+// reads, the analytics rollups, the audit trail, and the writes. Each runs one
 // engine route (engine.go) on the caller's own tenant store and answers that
 // route's (status, body) exactly — through the kit in apps/goja that the other
 // native planes share (Scalar, ScalarList, SizedIn, BundleErr, Envelope). A
@@ -42,6 +42,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 
 	"hanzo.ai/cloud/goja"
 	"hanzo.ai/cloud/sdk"
@@ -726,6 +727,93 @@ func orgOf(ctx context.Context) string {
 func (o ops) archiveDataroomLink(ctx context.Context, in *linkRef) (*dataroomLinkOne, error) {
 	var out dataroomLinkOne
 	if err := o.act(ctx, "links.archive", map[string]string{"linkId": in.LinkID}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ---- audit trail ----
+
+// dataroomAuditEvent is one line of the trail.
+type dataroomAuditEvent struct {
+	// Action is what happened, as a dotted verb: document.create, dataroom.create,
+	// dataroom.add, link.create, link.archive, drive.link, drive.sync, trust.center,
+	// trust.publish, trust.amend, trust.grant, trust.refuse, trust.ask for the
+	// owner's side, and view.authenticate, view.page, view.file for a visitor's.
+	Action string `json:"action"`
+	// Actor is who did it. For an owner's action it is the validated user the
+	// identity boundary attested; for a visitor it is the address they stated,
+	// UNVERIFIED, or "anonymous" when they gave none; "system" marks an in-process
+	// act with no request behind it.
+	Actor string `json:"actor"`
+	// At is when it happened, in unix milliseconds.
+	At int64 `json:"at"`
+	// Detail is a short phrase: why a refusal happened ("wrong password", "link
+	// expired", "address on the deny list"), what a read covered ("page 3",
+	// "download"), or what was named. It never carries a secret.
+	Detail string `json:"detail,omitempty"`
+	// ID is the event's id. Ids sort by time, and the last id of a page is the
+	// cursor of the next.
+	ID string `json:"id"`
+	// Kind is owner for the org's own actions and visitor for anything done
+	// through a link or by an outsider.
+	Kind string `json:"kind"`
+	// Link is the share link the act went through, when it went through one.
+	Link string `json:"link,omitempty"`
+	// Outcome is ok for an act that happened and denied for one that was refused.
+	Outcome string `json:"outcome"`
+	// Subject is the id acted on: the document, room, link, viewing session or
+	// request.
+	Subject string `json:"subject,omitempty"`
+}
+
+// dataroomAuditPage is one page of the trail.
+type dataroomAuditPage struct {
+	// Events is up to `limit` events, newest first.
+	Events []dataroomAuditEvent `json:"events"`
+	// Next is the cursor of the following, older page; empty on the last page.
+	Next string `json:"next,omitempty"`
+}
+
+// dataroomAuditQuery pages and narrows the trail.
+type dataroomAuditQuery struct {
+	// Cursor is the `next` of the previous page; omit it for the newest events.
+	Cursor string `json:"cursor,omitempty"`
+	// Limit is the page size: 50 by default, 200 at most. A negative number is
+	// refused 400.
+	Limit int `json:"limit,omitempty"`
+	// Link narrows the trail to the events that went through one share link.
+	Link string `json:"link,omitempty"`
+}
+
+// ListAudit reads the caller org's audit trail, newest first: every action the
+// owner took (rooms, documents, share links, Drive links and syncs, trust-centre
+// decisions) and everything done through a share link — each session opened, each
+// page read, each document opened or downloaded, and each refusal on the way, with
+// the reason: an archived or expired link, an address the lists turned away, a
+// wrong password, a document asked for through a link that does not reach it.
+//
+// Each event carries who did it and when. An owner's actor is the validated user;
+// a visitor's is the address they stated, which is unverified. A password that was
+// tried is never recorded, only that it was wrong.
+//
+// Read it a page at a time: `next` is the cursor of the following, older page and
+// is empty on the last. `link` narrows it to one share link, which is how to see
+// everyone who tried one. Events are only ever added: no route changes or removes
+// one, and a retired link's events stay. The trail begins when the org's store
+// first served this version — earlier sessions are counted by the analytics but
+// were not logged here.
+//
+// The trail is read in the caller's own tenant store only, so another org's events
+// are unreachable. Only a SuperAdmin or an admin of the org may call it; a member
+// who is neither is refused 403.
+func (o ops) listAudit(ctx context.Context, in *dataroomAuditQuery) (*dataroomAuditPage, error) {
+	var out dataroomAuditPage
+	params := map[string]string{"cursor": in.Cursor, "link": in.Link}
+	if in.Limit != 0 {
+		params["limit"] = strconv.Itoa(in.Limit)
+	}
+	if err := o.call(ctx, "audit.list", params, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

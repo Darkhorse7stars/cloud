@@ -300,7 +300,10 @@ UPDATE dataroom
        drive_sync_mode = $4, updated_at = $5
  WHERE id = $6`,
 			nul(driveID), nul(folderID), nul(webViewLink), syncMode, now, room.id)
-		return e
+		if e != nil {
+			return e
+		}
+		return record(ctx, tx, event{action: "drive.link", subject: room.id, detail: syncMode})
 	}); err != nil {
 		return nil, err
 	}
@@ -413,9 +416,11 @@ func (o ops) syncDataroomDrive(ctx context.Context, in *dataroomDriveSyncIn) (*d
 
 	syncedAt := millis()
 	if err := o.s.State.host.Tx(ctx, org, func(tx *sql.Tx) error {
-		_, e := tx.ExecContext(ctx, `UPDATE dataroom SET last_synced_at = $1, updated_at = $2 WHERE id = $3`,
-			syncedAt, syncedAt, room.id)
-		return e
+		if _, e := tx.ExecContext(ctx, `UPDATE dataroom SET last_synced_at = $1, updated_at = $2 WHERE id = $3`,
+			syncedAt, syncedAt, room.id); e != nil {
+			return e
+		}
+		return record(ctx, tx, event{action: "drive.sync", subject: room.id, detail: direction})
 	}); err != nil {
 		return nil, err
 	}

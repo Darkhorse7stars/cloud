@@ -245,7 +245,7 @@ ON CONFLICT(email, COALESCE(artifact_id,'')) WHERE state='open' DO NOTHING`,
 				`SELECT id FROM trust_request WHERE email=$1 AND COALESCE(artifact_id,'')=$2 AND state='open'`,
 				email, in.Item).Scan(&out.ID)
 		}
-		return nil
+		return record(ctx, tx, event{actor: email, kind: byVisitor, action: "trust.ask", subject: id, detail: in.Item})
 	})
 	if err != nil {
 		if _, ok := err.(*zip.HTTPError); ok {
@@ -501,7 +501,16 @@ func (o ops) setCenter(ctx context.Context, in *trustSettings) (*trustDesk, erro
 		o.s.Log.Error("trust index withdraw failed", "err", err)
 		return nil, zip.Errorf(http.StatusInternalServerError, "address could not be released")
 	}
-	if err := o.s.State.host.Tx(ctx, org, func(tx *sql.Tx) error { return saveCenter(tx, c) }); err != nil {
+	if err := o.s.State.host.Tx(ctx, org, func(tx *sql.Tx) error {
+		if err := saveCenter(tx, c); err != nil {
+			return err
+		}
+		detail := "withdrawn"
+		if c.Published {
+			detail = "published at " + c.Slug
+		}
+		return record(ctx, tx, event{action: "trust.center", subject: centerRow, detail: detail})
+	}); err != nil {
 		o.s.Log.Error("trust centre write failed", "err", err)
 		return nil, zip.Errorf(http.StatusInternalServerError, "trust centre could not be saved")
 	}
@@ -631,10 +640,12 @@ func (o ops) publish(ctx context.Context, in *trustPublish) (*trustItemView, err
 
 	t := millis()
 	if err := o.s.State.host.Tx(ctx, org, func(tx *sql.Tx) error {
-		_, e := tx.Exec(`INSERT INTO trust_artifact (`+artifactCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,0,$10,$11)`,
+		if _, e := tx.Exec(`INSERT INTO trust_artifact (`+artifactCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,0,$10,$11)`,
 			id, kind, name, nul(strings.TrimSpace(in.Summary)), nul(strings.TrimSpace(in.Framework)),
-			attester, tier, nul(in.Document), nul(in.Body), t, t)
-		return e
+			attester, tier, nul(in.Document), nul(in.Body), t, t); e != nil {
+			return e
+		}
+		return record(ctx, tx, event{action: "trust.publish", subject: id, detail: tier + " " + kind})
 	}); err != nil {
 		o.s.Log.Error("trust item write failed", "err", err)
 		return nil, zip.Errorf(http.StatusInternalServerError, "item could not be published")
@@ -754,7 +765,11 @@ UPDATE trust_artifact SET name=$1,summary=$2,framework=$3,body=$4,document_id=$5
 			return e
 		}
 		a = cur
-		return nil
+		detail := cur.Tier
+		if cur.Retired {
+			detail = "retired"
+		}
+		return record(ctx, tx, event{action: "trust.amend", subject: cur.ID, detail: detail})
 	})
 	if err != nil {
 		if _, ok := err.(*zip.HTTPError); ok {
@@ -816,8 +831,8 @@ type trustGranted struct {
 // The link is NEVER a public URL. It carries the asker's address on its allow list,
 // so forwarding it to somebody else does not open it, and it expires. What the
 // party then does with it — which document, which page, for how long — is recorded
-// by the data room's own view tracking, which is where the access record for this
-// release lives; there is no second log.
+// by the data room's own view tracking and audit trail, which is where the access
+// record for this release lives; the trust centre keeps no log of its own.
 //
 // A request that was already answered is refused rather than answered twice, so a
 // second click cannot mint a second link. Only an admin of the org may call it, and
@@ -881,7 +896,7 @@ UPDATE trust_request SET state='granted', link_id=$1, expires_at=$2, note=$3, de
 		if n, _ := res.RowsAffected(); n == 0 {
 			return zip.Errorf(http.StatusConflict, "that request was answered while this one was in flight")
 		}
-		return nil
+		return record(ctx, tx, event{action: "trust.grant", subject: in.ID, link: link, detail: a.Email})
 	}); err != nil {
 		if _, ok := err.(*zip.HTTPError); ok {
 			return nil, err
@@ -937,7 +952,7 @@ UPDATE trust_request SET state='refused', note=$1, decided_by=$2, decided_at=$3 
 		if n, _ := res.RowsAffected(); n == 0 {
 			return zip.Errorf(http.StatusConflict, "that request was already answered")
 		}
-		return nil
+		return record(ctx, tx, event{action: "trust.refuse", subject: in.ID})
 	}); err != nil {
 		if _, ok := err.(*zip.HTTPError); ok {
 			return nil, err

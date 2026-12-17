@@ -147,6 +147,70 @@
         "x-tool": true
       }
     },
+    "/v1/dataroom/audit": {
+      "get": {
+        "operationId": "get_dataroom_audit",
+        "summary": "Reads the caller org's audit trail, newest first: every action the owner took (rooms, documents, share links, Drive links and syncs, trust-centre decisions) and everything done through a share link — each session opened, each page read, each document opened or downloaded, and each refusal on the way, with the reason: an archived or expired link, an address the lists turned away, a wrong password, a document asked for through a link that does not reach it.",
+        "description": "Reads the caller org's audit trail, newest first: every action the\nowner took (rooms, documents, share links, Drive links and syncs, trust-centre\ndecisions) and everything done through a share link — each session opened, each\npage read, each document opened or downloaded, and each refusal on the way, with\nthe reason: an archived or expired link, an address the lists turned away, a\nwrong password, a document asked for through a link that does not reach it.\n\nEach event carries who did it and when. An owner's actor is the validated user;\na visitor's is the address they stated, which is unverified. A password that was\ntried is never recorded, only that it was wrong.\n\nRead it a page at a time: `next` is the cursor of the following, older page and\nis empty on the last. `link` narrows it to one share link, which is how to see\neveryone who tried one. Events are only ever added: no route changes or removes\none, and a retired link's events stay. The trail begins when the org's store\nfirst served this version — earlier sessions are counted by the analytics but\nwere not logged here.\n\nThe trail is read in the caller's own tenant store only, so another org's events\nare unreachable. Only a SuperAdmin or an admin of the org may call it; a member\nwho is neither is refused 403.",
+        "tags": [
+          "dataroom"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Cursor is the `next` of the previous page; omit it for the newest events.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Limit is the page size: 50 by default, 200 at most. A negative number is\nrefused 400.",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "name": "link",
+            "in": "query",
+            "required": false,
+            "description": "Link narrows the trail to the events that went through one share link.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/dataroom.dataroomAuditPage"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
     "/v1/dataroom/datarooms": {
       "get": {
         "operationId": "get_dataroom_datarooms",
@@ -1050,7 +1114,7 @@
       "post": {
         "operationId": "post_dataroom_trust_requests_by_id_grant",
         "summary": "Answers a request by opening access: it mints a share link over what was asked for, addressed to the address that asked and closing at expiry, records the decision, and mails the asker.",
-        "description": "Answers a request by opening access: it mints a share link over what was\nasked for, addressed to the address that asked and closing at expiry, records the\ndecision, and mails the asker.\n\nThe link is NEVER a public URL. It carries the asker's address on its allow list,\nso forwarding it to somebody else does not open it, and it expires. What the\nparty then does with it — which document, which page, for how long — is recorded\nby the data room's own view tracking, which is where the access record for this\nrelease lives; there is no second log.\n\nA request that was already answered is refused rather than answered twice, so a\nsecond click cannot mint a second link. Only an admin of the org may call it, and\nthe request is resolved in that org's own store, so another org's request id is\nnot found — which is also what stops one org deciding another's queue.\n\nMail is best effort and the grant does not depend on it: a deployment that sends\nno mail still records the grant and says so in `delivery`, so the approver knows\nto pass the address on themselves.",
+        "description": "Answers a request by opening access: it mints a share link over what was\nasked for, addressed to the address that asked and closing at expiry, records the\ndecision, and mails the asker.\n\nThe link is NEVER a public URL. It carries the asker's address on its allow list,\nso forwarding it to somebody else does not open it, and it expires. What the\nparty then does with it — which document, which page, for how long — is recorded\nby the data room's own view tracking and audit trail, which is where the access\nrecord for this release lives; the trust centre keeps no log of its own.\n\nA request that was already answered is refused rather than answered twice, so a\nsecond click cannot mint a second link. Only an admin of the org may call it, and\nthe request is resolved in that org's own store, so another org's request id is\nnot found — which is also what stops one org deciding another's queue.\n\nMail is best effort and the grant does not depend on it: a deployment that sends\nno mail still records the grant and says so in `delivery`, so the approver knows\nto pass the address on themselves.",
         "tags": [
           "dataroom"
         ],
@@ -1181,7 +1245,7 @@
       "post": {
         "operationId": "post_dataroom_view_by_linkid_authenticate",
         "summary": "Pass a share link's gates and open a viewing session",
-        "description": "Clears the link's access controls and answers with the viewing session — a `viewId`, whether download is permitted, and the documents behind the link — which every later viewer call is authorised by.\n\nNo principal: the visitor is whoever holds the link id, and the org is resolved from it. The gates run in a fixed order and each is a flat refusal, never a hint. An archived or unknown link is 404 and an expired one 403. An address that is given but is not an address is 400. A missing address on a link that asks for one — `emailProtected`, or any link that names an address in a list — is 401. An address on the deny list is 403, checked BEFORE the allow list so deny always wins. An address the allow list does not admit is 403 — an EMPTY allow list admits everyone, so a link with no list enforces the email gate alone. A wrong or absent password is 401, decided against the stored bcrypt hash, and last: an address the lists turn away is refused before the password is looked at.\n\nThe address is taken as stated and recorded UNVERIFIED: it names a viewer for analytics and repeat visits from it reuse one viewer record, but it proves nothing about who is on the other end. A link gated only by email is openable by anyone the link reaches.",
+        "description": "Clears the link's access controls and answers with the viewing session — a `viewId`, whether download is permitted, and the documents behind the link — which every later viewer call is authorised by.\n\nNo principal: the visitor is whoever holds the link id, and the org is resolved from it. The gates run in a fixed order and each is a flat refusal, never a hint. An archived or unknown link is 404 and an expired one 403. An address that is given but is not an address is 400. A missing address on a link that asks for one — `emailProtected`, or any link that names an address in a list — is 401. An address on the deny list is 403, checked BEFORE the allow list so deny always wins. An address the allow list does not admit is 403 — an EMPTY allow list admits everyone, so a link with no list enforces the email gate alone. A wrong or absent password is 401, decided against the stored bcrypt hash, and last: an address the lists turn away is refused before the password is looked at.\n\nThe address is taken as stated and recorded UNVERIFIED: it names a viewer for analytics and repeat visits from it reuse one viewer record, but it proves nothing about who is on the other end. A link gated only by email is openable by anyone the link reaches.\n\nEvery attempt is written to the org's audit trail (GET /v1/dataroom/audit) with the address as stated and, for a refusal, the reason — never the password tried.",
         "tags": [
           "dataroom"
         ],
@@ -1202,7 +1266,7 @@
       "get": {
         "operationId": "get_dataroom_view_by_linkid_document_by_documentid_file",
         "summary": "Read a document's bytes as an authorised link visitor",
-        "description": "Streams a document's bytes to a visitor holding an open viewing session, under the type read from those bytes: a picture or a PDF renders in place, anything else downloads inert. That served `Content-Type` is the authority on what the file is; the `contentType` in the document list is what the uploader recorded.\n\nNo principal: `?viewId=` from the authenticate step is the authorisation and must belong to this link, or the call is 403 — holding the link id alone gets no bytes — and it stops working the moment the link is archived (404) or expires (403). The document must be reachable THROUGH this link (a member of the room the link opens, or the single document the link names), so a visitor cannot walk to an unrelated document by guessing an id; anything else is a 404, as is an unknown or archived link. Bytes that cannot be fetched from object storage are 502.\n\n`?download=1` additionally requires the link's `allowDownload` and is 403 when the owner did not permit it, and when it is allowed the file comes as an attachment named for the document. Read that flag precisely: it gates the DOWNLOAD intent, not access to the bytes — without the parameter an authorised visitor is served the file for in-place viewing whether or not downloads are allowed.\n\nThe stream is range-safe, which is what a PDF viewer needs: every answer says `Accept-Ranges: bytes`, a single `Range: bytes=…` is answered 206 with its `Content-Range`, a range that starts past the end is 416, and a malformed or multi-part range is ignored and the whole file is sent.",
+        "description": "Streams a document's bytes to a visitor holding an open viewing session, under the type read from those bytes: a picture or a PDF renders in place, anything else downloads inert. That served `Content-Type` is the authority on what the file is; the `contentType` in the document list is what the uploader recorded.\n\nNo principal: `?viewId=` from the authenticate step is the authorisation and must belong to this link, or the call is 403 — holding the link id alone gets no bytes — and it stops working the moment the link is archived (404) or expires (403). The document must be reachable THROUGH this link (a member of the room the link opens, or the single document the link names), so a visitor cannot walk to an unrelated document by guessing an id; anything else is a 404, as is an unknown or archived link. Bytes that cannot be fetched from object storage are 502.\n\n`?download=1` additionally requires the link's `allowDownload` and is 403 when the owner did not permit it, and when it is allowed the file comes as an attachment named for the document. Read that flag precisely: it gates the DOWNLOAD intent, not access to the bytes — without the parameter an authorised visitor is served the file for in-place viewing whether or not downloads are allowed.\n\nThe stream is range-safe, which is what a PDF viewer needs: every answer says `Accept-Ranges: bytes`, a single `Range: bytes=…` is answered 206 with its `Content-Range`, a range that starts past the end is 416, and a malformed or multi-part range is ignored and the whole file is sent. Reading a file is written to the audit trail once, when a read starts at byte 0; the ranges fetched after it are the same read.",
         "tags": [
           "dataroom"
         ],
@@ -1265,6 +1329,64 @@
           },
           "orderIndex": {
             "description": "OrderIndex fixes the document's place in the viewer's list. Optional; a\nnumber or a numeric string is accepted, and anything that is not a number\nleaves the document unordered, which sorts it last."
+          }
+        },
+        "type": "object"
+      },
+      "dataroom.dataroomAuditEvent": {
+        "properties": {
+          "action": {
+            "description": "Action is what happened, as a dotted verb: document.create, dataroom.create,\ndataroom.add, link.create, link.archive, drive.link, drive.sync, trust.center,\ntrust.publish, trust.amend, trust.grant, trust.refuse, trust.ask for the\nowner's side, and view.authenticate, view.page, view.file for a visitor's.",
+            "type": "string"
+          },
+          "actor": {
+            "description": "Actor is who did it. For an owner's action it is the validated user the\nidentity boundary attested; for a visitor it is the address they stated,\nUNVERIFIED, or \"anonymous\" when they gave none; \"system\" marks an in-process\nact with no request behind it.",
+            "type": "string"
+          },
+          "at": {
+            "description": "At is when it happened, in unix milliseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "detail": {
+            "description": "Detail is a short phrase: why a refusal happened (\"wrong password\", \"link\nexpired\", \"address on the deny list\"), what a read covered (\"page 3\",\n\"download\"), or what was named. It never carries a secret.",
+            "type": "string"
+          },
+          "id": {
+            "description": "ID is the event's id. Ids sort by time, and the last id of a page is the\ncursor of the next.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Kind is owner for the org's own actions and visitor for anything done\nthrough a link or by an outsider.",
+            "type": "string"
+          },
+          "link": {
+            "description": "Link is the share link the act went through, when it went through one.",
+            "type": "string"
+          },
+          "outcome": {
+            "description": "Outcome is ok for an act that happened and denied for one that was refused.",
+            "type": "string"
+          },
+          "subject": {
+            "description": "Subject is the id acted on: the document, room, link, viewing session or\nrequest.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "dataroom.dataroomAuditPage": {
+        "properties": {
+          "events": {
+            "description": "Events is up to `limit` events, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/dataroom.dataroomAuditEvent"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Next is the cursor of the following, older page; empty on the last page.",
+            "type": "string"
           }
         },
         "type": "object"

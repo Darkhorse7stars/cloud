@@ -12,6 +12,17 @@ struct dataroomAddDocument {
     OrderIndex text  @32
 }
 
+struct dataroomAuditPage {
+    Events list<bytes> @0
+    Next   text        @8
+}
+
+struct dataroomAuditQuery {
+    Cursor text @0
+    Limit  i64  @8
+    Link   text @16
+}
+
 struct dataroomCreate {
     SizedIn     bytes @0
     Description text  @8
@@ -282,6 +293,25 @@ interface dataroom {
     # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
     # refused 403.
     get_dataroom_analytics_link_by_linkid(req: linkRef) returns (rep: dataroomLinkStats)
+    # Reads the caller org's audit trail, newest first: every action the
+    # owner took (rooms, documents, share links, Drive links and syncs, trust-centre
+    # decisions) and everything done through a share link — each session opened, each
+    # page read, each document opened or downloaded, and each refusal on the way, with
+    # the reason: an archived or expired link, an address the lists turned away, a
+    # wrong password, a document asked for through a link that does not reach it.
+    # Each event carries who did it and when. An owner's actor is the validated user;
+    # a visitor's is the address they stated, which is unverified. A password that was
+    # tried is never recorded, only that it was wrong.
+    # Read it a page at a time: `next` is the cursor of the following, older page and
+    # is empty on the last. `link` narrows it to one share link, which is how to see
+    # everyone who tried one. Events are only ever added: no route changes or removes
+    # one, and a retired link's events stay. The trail begins when the org's store
+    # first served this version — earlier sessions are counted by the analytics but
+    # were not logged here.
+    # The trail is read in the caller's own tenant store only, so another org's events
+    # are unreachable. Only a SuperAdmin or an admin of the org may call it; a member
+    # who is neither is refused 403.
+    get_dataroom_audit(req: dataroomAuditQuery) returns (rep: dataroomAuditPage)
     # Returns every data room in the caller org's own store, newest
     # first, with its short public id, name, description and timestamps.
     # Documents are not included — a room's contents come from reading the single
@@ -464,8 +494,8 @@ interface dataroom {
     # The link is NEVER a public URL. It carries the asker's address on its allow list,
     # so forwarding it to somebody else does not open it, and it expires. What the
     # party then does with it — which document, which page, for how long — is recorded
-    # by the data room's own view tracking, which is where the access record for this
-    # release lives; there is no second log.
+    # by the data room's own view tracking and audit trail, which is where the access
+    # record for this release lives; the trust centre keeps no log of its own.
     # A request that was already answered is refused rather than answered twice, so a
     # second click cannot mint a second link. Only an admin of the org may call it, and
     # the request is resolved in that org's own store, so another org's request id is
@@ -495,7 +525,7 @@ interface dataroom {
 }
 
 # ---------------------------------------------------------------------
-# 23 op(s) here. What follows is what this schema does not carry.
+# 24 op(s) here. What follows is what this schema does not carry.
 #
 # dropped (10) — the value does not cross, and nothing fails:
 #   dataroomAddDocument.SizedIn  goja.SizedIn  (empty message)
@@ -512,8 +542,9 @@ interface dataroom {
 # blocked (1) — the op is absent; the field has no wire form:
 #   get_dataroom_datarooms_by_id  dataroomRoomDetailOne.Dataroom  dataroom.dataroomRoomDetail  (reaches one)
 #
-# opaque (23) — crosses, arrives without its name:
+# opaque (24) — crosses, arrives without its name:
 #   dataroomAddDocument.SizedIn  goja.SizedIn
+#   dataroomAuditPage.Events  dataroom.dataroomAuditEvent (list element)
 #   dataroomCreate.SizedIn  goja.SizedIn
 #   dataroomDocumentOne.Document  dataroom.dataroomDocument
 #   dataroomDocuments.Documents  dataroom.dataroomDocument (list element)

@@ -51,6 +51,25 @@ func init() {
 			"linkRef.linkId":                   "LinkID is the link to report on. It is the path segment, resolved in the\ncaller's own tenant store.",
 		},
 	})
+	zip.Describe("hanzo.ai/cloud/apps/dataroom GET /v1/dataroom/audit", zip.Doc{
+		Description: "Reads the caller org's audit trail, newest first: every action the\nowner took (rooms, documents, share links, Drive links and syncs, trust-centre\ndecisions) and everything done through a share link — each session opened, each\npage read, each document opened or downloaded, and each refusal on the way, with\nthe reason: an archived or expired link, an address the lists turned away, a\nwrong password, a document asked for through a link that does not reach it.\n\nEach event carries who did it and when. An owner's actor is the validated user;\na visitor's is the address they stated, which is unverified. A password that was\ntried is never recorded, only that it was wrong.\n\nRead it a page at a time: `next` is the cursor of the following, older page and\nis empty on the last. `link` narrows it to one share link, which is how to see\neveryone who tried one. Events are only ever added: no route changes or removes\none, and a retired link's events stay. The trail begins when the org's store\nfirst served this version — earlier sessions are counted by the analytics but\nwere not logged here.\n\nThe trail is read in the caller's own tenant store only, so another org's events\nare unreachable. Only a SuperAdmin or an admin of the org may call it; a member\nwho is neither is refused 403.",
+		Fields: map[string]string{
+			"dataroomAuditEvent.action":  "Action is what happened, as a dotted verb: document.create, dataroom.create,\ndataroom.add, link.create, link.archive, drive.link, drive.sync, trust.center,\ntrust.publish, trust.amend, trust.grant, trust.refuse, trust.ask for the\nowner's side, and view.authenticate, view.page, view.file for a visitor's.",
+			"dataroomAuditEvent.actor":   "Actor is who did it. For an owner's action it is the validated user the\nidentity boundary attested; for a visitor it is the address they stated,\nUNVERIFIED, or \"anonymous\" when they gave none; \"system\" marks an in-process\nact with no request behind it.",
+			"dataroomAuditEvent.at":      "At is when it happened, in unix milliseconds.",
+			"dataroomAuditEvent.detail":  "Detail is a short phrase: why a refusal happened (\"wrong password\", \"link\nexpired\", \"address on the deny list\"), what a read covered (\"page 3\",\n\"download\"), or what was named. It never carries a secret.",
+			"dataroomAuditEvent.id":      "ID is the event's id. Ids sort by time, and the last id of a page is the\ncursor of the next.",
+			"dataroomAuditEvent.kind":    "Kind is owner for the org's own actions and visitor for anything done\nthrough a link or by an outsider.",
+			"dataroomAuditEvent.link":    "Link is the share link the act went through, when it went through one.",
+			"dataroomAuditEvent.outcome": "Outcome is ok for an act that happened and denied for one that was refused.",
+			"dataroomAuditEvent.subject": "Subject is the id acted on: the document, room, link, viewing session or\nrequest.",
+			"dataroomAuditPage.events":   "Events is up to `limit` events, newest first.",
+			"dataroomAuditPage.next":     "Next is the cursor of the following, older page; empty on the last page.",
+			"dataroomAuditQuery.cursor":  "Cursor is the `next` of the previous page; omit it for the newest events.",
+			"dataroomAuditQuery.limit":   "Limit is the page size: 50 by default, 200 at most. A negative number is\nrefused 400.",
+			"dataroomAuditQuery.link":    "Link narrows the trail to the events that went through one share link.",
+		},
+	})
 	zip.Describe("hanzo.ai/cloud/apps/dataroom GET /v1/dataroom/datarooms", zip.Doc{
 		Description: "Returns every data room in the caller org's own store, newest\nfirst, with its short public id, name, description and timestamps.\n\nDocuments are not included — a room's contents come from reading the single\nroom.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
 		Fields: map[string]string{
@@ -425,7 +444,7 @@ func init() {
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/dataroom POST /v1/dataroom/trust/requests/:id/grant", zip.Doc{
-		Description: "Answers a request by opening access: it mints a share link over what was\nasked for, addressed to the address that asked and closing at expiry, records the\ndecision, and mails the asker.\n\nThe link is NEVER a public URL. It carries the asker's address on its allow list,\nso forwarding it to somebody else does not open it, and it expires. What the\nparty then does with it — which document, which page, for how long — is recorded\nby the data room's own view tracking, which is where the access record for this\nrelease lives; there is no second log.\n\nA request that was already answered is refused rather than answered twice, so a\nsecond click cannot mint a second link. Only an admin of the org may call it, and\nthe request is resolved in that org's own store, so another org's request id is\nnot found — which is also what stops one org deciding another's queue.\n\nMail is best effort and the grant does not depend on it: a deployment that sends\nno mail still records the grant and says so in `delivery`, so the approver knows\nto pass the address on themselves.",
+		Description: "Answers a request by opening access: it mints a share link over what was\nasked for, addressed to the address that asked and closing at expiry, records the\ndecision, and mails the asker.\n\nThe link is NEVER a public URL. It carries the asker's address on its allow list,\nso forwarding it to somebody else does not open it, and it expires. What the\nparty then does with it — which document, which page, for how long — is recorded\nby the data room's own view tracking and audit trail, which is where the access\nrecord for this release lives; the trust centre keeps no log of its own.\n\nA request that was already answered is refused rather than answered twice, so a\nsecond click cannot mint a second link. Only an admin of the org may call it, and\nthe request is resolved in that org's own store, so another org's request id is\nnot found — which is also what stops one org deciding another's queue.\n\nMail is best effort and the grant does not depend on it: a deployment that sends\nno mail still records the grant and says so in `delivery`, so the approver knows\nto pass the address on themselves.",
 		Fields: map[string]string{
 			"trustDecision.days":     "Days is how long the grant stays open, from now. Optional; 14 by default and\n365 at most — a longer release is describing a customer relationship rather\nthan a document.",
 			"trustDecision.id":       "ID is the request to answer, taken from the path.",

@@ -10,7 +10,9 @@ package dataroom
 //
 // Every Dispatch runs inside a single per-tenant write transaction: it commits if
 // and only if the handler answers with a 2xx/3xx status, and rolls back on any
-// 4xx/5xx or error so every request is atomic.
+// 4xx/5xx or error so every request is atomic. A handler writes its audit row
+// (audit.go) in that same transaction, so an action cannot commit without its
+// record; the refusals it queued are written after the rollback.
 
 import (
 	"context"
@@ -70,6 +72,7 @@ func (e *engine) Dispatch(ctx context.Context, org string, req goja.BaseRequest)
 		return jsonResp(http.StatusBadRequest, map[string]string{"error": err.Error()})
 	}
 
+	ctx, queued := withDenials(ctx)
 	var resp *goja.Response
 	err := e.base.Tx(ctx, org, func(tx *sql.Tx) error {
 		r, dErr := dispatchTx(ctx, tx, req)
@@ -84,6 +87,9 @@ func (e *engine) Dispatch(ctx context.Context, org string, req goja.BaseRequest)
 	})
 	if err != nil && !errors.Is(err, errRollback) {
 		return nil, err
+	}
+	if resp.Status >= http.StatusBadRequest {
+		e.flush(ctx, org, queued)
 	}
 	return resp, nil
 }
@@ -112,6 +118,8 @@ func dispatchTx(ctx context.Context, tx *sql.Tx, req goja.BaseRequest) (*goja.Re
 		return handleLinkCreate(ctx, tx, req)
 	case "links.archive":
 		return handleLinkArchive(ctx, tx, req.Params["linkId"])
+	case "audit.list":
+		return handleAuditList(ctx, tx, req.Params)
 	case "view.link":
 		return handleViewLink(ctx, tx, req.Params["linkId"])
 	case "view.authenticate":
@@ -156,6 +164,9 @@ INSERT INTO document (id, name, file_key, content_type, type, num_pages, file_si
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 		id, name, fileKey, nullStrPtr(contentType), nullStrPtr(docType),
 		nullInt64Ptr(numPages), nullInt64Ptr(fileSize), now, now); err != nil {
+		return nil, err
+	}
+	if err := record(ctx, tx, event{action: "document.create", subject: id, detail: name}); err != nil {
 		return nil, err
 	}
 	return jsonResp(http.StatusOK, dataroomDocumentOne{
@@ -284,6 +295,9 @@ func handleDataroomCreate(ctx context.Context, tx *sql.Tx, req goja.BaseRequest)
 INSERT INTO dataroom (id, p_id, name, description, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6)`,
 		id, pID, name, nullStrPtr(desc), now, now); err != nil {
+		return nil, err
+	}
+	if err := record(ctx, tx, event{action: "dataroom.create", subject: id, detail: name}); err != nil {
 		return nil, err
 	}
 	return jsonResp(http.StatusOK, dataroomRoomOne{
@@ -426,6 +440,9 @@ VALUES ($1, $2, $3, $4, $5, $6)`,
 		if dialect.Unique(err) {
 			return errResp(http.StatusConflict, "document already in dataroom")
 		}
+		return nil, err
+	}
+	if err := record(ctx, tx, event{action: "dataroom.add", subject: roomID, detail: "document " + docID}); err != nil {
 		return nil, err
 	}
 
@@ -606,6 +623,9 @@ INSERT INTO link (
 		nullInt64Ptr(expiresAt), now, now); err != nil {
 		return nil, err
 	}
+	if err := record(ctx, tx, event{action: "link.create", subject: id, link: id, detail: linkType}); err != nil {
+		return nil, err
+	}
 
 	return jsonResp(http.StatusOK, dataroomLinkOne{
 		Link: dataroomLink{
@@ -645,6 +665,9 @@ func handleLinkArchive(ctx context.Context, tx *sql.Tx, linkID string) (*goja.Re
 			return nil, err
 		}
 		r.isArchived, r.updatedAt = 1, now
+		if err := record(ctx, tx, event{action: "link.archive", subject: r.id, link: r.id}); err != nil {
+			return nil, err
+		}
 	}
 	return jsonResp(http.StatusOK, dataroomLinkOne{Link: r.toPublic()})
 }
@@ -765,6 +788,12 @@ func handleViewLink(ctx context.Context, tx *sql.Tx, linkID string) (*goja.Respo
 	return jsonResp(http.StatusOK, map[string]any{"link": linkObj})
 }
 
+// visitorEvent is an event of someone passing through a link: the address they
+// stated is the actor, and the link is the thing they went through.
+func visitorEvent(action, email, linkID, subject, detail string) event {
+	return event{actor: email, kind: byVisitor, action: action, link: linkID, subject: subject, detail: detail}
+}
+
 func handleViewAuthenticate(ctx context.Context, tx *sql.Tx, linkID string, req goja.BaseRequest) (*goja.Response, error) {
 	r, err := scanLink(tx.QueryRowContext(ctx, `SELECT `+linkCols+` FROM link WHERE id = $1`, linkID))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -777,26 +806,30 @@ func handleViewAuthenticate(ctx context.Context, tx *sql.Tx, linkID string, req 
 	m := bodyMap(req.Body)
 	email := strings.ToLower(strings.TrimSpace(scalarStr(m["email"])))
 	password := scalarStr(m["password"])
+	refuse := func(status int, msg, why string) (*goja.Response, error) {
+		return deny(ctx, status, msg, visitorEvent("view.authenticate", email, linkID, "", why))
+	}
+
 	// The gates, in the order the route documents: an archived link is closed, an
 	// expired one refuses, then the address (missing, then deny list, then allow
 	// list), then the password.
 	if r.isArchived != 0 {
-		return errResp(http.StatusNotFound, "link not found")
+		return refuse(http.StatusNotFound, "link not found", "link archived")
 	}
 	now := millis()
 	if r.expired(now) {
-		return errResp(http.StatusForbidden, "link has expired")
+		return refuse(http.StatusForbidden, "link has expired", "link expired")
 	}
 	if email != "" && !mailRe.MatchString(email) {
-		return errResp(http.StatusBadRequest, "a valid email address is required")
+		return refuse(http.StatusBadRequest, "a valid email address is required", "address malformed")
 	}
 	if emailGate(r) {
 		if email == "" {
-			return errResp(http.StatusUnauthorized, "email is required")
+			return refuse(http.StatusUnauthorized, "email is required", "address missing")
 		}
 		for _, rule := range decodeStringList(r.denyListJSON) {
 			if emailMatchesRule(email, rule) {
-				return errResp(http.StatusForbidden, "email is not allowed")
+				return refuse(http.StatusForbidden, "email is not allowed", "address on the deny list")
 			}
 		}
 		if allowList := decodeStringList(r.allowListJSON); len(allowList) > 0 {
@@ -808,14 +841,14 @@ func handleViewAuthenticate(ctx context.Context, tx *sql.Tx, linkID string, req 
 				}
 			}
 			if !admitted {
-				return errResp(http.StatusForbidden, "email is not allowed")
+				return refuse(http.StatusForbidden, "email is not allowed", "address not on the allow list")
 			}
 		}
 	}
 
 	if r.passwordHash.Valid && r.passwordHash.String != "" {
 		if password == "" || bcrypt.CompareHashAndPassword([]byte(r.passwordHash.String), []byte(password)) != nil {
-			return errResp(http.StatusUnauthorized, "invalid password")
+			return refuse(http.StatusUnauthorized, "invalid password", "wrong password")
 		}
 	}
 
@@ -849,6 +882,9 @@ VALUES ($1, $2, 0, $3, $4)`, viewerID, email, now, now); err != nil {
 INSERT INTO view (id, link_id, dataroom_id, document_id, viewer_id, viewer_email, view_type, verified, viewed_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8)`,
 		viewID, r.id, r.dataroomID, r.documentID, nul(viewerID), nul(email), viewType, now); err != nil {
+		return nil, err
+	}
+	if err := record(ctx, tx, visitorEvent("view.authenticate", email, linkID, viewID, "")); err != nil {
 		return nil, err
 	}
 
@@ -910,10 +946,10 @@ func membersToViewerDocs(members []dataroomMember) []viewerDoc {
 	return out
 }
 
-// openLink loads the link a visitor is acting on and refuses one that is archived
-// or expired. It is what makes a viewing session only as live as the link that
+// openLink loads the link a visitor is acting on (subject is the document the act
+// names, for the trail) and refuses one that is archived or expired. It is what makes a viewing session only as live as the link that
 // opened it: the session outlives neither.
-func openLink(ctx context.Context, tx *sql.Tx, linkID string) (link linkRow, refusal *goja.Response, err error) {
+func openLink(ctx context.Context, tx *sql.Tx, linkID, action, subject string) (link linkRow, refusal *goja.Response, err error) {
 	link, err = scanLink(tx.QueryRowContext(ctx, `SELECT `+linkCols+` FROM link WHERE id = $1`, linkID))
 	if errors.Is(err, sql.ErrNoRows) {
 		refusal, err = errResp(http.StatusNotFound, "link not found")
@@ -923,22 +959,22 @@ func openLink(ctx context.Context, tx *sql.Tx, linkID string) (link linkRow, ref
 		return
 	}
 	if link.isArchived != 0 {
-		refusal, err = errResp(http.StatusNotFound, "link not found")
+		refusal, err = deny(ctx, http.StatusNotFound, "link not found", visitorEvent(action, "", linkID, subject, "link archived"))
 	} else if link.expired(millis()) {
-		refusal, err = errResp(http.StatusForbidden, "link has expired")
+		refusal, err = deny(ctx, http.StatusForbidden, "link has expired", visitorEvent(action, "", linkID, subject, "link expired"))
 	}
 	return
 }
 
-// viewerOf reports whether a viewing session exists on this link. A session of
-// another link is not found.
-func viewerOf(ctx context.Context, tx *sql.Tx, linkID, viewID string) (bool, error) {
-	var id string
-	err := tx.QueryRowContext(ctx, `SELECT id FROM view WHERE id = $1 AND link_id = $2`, viewID, linkID).Scan(&id)
+// viewerOf finds a viewing session on this link and answers the address its
+// visitor stated, for the audit row. A session of another link is not found.
+func viewerOf(ctx context.Context, tx *sql.Tx, linkID, viewID string) (email string, found bool, err error) {
+	var viewer sql.NullString
+	err = tx.QueryRowContext(ctx, `SELECT viewer_email FROM view WHERE id = $1 AND link_id = $2`, viewID, linkID).Scan(&viewer)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return "", false, nil
 	}
-	return err == nil, err
+	return viewer.String, err == nil, err
 }
 
 func handleViewRecordPage(ctx context.Context, tx *sql.Tx, linkID string, req goja.BaseRequest) (*goja.Response, error) {
@@ -955,14 +991,16 @@ func handleViewRecordPage(ctx context.Context, tx *sql.Tx, linkID string, req go
 		return errResp(http.StatusBadRequest, "pageNumber counts from 1")
 	}
 
-	link, refusal, err := openLink(ctx, tx, linkID)
+	link, refusal, err := openLink(ctx, tx, linkID, "view.page", strings.TrimSpace(scalarStr(m["documentId"])))
 	if refusal != nil || err != nil {
 		return refusal, err
 	}
-	if found, err := viewerOf(ctx, tx, linkID, viewID); err != nil {
+	email, found, err := viewerOf(ctx, tx, linkID, viewID)
+	if err != nil {
 		return nil, err
-	} else if !found {
-		return errResp(http.StatusNotFound, "view not found")
+	}
+	if !found {
+		return deny(ctx, http.StatusNotFound, "view not found", visitorEvent("view.page", "", linkID, strings.TrimSpace(scalarStr(m["documentId"])), "no such session"))
 	}
 
 	docID := strings.TrimSpace(scalarStr(m["documentId"]))
@@ -986,6 +1024,9 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 		pvID, viewID, linkID, nul(docID), link.dataroomID, *pageNum, nullInt64Ptr(versionNum), duration, now); err != nil {
 		return nil, err
 	}
+	if err := record(ctx, tx, visitorEvent("view.page", email, linkID, docID, "page "+strconv.FormatInt(*pageNum, 10))); err != nil {
+		return nil, err
+	}
 	return jsonResp(http.StatusOK, map[string]string{"id": pvID})
 }
 
@@ -998,24 +1039,25 @@ func wantsDownload(v string) bool {
 
 func handleViewFile(ctx context.Context, tx *sql.Tx, linkID, documentID string, query map[string]string) (*goja.Response, error) {
 	viewID := strings.TrimSpace(query["viewId"])
-	r, refusal, err := openLink(ctx, tx, linkID)
+	r, refusal, err := openLink(ctx, tx, linkID, "view.file", documentID)
 	if refusal != nil || err != nil {
 		return refusal, err
 	}
 	if viewID == "" {
-		return errResp(http.StatusForbidden, "viewId is required")
+		return deny(ctx, http.StatusForbidden, "viewId is required", visitorEvent("view.file", "", linkID, documentID, "no session"))
 	}
-	found, err := viewerOf(ctx, tx, linkID, viewID)
+	email, found, err := viewerOf(ctx, tx, linkID, viewID)
 	if err != nil {
 		return nil, err
 	}
 	if !found {
-		return errResp(http.StatusForbidden, "invalid viewing session")
+		return deny(ctx, http.StatusForbidden, "invalid viewing session", visitorEvent("view.file", "", linkID, documentID, "no such session"))
 	}
 
 	download := wantsDownload(query["download"])
 	if download && r.allowDownload == 0 {
-		return errResp(http.StatusForbidden, "downloads are not permitted for this link")
+		return deny(ctx, http.StatusForbidden, "downloads are not permitted for this link",
+			visitorEvent("view.file", email, linkID, documentID, "download not permitted"))
 	}
 
 	// Ensure documentId is reachable through this link.
@@ -1032,10 +1074,27 @@ func handleViewFile(ctx context.Context, tx *sql.Tx, linkID, documentID string, 
 		reachable = err == nil
 	}
 	if !reachable {
-		return errResp(http.StatusNotFound, "document not found")
+		return deny(ctx, http.StatusNotFound, "document not found",
+			visitorEvent("view.file", email, linkID, documentID, "document not in this link"))
 	}
 
-	return handleDocumentFile(ctx, tx, documentID)
+	resp, err := handleDocumentFile(ctx, tx, documentID)
+	if err != nil || resp.Status != http.StatusOK {
+		return resp, err
+	}
+	// A read is recorded when it opens the file — no Range, or a range from byte 0 —
+	// so a viewer that fetches a PDF in ranges leaves one row for the document, not
+	// one per chunk.
+	if query["opening"] == "1" {
+		detail := "view"
+		if download {
+			detail = "download"
+		}
+		if err := record(ctx, tx, visitorEvent("view.file", email, linkID, documentID, detail)); err != nil {
+			return nil, err
+		}
+	}
+	return resp, nil
 }
 
 // ── analytics ─────────────────────────────────────────────────────────────────

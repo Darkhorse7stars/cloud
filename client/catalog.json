@@ -2201,6 +2201,11 @@
    "read": true
   },
   {
+   "id": "get_dataroom_audit",
+   "doc": "Reads the caller org's audit trail, newest first: every action the\nowner took (rooms, documents, share links, Drive links and syncs, trust-centre\ndecisions) and everything done through a share link — each session opened, each\npage read, each document opened or downloaded, and each refusal on the way, with\nthe reason: an archived or expired link, an address the lists turned away, a\nwrong password, a document asked for through a link that does not reach it.\n\nEach event carries who did it and when. An owner's actor is the validated user;\na visitor's is the address they stated, which is unverified. A password that was\ntried is never recorded, only that it was wrong.\n\nRead it a page at a time: `next` is the cursor of the following, older page and\nis empty on the last. `link` narrows it to one share link, which is how to see\neveryone who tried one. Events are only ever added: no route changes or removes\none, and a retired link's events stay. The trail begins when the org's store\nfirst served this version — earlier sessions are counted by the analytics but\nwere not logged here.\n\nThe trail is read in the caller's own tenant store only, so another org's events\nare unreachable. Only a SuperAdmin or an admin of the org may call it; a member\nwho is neither is refused 403.",
+   "read": true
+  },
+  {
    "id": "get_dataroom_datarooms",
    "doc": "Returns every data room in the caller org's own store, newest\nfirst, with its short public id, name, description and timestamps.\n\nDocuments are not included — a room's contents come from reading the single\nroom.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
    "read": true
@@ -2283,7 +2288,7 @@
   },
   {
    "id": "post_dataroom_trust_requests_by_id_grant",
-   "doc": "Answers a request by opening access: it mints a share link over what was\nasked for, addressed to the address that asked and closing at expiry, records the\ndecision, and mails the asker.\n\nThe link is NEVER a public URL. It carries the asker's address on its allow list,\nso forwarding it to somebody else does not open it, and it expires. What the\nparty then does with it — which document, which page, for how long — is recorded\nby the data room's own view tracking, which is where the access record for this\nrelease lives; there is no second log.\n\nA request that was already answered is refused rather than answered twice, so a\nsecond click cannot mint a second link. Only an admin of the org may call it, and\nthe request is resolved in that org's own store, so another org's request id is\nnot found — which is also what stops one org deciding another's queue.\n\nMail is best effort and the grant does not depend on it: a deployment that sends\nno mail still records the grant and says so in `delivery`, so the approver knows\nto pass the address on themselves."
+   "doc": "Answers a request by opening access: it mints a share link over what was\nasked for, addressed to the address that asked and closing at expiry, records the\ndecision, and mails the asker.\n\nThe link is NEVER a public URL. It carries the asker's address on its allow list,\nso forwarding it to somebody else does not open it, and it expires. What the\nparty then does with it — which document, which page, for how long — is recorded\nby the data room's own view tracking and audit trail, which is where the access\nrecord for this release lives; the trust centre keeps no log of its own.\n\nA request that was already answered is refused rather than answered twice, so a\nsecond click cannot mint a second link. Only an admin of the org may call it, and\nthe request is resolved in that org's own store, so another org's request id is\nnot found — which is also what stops one org deciding another's queue.\n\nMail is best effort and the grant does not depend on it: a deployment that sends\nno mail still records the grant and says so in `delivery`, so the approver knows\nto pass the address on themselves."
   },
   {
    "id": "post_dataroom_trust_requests_by_id_refuse",
@@ -2662,6 +2667,11 @@
    "read": true
   },
   {
+   "id": "get_esign_o_by_org_sign_by_token_download",
+   "doc": "Returns the sealed PDF to a signer, once the document is\ncomplete.\n\nIt answers the finished document — the field values rendered onto the page, the\ncertificate of completion as its final page, and the PKCS#7 signature over all of\nit — as base64 with sealed true and a filename, to anyone the document has a\nsigning link for. That is how a signer keeps their own signed copy without an\naccount.\n\nOnly a COMPLETED document is served: one still out for signature, or rejected, is\na 409, because what is stored is the original upload and a signer's token is not\na way to read that again; a voided document is a 410 as it is on every signer\nroute. The token is the whole credential and a token that does not resolve under\nthe org segment is a 404, the same one an unknown token gets.",
+   "read": true
+  },
+  {
    "id": "post_esign_documents",
    "doc": "Uploads a PDF and opens a draft ready for recipients and fields.\n\nIt answers 201 with the document in DRAFT — the state where recipients and\nfields may still be added, and the only state they may. The bytes go to object\nstorage rather than into the tenant database, and the original is kept under its\nown key so it survives sealing untouched: a completed document can always be\ncompared against what was uploaded. Creation is recorded on the audit trail.\n\nThis is the sender's surface: a validated principal is required, and the document\nlands in that principal's OWN org. Isolation is physical rather than a filter —\neach tenant has its own store — so another org's document id is simply not\nthere. A body over 32 MiB is refused with 413.\n\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
   },
@@ -2687,7 +2697,7 @@
   },
   {
    "id": "post_esign_o_by_org_sign_by_token_fields_by_fieldid",
-   "doc": "Fills in one of your fields.\n\nIt records a value for one field and marks it inserted. A signature field takes\na value with isBase64 true for drawn image bytes, or false for a typed\nsignature; a date, name or email field falls back to today, the recipient's name\nor their email when the value is omitted; any other type requires one.\n\nNothing is sealed here — filling every field still leaves the document pending\nuntil the completion call. The token is the whole credential and it bounds what\ncan be written: a field belonging to another recipient is refused with 401 even\nunder a valid token, an unknown field is a 404, and a field already filled is a\n409. A document not out for signature is a 409, as is a recipient who has\nalready completed or rejected. Under SEQUENTIAL order a signer whose turn has\nnot come is refused 403 until every earlier signer has signed. Each insertion is\nrecorded on the audit trail."
+   "doc": "Fills in one of your fields.\n\nIt records a value for one field and marks it inserted. A signature field takes\na drawn image — base64 with isBase64 true, or a data: URL — or a typed name; a\ndate, name or email field falls back to today, the recipient's name or their\nemail when the value is omitted; any other type requires one.\n\nA drawn signature must be a PNG or JPEG the seal can set on the page, within 2\nMiB and 4096 pixels a side, and a typed one at most 200 characters; anything else\nis a 400 here, at the field. A filled field is never reopened, so an image\naccepted now that the seal could not set would leave the document unable to\ncomplete for anyone.\n\nNothing is sealed here — filling every field still leaves the document pending\nuntil the completion call. The token is the whole credential and it bounds what\ncan be written: a field belonging to another recipient is refused with 401 even\nunder a valid token, an unknown field is a 404, and a field already filled is a\n409. A document not out for signature is a 409, as is a recipient who has\nalready completed or rejected. Under SEQUENTIAL order a signer whose turn has\nnot come is refused 403 until every earlier signer has signed. Each insertion is\nrecorded on the audit trail."
   },
   {
    "id": "post_esign_o_by_org_sign_by_token_reject",

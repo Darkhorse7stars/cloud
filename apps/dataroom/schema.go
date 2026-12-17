@@ -136,6 +136,24 @@ CREATE TABLE IF NOT EXISTS page_view (
 CREATE INDEX IF NOT EXISTS ix_pv_link ON page_view(link_id);
 CREATE INDEX IF NOT EXISTS ix_pv_view ON page_view(view_id);
 
+-- The audit trail (audit.go): one row per owner action and per visitor act or
+-- refusal. Rows are only ever inserted. The id sorts by time, so it is also the
+-- paging cursor.
+CREATE TABLE IF NOT EXISTS audit (
+  id         TEXT PRIMARY KEY,
+  created_at BIGINT NOT NULL,
+  actor      TEXT NOT NULL,
+  kind       TEXT NOT NULL,
+  action     TEXT NOT NULL,
+  outcome    TEXT NOT NULL,
+  subject    TEXT,
+  link_id    TEXT,
+  detail     TEXT,
+  CHECK (kind IN ('owner','visitor')),
+  CHECK (outcome IN ('ok','denied'))
+);
+CREATE INDEX IF NOT EXISTS ix_audit_link ON audit(link_id, id);
+
 -- === trust center ===========================================================
 -- An org's trust center: what it publishes about its own security, and the
 -- endpoint through which an outsider asks for the part only an auditor can vouch
@@ -145,7 +163,8 @@ CREATE INDEX IF NOT EXISTS ix_pv_view ON page_view(view_id);
 -- document row above; a grant is a link row above, time-boxed and addressed to one
 -- party; and who read what, page by page, is the view and page_view rows above —
 -- so the access record is the same record the data room already keeps, and there
--- is no second document store, no second grant and no second trail.
+-- is no second document store, no second grant and no second trail: the audit
+-- table above records the centre's own decisions beside everything else.
 
 -- The center itself. One row per tenant, id 'center', so it cannot be duplicated.
 CREATE TABLE IF NOT EXISTS trust_center (
