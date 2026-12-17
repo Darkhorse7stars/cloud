@@ -5,9 +5,11 @@ import (
 	"time"
 )
 
-// A host told to stop keeps its listener open for drainGrace after /readyz flips, so an
-// edge that polls for readiness stops sending before connections are refused; a host
-// that never served has nobody to wait for.
+// A host told to stop by a signal keeps its listener open for drainGrace after /readyz
+// flips, so an edge that polls for readiness stops sending before connections are refused.
+// Every other reason is a host with nobody to wait for: one that never served, one whose
+// listener is gone, and one that lost its deployment to another coordinator, which would
+// otherwise answer requests for six seconds beside the host that replaced it.
 func TestLingersWhenServing(t *testing.T) {
 	for _, c := range []struct {
 		reason string
@@ -15,7 +17,9 @@ func TestLingersWhenServing(t *testing.T) {
 	}{
 		{"signal:terminated", drainGrace},
 		{"signal:interrupt", drainGrace},
-		{"deployment_coordinator", drainGrace},
+		{"deployment_coordinator", 0},
+		{"listener_error", 0},
+		{"listener_return", 0},
 		{"boot_failure", 0},
 		{"run_return", 0},
 		{"unspecified", 0},

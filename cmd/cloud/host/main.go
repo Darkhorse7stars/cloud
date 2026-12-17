@@ -772,14 +772,15 @@ func waitBound(ctx context.Context, addr string) error {
 const drainGrace = 6 * time.Second
 
 // lingers is how long halt keeps the listener open after readiness flips: drainGrace for a
-// host that was serving when it was told to stop (a signal, a lost deployment), nothing for
-// one that never served (a boot that failed, a listener that returned).
+// host that was told to stop by a signal while it served, nothing for any other reason. A
+// host that never served (a boot that failed) or whose listener is gone has nobody to wait
+// for, and one that lost its deployment to another coordinator must not answer requests
+// beside the host that replaced it: a second writer for the seconds it lingers.
 func lingers(reason string) time.Duration {
-	switch reason {
-	case "boot_failure", "run_return", "unspecified":
-		return 0
+	if strings.HasPrefix(reason, "signal:") {
+		return drainGrace
 	}
-	return drainGrace
+	return 0
 }
 
 // shutdownGrace bounds how long shutdown waits for the requests in flight. The
