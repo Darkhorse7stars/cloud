@@ -14,6 +14,7 @@ import (
 
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"hanzo.ai/cloud/k8s"
@@ -77,6 +78,9 @@ type state struct {
 	resolver    fqdn.Resolver      // custom-domain ownership verification (domains.go); nil ⇒ system resolver
 	tip         tipFunc            // a branch's head commit (tip.go); nil ⇒ the build keeps the branch name
 	demand      demand             // the orgs with a runner waiting for room (capacity.go)
+	rivals      demand             // the providers other than the forge with a runner waiting for room, by name (capacity.go)
+	refused     map[int64]int      // passes in a row each forge job was refused for room (queued)
+	made        atomic.Int64       // the runner Jobs this process made: a view read before the last is stale (readView)
 }
 
 // mounted is the active service so Shutdown can release the store.

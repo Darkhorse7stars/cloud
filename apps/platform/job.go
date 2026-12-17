@@ -532,6 +532,7 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 			return fmt.Errorf("runner: %w", err)
 		}
 		created, err := k.dyn.Resource(jobsGVR).Namespace(ns).Create(ctx, job, metav1.CreateOptions{})
+		s.State.made.Add(1) // even refused: an apiserver's answer may follow a Job it made
 		if err != nil {
 			// A quota on Jobs themselves (count/jobs.batch) refuses here, and is
 			// capacity like any other: the job waits its turn.
@@ -555,6 +556,9 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 		if !deploy {
 			serves(s, ctx, ev.Org, pick.arch)
 		}
+		if !forgeProvider(ev.Provider) {
+			contends(s, ctx, ev.Provider, "") // a provider served one job at a time may have more behind it
+		}
 		// The runner takes the oldest job of its pool its labels cover, which may
 		// be another repository's than the one that queued it.
 		s.Log.Info("runner launched", "org", ev.Org, "provider", ev.Provider, "repo", ev.Repo, "queued", ev.ID, "name", name,
@@ -570,6 +574,9 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 		if errors.Is(err, errTooManyRunners) {
 			if !deploy {
 				waits(s, ctx, ev.Org, waitsOn(err, arch))
+			}
+			if !forgeProvider(ev.Provider) && !errors.Is(err, errShare) && !errors.Is(err, errElsewhere) {
+				contends(s, ctx, ev.Provider, waitsOn(err, arch)) // refused for room, not for its org's share or the lease
 			}
 			s.Log.Info("runner deferred", "org", ev.Org, "provider", ev.Provider, "repo", ev.Repo, "queued", ev.ID, "err", err)
 		}

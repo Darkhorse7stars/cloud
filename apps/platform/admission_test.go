@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/coord/coordtest"
@@ -631,5 +632,99 @@ func TestAServeMarkedAsTheLeaseEndsIsSeenByTheNextHolder(t *testing.T) {
 	}
 	if _, err := launch(two, ctx, cloud.JobEvent{Org: "hanzo", Provider: "github", Repo: "hanzoai/gui", ID: 199, Labels: []string{"linux-amd64"}, Token: "jit"}); err != nil {
 		t.Fatalf("lux, served as the lease moved, still waits on the next holder %v; hanzo refused: %v", two.State.demand.orgs(time.Now()), err)
+	}
+}
+
+// A provider's wait outlives a full cluster on the next lease holder. The
+// holder stops its age while the cluster is full (stall), but the KV mark it
+// heard lapses by the clock; each full pass marks it again (renew), so a lease
+// that moves after a quarter hour full still finds GitHub waiting, and the
+// forge stays at its half.
+func TestARivalOutlivesAFullClusterOnTheNextHolder(t *testing.T) {
+	one := quotaService(t, runnerQuota(map[string]any{"pods": "0"}))
+	m := coord.NewMemory()
+	two := &cloud.Service[state]{Log: one.Log, Brand: one.Brand, State: state{k8s: one.State.k8s, store: one.State.store}}
+	one.Coord, two.Coord = m.Pod("cloud-0"), m.Pod("cloud-1")
+	ctx := context.Background()
+	t.Cleanup(func() { one.Coord.Close(ctx); two.Coord.Close(ctx) })
+	now := time.Now()
+	seen := now.Add(-15 * time.Minute) // refused, then full since: its mark lapsed
+	one.State.rivals.wait("github", "amd64", seen)
+	for at := seen; at.Before(now); at = at.Add(queueInterval) {
+		one.State.rivals.stall(at)
+	}
+	if !one.State.rivals.waiting(now)[waiter{"github", "amd64"}] {
+		t.Fatal("a wait the cluster was full for has aged out")
+	}
+	heard(two, ctx)
+	if len(two.State.rivals.waiting(now)) != 0 {
+		t.Fatal("the next holder heard a wait no full pass marked")
+	}
+	drain(one, ctx, false) // a full pass
+	heard(two, ctx)
+	if !two.State.rivals.waiting(time.Now())[waiter{"github", "amd64"}] {
+		t.Fatalf("after a full pass the next holder has rivals %v, want GitHub waiting on amd64", two.State.rivals.waiting(time.Now()))
+	}
+}
+
+// A provider waits only when its runner is refused for room: a replica without
+// the queue's lease refuses for no room, and marks nothing. Its runner admitted
+// ends no wait and marks one again on any architecture: the provider may have
+// other jobs waiting, and while the runner runs it holds the quota itself.
+func TestARivalWaitsOnlyForRoomAndEndsOnlyByAge(t *testing.T) {
+	one := liveService(t)
+	pods := coordtest.Replicas(t, 2)
+	two := &cloud.Service[state]{Log: one.Log, Brand: one.Brand, State: state{k8s: one.State.k8s, store: one.State.store}}
+	one.Coord, two.Coord = pods("cloud-0"), pods("cloud-1")
+	ctx := context.Background()
+	for _, s := range []*cloud.Service[state]{one, two} {
+		s.State.rivals.wait("github", "amd64", time.Now())
+	}
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i, s := range []*cloud.Service[state]{one, two} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = launch(s, ctx, cloud.JobEvent{Provider: "github", Org: "hanzo",
+				Repo: "hanzoai/gui", ID: int64(700 + i), Token: "jit", Labels: []string{"linux-amd64"}})
+		}()
+	}
+	wg.Wait()
+	if errors.Is(errs[0], errElsewhere) == errors.Is(errs[1], errElsewhere) {
+		t.Fatalf("two replicas' launches: %v; want one refused for the lease", errs)
+	}
+	if marked := one.Coord.Marked(ctx, rivalMarks, demandWindow); len(marked) != 1 || marked["/github"].IsZero() {
+		t.Fatalf("rival marks %v (%v), want GitHub's admission alone, on any architecture: the launch refused for the lease marks none", marked, errs)
+	}
+	for _, s := range []*cloud.Service[state]{one, two} {
+		heard(s, ctx)
+		if !s.State.rivals.waiting(time.Now())[waiter{"github", "amd64"}] {
+			t.Fatalf("GitHub's amd64 runner admitted ended GitHub's wait on amd64: %v", s.State.rivals.waiting(time.Now()))
+		}
+	}
+}
+
+// A pass whose forge runners take the room before GitHub's queue is asked
+// offered GitHub's waits none: they keep their age and are marked again in the
+// KV for the next lease holder, as a full pass's are.
+func TestAForgeThatTakesTheRoomKeepsGitHubWaiting(t *testing.T) {
+	t.Setenv("GITHUB_APP_ID", "")
+	t.Setenv("GITHUB_APP_PRIVATE_KEY", "")
+	s := quotaService(t, runnerQuota(map[string]any{"pods": "1"}))
+	s.Coord = coord.NewMemory().Pod("cloud-0")
+	ctx := context.Background()
+	t.Cleanup(func() { s.Coord.Close(ctx) })
+	fc := queueForge(t, [][3]string{{"hanzoai", "cli", "linux-amd64"}})
+	dial := forgeDial
+	forgeDial = func(context.Context) (*forge.Client, error) { return fc, nil }
+	t.Cleanup(func() { forgeDial = dial })
+	s.State.rivals.wait("github", "arm64", time.Now()) // heard from no KV: GitHub waits for dgx
+	drain(s, ctx, false)
+	if _, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(ctx, "runner-factory-cli-10", metav1.GetOptions{}); err != nil {
+		t.Fatalf("the forge's amd64 job, the one pod the quota holds, got no runner: %v", err)
+	}
+	if marked := s.Coord.Marked(ctx, rivalMarks, demandWindow); marked["arm64/github"].IsZero() {
+		t.Fatalf("after the forge took the room GitHub's wait is not marked for the next holder: %v", marked)
 	}
 }

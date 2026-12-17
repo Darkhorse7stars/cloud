@@ -649,8 +649,9 @@ func TestLaunchRefusesOverTheQuota(t *testing.T) {
 	}
 }
 
-// The forge holds at most half the quota — one half across every architecture
-// and accelerator — and GitHub may take the rest.
+// While GitHub has a runner waiting, the forge holds at most half the quota —
+// one half across every architecture and accelerator — and GitHub may take the
+// rest.
 //
 // A refused forge job stays in the forge's queue and starts on a later tick. A
 // refused GitHub job is delivered again only a few times and only while there is
@@ -660,6 +661,7 @@ func TestLaunchRefusesOverTheQuota(t *testing.T) {
 func TestTheForgeCannotHoldTheWholeQuota(t *testing.T) {
 	s := liveService(t)
 	ctx := context.Background()
+	s.State.rivals.wait("github", "", time.Now())
 	forge := cloud.JobEvent{Provider: "forge", Org: "hanzo", Repo: "hanzo/cloud", URL: "https://git.hanzo.ai", Token: "tok"}
 	for i, labels := range [][]string{{"linux-amd64"}, {"linux-arm64"}, {"ubuntu-latest"}} {
 		forge.ID, forge.Labels = int64(100+i), labels
@@ -875,10 +877,11 @@ func TestANodeHoldsRunnersByTheirLimits(t *testing.T) {
 
 // The forge's half is checked with the runner it would add: two heavy forge
 // runners once took 23.9 of the quota's 24 cores while holding two of its six
-// pods, and GitHub got none.
+// pods, and GitHub, waiting, got none.
 func TestTheForgeHalfCountsTheRunnerItAdds(t *testing.T) {
 	s := liveService(t)
 	ctx := context.Background()
+	s.State.rivals.wait("github", "", time.Now())
 	for i, c := range []struct {
 		repo, label, arch string
 		cpu               int64
@@ -901,6 +904,79 @@ func TestTheForgeHalfCountsTheRunnerItAdds(t *testing.T) {
 		if _, err := launch(s, ctx, cloud.JobEvent{Org: "acme", Provider: "github", Repo: "acme/web", ID: int64(30 + i), Labels: []string{l}, Token: "jit"}); err != nil {
 			t.Fatalf("github %s beside the forge's half: %v", l, err)
 		}
+	}
+}
+
+// The forge's half binds only while another provider contends for the quota.
+// On the measured LAN with hanzo-ci-quota as universe declares it (5 pods, 16
+// cores and 44Gi of requests, 18 cores and 66Gi of limits), a regular runner
+// asks 8Gi and up to 6 cores: 14Gi of requests and 7 cores of limits with the
+// microVM's overhead. The forge alone runs two of them, one per architecture,
+// past half of both figures, and the quota itself refuses a third (21 of 18
+// cores of limits).
+// While a GitHub job waits for room, or a GitHub runner holds the quota, the
+// forge's second runner is past its half.
+func TestTheForgeAloneTakesTheQuota(t *testing.T) {
+	declared := map[string]any{"pods": "5", "requests.cpu": "16", "requests.memory": "44Gi", "limits.cpu": "18", "limits.memory": "66Gi"}
+	for _, c := range []struct {
+		name   string
+		quota  map[string]any // what differs from the declared quota
+		github string         // "waits": a GitHub job waits for room; "holds": a GitHub runner holds the quota
+		want   string         // the forge's second runner's refusal, "" for none
+	}{
+		{name: "the forge alone takes the quota"},
+		{name: "a waiting GitHub job holds the forge to half the requests", github: "waits",
+			want: "the forge would hold more than half of quota hanzo-ci-quota requests.memory"},
+		{name: "a GitHub runner holds the forge to half the limits", github: "holds",
+			quota: map[string]any{"requests.memory": "192Gi", "limits.cpu": "26"},
+			want:  "the forge would hold more than half of quota hanzo-ci-quota limits.cpu"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv(runnerRuntimeEnv, "")
+			hard := maps.Clone(declared)
+			maps.Copy(hard, c.quota)
+			objs := slices.DeleteFunc(measuredLAN(), func(o runtime.Object) bool {
+				return o.(*unstructured.Unstructured).GetKind() == "ResourceQuota"
+			})
+			s := clusterService(t, nil, append(objs, runnerQuota(hard))...)
+			ctx := context.Background()
+			for i, arch := range []string{"amd64", "arm64"} {
+				for _, provider := range []string{"forge", "github"} {
+					if err := s.State.store.recordRun(ctx, record{org: "hanzo", workload: workload(provider, "hanzoai/cloud", []string{"linux-" + arch}), arch: arch,
+						pod: provider + arch, cpu: 1000, cpuPeak: 2000, mem: 2119 * mi, samples: 40}, recent(i)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			switch c.github {
+			case "waits":
+				s.State.rivals.wait("github", "", time.Now())
+			case "holds":
+				if _, err := launch(s, ctx, cloud.JobEvent{Org: "hanzo", Provider: "github", Repo: "hanzoai/cloud", ID: 9, Labels: []string{"linux-amd64"}, Token: "jit"}); err != nil {
+					t.Fatalf("the GitHub runner: %v", err)
+				}
+			}
+			ev := cloud.JobEvent{Org: "hanzo", Provider: "forge", Repo: "hanzoai/cloud", URL: "https://git.hanzo.ai", Token: "reg"}
+			ev.ID, ev.Labels = 1, []string{"linux-amd64"}
+			if _, err := launch(s, ctx, ev); err != nil {
+				t.Fatalf("the forge's first runner: %v", err)
+			}
+			ev.ID, ev.Labels = 2, []string{"linux-arm64"}
+			_, err := launch(s, ctx, ev)
+			if c.want != "" {
+				if !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), c.want) {
+					t.Fatalf("the forge's second runner: %v, want %q", err, c.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("the forge's second runner, alone on the quota: %v", err)
+			}
+			ev.ID = 3
+			if _, err := launch(s, ctx, ev); !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), "no quota left for limits.cpu") || strings.Contains(err.Error(), "half") {
+				t.Fatalf("the forge's third runner: %v, want the quota's own refusal for limits.cpu", err)
+			}
+		})
 	}
 }
 

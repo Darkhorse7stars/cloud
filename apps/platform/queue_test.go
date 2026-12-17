@@ -36,12 +36,13 @@ import (
 
 // A job the forge still holds queued gets a runner, oldest first, on its owner's
 // registration token, asked once a pass. A job that has its runner, a namespace no org
-// owns and a platform no node serves are passed over, and the forge's half of the
-// quota refuses the rest — six pods, three of them the forge's across every
-// architecture.
+// owns and a platform no node serves are passed over, and, while a GitHub job
+// waits for room, the forge's half of the quota refuses the rest — six pods,
+// three of them the forge's across every architecture.
 func TestQueuedStartsWhatTheDeliveriesDidNot(t *testing.T) {
 	s := quotaService(t, runnerQuota(map[string]any{"pods": "6"}))
 	ctx := context.Background()
+	s.State.rivals.wait("github", "", time.Now())
 	if _, err := launch(s, ctx, cloud.JobEvent{Org: "hanzo", Provider: "forge", Repo: "hanzoai/gui", ID: 1,
 		Labels: []string{"linux-arm64"}, URL: "https://git.hanzo.ai", Token: "reg"}); err != nil {
 		t.Fatalf("the runner job 1's delivery started: %v", err)
@@ -56,7 +57,7 @@ func TestQueuedStartsWhatTheDeliveriesDidNot(t *testing.T) {
 		{4, "hanzoai", "app", "macos-arm64"},     // a host's job, not a pod's
 		{5, "charts", "app", "linux-amd64"},      // started, and the forge's half is full
 		{6, "hanzoai", "web", "linux-amd64"},     // refused: the rest is GitHub's
-		{7, "hanzoai", "site", "linux-amd64"},    // waits behind it in its lane
+		{7, "hanzoai", "site", "linux-amd64"},    // waits behind it in its pool
 	}
 	tokens := map[string]int{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -199,16 +200,16 @@ func TestAFullArm64NodeDoesNotHoldBackAnAmd64Job(t *testing.T) {
 	if _, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(ctx, "runner-factory-cloud-6", metav1.GetOptions{}); err != nil {
 		t.Fatalf("the amd64 job got no runner: %v", err)
 	}
-	// Job 5 waited behind job 4 without reading the cluster: one read for each of
-	// jobs 4 and 6.
+	// Job 5 waited behind job 4 without reading the cluster, and job 6 was
+	// placed on job 4's read: one read for the pass, which made no Job before.
 	nodes := 0
 	for _, a := range s.State.k8s.dyn.(*dynamicfake.FakeDynamicClient).Actions()[before:] {
 		if a.GetVerb() == "list" && a.GetResource() == k8s.Nodes {
 			nodes++
 		}
 	}
-	if nodes != 2 {
-		t.Fatalf("%d cluster reads, want 2", nodes)
+	if nodes != 1 {
+		t.Fatalf("%d cluster reads, want 1", nodes)
 	}
 }
 
@@ -263,6 +264,55 @@ func TestAnOutgrownJobDoesNotHoldBackItsLane(t *testing.T) {
 	}
 	if want := "van: no room above its largest peak: 43776Mi needed, 28413Mi at most"; !strings.Contains(buf.String(), want) {
 		t.Fatalf("the pass logged:\n%s\nwant %s", buf.String(), want)
+	}
+}
+
+// A job too big for the room its nodes have now holds back its own pool, whose
+// jobs are sized alike, and not its lane: a smaller job of another pool behind
+// it takes the room. van has 34560Mi for runners beside its serving pod; a light
+// runner holds 14Gi of it with the microVM's overhead, so an 18Gi peak (a runner
+// above 20Gi, 26Gi and more with the overhead) waits for room, and the light
+// pool's next job (14Gi) starts in the 20224Mi left.
+func TestAHeavyJobHoldsItsPoolNotItsLane(t *testing.T) {
+	t.Setenv(runnerRuntimeEnv, "")
+	s := clusterService(t, nil, measuredLAN()...)
+	var buf bytes.Buffer
+	s.Log = luxlog.New("test").Output(&buf)
+	ctx := context.Background()
+	labels := []string{"linux-amd64"}
+	for _, w := range []struct {
+		repo string
+		peak int64
+	}{{"hanzo-inc/engine", 18 * gi}, {"hanzoai/cli", 2119 * mi}} {
+		owner, _, _ := strings.Cut(w.repo, "/")
+		org, err := forge.Org(owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.State.store.recordRun(ctx, record{org: org, workload: workload("forge", w.repo, labels), arch: "amd64", pod: w.repo,
+			cpu: 1000, cpuPeak: 2000, mem: w.peak, samples: 40}, recent(0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := launch(s, ctx, cloud.JobEvent{Org: "hanzo", Provider: "forge", Repo: "hanzoai/cli", ID: 1,
+		Labels: labels, URL: "https://git.hanzo.ai", Token: "reg"}); err != nil {
+		t.Fatalf("the light runner already on van: %v", err)
+	}
+	fc := queueForge(t, [][3]string{
+		{"hanzo-inc", "engine", "linux-amd64"}, // 10: waits for room
+		{"hanzoai", "cli", "linux-amd64"},      // 11: starts behind it
+		{"hanzo-inc", "web", "linux-amd64"},    // 12: engine's pool, held with it
+	})
+	if n := queued(s, ctx, fc); n != 1 {
+		t.Fatalf("started %d, want 1 (job 11)\n%s", n, buf.String())
+	}
+	for name, made := range map[string]bool{"runner-factory-cli-11": true, "runner-factory-engine-10": false, "runner-factory-web-12": false} {
+		if _, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(ctx, name, metav1.GetOptions{}); (err == nil) != made {
+			t.Errorf("%s made: %v, want %v\n%s", name, err == nil, made, buf.String())
+		}
+	}
+	if logs := buf.String(); strings.Count(logs, "runner deferred") != 1 || !strings.Contains(logs, "van: no room for memory") {
+		t.Fatalf("the pass logged:\n%s\nwant one deferral, job 10's, for van's memory: job 12 is not asked", logs)
 	}
 }
 
