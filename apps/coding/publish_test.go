@@ -27,6 +27,7 @@ import (
 	"hanzo.ai/cloud/client"
 	projectpeer "hanzo.ai/cloud/client/project"
 	"hanzo.ai/cloud/forge"
+	"hanzo.ai/cloud/sdk/forgetest"
 	"zap-proto.io/zip"
 )
 
@@ -363,7 +364,7 @@ func publishWorld(t *testing.T) (*world, *siteDesk, *pod, *[]map[string]any) {
 		projects: map[string]client.ProjectIn{}, ended: make(chan string, 16), book: &shelf{m: map[string]string{"acme": "acme"}},
 	}
 	var keys []map[string]any
-	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+	srv := forgetest.Serve(t, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/keys") {
 			var body map[string]any
 			raw, _ := io.ReadAll(r.Body)
@@ -389,8 +390,6 @@ func publishWorld(t *testing.T) (*world, *siteDesk, *pod, *[]map[string]any) {
 	kms := zip.New(zip.Config{AppName: "kms", DisableStartupMessage: true})
 	kms.Post("/kms/get", func(_ context.Context, in *client.SecretIn) (*client.Secret, error) {
 		switch in.Ref {
-		case forge.TokenRef:
-			return &client.Secret{Value: []byte("machine")}, nil
 		case forge.HostKeyRef:
 			return &client.Secret{Value: []byte("git.test ssh-ed25519 AAAAPINNED")}, nil
 		}

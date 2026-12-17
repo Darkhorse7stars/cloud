@@ -16,7 +16,6 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/cloud/sdk/secret"
 	"zap-proto.io/zip"
 )
 
@@ -952,11 +951,11 @@ const (
 	pause = 5 * time.Second
 )
 
-// forgeUnconfigured reports whether sweep could not dial the forge because no
-// forge machine token is stored in this cluster's KMS (normal in a local or dev
-// Cloud) rather than a transient KMS or forge outage.
+// forgeUnconfigured reports whether sweep could not dial the forge because this
+// process holds no workload identity (normal in a local or dev Cloud) rather than
+// an IAM, forge or network failure.
 func forgeUnconfigured(err error) bool {
-	return errors.Is(err, secret.ErrNone) || errors.Is(err, secret.ErrUnconfigured)
+	return errors.Is(err, forge.ErrNoIdentity)
 }
 
 // audit keeps [sweep] running: it retries until it lands once, and then repeats.
@@ -966,8 +965,8 @@ func audit(s *cloud.Service[state], ctx context.Context) {
 
 func auditLoop(s *cloud.Service[state], ctx context.Context, firstPause, repeatPeriod time.Duration) {
 	if s.KMS == nil {
-		// No credential can ever be read here, so there is nothing to retry toward.
-		// Said once: a permanent condition is not a failure.
+		// A standalone process, with no deployment's forge to audit, so there is
+		// nothing to retry toward. Said once: a permanent condition is not a failure.
 		s.Log.Info("no KMS: the visibility audit is not running")
 		return
 	}
@@ -977,8 +976,8 @@ func auditLoop(s *cloud.Service[state], ctx context.Context, firstPause, repeatP
 		if err := sweep(s, ctx); err != nil {
 			if forgeUnconfigured(err) {
 				if !absentLogged {
-					s.Log.Info("visibility audit: forge token not configured in this cluster's KMS (normal for a local or dev Cloud); skipping visibility audit",
-						"ref", forge.TokenRef, "recheck", repeatPeriod)
+					s.Log.Info("visibility audit: no workload identity for the forge (normal for a local or dev Cloud); skipping visibility audit",
+						"recheck", repeatPeriod)
 					absentLogged = true
 				}
 				wait = repeatPeriod

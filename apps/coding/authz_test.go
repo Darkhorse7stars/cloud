@@ -14,12 +14,12 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/forge"
+	"hanzo.ai/cloud/sdk/forgetest"
 	"hanzo.ai/cloud/sdk/plane"
 	"zap-proto.io/zip"
 )
@@ -81,13 +81,13 @@ func forgeAs(t *testing.T, can map[string]bool, addr func(login string) string) 
 	return &minted
 }
 
-// servesForge points this process at a forge answering with h, and stands up
-// beside it the two peers a forge client needs: KMS, holding the machine token
-// and the pinned host key, and the identity store, answering iamAddr about the
-// caller. It answers the forge's address.
+// servesForge points this process at a forge answering with h, reached as this
+// process's IAM workload identity (forgetest), and stands up beside it the two
+// peers a forge client needs: KMS, holding the pinned host key, and the identity
+// store, answering iamAddr about the caller. It answers the forge's address.
 func servesForge(t *testing.T, h http.Handler) string {
 	t.Helper()
-	srv := httptest.NewServer(h)
+	srv := forgetest.Serve(t, h)
 	t.Cleanup(srv.Close)
 	// CLOUD_FACTORY_HOST is the documented override for a deployment whose Factory is
 	// not the sibling of its own domain — a developer box, a staging Factory, and
@@ -114,8 +114,6 @@ func servesForge(t *testing.T, h http.Handler) string {
 	kms.Post("/kms/get",
 		func(_ context.Context, in *client.SecretIn) (*client.Secret, error) {
 			switch in.Ref {
-			case forge.TokenRef:
-				return &client.Secret{Value: []byte("machine")}, nil
 			case forge.HostKeyRef:
 				// The CONFIGURED pin. With it there is no handshake and no first use
 				// to intercept — which is also why these tests need no SSH server.

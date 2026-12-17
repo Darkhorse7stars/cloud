@@ -20,6 +20,7 @@ import (
 	providerpeer "hanzo.ai/cloud/client/provider"
 	sandboxpeer "hanzo.ai/cloud/client/sandbox"
 	"hanzo.ai/cloud/forge"
+	"hanzo.ai/cloud/sdk/forgetest"
 	"hanzo.ai/cloud/sdk/plane"
 	"zap-proto.io/zip"
 )
@@ -91,7 +92,7 @@ func (r *rig) serve(t *testing.T) {
 	t.Helper()
 	t.Setenv("ZIP_RUNTIME_DIR", socketDir(t))
 
-	fg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+	fg := forgetest.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.forgeHits++
@@ -202,8 +203,6 @@ func (r *rig) serve(t *testing.T) {
 	kms := zip.New(zip.Config{AppName: "kms", DisableStartupMessage: true})
 	kms.Post("/kms/get", func(_ context.Context, in *client.SecretIn) (*client.Secret, error) {
 		switch in.Ref {
-		case forge.TokenRef:
-			return &client.Secret{Value: []byte("machine")}, nil
 		case forge.HostKeyRef:
 			return &client.Secret{Value: []byte("git.test ssh-ed25519 AAAAPINNED")}, nil
 		}

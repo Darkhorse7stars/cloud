@@ -52,7 +52,7 @@ import (
 // own credential — the GitHub App installation token minted for this event or
 // for this org (valid for an hour) — or, absent one, anonymously. The FORGE,
 // which this deployment addresses itself, is reached with the deployment's own
-// machine credential, read from KMS per [forge.Source]'s refresh window.
+// IAM identity, minted per [forge.Source]'s refresh window.
 // Both ride an env-injected http.extraHeader and neither is ever written down —
 // which is also why the forge's own push-mirror feature is not used here: it
 // would require handing the forge a long-lived credential for the upstream to

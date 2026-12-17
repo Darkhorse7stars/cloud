@@ -82,7 +82,7 @@ func (f *deskForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.asked = append(f.asked, r.Method+" "+strings.TrimPrefix(r.URL.Path, forge.API)+" as "+r.Header.Get("Sudo"))
 	f.mu.Unlock()
-	if r.Header.Get("Authorization") != "token machine" || r.Header.Get("Sudo") != "" {
+	if r.Header.Get("Authorization") != "Bearer machine" || r.Header.Get("Sudo") != "" {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}

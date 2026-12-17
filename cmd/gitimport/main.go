@@ -77,7 +77,7 @@ func run(ctx context.Context, log *slog.Logger, host string, list bool, repos st
 	blobs := objects.Bucket(object.Default(), bucket)
 	var mu sync.Mutex
 	stores := map[string]*objects.Store{}
-	token := strings.TrimSpace(os.Getenv("FORGE_TOKEN"))
+	token := strings.TrimSpace(os.Getenv("HANZO_TOKEN"))
 	base := strings.TrimSuffix(host, "/")
 	if !strings.Contains(base, "://") {
 		base = "https://" + base

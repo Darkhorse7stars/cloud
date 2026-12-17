@@ -189,33 +189,19 @@ type Client struct {
 
 // New builds a client for the forge at `host` authenticating with `token`.
 //
-// host is a bare host (git.hanzo.ai) or a full origin; token is the machine
-// credential, which the caller reads from KMS. An empty token is not deferred to
-// the first call — a client that cannot authenticate is a configuration error
-// and says so at construction.
+// host is a bare host (git.hanzo.ai) or a full origin; token is the deployment's
+// IAM JWT ([Source]). An empty token is not deferred to the first call — a client
+// that cannot authenticate is a configuration error and says so at construction.
 func New(host, token string) (*Client, error) {
-	host = strings.TrimSpace(host)
-	if host == "" {
-		return nil, errors.New("forge: empty host")
+	u, err := origin(host)
+	if err != nil {
+		return nil, err
 	}
 	if strings.TrimSpace(token) == "" {
 		return nil, ErrNoToken
 	}
-	if !strings.Contains(host, "://") {
-		host = "https://" + host
-	}
-	u, err := url.Parse(host)
-	if err != nil {
-		return nil, fmt.Errorf("forge: bad host: %w", err)
-	}
-	if u.Scheme != "https" && u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1" {
-		// The machine token rides every request. Sending it over cleartext to a
-		// remote host puts it on the wire for anyone on the path; loopback is
-		// exempt so tests and a local forge work without a certificate.
-		return nil, fmt.Errorf("forge: refusing non-https host %q", u.Host)
-	}
 	return &Client{
-		base:  strings.TrimSuffix(u.Scheme+"://"+u.Host, "/") + API,
+		base:  u.String() + API,
 		host:  u.Host,
 		token: strings.TrimSpace(token),
 		// A backstop, not the budget. A caller with a deadline on its context
@@ -225,6 +211,40 @@ func New(host, token string) (*Client, error) {
 		http:  &http.Client{Timeout: 30 * time.Second},
 		repos: newCache[[]Repo](),
 	}, nil
+}
+
+// origin parses host, a bare host or a full origin, into the forge's origin
+// (scheme://host). It is https: the credential rides every request, and sending it
+// over cleartext to a remote host puts it on the wire for anyone on the path;
+// loopback is exempt so tests and a local forge work without a certificate.
+func origin(host string) (*url.URL, error) {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return nil, errors.New("forge: empty host")
+	}
+	if !strings.Contains(host, "://") {
+		host = "https://" + host
+	}
+	u, err := url.Parse(host)
+	if err != nil {
+		return nil, fmt.Errorf("forge: bad host: %w", err)
+	}
+	if u.Scheme != "https" && u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1" {
+		return nil, fmt.Errorf("forge: refusing non-https host %q", u.Host)
+	}
+	return &url.URL{Scheme: u.Scheme, Host: u.Host}, nil
+}
+
+// Resource is the deployment's forge as an RFC 8707 resource indicator: its
+// origin, which IAM writes as the `aud` of a token minted for it. Every token this
+// deployment mints for the forge names it, the client's own ([Source]) and a
+// build's. "" when the forge's host is not one [New] accepts.
+func Resource(domain string) string {
+	u, err := origin(Host(domain))
+	if err != nil {
+		return ""
+	}
+	return u.String()
 }
 
 // Reuse points c at prev's read caches, so REFRESHING THE MACHINE CREDENTIAL
@@ -345,7 +365,7 @@ func (c *Client) open(ctx context.Context, path string, q url.Values, accept str
 	if err != nil {
 		return nil, fmt.Errorf("forge: build request: %w", err)
 	}
-	req.Header.Set("Authorization", authorization(c.token))
+	req.Header.Set("Authorization", "Bearer "+c.token)
 	// Sudo as a HEADER, never as a ?sudo= query parameter. Both work, but a query
 	// parameter lands in access logs and proxy traces, so the actor of every
 	// request would be written into logs the forge and every hop keep. The header
@@ -951,7 +971,7 @@ func (c *Client) send(ctx context.Context, o sendOpts) error {
 	if err != nil {
 		return fmt.Errorf("forge: build request: %w", err)
 	}
-	req.Header.Set("Authorization", authorization(c.token))
+	req.Header.Set("Authorization", "Bearer "+c.token)
 	if !c.machine {
 		req.Header.Set("Sudo", c.actor)
 	}
@@ -1227,5 +1247,5 @@ func (c *Client) Authorization() string {
 	if c.token == "" {
 		return ""
 	}
-	return authorization(c.token)
+	return "Bearer " + c.token
 }

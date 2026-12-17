@@ -32,7 +32,7 @@ func (f *shelfForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	asked := url.URL{Path: strings.TrimPrefix(r.URL.Path, forge.API), RawQuery: r.URL.RawQuery, ForceQuery: true}
 	f.asked = append(f.asked, asked.String()+" as "+r.Header.Get("Sudo"))
 	f.mu.Unlock()
-	if r.Header.Get("Authorization") != "token machine" || r.Header.Get("Sudo") != "" {
+	if r.Header.Get("Authorization") != "Bearer machine" || r.Header.Get("Sudo") != "" {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -291,7 +291,7 @@ func TestConnectedGitHubNamespaceResolvesCanonicalAndLegacyRepos(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := mountApp(t)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("Authorization") != "token machine" {
+			if r.Header.Get("Authorization") != "Bearer machine" {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}

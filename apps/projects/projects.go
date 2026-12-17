@@ -349,7 +349,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		bill:        cloud.NewMeter(deps, hostingProvider),
 		apex:        env.Or("CLOUD_SITES_APEX", "hanzo.app"), // the pretty <slug>.<apex> the sites edge serves.
 		ensureSpace: ensureSpace,                             // wired-by-default Base data space (fail-soft).
-		forge:       &forge.Source{},                         // the credential is read from KMS on first publish, not here.
+		forge:       &forge.Source{},                         // the credential is minted at IAM on first publish, not here.
 		queue:       &queue{},
 		copies:      &pace{pods: b.Coord, rate: copyRate, window: copyWindow},
 		holds:       holdsGitHub,

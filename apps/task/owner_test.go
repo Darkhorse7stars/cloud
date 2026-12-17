@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/internal/sqltest"
+	"hanzo.ai/cloud/sdk/forgetest"
 )
 
 // askedForge records the `owner` of every issues-search and the org of every
@@ -44,7 +45,7 @@ func newAsked(t *testing.T) *askedForge {
 	t.Helper()
 	done := make(chan struct{})
 	f := &askedForge{work: map[string][]map[string]any{}}
-	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.Server = forgetest.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := strings.TrimPrefix(r.URL.Path, "/v1")
 		switch {
 		case strings.HasPrefix(path, "/users/"):
@@ -78,9 +79,8 @@ func newAsked(t *testing.T) *askedForge {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
-	// LIFO: release parked handlers before Close waits on them — a background
-	// inventory refresh can still be in flight when the test ends.
-	t.Cleanup(f.Server.Close)
+	// LIFO: release parked handlers before Close (registered by Serve) waits on
+	// them — a background inventory refresh can still be in flight when the test ends.
 	t.Cleanup(func() { close(done) })
 	return f
 }
@@ -175,7 +175,7 @@ func TestForgeOwner_TranslationDoesNotChangeTheSudoActor(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		var actors []string
 		var mu sync.Mutex
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := forgetest.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			mu.Lock()
 			actors = append(actors, r.Header.Get("Sudo"))
 			mu.Unlock()
@@ -190,7 +190,6 @@ func TestForgeOwner_TranslationDoesNotChangeTheSudoActor(t *testing.T) {
 			w.Header().Set("X-Total-Count", "0")
 			writeJSON(w, []any{})
 		}))
-		t.Cleanup(srv.Close)
 		app := mountAt(t, srv.URL, 10*time.Second)
 
 		if code, raw := asUser(t, app, http.MethodGet, "/v1/task/projects", "hanzo", "alice", nil); code != http.StatusOK {
@@ -256,7 +255,7 @@ func TestForgeProject_ReadsOneRepositoryRatherThanTheInventory(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		var paths []string
 		var mu sync.Mutex
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srv := forgetest.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			p := strings.TrimPrefix(r.URL.Path, "/v1")
 			mu.Lock()
 			paths = append(paths, p)
@@ -271,7 +270,6 @@ func TestForgeProject_ReadsOneRepositoryRatherThanTheInventory(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusNotFound)
 		}))
-		t.Cleanup(srv.Close)
 		app := mountAt(t, srv.URL, 10*time.Second)
 
 		code, raw := asUser(t, app, http.MethodGet, "/v1/task/projects/cloud", "hanzo", "alice", nil)

@@ -26,6 +26,7 @@ import (
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/forgetest"
 	luxlog "github.com/luxfi/log"
 	"zap-proto.io/zip"
 )
@@ -36,7 +37,7 @@ import (
 func wedgedForge(t *testing.T) *httptest.Server {
 	t.Helper()
 	done := make(chan struct{})
-	s := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	s := forgetest.Serve(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 		case <-done:
@@ -68,7 +69,7 @@ func mountAt(t *testing.T, forgeURL string, b time.Duration) *zip.App {
 	sharedKey(t)
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	if err := Use(app, cloud.Deps{
-		KMS: kmsStub{token: "forge-machine-token"},
+		KMS: kmsStub{},
 	}); err != nil {
 		t.Fatalf("Use:  %v", err)
 	}

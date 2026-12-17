@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -23,8 +24,9 @@ import (
 	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/cloud/sdk/secret"
+	"hanzo.ai/cloud/sdk/forgetest"
 	luxlog "github.com/luxfi/log"
+	"golang.org/x/oauth2"
 	"zap-proto.io/zip"
 )
 
@@ -71,8 +73,8 @@ type repo struct {
 
 func newForgery(t *testing.T) *forgery {
 	t.Helper()
-	f := &forgery{repos: map[string]*repo{}, token: "forge-machine-token"}
-	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
+	f := &forgery{repos: map[string]*repo{}, token: forgetest.Token}
+	f.Server = forgetest.Serve(t, http.HandlerFunc(f.serve))
 	t.Cleanup(f.Server.Close)
 	return f
 }
@@ -93,7 +95,7 @@ func (f *forgery) serve(w http.ResponseWriter, r *http.Request) {
 	// A reader with no credential is the world. It sees a repository only while
 	// that repository is public, which is what "closed" has to mean.
 	anon := r.Header.Get("Authorization") == ""
-	if !anon && r.Header.Get("Authorization") != "token "+f.token {
+	if !anon && r.Header.Get("Authorization") != "Bearer "+f.token {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -324,14 +326,12 @@ func (f *forgery) asked() int {
 
 // ── the deployment ───────────────────────────────────────────────────────────
 
-// vault is the deployment's KMS, holding the one forge credential. The client
-// reads it from here and never from a field, an env file or a request.
-type vault struct{ token string }
+// vault is the deployment's KMS. It holds no forge credential: the client mints
+// one for the process's IAM workload identity (forgetest), never reading a field,
+// an env file, a request or a stored secret.
+type vault struct{}
 
 func (v vault) GetSecret(ctx context.Context, ref string) ([]byte, error) {
-	if ref == forge.TokenRef {
-		return []byte(v.token), nil
-	}
 	return testKMS.GetSecret(ctx, ref)
 }
 func (v vault) PutSecret(ctx context.Context, ref string, value []byte) error {
@@ -508,9 +508,10 @@ func (sc *scribe) states(slug string) []string {
 }
 
 // mountShared mounts the projects surface against a stand-in forge and a
-// stand-in git app, exactly as the unified binary does — the credential through
-// KMS, the forge host through the one override a deployment whose forge is not
-// its own sibling uses, and the git app by name over the plane.
+// stand-in git app, exactly as the unified binary does — the credential minted
+// for the process's IAM workload identity, the forge host through the one
+// override a deployment whose forge is not its own sibling uses, and the git app
+// by name over the plane.
 func mountShared(t *testing.T) (*zip.App, *forgery, *scribe) {
 	t.Helper()
 	sc := listen(t)
@@ -520,7 +521,7 @@ func mountShared(t *testing.T) (*zip.App, *forgery, *scribe) {
 	compose(app)
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	if err := Use(app, cloud.Deps{
-		KMS:       vault{token: f.token},
+		KMS:       vault{},
 		MasterKey: testMaster,
 	}); err != nil {
 		t.Fatalf("Use:  %v", err)
@@ -1224,13 +1225,15 @@ func TestAForgeOutageDoesNotFailAProjectWrite(t *testing.T) {
 	})
 }
 
-// A deployment with no KMS — and so no forge credential — publishes nothing, and
-// a project write still succeeds. Nothing is created, so nothing is exposed.
+// A deployment with no workload identity — and so no forge credential — publishes
+// nothing, and a project write still succeeds. Nothing is created, so nothing is
+// exposed.
 func TestNoCredentialPublishesNothing(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 		f := newForgery(t)
 		t.Setenv("CLOUD_FACTORY_HOST", f.URL)
+		t.Setenv("HANZO_SA_TOKEN", filepath.Join(t.TempDir(), "absent"))
 		app := zip.New(zip.Config{Logger: luxlog.New("test")})
 		compose(app)
 		if err := Use(app, cloud.Deps{MasterKey: testMaster, KMS: testKMS}); err != nil {
@@ -1483,8 +1486,9 @@ func TestTheAuditRetriesUntilItLands(t *testing.T) {
 	})
 }
 
-// A deployment with no KMS can never read a forge credential, so the audit says
-// so once and stops rather than retrying against a permanent condition.
+// A process with no KMS is a standalone one with no deployment's forge to audit,
+// so the audit says so once and stops rather than retrying against a permanent
+// condition.
 func TestTheAuditStopsWithoutACredential(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		t.Setenv("CLOUD_DATA_DIR", t.TempDir())
@@ -1711,7 +1715,7 @@ func TestMountStartsTheBootAudit(t *testing.T) {
 		t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 		app := zip.New(zip.Config{Logger: luxlog.New("test")})
 		compose(app)
-		if err := Use(app, cloud.Deps{KMS: vault{token: f.token}, MasterKey: testMaster}); err != nil {
+		if err := Use(app, cloud.Deps{KMS: vault{}, MasterKey: testMaster}); err != nil {
 			t.Fatalf("Use:  %v", err)
 		}
 		t.Cleanup(func() { _ = Shutdown() })
@@ -1752,31 +1756,6 @@ func TestAStepDoesNotOutliveItsService(t *testing.T) {
 	}
 }
 
-type absentVault struct {
-	mu    sync.Mutex
-	reads int
-	token string
-}
-
-func (v *absentVault) GetSecret(_ context.Context, ref string) ([]byte, error) {
-	if ref == forge.TokenRef {
-		v.mu.Lock()
-		v.reads++
-		tok := v.token
-		v.mu.Unlock()
-		if tok == "" {
-			return nil, secret.ErrNone
-		}
-		return []byte(tok), nil
-	}
-	return nil, secret.ErrNone
-}
-func (v *absentVault) PutSecret(context.Context, string, []byte) error { return nil }
-func (v *absentVault) DeleteSecret(context.Context, string) error      { return nil }
-func (v *absentVault) Sign(context.Context, string, []byte) ([]byte, error) {
-	return nil, errors.New("not signed here")
-}
-
 type syncBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -1794,21 +1773,39 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// A local or dev Cloud has no FORGE_TRACKER_TOKEN in KMS. The visibility audit
-// must log once at info (zero warnings), skip tight 5s/10s/20s/40s retry loops,
-// and recover automatically once a token is added.
-func TestTheAuditSkipsAbsentForgeTokenWithoutWarningSpam(t *testing.T) {
+// A local or dev Cloud has no workload identity. The visibility audit must log
+// once at info (zero warnings), skip tight 5s/10s/20s/40s retry loops, and
+// recover automatically once an identity is projected.
+func TestTheAuditSkipsAnAbsentWorkloadIdentityWithoutWarningSpam(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		_, f, _ := mountShared(t)
+		assertion := os.Getenv("HANZO_SA_TOKEN")
+		projected, err := os.ReadFile(assertion)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(assertion); err != nil {
+			t.Fatal(err)
+		}
 		// Work on an isolated service copy so we do not race with Use()'s boot audit.
+		var mu sync.Mutex
+		mints := 0
 		sCopy := *mounted
 		sCopy.State = state{
 			store: mounted.State.store,
-			forge: &forge.Source{},
+			// The stand's mint, counted: no projected assertion is no identity,
+			// and one projected is exchanged for the stand's token.
+			forge: &forge.Source{WorkloadToken: func(context.Context, string, string) (*oauth2.Token, error) {
+				mu.Lock()
+				mints++
+				mu.Unlock()
+				if _, err := os.ReadFile(assertion); err != nil {
+					return nil, err
+				}
+				return &oauth2.Token{AccessToken: forgetest.Token, Expiry: time.Now().Add(time.Hour)}, nil
+			}},
 		}
-
-		av := &absentVault{}
-		sCopy.KMS = av
+		sCopy.KMS = vault{}
 
 		var logBuf syncBuffer
 		sCopy.Log = luxlog.New("test").Output(&logBuf)
@@ -1816,8 +1813,8 @@ func TestTheAuditSkipsAbsentForgeTokenWithoutWarningSpam(t *testing.T) {
 		askedBefore := f.asked()
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		// Short pause (5ms) vs long repeatPeriod (80ms) proves absent token jumps
-		// straight to repeatPeriod instead of spinning on firstPause.
+		// Short pause (5ms) vs long repeatPeriod (80ms) proves an absent identity
+		// jumps straight to repeatPeriod instead of spinning on firstPause.
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
@@ -1825,28 +1822,28 @@ func TestTheAuditSkipsAbsentForgeTokenWithoutWarningSpam(t *testing.T) {
 		}()
 
 		time.Sleep(55 * time.Millisecond)
-		av.mu.Lock()
-		readsEarly := av.reads
-		av.mu.Unlock()
-		if readsEarly != 1 {
-			t.Fatalf("KMS reads in first 55ms = %d, want 1 (must back off to repeatPeriod instead of tight retry)", readsEarly)
+		mu.Lock()
+		early := mints
+		mu.Unlock()
+		if early != 1 {
+			t.Fatalf("mints in first 55ms = %d, want 1 (must back off to repeatPeriod instead of tight retry)", early)
 		}
 
 		// Wait for a second repeatPeriod tick while still absent: still only 1 info log, 0 warnings.
 		time.Sleep(60 * time.Millisecond)
 		logs := logBuf.String()
 		if strings.Contains(strings.ToLower(logs), `"level":"warn"`) || strings.Contains(logs, "visibility audit did not run") {
-			t.Fatalf("absent forge token emitted warning spam:\n%s", logs)
+			t.Fatalf("an absent workload identity emitted warning spam:\n%s", logs)
 		}
-		if got := strings.Count(logs, "forge token not configured"); got != 1 {
-			t.Fatalf("expected exactly 1 'forge token not configured' info log across ticks, got %d:\n%s", got, logs)
+		if got := strings.Count(logs, "no workload identity for the forge"); got != 1 {
+			t.Fatalf("expected exactly 1 'no workload identity for the forge' info log across ticks, got %d:\n%s", got, logs)
 		}
 
-		// Supply the token and verify the audit recovers on the next recheck.
-		av.mu.Lock()
-		av.token = f.token
-		av.mu.Unlock()
-		settled(t, "visibility audit to recover once forge token is present", func() bool { return f.asked() > askedBefore })
+		// Project the identity and verify the audit recovers on the next recheck.
+		if err := os.WriteFile(assertion, projected, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		settled(t, "visibility audit to recover once the workload identity is projected", func() bool { return f.asked() > askedBefore })
 
 		cancel()
 		<-done

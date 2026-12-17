@@ -29,6 +29,7 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/coord/coordtest"
+	"hanzo.ai/cloud/sdk/forgetest"
 	luxlog "github.com/luxfi/log"
 	"zap-proto.io/zip"
 )
@@ -60,14 +61,14 @@ type runKey struct {
 
 func newWorkshop(t *testing.T) *workshop {
 	t.Helper()
-	w := &workshop{token: "forge-machine-token", orgs: map[string]string{}, repos: map[string]*shed{}}
-	w.Server = httptest.NewServer(http.HandlerFunc(w.serve))
+	w := &workshop{token: forgetest.Token, orgs: map[string]string{}, repos: map[string]*shed{}}
+	w.Server = forgetest.Serve(t, http.HandlerFunc(w.serve))
 	t.Cleanup(w.Server.Close)
 	return w
 }
 
 func (w *workshop) serve(rw http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Authorization") != "token "+w.token {
+	if r.Header.Get("Authorization") != "Bearer "+w.token {
 		rw.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -249,9 +250,9 @@ func (w *workshop) touched(owner string) []string {
 	return out
 }
 
-// mountForking mounts the projects surface beside the stand-in forge, holding
-// its machine credential in KMS, with the git app listening so a new project's
-// catalogue copy settles.
+// mountForking mounts the projects surface beside the stand-in forge, reached as
+// the process's IAM workload identity, with the git app listening so a new
+// project's catalogue copy settles.
 func mountForking(t *testing.T) (*zip.App, *workshop) {
 	t.Helper()
 	listen(t)
@@ -263,7 +264,7 @@ func mountForking(t *testing.T) (*zip.App, *workshop) {
 	// The pace is the deployment's, kept in the process's Coord: a test gets one of its
 	// own, or the copies an earlier test took would be counted against this one.
 	coordtest.Default(t, coord.Alone())
-	if err := Use(app, cloud.Deps{KMS: vault{token: w.token}, MasterKey: testMaster}); err != nil {
+	if err := Use(app, cloud.Deps{KMS: vault{}, MasterKey: testMaster}); err != nil {
 		t.Fatalf("Use:  %v", err)
 	}
 	t.Cleanup(func() { _ = Shutdown() })

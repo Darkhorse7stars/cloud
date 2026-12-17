@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -529,7 +531,7 @@ func TestTheForgeQueueIsServedAPoolAtATime(t *testing.T) {
 	}
 }
 
-func TestDrainDoesNotSpamWarningsWhenForgeTokenIsUnconfigured(t *testing.T) {
+func TestDrainDoesNotSpamWarningsWhenThereIsNoWorkloadIdentity(t *testing.T) {
 	t.Setenv("ZIP_RUNTIME_DIR", kit.Sockets(t))
 	t.Setenv("GITHUB_APP_ID", "")
 	t.Setenv("GITHUB_APP_PRIVATE_KEY", "")
@@ -543,77 +545,62 @@ func TestDrainDoesNotSpamWarningsWhenForgeTokenIsUnconfigured(t *testing.T) {
 		forgeAbsentUntil.Store(0)
 	})
 
-	var outage sync.Mutex
-	failWithOutage := false
-	reads := 0
-	kmsApp := zip.New(zip.Config{AppName: "kms"})
-	kmsApp.Post("/kms/get", func(_ context.Context, _ *client.SecretIn) (*client.Secret, error) {
-		outage.Lock()
-		reads++
-		broken := failWithOutage
-		outage.Unlock()
-		if broken {
-			return nil, zip.Errorf(http.StatusInternalServerError, "kms.get: store unavailable")
-		}
-		return nil, zip.ErrNotFound("kms.get: no such secret")
-	}, zip.WithOperationID(client.KMSGet))
-	go func() { _ = kmsApp.Listen(zip.SocketPath("kms")) }()
-	t.Cleanup(func() { _ = kmsApp.Shutdown() })
-	for range 200 {
-		if c, err := net.Dial("unix", zip.SocketPath("kms")); err == nil {
-			_ = c.Close()
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	// No projected assertion, as on a local or dev Cloud. IAM answers 500 to
+	// anything that does reach it, which only the outage case below does.
+	iam := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "iam unavailable", http.StatusInternalServerError)
+	}))
+	t.Cleanup(iam.Close)
+	assertion := filepath.Join(t.TempDir(), "token")
+	t.Setenv("HANZO_SA_TOKEN", assertion)
+	t.Setenv("HANZO_IAM_URL", iam.URL)
+	t.Setenv("HANZO_IAM_ISSUER", iam.URL)
+	t.Setenv("CLOUD_FACTORY_HOST", iam.URL)
+	dials := 0
+	dial := forgeDial
+	forgeDial = func(ctx context.Context) (*forge.Client, error) { dials++; return dial(ctx) }
+	t.Cleanup(func() { forgeDial = dial })
 
 	var buf bytes.Buffer
 	s := jobService(t)
 	s.Log = luxlog.New("test").Output(&buf)
 	ctx := context.Background()
 
-	// Five ticks with FORGE_TRACKER_TOKEN@prod absent in local KMS: zero warnings, at most one info.
+	// Five ticks with no workload identity: zero warnings, at most one info.
 	for range 5 {
 		drain(s, ctx, false)
 	}
 	logs := buf.String()
 	if strings.Contains(strings.ToLower(logs), `"level":"warn"`) || strings.Contains(logs, "no forge client") {
-		t.Fatalf("missing forge secret emitted warnings:\n%s", logs)
+		t.Fatalf("an absent workload identity emitted warnings:\n%s", logs)
 	}
-	if got := strings.Count(logs, "forge token not configured"); got != 1 {
-		t.Fatalf("expected exactly 1 'forge token not configured' info log across 5 ticks, got %d:\n%s", got, logs)
+	if got := strings.Count(logs, "no workload identity for the forge"); got != 1 {
+		t.Fatalf("expected exactly 1 'no workload identity for the forge' info log across 5 ticks, got %d:\n%s", got, logs)
 	}
 	if !strings.Contains(logs, "local or dev Cloud") {
-		t.Fatalf("the skip must say a local or dev Cloud has no forge token, got:\n%s", logs)
+		t.Fatalf("the skip must say a local or dev Cloud has no workload identity, got:\n%s", logs)
 	}
-	// KMS answered that it holds no token: the next ticks do not ask it again.
-	outage.Lock()
-	got := reads
-	outage.Unlock()
-	if got != 1 {
-		t.Fatalf("5 ticks with no forge token read KMS %d times, want 1 until the recheck window passes", got)
+	if dials != 1 {
+		t.Fatalf("5 ticks with no workload identity dialled the forge %d times, want 1 until the recheck window passes", dials)
 	}
 
-	// Once the window passes, the next tick asks KMS again.
+	// Once the window passes, the next tick tries again.
 	forgeAbsentUntil.Store(0)
 	drain(s, ctx, false)
-	outage.Lock()
-	got = reads
-	outage.Unlock()
-	if got != 2 {
-		t.Fatalf("a tick after the recheck window read KMS %d times in all, want 2", got)
+	if dials != 2 {
+		t.Fatalf("a tick after the recheck window dialled %d times in all, want 2", dials)
 	}
 
-	// A genuine transient KMS error must still emit a warning.
+	// An identity IAM cannot exchange is a fault, not an absence: it warns.
+	if err := os.WriteFile(assertion, []byte("projected.assertion"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	buf.Reset()
 	forgeAbsentUntil.Store(0)
-	outage.Lock()
-	failWithOutage = true
-	outage.Unlock()
 	drain(s, ctx, false)
 	logs = buf.String()
 	if !strings.Contains(logs, "runner queue: no forge client") {
-		t.Fatalf("transient KMS outage must warn 'runner queue: no forge client', got:\n%s", logs)
+		t.Fatalf("an IAM outage must warn 'runner queue: no forge client', got:\n%s", logs)
 	}
 }
 

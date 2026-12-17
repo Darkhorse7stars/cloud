@@ -282,30 +282,10 @@ twice, real money, whenever a retry landed on another pod or after a deploy.
   `finance/refund_hook_test.go`, `finance/returned_hook_test.go`, `park_pass_test.go` (Red's third),
   `plugin/agent/coding_test.go`.
 
-## Factory native IAM credential cutover (staged)
+## The forge credential
 
-`forge.Source` supports `CLOUD_FORGE_AUTH_MODE=auto|iam|legacy` (legacy is the
-pre-cutover default). `auto` accepts the existing KMS credential only while
-`GET /v1/identity-authority` explicitly answers 404; after observing native IAM
-it never downgrades. `iam` never reads the legacy credential. The native source
-uses `secret.WorkloadToken` to exchange the pod's projected ServiceAccount
-assertion, bounds reuse by the token expiry, and verifies `authority == "hanzo-iam"`,
-a trusted issuer, and the active admin account on Factory. No client secret is introduced.
-
-Image and artifact builds opt in separately with `CLOUD_FACTORY_BUILD_AUTH=iam`
-and `CLOUD_FACTORY_TOKEN_IMAGE` pinned by digest to the multi-arch index of
-`cmd/mint` (`cloud secret token` and nothing else, so an init container runs on
-a node of either architecture). Optionally set `CLOUD_FACTORY_BUILD_SA` to select
-a workload ServiceAccount (otherwise the pod uses its namespace default). Only the
-`factory-identity` init container mounts the projected assertion and writes the
-short-lived native Hanzo IAM JWT to `/run/hanzo/factory/token` on tmpfs. Customer
-builds receive neither identity. No Secrets API write permission is added. Existing
-legacy Secrets are not referenced on the native build path.
-
-Do not activate these flags or roll the IAM-only Forge image before GitOps
-registers the exact workload identities, their linked active Forge accounts,
-issuer/audience projection and read-only account admission, and verifies a fresh
-native build. IAM registrations and deployment policy remain reviewed in universe.
+The deployment reaches its forge as its own Hanzo IAM identity and nothing else; the contract, and
+what IAM and the forge must grant it, is `forge/LLM.md`.
 
 ## A run's pull request: draft, assignees, reviewers, and its title (2026-11-16)
 

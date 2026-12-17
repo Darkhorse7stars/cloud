@@ -101,7 +101,7 @@ func newStub(t *testing.T) *forgeStub {
 	mux.HandleFunc("/v1/", func(w http.ResponseWriter, r *http.Request) {
 		s.got.add(r)
 
-		if r.Header.Get("Authorization") != "token "+s.token {
+		if r.Header.Get("Authorization") != "Bearer "+s.token {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -427,7 +427,7 @@ func TestWire_CredentialAndActorAreSentCorrectly(t *testing.T) {
 		t.Fatal("no request reached the forge")
 	}
 	r := reqs[0]
-	if got := r.Header.Get("Authorization"); got != "token "+s.token {
+	if got := r.Header.Get("Authorization"); got != "Bearer "+s.token {
 		t.Fatalf("Authorization = %q, want the machine token", got)
 	}
 	if got := r.Header.Get("Sudo"); got != "alice" {
@@ -711,7 +711,7 @@ func TestWrites_AreAttributedToTheActor(t *testing.T) {
 		if r.Header.Get("Sudo") != "alice" {
 			t.Fatalf("%s %s carried Sudo=%q, want alice", r.Method, r.URL.Path, r.Header.Get("Sudo"))
 		}
-		if r.Header.Get("Authorization") != "token "+s.token {
+		if r.Header.Get("Authorization") != "Bearer "+s.token {
 			t.Fatalf("%s %s did not carry the machine credential", r.Method, r.URL.Path)
 		}
 	}

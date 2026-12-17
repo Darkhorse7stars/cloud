@@ -6,11 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/forgetest"
 	"hanzo.ai/cloud/sdk/secret"
 	luxlog "github.com/luxfi/log"
 	"zap-proto.io/zip"
@@ -35,7 +35,7 @@ func (refKMS) Sign(context.Context, string, []byte) ([]byte, error) {
 // whose forge mints a registration token and whose launcher answers launch.
 func deliverQueued(t *testing.T, launch func(context.Context, cloud.JobEvent) (string, error)) (int, map[string]any) {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := forgetest.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == forge.API+"/orgs/hanzoai/actions/runners/registration-token" {
 			_, _ = w.Write([]byte(`{"token":"reg"}`))
 			return
@@ -49,7 +49,7 @@ func deliverQueued(t *testing.T, launch func(context.Context, cloud.JobEvent) (s
 	cloud.RegisterRunner(launch)
 	t.Cleanup(func() { cloud.RegisterRunner(nil) })
 
-	s := &cloud.Service[state]{Log: luxlog.New("test"), State: state{kms: refKMS{forge.WebhookRef: "s3cret", forge.TokenRef: "machine"}}}
+	s := &cloud.Service[state]{Log: luxlog.New("test"), State: state{kms: refKMS{forge.WebhookRef: "s3cret"}}}
 	app := zip.New(zip.Config{Logger: luxlog.New("test")})
 	app.Raw(http.MethodPost, forgeWebhookPath, cloud.Terminal(cloud.Handle(s, forgeWebhook)))
 	resp := forgePost(t, app, "s3cret", jobBody(t, "queued", "hanzoai"))

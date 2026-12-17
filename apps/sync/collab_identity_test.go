@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"hanzo.ai/cloud/sdk/forgetest"
 )
 
 // collab_identity_test.go proves who the collab sync is on the platform's forge:
@@ -32,26 +34,23 @@ func (s *seen) list() []string {
 func forgeAPI(t *testing.T) (*httptest.Server, *seen) {
 	t.Helper()
 	rec := &seen{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := forgetest.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec.mu.Lock()
 		rec.reqs = append(rec.reqs, r.Header.Get("Authorization")+" "+r.URL.Path)
 		rec.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte("[]"))
 	}))
-	t.Cleanup(srv.Close)
 	return srv, rec
 }
 
 // platform mounts the app against a stand-in forge at the deployment's forge host,
-// with a token in the environment and one on the event that must both go unused.
+// with a token on the event that must go unused.
 func platform(t *testing.T) *seen {
 	t.Helper()
 	srv, rec := forgeAPI(t)
 	mountForge(t)
 	t.Setenv("CLOUD_FACTORY_HOST", srv.URL)
-	t.Setenv("FORGE_TOKEN", "env-forge-token")
-	t.Setenv("HANZO_FORGE_TOKEN", "env-hanzo-forge-token")
 	return rec
 }
 
@@ -70,8 +69,8 @@ func TestForgeCollabCallsAsTheDeployment(t *testing.T) {
 		}
 	}
 	want := []string{
-		"token " + forgeToken + " /v1/repos/hanzoai/widgets/issues",
-		"token " + forgeToken + " /v1/repos/hanzo-apps/widgets/issues",
+		"Bearer " + forgeToken + " /v1/repos/hanzoai/widgets/issues",
+		"Bearer " + forgeToken + " /v1/repos/hanzo-apps/widgets/issues",
 	}
 	if got := rec.list(); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("the forge saw\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -144,7 +143,7 @@ func TestForgeCollabRefusesLocatorEdges(t *testing.T) {
 	if _, err := c.ListIssues(ctx, repo); err != nil {
 		t.Fatalf("ListIssues: %v", err)
 	}
-	if got, want := rec.list(), []string{"token " + forgeToken + " /v1/repos/HANZOAI/widgets/issues"}; strings.Join(got, "\n") != strings.Join(want, "\n") {
+	if got, want := rec.list(), []string{"Bearer " + forgeToken + " /v1/repos/HANZOAI/widgets/issues"}; strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("the forge saw %q, want %q", got, want)
 	}
 }

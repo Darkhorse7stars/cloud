@@ -174,7 +174,7 @@ func newGateWorld(t *testing.T) *gateWorld {
 		out := func(v any) { rw.Header().Set("Content-Type", "application/json"); _ = json.NewEncoder(rw).Encode(v) }
 		p := strings.TrimPrefix(r.URL.Path, forge.API)
 		switch {
-		case r.Header.Get("Authorization") != "token tok":
+		case r.Header.Get("Authorization") != "Bearer tok":
 			http.Error(rw, "no", http.StatusUnauthorized)
 		case p == "/repos/hanzo-inc/cloud":
 			out(map[string]any{"name": "cloud", "mirror": w.mirror, "has_actions": w.actions})

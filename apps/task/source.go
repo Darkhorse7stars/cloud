@@ -335,12 +335,11 @@ func (o ops) answer(err error) error {
 			o.s.State.forge.Invalidate()
 			// CARRY THE ERROR. The forge answers 401 and 403 to different problems
 			// and the client folds both into this one string, so the status code in
-			// it is the only thing that separates "the token is revoked" — re-mint
-			// and write the ref — from "the token is fine and its account may not
-			// Sudo", which no rotation ever fixes. Dropping it left an operator with
-			// a message that named a secret and could not say what was wrong with
-			// it. The error carries a path and a code, never the credential.
-			o.s.Log.Error("forge rejected the machine credential", "ref", forge.TokenRef, "err", err)
+			// it is the only thing that separates "the identity is not accepted" —
+			// IAM's grant or the forge's account for it — from "the token is fine and
+			// its account may not Sudo", which no re-mint ever fixes. The error
+			// carries a path and a code, never the credential.
+			o.s.Log.Error("forge rejected the machine credential", "err", err)
 			return zip.Errorf(http.StatusServiceUnavailable, "forge unavailable")
 		}
 		o.s.Log.Error("forge read failed", "err", err)

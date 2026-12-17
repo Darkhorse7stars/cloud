@@ -29,26 +29,30 @@ func (k admitting) GetSecret(ctx context.Context, ref string) ([]byte, error) {
 	if ref == HostKeyRef {
 		return []byte("git.test ssh-ed25519 AAAAPINNED"), nil
 	}
-	return []byte("machine"), nil
+	return nil, errors.New("not found")
 }
 
-// THE CREDENTIAL IS READ AS THE PLATFORM, WHOEVER ASKED. A tenant's request that
-// finds the held client stale must not be the org the read acts for — that made
-// the forge reachable only for the platform org, and every other org's coding
-// run failed before it had an actor. Both ways a tenant reaches here are covered:
+// THE PIN IS READ AS THE PLATFORM, WHOEVER ASKED. A tenant's request that finds
+// the held client stale must not be the org the read acts for — that would leave
+// every other org's client unpinned. Both ways a tenant reaches here are covered:
 // a context that states it, and a request whose identity names it, which
 // outranks anything stated on its context.
-func TestClient_ReadsTheCredentialAsThePlatform(t *testing.T) {
+func TestClient_ReadsThePinAsThePlatform(t *testing.T) {
+	f := standForge(t, 3600, nil, nil)
 	var acted []string
 	kms := admitting{&acted}
 
-	if _, err := (&Source{Host: "forge.test"}).Client(plane.For(t.Context(), "rt-verify"), kms, "api.hanzo.ai"); err != nil {
+	s := &Source{Host: f.srv.URL}
+	if _, err := s.Client(plane.For(t.Context(), "rt-verify"), kms, "api.hanzo.ai"); err != nil {
 		t.Fatalf("stated tenant: %v", err)
+	}
+	if ok, why := s.Pinned(); !ok {
+		t.Fatalf("stated tenant: pin not read: %s", why)
 	}
 
 	app := zip.New(zip.Config{DisableStartupMessage: true})
 	app.Post("/probe", func(ctx context.Context, _ *struct{}) (*struct{ Pinned bool }, error) {
-		s := &Source{Host: "forge.test"}
+		s := &Source{Host: f.srv.URL}
 		if _, err := s.Client(ctx, kms, "api.hanzo.ai"); err != nil {
 			return nil, err
 		}
@@ -63,8 +67,8 @@ func TestClient_ReadsTheCredentialAsThePlatform(t *testing.T) {
 		t.Fatalf("request from a tenant: status %v err %v", resp.StatusCode, err)
 	}
 
-	if want := []string{"hanzo", "hanzo", "hanzo", "hanzo"}; strings.Join(acted, ",") != strings.Join(want, ",") {
-		t.Fatalf("reads acted for %v, want the platform org for the token and the pin both times", acted)
+	if want := []string{"hanzo", "hanzo"}; strings.Join(acted, ",") != strings.Join(want, ",") {
+		t.Fatalf("reads acted for %v, want the platform org for the pin both times", acted)
 	}
 }
 
@@ -77,20 +81,26 @@ func (blocking) GetSecret(ctx context.Context, _ string) ([]byte, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-time.After(10 * time.Second):
-		return []byte("machine"), nil
+		return []byte("git.test ssh-ed25519 AAAAPINNED"), nil
 	}
 }
 
 // The read is still the caller's to bound: a caller that goes away takes the
-// read with it rather than holding the source's lock for the store's timeout.
+// read with it rather than holding the source's lock for the store's timeout,
+// and leaves no client held whose pin it cut short.
 func TestClient_ReadStopsWithItsCaller(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	f := standForge(t, 3600, nil, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	if _, err := (&Source{Host: "forge.test"}).Client(ctx, blocking{}, "api.hanzo.ai"); err == nil {
+	s := &Source{Host: f.srv.URL}
+	if _, err := s.Client(ctx, blocking{}, "api.hanzo.ai"); err == nil {
 		t.Fatal("a caller that went away was handed a client")
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Fatalf("the read outlived its caller by %v", d)
+	}
+	if s.c != nil {
+		t.Fatal("a client whose pin read was cut short is held for the next caller")
 	}
 }

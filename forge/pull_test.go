@@ -32,7 +32,7 @@ func newPullForge(t *testing.T) *pullForge {
 	t.Helper()
 	f := &pullForge{open: map[string]string{}, forks: map[string]string{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "token machine" {
+		if r.Header.Get("Authorization") != "Bearer machine" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}

@@ -19,7 +19,7 @@ func queue(t *testing.T, n int, jobURL func(id int) string) (*Client, *[]url.Val
 	t.Helper()
 	var asked []url.Values
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != API+"/admin/actions/jobs" || r.Header.Get("Authorization") != "token tok" || r.Header.Get("Sudo") != "" {
+		if r.URL.Path != API+"/admin/actions/jobs" || r.Header.Get("Authorization") != "Bearer tok" || r.Header.Get("Sudo") != "" {
 			http.Error(w, "not the machine reading the site queue", http.StatusBadRequest)
 			return
 		}

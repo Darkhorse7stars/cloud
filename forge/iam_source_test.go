@@ -11,60 +11,94 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"hanzo.ai/cloud/secret"
 )
 
-type nativeKMS struct {
-	issuer      string
-	legacyReads int
-}
+const machineJWT = "eyTest.e30.signature"
 
-func (k *nativeKMS) GetSecret(_ context.Context, ref string) ([]byte, error) {
-	switch ref {
-	case TokenRef:
-		k.legacyReads++
-		return []byte("legacy-token"), nil
-	case HostKeyRef:
+// pinOnly is a store that holds the forge's host key and nothing else: the
+// credential is never a KMS value, so any other read is a test failure.
+type pinOnly struct{ reads atomic.Int32 }
+
+func (k *pinOnly) GetSecret(_ context.Context, ref string) ([]byte, error) {
+	k.reads.Add(1)
+	if ref == HostKeyRef {
 		return []byte("forge.test ssh-ed25519 AAAAPINNED"), nil
-	default:
-		return nil, errors.New("not found")
 	}
+	return nil, errors.New("the forge credential is not a stored secret: " + ref)
 }
 
-func TestSourceNativeIAMUsesExpiringBearerAndCachesOnlyInsideLifetime(t *testing.T) {
-	t.Setenv("CLOUD_FORGE_AUTH_MODE", "iam")
-	var issuer string
-	var minted atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/v1/identity-authority":
-			_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": issuer})
-		case "/v1/iam/oauth/token":
+// stood is one forge and the IAM issuing for it, on one test server.
+type stood struct {
+	srv      *httptest.Server
+	minted   atomic.Int32
+	asked    atomic.Value // the scope the last mint asked for
+	resource atomic.Value // the resource (aud) the last mint named
+	userHits atomic.Int32
+}
 
+// standForge serves a forge's identity authority and an IAM workload grant that
+// grants the scope asked. authority answers /v1/identity-authority; nil is the
+// native answer for the server's own issuer, required to carry the minted bearer.
+func standForge(t *testing.T, ttl int, authority http.HandlerFunc, api http.HandlerFunc) *stood {
+	t.Helper()
+	f := &stood{}
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/iam/oauth/token":
 			_ = r.ParseForm()
 			if r.Form.Get("grant_type") != "urn:ietf:params:oauth:grant-type:jwt-bearer" || r.Form.Get("assertion") != "projected.assertion" {
 				http.Error(w, "bad client", 401)
 				return
 			}
-			minted.Add(1)
+			f.minted.Add(1)
+			f.asked.Store(r.Form.Get("scope"))
+			f.resource.Store(r.Form.Get("resource"))
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "eyTest.e30.signature", "token_type": "Bearer", "expires_in": 120})
-		case "/v1/user":
-			_ = json.NewEncoder(w).Encode(map[string]any{"is_admin": true})
-		case "/v1/repos/hanzoai/test":
-			if r.Header.Get("Authorization") != "Bearer eyTest.e30.signature" {
-				http.Error(w, "not a native bearer", 401)
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": machineJWT, "token_type": "Bearer", "expires_in": ttl, "scope": r.Form.Get("scope")})
+		case "/v1/identity-authority":
+			if authority != nil {
+				authority(w, r)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"name": "test", "full_name": "hanzoai/test"})
+			if r.Header.Get("Authorization") != "Bearer "+machineJWT {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"message":"Only signed in user is allowed to call APIs."}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": f.srv.URL})
+		case "/v1/user":
+			f.userHits.Add(1)
+			http.Error(w, "not asked", http.StatusTeapot)
 		default:
+			if api != nil {
+				api(w, r)
+				return
+			}
 			http.NotFound(w, r)
 		}
 	}))
-	defer server.Close()
-	issuer = server.URL
-	nativeWorkload(t, issuer)
-	kms := &nativeKMS{issuer: issuer}
-	source := &Source{Host: server.URL}
+	t.Cleanup(f.srv.Close)
+	nativeWorkload(t, f.srv.URL)
+	return f
+}
+
+// THE CREDENTIAL IS THE DEPLOYMENT'S IAM IDENTITY, AS A BEARER, FOR ITS LIFETIME.
+// One mint serves calls inside the token's life, the mint asks for the forge
+// scope with the forge's origin as the token's audience, nothing is read from KMS
+// but the pin, and the forge is never asked who the token is: what it may do is
+// the forge's to enforce on each call.
+func TestSourceMintsTheIAMBearerWithTheForgeScopeAndCachesInsideItsLifetime(t *testing.T) {
+	f := standForge(t, 120, nil, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/repos/hanzoai/test" || r.Header.Get("Authorization") != "Bearer "+machineJWT {
+			http.Error(w, "not a native bearer", 401)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"name": "test", "full_name": "hanzoai/test"})
+	})
+	kms := &pinOnly{}
+	source := &Source{Host: f.srv.URL}
 	for range 2 {
 		c, err := source.Client(t.Context(), kms, "api.hanzo.ai")
 		if err != nil {
@@ -74,143 +108,99 @@ func TestSourceNativeIAMUsesExpiringBearerAndCachesOnlyInsideLifetime(t *testing
 			t.Fatal(err)
 		}
 	}
-	if minted.Load() != 1 || kms.legacyReads != 0 || source.window > 90*time.Second || !source.iamSeen {
-		t.Fatalf("minted=%d legacy=%d ttl=%s native=%v", minted.Load(), kms.legacyReads, source.window, source.iamSeen)
+	if f.minted.Load() != 1 || source.window > 90*time.Second {
+		t.Fatalf("minted=%d ttl=%s", f.minted.Load(), source.window)
+	}
+	if got := f.asked.Load(); got != Scope {
+		t.Fatalf("scope asked = %q, want %q", got, Scope)
+	}
+	for _, s := range strings.Fields(Scope) {
+		if s == "all" || s == "read:admin" {
+			t.Fatalf("Scope asks %q: the client names each scope it uses, and admin is write:admin", s)
+		}
+	}
+	if got := f.resource.Load(); got != f.srv.URL {
+		t.Fatalf("resource asked = %q, want the forge's origin %q", got, f.srv.URL)
+	}
+	if kms.reads.Load() != 1 {
+		t.Fatalf("KMS reads = %d, want the pin alone", kms.reads.Load())
+	}
+	if f.userHits.Load() != 0 {
+		t.Fatal("the forge was asked about the machine account instead of enforcing the token's scope")
+	}
+	if ok, why := source.Pinned(); !ok {
+		t.Fatalf("pin not configured: %s", why)
 	}
 }
 
-func TestSourceCutoverNeverDowngradesAfterIAMAndStrictModeNeverReadsLegacy(t *testing.T) {
-	var ready atomic.Bool
+// A FORGE THAT DOES NOT ANSWER AS IAM IS AN ERROR, NEVER A REASON TO PRESENT
+// ANOTHER CREDENTIAL. 404 (no native authority), a 5xx, a foreign authority, a
+// mismatched issuer and a refused identity all fail, and none reads a stored
+// token or leaks what the forge said.
+func TestSourceRefusesEveryForgeThatIsNotNativeIAM(t *testing.T) {
 	var issuer string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/identity-authority" {
-			if !ready.Load() {
-				http.NotFound(w, r)
-				return
+	for name, c := range map[string]struct {
+		answer http.HandlerFunc
+		reject bool
+	}{
+		"no native authority": {answer: func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) }},
+		"server error":        {answer: func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "secret-value-never-logged", 500) }},
+		"another authority": {answer: func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"authority": "gitea", "issuer": issuer})
+		}},
+		"another issuer": {answer: func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": "https://elsewhere.example"})
+		}},
+		"identity refused": {answer: func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "secret-value-never-logged", 401) }, reject: true},
+		"identity forbidden": {answer: func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "secret-value-never-logged", 403)
+		}, reject: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := standForge(t, 3600, c.answer, nil)
+			issuer = f.srv.URL
+			kms := &pinOnly{}
+			_, err := (&Source{Host: f.srv.URL}).Client(t.Context(), kms, "api.hanzo.ai")
+			if err == nil || strings.Contains(err.Error(), "secret-value-never-logged") || strings.Contains(err.Error(), machineJWT) {
+				t.Fatalf("a forge that is not native IAM was accepted or leaked: %v", err)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": issuer})
-			return
-		}
-		if r.URL.Path == "/v1/iam/oauth/token" {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "eyTest.e30.signature", "token_type": "Bearer", "expires_in": 3600})
-			return
-		}
-		if r.URL.Path == "/v1/user" {
-			_ = json.NewEncoder(w).Encode(map[string]any{"is_admin": true})
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	defer server.Close()
-	issuer = server.URL
-	nativeWorkload(t, issuer)
-	kms := &nativeKMS{issuer: issuer}
-	source := &Source{Host: server.URL}
-	t.Setenv("CLOUD_FORGE_AUTH_MODE", "auto")
-	if _, err := source.Client(t.Context(), kms, "api.hanzo.ai"); err != nil {
-		t.Fatal(err)
-	}
-	if kms.legacyReads != 1 || source.window > 5*time.Second {
-		t.Fatal("pre-cutover legacy was not bounded")
-	}
-	ready.Store(true)
-	source.when = time.Now().Add(-fresh)
-	if _, err := source.Client(t.Context(), kms, "api.hanzo.ai"); err != nil {
-		t.Fatal(err)
-	}
-	ready.Store(false)
-	source.when = time.Now().Add(-fresh)
-	if _, err := source.Client(t.Context(), kms, "api.hanzo.ai"); err == nil {
-		t.Fatal("a native source downgraded")
-	}
-	t.Setenv("CLOUD_FORGE_AUTH_MODE", "iam")
-	if _, err := (&Source{Host: server.URL}).Client(t.Context(), kms, "api.hanzo.ai"); err == nil {
-		t.Fatal("strict mode accepted a legacy authority")
-	}
-	if kms.legacyReads != 1 {
-		t.Fatalf("legacy was read after native cutover: %d", kms.legacyReads)
+			if c.reject != errors.Is(err, ErrCredentialRejected) {
+				t.Fatalf("err = %v, rejected = %v", err, c.reject)
+			}
+			if kms.reads.Load() != 0 {
+				t.Fatal("a refused forge still read KMS")
+			}
+		})
 	}
 }
 
-func TestSourceIAMRefusesMismatchedAuthorityAndNeverLogsSecretResponses(t *testing.T) {
-	t.Setenv("CLOUD_FORGE_AUTH_MODE", "iam")
-	var issuer string
-	var wrong atomic.Bool
-	wrong.Store(true)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/identity-authority" {
-			iss := issuer
-			if wrong.Load() {
-				iss = "https://elsewhere.example"
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": iss})
-			return
-		}
-		http.Error(w, "secret-value-never-logged", 401)
+// AN UNDER-GRANTED TOKEN IS REFUSED. IAM drops a scope its application does not
+// declare; a token without the forge scope is read by the forge as unscoped, so it
+// is never lent.
+func TestSourceRefusesATokenWithoutTheForgeScope(t *testing.T) {
+	f := standForge(t, 3600, nil, nil)
+	under := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": machineJWT, "expires_in": 3600, "scope": "openid read:repository"})
 	}))
-	defer server.Close()
-	issuer = server.URL
-	nativeWorkload(t, issuer)
-	kms := &nativeKMS{issuer: issuer}
-	for _, mismatch := range []bool{true, false} {
-		wrong.Store(mismatch)
-		_, err := (&Source{Host: server.URL}).Client(t.Context(), kms, "api.hanzo.ai")
-		if err == nil || strings.Contains(err.Error(), "secret-value-never-logged") {
-			t.Fatalf("unavailable authority was accepted or leaked credentials: %v", err)
-		}
-	}
-	if kms.legacyReads != 0 {
-		t.Fatal("refusal fell back to legacy")
+	defer under.Close()
+	t.Setenv("HANZO_IAM_URL", under.URL)
+	_, err := (&Source{Host: f.srv.URL}).Client(t.Context(), &pinOnly{}, "api.hanzo.ai")
+	if !errors.Is(err, secret.ErrScope) {
+		t.Fatalf("err = %v, want secret.ErrScope", err)
 	}
 }
 
-func TestSourceIAMRetriesAuthenticatedDiscoveryWhenStrictSigninBlocksAnonymous(t *testing.T) {
-	t.Setenv("CLOUD_FORGE_AUTH_MODE", "iam")
-	var issuer string
-	var unauthCalls, authCalls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/v1/identity-authority":
-			if r.Header.Get("Authorization") != "Bearer eyTest.e30.signature" {
-				unauthCalls.Add(1)
-				w.WriteHeader(http.StatusForbidden)
-				_, _ = w.Write([]byte(`{"message":"Only signed in user is allowed to call APIs."}`))
-				return
-			}
-			authCalls.Add(1)
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"authority": "hanzo-iam",
-				"issuer":    issuer,
-			})
-		case "/v1/iam/oauth/token":
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"access_token": "eyTest.e30.signature",
-				"token_type":   "Bearer",
-				"expires_in":   3600,
-			})
-		case "/v1/user":
-			if r.Header.Get("Authorization") != "Bearer eyTest.e30.signature" {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"is_admin": true})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-	issuer = server.URL
-	nativeWorkload(t, issuer)
-	kms := &nativeKMS{issuer: issuer}
-	source := &Source{Host: server.URL}
-	c, err := source.Client(t.Context(), kms, "api.hanzo.ai")
-	if err != nil {
-		t.Fatalf("strict signin forge discovery failed: %v", err)
+// NO PROJECTED ASSERTION IS NO IDENTITY, named as such: a local or dev Cloud,
+// which a caller reports once rather than retrying as a fault.
+func TestSourceWithoutAWorkloadAssertionIsNoIdentity(t *testing.T) {
+	f := standForge(t, 3600, nil, nil)
+	t.Setenv("HANZO_SA_TOKEN", t.TempDir()+"/absent")
+	_, err := (&Source{Host: f.srv.URL}).Client(t.Context(), &pinOnly{}, "api.hanzo.ai")
+	if !errors.Is(err, ErrNoIdentity) {
+		t.Fatalf("err = %v, want ErrNoIdentity", err)
 	}
-	if c == nil || unauthCalls.Load() != 1 || authCalls.Load() != 1 || kms.legacyReads != 0 || !source.iamSeen {
-		t.Fatalf("unauth=%d auth=%d legacy=%d iamSeen=%v", unauthCalls.Load(), authCalls.Load(), kms.legacyReads, source.iamSeen)
+	if f.minted.Load() != 0 {
+		t.Fatal("IAM was asked without an assertion")
 	}
 }
 

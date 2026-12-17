@@ -3,9 +3,12 @@
 // index, the refs and the importer's own registry. It reads the forge over the git
 // protocol and writes nothing to it; no traffic is switched.
 //
-//	FORGE_TOKEN=... gitimport -forge https://git.hanzo.ai -list -workers 4
+//	HANZO_TOKEN=$(hanzo auth token) gitimport -forge https://git.hanzo.ai -list -workers 4
 //	gitimport -forge https://git.hanzo.ai -repos hanzoai/docs,hanzoai/mcp
 //	gitimport -status
+//
+// HANZO_TOKEN is the operator's own Hanzo IAM access token, which the forge reads
+// as the git credential; without it only public repositories are read.
 //
 // The pack store is the S3_ADMIN_* object store, bucket -bucket (default hanzo-git).
 // Run it with CLOUD_SQL_DSN and CLOUD_ENV set to import into hanzo-sql; without a DSN

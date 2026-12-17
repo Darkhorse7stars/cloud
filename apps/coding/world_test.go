@@ -21,6 +21,7 @@ import (
 
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/forge"
+	"hanzo.ai/cloud/sdk/forgetest"
 	"hanzo.ai/cloud/sdk/plane"
 	"zap-proto.io/zip"
 )
@@ -90,7 +91,7 @@ func newWorld(t *testing.T, held ...string) *world {
 		w.repos["hanzoai/"+h] = &wrepo{private: true}
 	}
 
-	srv := httptest.NewServer(http.HandlerFunc(w.forge))
+	srv := forgetest.Serve(t, http.HandlerFunc(w.forge))
 	t.Cleanup(srv.Close)
 	w.host = strings.TrimPrefix(srv.URL, "http://")
 	// GitHub knows no repository here, so nothing is read from the real one.
@@ -107,8 +108,6 @@ func newWorld(t *testing.T, held ...string) *world {
 	kms := zip.New(zip.Config{AppName: "kms", DisableStartupMessage: true})
 	kms.Post("/kms/get", func(_ context.Context, in *client.SecretIn) (*client.Secret, error) {
 		switch in.Ref {
-		case forge.TokenRef:
-			return &client.Secret{Value: []byte("machine")}, nil
 		case forge.HostKeyRef:
 			return &client.Secret{Value: []byte("git.test ssh-ed25519 AAAAPINNED")}, nil
 		}
@@ -175,7 +174,7 @@ func newWorld(t *testing.T, held ...string) *world {
 		var ws forge.Workspace
 		var err error
 		if in.Make {
-			m, merr := forge.New(srv.URL, "machine")
+			m, merr := forge.New(srv.URL, forgetest.Token)
 			if merr != nil {
 				return nil, merr
 			}
@@ -205,7 +204,7 @@ func newWorld(t *testing.T, held ...string) *world {
 func (w *world) forge(rw http.ResponseWriter, r *http.Request) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if r.Header.Get("Authorization") != "token machine" {
+	if r.Header.Get("Authorization") != forgetest.Bearer {
 		rw.WriteHeader(http.StatusUnauthorized)
 		return
 	}

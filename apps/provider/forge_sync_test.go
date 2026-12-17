@@ -102,7 +102,7 @@ func newSyncWorld(t *testing.T, owner, repo string) *syncWorld {
 			_ = json.NewEncoder(rw).Encode(v)
 		}
 		p := strings.TrimPrefix(r.URL.Path, forge.API)
-		if r.Header.Get("Authorization") != "token tok" {
+		if r.Header.Get("Authorization") != "Bearer tok" {
 			http.Error(rw, "unauthorized", http.StatusUnauthorized)
 			return
 		}

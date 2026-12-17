@@ -165,6 +165,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// what makes an application's github.com RepoURL and a delivery's git.hanzo.ai
 	// clone URL the same repository while the migration runs (normRepo).
 	forgeHost = forge.Host(cloud.Domain())
+	forgeResource = forge.Resource(cloud.Domain())
 
 	// git-push-to-deploy: a push landed on the embedded git server (clients/git)
 	// triggers a build for every app tracking that repo+branch. Inverted so git

@@ -42,7 +42,7 @@ func newRepos(t *testing.T) *repos {
 	s := &repos{private: map[string]bool{}, token: "machine-token-value"}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/repos/", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "token "+s.token {
+		if r.Header.Get("Authorization") != "Bearer "+s.token {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -184,7 +184,7 @@ func TestSetPublic_TheWire(t *testing.T) {
 		if r.URL.Path != "/v1/repos/hanzo-community/acme_board" {
 			t.Fatalf("path = %q, want the /v1 repository path", r.URL.Path)
 		}
-		if r.Header.Get("Authorization") != "token machine-token-value" {
+		if r.Header.Get("Authorization") != "Bearer machine-token-value" {
 			t.Fatalf("Authorization = %q", r.Header.Get("Authorization"))
 		}
 		// The machine identity carries no Sudo: a platform act is not attributed to

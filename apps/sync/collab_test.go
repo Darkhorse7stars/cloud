@@ -493,7 +493,7 @@ func (m *mockForgeServer) latestStatuses(sha string) map[string]giteaStatus {
 }
 
 func (m *mockForgeServer) serve(w http.ResponseWriter, r *http.Request) {
-	if m.wantToken != "" && r.Header.Get("Authorization") != "token "+m.wantToken {
+	if m.wantToken != "" && r.Header.Get("Authorization") != "Bearer "+m.wantToken {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -1102,7 +1102,7 @@ func setupThreeWay(t *testing.T, kind string) *threeWayHarness {
 		case provGitHub:
 			return newGitHubCollabClient(gh.URL(), "gh-tok", gh.srv.Client()), repo, nil
 		case provForge:
-			return newForgeCollabClient(fg.URL(), "token forge-tok", fg.srv.Client()), repo, nil
+			return newForgeCollabClient(fg.URL(), "Bearer forge-tok", fg.srv.Client()), repo, nil
 		case provGitLab:
 			return newGitLabCollabClient(gl.URL(), "gl-tok", gl.srv.Client()), repo, nil
 		default:

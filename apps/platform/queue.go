@@ -44,7 +44,6 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/env"
-	"hanzo.ai/cloud/sdk/secret"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -104,26 +103,25 @@ func runQueue(s *cloud.Service[state], ctx context.Context) {
 var (
 	forgeDial      = func(ctx context.Context) (*forge.Client, error) { return forge.Dial(ctx, cloud.KMSPeer{}) }
 	forgeAbsentLog atomic.Bool
-	// forgeAbsentUntil is when, in Unix nanoseconds, a drain next asks KMS for the
-	// forge token after finding none.
+	// forgeAbsentUntil is when, in Unix nanoseconds, a drain next tries the forge
+	// after finding this process has no workload identity.
 	forgeAbsentUntil atomic.Int64
 	// outgrownLog says why each outgrown forge job waits once an hour.
 	outgrownLog = cloud.NewLogLimiter(time.Hour)
 )
 
-// forgeAbsentRecheck is how long the queue leaves the forge alone after this
-// cluster's KMS answered that it holds no forge token, as a local (`make local`,
-// `make dev`) or dev Cloud's does. Without it every tick reads KMS for a secret
-// it just said it does not have. A token stored later is picked up within this
-// window, without a restart. The read goes to this cluster's own KMS: `@prod` in
-// [forge.TokenRef] is the secret's environment label, not production's KMS.
+// forgeAbsentRecheck is how long the queue leaves the forge alone after finding
+// this process has no workload identity to present to IAM, as a local (`make
+// local`, `make dev`) or dev Cloud has none. Without it every tick asks again for
+// an identity it was just told is absent. One projected later is picked up within
+// this window, without a restart.
 const forgeAbsentRecheck = 5 * time.Minute
 
-// forgeUnconfigured reports whether forge.Dial failed because no Forge tracker
-// credential is stored in KMS (normal in standalone/local Cloud) rather than a
-// transient KMS or network failure.
+// forgeUnconfigured reports whether forge.Dial failed because this process holds
+// no workload identity (normal in standalone/local Cloud) rather than an IAM,
+// forge or network failure.
 func forgeUnconfigured(err error) bool {
-	return errors.Is(err, secret.ErrNone) || errors.Is(err, secret.ErrUnconfigured)
+	return errors.Is(err, forge.ErrNoIdentity)
 }
 
 // drain fills the cluster's room for runners from the forge's queue, then from
@@ -155,13 +153,13 @@ func drain(s *cloud.Service[state], ctx context.Context, github bool) bool {
 		return false
 	}
 	if now := time.Now(); now.UnixNano() < forgeAbsentUntil.Load() {
-		// No forge token here: the forge's queue is not this cluster's to drain.
+		// No workload identity here: the forge's queue is not this cluster's to drain.
 	} else if fc, err := forgeDial(ctx); err != nil {
 		if forgeUnconfigured(err) {
 			forgeAbsentUntil.Store(now.Add(forgeAbsentRecheck).UnixNano())
 			if forgeAbsentLog.CompareAndSwap(false, true) {
-				s.Log.Info("runner queue: forge token not configured in this cluster's KMS (normal for a local or dev Cloud); skipping forge runner drain",
-					"ref", forge.TokenRef, "recheck", forgeAbsentRecheck)
+				s.Log.Info("runner queue: no workload identity for the forge (normal for a local or dev Cloud); skipping forge runner drain",
+					"recheck", forgeAbsentRecheck)
 			}
 		} else {
 			s.Log.Warn("runner queue: no forge client", "err", err)

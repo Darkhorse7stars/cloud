@@ -17,6 +17,7 @@
 //	index                 # every repo the forge lists
 //	index hanzoai/cloud   # named repos only
 //
-// Env: FORGE (host, default git.hanzo.ai), FORGE_TOKEN, API (default
-// https://api.hanzo.ai), HANZO_API_KEY, WORKERS (default 8).
+// Env: FORGE (host, default git.hanzo.ai), HANZO_TOKEN (the operator's Hanzo IAM
+// access token, `hanzo auth token`, which the forge reads as a bearer), API
+// (default https://api.hanzo.ai), HANZO_API_KEY, WORKERS (default 8).
 package main

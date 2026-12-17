@@ -18,6 +18,7 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,16 +106,31 @@ func fetch(ctx context.Context, args []string) error {
 // writeToken lends a short-lived native Hanzo IAM workload bearer to a non-Go
 // container via tmpfs. The projected assertion stays mounted only in the init
 // container.
+//
+//	cloud secret token --out <file> --scope "<scope> [<scope> …]" [--resource <origin>]
+//
+// --scope is required: a token handed to another container states what it is for,
+// and IAM must grant every scope named (WorkloadToken) or no file is written.
+// --resource names the server the token is presented to (RFC 8707), which IAM
+// writes as its `aud`; it must be an absolute https origin (http only on loopback).
 func writeToken(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("cloud secret token", flag.ContinueOnError)
 	out := flags.String("out", "", "token file on a memory-backed emptyDir")
+	scope := flags.String("scope", "", "space-separated OAuth scopes the token is for; IAM must grant each")
+	resource := flags.String("resource", "", "origin of the server the token is presented to (RFC 8707 resource, the token's aud)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *out == "" {
 		return errors.New("cloud secret token: --out is required")
 	}
-	token, err := WorkloadToken(ctx)
+	if strings.TrimSpace(*scope) == "" {
+		return errors.New("cloud secret token: --scope is required")
+	}
+	if *resource != "" && !origin(*resource) {
+		return fmt.Errorf("cloud secret token: --resource %q is not an https origin", *resource)
+	}
+	token, err := WorkloadToken(ctx, *scope, *resource)
 	if err != nil {
 		return err
 	}
@@ -146,4 +162,15 @@ func writeToken(ctx context.Context, args []string) error {
 	}
 
 	return nil
+}
+
+// origin reports whether s is a bare origin a token may name as its audience:
+// https, or http on loopback, with a host and nothing after it.
+func origin(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	h := u.Hostname()
+	return u.Scheme == "https" || (u.Scheme == "http" && (h == "localhost" || h == "127.0.0.1" || h == "::1"))
 }

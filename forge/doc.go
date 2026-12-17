@@ -23,10 +23,11 @@
 // # The two credentials, and why there is only one
 //
 // A caller of this package is a REQUEST from a user, but the credential is the
-// DEPLOYMENT's: one machine token, read from KMS (never an env file, never a
-// browser-side PAT, never a per-user OAuth grant this process would have to
-// custody). A per-user token would mean N secrets to rotate, revoke and leak;
-// one token means one.
+// DEPLOYMENT's: its own Hanzo IAM identity, the pod's projected assertion
+// exchanged at IAM for a short-lived JWT carrying [Scope] (source.go). No forge
+// token is stored, in KMS, an env file or a browser, and no per-user grant is held
+// in custody. What the JWT may do is the forge's to enforce: the token's scope,
+// narrowed to the account its subject names.
 //
 // One token would ordinarily mean one identity, and therefore one permission
 // set — the machine's — applied to every user's request. That is the trap, and

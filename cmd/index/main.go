@@ -65,7 +65,7 @@ func repos(host, token string) ([]string, error) {
 		url := fmt.Sprintf("https://%s/v1/repos/search?limit=50&page=%d", host, page)
 		req, _ := http.NewRequest(http.MethodGet, url, nil)
 		if token != "" {
-			req.Header.Set("Authorization", "token "+token)
+			req.Header.Set("Authorization", "Bearer "+token)
 		}
 		res, err := client.Do(req)
 		if err != nil {
@@ -105,7 +105,7 @@ func tree(host, token, full string) ([]file, error) {
 	url := fmt.Sprintf("https://%s/%s/archive/HEAD.tar.gz", host, full)
 	req, _ := http.NewRequest(http.MethodGet, url, nil)
 	if token != "" {
-		req.Header.Set("Authorization", "token "+token)
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	res, err := client.Do(req)
 	if err != nil {
@@ -205,7 +205,7 @@ func push(api, key, repo string, files []file) error {
 func main() {
 	var (
 		host  = env.Or("FORGE", "git.hanzo.ai")
-		token = os.Getenv("FORGE_TOKEN")
+		token = os.Getenv("HANZO_TOKEN")
 		api   = env.Or("API", "https://api.hanzo.ai")
 		key   = os.Getenv("HANZO_API_KEY")
 	)

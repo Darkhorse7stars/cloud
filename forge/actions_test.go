@@ -23,7 +23,7 @@ func actionsForge(t *testing.T, n int) (*Client, *int) {
 	asks := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asks++
-		if r.Header.Get("Authorization") != "token tok" || r.Header.Get("Sudo") != "" {
+		if r.Header.Get("Authorization") != "Bearer tok" || r.Header.Get("Sudo") != "" {
 			http.Error(w, "not the machine", http.StatusBadRequest)
 			return
 		}

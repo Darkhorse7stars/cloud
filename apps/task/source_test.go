@@ -18,7 +18,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -38,33 +37,22 @@ import (
 
 	"hanzo.ai/cloud/apps/account"
 	"hanzo.ai/cloud/client"
-	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/forgetest"
 	"hanzo.ai/cloud/sdk/plane"
 	"hanzo.ai/authz"
 	luxlog "github.com/luxfi/log"
 	"zap-proto.io/zip"
 )
 
-// kmsStub answers the one secret the task reads. It is NOT a general KMS: a
-// ref it does not know is an error, so a test that mis-names the ref fails
-// rather than silently authenticating with an empty token.
-//
-// It keeps the store's rule for a peer (apps/kms attest.go admit): a ref under
-// orgs/<org>/ opens only for a call acting for <org>. The machine credential
-// lives under the platform org, so a read made as whichever member asked is
-// refused here exactly as the store refuses it.
-type kmsStub struct{ token string }
+// kmsStub holds no secret. The forge is reached as the deployment's IAM identity
+// (forgetest), never with a stored credential, so every read is an error and the
+// host key pin is learned rather than configured.
+type kmsStub struct{}
 
-func (k kmsStub) GetSecret(ctx context.Context, ref string) ([]byte, error) {
-	if ref != forge.TokenRef {
-		return nil, errUnknownRef
-	}
-	if act := zip.CallerOf(ctx).Org; !strings.HasPrefix(ref, "orgs/"+act+"/") {
-		return nil, fmt.Errorf("kms: ref %s belongs to another org than the one the call acts for (%q)", ref, act)
-	}
-	return []byte(k.token), nil
+func (kmsStub) GetSecret(context.Context, string) ([]byte, error) {
+	return nil, errUnknownRef
 }
 func (kmsStub) PutSecret(context.Context, string, []byte) error      { return nil }
 func (kmsStub) DeleteSecret(context.Context, string) error           { return nil }
@@ -120,15 +108,15 @@ func newForge(t *testing.T) *stubForge {
 		visible:  map[string][]string{},
 		repos:    map[string][]map[string]any{},
 		issues:   map[string][]map[string]any{},
-		token:    "forge-machine-token",
+		token:    forgetest.Token,
 		bound:    map[string]string{},
 		comments: map[string][]map[string]any{},
 	}
-	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.Server = forgetest.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 
-		if r.Header.Get("Authorization") != "token "+f.token {
+		if r.Header.Get("Authorization") != "Bearer "+f.token {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -359,7 +347,7 @@ func mountForge(t *testing.T, f *stubForge) *zip.App {
 	sharedKey(t)
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	err := Use(app, cloud.Deps{
-		KMS: kmsStub{token: f.token},
+		KMS: kmsStub{},
 	})
 	if err != nil {
 		t.Fatalf("Use:  %v", err)
@@ -455,13 +443,6 @@ func TestForgeTenancy_EveryOrgReadsWithThePlatformCredential(t *testing.T) {
 			code, raw := asUser(t, app, http.MethodGet, "/v1/task/projects", "webby-ai", "josh", nil)
 			if code != http.StatusForbidden || !strings.Contains(string(raw), "no namespace on the forge") {
 				t.Fatalf("GET /v1/task/projects as webby-ai = %d %s, want 403 naming the missing namespace", code, raw)
-			}
-		})
-
-		t.Run("the store still refuses the token to a read made as the member", func(t *testing.T) {
-			ctx := plane.For(t.Context(), "adnexus")
-			if _, err := (kmsStub{token: f.token}).GetSecret(ctx, forge.TokenRef); err == nil {
-				t.Fatal("a read acting for adnexus opened the platform's credential")
 			}
 		})
 	})
@@ -1388,7 +1369,7 @@ func mountForgeBranded(t *testing.T, f *stubForge, brand string) *zip.App {
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	t.Setenv("CLOUD_BRAND", brand)
 	err := Use(app, cloud.Deps{
-		KMS: kmsStub{token: f.token},
+		KMS: kmsStub{},
 	})
 	if err != nil {
 		t.Fatalf("Use:  %v", err)

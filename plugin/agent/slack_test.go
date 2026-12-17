@@ -47,6 +47,7 @@ import (
 	"testing"
 	"time"
 
+	"hanzo.ai/cloud/sdk/forgetest"
 	"hanzo.ai/cloud/sdk/kit"
 
 	"hanzo.ai/cloud/apps/agents"
@@ -82,7 +83,7 @@ const (
 	askLogin   = "asker"
 	askText    = "can you update 'Ship It' on hanzo.ai to 'Get Started' in hero?"
 
-	forgeToken = "forge-machine-token"
+	forgeToken = forgetest.Token
 	forgeKey   = "git.test ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeForgeHostKeyForTheTest"
 	refusal    = "push refused: agent branches are closed on this repository"
 )
@@ -226,8 +227,6 @@ func bringUp(t *testing.T) *deployment {
 	peer(t, "kms", func(a *zip.App) {
 		a.Post("/kms/get", func(_ context.Context, in *client.SecretIn) (*client.Secret, error) {
 			switch in.Ref {
-			case forge.TokenRef:
-				return &client.Secret{Value: []byte(forgeToken)}, nil
 			case forge.HostKeyRef:
 				return &client.Secret{Value: []byte(forgeKey)}, nil
 			}
@@ -652,7 +651,7 @@ func newForge(t *testing.T) *forgeHost {
 	for _, name := range []string{"cloud", "hanzo.ai-docs"} {
 		f.repos[name] = &forgeRepo{name: name, bare: filepath.Join(root, name+".git")}
 	}
-	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
+	f.srv = forgetest.Serve(t, http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
 }
@@ -750,7 +749,7 @@ func (f *forgeHost) waitNoLiveKeys(t *testing.T) {
 }
 
 func (f *forgeHost) serve(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Authorization") != "token "+forgeToken {
+	if r.Header.Get("Authorization") != "Bearer "+forgeToken {
 		http.Error(w, "bad token", http.StatusUnauthorized)
 		return
 	}

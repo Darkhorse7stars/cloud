@@ -13,9 +13,9 @@ func TestNativeFactoryBuildUsesNativeIAMAndKeepsAssertionOutOfSolve(t *testing.T
 	t.Setenv("CLOUD_FACTORY_BUILD_AUTH", "iam")
 	t.Setenv("CLOUD_FACTORY_TOKEN_IMAGE", "ghcr.io/hanzoai/factory-token:5@sha256:"+strings.Repeat("a", 64))
 	t.Setenv("CLOUD_FACTORY_BUILD_SA", "")
-	was := forgeHost
-	forgeHost = "factory.hanzo.ai"
-	t.Cleanup(func() { forgeHost = was })
+	was, wasResource := forgeHost, forgeResource
+	forgeHost, forgeResource = "factory.hanzo.ai", "https://factory.hanzo.ai"
+	t.Cleanup(func() { forgeHost, forgeResource = was, wasResource })
 	k := fakeK8s()
 	job := k.buildJobSpec(estate, "test", "bld_test", "hanzo", "git", "push-hanzoai", "", []any{"buildctl-daemonless.sh"}, defaultArch, solveSecrets(estate, "https://factory.hanzo.ai/hanzoai/git.git#main", false))
 	pod := podSpec(job.Object)
@@ -34,7 +34,7 @@ func TestNativeFactoryBuildUsesNativeIAMAndKeepsAssertionOutOfSolve(t *testing.T
 		t.Fatalf("initContainer name = %v, want factory-identity", init["name"])
 	}
 	cmd, _, _ := unstructured.NestedStringSlice(init, "command")
-	wantCmd := []string{"/cloud", "secret", "token", "--out", factoryTokenPath}
+	wantCmd := []string{"/cloud", "secret", "token", "--out", factoryTokenPath, "--scope", "read:repository read:package", "--resource", "https://factory.hanzo.ai"}
 	if !slices.Equal(cmd, wantCmd) {
 		t.Fatalf("factory-identity command = %v, want %v", cmd, wantCmd)
 	}
@@ -77,5 +77,20 @@ func TestNativeFactoryBuildHonorsConfiguredWorkloadSA(t *testing.T) {
 	pod := podSpec(job.Object)
 	if pod["serviceAccountName"] != "hanzo-builder" {
 		t.Fatalf("serviceAccountName = %v, want hanzo-builder", pod["serviceAccountName"])
+	}
+}
+
+// The build door's token is read-only, whatever the deployment's own forge client
+// holds: it runs inside a tenant's solve, so it clones and reads packages and never
+// carries an admin scope (write:admin makes an application token a forge site
+// administrator, with Sudo).
+func TestTheBuildDoorScopeIsReadOnlyAndNeverAdmin(t *testing.T) {
+	if buildScope != "read:repository read:package" {
+		t.Fatalf("buildScope = %q, want %q", buildScope, "read:repository read:package")
+	}
+	for _, s := range strings.Fields(buildScope) {
+		if !strings.HasPrefix(s, "read:") || strings.HasSuffix(s, ":admin") || s == "all" {
+			t.Fatalf("buildScope asks %q", s)
+		}
 	}
 }

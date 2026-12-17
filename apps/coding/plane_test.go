@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -12,6 +11,7 @@ import (
 
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/forge"
+	"hanzo.ai/cloud/sdk/forgetest"
 	"hanzo.ai/cloud/sdk/kit"
 	"hanzo.ai/cloud/sdk/plane"
 	"zap-proto.io/zip"
@@ -63,10 +63,10 @@ type peers struct {
 // thing under test rather than a stand-in for it.
 func serveForge(t *testing.T, p *peers) {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := forgetest.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p.asked = append(p.asked, r.Method+" "+r.URL.Path)
 		p.sudo = append(p.sudo, r.Header.Get("Sudo"))
-		if r.Header.Get("Authorization") != "token forge-machine-token" {
+		if r.Header.Get("Authorization") != forgetest.Bearer {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -140,16 +140,13 @@ func servePeers(t *testing.T, p *peers) {
 			return &client.CodingAck{OK: true}, nil
 		}, zip.WithOperationID(client.AgentsTargetGate))
 
-	// KMS is where the forge credential comes from, so it is a real peer on a
-	// real socket — the one hop between "the deployment's secret" and a run's
-	// ability to read the forge at all.
+	// KMS holds no forge credential: the forge is reached as the deployment's IAM
+	// identity (forgetest). It is still a real peer on a real socket, for the host
+	// key pin the client reads beside the credential, which it does not hold.
 	kmsApp := zip.New(zip.Config{AppName: "kms", DisableStartupMessage: true})
 	kmsApp.Post("/kms/get",
-		func(_ context.Context, in *client.SecretIn) (*client.Secret, error) {
-			if in.Ref != forge.TokenRef {
-				return nil, zip.ErrNotFound("no such secret")
-			}
-			return &client.Secret{Value: []byte("forge-machine-token")}, nil
+		func(_ context.Context, _ *client.SecretIn) (*client.Secret, error) {
+			return nil, zip.ErrNotFound("no such secret")
 		}, zip.WithOperationID(client.KMSGet))
 
 	todoApp := zip.New(zip.Config{AppName: "task", DisableStartupMessage: true})

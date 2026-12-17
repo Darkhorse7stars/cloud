@@ -61,7 +61,7 @@ func mountMinted(t *testing.T, f *stubForge, kind principal.Kind) *zip.App {
 	compose(app)
 	sharedKey(t)
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
-	if err := Use(app, cloud.Deps{KMS: kmsStub{token: f.token}}); err != nil {
+	if err := Use(app, cloud.Deps{KMS: kmsStub{}}); err != nil {
 		t.Fatalf("Use:  %v", err)
 	}
 	t.Cleanup(func() { _ = Shutdown() })

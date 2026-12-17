@@ -4,14 +4,18 @@ package forge
 //
 // It moved here from the one app that first needed a forge (apps/todo). That
 // was fine while there was one caller and wrong the moment there were several:
-// the credential's KMS coordinate, its refresh window, the derivation of the
-// host from the deployment's own domain, and the IAM-org → forge-org
-// translation are all facts about THE FORGE, and a copy of them in each app is
-// four chances for two apps to disagree about which forge they are talking to.
+// the credential's mint, its refresh window, the derivation of the host from the
+// deployment's own domain, and the IAM-org → forge-org translation are all facts
+// about THE FORGE, and a copy of them in each app is four chances for two apps to
+// disagree about which forge they are talking to.
+//
+// The credential is the deployment's own IAM identity and nothing else: the pod's
+// projected ServiceAccount assertion, exchanged at IAM for a short-lived JWT
+// ([Source.iamToken]). No forge token is stored anywhere for this process to read.
 //
 // Every process holds its own [Source]. That is not a shared cache and does not
 // want to be: a client is an HTTP client and a token, both cheap, and the thing
-// worth not repeating is the KMS READ, which a per-process window already
+// worth not repeating is the IAM EXCHANGE, which a per-process window already
 // bounds.
 
 import (
@@ -30,14 +34,6 @@ import (
 	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/plane"
 )
-
-// TokenRef is the KMS coordinate of the forge machine credential.
-//
-// KMS is the one home for a secret: not an env file (which reaches a git history
-// and a pod spec), not a browser-held token (which puts a forge credential in
-// reach of any script on the page), and not a per-user grant this process would
-// have to custody and rotate N times.
-const TokenRef = "orgs/" + cluster.Platform + "/deploy/FORGE_TRACKER_TOKEN@prod"
 
 // HostKeyRef is the KMS coordinate of the forge's SSH host key, as a known_hosts
 // line.
@@ -61,13 +57,13 @@ const HostKeyRef = "orgs/" + cluster.Platform + "/deploy/FORGE_HOST_KEY@prod"
 // webhook; the receiver reads it again within its window.
 const WebhookRef = "orgs/" + cluster.Platform + "/deploy/FORGE_WEBHOOK_SECRET@prod"
 
-// fresh bounds how long a resolved credential is reused. A rotated token is
-// therefore live within this window without a restart, and a revoked one stops
-// working. Short enough to make rotation real, long enough that a read is not a
-// KMS round trip.
+// fresh bounds how long a minted credential is reused, and never past its own
+// expiry less a margin. Short enough that a revoked grant stops working, long
+// enough that a forge call is not an IAM round trip.
 const fresh = 5 * time.Minute
 
-// Secrets is the sliver of a KMS client this package needs.
+// Secrets is the sliver of a KMS client this package needs: the read of the
+// forge's configured host key ([HostKeyRef]). The credential is never read here.
 //
 // Declared here rather than imported so that forge stays a leaf of the estate's
 // dependency graph: it is reachable from any app, and an app reaching it must
@@ -85,11 +81,12 @@ type Source struct {
 	Host string
 	// HTTPClient is optional transport configuration (e.g. a private CA).
 	HTTPClient *http.Client
-	// WorkloadToken overrides the native projected-identity exchange for an embedded host.
-	WorkloadToken func(context.Context) (*oauth2.Token, error)
+	// WorkloadToken overrides the native projected-identity exchange for an
+	// embedded host. It is asked for [Scope], for the forge's origin as the
+	// resource (the token's `aud`), and must refuse a token IAM did not grant every
+	// scope of, as [secret.WorkloadToken] does.
+	WorkloadToken func(ctx context.Context, scope, resource string) (*oauth2.Token, error)
 	window        time.Duration
-	mode          string
-	iamSeen       bool
 
 	mu   sync.Mutex
 	c    *Client
@@ -126,68 +123,36 @@ func badPin(line string) bool {
 	return strings.ContainsAny(f[0], "*?")
 }
 
-// Client returns a client authenticated with the deployment's machine
-// credential, reading it from KMS when the held one is absent or stale.
+// Client returns a client authenticated with the deployment's own IAM identity,
+// minting it again when the held one is absent or stale.
 //
 // It is UNSCOPED: the returned client has no actor and every call on it refuses
 // ([ErrNoActor]). A caller states who it is acting as with [Client.As], or that
 // there is deliberately nobody with [Client.Machine].
 //
-// Fail closed at every step: no KMS, a KMS that cannot answer, or an empty
-// secret each return an error and never a client. The alternative — an anonymous
-// client — would quietly serve only public repositories and read as "you have no
-// work" rather than "this deployment is misconfigured".
-//
-// The error names the REF, never the value. A ref is a path and is safe to log.
+// Fail closed at every step: no workload identity ([ErrNoIdentity]), an IAM that
+// refuses or under-grants it, or a forge that does not answer as that IAM each
+// return an error and never a client. The alternative — an anonymous client —
+// would quietly serve only public repositories and read as "you have no work"
+// rather than "this deployment is misconfigured".
 func (s *Source) Client(ctx context.Context, kms Secrets, domain string) (*Client, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	mode := strings.TrimSpace(os.Getenv("CLOUD_FORGE_AUTH_MODE"))
-	if mode == "" {
-		mode = "legacy"
-	}
-	if mode != "legacy" && mode != "auto" && mode != "iam" {
-		return nil, errors.New("forge: invalid CLOUD_FORGE_AUTH_MODE")
-	}
-	window := s.window
-	if window == 0 {
-		window = fresh
-	}
-	if s.c != nil && s.mode == mode && time.Since(s.when) < window {
+	if s.c != nil && time.Since(s.when) < s.window {
 		return s.c, nil
 	}
-	if kms == nil {
-		return nil, fmt.Errorf("no KMS client in use: cannot read %s", TokenRef)
-	}
-	// The credential is the platform's and one read serves every caller, so the
-	// read acts for the org its refs name, on a context of its own. ctx is
-	// whichever request found the held client stale, and the store serves
-	// orgs/<org>/… only to a call acting for <org> (apps/kms attest.go admit):
-	// read on ctx, the forge answered only when the asker was the platform org.
-	// A request's own identity outranks one stated on it (zip.CallerOf), so
-	// stating it on ctx would change nothing. ctx still bounds the read.
+	// The credential is the platform's and one mint serves every caller, so the
+	// pin read beside it acts for the org its ref names, on a context of its own.
+	// ctx is whichever request found the held client stale, and the store serves
+	// orgs/<org>/… only to a call acting for <org> (apps/kms attest.go admit). A
+	// request's own identity outranks one stated on it (zip.CallerOf), so stating
+	// it on ctx would change nothing. ctx still bounds the mint and the read.
 	rctx, cancel := context.WithCancel(plane.For(context.Background(), cluster.Platform))
 	defer cancel()
 	defer context.AfterFunc(ctx, cancel)()
-	var token string
-	var err error
-	ttl := fresh
-	native := false
-	if mode == "legacy" {
-		var b []byte
-		b, err = kms.GetSecret(rctx, TokenRef)
-		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", TokenRef, err)
-		}
-		token = strings.TrimSpace(string(b))
-		if token == "" {
-			return nil, fmt.Errorf("%s is empty", TokenRef)
-		}
-	} else {
-		token, ttl, native, err = s.iamToken(rctx, kms, domain, mode)
-		if err != nil {
-			return nil, err
-		}
+	token, ttl, err := s.iamToken(rctx, domain)
+	if err != nil {
+		return nil, err
 	}
 	c, err := New(s.host(domain), token)
 	if err != nil {
@@ -205,7 +170,16 @@ func (s *Source) Client(ctx context.Context, kms Secrets, domain string) (*Clien
 	// signal is a field rather than a log line: this package has no logger, and
 	// inventing one to say a single thing would put a dependency in every caller.
 	s.pinned, s.why = false, ""
-	hk, herr := kms.GetSecret(rctx, HostKeyRef)
+	var hk []byte
+	herr := errors.New("no KMS client in use")
+	if kms != nil {
+		hk, herr = kms.GetSecret(rctx, HostKeyRef)
+	}
+	// A caller that went away gets no client, and leaves none held: a pin read
+	// it cut short is not evidence the deployment has no pin.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	switch {
 	case herr != nil:
 		s.why = fmt.Sprintf("%s is unreadable (%v)", HostKeyRef, herr)
@@ -221,8 +195,7 @@ func (s *Source) Client(ctx context.Context, kms Secrets, domain string) (*Clien
 	// every [fresh] would pay the full cold-path wait for no reason anyone
 	// reading either constant could see.
 	c.Reuse(s.c)
-	s.c, s.when, s.window, s.mode = c, time.Now(), ttl, mode
-	s.iamSeen = s.iamSeen || native
+	s.c, s.when, s.window = c, time.Now(), ttl
 	return c, nil
 }
 
@@ -257,7 +230,7 @@ func (s *Source) host(domain string) string {
 }
 
 // Invalidate drops a held credential the forge has just rejected, so the next
-// call re-reads KMS instead of replaying a revoked token for the rest of the
+// call mints again instead of replaying a refused token for the rest of the
 // window.
 func (s *Source) Invalidate() {
 	s.mu.Lock()
@@ -275,11 +248,11 @@ func (s *Source) Invalidate() {
 // window and — the part that actually drifted — its own derivation of the
 // deployment's domain, which is what decides WHICH FORGE the process talks to.
 // Four copies of that is four chances for two apps in one pod to read different
-// forges, and the KMS read they each paid for is the one thing worth not
+// forges, and the IAM exchange they each paid for is the one thing worth not
 // repeating.
 //
 // One per process, not one per app: a client is an HTTP client and a token, and
-// what a shared one buys is a shared answer to "which forge" and a single KMS
+// what a shared one buys is a shared answer to "which forge" and a single IAM
 // round trip behind it.
 var process Source
 
@@ -290,8 +263,8 @@ var process Source
 // platform that has no person behind it. That is deliberate: there is no path
 // here that ends at the machine identity by default.
 //
-// The KMS client is a PARAMETER because this package must stay reachable from
-// any app without linking one: see [Secrets].
+// The KMS client, which reads only the host key pin, is a PARAMETER because this
+// package must stay reachable from any app without linking one: see [Secrets].
 func Dial(ctx context.Context, kms Secrets) (*Client, error) {
 	return process.Client(ctx, kms, domain())
 }
@@ -301,10 +274,10 @@ func Dial(ctx context.Context, kms Secrets) (*Client, error) {
 // at startup. See [HostKeyRef].
 func Pinned() (bool, string) { return process.Pinned() }
 
-// Invalidate drops this process's held credential, so the next [Dial] re-reads
-// KMS rather than replaying a token the forge has just rejected for the rest of
-// the freshness window. Without it a revoked or rotated-out token keeps being
-// presented for [fresh] after the forge stopped accepting it.
+// Invalidate drops this process's held credential, so the next [Dial] mints
+// again rather than replaying a token the forge has just rejected for the rest of
+// the freshness window. Without it a refused token keeps being presented for
+// [fresh] after the forge stopped accepting it.
 func Invalidate() { process.Invalidate() }
 
 // domain is this deployment's own public API host, from which the forge host is

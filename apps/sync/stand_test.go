@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/forgetest"
 	luxlog "github.com/luxfi/log"
 	"zap-proto.io/zip"
 )
@@ -229,10 +230,11 @@ func newHost(t *testing.T) *host {
 
 // ── the stand-in forge ───────────────────────────────────────────────────────
 
-// forgeToken is the machine credential the stand accepts. A test asserts it
-// arrives on the git push too, which is the only proof that the credential
-// really travels by env-injected header and not by luck.
-const forgeToken = "stand-machine-token"
+// forgeToken is the machine credential the stand accepts: the JWT its IAM mints
+// for this process's workload identity (forgetest). A test asserts it arrives on
+// the git push too, which is the only proof that the credential really travels
+// by env-injected header and not by luck.
+const forgeToken = forgetest.Token
 
 // stand is a git host that ALSO answers the forge REST calls this client makes, on
 // the same origin — create a repository, read one, list them, point HEAD, set
@@ -294,7 +296,7 @@ func newStand(t *testing.T, owner string) *stand {
 	t.Helper()
 	s := &stand{host: &host{t: t, root: t.TempDir()}, owner: owner}
 	gitSide := s.gitHandler()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := forgetest.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/v1/") {
 			s.rest(w, r)
 			return
@@ -328,7 +330,7 @@ func admitHosts(t *testing.T, hosts ...string) {
 // machine credential, so a call that lost it fails here rather than silently
 // succeeding against an open stub.
 func (s *stand) rest(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Authorization") != "token "+forgeToken {
+	if r.Header.Get("Authorization") != "Bearer "+forgeToken {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -539,22 +541,20 @@ func (s *stand) reply(w http.ResponseWriter, v any) {
 
 // ── the deployment under test ────────────────────────────────────────────────
 
-// vault is the KMS a test mounts: it holds the forge machine credential and
-// nothing else, so a code path reaching for another secret fails loudly.
+// vault is the KMS a test mounts: it holds nothing, because the forge is reached
+// as the deployment's IAM identity, so a code path reaching for a secret fails
+// loudly.
 type vault struct{}
 
 func (vault) GetSecret(_ context.Context, ref string) ([]byte, error) {
-	if ref == "orgs/hanzo/deploy/FORGE_TRACKER_TOKEN@prod" {
-		return []byte(forgeToken), nil
-	}
 	return nil, fmt.Errorf("no secret at %s", ref)
 }
 func (vault) PutSecret(context.Context, string, []byte) error      { return nil }
 func (vault) DeleteSecret(context.Context, string) error           { return nil }
 func (vault) Sign(context.Context, string, []byte) ([]byte, error) { return nil, nil }
 
-// mountForge mounts the sync app with a KMS that holds the forge credential —
-// the arrangement every git test here runs under.
+// mountForge mounts the sync app beside the stand's IAM — the arrangement every
+// git test here runs under.
 func mountForge(t *testing.T) *zip.App {
 	t.Helper()
 	app := zip.New(zip.Config{Logger: luxlog.New("test")})
