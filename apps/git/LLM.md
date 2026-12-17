@@ -672,7 +672,8 @@ an API key is no person's sign-in and is refused before anything is sent. On
 that 401 `relay` makes the account bound to their IAM subject (`enlist` →
 `forge.Client.Provision`, never an account bound to another sign-in) with the
 address IAM holds verified (`verified`; none is 403, and no other address is
-written), seats it in no team, and sends once more. Org membership grants
+written), confines it (`forge.Client.confine`: restricted, `max_repo_creation`
+0, no organization of its own), seats it in no team, and sends once more. Org membership grants
 nothing on the forge — every self sign-up is a member of hanzo
 (`account.SignupOrg`) — so read and write come solely from a team the
 repository's owners placed the person in

@@ -30,6 +30,8 @@ type person struct {
 	Restricted bool   `json:"restricted"`
 	Prohibited bool   `json:"prohibit_login"`
 	Visibility string `json:"visibility"`
+	MaxRepos   int    `json:"max_repo_creation"`
+	MakesOrgs  bool   `json:"allow_create_organization"`
 }
 
 type crew struct {
@@ -51,6 +53,7 @@ type roll struct {
 	writes  []string
 	loose   bool // the admin search ignores its filters and answers everyone
 	lax     bool // the forge drops prohibit_login on an edit
+	stiff   bool // the forge refuses every edit
 	nextID  int64
 	created []map[string]any
 	edited  []map[string]any
@@ -147,7 +150,8 @@ func (r *roll) serve(w http.ResponseWriter, q *http.Request) {
 		restricted, _ := in["restricted"].(bool)
 		vis, _ := in["visibility"].(string)
 		r.nextID++
-		p := &person{ID: r.nextID, Login: login, Email: email, LoginName: name, Restricted: restricted, Visibility: vis}
+		p := &person{ID: r.nextID, Login: login, Email: email, LoginName: name, Restricted: restricted, Visibility: vis,
+			MaxRepos: -1, MakesOrgs: true} // the forge's defaults for an account it makes
 		r.people = append(r.people, p)
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(p)
@@ -161,6 +165,10 @@ func (r *roll) serve(w http.ResponseWriter, q *http.Request) {
 		var in map[string]any
 		_ = json.NewDecoder(q.Body).Decode(&in)
 		r.edited = append(r.edited, in)
+		if r.stiff {
+			fail(http.StatusInternalServerError, "edit refused")
+			return
+		}
 		// The forge's EditUser requires a login name and refuses a source it does not hold.
 		if name, _ := in["login_name"].(string); name == "" {
 			fail(http.StatusUnprocessableEntity, "LoginName: Required")
@@ -178,6 +186,12 @@ func (r *roll) serve(w http.ResponseWriter, q *http.Request) {
 		}
 		if v, ok := in["email"].(string); ok && v != "" {
 			p.Email = v
+		}
+		if v, ok := in["max_repo_creation"].(float64); ok {
+			p.MaxRepos = int(v)
+		}
+		if v, ok := in["allow_create_organization"].(bool); ok {
+			p.MakesOrgs = v
 		}
 		_ = json.NewEncoder(w).Encode(p)
 
@@ -571,7 +585,8 @@ func TestProvision(t *testing.T) {
 		t.Fatalf("Provision = %q, %v, %v", login, made, err)
 	}
 	p := r.find(login)
-	if p == nil || p.LoginName != josh.Subject || p.Prohibited || !p.Restricted || p.Source != 0 {
+	if p == nil || p.LoginName != josh.Subject || p.Prohibited || !p.Restricted || p.Source != 0 ||
+		p.MaxRepos != 0 || p.MakesOrgs {
 		t.Fatalf("bad provisioned user: %+v", p)
 	}
 
@@ -607,6 +622,36 @@ func TestEnrollFindsTheMembersTeamPastTheFirstPage(t *testing.T) {
 		if w == "POST /orgs/acme/teams" {
 			t.Fatalf("a second members team was made: %v", r.wrote())
 		}
+	}
+}
+
+// A PROVISIONED ACCOUNT IS CONFINED, MADE OR FOUND: an account already bound to
+// the subject that can make repositories and organizations is held to its teams
+// (restricted, max_repo_creation 0, no organization) when Provision finds it.
+func TestProvisionConfinesAFoundAccount(t *testing.T) {
+	r := newRoll(t)
+	r.people = append(r.people, &person{ID: 1, Login: "josh", Email: josh.Address, LoginName: josh.Subject,
+		MaxRepos: -1, MakesOrgs: true})
+	login, made, err := r.machine(t).Provision(context.Background(), josh)
+	if err != nil || made || login != "josh" {
+		t.Fatalf("Provision = %q, %v, %v", login, made, err)
+	}
+	if p := r.find("josh"); !p.Restricted || p.MaxRepos != 0 || p.MakesOrgs || p.LoginName != josh.Subject {
+		t.Fatalf("found account not confined: %+v", p)
+	}
+}
+
+// AN ACCOUNT THAT WILL NOT CONFINE IS NOT LEFT BEHIND: the forge refuses the edit,
+// Provision answers the error, and the account it made is deleted.
+func TestAProvisionThatWillNotConfineMakesNoAccount(t *testing.T) {
+	r := newRoll(t)
+	r.stiff = true
+	login, made, err := r.machine(t).Provision(context.Background(), josh)
+	if err == nil || login != "" || made {
+		t.Fatalf("Provision = %q, %v, %v; want an error", login, made, err)
+	}
+	if p := r.find("josh"); p != nil {
+		t.Fatalf("an unconfined account was left: %+v", p)
 	}
 }
 

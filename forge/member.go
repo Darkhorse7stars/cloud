@@ -189,7 +189,9 @@ func (c *Client) Account(ctx context.Context, subject string) (string, error) {
 
 // Provision gives p an account bound to their IAM subject that can sign in
 // (login_name: p.Subject, restricted: true, and no prohibit_login): the forge's IAM
-// sign-in resolves the subject to it by that login name.
+// sign-in resolves the subject to it by that login name. The account is confined
+// ([Client.confine]) whether this call made it or found it, and one this call
+// made that will not confine is deleted.
 // If an account already exists for p.Subject, it is returned with made=false.
 // An address the forge holds for an account bound to anything else is
 // [ErrAddressHeld]: that account is never answered as p's.
@@ -209,10 +211,25 @@ func (c *Client) Provision(ctx context.Context, p Person) (string, bool, error) 
 	if err != nil {
 		return "", false, err
 	}
-	if login != "" {
-		return login, false, nil
+	made := false
+	if login == "" {
+		if login, made, err = c.create(ctx, p); err != nil {
+			return "", false, err
+		}
 	}
+	if err := c.confine(ctx, login, p.Subject); err != nil {
+		if made {
+			_ = c.send(context.WithoutCancel(ctx), sendOpts{method: http.MethodDelete, path: "/admin/users/" + url.PathEscape(login)})
+		}
+		return "", false, err
+	}
+	return login, made, nil
+}
 
+// create makes p's account under the first free login the address derives, and
+// says whether this call made it: false is a racing provision of the same person
+// that made it first.
+func (c *Client) create(ctx context.Context, p Person) (string, bool, error) {
 	derived := Login(p.Address)
 	if derived == "" {
 		return "", false, fmt.Errorf("forge: no login can be derived from %q", p.Address)
@@ -259,6 +276,27 @@ func (c *Client) Provision(ctx context.Context, p Person) (string, bool, error) 
 		}
 	}
 	return "", false, fmt.Errorf("forge: no free login for %q in %d tries", p.Address, makeTries)
+}
+
+// confine holds a provisioned account to what its teams grant: restricted, no
+// repository of its own (max_repo_creation 0) and no organization it makes. The
+// forge's admin edit takes the login name with every change, so the binding is
+// restated with it.
+func (c *Client) confine(ctx context.Context, login, subject string) error {
+	err := c.send(ctx, sendOpts{
+		method: http.MethodPatch,
+		path:   "/admin/users/" + url.PathEscape(login),
+		body: map[string]any{
+			"login_name":                subject,
+			"restricted":                true,
+			"max_repo_creation":         0,
+			"allow_create_organization": false,
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("forge: confine the account %s: %w", login, err)
+	}
+	return nil
 }
 
 // Enroll gives p an account bound to their subject, made when they have none,
