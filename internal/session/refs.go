@@ -38,6 +38,21 @@ func RefOf(ctx context.Context) Ref {
 	return r
 }
 
+type grantCtx struct{}
+
+// AsSystem marks work that no request stands behind (a sweep, a schedule, a store's
+// own migration) as acting under the named grant. The host honours it only for an app
+// that holds the grant (manifest.SQLSystem).
+func AsSystem(ctx context.Context, grant string) context.Context {
+	return context.WithValue(ctx, grantCtx{}, grant)
+}
+
+// GrantOf is the system grant ctx carries, or "".
+func GrantOf(ctx context.Context) string {
+	g, _ := ctx.Value(grantCtx{}).(string)
+	return g
+}
+
 // RefTable is the host's record of the requests it has handed to children.
 type RefTable struct {
 	mu    sync.Mutex
@@ -95,7 +110,7 @@ func (t *RefTable) Forget(app string) {
 
 // Detach returns ctx with the request's reference removed and its cancellation
 // cut: work that outlives the request runs as itself, not as the caller. It must
-// then be given a named system grant to reach a store (postgres.AsSystem); it
+// then be given a named system grant to reach a store (AsSystem); it
 // never keeps the request's tenant.
 func Detach(ctx context.Context) context.Context {
 	return WithRef(context.WithoutCancel(ctx), "")

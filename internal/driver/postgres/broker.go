@@ -264,6 +264,16 @@ func permit(app, ns, ref string) error {
 		}
 		return fmt.Errorf("postgres: %s holds no system grant %q", app, name)
 	}
+	n, err := namespace.Parse(ns)
+	if err != nil {
+		return err
+	}
+	// A store in the platform namespace holds no tenant's rows (an engine's own state,
+	// a platform-wide table), so no request stands behind it; the app must hold the
+	// "platform" grant to use it.
+	if n.Kind() == namespace.KindSystem && manifest.SQLSystem(app, "platform") {
+		return nil
+	}
 	if ref == "" {
 		if manifest.SQLRefRequired(app) {
 			return fmt.Errorf("postgres: %s ran a statement with no verified request and no system grant", app)
@@ -277,10 +287,6 @@ func permit(app, ns, ref string) error {
 	}
 	if !ok {
 		return errors.New("postgres: the statement's request reference is unknown, expired or another app's")
-	}
-	n, err := namespace.Parse(ns)
-	if err != nil {
-		return err
 	}
 	switch n.Kind() {
 	case namespace.KindOrg:

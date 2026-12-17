@@ -435,7 +435,7 @@ func TestALostConnectionIsNeverRetried(t *testing.T) {
 }
 
 // AsSystemFor is a context claiming a system grant no app holds.
-func AsSystemFor() context.Context { return postgres.AsSystem(context.Background(), "nobody") }
+func AsSystemFor() context.Context { return session.AsSystem(context.Background(), "nobody") }
 
 func TestAChildsStatementsAreHeldToItsRequestsTenant(t *testing.T) {
 	sqltest.Server(t)

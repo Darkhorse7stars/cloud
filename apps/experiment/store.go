@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/apps/event"
+	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/dialect"
 )
 
@@ -70,7 +71,7 @@ CREATE TABLE IF NOT EXISTS experiment_exposure (
 );
 CREATE INDEX IF NOT EXISTS ix_experiment_exposure_lookup
   ON experiment_exposure (project, experiment_id, occurred_at, policy_version);`
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(cloud.AsSystem(context.Background(), "migrate"), time.Minute)
 	defer cancel()
 	d := dialect.Of(s.db)
 	if err := d.Migrate(ctx, s.db, func(tx *sql.Tx) error {

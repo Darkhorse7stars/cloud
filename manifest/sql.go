@@ -352,11 +352,19 @@ func (a App) sqlEnv() []string {
 // SQLRefRequiredApps names the apps whose statements the host runs only for a verified
 // request or under a named system grant. An app moves here when the host hands it a
 // reference for each request it serves and its background work names a grant.
-var SQLRefRequiredApps = map[string]bool{}
+var SQLRefRequiredApps = map[string]bool{
+	"experiment": true,
+}
 
 // SQLSystemGrants names, for each app, the system grants its statements may claim: work
 // that no request stands behind.
-var SQLSystemGrants = map[string][]string{}
+//
+// "platform" lets an app use a store in the platform namespace (an engine's own state,
+// a table no tenant owns) with no request behind it; "migrate" lets a store's schema
+// migration run when it is opened outside the request that first needed it.
+var SQLSystemGrants = map[string][]string{
+	"experiment": {"platform", "migrate"},
+}
 
 // SQLRefRequired reports whether the named app must present a reference or a grant.
 func SQLRefRequired(app string) bool { return SQLRefRequiredApps[app] }

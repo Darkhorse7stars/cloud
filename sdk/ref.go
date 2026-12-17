@@ -1,6 +1,7 @@
 package cloud
 
 import (
+	"context"
 	"io"
 	"sync"
 	"time"
@@ -97,3 +98,15 @@ func (r *revokeOnClose) Close() error {
 	r.once.Do(r.end)
 	return err
 }
+
+// AsSystem marks work that no request stands behind (a sweep, a schedule, a store's
+// own migration) as running under the named system grant. The host honours it only for
+// an app listed with that grant in manifest.SQLSystemGrants.
+func AsSystem(ctx context.Context, grant string) context.Context {
+	return session.AsSystem(ctx, grant)
+}
+
+// Detached is ctx for work that outlives the request it began in: no cancellation and
+// no reference, so it never keeps the caller's tenant. It must name a grant (AsSystem)
+// to reach a store of an app the host requires references of.
+func Detached(ctx context.Context) context.Context { return session.Detach(ctx) }
