@@ -210,7 +210,7 @@ func init() {
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/device POST /devices/owns", zip.Doc{
-		Description: "Answers for the caller's org: the subject owns id and it is not revoked.",
+		Description: "Answers for the caller's org: the subject owns id and it is not revoked.\nA fault reaching the registry is an error (503), never a \"not owned\".",
 		Fields: map[string]string{
 			"SourceOwnsIn.id":      "the source id, src_ and 32 hex digits",
 			"SourceOwnsIn.subject": "the person's IAM subject",

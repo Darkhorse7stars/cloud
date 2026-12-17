@@ -43,7 +43,16 @@ var (
 	errLinkRate   = errors.New("source: too many links this hour")
 	errTooSoon    = errors.New("source: heartbeat too soon")
 	errStale      = errors.New("source: heartbeat not newer than the last")
+	// errFleetSession refuses a fleet subject anything that acts for a person.
+	errFleetSession = errors.New("source: a fleet device holds no session")
 )
+
+// notOwned reports that err from Owns is the registry's answer "not this
+// subject's live device", rather than a fault reaching the registry.
+func notOwned(err error) bool {
+	return errors.Is(err, errNotFound) || errors.Is(err, errRevoked) ||
+		errors.Is(err, errKeyRevoked) || errors.Is(err, errFleetSession)
+}
 
 const (
 	// maxActive is the cap on a person's non-revoked devices.

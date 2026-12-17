@@ -128,6 +128,7 @@ type Target struct {
 	InstructionsHash string
 	Terminal         string // the URL the machine published its live terminal at; "" when none (see LiveTerminal)
 	TerminalAt       int64  // unix second the server stamped it
+	DeviceID         string // the /v1/devices record this machine is, one its owner linked; "" when it names none
 	CreatedAt        int64
 	UpdatedAt        int64
 }
@@ -157,6 +158,7 @@ CREATE TABLE IF NOT EXISTS agent_targets (
   instructions_hash TEXT NOT NULL DEFAULT '',
   terminal    TEXT NOT NULL DEFAULT '',
   terminal_at BIGINT NOT NULL DEFAULT 0,
+  device_id   TEXT NOT NULL DEFAULT '',
   created_at BIGINT NOT NULL,
   updated_at BIGINT NOT NULL
 );
@@ -178,19 +180,20 @@ CREATE INDEX IF NOT EXISTS ix_targets_org_created ON agent_targets(org, created_
 		"instructions_hash": "TEXT NOT NULL DEFAULT ''",
 		"terminal":          "TEXT NOT NULL DEFAULT ''",
 		"terminal_at":       "BIGINT NOT NULL DEFAULT 0",
+		"device_id":         "TEXT NOT NULL DEFAULT ''",
 	}); err != nil {
 		return err
 	}
 	return nil
 }
 
-const targetCols = `id,org,owner,label,kind,status,capacity,host,spec,metrics,metrics_at,instructions_hash,terminal,terminal_at,created_at,updated_at`
+const targetCols = `id,org,owner,label,kind,status,capacity,host,spec,metrics,metrics_at,instructions_hash,terminal,terminal_at,device_id,created_at,updated_at`
 
 func scanTarget(sc interface{ Scan(...any) error }) (Target, error) {
 	var t Target
 	var spec, metrics string
 	err := sc.Scan(&t.ID, &t.Org, &t.Owner, &t.Label, &t.Kind, &t.Status, &t.Capacity, &t.Host,
-		&spec, &metrics, &t.MetricsAt, &t.InstructionsHash, &t.Terminal, &t.TerminalAt, &t.CreatedAt, &t.UpdatedAt)
+		&spec, &metrics, &t.MetricsAt, &t.InstructionsHash, &t.Terminal, &t.TerminalAt, &t.DeviceID, &t.CreatedAt, &t.UpdatedAt)
 	if err != nil {
 		return t, err
 	}
@@ -202,7 +205,7 @@ func scanTarget(sc interface{ Scan(...any) error }) (Target, error) {
 // targetText refuses a target whose text one engine could not store
 // (dialect.Text), before a statement is written for it.
 func targetText(t Target) error {
-	return dialect.Text(t.ID, t.Org, t.Owner, t.Label, t.Kind, t.Status, t.Capacity, t.Host, t.InstructionsHash)
+	return dialect.Text(t.ID, t.Org, t.Owner, t.Label, t.Kind, t.Status, t.Capacity, t.Host, t.InstructionsHash, t.DeviceID)
 }
 
 // CreateTarget inserts one target. The id is caller-generated (mint.ID("tgt")).
@@ -211,10 +214,10 @@ func (s *Store) CreateTarget(ctx context.Context, t Target) error {
 		return fmt.Errorf("insert target: %w", err)
 	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO agent_targets (`+targetCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+		`INSERT INTO agent_targets (`+targetCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
 		t.ID, t.Org, t.Owner, t.Label, t.Kind, t.Status, t.Capacity, t.Host,
 		encodeSpec(t.Spec), encodeMetrics(t.Metrics), t.MetricsAt, t.InstructionsHash,
-		t.Terminal, t.TerminalAt, t.CreatedAt, t.UpdatedAt)
+		t.Terminal, t.TerminalAt, t.DeviceID, t.CreatedAt, t.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("insert target: %w", err)
 	}
@@ -264,11 +267,11 @@ func (s *Store) UpdateTarget(ctx context.Context, t Target) error {
 		return fmt.Errorf("update target: %w", err)
 	}
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE agent_targets SET owner=$1, label=$2, kind=$3, status=$4, capacity=$5, host=$6, spec=$7, metrics=$8, metrics_at=$9, instructions_hash=$10, terminal=$11, terminal_at=$12, updated_at=$13
-		 WHERE org=$14 AND id=$15`,
+		`UPDATE agent_targets SET owner=$1, label=$2, kind=$3, status=$4, capacity=$5, host=$6, spec=$7, metrics=$8, metrics_at=$9, instructions_hash=$10, terminal=$11, terminal_at=$12, device_id=$13, updated_at=$14
+		 WHERE org=$15 AND id=$16`,
 		t.Owner, t.Label, t.Kind, t.Status, t.Capacity, t.Host,
 		encodeSpec(t.Spec), encodeMetrics(t.Metrics), t.MetricsAt, t.InstructionsHash,
-		t.Terminal, t.TerminalAt, t.UpdatedAt, t.Org, t.ID)
+		t.Terminal, t.TerminalAt, t.DeviceID, t.UpdatedAt, t.Org, t.ID)
 	if err != nil {
 		return fmt.Errorf("update target: %w", err)
 	}
@@ -666,6 +669,13 @@ type targetView struct {
 	// depend on any session surviving the session reaper. Shown only to the
 	// machine's owner (or an org admin); a colleague's machine never carries it.
 	Terminal string `json:"terminal,omitempty"`
+	// DeviceID is the /v1/devices record this machine is, as its heartbeat last
+	// named it: a device the machine's owner linked, checked against the device
+	// registry when it was first named. It is how a fleet view joins this row to
+	// that record. Several rows may name one device (a renamed host registers a
+	// new row); a view takes the newest by updatedAt. Absent when the machine
+	// names none.
+	DeviceID string `json:"deviceId,omitempty"`
 }
 
 // view is one machine as the routes publish it to the caller: its row, its live
@@ -691,6 +701,7 @@ func toTargetView(t Target, load TargetLoad) targetView {
 		CreatedAt: text.Unix(t.CreatedAt), UpdatedAt: text.Unix(t.UpdatedAt),
 		Folders:          []string{},
 		InstructionsHash: t.InstructionsHash,
+		DeviceID:         t.DeviceID,
 	}
 	if !t.Spec.IsZero() {
 		spec := t.Spec

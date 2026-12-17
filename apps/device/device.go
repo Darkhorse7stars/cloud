@@ -89,7 +89,7 @@ func Shutdown(_ context.Context) error {
 // are the same answer. A fleet subject owns no session.
 func Owns(ctx context.Context, org, subject, id string) error {
 	if fleet(subject) {
-		return errors.New("a fleet device holds no session")
+		return errFleetSession
 	}
 	if mounted == nil {
 		return errors.New("source: not mounted")

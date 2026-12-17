@@ -45,6 +45,38 @@ func TestOwnsAnswersForTheOwnerOnly(t *testing.T) {
 	})
 }
 
+// A caller that records a device on a machine (apps/agents) reads "not owned" as
+// a refusal and an error as the registry being unreachable, so the two never
+// blur: a person's live device is owned, an application's fleet node is never a
+// person's (no error), and a registry that cannot answer is a 503.
+func TestOwnsTellsAFaultFromNotOwned(t *testing.T) {
+	sqlite(t, func(t *testing.T) {
+		r := mount(t)
+		mounted = r.svc
+		t.Cleanup(func() { mounted = nil })
+		mine := r.link("alice", "acme", newDevice(t))
+		node := r.linkNode(grid, newDevice(t), "dgx")
+		ask := func(user, id string) (*client.SourceOwned, error) {
+			ctx := zip.WithCaller(context.Background(), zip.Caller{Org: "acme", User: user})
+			return owns(ctx, &client.SourceOwnsIn{ID: id, Subject: user})
+		}
+		if out, err := ask("alice", mine); err != nil || !out.Owned {
+			t.Fatalf("the owner: %+v %v", out, err)
+		}
+		if out, err := ask(grid, node); err != nil || out.Owned {
+			t.Fatalf("the application's own node: %+v %v", out, err)
+		}
+		if out, err := ask("alice", node); err != nil || out.Owned {
+			t.Fatalf("a person naming the fleet node: %+v %v", out, err)
+		}
+		mounted = nil
+		var he *zip.HTTPError
+		if out, err := ask("alice", mine); !errors.As(err, &he) || he.Status != http.StatusServiceUnavailable {
+			t.Fatalf("an unreachable registry: want 503, got %+v %v", out, err)
+		}
+	})
+}
+
 func TestDispatchAndReleaseRPC(t *testing.T) {
 	sqlite(t, func(t *testing.T) {
 		x := newReady(t)
