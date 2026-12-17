@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -169,8 +170,7 @@ func TestAPushToAForgeLinkGoesAsThePusher(t *testing.T) {
 }
 
 // WHEN THE FORGE ANSWERS 401 TO A PERSON'S PUSH, cloud auto-provisions their forge
-// identity from their IAM subject and verified email, admits hanzo members to the
-// write team, and retries the push once.
+// identity from their IAM subject and verified email, and retries the push once.
 func TestAPushToAForgeLinkAutoProvisionsOn401(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := mountApp(t)
@@ -232,6 +232,241 @@ func TestAPushToAForgeLinkAutoProvisionsOn401(t *testing.T) {
 			t.Fatalf("the forge's main is %s, want %s", got, pushed)
 		}
 	})
+}
+
+// forgeACL is the forge's own ACL over one namespace: accounts bound to an IAM
+// subject, the namespace's teams and who sits in each, and the subject each
+// Hanzo bearer resolves to. Its API answers the machine calls cloud makes on a
+// 401 (find and make an account, find and make a team, seat a person); its gate
+// answers the git host as the forge does — 401 to a bearer that resolves to no
+// account, 403 to a push by an account no writing team holds.
+type forgeACL struct {
+	mu       sync.Mutex
+	owner    string
+	bearers  map[string]string // bearer -> IAM subject
+	accounts map[string]string // IAM subject (login_name) -> login
+	teams    []*aclTeam
+	next     int64
+}
+
+type aclTeam struct {
+	ID    int64             `json:"id"`
+	Name  string            `json:"name"`
+	Perm  string            `json:"permission"`
+	Units map[string]string `json:"units_map"`
+	Make  bool              `json:"can_create_org_repo"`
+	seats map[string]bool
+}
+
+// serveACL stands the forge's ACL up over owner, holding the two teams a
+// repository's owners keep there: `members` and `core`, each writing code. It
+// becomes the machine's forge (madeSource) and h's gate.
+func serveACL(t *testing.T, h *hostServer, owner string) *forgeACL {
+	t.Helper()
+	writes := func(id int64, name string) *aclTeam {
+		return &aclTeam{ID: id, Name: name, Perm: "write", Units: map[string]string{"repo.code": "write"}, seats: map[string]bool{}}
+	}
+	f := &forgeACL{owner: owner, bearers: map[string]string{}, accounts: map[string]string{}, next: 10,
+		teams: []*aclTeam{writes(1, "members"), writes(2, "core")}}
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	was := madeSource
+	t.Cleanup(func() { madeSource = was })
+	madeSource = func(context.Context) (*forge.Client, error) { return forge.New(srv.URL, "machine") }
+	h.mu.Lock()
+	h.gate = f.gate
+	h.mu.Unlock()
+	return f
+}
+
+func (f *forgeACL) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, forge.API), "/"), "/")
+	team := func(id string) *aclTeam {
+		for _, t := range f.teams {
+			if strconv.FormatInt(t.ID, 10) == id {
+				return t
+			}
+		}
+		return nil
+	}
+	switch {
+	case len(parts) == 2 && parts[0] == "admin" && parts[1] == "users" && r.Method == http.MethodGet:
+		out := []map[string]any{}
+		if login := f.accounts[r.URL.Query().Get("login_name")]; login != "" {
+			out = append(out, map[string]any{"login": login, "login_name": r.URL.Query().Get("login_name")})
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	case len(parts) == 2 && parts[0] == "admin" && parts[1] == "users" && r.Method == http.MethodPost:
+		var in struct {
+			Username  string `json:"username"`
+			LoginName string `json:"login_name"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.accounts[in.LoginName] = in.Username
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"login": in.Username, "login_name": in.LoginName})
+	case len(parts) == 3 && parts[0] == "orgs" && parts[1] == f.owner && parts[2] == "teams" && r.Method == http.MethodGet:
+		_ = json.NewEncoder(w).Encode(f.teams)
+	case len(parts) == 3 && parts[0] == "orgs" && parts[1] == f.owner && parts[2] == "teams" && r.Method == http.MethodPost:
+		var in aclTeam
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.next++
+		in.ID, in.seats = f.next, map[string]bool{}
+		f.teams = append(f.teams, &in)
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(in)
+	case len(parts) == 4 && parts[0] == "teams" && parts[2] == "members" && team(parts[1]) != nil:
+		t := team(parts[1])
+		switch {
+		case r.Method == http.MethodPut:
+			t.seats[parts[3]] = true
+			w.WriteHeader(http.StatusNoContent)
+		case t.seats[parts[3]]:
+			_ = json.NewEncoder(w).Encode(map[string]any{"login": parts[3]})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+// gate is the forge's answer to one git request carrying pass.
+func (f *forgeACL) gate(pass string, push bool) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if pass == hostToken && !push {
+		return 0 // the deployment's credential fills the cache
+	}
+	login := f.accounts[f.bearers[pass]]
+	switch {
+	case f.bearers[pass] == "" || login == "":
+		return http.StatusUnauthorized
+	case push && !f.writes(login):
+		return http.StatusForbidden
+	}
+	return 0
+}
+
+// writes reports whether a team that writes code holds login.
+func (f *forgeACL) writes(login string) bool {
+	for _, t := range f.teams {
+		if t.seats[login] && (t.Units["repo.code"] == "write" || t.Perm == "write" || t.Perm == "admin" || t.Perm == "owner") {
+			return true
+		}
+	}
+	return false
+}
+
+// seats is the teams login sits in, by name.
+func (f *forgeACL) seats(login string) map[string]*aclTeam {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]*aclTeam{}
+	for _, t := range f.teams {
+		if t.seats[login] {
+			out[t.Name] = t
+		}
+	}
+	return out
+}
+
+// A 401 PUSH LINKS THE PUSHER TO READ, NEVER TO WRITE. dave, a member of hanzo
+// with no forge account, pushes to a hanzoai repository: the forge answers 401,
+// cloud makes his account bound to his subject and seats him in hanzoai's
+// readers team (read on code and packages) and in no other — not `members`,
+// which writes — and the push is refused 403 and lands nothing. Once the
+// repository's owners place him in `core`, a team that writes, the same push is
+// 200 and lands.
+func TestA401PushLinksThePusherToReadNeverWrite(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app := mountApp(t)
+		base := liveServer(t, app)
+		h, api := serveForge(t)
+		src, before := h.repo(t, "hanzoai", "app", "# app\n", true)
+		api.let("hanzoai/app", "dave")
+		setPaidStanding(t, true, nil)
+		acl := serveACL(t, h, "hanzoai")
+		acl.mu.Lock()
+		acl.bearers["dave-iam"] = "dave"
+		acl.mu.Unlock()
+		wasEmail := madeEmail
+		t.Cleanup(func() { madeEmail = wasEmail })
+		madeEmail = func(context.Context) (*client.Email, error) {
+			return &client.Email{Address: "dave@example.com", Verified: true, Name: "Dave"}, nil
+		}
+		linkAs(t, app, "hanzo", "dave", "app", src)
+		url := base + "/v1/git/hanzo/app.git"
+		bearer := []string{"-c", "http.extraHeader=Authorization: Bearer dave-iam"}
+
+		advertise := func() int {
+			t.Helper()
+			req, err := http.NewRequest(http.MethodGet, url+"/info/refs?service="+svcReceivePack, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("X-Org-Id", "hanzo")
+			req.Header.Set("X-User-Id", "dave")
+			req.Header.Set("Authorization", "Bearer dave-iam")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			return resp.StatusCode
+		}
+
+		work := filepath.Join(t.TempDir(), "work")
+		gitRun(t, "", append(bearer, gitAs("hanzo", "dave", "clone", "-q", url, work)...)...)
+		writeFile(t, work, "NEW.md", "as dave\n")
+		gitRun(t, work, "add", "-A")
+		gitRun(t, work, "-c", "user.email=dave@example.com", "-c", "user.name=dave", "commit", "-q", "-m", "dave")
+		pushed := gitOut(t, work, "rev-parse", "HEAD")
+
+		if code := advertise(); code != http.StatusForbidden {
+			t.Fatalf("a member in no team that writes: push answered %d, want 403", code)
+		}
+		acl.mu.Lock()
+		login := acl.accounts["dave"]
+		acl.mu.Unlock()
+		if login == "" {
+			t.Fatal("the 401 made no account bound to dave's subject")
+		}
+		in := acl.seats(login)
+		rd := in["readers"]
+		if len(in) != 1 || rd == nil || rd.Perm != "read" || rd.Make || len(rd.Units) != 2 ||
+			rd.Units["repo.code"] != "read" || rd.Units["repo.packages"] != "read" {
+			t.Fatalf("dave sits in %v (readers = %+v), want the readers team alone, read on code and packages", keys(in), rd)
+		}
+		if err := gitTry(t, work, append(bearer, gitAs("hanzo", "dave", "push", "-q", "origin", "main")...)...); err == nil {
+			t.Fatal("a member in no team that writes pushed")
+		}
+		if got := h.tip(t, "hanzoai", "app"); got != before {
+			t.Fatalf("the forge's main moved to %s on a refused push", got)
+		}
+
+		// The repository's owners place him in a team that writes.
+		acl.mu.Lock()
+		acl.teams[1].seats[login] = true
+		acl.mu.Unlock()
+		if code := advertise(); code != http.StatusOK {
+			t.Fatalf("a member of a team that writes: push answered %d, want 200", code)
+		}
+		gitRun(t, work, append(bearer, gitAs("hanzo", "dave", "push", "-q", "origin", "main")...)...)
+		if got := h.tip(t, "hanzoai", "app"); got != pushed {
+			t.Fatalf("the forge's main is %s, want %s", got, pushed)
+		}
+	})
+}
+
+func keys(m map[string]*aclTeam) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
 }
 
 // A REPOSITORY MOVES TO THE FORGE with its refs proved there, and is then a link

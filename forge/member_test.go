@@ -581,8 +581,15 @@ func TestProvision(t *testing.T) {
 	}
 }
 
-func TestAdmit(t *testing.T) {
+// AN ESTATE ORG'S MEMBER IS SEATED TO READ, NEVER TO WRITE: Admit makes the
+// namespace's readers team with read on code and packages and nothing else, and
+// seats the person there and in no other team — not the members team the
+// namespace already holds with write. A second Admit changes nothing; an org the
+// closed table does not admit, and a caller that is not the machine, are refused.
+func TestAdmitSeatsReadersOnly(t *testing.T) {
 	r := newRoll(t, "hanzoai")
+	r.orgs["hanzoai"] = []*crew{{ID: 7, Name: "members", All: true, Perm: "write",
+		Units: map[string]any{"repo.code": "write"}, seats: map[string]bool{}}}
 	m := r.machine(t)
 	ctx := context.Background()
 
@@ -590,27 +597,79 @@ func TestAdmit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Provision = %v", err)
 	}
-
-	// Admit into hanzo (which maps to hanzoai / members)
 	ok, err := m.Admit(ctx, "hanzo", login)
 	if err != nil || !ok {
 		t.Fatalf("Admit = %v, %v", ok, err)
 	}
-
-	// Idempotent: second admit succeeds but returns ok == false (already seated)
-	ok2, err := m.Admit(ctx, "hanzo", login)
-	if err != nil || ok2 {
-		t.Fatalf("second Admit = %v, %v", ok2, err)
+	var rd *crew
+	for _, x := range r.orgs["hanzoai"] {
+		if x.Name == "readers" {
+			rd = x
+		}
+	}
+	if rd == nil || rd.Perm != "read" || rd.Make || !rd.All || len(rd.Units) != 2 ||
+		rd.Units["repo.code"] != "read" || rd.Units["repo.packages"] != "read" || !rd.seats[login] {
+		t.Fatalf("readers team = %+v", rd)
+	}
+	if r.orgs["hanzoai"][0].seats[login] {
+		t.Fatal("Admit seated an org member in the members team, which writes")
 	}
 
-	// Refuses unmapped org
-	if _, err := m.Admit(ctx, "unknown-org", login); err == nil {
-		t.Fatal("unmapped org Admit accepted")
+	if ok, err := m.Admit(ctx, "hanzo", login); err != nil || ok {
+		t.Fatalf("second Admit = %v, %v", ok, err)
 	}
-
-	// Refuses non-machine client
+	for _, org := range []string{"unknown-org", "lux", "acme"} {
+		if _, err := m.Admit(ctx, org, login); err == nil {
+			t.Fatalf("Admit into %q accepted", org)
+		}
+	}
 	if _, err := m.As("z").Admit(ctx, "hanzo", login); err == nil {
 		t.Fatal("non-machine Admit accepted")
+	}
+}
+
+// A READERS TEAM THAT GRANTS MORE THAN READ SEATS NOBODY: one an owner's hand made
+// with write on a unit, a write permission, the right to make repositories, or no
+// units the forge will state is refused, and the person is in no team.
+func TestAdmitRefusesAReadersTeamThatWrites(t *testing.T) {
+	for name, bad := range map[string]*crew{
+		"unit writes":       {Perm: "read", Units: map[string]any{"repo.code": "write", "repo.packages": "read"}},
+		"permission writes": {Perm: "write", Units: map[string]any{"repo.code": "read"}},
+		"admin":             {Perm: "admin", Units: map[string]any{"repo.code": "admin"}},
+		"makes repos":       {Perm: "read", Make: true, Units: map[string]any{"repo.code": "read"}},
+		"no units":          {Perm: "read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRoll(t, "hanzoai")
+			bad.ID, bad.Name, bad.All, bad.seats = 9, "readers", true, map[string]bool{}
+			r.orgs["hanzoai"] = []*crew{bad}
+			m := r.machine(t)
+			ctx := context.Background()
+			login, _, err := m.Provision(ctx, josh)
+			if err != nil {
+				t.Fatalf("Provision = %v", err)
+			}
+			if ok, err := m.Admit(ctx, "hanzo", login); !errors.Is(err, ErrTeamWrites) || ok {
+				t.Fatalf("Admit = %v, %v; want ErrTeamWrites", ok, err)
+			}
+			if bad.seats[login] {
+				t.Fatal("a member was seated in a readers team that writes")
+			}
+		})
+	}
+}
+
+// AN ADDRESS HELD BY AN ACCOUNT BOUND TO ANOTHER SIGN-IN IS NEVER THE PERSON'S:
+// Provision answers ErrAddressHeld rather than that account, or one whose login
+// the address derives, so nothing downstream seats someone else.
+func TestProvisionNeverAnswersAnotherBinding(t *testing.T) {
+	r := newRoll(t)
+	r.people = append(r.people,
+		&person{ID: 1, Login: "josh-2", Email: josh.Address, LoginName: "someone-else", Restricted: true},
+		&person{ID: 2, Login: "josh", Email: "josh@elsewhere.example", LoginName: "another", Restricted: true})
+	login, made, err := r.machine(t).Provision(context.Background(), josh)
+	if !errors.Is(err, ErrAddressHeld) || login != "" || made {
+		t.Fatalf("Provision = %q, %v, %v; want ErrAddressHeld", login, made, err)
 	}
 }
 

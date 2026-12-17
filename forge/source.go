@@ -344,11 +344,12 @@ var ErrNoOwner = errors.New("forge: this org has no namespace on the forge")
 // names.
 var owners = map[string]string{"hanzo": "hanzoai", "lux": "luxfi", "zoo": "zooai", "adnexus": "adnexus"}
 
-// writers declares the write policy for estate orgs: which forge org and team
-// a validated member of the IAM org is admitted to.
-var writers = map[string]struct{ Owner, Team string }{
-	"hanzo": {"hanzoai", "members"},
-}
+// admitted names the estate orgs whose validated members [Client.Admit] seats in
+// their namespace's readers team: read on code and packages, nothing written.
+// Closed for the reason [owners] is, and the namespace is [owners]'s, so the two
+// cannot name different ones. Org membership never grants write; write on a
+// repository comes only from a team its owners placed the person in.
+var admitted = map[string]bool{"hanzo": true}
 
 // Owner is the forge org for a VALIDATED IAM org, or [ErrNoOwner].
 //

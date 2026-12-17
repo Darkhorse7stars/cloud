@@ -465,6 +465,11 @@ func writer(ctx context.Context, org string, k *link) (gitCred, func(), error) {
 // relay carries one smart-HTTP push request to k's host — the ref advertisement
 // (GET info/refs) or the pack (POST git-receive-pack) — under the caller's write
 // credential, and answers with what the host answered. Nothing lands here.
+//
+// A forge that answers a person 401 has no account bound to their IAM subject:
+// one is made, a member of an estate org is seated in its namespace's readers
+// team (read only), and the request is sent once more. The forge's ACL decides
+// that second answer; org membership never makes it a write.
 func relay(ctx context.Context, c *zip.Ctx, org string, k *link, method, path string, body []byte) error {
 	u, err := url.Parse(k.CloneURL)
 	if err != nil || u.Scheme != "https" {
@@ -534,7 +539,10 @@ func relay(ctx context.Context, c *zip.Ctx, org string, k *link, method, path st
 					m := fc.Machine()
 					login, _, perr := m.Provision(ctx, forge.Person{Subject: sub, Address: who.Address, Name: who.Name})
 					if perr == nil && login != "" {
-						if org == "hanzo" && !supporting(ctx, org) {
+						// Read on the org's namespace, never write: a push that
+						// needs write lands only for someone the repository's
+						// owners placed in a team that writes (forge.Client.Admit).
+						if !supporting(ctx, org) {
 							_, _ = m.Admit(ctx, org, login)
 						}
 						if resp2, out2, serr := send(); serr == nil {
