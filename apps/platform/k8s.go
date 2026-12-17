@@ -1657,7 +1657,7 @@ func buildPushSecret(image string) (string, error) {
 //
 //   - moby/buildkit:*-rootless as uid/gid 1000, runAsNonRoot=true, privileged=false,
 //     hostNetwork/hostPID/hostIPC=false, and only in the kata-clh microVM. The
-//     buildkitd container runs rootlessContext, which rootlesskit needs and
+//     estate buildkitd container runs rootlessContext, which rootlesskit needs and
 //     microVMOnly admits inside the microVM only; every companion runs
 //     hardenedContainerSecurityContext.
 //   - pushSecret is the caller-resolved push credential for push's registry
@@ -1826,6 +1826,13 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 		// hold is its own build's (perBuild): a token minted for this build alone,
 		// in a Secret its Job owns (checkout.go). Anything else in secrets is
 		// dropped here rather than trusted to every caller to have left out.
+		//
+		// Its container is fully confined too: rootlessContext is the estate's alone.
+		// Rootless BuildKit does not start without it, so a customer build fails,
+		// with newuidmap's error as its reason, until this lane has a builder that
+		// runs confined.
+		c["securityContext"] = hardenedContainerSecurityContext(buildkitUID, buildkitGID)
+		c["env"] = []any{}
 		declared := slices.Clone(command)
 		for _, s := range secrets {
 			if s.perBuild {

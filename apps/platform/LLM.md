@@ -32,11 +32,15 @@ selecting the pod label `hanzo.ai/publish=artifact`.
 `buildJobSpec` is the one build Job template and `createBuildJob` the one place a build Job
 is created. A build Job applied by hand is a second template; fix the door instead.
 
-The buildkitd container runs `rootlessContext` (`sandbox_runtime.go`): uid 1000, not
+The estate lane's buildkitd container runs `rootlessContext` (`sandbox_runtime.go`): uid 1000, not
 privileged, `allowPrivilegeEscalation: true`, capabilities `drop [ALL]` + `add [SETUID,
 SETGID]`, seccomp and AppArmor `Unconfined`, `BUILDKITD_FLAGS=--oci-worker-no-process-sandbox`.
 Every other container (factory-identity, crane push, builder client, artifact, runner) keeps
 `hardenedContainerSecurityContext`, and the pod-level profiles stay `RuntimeDefault`.
+
+A customer's solve keeps `hardenedContainerSecurityContext` as well. Rootless BuildKit does
+not start under it, so customer image builds fail until that lane has a builder that runs
+confined.
 
 Why each value:
 
@@ -48,8 +52,7 @@ Why each value:
 - Nothing else is added: a new user namespace starts with a full bounding set of its own.
 - The process sandbox needs a fresh procfs, which the kernel refuses under a masked `/proc`;
   `procMount: Unmasked` requires `hostUsers: false`. So a RUN step can reach the solve's
-  processes, and the customer lane already keeps every fabric and registry credential out of
-  the solve (`customerJob`).
+  processes, and only the fabric's own Dockerfiles run that way.
 
 Rootful buildkitd was the alternative. It needs `privileged` (a privileged Kata container is
 handed the host's devices) or root with CAP_SYS_ADMIN. Rootless keeps uid 1000 and adds two

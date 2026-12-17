@@ -77,7 +77,8 @@ func hardenedContainerSecurityContext(uid, gid int64) map[string]any {
 }
 
 // rootlessContext is the securityContext of the container that runs buildkitd,
-// and the one relaxation of hardenedContainerSecurityContext in this package.
+// on the estate lane, and the one relaxation of hardenedContainerSecurityContext in
+// this package. A customer's solve never runs it (buildJobSpec).
 // microVMOnly admits it inside the Kata microVM and nowhere else: there the
 // guest kernel answers its syscalls and the VM is the boundary.
 //
@@ -116,8 +117,8 @@ func rootlessContext() map[string]any {
 // the kernel refuses under the container's masked /proc; unmasking it takes
 // procMount Unmasked, which the API admits only with hostUsers false, and these
 // pods leave hostUsers at its default, true. So a RUN step can reach the solve's
-// processes, and the lanes are built for that (laneOf, customerJob): a customer's
-// solve holds no fabric or registry credential.
+// processes, which is why only an estate build, whose Dockerfile is the fabric's
+// own, runs with it (buildJobSpec).
 const processSandboxOff = "--oci-worker-no-process-sandbox"
 
 // microVMOnly refuses a pod that relaxes any confinement unless it runs in the

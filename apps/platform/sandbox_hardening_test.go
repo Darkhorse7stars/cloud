@@ -251,7 +251,7 @@ func TestBuildKitAndArtifactPodHardening(t *testing.T) {
 		k := fakeK8s()
 		job := k.buildJobSpec(customer, "pf-runner-cust", "bld_cust", "acme", "app", "push-hanzoai",
 			"ghcr.io/hanzoai/app:v1", []any{"buildctl-daemonless.sh", "build"}, defaultArch, nil)
-		assertHardenedPod(t, "customer-buildkit", job, microVMRuntime, "buildkit")
+		assertHardenedPod(t, "customer-buildkit", job, microVMRuntime, "")
 	})
 
 	t.Run("warm-builder client spec", func(t *testing.T) {
@@ -432,11 +432,14 @@ func TestRootlessBuildkitOnlyInsideKata(t *testing.T) {
 	specs := map[string]*unstructured.Unstructured{
 		"estate": k.buildJobSpec(estate, "pf-runner-e", "bld_e", "hanzo", "runner", "push-hanzoai", "",
 			[]any{"buildctl-daemonless.sh", "build"}, defaultArch, nil),
-		"customer": k.buildJobSpec(customer, "pf-runner-c", "bld_c", "acme", "app", "push-hanzoai",
-			"ghcr.io/hanzoai/app:v1", []any{"buildctl-daemonless.sh", "build"}, defaultArch, nil),
 		"index": k.buildJobSpec(estate, "pf-runner-i", "bld_i", "hanzo", "runner", "push-hanzoai", "ghcr.io/hanzoai/app:v1",
 			indexCmd("ghcr.io/hanzoai/app:v1", []string{"linux/amd64", "linux/arm64"}), "", nil),
 	}
+	customerSpec := k.buildJobSpec(customer, "pf-runner-c", "bld_c", "acme", "app", "push-hanzoai",
+		"ghcr.io/hanzoai/app:v1", []any{"buildctl-daemonless.sh", "build"}, defaultArch, nil)
+	t.Run("a customer's solve relaxes nothing", func(t *testing.T) {
+		assertHardenedPod(t, "customer", customerSpec, microVMRuntime, "")
+	})
 	for name, job := range specs {
 		t.Run(name, func(t *testing.T) {
 			assertHardenedPod(t, name, job, microVMRuntime, "buildkit")
@@ -473,7 +476,7 @@ func TestRootlessBuildkitOnlyInsideKata(t *testing.T) {
 	})
 
 	t.Run("a companion that relaxes is refused off kata", func(t *testing.T) {
-		job := specs["customer"].DeepCopy()
+		job := customerSpec.DeepCopy()
 		pod := podSpec(job.Object)
 		pod["runtimeClassName"] = "runc"
 		build := pod["initContainers"].([]any)[0].(map[string]any)

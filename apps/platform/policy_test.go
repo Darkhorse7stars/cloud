@@ -32,7 +32,7 @@ func TestFreeBuildTierBoundsAndKataMicroVM(t *testing.T) {
 		"ghcr.io/hanzoai/acme/oss:bld_free1", []any{"buildctl-daemonless.sh", "build"}, defaultArch, nil)
 	applyBuildTierBounds(job, tierFree)
 
-	assertHardenedPod(t, "free-customer-build", job, microVMRuntime, "buildkit")
+	assertHardenedPod(t, "free-customer-build", job, microVMRuntime, "")
 
 	if got := job.GetLabels()[tierLabelKey]; got != string(tierFree) {
 		t.Fatalf("tier label = %q, want %q", got, tierFree)
