@@ -21,6 +21,7 @@ import (
 	"hanzo.ai/cloud/client"
 	inthost "hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/internal/writerlease"
+	"hanzo.ai/cloud/internal/session"
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/manifest/profile"
 	"hanzo.ai/cloud/openapi"
@@ -35,6 +36,7 @@ import (
 	"hanzo.ai/cloud/sdk/plane"
 	"hanzo.ai/cloud/sdk/readiness"
 	"hanzo.ai/cloud/sdk/role"
+	cloud "hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/secret"
 	"hanzo.ai/cloud/webui"
 	"hanzo.ai/cloud/webui/release"
@@ -275,7 +277,8 @@ func run(addr, zapAddr string) (runErr error) {
 	// priming, coordinator watching, and signal waiting). halt cancels it first
 	// so teardown never races with new child starts or leaks background tickers.
 	hostCtx, stopHost := context.WithCancel(context.Background())
-	if err := startSession(hostCtx, app); err != nil {
+	refs := session.NewRefTable()
+	if err := startSession(hostCtx, app, refs); err != nil {
 		stopHost()
 		return err
 	}
@@ -403,6 +406,14 @@ func run(addr, zapAddr string) (runErr error) {
 	// for a preview host is rewritten onto the sandbox app's route, here, ahead of
 	// the mounts for the reason the spelling above is.
 	app.Use(preview.Middleware())
+
+	// THE REQUEST'S REFERENCE, before any child is mounted: the host validates the
+	// credential once, with the identity boundary's own key cache, issues a reference
+	// for the org and user it attested, and revokes it when the response is done. A
+	// child presents it to the host on the streams it opens; it never names a tenant.
+	refGate, refIssue := cloud.IssueRefs(cloud.BoundaryOf(cloud.LoadConfig()), refs)
+	app.Use(refGate)
+	app.Use(refIssue)
 
 	// BROWSER CORS AHEAD OF PLUGIN MOUNTS: ensures OPTIONS preflights get 204 +
 	// ACAO even when a target plugin is unmounted/absent (instead of 503 "no

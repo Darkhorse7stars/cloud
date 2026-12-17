@@ -164,6 +164,9 @@ func (s *Server) serve(nc net.Conn) {
 	s.cmu.Lock()
 	s.conns[peer.App] = slices.DeleteFunc(s.conns[peer.App], func(x *mux) bool { return x == m })
 	if len(s.conns[peer.App]) == 0 {
+		if f, ok := s.cfg.Refs.(interface{ Forget(string) }); ok {
+			f.Forget(peer.App)
+		}
 		delete(s.conns, peer.App)
 	}
 	s.cmu.Unlock()

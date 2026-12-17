@@ -97,6 +97,7 @@ func IdentifyWith(app *zip.App, v *Boundary) {
 	// red_orgscope_isolation_test.go and TestAudit_AnonRequestNotAttributedToForgedOrg
 	// fail the moment it is dropped; they are the gate on that work, not obstacles
 	// to it.
+	app.Use(ReceiveRef())
 	app.Use(SanitizeIdentity(v))
 
 	// Besides the validated org, this carries the request a proxying subsystem

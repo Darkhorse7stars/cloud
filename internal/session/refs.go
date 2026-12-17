@@ -40,8 +40,9 @@ func RefOf(ctx context.Context) Ref {
 
 // RefTable is the host's record of the requests it has handed to children.
 type RefTable struct {
-	mu sync.Mutex
-	m  map[Ref]refEntry
+	mu    sync.Mutex
+	m     map[Ref]refEntry
+	swept time.Time
 }
 
 type refEntry struct {
@@ -60,9 +61,12 @@ func (t *RefTable) Issue(app string, who Caller, ttl time.Duration) Ref {
 	r := Ref(hex.EncodeToString(b[:]))
 	now := time.Now()
 	t.mu.Lock()
-	for k, e := range t.m {
-		if now.After(e.expires) {
-			delete(t.m, k)
+	if now.Sub(t.swept) >= time.Second { // expired entries go once a second, not on every issue
+		t.swept = now
+		for k, e := range t.m {
+			if now.After(e.expires) {
+				delete(t.m, k)
+			}
 		}
 	}
 	t.m[r] = refEntry{app: app, who: who, expires: now.Add(ttl)}
@@ -75,6 +79,26 @@ func (t *RefTable) Revoke(r Ref) {
 	t.mu.Lock()
 	delete(t.m, r)
 	t.mu.Unlock()
+}
+
+// Forget ends every reference issued to app: its last process is gone, so nothing
+// can still be serving those requests.
+func (t *RefTable) Forget(app string) {
+	t.mu.Lock()
+	for k, e := range t.m {
+		if e.app == app {
+			delete(t.m, k)
+		}
+	}
+	t.mu.Unlock()
+}
+
+// Detach returns ctx with the request's reference removed and its cancellation
+// cut: work that outlives the request runs as itself, not as the caller. It must
+// then be given a named system grant to reach a store (postgres.AsSystem); it
+// never keeps the request's tenant.
+func Detach(ctx context.Context) context.Context {
+	return WithRef(context.WithoutCancel(ctx), "")
 }
 
 // Resolve implements Refs.
