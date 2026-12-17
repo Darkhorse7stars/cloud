@@ -102,5 +102,5 @@ test:
   - name: perf-regression-gate
     run: |
       set -euo pipefail
-      GOWORK=off bash scripts/perf-gate.sh --out perf-gate-receipt.json
+      GOWORK=off bash scripts/postgres.sh bash scripts/perf-gate.sh --out perf-gate-receipt.json
 
