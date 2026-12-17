@@ -232,10 +232,15 @@ func TestRefusalsAreFastAndNamedAndCounted(t *testing.T) {
 		}
 		kinds[x.Kind]++
 	}
-	for _, k := range []string{"socket inet stream", "socket inet6 stream", "socket inet dgram", "socket netlink raw", "io_uring", "ptrace"} {
+	for _, k := range []string{"socket inet stream", "socket inet6 stream", "socket inet dgram", "socket netlink raw", "ptrace"} {
 		if kinds[k] == 0 {
 			t.Errorf("no refusal of kind %q among %v", k, kinds)
 		}
+	}
+	// A container runtime's own profile may refuse io_uring before this filter sees
+	// it: refused either way, heard only when this filter is the one that refused.
+	if got := r.got["io_uring_setup"]; got == "ok" {
+		t.Errorf("io_uring_setup: %q, want refused", got)
 	}
 	t.Logf("start and probe took %v; refusals: %v", r.took, kinds)
 }
