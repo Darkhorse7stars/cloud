@@ -60,9 +60,11 @@ import (
 	"fmt"
 	"hanzo.ai/cloud/sdk"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
+	"zap-proto.io/zip"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/otlptranslator"
@@ -83,12 +85,23 @@ import (
 // remotely) is set but no explicit ZAP endpoint is.
 const defaultZapEndpoint = "otel-collector.hanzo.svc:4319"
 
-// localPlaneEndpoint is the plane ingest's ZAP span wire on the POD's loopback —
-// the address apps/o11y/planesink.go binds (planeSpanListen, 0.0.0.0:4317). Cloud
-// runs its subsystems as sibling plugin PROCESSES in one pod; the sink lives in
-// exactly one of them, so loopback is what "co-resident" means to the other
-// nineteen. Same pod, same lifecycle, no Service, no collector.
-const localPlaneEndpoint = "127.0.0.1:4317"
+// PlaneSpanSocket is the name of the plane ingest's span socket in the run directory.
+// Processes of this pod send there, where the kernel names the peer and the sink keeps
+// the org they stamp; the sink treats a TCP sender as unproven and writes its rows as
+// the platform's.
+const PlaneSpanSocket = "o11y-spans.sock"
+
+// localPlaneEndpoint is where this pod's processes send spans: the plane ingest's
+// socket in the run directory, or the pod's loopback when there is no run directory.
+// Cloud runs its subsystems as sibling plugin PROCESSES in one pod; the sink lives in
+// exactly one of them, so a path in the shared directory is what "co-resident" means
+// to the other nineteen.
+func localPlaneEndpoint() string {
+	if sock := zip.SocketPath("o11y"); sock != "" {
+		return filepath.Join(filepath.Dir(sock), PlaneSpanSocket)
+	}
+	return "127.0.0.1:4317"
+}
 
 // traceDest is the destination cloud's OWN spans route to. One name for the
 // aspect "somewhere that stores traces"; who serves it is the router's business.
@@ -113,7 +126,7 @@ func wireEndpointFor(zapEndpoint, legacyOTLP string, inprocSinkExpected bool) st
 	case legacyOTLP != "":
 		return defaultZapEndpoint
 	case inprocSinkExpected:
-		return localPlaneEndpoint
+		return localPlaneEndpoint()
 	default:
 		return ""
 	}

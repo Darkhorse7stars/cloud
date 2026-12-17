@@ -63,6 +63,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -146,23 +147,19 @@ const (
 
 	// The SAME wires, over a unix socket, for the senders that share this pod.
 	//
-	// About 110 plugin processes run beside this one and send their spans and
-	// logs across loopback TCP, which costs a port, a connection the kernel
-	// routes, and an ear on 0.0.0.0 that any pod in the cluster can also write
-	// to. Over a socket the filesystem decides who may write — the discipline
-	// the call plane already keeps in this very directory (0700 dir, 0600
-	// socket, SO_PEERCRED).
-	//
-	// It is a SECOND ear, never a replacement. The otel agent on every node,
-	// the gateway, and another cluster through the otlz endpoint all reach the TCP
-	// addresses above from off-pod, where a socket cannot be shared; moving
-	// 4317 onto a path would take the fleet's telemetry down.
-	planeSpanSocketName = "o11y-spans.sock"
+	// About 110 plugin processes run beside this one. Over a socket the filesystem
+	// decides who may write (0700 dir, 0600 socket) and the kernel names the peer
+	// (SO_PEERCRED), so a process there is the host's own and the org it stamps is
+	// kept. The TCP addresses stay for the senders that cannot share a socket: the
+	// otel agent on every node, the gateway, and another cluster through the otlz
+	// endpoint. Nothing proves who those are, so their rows are the platform's (see
+	// senders.go).
+	planeSpanSocketName = host.PlaneSpanSocket
 	planeLogSocketName  = "o11y-logs.sock"
 
 	// platformOrg attributes a row that carries no tenant of its own: fleet
-	// infra telemetry belongs to the platform. A span stamped hanzo.org (the
-	// TracingMiddleware tenant) keeps its own org.
+	// infra telemetry belongs to the platform. A span a host process stamped
+	// hanzo.org (the TracingMiddleware tenant) keeps its own org.
 	platformOrg = "hanzo"
 )
 
@@ -221,13 +218,12 @@ const (
 // planeSink pins the ingest resources for the process life so shutdown can
 // stop the listeners and flush the connection, mirroring metricsIngest.
 type planeSink struct {
-	sink    *datastoreSink
-	spanRcv *zapreceiver.Receiver
-	logRcv  *zaplogreceiver.Receiver
+	sink *datastoreSink
 
-	// The same two wires over unix sockets, for the senders in this pod.
-	spanSockRcv *zapreceiver.Receiver
-	logSockRcv  *zaplogreceiver.Receiver
+	// stops close the gates and receivers, in the order they were opened.
+	stops []func()
+	// private is the directory of the receivers' own sockets.
+	private string
 
 	// logs and spans coalesce rows so the store takes a few statements a second
 	// instead of one per wire batch. See planebuffer.go for the arithmetic: this
@@ -329,80 +325,7 @@ func mountPlaneIngest(deps cloud.Deps) error {
 		return ps.writeSpans(ctx, log, rows)
 	}, time.Second, 10000, log, dsdriver.DefaultBreaker())
 
-	spanRcv, err := zapreceiver.New(zapreceiver.Config{
-		Listen: planeSpanListen,
-		NodeID: "cloud-o11y-plane",
-		OnBatch: func(ctx context.Context, b *zapreceiver.SpanBatch) error {
-			return ps.insertSpans(ctx, log, spanRowsOf(b))
-		},
-	})
-	if err != nil {
-		log.Warn("plane span ingest failed to start", "listen", planeSpanListen, "err", err)
-	} else {
-		ps.spanRcv = spanRcv
-	}
-
-	logRcv, err := zaplogreceiver.New(zaplogreceiver.Config{
-		Listen: planeLogListen,
-		NodeID: "cloud-o11y-plane",
-		OnBatch: func(ctx context.Context, b *zaplogreceiver.LogBatch) error {
-			rows := logRowsOf(b)
-			if len(rows) == 0 {
-				return nil
-			}
-			// The IDENTITY first. A log row whose fingerprint names no resource
-			// row is unreadable by any filter; a resource row nothing points at
-			// yet is merely early. Ordering the pair this way means a crash
-			// between the two never loses something a reader could have seen.
-			ps.rememberResource(ctx, log, logResourceRowsOf(b, time.Now().UTC()))
-			return ps.logs.add(ctx, rows)
-		},
-	})
-	if err != nil {
-		log.Warn("plane log ingest failed to start", "listen", planeLogListen, "err", err)
-	} else {
-		ps.logRcv = logRcv
-	}
-
-	// The in-pod ears. Both are best-effort: a pod with no writable run
-	// directory keeps every TCP sender working, which is why a failure here is
-	// a warning rather than a mount failure. Each takes its OWN NodeID, because
-	// zap admits one connection per peer identity — two ears sharing a name
-	// would have the second refuse the first's senders.
-	if dir := runtimeDir(); dir != "" {
-		spanSock := filepath.Join(dir, planeSpanSocketName)
-		if rcv, err := zapreceiver.New(zapreceiver.Config{
-			Listen: spanSock,
-			NodeID: "cloud-o11y-plane-uds",
-			OnBatch: func(ctx context.Context, b *zapreceiver.SpanBatch) error {
-				return ps.insertSpans(ctx, log, spanRowsOf(b))
-			},
-		}); err != nil {
-			log.Warn("plane span ingest (socket) failed to start", "listen", spanSock, "err", err)
-		} else {
-			ps.spanSockRcv = rcv
-			log.Info("plane span ingest also on a socket", "listen", spanSock)
-		}
-
-		logSock := filepath.Join(dir, planeLogSocketName)
-		if rcv, err := zaplogreceiver.New(zaplogreceiver.Config{
-			Listen: logSock,
-			NodeID: "cloud-o11y-plane-uds",
-			OnBatch: func(ctx context.Context, b *zaplogreceiver.LogBatch) error {
-				rows := logRowsOf(b)
-				if len(rows) == 0 {
-					return nil
-				}
-				ps.rememberResource(ctx, log, logResourceRowsOf(b, time.Now().UTC()))
-				return ps.logs.add(ctx, rows)
-			},
-		}); err != nil {
-			log.Warn("plane log ingest (socket) failed to start", "listen", logSock, "err", err)
-		} else {
-			ps.logSockRcv = rcv
-			log.Info("plane log ingest also on a socket", "listen", logSock)
-		}
-	}
+	ps.listen(log)
 
 	// The in-process sink for cloud's OWN spans: the host hands the live SDK
 	// batch over (cloud/telemetry.go), this writes it as rows. Same opt-in
@@ -433,17 +356,11 @@ func shutdownPlaneIngest(context.Context) error {
 	if ps == nil {
 		return nil
 	}
-	if ps.spanRcv != nil {
-		ps.spanRcv.Stop()
+	for _, stop := range ps.stops {
+		stop()
 	}
-	if ps.spanSockRcv != nil {
-		ps.spanSockRcv.Stop()
-	}
-	if ps.logSockRcv != nil {
-		ps.logSockRcv.Stop()
-	}
-	if ps.logRcv != nil {
-		ps.logRcv.Stop()
+	if ps.private != "" {
+		_ = os.RemoveAll(ps.private)
 	}
 	// Listeners first, buffers second, connection last. Closing a buffer flushes
 	// it, and that final write needs the sink still open — this is the ordering
@@ -1071,4 +988,80 @@ func runtimeDir() string {
 		return ""
 	}
 	return dir
+}
+
+func spanHandler(who sender, id Identify, write func(context.Context, [][]any) error) zapreceiver.Handler {
+	return func(ctx context.Context, b *zapreceiver.SpanBatch) error {
+		if err := who.spans(b, id); err != nil {
+			return err
+		}
+		return write(ctx, spanRowsOf(b))
+	}
+}
+
+func (ps *planeSink) logHandler(log luxlog.Logger, who sender, id Identify) zaplogreceiver.Handler {
+	return func(ctx context.Context, b *zaplogreceiver.LogBatch) error {
+		if err := who.logs(b, id); err != nil {
+			return err
+		}
+		rows := logRowsOf(b)
+		if len(rows) == 0 {
+			return nil
+		}
+		// The IDENTITY first. A log row whose fingerprint names no resource row is
+		// unreadable by any filter; a resource row nothing points at yet is merely
+		// early. Ordering the pair this way means a crash between the two never loses
+		// something a reader could have seen.
+		ps.rememberResource(ctx, log, logResourceRowsOf(b, time.Now().UTC()))
+		return ps.logs.add(ctx, rows)
+	}
+}
+
+// listen opens the span and log wires. Each kind of sender has its own receiver on a
+// private socket, and a gate on the public address relays to it (see senders.go): the
+// TCP addresses to the network kind, the run directory's sockets to the host kind. A
+// pod with no run directory has no host kind, so its own processes arrive as network
+// senders and write platform rows. Every failure is a warning and the rest still opens.
+func (ps *planeSink) listen(log luxlog.Logger) {
+	dir, err := os.MkdirTemp("", "plane-")
+	if err != nil {
+		log.Warn("plane ingest not started: no private directory", "err", err)
+		return
+	}
+	ps.private = dir
+	id := iamIdentify(cloud.NewTokenValidator("", nil))
+	ear := func(wire, public string, who sender, admit func(net.Conn) bool) {
+		private := filepath.Join(dir, wire+"-"+who.String()+".sock")
+		var stop func()
+		switch wire {
+		case "spans":
+			rcv, err := zapreceiver.New(zapreceiver.Config{Listen: private, NodeID: "cloud-o11y-plane", OnBatch: spanHandler(who, id, func(ctx context.Context, rows [][]any) error { return ps.insertSpans(ctx, log, rows) })})
+			if err != nil {
+				log.Warn("plane ingest failed to start", "wire", wire, "sender", who.String(), "err", err)
+				return
+			}
+			stop = rcv.Stop
+		default:
+			rcv, err := zaplogreceiver.New(zaplogreceiver.Config{Listen: private, NodeID: "cloud-o11y-plane", OnBatch: ps.logHandler(log, who, id)})
+			if err != nil {
+				log.Warn("plane ingest failed to start", "wire", wire, "sender", who.String(), "err", err)
+				return
+			}
+			stop = rcv.Stop
+		}
+		g, err := newRelay(public, private, admit, log)
+		if err != nil {
+			stop()
+			log.Warn("plane ingest failed to listen", "wire", wire, "listen", public, "err", err)
+			return
+		}
+		ps.stops = append(ps.stops, g.Close, stop)
+	}
+	ear("spans", planeSpanListen, senderNetwork, admitNetwork)
+	ear("logs", planeLogListen, senderNetwork, admitNetwork)
+	if run := runtimeDir(); run != "" {
+		host := admitHost(log)
+		ear("spans", filepath.Join(run, planeSpanSocketName), senderHost, host)
+		ear("logs", filepath.Join(run, planeLogSocketName), senderHost, host)
+	}
 }

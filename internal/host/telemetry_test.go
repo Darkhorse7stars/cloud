@@ -233,7 +233,7 @@ func TestWireEndpointFor(t *testing.T) {
 	}{
 		{"explicit ZAP endpoint wins", "o11y.hanzo.svc:4317", "http://otel:4318", true, "o11y.hanzo.svc:4317"},
 		{"legacy OTLP means ship remotely", "", "http://otel:4318", true, defaultZapEndpoint},
-		{"sink in a sibling process -> pod loopback", "", "", true, localPlaneEndpoint},
+		{"sink in a sibling process -> pod loopback", "", "", true, localPlaneEndpoint()},
 		{"no destination at all -> in-process only", "", "", false, ""},
 	} {
 		if got := wireEndpointFor(tc.zapEP, tc.legacy, tc.inproc); got != tc.want {
