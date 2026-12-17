@@ -668,7 +668,14 @@ their Hanzo sign-in linked (hanzoai/git `services/auth/iam.go`, `basic.go`), so
 cloud relays the caller's own bearer (`bearerOf`: `cloud.CallerBearer`). What
 that needs and does not have: a person who never signed in to the forge has no
 linked account there, so their token resolves to nobody and the push is 401;
-an API key is no person's sign-in and is refused before anything is sent.
+an API key is no person's sign-in and is refused before anything is sent. On
+that 401 `relay` makes the account bound to their IAM subject
+(`forge.Client.Provision`, never an account bound to another sign-in), seats a
+member of an estate org (`forge` `admitted`: hanzo) in its namespace's
+`readers` team (`forge.Client.Admit`: read on code and packages, refused if that
+team grants more), and sends once more. Org membership is read only: write
+comes solely from a team the repository's owners placed the person in
+(`TestA401PushLinksThePusherToReadNeverWrite`).
 `POST /v1/git/repos/:name/home` (org admins) moves a repository whose history is
 here to the forge: `forge.Client.Receive` makes it empty in the org's namespace,
 every branch and tag is pushed while nothing protects it, the forge's refs are

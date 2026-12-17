@@ -44,6 +44,9 @@ type hostServer struct {
 	private   map[string]bool // "owner/name"
 	tokens    map[string]bool // passwords a Basic credential may carry
 	sent      []string        // "<method> <path> <authorization>"
+	// gate, when set, decides a push or a private read in place of tokens: 0
+	// serves it, any other status refuses it, as a host with its own ACL answers.
+	gate func(pass string, push bool) int
 }
 
 func serveHost(t *testing.T) *hostServer {
@@ -63,11 +66,21 @@ func serveHost(t *testing.T) *hostServer {
 		push := strings.HasSuffix(r.URL.Path, "/"+svcReceivePack) || r.URL.Query().Get("service") == svcReceivePack
 		_, pass, _ := r.BasicAuth()
 		h.mu.Lock()
-		ok := h.tokens[pass]
+		ok, gate := h.tokens[pass], h.gate
 		h.mu.Unlock()
-		if (push || private) && !ok {
-			w.Header().Set("WWW-Authenticate", `Basic realm="GitHub"`)
-			w.WriteHeader(http.StatusUnauthorized)
+		status := 0
+		switch {
+		case !push && !private:
+		case gate != nil:
+			status = gate(pass, push)
+		case !ok:
+			status = http.StatusUnauthorized
+		}
+		if status != 0 {
+			if status == http.StatusUnauthorized {
+				w.Header().Set("WWW-Authenticate", `Basic realm="GitHub"`)
+			}
+			w.WriteHeader(status)
 			return
 		}
 		backend.ServeHTTP(w, r)
