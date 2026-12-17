@@ -7,7 +7,7 @@
 // the plugin starts, and nothing the plugin does can lift it.
 //
 // Linux. no_new_privs, then one seccomp filter on every thread. socket and
-// socketpair succeed for AF_UNIX only. io_uring, ptrace, process_vm_*, pidfd_getfd,
+// socketpair succeed for AF_UNIX only, and socket for the routing-table netlink (read-only without privilege; Go's net package and libraries ask for it at start). io_uring, ptrace, process_vm_*, pidfd_getfd,
 // kcmp, bpf, perf, userfaultfd, namespaces, mounts, kernel keyrings and modules are
 // refused. A call made through a foreign ABI (32-bit, x32) is refused whole. File
 // descriptors above 2 are closed before the plugin runs, and a standard descriptor

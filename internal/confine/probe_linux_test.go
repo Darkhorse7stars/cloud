@@ -109,7 +109,20 @@ func probe(args []string) {
 	}())
 	set("raw", rawSocket(syscall.AF_INET, syscall.SOCK_RAW))
 	set("packet", rawSocket(syscall.AF_PACKET, syscall.SOCK_RAW))
-	set("netlink", rawSocket(syscall.AF_NETLINK, syscall.SOCK_RAW))
+	set("netlink-route", func() string {
+		fd, err := syscall.Socket(syscall.AF_NETLINK, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, syscall.NETLINK_ROUTE)
+		if err == nil {
+			syscall.Close(fd)
+		}
+		return errname(err)
+	}())
+	set("netlink-other", func() string {
+		fd, err := syscall.Socket(syscall.AF_NETLINK, syscall.SOCK_RAW, syscall.NETLINK_NETFILTER)
+		if err == nil {
+			syscall.Close(fd)
+		}
+		return errname(err)
+	}())
 	set("vsock", rawSocket(40, syscall.SOCK_STREAM))
 	set("inet-with-type-flags", rawSocket(syscall.AF_INET, syscall.SOCK_STREAM|syscall.SOCK_NONBLOCK|syscall.SOCK_CLOEXEC))
 	set("unix-stream", rawSocket(syscall.AF_UNIX, syscall.SOCK_STREAM))

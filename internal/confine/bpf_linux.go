@@ -26,12 +26,15 @@ const (
 	offNR   = 0
 	offArch = 4
 	offArg0 = 16
+	offArg2 = 32
 
 	retAllow  = 0x7fff0000
 	retNotify = 0x7fc00000 // SECCOMP_RET_USER_NOTIF
 	retErrno  = 0x00050000 // | errno
 
-	afUnix = 1
+	afUnix       = 1
+	afNetlink    = 16
+	netlinkRoute = 0 // NETLINK_ROUTE
 )
 
 // cloneNew is every CLONE_NEW* flag: a thread may be made, a namespace may not.
@@ -101,7 +104,11 @@ func program(deny uint32) ([]insn, error) {
 	a.ret(retAllow)
 	a.label("family")
 	a.load(offArg0)
-	a.jump(bpfJEQ, afUnix, "allow", "deny")
+	a.jump(bpfJEQ, afUnix, "allow", "")
+	a.jump(bpfJEQ, afNetlink, "route", "deny")
+	a.label("route") // the routing table and interface list may be read; no other netlink
+	a.load(offArg2)
+	a.jump(bpfJEQ, netlinkRoute, "allow", "deny")
 	a.label("clone")
 	a.load(offArg0)
 	a.jump(bpfJST, cloneNew, "deny", "allow")

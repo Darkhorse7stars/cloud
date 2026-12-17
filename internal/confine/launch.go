@@ -20,17 +20,15 @@ func Platform() Level {
 	return None
 }
 
-// Launcher is the path of the launcher beside the running host.
-func Launcher() (string, error) {
+// Launcher is where the launcher is expected: beside the running host. It is not
+// looked for here; a plugin whose launcher is missing fails to start, and says so,
+// rather than start without the block.
+func Launcher() string {
 	self, err := os.Executable()
 	if err != nil {
-		return "", err
+		return LauncherName
 	}
-	p := filepath.Join(filepath.Dir(self), LauncherName)
-	if _, err := os.Stat(p); err != nil {
-		return "", errors.New("confine: no launcher beside the host (" + p + "): a plugin is not started without the block")
-	}
-	return p, nil
+	return filepath.Join(filepath.Dir(self), LauncherName)
 }
 
 // Command is the arguments the host gives the launcher to start one plugin. src is
@@ -54,3 +52,18 @@ func Parse(argv []string) (Spec, error) {
 	}
 	return Spec{Name: argv[0], Dir: argv[1], Src: argv[2], Sum: argv[3], Args: argv[4:]}, nil
 }
+
+// Refusal is one call the block refused.
+type Refusal struct {
+	App    string // the app the host started; "unknown" when the process is not one it can name
+	Kind   string // what was asked: "socket inet stream", "io_uring", "ptrace"
+	Family string // address family of a refused socket, "" for other calls
+}
+
+// Recorder is told of every refusal. It must not block.
+type Recorder func(Refusal)
+
+// Identify names the app the host started as process pid. claimed is the name the
+// launcher gave when it handed the process over, which counts only if the host knows
+// it as an app. ok is false when the process is not one the host can name.
+type Identify func(pid int, claimed string) (app string, ok bool)

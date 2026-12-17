@@ -106,7 +106,7 @@ func probeRun(t *testing.T, app string) run {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	err = confine.Listen(ctx, dir,
-		func(pid int) (string, bool) { return app, true },
+		func(pid int, claimed string) (string, bool) { return app, true },
 		func(r confine.Refusal) { mu.Lock(); refusals = append(refusals, r); mu.Unlock() })
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +146,7 @@ func probeRun(t *testing.T, app string) run {
 func TestEveryRouteToANetworkIsRefused(t *testing.T) {
 	r := probeRun(t, "probe-app")
 	t.Logf("\n%s", r.out)
-	for _, k := range []string{"tcp4", "tcp6", "dns", "udp", "raw", "packet", "netlink", "vsock", "inet-with-type-flags",
+	for _, k := range []string{"tcp4", "tcp6", "dns", "udp", "raw", "packet", "netlink-other", "vsock", "inet-with-type-flags",
 		"io_uring_setup", "io_uring_enter", "ptrace-sibling", "process_vm_readv", "pidfd_getfd", "bpf",
 		"unshare-net", "unshare-user", "mount", "tcp4-after-loosening"} {
 		if r.got[k] != "EPERM" {
@@ -166,7 +166,7 @@ func TestEveryRouteToANetworkIsRefused(t *testing.T) {
 
 func TestTheSessionStillWorks(t *testing.T) {
 	r := probeRun(t, "probe-app")
-	for _, k := range []string{"unix-stream", "unix-dgram", "unix-connect-path", "unix-listen", "clone-thread-ok"} {
+	for _, k := range []string{"unix-stream", "unix-dgram", "unix-connect-path", "unix-listen", "clone-thread-ok", "netlink-route"} {
 		if r.got[k] != "ok" {
 			t.Errorf("%s = %q, want ok", k, r.got[k])
 		}

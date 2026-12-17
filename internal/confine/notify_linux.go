@@ -17,20 +17,6 @@ import (
 // descriptor to, in the runtime directory beside the session socket.
 const SocketName = "confine.sock"
 
-// Refusal is one call the block refused.
-type Refusal struct {
-	App    string // the app the host started; "unknown" when the process is not one it can name
-	Kind   string // what was asked: "socket inet stream", "io_uring", "ptrace"
-	Family string // address family of a refused socket, "" for other calls
-}
-
-// Recorder is told of every refusal. It must not block.
-type Recorder func(Refusal)
-
-// Identify names the app the host started as process pid; ok is false when it is
-// not (yet) known as one.
-type Identify func(pid int) (app string, ok bool)
-
 // seccomp_notif and seccomp_notif_resp.
 type notif struct {
 	id    uint64
@@ -88,7 +74,8 @@ func receive(c *net.UnixConn, who Identify, rec Recorder) {
 	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
 	buf := make([]byte, 1)
 	oob := make([]byte, unix.CmsgSpace(4))
-	_, oobn, _, _, err := c.ReadMsgUnix(buf, oob)
+	buf = make([]byte, 256)
+	n, oobn, _, _, err := c.ReadMsgUnix(buf, oob)
 	if err != nil {
 		return
 	}
@@ -108,7 +95,7 @@ func receive(c *net.UnixConn, who Identify, rec Recorder) {
 		unix.Close(fds[0])
 		return
 	}
-	serve(os.NewFile(uintptr(fds[0]), "seccomp-notify"), pid, who, rec)
+	serve(os.NewFile(uintptr(fds[0]), "seccomp-notify"), pid, string(buf[:n]), who, rec)
 }
 
 func peerPID(c *net.UnixConn) (int, error) {
@@ -129,7 +116,7 @@ func peerPID(c *net.UnixConn) (int, error) {
 
 // serve answers one plugin's refusals. The ioctl blocks until a call is refused or
 // the plugin is gone, so it has a thread of its own; every reply is immediate.
-func serve(f *os.File, pid int, who Identify, rec Recorder) {
+func serve(f *os.File, pid int, claimed string, who Identify, rec Recorder) {
 	go func() {
 		defer f.Close()
 		fd := f.Fd() // blocking mode: the read below waits in the kernel
@@ -144,8 +131,8 @@ func serve(f *os.File, pid int, who Identify, rec Recorder) {
 			}
 			resp := notifResp{id: n.id, errno: -int32(unix.EPERM)}
 			_ = ioctl(fd, ioctlSend, unsafe.Pointer(&resp))
-			if app == "" {
-				app = name(pid, who)
+			if app == "" || app == "unknown" {
+				app = name(pid, claimed, who)
 			}
 			rec(Refusal{App: app, Kind: describe(n), Family: family(n)})
 		}
@@ -159,15 +146,13 @@ func ioctl(fd, req uintptr, p unsafe.Pointer) error {
 	return nil
 }
 
-// name asks the host which app is process pid. The process is listening a moment
-// after it starts, which is when the host records it as running, so a refusal made
-// before that waits for the answer a little.
-func name(pid int, who Identify) string {
-	for i := 0; i < 20; i++ {
-		if app, ok := who(pid); ok {
-			return app
-		}
-		time.Sleep(50 * time.Millisecond)
+// name is the app the host says process pid is, else the name the launcher said it
+// was starting if the host knows that name, else "unknown". A plugin that is refused
+// before it is listening is not yet a running child, which is why the launcher's word
+// is taken at all.
+func name(pid int, claimed string, who Identify) string {
+	if app, ok := who(pid, claimed); ok {
+		return app
 	}
 	return "unknown"
 }

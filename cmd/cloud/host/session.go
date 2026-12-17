@@ -66,6 +66,10 @@ func startSession(ctx context.Context, app *zip.App, co *coord.Coord, refs *sess
 	if b, bus := co.Backing(); b != nil {
 		relay.New(b, bus, co.Prefix(), manifest.KVSpaces, manifest.KVGlobal).Serve(srv)
 	}
+	if err := startConfine(ctx, app, dir, app.Logger()); err != nil {
+		_ = ln.Close()
+		return fmt.Errorf("confine: %w", err)
+	}
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()
