@@ -506,3 +506,58 @@ func (b *kv) Span(ctx context.Context, key string, now, length int64, open bool)
 	})
 	return start, err
 }
+
+var (
+	_ coord.Valued = (*kv)(nil)
+
+	renewScript = kvc.NewScript(`local v = redis.call('get', KEYS[1])
+if v == false or v == ARGV[1] then
+  redis.call('set', KEYS[1], ARGV[1], 'PX', ARGV[2])
+  return 1
+end
+return 0`)
+
+	releaseScript = kvc.NewScript(`if redis.call('get', KEYS[1]) == ARGV[1] then
+  return redis.call('del', KEYS[1])
+end
+return 0`)
+)
+
+func (b *kv) Get(ctx context.Context, key string) ([]byte, bool, error) {
+	var val []byte
+	found := true
+	err := b.ask(ctx, func(ctx context.Context) error {
+		v, err := b.c.Get(ctx, key).Bytes()
+		if errors.Is(err, kvc.Nil) {
+			found = false
+			return nil
+		}
+		val = v
+		return err
+	})
+	return val, found && err == nil, err
+}
+
+func (b *kv) Set(ctx context.Context, key string, val []byte, ttl time.Duration) error {
+	return b.ask(ctx, func(ctx context.Context) error { return b.c.Set(ctx, key, val, ttl).Err() })
+}
+
+func (b *kv) Renew(ctx context.Context, key string, val []byte, ttl time.Duration) (bool, error) {
+	var n int64
+	err := b.ask(ctx, func(ctx context.Context) error {
+		var err error
+		n, err = renewScript.Run(ctx, b.c, []string{key}, string(val), max(ttl.Milliseconds(), 1)).Int64()
+		return err
+	})
+	return n == 1, err
+}
+
+func (b *kv) Release(ctx context.Context, key string, val []byte) error {
+	return b.ask(ctx, func(ctx context.Context) error {
+		return releaseScript.Run(ctx, b.c, []string{key}, string(val)).Err()
+	})
+}
+
+func (b *kv) Ping(ctx context.Context) error {
+	return b.ask(ctx, func(ctx context.Context) error { return b.c.Ping(ctx).Err() })
+}

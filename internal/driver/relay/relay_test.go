@@ -3,106 +3,43 @@ package relay
 import (
 	"context"
 	"errors"
-	"io"
-	"sync"
+	"net"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"hanzo.ai/cloud/internal/driver/kv/kvtest"
+	link "hanzo.ai/cloud/internal/session"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/coord/coordtest"
 )
 
-// pipeStream is one end of an in-memory stream with the session's shape: whole
-// messages in order, io.EOF after the peer closed.
-type pipeStream struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	in     chan []byte
-	out    chan []byte
-	once   sync.Once
-}
-
-func (p *pipeStream) Context() context.Context { return p.ctx }
-
-func (p *pipeStream) Send(ctx context.Context, m []byte) error {
-	select {
-	case p.out <- m:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-p.ctx.Done():
-		return io.ErrClosedPipe
+// sessions serves a Server on a real session socket. Every connection is this
+// process, which Identify names an app.
+func sessions(t *testing.T, srv *Server) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "relay")
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func (p *pipeStream) Recv(ctx context.Context) ([]byte, error) {
-	select {
-	case m, ok := <-p.in:
-		if !ok {
-			return nil, io.EOF
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "s.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	ss := link.NewServer(link.Config{Identify: func(pid int) (string, error) {
+		if pid != os.Getpid() {
+			return "", errors.New("not a child")
 		}
-		return m, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-p.ctx.Done():
-		return nil, io.EOF
-	}
-}
-
-func (p *pipeStream) Close() error { p.once.Do(p.cancel); return nil }
-
-// host is a Server on the other end of in-memory streams. Each child it makes
-// opens its streams as a process of its own.
-type host struct {
-	srv *Server
-}
-
-type child struct {
-	h    *host
-	peer Peer
-	// slow stops this child reading what the host sends on bus streams.
-	slow atomic.Bool
-}
-
-func (c *child) Open(ctx context.Context, service string, open []byte) (Stream, error) {
-	sctx, cancel := context.WithCancel(context.Background())
-	up, down := make(chan []byte, 64), make(chan []byte, 64)
-	ours := &pipeStream{ctx: sctx, cancel: cancel, in: down, out: up}
-	theirs := &pipeStream{ctx: sctx, cancel: cancel, in: up, out: down}
-	var h func(context.Context, Peer, []byte, Stream)
-	switch service {
-	case ServiceKV:
-		h = c.h.srv.KV
-	case ServiceBus:
-		h = c.h.srv.Bus
-	default:
-		cancel()
-		return nil, errors.New("unknown service")
-	}
-	go func() {
-		h(sctx, c.peer, open, theirs)
-		_ = theirs.Close()
-	}()
-	return &gated{pipeStream: ours, c: c}, nil
-}
-
-// gated reads nothing while its child is slow: a child that has stopped reading.
-type gated struct {
-	*pipeStream
-	c *child
-}
-
-func (g *gated) Recv(ctx context.Context) ([]byte, error) {
-	for g.c.slow.Load() {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(5 * time.Millisecond):
-		}
-	}
-	return g.pipeStream.Recv(ctx)
+		return "app", nil
+	}})
+	srv.Serve(ss)
+	go func() { _ = ss.Serve(ln) }()
+	return path
 }
 
 // counted is a bus that says how many subscriptions the pod holds on it.
@@ -124,7 +61,7 @@ type world struct {
 	root *coord.Coord
 	bus  *counted
 	srv  *Server
-	h    *host
+	sock string
 }
 
 func newWorld(t *testing.T) *world {
@@ -137,18 +74,25 @@ func newWorld(t *testing.T) *world {
 		t.Fatal("the host pod has no shared backend")
 	}
 	cb := &counted{Bus: bus}
-	srv := New(b, cb, root.Prefix())
-	return &world{t: t, pod: pod, root: root, bus: cb, srv: srv, h: &host{srv: srv}}
+	srv := New(b, cb, root.Prefix(), func(app string) []string { return []string{app} })
+	return &world{t: t, pod: pod, root: root, bus: cb, srv: srv, sock: sessions(t, srv)}
+}
+
+// client is a plugin's end: its own session to the host and a relay over it.
+func (w *world) client() *Client {
+	conn := link.Dial(w.sock)
+	w.t.Cleanup(func() { _ = conn.Close() })
+	cl := NewClient(conn)
+	w.t.Cleanup(cl.Close)
+	return cl
 }
 
 // child is a Coord in a plugin process: it holds a relay client and no KV.
-func (w *world) child(app string, pid int) (*coord.Coord, *child) {
+func (w *world) child(app string) *coord.Coord {
 	w.t.Helper()
-	ch := &child{h: w.h, peer: Peer{App: app, PID: pid}}
-	cl := NewClient(ch)
-	c := coord.OnBackend(cl, coord.Config{Deployment: "test", Self: coord.Member{ID: "host", Addr: "host:8443"}, Instance: app, Secret: coordtest.Secret})
+	c := coord.OnBackend(w.client(), coord.Config{Deployment: "test", Self: coord.Member{ID: "host", Addr: "host:8443"}, Instance: app, Secret: coordtest.Secret})
 	w.t.Cleanup(func() { c.Close(context.Background()) })
-	return c, ch
+	return c
 }
 
 func eventually(t *testing.T, d time.Duration, what string, ok func() bool) {
@@ -165,12 +109,12 @@ func eventually(t *testing.T, d time.Duration, what string, ok func() bool) {
 // A single-use token is redeemed once across every child and the host itself.
 func TestOnceAcrossChildren(t *testing.T) {
 	w := newWorld(t)
-	a, _ := w.child("a", 1)
-	b, _ := w.child("b", 2)
+	a := w.child("a")
+	b := w.child("b")
 	ctx := context.Background()
 	got := 0
 	for _, c := range []*coord.Coord{a, b, w.root, a, b} {
-		ok, err := c.Once(ctx, "link", "tok", time.Minute)
+		ok, err := c.Once(ctx, "app:link", "tok", time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -189,12 +133,12 @@ func TestSpendIsShared(t *testing.T) {
 	ctx := context.Background()
 	admitted := 0
 	cs := []*coord.Coord{}
-	for i := range 4 {
-		c, _ := w.child("app", 10+i)
+	for range 4 {
+		c := w.child("app")
 		cs = append(cs, c)
 	}
 	for i := range 20 {
-		left, _ := cs[i%4].Spend(ctx, "w", []string{"k"}, []int{1}, 8, time.Minute)
+		left, _ := cs[i%4].Spend(ctx, "app:w", []string{"k"}, []int{1}, 8, time.Minute)
 		if left >= 0 {
 			admitted++
 		}
@@ -207,25 +151,25 @@ func TestSpendIsShared(t *testing.T) {
 // A hold taken by one child counts against every other's.
 func TestHoldsAndSpans(t *testing.T) {
 	w := newWorld(t)
-	a, _ := w.child("a", 1)
-	b, _ := w.child("b", 2)
+	a := w.child("a")
+	b := w.child("b")
 	ctx := context.Background()
-	if total := a.Commit(ctx, "hold", "acct", "h1", 500, time.Minute); total != 500 {
+	if total := a.Commit(ctx, "app:hold", "acct", "h1", 500, time.Minute); total != 500 {
 		t.Fatalf("committed %d", total)
 	}
-	if total := b.Commit(ctx, "hold", "acct", "h2", 300, time.Minute); total != 800 {
+	if total := b.Commit(ctx, "app:hold", "acct", "h2", 300, time.Minute); total != 800 {
 		t.Fatalf("a hold did not count against the other child's: %d", total)
 	}
-	if total := a.Committed(ctx, "hold", "acct"); total != 800 {
+	if total := a.Committed(ctx, "app:hold", "acct"); total != 800 {
 		t.Fatalf("held %d", total)
 	}
-	b.Uncommit(ctx, "hold", "acct", "h2", 300)
-	if total := b.Committed(ctx, "hold", "acct"); total != 500 {
+	b.Uncommit(ctx, "app:hold", "acct", "h2", 300)
+	if total := b.Committed(ctx, "app:hold", "acct"); total != 500 {
 		t.Fatalf("held %d after a release", total)
 	}
 	now := time.Now()
-	s1 := a.Span(ctx, "session", "u", now, time.Hour)
-	s2 := b.Span(ctx, "session", "u", now.Add(time.Minute), time.Hour)
+	s1 := a.Span(ctx, "app:session", "u", now, time.Hour)
+	s2 := b.Span(ctx, "app:session", "u", now.Add(time.Minute), time.Hour)
 	if !s1.Equal(s2) {
 		t.Fatalf("two children saw two spans: %v %v", s1, s2)
 	}
@@ -235,8 +179,7 @@ func TestHoldsAndSpans(t *testing.T) {
 // on a channel that is not the deployment's.
 func TestRefusals(t *testing.T) {
 	w := newWorld(t)
-	_, ch := w.child("a", 1)
-	cl := NewClient(ch)
+	cl := w.client()
 	ctx := context.Background()
 	if _, err := cl.Once(ctx, "someone:else", time.Minute); err == nil {
 		t.Fatal("a key outside the deployment was answered")
@@ -257,7 +200,7 @@ func TestRefusals(t *testing.T) {
 	}
 	// The live set is the root's to write.
 	for _, ask := range []*Ask{{Method: AskJoin, Key: w.root.Prefix() + "set:members"}, {Method: AskLeave, Key: w.root.Prefix() + "set:members"}} {
-		if a := w.srv.ask(ctx, ask); a.Code != CodeForbidden {
+		if a := w.srv.ask(ctx, "app", ask); a.Code != CodeForbidden {
 			t.Fatalf("%s from a child answered %d", ask.Method, a.Code)
 		}
 	}
@@ -271,21 +214,19 @@ func TestOneUpstreamSubscription(t *testing.T) {
 	var heard [n]atomic.Int64
 	var cancels []func()
 	for i := range n {
-		cl := NewClient(&child{h: w.h, peer: Peer{App: "app", PID: 100 + i}})
-		cancel, err := cl.Subscribe(w.root.Prefix()+"bus:topic", func([]byte) { heard[i].Add(1) }, nil)
+		cl := w.client()
+		cancel, err := cl.Subscribe(w.root.Prefix()+"bus:app.topic", func([]byte) { heard[i].Add(1) }, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		cancels = append(cancels, cancel)
-		t.Cleanup(cl.Close)
 	}
 	if got := w.bus.subs.Load(); got != 1 {
 		t.Fatalf("%d children made %d upstream subscriptions", n, got)
 	}
-	pub := NewClient(&child{h: w.h, peer: Peer{App: "p", PID: 1}})
-	t.Cleanup(pub.Close)
+	pub := w.client()
 	for range 5 {
-		if _, err := pub.Publish(context.Background(), w.root.Prefix()+"bus:topic", []byte("m")); err != nil {
+		if _, err := pub.Publish(context.Background(), w.root.Prefix()+"bus:app.topic", []byte("m")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -302,32 +243,26 @@ func TestOneUpstreamSubscription(t *testing.T) {
 // everything.
 func TestSlowReaderDelaysNobody(t *testing.T) {
 	w := newWorld(t)
-	topic := w.root.Prefix() + "bus:slow"
-	slow := &child{h: w.h, peer: Peer{App: "slow", PID: 1}}
-	fast := &child{h: w.h, peer: Peer{App: "fast", PID: 2}}
-	sc, fc := NewClient(slow), NewClient(fast)
-	t.Cleanup(sc.Close)
-	t.Cleanup(fc.Close)
+	topic := w.root.Prefix() + "bus:app.slow"
+	sc, fc, pub := w.client(), w.client(), w.client()
 	var fastHeard, slowGaps atomic.Int64
-	if _, err := sc.Subscribe(topic, func([]byte) {}, func() { slowGaps.Add(1) }); err != nil {
+	stall := make(chan struct{})
+	if _, err := sc.Subscribe(topic, func([]byte) { <-stall }, func() { slowGaps.Add(1) }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fc.Subscribe(topic, func([]byte) { fastHeard.Add(1) }, nil); err != nil {
 		t.Fatal(err)
 	}
-	// The slow child's end of the stream goes quiet: it reads nothing more.
-	slow.slow.Store(true)
-	pub := NewClient(&child{h: w.h, peer: Peer{App: "p", PID: 3}})
-	t.Cleanup(pub.Close)
+	// The slow child's handler stalls, so it reads nothing more: the session's
+	// window fills, then the host's queue for it, and then it loses messages.
 	const total = 3000
 	for range total {
-		if _, err := pub.Publish(context.Background(), topic, make([]byte, 8)); err != nil {
+		if _, err := pub.Publish(context.Background(), topic, make([]byte, 4<<10)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	eventually(t, 10*time.Second, "the fast child hears all of it", func() bool { return fastHeard.Load() == total })
-	// When it reads again it is told it missed some.
-	slow.slow.Store(false)
+	eventually(t, 20*time.Second, "the fast child hears all of it", func() bool { return fastHeard.Load() == total })
+	close(stall)
 	eventually(t, 5*time.Second, "the slow child is told it has a gap", func() bool { return slowGaps.Load() > 0 })
 }
 
@@ -335,13 +270,13 @@ func TestSlowReaderDelaysNobody(t *testing.T) {
 func TestGatherAcrossChildren(t *testing.T) {
 	w := newWorld(t)
 	other := w.pod("other")
-	asker, _ := w.child("a", 1)
-	server, _ := w.child("b", 2)
-	server.Serve("who", func(ctx context.Context, from string, body []byte) ([]byte, bool) { return []byte("b"), true })
-	other.Serve("who", func(ctx context.Context, from string, body []byte) ([]byte, bool) { return []byte("other"), true })
+	asker := w.child("a")
+	server := w.child("b")
+	server.Serve("app.who", func(ctx context.Context, from string, body []byte) ([]byte, bool) { return []byte("b"), true })
+	other.Serve("app.who", func(ctx context.Context, from string, body []byte) ([]byte, bool) { return []byte("other"), true })
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	ans, err := asker.Gather(ctx, "who", nil)
+	ans, err := asker.Gather(ctx, "app.who", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

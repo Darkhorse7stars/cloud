@@ -278,7 +278,7 @@ func run(addr, zapAddr string) (runErr error) {
 	// so teardown never races with new child starts or leaks background tickers.
 	hostCtx, stopHost := context.WithCancel(context.Background())
 	refs := session.NewRefTable()
-	if err := startSession(hostCtx, app, refs); err != nil {
+	if err := startSession(hostCtx, app, co, refs); err != nil {
 		stopHost()
 		return err
 	}

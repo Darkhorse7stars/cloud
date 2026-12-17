@@ -27,6 +27,11 @@ const (
 	AskCounted   = "counted"
 	AskUnquota   = "unquota"
 	AskSpan      = "span"
+	AskGet       = "get"
+	AskSet       = "set"
+	AskRenew     = "renew"
+	AskRelease   = "release"
+	AskPing      = "ping"
 )
 
 // Ask is one Backend call. Durations are milliseconds.
@@ -48,6 +53,7 @@ type Ask struct {
 	Open     bool          `json:"open,omitempty"`
 	Force    bool          `json:"force,omitempty"`
 	Record   *coord.Record `json:"record,omitempty"`
+	Val      []byte        `json:"val,omitempty"`
 }
 
 // Answer is what a Backend call returned. Which fields are set follows Method.
@@ -59,6 +65,7 @@ type Answer struct {
 	TTLs    []int64        `json:"ttls,omitempty"`
 	Records []coord.Record `json:"records,omitempty"`
 	Held    *coord.Record  `json:"held,omitempty"`
+	Val     []byte         `json:"val,omitempty"`
 	Code    int            `json:"code,omitempty"`
 	Err     string         `json:"err,omitempty"`
 }
@@ -70,6 +77,7 @@ const (
 	CodeForbidden   = 403
 	CodeBad         = 400
 	CodeFailed      = 502
+	CodeBusy        = 429
 )
 
 // Command is what a child says on its bus stream.

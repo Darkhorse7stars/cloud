@@ -2,6 +2,7 @@ package relay
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"hanzo.ai/cloud/sdk/coord"
 )
@@ -12,8 +13,13 @@ const (
 	// reported as a gap: a slow reader loses its own messages and delays nobody.
 	queueMsgs  = 1024
 	queueBytes = 8 << 20
-	// maxChans bounds how many channels one stream may listen on.
-	maxChans = 256
+	// maxChans bounds how many channels one stream may listen on, maxUpstream how
+	// many the pod holds on the bus, and hostBytes what the host holds for every
+	// stream together. Past hostBytes a message is dropped and the channel reported
+	// as a gap, as it is past one stream's own bound.
+	maxChans    = 256
+	maxUpstream = 4096
+	hostBytes   = 64 << 20
 )
 
 // hub fans one upstream subscription per channel out to the streams listening on
@@ -23,6 +29,7 @@ type hub struct {
 
 	mu    sync.Mutex
 	chans map[string]*upstream
+	held  atomic.Int64 // bytes queued for every stream
 }
 
 // upstream is the pod's one subscription to a channel on the bus.
@@ -36,12 +43,13 @@ type upstream struct {
 // sub is one child's bus stream: the channels it listens on and what is waiting
 // to be sent to it.
 type sub struct {
-	mu    sync.Mutex
-	chans map[string]struct{}
-	q     []Event
-	bytes int
-	gaps  map[string]struct{}
-	wake  chan struct{} // buffered 1
+	mu     sync.Mutex
+	closed bool // the stream ended: it listens on nothing more
+	chans  map[string]struct{}
+	q      []Event
+	bytes  int
+	gaps   map[string]struct{}
+	wake   chan struct{} // buffered 1
 }
 
 func newHub(bus coord.Bus) *hub {
@@ -64,14 +72,24 @@ func (s *sub) signal() {
 func (h *hub) listen(s *sub, channel string) error {
 	h.mu.Lock()
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		h.mu.Unlock()
+		return errClosed
+	}
 	if _, ok := s.chans[channel]; !ok && len(s.chans) >= maxChans {
+		s.mu.Unlock()
+		h.mu.Unlock()
+		return errTooMany
+	}
+	u := h.chans[channel]
+	if u == nil && len(h.chans) >= maxUpstream {
 		s.mu.Unlock()
 		h.mu.Unlock()
 		return errTooMany
 	}
 	s.chans[channel] = struct{}{}
 	s.mu.Unlock()
-	u := h.chans[channel]
 	first := u == nil
 	if first {
 		u = &upstream{ready: make(chan struct{}), subs: map[*sub]struct{}{}}
@@ -83,11 +101,15 @@ func (h *hub) listen(s *sub, channel string) error {
 		cancel, err := h.bus.Subscribe(channel, func(m []byte) { h.deliver(channel, m) }, func() { h.lose(channel) })
 		h.mu.Lock()
 		u.cancel, u.err = cancel, err
-		if err != nil && h.chans[channel] == u {
+		gone := h.chans[channel] != u // every listener left while the bus was confirming
+		if err != nil && !gone {
 			delete(h.chans, channel)
 		}
 		h.mu.Unlock()
 		close(u.ready)
+		if gone && cancel != nil {
+			cancel()
+		}
 	}
 	<-u.ready
 	if u.err != nil {
@@ -117,9 +139,13 @@ func (h *hub) unlisten(s *sub, channel string) {
 	}
 }
 
-// drop ends everything s listens on.
+// drop ends everything s listens on, and ends s: a listen still on its way finds it
+// closed. What was queued for it is given back to the host's budget.
 func (h *hub) drop(s *sub) {
 	s.mu.Lock()
+	s.closed = true
+	h.held.Add(-int64(s.bytes))
+	s.q, s.bytes = nil, 0
 	chans := make([]string, 0, len(s.chans))
 	for c := range s.chans {
 		chans = append(chans, c)
@@ -146,11 +172,14 @@ func (h *hub) listeners(channel string) []*sub {
 func (h *hub) deliver(channel string, msg []byte) {
 	for _, s := range h.listeners(channel) {
 		s.mu.Lock()
-		if len(s.q) >= queueMsgs || s.bytes+len(msg) > queueBytes {
+		switch {
+		case s.closed:
+		case len(s.q) >= queueMsgs || s.bytes+len(msg) > queueBytes || h.held.Load()+int64(len(msg)) > hostBytes:
 			s.gaps[channel] = struct{}{}
-		} else {
+		default:
 			s.q = append(s.q, Event{Kind: EventMsg, Channel: channel, Msg: msg})
 			s.bytes += len(msg)
+			h.held.Add(int64(len(msg)))
 		}
 		s.mu.Unlock()
 		s.signal()
@@ -169,9 +198,10 @@ func (h *hub) lose(channel string) {
 
 // take removes what is waiting for s: gaps first, so a listener hears it may have
 // missed some before it hears what it did not.
-func (s *sub) take() []Event {
+func (h *hub) take(s *sub) []Event {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	h.held.Add(-int64(s.bytes))
 	out := make([]Event, 0, len(s.gaps)+len(s.q))
 	for c := range s.gaps {
 		out = append(out, Event{Kind: EventGap, Channel: c})

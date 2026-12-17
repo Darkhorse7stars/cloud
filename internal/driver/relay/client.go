@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	link "hanzo.ai/cloud/internal/session"
 	"hanzo.ai/cloud/sdk/coord"
 )
 
@@ -33,6 +34,7 @@ type listener struct {
 
 var (
 	_ coord.Backend = (*Client)(nil)
+	_ coord.Valued  = (*Client)(nil)
 	_ coord.Bus     = (*Client)(nil)
 )
 
@@ -171,6 +173,37 @@ func (c *Client) Span(ctx context.Context, key string, now, length int64, open b
 	return a.N, nil
 }
 
+func (c *Client) Get(ctx context.Context, key string) ([]byte, bool, error) {
+	a, err := c.ask(ctx, &Ask{Method: AskGet, Key: key})
+	if err != nil {
+		return nil, false, err
+	}
+	return a.Val, a.OK, nil
+}
+
+func (c *Client) Set(ctx context.Context, key string, val []byte, ttl time.Duration) error {
+	_, err := c.ask(ctx, &Ask{Method: AskSet, Key: key, Val: val, TTL: ms(ttl)})
+	return err
+}
+
+func (c *Client) Renew(ctx context.Context, key string, val []byte, ttl time.Duration) (bool, error) {
+	a, err := c.ask(ctx, &Ask{Method: AskRenew, Key: key, Val: val, TTL: ms(ttl)})
+	if err != nil {
+		return false, err
+	}
+	return a.OK, nil
+}
+
+func (c *Client) Release(ctx context.Context, key string, val []byte) error {
+	_, err := c.ask(ctx, &Ask{Method: AskRelease, Key: key, Val: val})
+	return err
+}
+
+func (c *Client) Ping(ctx context.Context) error {
+	_, err := c.ask(ctx, &Ask{Method: AskPing})
+	return err
+}
+
 // Exact is false: the host knows how many pods received a message, not how many
 // of the deployment's children, so a question asked over this bus learns who
 // listens from the listeners (coord's ack).
@@ -178,7 +211,7 @@ func (c *Client) Exact() bool { return false }
 
 // busConn is the child's one bus stream.
 type busConn struct {
-	st      Stream
+	st      *link.Stream
 	sendMu  sync.Mutex
 	mu      sync.Mutex
 	seq     uint64
