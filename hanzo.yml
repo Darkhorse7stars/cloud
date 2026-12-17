@@ -23,7 +23,7 @@ test:
   - name: oss-proxy-build
     run: |
       set -euo pipefail
-      GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+      export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
         GIT_CONFIG_COUNT=3 \
         GIT_CONFIG_KEY_0=url.https://git.hanzo.ai/luxfi/.insteadOf \
         GIT_CONFIG_VALUE_0=https://github.com/luxfi/ \
@@ -32,10 +32,21 @@ test:
         GIT_CONFIG_KEY_2=url.https://github.com/hanzoai/.insteadOf \
         GIT_CONFIG_VALUE_2=https://forge.hanzo.ai/hanzoai/ \
         GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="false" GOENV=off GOWORK=off \
-        GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org \
+        GOPROXY='https://proxy.golang.org|direct' GOSUMDB=sum.golang.org \
         GONOSUMDB='github.com/luxfi/*,github.com/zap-proto/*,zap-proto.io/*,github.com/hanzoai/*,hanzo.ai/*,github.com/hanzozt/*' \
-        CGO_ENABLED=0 go build ./...
-      GOENV=off GOWORK=off CGO_ENABLED=0 go vet ./...
+        CGO_ENABLED=0
+      # `|` after the proxy: go falls through to `direct` on any proxy error, not
+      # only a 404. The direct rung asks git once per module and never again, so
+      # one dropped connection during a fetch used to end the gate before a line
+      # of code was built. Fetch the whole graph first, with retries; the build
+      # and vet below then read the module cache.
+      for i in 1 2 3 4 5; do
+        go mod download && break
+        [ "$i" = 5 ] && { echo "::error::module fetch failed five times"; exit 1; }
+        sleep $((i * 15))
+      done
+      go build ./...
+      go vet ./...
   - name: license
     run: |
       set -euo pipefail
