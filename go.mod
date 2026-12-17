@@ -49,10 +49,10 @@ require (
 	github.com/hanzozt/sdk-golang v1.6.1
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/klauspost/compress v1.20.0
-	github.com/luxfi/crypto v1.20.10
+	github.com/luxfi/crypto v1.20.14
 	github.com/luxfi/geth v1.20.3
 	github.com/luxfi/ids v1.3.4
-	github.com/luxfi/kms v1.12.27
+	github.com/luxfi/kms v1.12.28
 	github.com/luxfi/log v1.6.3
 	github.com/luxfi/metric v1.11.3
 	github.com/luxfi/node v1.37.13
@@ -480,15 +480,15 @@ require (
 	github.com/luxfi/cache v1.3.5 // indirect
 	github.com/luxfi/compress v0.1.1 // indirect
 	github.com/luxfi/concurrent v0.1.1 // indirect
-	github.com/luxfi/consensus v1.36.95 // indirect
+	github.com/luxfi/consensus v1.36.98 // indirect
 	github.com/luxfi/constants v1.6.4 // indirect
 	github.com/luxfi/container v0.2.2 // indirect
-	github.com/luxfi/corona v0.10.4 // indirect
+	github.com/luxfi/corona v0.10.7 // indirect
 	github.com/luxfi/crypto/ipa v1.2.4 // indirect
 	github.com/luxfi/database v1.21.5 // indirect
 	github.com/luxfi/dkg v0.5.0 // indirect
 	github.com/luxfi/filesystem v0.1.1 // indirect
-	github.com/luxfi/lattice/v7 v7.1.7 // indirect
+	github.com/luxfi/lattice/v7 v7.1.8 // indirect
 	github.com/luxfi/lens v0.2.1 // indirect
 	github.com/luxfi/magnetar v1.4.1 // indirect
 	github.com/luxfi/math v1.5.1 // indirect
@@ -499,7 +499,7 @@ require (
 	github.com/luxfi/pq v1.1.2 // indirect
 	github.com/luxfi/pulsar v1.9.2 // indirect
 	github.com/luxfi/sampler v1.1.0 // indirect
-	github.com/luxfi/threshold v1.12.16 // indirect
+	github.com/luxfi/threshold v1.12.18 // indirect
 	github.com/magefile/mage v1.17.1 // indirect
 	github.com/mailru/easyjson v0.9.1 // indirect
 	github.com/mattetti/filebuffer v1.0.1 // indirect
