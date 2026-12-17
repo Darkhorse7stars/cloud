@@ -1,0 +1,20 @@
+# The one workflow. Everything it does is declared in hanzo.yml: `test:` is the
+# gate, `images:` is what ships. It runs on our runners through Hanzo Forge; no
+# GitHub-hosted machine builds or publishes anything here.
+name: CI/CD
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+jobs:
+  cicd:
+    uses: hanzoai/ci/.github/workflows/build.yml@v2.1.33
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    with:
+      class: heavy
+    secrets: inherit

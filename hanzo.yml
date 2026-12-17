@@ -1,7 +1,23 @@
 # Canonical CI config for github.com/hanzoai/cloud (OSS Cloud platform).
 #
-# No images: block here — ghcr.io/hanzoai/cloud is built and published by
-# .github/workflows/image.yml on main pushes.
+# Two readers, one file: hanzoai/ci build.yml runs `test:` as the gate and hands
+# `images:` to the build door (POST api.hanzo.ai/v1/build), which builds one
+# BuildKit Job per image on the cluster. The version an image publishes is derived
+# (imgver: max(this `version:`, the highest semver at the registry) + a patch), so
+# every main push publishes a new semver and its sha- tag; a `v*` tag publishes
+# that tag.
+version: 1.801.0
+
+images:
+  - name: cloud
+    context: .
+    dockerfile: Dockerfile
+    repo: ghcr.io/hanzoai/cloud
+    platforms: [linux/amd64, linux/arm64]
+    # Dockerfile ARGs; `${VERSION}` and `${SHA}` are expanded by build.yml.
+    args:
+      VERSION: ${VERSION}
+      REVISION: ${SHA}
 
 test:
   - name: oss-proxy-build
