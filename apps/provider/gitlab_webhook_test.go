@@ -158,8 +158,8 @@ func TestGitLabWebhookKMSSecretAndTriggers(t *testing.T) {
 		}
 	}
 
-	// Bot actors (GitLab project token bot and [bot] suffix) must not fire automations.
-	for _, bot := range []string{"project_42_bot_abcdef123456", "renovate[bot]", "hanzo-sync"} {
+	// Bot actors (GitLab project token bot, [bot] suffix, and hanzo-actions) must not fire automations.
+	for _, bot := range []string{"project_42_bot_abcdef123456", "renovate[bot]", "hanzo-actions"} {
 		raw, _ := json.Marshal(map[string]any{
 			"object_kind":   "push",
 			"ref":           "refs/heads/main",

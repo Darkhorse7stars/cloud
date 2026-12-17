@@ -1256,10 +1256,10 @@ func TestForgeWebhookPullRequestCommentAndTriggers(t *testing.T) {
 		}
 	}
 
-	// Bot actor (hanzo-sync) must NOT fire automations.
+	// Bot actor (hanzo-actions) must NOT fire automations.
 	botResp := post("pull_request_comment", "d-bot", map[string]any{
 		"action":       "created",
-		"sender":       map[string]any{"login": "hanzo-sync"},
+		"sender":       map[string]any{"login": "hanzo-actions"},
 		"pull_request": map[string]any{"number": 7, "state": "open"},
 		"comment":      map[string]any{"id": 503, "body": "Mirrored"},
 		"repository":   map[string]any{"name": "cloud", "owner": map[string]any{"login": "hanzoai"}},
