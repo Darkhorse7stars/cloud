@@ -166,7 +166,7 @@ func forgeWebhook(s *cloud.Service[state], c *zip.Ctx) error {
 		return forgePullEvent(s, c, body)
 	case "issues":
 		return forgeIssueEvent(s, c, body)
-	case "issue_comment":
+	case "issue_comment", "pull_request_comment":
 		return forgeCommentEvent(s, c, body)
 	}
 	var ev forgeJob
@@ -249,6 +249,12 @@ func forgePush(s *cloud.Service[state], c *zip.Ctx, body []byte) error {
 				Username string `json:"username"`
 			} `json:"owner"`
 		} `json:"repository"`
+		Sender *forgeActor `json:"sender,omitempty"`
+		Pusher *struct {
+			Login    string `json:"login"`
+			Username string `json:"username"`
+			Name     string `json:"name"`
+		} `json:"pusher,omitempty"`
 	}
 	if err := json.Unmarshal(body, &ev); err != nil {
 		return zip.ErrBadRequest("invalid push payload")
@@ -270,6 +276,17 @@ func forgePush(s *cloud.Service[state], c *zip.Ctx, body []byte) error {
 	if branch, ok := strings.CutPrefix(ev.Ref, "refs/heads/"); ok {
 		gateRun(s, owner, "opening the forge's pull request", func(ctx context.Context) error {
 			return gateLanded(ctx, s, owner, ev.Repository.Name, branch)
+		})
+	}
+	actor := ev.Sender.name()
+	if actor == "" && ev.Pusher != nil {
+		actor = strings.TrimSpace(cmp.Or(ev.Pusher.Login, ev.Pusher.Username, ev.Pusher.Name))
+	}
+	if !isBotActor(actor) {
+		dedupe := forgeDeliveryKey(c, ev.After)
+		fireTrigger(c.Context(), org, "forge", "push", dedupe, 0, map[string]any{
+			"owner": owner, "repo": ev.Repository.Name, "full_name": owner + "/" + ev.Repository.Name,
+			"ref": ev.Ref, "branch": refShort(ev.Ref), "before": ev.Before, "after": ev.After, "pusher": actor,
 		})
 	}
 	return c.JSON(http.StatusOK, map[string]any{"told": "git"})

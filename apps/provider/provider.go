@@ -963,6 +963,18 @@ func init() {
 			"secret — sealed at /v1/provider/linear/claim — verifies the HMAC over the raw body, "+
 			"so the tenant is the organization the signature proves, never a header."+
 			vendorCall)
+	spec.Describe(gitlabWebhookPath, http.MethodPost,
+		"GitLab webhook",
+		"The address GitLab delivers Merge Request, Issue, Note, and Push hooks to. "+
+			"Each verified delivery is handed to the automations engine as a verified `gitlab` "+
+			"trigger (skipping bot actors to prevent automation loops), enabling unified "+
+			"tri-forge (Factory, GitHub, GitLab) triage into Hanzo Inbox.\n\n"+
+			"Authentication is the secret token GitLab echoes in `X-Gitlab-Token`, verified "+
+			"fail-closed in constant time against the organization's KMS secret (with "+
+			"`GITLAB_WEBHOOK_SECRET` fallback for group/system hooks). Missing or invalid "+
+			"tokens are refused with 401; unknown organizations and unsupported event kinds "+
+			"answer a benign 200 so GitLab does not retry-storm."+
+			vendorCall)
 	spec.Describe("/v1/provider/github/webhook", http.MethodPost,
 		"GitHub App webhook",
 		"The address the GitHub App delivers events to. A push is handed to the repository "+
@@ -1201,6 +1213,10 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	// Linear delivers Issue and Comment events here (linear_webhook.go). Raw and
 	// Terminal for the same reason as GitHub's: the HMAC covers the raw body.
 	g.Raw(http.MethodPost, "/linear/webhook", cloud.Terminal(cloud.Handle(s, linearWebhook)))
+	// GitLab delivers Merge Request, Issue, Note, and Push hooks here
+	// (gitlab_webhook.go). Raw and Terminal like its siblings: X-Gitlab-Token is
+	// verified fail-closed before acting on the payload.
+	g.Raw(http.MethodPost, gitlabWebhookLeaf, cloud.Terminal(cloud.Handle(s, gitlabWebhook)))
 	// OpenRouter's Broadcast destination (openrouter.go). Raw and Terminal like its
 	// siblings, and public at the JWT layer for the same reason: the credential is a
 	// key in the destination's Headers map, admitted INSIDE the handler through the

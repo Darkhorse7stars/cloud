@@ -443,11 +443,17 @@ func newSyncWorld(t *testing.T, owner, repo string) *syncWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
+	syncWG.Wait()
+	gateWG.Wait()
 	oldForge, oldToken, oldBase := gateForge, gateToken, githubAPIBase
 	gateForge = func(context.Context, *cloud.Service[state]) (*forge.Client, error) { return fc.Machine(), nil }
 	gateToken = func(context.Context, string, string) (string, error) { return "ghs_test", nil }
 	githubAPIBase = gh.URL
-	t.Cleanup(func() { gateForge, gateToken, githubAPIBase = oldForge, oldToken, oldBase })
+	t.Cleanup(func() {
+		syncWG.Wait()
+		gateWG.Wait()
+		gateForge, gateToken, githubAPIBase = oldForge, oldToken, oldBase
+	})
 	return w
 }
 
@@ -457,7 +463,11 @@ func newSyncService(t *testing.T) *cloud.Service[state] {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = st.Close() })
+	t.Cleanup(func() {
+		syncWG.Wait()
+		gateWG.Wait()
+		_ = st.Close()
+	})
 	return &cloud.Service[state]{
 		Log: luxlog.New("test"),
 		State: state{
@@ -980,5 +990,297 @@ func TestForgeWebhookDispatchesPullIssueAndCommentEvents(t *testing.T) {
 	w.mu.Unlock()
 	if got != 1 {
 		t.Fatalf("github issues created via forge webhook = %d, want 1", got)
+	}
+}
+
+// TestClosedGitHubIssueCreationDoesNotReopenOnFactoryOpenedEcho reproduces the
+// exact production closed-issue race: closing an unlinked GitHub issue causes
+// syncGitHubIssueToFactory to call CreateIssue (which starts in state="open"
+// carrying a GitHub sync marker with CLOSED_HASH) before PatchIssue("closed").
+// When Factory fires issues.opened in flight, syncFactoryIssueToGitHub must
+// unconditionally drop the creation echo instead of bouncing state="open" back
+// to GitHub, while still propagating a later genuine human reopen on Factory.
+func TestClosedGitHubIssueCreationDoesNotReopenOnFactoryOpenedEcho(t *testing.T) {
+	w := newSyncWorld(t, "hanzoai", "docs")
+	s := newSyncService(t)
+	ctx := context.Background()
+
+	// Seed the closed GitHub issue #47 (unlinked on Factory).
+	w.ghIssues[47] = &syncItem{
+		Number: 47,
+		Title:  "Science docs describe /v1/experiment instead of /v1/research",
+		Body:   "Use /v1/research everywhere.",
+		State:  "closed",
+	}
+
+	ghEv := githubIssueEvent{Action: "closed"}
+	ghEv.Repository.FullName = "hanzoai/docs"
+	ghEv.Repository.Name = "docs"
+	ghEv.Issue.Number = 47
+	ghEv.Issue.Title = w.ghIssues[47].Title
+	ghEv.Issue.Body = w.ghIssues[47].Body
+	ghEv.Issue.State = "closed"
+
+	if err := syncGitHubIssueToFactory(ctx, s, "hanzoai", "docs", ghEv); err != nil {
+		t.Fatalf("syncGitHubIssueToFactory(closed): %v", err)
+	}
+
+	// Factory issue was created and patched to closed, with origin=github marker.
+	w.mu.Lock()
+	if len(w.factoryIssues) != 1 {
+		w.mu.Unlock()
+		t.Fatalf("factory issues = %d, want 1", len(w.factoryIssues))
+	}
+	var factoryItem *syncItem
+	for _, it := range w.factoryIssues {
+		factoryItem = it
+	}
+	if factoryItem.State != "closed" {
+		w.mu.Unlock()
+		t.Fatalf("factory issue state = %q, want closed", factoryItem.State)
+	}
+	factoryNum := factoryItem.Number
+	factoryTitle := factoryItem.Title
+	factoryBody := factoryItem.Body
+	w.ghWrites = 0
+	w.mu.Unlock()
+
+	// Simulate Factory's issues.opened webhook arriving with state="open" and the
+	// GitHub-originated closed-hash marker BEFORE PatchIssue(closed) settles.
+	openedEcho := forgeIssueWebhook{Action: "opened"}
+	openedEcho.Repository.Name = "docs"
+	openedEcho.Repository.Owner.Login = "hanzoai"
+	openedEcho.Issue.Number = factoryNum
+	openedEcho.Issue.Title = factoryTitle
+	openedEcho.Issue.Body = factoryBody
+	openedEcho.Issue.State = "open"
+
+	// Test BOTH when the link does not exist yet (pure race before UpsertSyncLink)
+	// and when the link already exists with CLOSED_HASH.
+	if err := syncFactoryIssueToGitHub(ctx, s, "hanzoai", "docs", openedEcho); err != nil {
+		t.Fatalf("syncFactoryIssueToGitHub(opened echo): %v", err)
+	}
+	w.mu.Lock()
+	ghWritesAfterEcho := w.ghWrites
+	ghStateAfterEcho := w.ghIssues[47].State
+	w.mu.Unlock()
+	if ghWritesAfterEcho != 0 {
+		t.Fatalf("opened creation echo wrote to GitHub %d times, want 0", ghWritesAfterEcho)
+	}
+	if ghStateAfterEcho != "closed" {
+		t.Fatalf("github #47 state = %q, want closed (must not be reopened)", ghStateAfterEcho)
+	}
+
+	// Genuine human reopen on Factory (action="reopened") MUST still propagate.
+	reopenEv := openedEcho
+	reopenEv.Action = "reopened"
+	reopenEv.Issue.State = "open"
+	if err := syncFactoryIssueToGitHub(ctx, s, "hanzoai", "docs", reopenEv); err != nil {
+		t.Fatalf("syncFactoryIssueToGitHub(reopened): %v", err)
+	}
+	w.mu.Lock()
+	ghStateAfterReopen := w.ghIssues[47].State
+	w.mu.Unlock()
+	if ghStateAfterReopen != "open" {
+		t.Fatalf("github #47 state after human reopen = %q, want open", ghStateAfterReopen)
+	}
+}
+
+// TestClosedFactoryIssueCreationDoesNotReopenOnGitHubOpenedEcho verifies the
+// symmetric guard when a closed Factory issue is created on GitHub and GitHub's
+// transient issues.opened echo arrives before PATCH(state="closed") settles.
+func TestClosedFactoryIssueCreationDoesNotReopenOnGitHubOpenedEcho(t *testing.T) {
+	w := newSyncWorld(t, "hanzoai", "docs")
+	s := newSyncService(t)
+	ctx := context.Background()
+
+	w.factoryIssues[12] = &syncItem{
+		Number: 12,
+		Title:  "Already fixed on Factory",
+		Body:   "Closed at origin.",
+		State:  "closed",
+	}
+
+	fgEv := forgeIssueWebhook{Action: "closed"}
+	fgEv.Repository.Name = "docs"
+	fgEv.Repository.Owner.Login = "hanzoai"
+	fgEv.Issue.Number = 12
+	fgEv.Issue.Title = w.factoryIssues[12].Title
+	fgEv.Issue.Body = w.factoryIssues[12].Body
+	fgEv.Issue.State = "closed"
+
+	if err := syncFactoryIssueToGitHub(ctx, s, "hanzoai", "docs", fgEv); err != nil {
+		t.Fatalf("syncFactoryIssueToGitHub(closed): %v", err)
+	}
+
+	w.mu.Lock()
+	var ghItem *syncItem
+	for _, it := range w.ghIssues {
+		ghItem = it
+	}
+	if ghItem == nil || ghItem.State != "closed" {
+		w.mu.Unlock()
+		t.Fatalf("github issue = %+v, want closed", ghItem)
+	}
+	ghNum := ghItem.Number
+	ghTitle := ghItem.Title
+	ghBody := ghItem.Body
+	w.factoryWrites = 0
+	w.mu.Unlock()
+
+	ghOpenedEcho := githubIssueEvent{Action: "opened"}
+	ghOpenedEcho.Repository.FullName = "hanzoai/docs"
+	ghOpenedEcho.Repository.Name = "docs"
+	ghOpenedEcho.Issue.Number = int(ghNum)
+	ghOpenedEcho.Issue.Title = ghTitle
+	ghOpenedEcho.Issue.Body = ghBody
+	ghOpenedEcho.Issue.State = "open"
+
+	if err := syncGitHubIssueToFactory(ctx, s, "hanzoai", "docs", ghOpenedEcho); err != nil {
+		t.Fatalf("syncGitHubIssueToFactory(opened echo): %v", err)
+	}
+	w.mu.Lock()
+	fgWrites := w.factoryWrites
+	fgState := w.factoryIssues[12].State
+	w.mu.Unlock()
+	if fgWrites != 0 {
+		t.Fatalf("github opened echo wrote to Factory %d times, want 0", fgWrites)
+	}
+	if fgState != "closed" {
+		t.Fatalf("factory #12 state = %q, want closed", fgState)
+	}
+}
+
+// TestForgeWebhookPullRequestCommentAndTriggers verifies pull_request_comment
+// dispatch plus automation trigger firing across push, pull_request, issues,
+// issue_comment, and pull_request_comment (with bot-actor suppression).
+func TestForgeWebhookPullRequestCommentAndTriggers(t *testing.T) {
+	_ = newSyncWorld(t, "hanzoai", "cloud")
+	s := newSyncService(t)
+	app := zip.New(zip.Config{Logger: luxlog.New("test")})
+	app.Raw(http.MethodPost, forgeWebhookPath, cloud.Terminal(cloud.Handle(s, forgeWebhook)))
+
+	orig := fireAutomation
+	t.Cleanup(func() { fireAutomation = orig })
+	type trig struct {
+		org, source, name, dedupe string
+		payload                   map[string]any
+	}
+	var mu sync.Mutex
+	var fired []trig
+	SetAutomationTrigger(func(_ context.Context, org, source, name, dedupe string, _ int, payload map[string]any) (int, error) {
+		mu.Lock()
+		fired = append(fired, trig{org, source, name, dedupe, payload})
+		mu.Unlock()
+		return 1, nil
+	})
+
+	post := func(event, delivery string, payload map[string]any) *http.Response {
+		b, _ := json.Marshal(payload)
+		rq := httptest.NewRequest(http.MethodPost, forgeWebhookPath, bytes.NewReader(b))
+		rq.Header.Set("Content-Type", "application/json")
+		rq.Header.Set("X-Forgejo-Event", event)
+		if delivery != "" {
+			rq.Header.Set("X-Forgejo-Delivery", delivery)
+		}
+		mac := hmac.New(sha256.New, []byte("s3cret"))
+		mac.Write(b)
+		rq.Header.Set("X-Git-Signature", hex.EncodeToString(mac.Sum(nil)))
+		resp, err := app.Test(rq, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
+		if err != nil {
+			t.Fatalf("post %s: %v", event, err)
+		}
+		return resp
+	}
+
+	// Human events across all 5 supported types must fire triggers.
+	cases := []struct {
+		event    string
+		delivery string
+		wantName string
+		payload  map[string]any
+	}{
+		{
+			event: "push", delivery: "d-push", wantName: "push",
+			payload: map[string]any{
+				"ref": "refs/heads/main", "before": "aaa", "after": "bbb",
+				"sender":     map[string]any{"login": "alice"},
+				"repository": map[string]any{"name": "cloud", "clone_url": "https://factory.hanzo.ai/hanzoai/cloud.git", "owner": map[string]any{"login": "hanzoai"}},
+			},
+		},
+		{
+			event: "pull_request", delivery: "d-pr", wantName: "pull_request.opened",
+			payload: map[string]any{
+				"action":       "opened",
+				"sender":       map[string]any{"login": "alice"},
+				"pull_request": map[string]any{"number": 7, "title": "Fix race", "state": "open", "head": map[string]any{"ref": "feat/sync", "sha": gateHead}, "base": map[string]any{"ref": "main"}},
+				"repository":   map[string]any{"name": "cloud", "owner": map[string]any{"login": "hanzoai"}},
+			},
+		},
+		{
+			event: "issues", delivery: "d-iss", wantName: "issues.opened",
+			payload: map[string]any{
+				"action":     "opened",
+				"sender":     map[string]any{"login": "alice"},
+				"issue":      map[string]any{"number": 9, "title": "Bug", "body": "Details", "state": "open"},
+				"repository": map[string]any{"name": "cloud", "owner": map[string]any{"login": "hanzoai"}},
+			},
+		},
+		{
+			event: "issue_comment", delivery: "d-ic", wantName: "issue_comment.created",
+			payload: map[string]any{
+				"action":     "created",
+				"sender":     map[string]any{"login": "alice"},
+				"issue":      map[string]any{"number": 9, "state": "open"},
+				"comment":    map[string]any{"id": 501, "body": "Looks good"},
+				"repository": map[string]any{"name": "cloud", "owner": map[string]any{"login": "hanzoai"}},
+			},
+		},
+		{
+			event: "pull_request_comment", delivery: "d-prc", wantName: "pull_request_comment.created",
+			payload: map[string]any{
+				"action":       "created",
+				"sender":       map[string]any{"login": "alice"},
+				"pull_request": map[string]any{"number": 7, "state": "open"},
+				"comment":      map[string]any{"id": 502, "body": "Nit on line 12"},
+				"repository":   map[string]any{"name": "cloud", "owner": map[string]any{"login": "hanzoai"}},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		resp := post(tc.event, tc.delivery, tc.payload)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: status = %d, want 200", tc.event, resp.StatusCode)
+		}
+	}
+
+	// Bot actor (hanzo-sync) must NOT fire automations.
+	botResp := post("pull_request_comment", "d-bot", map[string]any{
+		"action":       "created",
+		"sender":       map[string]any{"login": "hanzo-sync"},
+		"pull_request": map[string]any{"number": 7, "state": "open"},
+		"comment":      map[string]any{"id": 503, "body": "Mirrored"},
+		"repository":   map[string]any{"name": "cloud", "owner": map[string]any{"login": "hanzoai"}},
+	})
+	botResp.Body.Close()
+	if botResp.StatusCode != http.StatusOK {
+		t.Fatalf("bot pull_request_comment: status = %d, want 200", botResp.StatusCode)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(fired) != len(cases) {
+		t.Fatalf("fired %d triggers (%+v), want %d", len(fired), fired, len(cases))
+	}
+	for i, tc := range cases {
+		f := fired[i]
+		if f.org != "hanzo" || f.source != "forge" || f.name != tc.wantName || f.dedupe != tc.delivery {
+			t.Fatalf("trigger[%d] = %+v, want org=hanzo source=forge name=%s dedupe=%s", i, f, tc.wantName, tc.delivery)
+		}
+	}
+	if isPull, _ := fired[4].payload["is_pull"].(bool); !isPull {
+		t.Fatalf("pull_request_comment payload is_pull = %v, want true", fired[4].payload["is_pull"])
 	}
 }

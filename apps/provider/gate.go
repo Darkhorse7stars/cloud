@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"hanzo.ai/cloud/forge"
@@ -83,6 +84,8 @@ func (p gatePull) fork(owner, repo string) bool {
 	return p.Head.Repo == nil || !strings.EqualFold(p.Head.Repo.FullName, owner+"/"+repo)
 }
 
+var gateWG sync.WaitGroup
+
 // gateRun runs f off the delivery that caused it, for an owner the forge maps to
 // an org. A forge or GitHub that does not answer costs one status and a log line.
 func gateRun(s *cloud.Service[state], owner, what string, f func(context.Context) error) {
@@ -90,7 +93,9 @@ func gateRun(s *cloud.Service[state], owner, what string, f func(context.Context
 	if err != nil {
 		return
 	}
+	gateWG.Add(1)
 	go func() {
+		defer gateWG.Done()
 		ctx, cancel := context.WithTimeout(cloud.For(context.Background(), org), gateBudget)
 		defer cancel()
 		if err := f(ctx); err != nil {

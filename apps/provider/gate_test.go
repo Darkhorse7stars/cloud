@@ -234,11 +234,17 @@ func newGateWorld(t *testing.T) *gateWorld {
 	if err != nil {
 		t.Fatal(err)
 	}
+	syncWG.Wait()
+	gateWG.Wait()
 	oldForge, oldToken, oldBase := gateForge, gateToken, githubAPIBase
 	gateForge = func(context.Context, *cloud.Service[state]) (*forge.Client, error) { return fc.Machine(), nil }
 	gateToken = func(context.Context, string, string) (string, error) { return "ghs_install", nil }
 	githubAPIBase = gh.URL
-	t.Cleanup(func() { gateForge, gateToken, githubAPIBase = oldForge, oldToken, oldBase })
+	t.Cleanup(func() {
+		syncWG.Wait()
+		gateWG.Wait()
+		gateForge, gateToken, githubAPIBase = oldForge, oldToken, oldBase
+	})
 	return w
 }
 

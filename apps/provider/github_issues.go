@@ -149,13 +149,23 @@ func handleGitHubIssueEvent(s *cloud.Service[state], c *zip.Ctx, body []byte) er
 		return zip.ErrBadRequest("invalid issue payload")
 	}
 	if ev.Issue.PullRequest != nil {
-		// PR conversation comments still sync GitHub -> Factory even though PRs
-		// are not mirrored into the native todo as issues.
+		// PR conversation comments still sync GitHub -> Factory and fire
+		// automations even though PRs are not mirrored into the native todo as issues.
 		if ev.Comment.ID != 0 && ev.Installation.ID != 0 && ev.Repository.FullName != "" {
-			if _, ok := OrgForExternalID("github", strconv.FormatInt(ev.Installation.ID, 10)); ok {
+			if org, ok := OrgForExternalID("github", strconv.FormatInt(ev.Installation.ID, 10)); ok {
 				if owner, repo, _ := strings.Cut(ev.Repository.FullName, "/"); owner != "" && repo != "" {
 					syncRun(s, owner, "syncing github pull request comment to factory", func(ctx context.Context) error {
 						return syncGitHubIssueToFactory(ctx, s, owner, repo, ev)
+					})
+				}
+				if !self(ev.Sender) && !isBotActor(ev.Sender.Login) {
+					dedupe := firstNonEmpty(c.Header("X-GitHub-Delivery"),
+						fmt.Sprintf("issue_comment:%s#%d:%d:%s", ev.Repository.FullName, ev.Issue.Number, ev.Comment.ID, ev.Action))
+					fireTrigger(c.Context(), org, "github", triggerName("issue_comment", ev.Action), dedupe, 0, map[string]any{
+						"repo": ev.Repository.Name, "full_name": ev.Repository.FullName,
+						"action": ev.Action, "number": ev.Issue.Number, "is_pull": true,
+						"comment_id": ev.Comment.ID, "comment_body": ev.Comment.Body,
+						"sender": ev.Sender.Login,
 					})
 				}
 			}
@@ -193,6 +203,26 @@ func handleGitHubIssueEvent(s *cloud.Service[state], c *zip.Ctx, body []byte) er
 		syncRun(s, owner, "syncing github issue to factory", func(ctx context.Context) error {
 			return syncGitHubIssueToFactory(ctx, s, owner, repo, ev)
 		})
+	}
+	// Fire subscribed automation flows for human-authored issue/comment events;
+	// bot/App-authored writes never re-fire automations (loop guard).
+	if !self(ev.Sender) && !isBotActor(ev.Sender.Login) {
+		evKind := "issues"
+		dedupeFallback := fmt.Sprintf("issues:%s#%d:%s", ev.Repository.FullName, ev.Issue.Number, ev.Action)
+		payload := map[string]any{
+			"repo": ev.Repository.Name, "full_name": ev.Repository.FullName,
+			"action": ev.Action, "number": ev.Issue.Number,
+			"title": ev.Issue.Title, "state": ev.Issue.State,
+			"sender": ev.Sender.Login,
+		}
+		if ev.Comment.ID != 0 {
+			evKind = "issue_comment"
+			dedupeFallback = fmt.Sprintf("issue_comment:%s#%d:%d:%s", ev.Repository.FullName, ev.Issue.Number, ev.Comment.ID, ev.Action)
+			payload["comment_id"] = ev.Comment.ID
+			payload["comment_body"] = ev.Comment.Body
+		}
+		dedupe := firstNonEmpty(c.Header("X-GitHub-Delivery"), dedupeFallback)
+		fireTrigger(c.Context(), org, "github", triggerName(evKind, ev.Action), dedupe, 0, payload)
 	}
 	// A comment that addresses the App is a turn: the issue is the room, the
 	// commenter the sender, the installation the account (github.go in transport).

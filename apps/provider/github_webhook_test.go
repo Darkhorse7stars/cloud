@@ -374,3 +374,115 @@ func TestAPushTellsGitWhatLanded(t *testing.T) {
 		}
 	})
 }
+
+// TestGitHubWebhookFiresTriggersForPullsIssuesAndComments verifies that
+// verified GitHub pull_request, issues, and issue_comment (both issue and PR)
+// webhooks fire automation triggers for human actors and suppress bot actors.
+func TestGitHubWebhookFiresTriggersForPullsIssuesAndComments(t *testing.T) {
+	const secret = "wh_secret_triggers"
+	t.Setenv(githubWebhookSecretEnv, secret)
+	app := newApp(t, newKMS(t))
+	_ = mounted.State.store.Upsert(context.Background(), Connection{Org: "acme", Provider: "github", ExternalID: "222"})
+
+	cloud.RegisterIssueSink(func(context.Context, cloud.IssueUpsert) (cloud.IssueUpsertResult, error) {
+		return cloud.IssueUpsertResult{Created: true}, nil
+	})
+	t.Cleanup(func() { cloud.RegisterIssueSink(nil) })
+
+	orig := fireAutomation
+	t.Cleanup(func() { fireAutomation = orig })
+	type trig struct {
+		org, source, name, dedupe string
+	}
+	var mu sync.Mutex
+	var fired []trig
+	SetAutomationTrigger(func(_ context.Context, org, source, name, dedupe string, _ int, _ map[string]any) (int, error) {
+		mu.Lock()
+		fired = append(fired, trig{org, source, name, dedupe})
+		mu.Unlock()
+		return 1, nil
+	})
+
+	send := func(event, delivery string, body map[string]any) {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		rq := httptest.NewRequest(http.MethodPost, "/v1/provider/github/webhook", bytes.NewReader(raw))
+		rq.Header.Set("Content-Type", "application/json")
+		rq.Header.Set("X-GitHub-Event", event)
+		rq.Header.Set("X-GitHub-Delivery", delivery)
+		rq.Header.Set("X-Hub-Signature-256", ghSign(secret, raw))
+		resp, err := app.Test(rq, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
+		if err != nil {
+			t.Fatalf("%s: %v", event, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s (%s): status = %d, want 200", event, delivery, resp.StatusCode)
+		}
+	}
+
+	// Human PR opened, issue opened, issue comment, PR conversation comment.
+	send("pull_request", "gh-pr-1", map[string]any{
+		"action":       "opened",
+		"installation": map[string]any{"id": 222},
+		"repository":   map[string]any{"name": "app", "full_name": "acme/app"},
+		"sender":       map[string]any{"login": "alice", "type": "User"},
+		"pull_request": map[string]any{"number": 10, "title": "Add widget", "state": "open"},
+	})
+	send("issues", "gh-iss-1", map[string]any{
+		"action":       "opened",
+		"installation": map[string]any{"id": 222},
+		"repository":   map[string]any{"name": "app", "full_name": "acme/app"},
+		"sender":       map[string]any{"login": "alice", "type": "User"},
+		"issue":        map[string]any{"number": 11, "title": "Fix crash", "state": "open"},
+	})
+	send("issue_comment", "gh-ic-1", map[string]any{
+		"action":       "created",
+		"installation": map[string]any{"id": 222},
+		"repository":   map[string]any{"name": "app", "full_name": "acme/app"},
+		"sender":       map[string]any{"login": "alice", "type": "User"},
+		"issue":        map[string]any{"number": 11, "title": "Fix crash", "state": "open"},
+		"comment":      map[string]any{"id": 901, "body": "Repro steps"},
+	})
+	send("issue_comment", "gh-prc-1", map[string]any{
+		"action":       "created",
+		"installation": map[string]any{"id": 222},
+		"repository":   map[string]any{"name": "app", "full_name": "acme/app"},
+		"sender":       map[string]any{"login": "alice", "type": "User"},
+		"issue":        map[string]any{"number": 10, "title": "Add widget", "state": "open", "pull_request": map[string]any{"url": "https://api.github.com/repos/acme/app/pulls/10"}},
+		"comment":      map[string]any{"id": 902, "body": "LGTM"},
+	})
+
+	// Bot-authored events must NEVER fire automations.
+	send("pull_request", "gh-pr-bot", map[string]any{
+		"action":       "opened",
+		"installation": map[string]any{"id": 222},
+		"repository":   map[string]any{"name": "app", "full_name": "acme/app"},
+		"sender":       map[string]any{"login": "hanzo-platform[bot]", "type": "Bot"},
+		"pull_request": map[string]any{"number": 12, "title": "Bot PR", "state": "open"},
+	})
+	send("issues", "gh-iss-bot", map[string]any{
+		"action":       "closed",
+		"installation": map[string]any{"id": 222},
+		"repository":   map[string]any{"name": "app", "full_name": "acme/app"},
+		"sender":       map[string]any{"login": "dependabot[bot]", "type": "Bot"},
+		"issue":        map[string]any{"number": 13, "title": "Bot issue", "state": "closed"},
+	})
+
+	mu.Lock()
+	defer mu.Unlock()
+	want := []trig{
+		{org: "acme", source: "github", name: "pull_request.opened", dedupe: "gh-pr-1"},
+		{org: "acme", source: "github", name: "issues.opened", dedupe: "gh-iss-1"},
+		{org: "acme", source: "github", name: "issue_comment.created", dedupe: "gh-ic-1"},
+		{org: "acme", source: "github", name: "issue_comment.created", dedupe: "gh-prc-1"},
+	}
+	if len(fired) != len(want) {
+		t.Fatalf("fired = %+v, want %+v", fired, want)
+	}
+	for i := range want {
+		if fired[i] != want[i] {
+			t.Fatalf("fired[%d] = %+v, want %+v", i, fired[i], want[i])
+		}
+	}
+}

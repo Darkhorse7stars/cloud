@@ -133,6 +133,7 @@ var rawRoutes = map[string]string{
 	"POST /v1/provider/github/webhook":        "HMAC over the raw body",
 	"POST /v1/provider/forge/webhook":         "HMAC over the raw body",
 	"POST /v1/provider/linear/webhook":        "HMAC over the raw body, with the organization's own secret",
+	"POST /v1/provider/gitlab/webhook":        "X-Gitlab-Token secret header over the raw webhook envelope",
 	"POST /v1/provider/discord/interactions":  "Ed25519 over the raw body",
 	"POST /v1/provider/openrouter/webhook":    "OTLP body, decoded as a subset",
 	"POST /v1/provider/slack/commands":        "HMAC over the raw form body",

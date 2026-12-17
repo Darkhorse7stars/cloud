@@ -31,6 +31,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"hanzo.ai/cloud/forge"
@@ -223,6 +224,8 @@ func syncPrivacyAllowed(owner string, srcPrivate, dstPrivate, toGitHub bool) err
 	return nil
 }
 
+var syncWG sync.WaitGroup
+
 // syncRun runs f asynchronously for any verified estate namespace (orgs or
 // estateAccounts), preserving closed-table tenant isolation.
 func syncRun(s *cloud.Service[state], owner, what string, f func(context.Context) error) {
@@ -230,7 +233,9 @@ func syncRun(s *cloud.Service[state], owner, what string, f func(context.Context
 	if err != nil {
 		return
 	}
+	syncWG.Add(1)
 	go func() {
+		defer syncWG.Done()
 		ctx, cancel := context.WithTimeout(cloud.For(context.Background(), org), gateBudget)
 		defer cancel()
 		if err := f(ctx); err != nil && s != nil && s.Log != nil {
@@ -549,13 +554,30 @@ func syncGitHubIssueToFactory(ctx context.Context, s *cloud.Service[state], owne
 	hash := syncContentHash(syncKindIssue, ev.Issue.Title, ev.Issue.Body, state, "", labels)
 
 	// Loop prevention: marker echo or unchanged hash.
-	if m, ok := parseSyncMarker(ev.Issue.Body); ok && m.Origin == syncOriginFactory && m.Hash == hash && m.Factory > 0 {
-		_ = st.UpsertSyncLink(ctx, ForgeSyncLink{
-			Owner: owner, Repo: repo, Kind: syncKindIssue,
-			GitHubID: ghNum, FactoryID: m.Factory,
-			LastHash: hash, LastOrigin: syncOriginFactory,
-		})
-		return nil
+	if m, ok := parseSyncMarker(ev.Issue.Body); ok && m.Origin == syncOriginFactory && m.Factory > 0 {
+		if m.Hash == hash {
+			_ = st.UpsertSyncLink(ctx, ForgeSyncLink{
+				Owner: owner, Repo: repo, Kind: syncKindIssue,
+				GitHubID: ghNum, FactoryID: m.Factory,
+				LastHash: hash, LastOrigin: syncOriginFactory,
+			})
+			return nil
+		}
+		// Unconditional creation-echo guard: GitHub POST /issues always opens
+		// in state="open" and fires issues.opened BEFORE PATCH(state="closed")
+		// lands. Even though m.Hash (computed for state="closed") differs from
+		// the transient open hash, this delivery is our own Factory->GitHub
+		// creation echo and must never bounce state="open" back to Factory.
+		if ev.Action == "opened" {
+			if _, found, err := st.SyncLinkByGitHub(ctx, owner, repo, syncKindIssue, ghNum); err == nil && !found {
+				_ = st.UpsertSyncLink(ctx, ForgeSyncLink{
+					Owner: owner, Repo: repo, Kind: syncKindIssue,
+					GitHubID: ghNum, FactoryID: m.Factory,
+					LastHash: cmp.Or(m.Hash, hash), LastOrigin: syncOriginFactory,
+				})
+			}
+			return nil
+		}
 	}
 	if link, found, err := st.SyncLinkByGitHub(ctx, owner, repo, syncKindIssue, ghNum); err == nil && found && link.LastHash == hash {
 		return nil
@@ -725,6 +747,27 @@ type forgePullWebhook struct {
 		} `json:"base"`
 	} `json:"pull_request"`
 	Repository forgeRepoPayload `json:"repository"`
+	Sender     *forgeActor      `json:"sender,omitempty"`
+}
+
+type forgeActor struct {
+	Login    string `json:"login"`
+	Username string `json:"username"`
+}
+
+func (a *forgeActor) name() string {
+	if a == nil {
+		return ""
+	}
+	return strings.TrimSpace(cmp.Or(a.Login, a.Username))
+}
+
+func triggerName(event, action string) string {
+	action = strings.TrimSpace(action)
+	if action == "" {
+		return event
+	}
+	return event + "." + action
 }
 
 type forgeIssueWebhook struct {
@@ -739,22 +782,33 @@ type forgeIssueWebhook struct {
 			Name string `json:"name"`
 		} `json:"labels"`
 		PullRequest *json.RawMessage `json:"pull_request,omitempty"`
-		User        *struct {
-			Login    string `json:"login"`
-			Username string `json:"username"`
-		} `json:"user"`
+		User        *forgeActor      `json:"user"`
 	} `json:"issue"`
-	Comment struct {
-		ID      int64  `json:"id"`
+	PullRequest *struct {
+		Number  int64  `json:"number"`
+		Title   string `json:"title"`
 		Body    string `json:"body"`
+		State   string `json:"state"`
 		HTMLURL string `json:"html_url"`
-		User    *struct {
-			Login    string `json:"login"`
-			Username string `json:"username"`
-		} `json:"user"`
+	} `json:"pull_request,omitempty"`
+	Comment struct {
+		ID      int64       `json:"id"`
+		Body    string      `json:"body"`
+		HTMLURL string      `json:"html_url"`
+		User    *forgeActor `json:"user"`
 	} `json:"comment"`
 	IsPull     bool             `json:"is_pull"`
 	Repository forgeRepoPayload `json:"repository"`
+	Sender     *forgeActor      `json:"sender,omitempty"`
+}
+
+func forgeDeliveryKey(c *zip.Ctx, fallback string) string {
+	return cmp.Or(
+		strings.TrimSpace(c.Header("X-Forgejo-Delivery")),
+		strings.TrimSpace(c.Header("X-Gitea-Delivery")),
+		strings.TrimSpace(c.Header("X-GitHub-Delivery")),
+		fallback,
+	)
 }
 
 func forgePullEvent(s *cloud.Service[state], c *zip.Ctx, body []byte) error {
@@ -766,7 +820,8 @@ func forgePullEvent(s *cloud.Service[state], c *zip.Ctx, body []byte) error {
 	if owner == "" || ev.Repository.Name == "" {
 		return c.JSON(http.StatusOK, map[string]any{"ignored": "missing repository"})
 	}
-	if _, err := forge.AccountOrg(owner); err != nil {
+	org, err := forge.AccountOrg(owner)
+	if err != nil {
 		return c.JSON(http.StatusOK, map[string]any{"ignored": "forge namespace maps to no org"})
 	}
 	if ev.PullRequest.Number == 0 {
@@ -778,6 +833,19 @@ func forgePullEvent(s *cloud.Service[state], c *zip.Ctx, body []byte) error {
 	syncRun(s, owner, "syncing factory pull request to github", func(ctx context.Context) error {
 		return syncFactoryPullToGitHub(ctx, s, owner, ev.Repository.Name, ev)
 	})
+	actor := ev.Sender.name()
+	if actor == "" && ev.PullRequest.User != nil {
+		actor = strings.TrimSpace(cmp.Or(ev.PullRequest.User.Login, ev.PullRequest.User.Username))
+	}
+	if !isBotActor(actor) {
+		dedupe := forgeDeliveryKey(c, fmt.Sprintf("pr:%s/%s#%d:%s", owner, ev.Repository.Name, ev.PullRequest.Number, ev.Action))
+		fireTrigger(c.Context(), org, "forge", triggerName("pull_request", ev.Action), dedupe, 0, map[string]any{
+			"owner": owner, "repo": ev.Repository.Name, "full_name": owner + "/" + ev.Repository.Name,
+			"action": ev.Action, "number": ev.PullRequest.Number, "title": ev.PullRequest.Title,
+			"state": ev.PullRequest.State, "merged": ev.PullRequest.Merged, "html_url": ev.PullRequest.HTMLURL,
+			"head": ev.PullRequest.Head.Ref, "base": ev.PullRequest.Base.Ref, "sender": actor,
+		})
+	}
 	return c.JSON(http.StatusOK, map[string]any{"synced": "pull_request", "action": ev.Action})
 }
 
@@ -790,12 +858,22 @@ func forgeIssueEvent(s *cloud.Service[state], c *zip.Ctx, body []byte) error {
 	if owner == "" || ev.Repository.Name == "" || ev.Issue.Number <= 0 {
 		return c.JSON(http.StatusOK, map[string]any{"ignored": "missing issue"})
 	}
-	if _, err := forge.AccountOrg(owner); err != nil {
+	org, err := forge.AccountOrg(owner)
+	if err != nil {
 		return c.JSON(http.StatusOK, map[string]any{"ignored": "forge namespace maps to no org"})
 	}
 	syncRun(s, owner, "syncing factory issue to github", func(ctx context.Context) error {
 		return syncFactoryIssueToGitHub(ctx, s, owner, ev.Repository.Name, ev)
 	})
+	actor := cmp.Or(ev.Sender.name(), ev.Issue.User.name())
+	if !isBotActor(actor) {
+		dedupe := forgeDeliveryKey(c, fmt.Sprintf("issue:%s/%s#%d:%s", owner, ev.Repository.Name, ev.Issue.Number, ev.Action))
+		fireTrigger(c.Context(), org, "forge", triggerName("issues", ev.Action), dedupe, 0, map[string]any{
+			"owner": owner, "repo": ev.Repository.Name, "full_name": owner + "/" + ev.Repository.Name,
+			"action": ev.Action, "number": ev.Issue.Number, "title": ev.Issue.Title,
+			"state": ev.Issue.State, "html_url": ev.Issue.HTMLURL, "sender": actor,
+		})
+	}
 	return c.JSON(http.StatusOK, map[string]any{"synced": "issues", "action": ev.Action})
 }
 
@@ -804,17 +882,44 @@ func forgeCommentEvent(s *cloud.Service[state], c *zip.Ctx, body []byte) error {
 	if err := json.Unmarshal(body, &ev); err != nil {
 		return zip.ErrBadRequest("invalid issue_comment payload")
 	}
+	evName := cmp.Or(forgeEvent(c), "issue_comment")
+	if evName == "pull_request_comment" {
+		ev.IsPull = true
+		if ev.Issue.Number <= 0 && ev.PullRequest != nil && ev.PullRequest.Number > 0 {
+			ev.Issue.Number = ev.PullRequest.Number
+			if ev.Issue.Title == "" {
+				ev.Issue.Title = ev.PullRequest.Title
+			}
+			if ev.Issue.State == "" {
+				ev.Issue.State = ev.PullRequest.State
+			}
+			if ev.Issue.HTMLURL == "" {
+				ev.Issue.HTMLURL = ev.PullRequest.HTMLURL
+			}
+		}
+	}
 	owner := ev.Repository.owner()
 	if owner == "" || ev.Repository.Name == "" || ev.Issue.Number <= 0 || ev.Comment.ID <= 0 {
 		return c.JSON(http.StatusOK, map[string]any{"ignored": "missing comment"})
 	}
-	if _, err := forge.AccountOrg(owner); err != nil {
+	org, err := forge.AccountOrg(owner)
+	if err != nil {
 		return c.JSON(http.StatusOK, map[string]any{"ignored": "forge namespace maps to no org"})
 	}
 	syncRun(s, owner, "syncing factory comment to github", func(ctx context.Context) error {
 		return syncFactoryCommentToGitHub(ctx, s, owner, ev.Repository.Name, ev)
 	})
-	return c.JSON(http.StatusOK, map[string]any{"synced": "issue_comment", "action": ev.Action})
+	actor := cmp.Or(ev.Sender.name(), ev.Comment.User.name())
+	if !isBotActor(actor) {
+		dedupe := forgeDeliveryKey(c, fmt.Sprintf("%s:%s/%s#%d:%d:%s", evName, owner, ev.Repository.Name, ev.Issue.Number, ev.Comment.ID, ev.Action))
+		fireTrigger(c.Context(), org, "forge", triggerName(evName, ev.Action), dedupe, 0, map[string]any{
+			"owner": owner, "repo": ev.Repository.Name, "full_name": owner + "/" + ev.Repository.Name,
+			"action": ev.Action, "number": ev.Issue.Number, "is_pull": ev.IsPull || ev.Issue.PullRequest != nil,
+			"comment_id": ev.Comment.ID, "comment_body": ev.Comment.Body,
+			"html_url": cmp.Or(ev.Comment.HTMLURL, ev.Issue.HTMLURL), "sender": actor,
+		})
+	}
+	return c.JSON(http.StatusOK, map[string]any{"synced": evName, "action": ev.Action})
 }
 
 // ── Factory → GitHub: Core Sync Logic ────────────────────────────────────────
@@ -1021,15 +1126,33 @@ func syncFactoryIssueToGitHub(ctx context.Context, s *cloud.Service[state], owne
 	hash := syncContentHash(syncKindIssue, title, ev.Issue.Body, state, "", labels)
 	st := syncStore(s)
 
-	if m, ok := parseSyncMarker(ev.Issue.Body); ok && m.Origin == syncOriginGitHub && m.Hash == hash {
-		if m.GH > 0 {
-			_ = st.UpsertSyncLink(ctx, ForgeSyncLink{
-				Owner: owner, Repo: repo, Kind: syncKindIssue,
-				GitHubID: m.GH, FactoryID: factoryNum,
-				LastHash: hash, LastOrigin: syncOriginGitHub,
-			})
+	if m, ok := parseSyncMarker(ev.Issue.Body); ok && m.Origin == syncOriginGitHub {
+		if m.Hash == hash {
+			if m.GH > 0 {
+				_ = st.UpsertSyncLink(ctx, ForgeSyncLink{
+					Owner: owner, Repo: repo, Kind: syncKindIssue,
+					GitHubID: m.GH, FactoryID: factoryNum,
+					LastHash: hash, LastOrigin: syncOriginGitHub,
+				})
+			}
+			return nil
 		}
-		return nil
+		// Unconditional creation-echo guard: Factory CreateIssue always opens
+		// in state="open" and fires issues.opened BEFORE PatchIssue(state="closed")
+		// or SetLabels lands. Even though m.Hash (computed for state="closed")
+		// differs from the transient open hash, this delivery is our own
+		// GitHub->Factory creation echo and must never bounce state="open"
+		// back to GitHub.
+		if ev.Action == "opened" && m.GH > 0 {
+			if _, found, err := st.SyncLinkByFactory(ctx, owner, repo, syncKindIssue, factoryNum); err == nil && !found {
+				_ = st.UpsertSyncLink(ctx, ForgeSyncLink{
+					Owner: owner, Repo: repo, Kind: syncKindIssue,
+					GitHubID: m.GH, FactoryID: factoryNum,
+					LastHash: cmp.Or(m.Hash, hash), LastOrigin: syncOriginGitHub,
+				})
+			}
+			return nil
+		}
 	}
 	if link, found, err := st.SyncLinkByFactory(ctx, owner, repo, syncKindIssue, factoryNum); err == nil && found && link.LastHash == hash {
 		return nil

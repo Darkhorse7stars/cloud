@@ -298,6 +298,19 @@ func handleGitHubPullEvent(s *cloud.Service[state], c *zip.Ctx, body []byte) err
 			return syncGitHubPullToFactory(ctx, s, owner, repo, gp)
 		})
 	}
+	// Fire subscribed automation flows for human-authored pull_request events;
+	// bot/App-authored writes never re-fire automations (loop guard).
+	if !self(ev.Sender) && !isBotActor(ev.Sender.Login) {
+		dedupe := firstNonEmpty(c.Header("X-GitHub-Delivery"),
+			"pull_request:"+ev.Repository.FullName+"#"+strconv.Itoa(ev.Pull.Number)+":"+ev.Action)
+		fireTrigger(c.Context(), org, "github", triggerName("pull_request", ev.Action), dedupe, 0, map[string]any{
+			"repo": ev.Repository.Name, "full_name": ev.Repository.FullName,
+			"action": ev.Action, "number": ev.Pull.Number, "title": ev.Pull.Title,
+			"state": ev.Pull.State, "merged": ev.Pull.Merged, "draft": ev.Pull.Draft,
+			"html_url": ev.Pull.HTMLURL, "head": ev.Pull.Head.Ref, "base": ev.Pull.Base.Ref,
+			"sender": ev.Sender.Login,
+		})
+	}
 	if ev.Action == "edited" || ev.Action == "labeled" || ev.Action == "unlabeled" {
 		return c.JSON(http.StatusOK, map[string]any{"mirrored": ev.Pull.Number > 0, "action": ev.Action})
 	}

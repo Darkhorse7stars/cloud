@@ -1252,6 +1252,9 @@ func init() {
 	zip.Describe("hanzo.ai/cloud/apps/provider POST /v1/provider/github/webhook", zip.Doc{
 		Description: "Verifies + processes an inbound GitHub webhook. It ALWAYS answers a\nbenign 200 for events it does not act on (ping, non-push, tag/non-branch ref,\nbranch delete, unknown installation) so GitHub does not retry-storm — only a bad\nsignature (401) and an internal sync failure (502) are non-200.",
 	})
+	zip.Describe("hanzo.ai/cloud/apps/provider POST /v1/provider/gitlab/webhook", zip.Doc{
+		Description: "Verifies and processes an inbound GitLab webhook delivery.\nIt fails closed (401) unless X-Gitlab-Token matches the org's KMS webhook\nsecret (or GITLAB_WEBHOOK_SECRET), and answers a benign 200 for unknown\norganizations or unsupported event kinds so GitLab does not retry-storm.",
+	})
 	zip.Describe("hanzo.ai/cloud/apps/provider POST /v1/provider/google/calendar/events", zip.Doc{
 		Description: "Creates a new event on the signed-in caller's\nGoogle Calendar and records the mutation in the audit trail.",
 		Fields: map[string]string{
