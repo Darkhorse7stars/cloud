@@ -674,7 +674,9 @@ own token; an as() token, a key or an unattested request makes nothing) and make
 the account bound to it (`enlist` →
 `forge.Client.Provision`, never an account bound to another sign-in) with the
 address IAM holds verified (`verified`; none is 403, and no other address is
-written), seats it in no team, and sends once more. Org membership grants
+written), confines it (`forge.Client.confine`: restricted, `max_repo_creation`
+0, no organization of its own; a found account only when it is already
+restricted and no site administrator), seats it in no team, and sends once more. Org membership grants
 nothing on the forge — every self sign-up is a member of hanzo
 (`account.SignupOrg`) — so read and write come solely from a team the
 repository's owners placed the person in

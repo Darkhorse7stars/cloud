@@ -247,6 +247,7 @@ type forgeACL struct {
 	owner    string
 	bearers  map[string]string // bearer -> IAM subject
 	accounts map[string]string // IAM subject (login_name) -> login
+	edits    []map[string]any  // the admin edits made to accounts
 	teams    []*aclTeam
 	next     int64
 }
@@ -309,6 +310,11 @@ func (f *forgeACL) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.accounts[in.LoginName] = in.Username
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]any{"login": in.Username, "login_name": in.LoginName})
+	case len(parts) == 3 && parts[0] == "admin" && parts[1] == "users" && r.Method == http.MethodPatch:
+		var in map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.edits = append(f.edits, in)
+		_ = json.NewEncoder(w).Encode(map[string]any{"login": parts[2]})
 	case len(parts) == 3 && parts[0] == "orgs" && parts[1] == f.owner && parts[2] == "teams" && r.Method == http.MethodGet:
 		_ = json.NewEncoder(w).Encode(f.teams)
 	case len(parts) == 3 && parts[0] == "orgs" && parts[1] == f.owner && parts[2] == "teams" && r.Method == http.MethodPost:
@@ -405,6 +411,12 @@ func TestA401PushLinksThePusherAndSeatsThemNowhere(t *testing.T) {
 		}
 		if in := acl.seats(login); len(in) != 0 {
 			t.Fatalf("dave sits in %v, want no team", keys(in))
+		}
+		acl.mu.Lock()
+		edits := acl.edits
+		acl.mu.Unlock()
+		if len(edits) == 0 || edits[0]["max_repo_creation"] != float64(0) || edits[0]["allow_create_organization"] != false {
+			t.Fatalf("dave's account was not confined: %v", edits)
 		}
 		if err := gitTry(t, work, append(bearer, gitAs("hanzo", "dave", "push", "-q", "origin", "main")...)...); err == nil {
 			t.Fatal("a member in no team that writes pushed")
