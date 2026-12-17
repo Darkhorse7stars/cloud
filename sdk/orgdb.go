@@ -210,6 +210,7 @@ type OrgStore[T io.Closer] struct {
 	// when For last handed each one out. Both held by mu; pendingOnce reads the
 	// set off disk the first time anything needs it.
 	pending          map[namespace.Namespace]bool
+	resume           string // the namespace the last Sweep finished; the next starts after it
 	asked            map[namespace.Namespace]time.Time
 	localPendingOnce sync.Once
 	pendingOnce      sync.Once
@@ -1492,11 +1493,54 @@ const orgsRoot = "orgs"
 // decides skip vs. record). Under horizontal sharding each writer's volume holds
 // only the orgs routed to it, so Each on a writer sweeps only that writer's orgs.
 func (c *OrgStore[T]) Each(fn func(ns namespace.Namespace, st T, err error)) error {
+	list, err := c.sweepList()
+	if err != nil {
+		return err
+	}
+	for _, ns := range list {
+		c.lend(ns, fn)
+	}
+	return nil
+}
+
+// Sweep is Each under a deadline. It opens no store once ctx is done and returns
+// ctx's error, and the next Sweep starts after the last namespace this one
+// finished, so a round too short for every pending org still reaches them all.
+func (c *OrgStore[T]) Sweep(ctx context.Context, fn func(ns namespace.Namespace, st T, err error)) error {
+	list, err := c.sweepList()
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	last := c.resume
+	c.mu.Unlock()
+	at, found := slices.BinarySearchFunc(list, last, func(ns namespace.Namespace, s string) int { return strings.Compare(ns.String(), s) })
+	if found {
+		at++
+	}
+	for _, ns := range slices.Concat(list[at:], list[:at]) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		c.lend(ns, fn)
+		// A visit the deadline cut short is not finished: the next round repeats it,
+		// unless it was this round's first, which would hold every org behind it.
+		if ctx.Err() == nil || ns == list[at%len(list)] {
+			c.mu.Lock()
+			c.resume = ns.String()
+			c.mu.Unlock()
+		}
+	}
+	return nil
+}
+
+// sweepList is the pending namespaces, in order.
+func (c *OrgStore[T]) sweepList() ([]namespace.Namespace, error) {
 	c.mu.Lock()
 	shut := c.closed
 	c.mu.Unlock()
 	if shut {
-		return fmt.Errorf("%w: %s sweep", ErrStoreClosed, c.subsystem)
+		return nil, fmt.Errorf("%w: %s sweep", ErrStoreClosed, c.subsystem)
 	}
 	c.loadPending()
 	c.mu.Lock()
@@ -1506,18 +1550,20 @@ func (c *OrgStore[T]) Each(fn func(ns namespace.Namespace, st T, err error)) err
 	}
 	c.mu.Unlock()
 	slices.SortFunc(list, func(a, b namespace.Namespace) int { return strings.Compare(a.String(), b.String()) })
-	for _, ns := range list {
-		if c.sql {
-			c.visit(ns, fn)
-			continue
-		}
-		if !c.Has(ns) {
-			continue // marked, and its file is gone: nothing to open
-		}
-		st, err := c.forNS(ns)
-		fn(ns, st, err)
+	return list, nil
+}
+
+// lend hands fn one pending namespace's store.
+func (c *OrgStore[T]) lend(ns namespace.Namespace, fn func(ns namespace.Namespace, st T, err error)) {
+	if c.sql {
+		c.visit(ns, fn)
+		return
 	}
-	return nil
+	if !c.Has(ns) {
+		return // marked, and its file is gone: nothing to open
+	}
+	st, err := c.forNS(ns)
+	fn(ns, st, err)
 }
 
 // visit hands fn one store of a sweep on hanzo-sql, and does not keep it.

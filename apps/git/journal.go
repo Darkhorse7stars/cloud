@@ -438,7 +438,7 @@ func dispatch(s *cloud.Service[state]) {
 func sweep(s *cloud.Service[state]) {
 	ctx, cancel := context.WithTimeout(context.Background(), sweepEvery)
 	defer cancel()
-	err := s.State.stores.Each(func(ns namespace.Namespace, st *Store, err error) {
+	err := s.State.stores.Sweep(ctx, func(ns namespace.Namespace, st *Store, err error) {
 		// The org's elected writer drains its journal; a peer holding a hydrated copy
 		// would deliver the same entries twice.
 		if err != nil || ns.ID() == "" || !s.State.stores.Owned(ns) {
