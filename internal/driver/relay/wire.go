@@ -53,6 +53,7 @@ type Ask struct {
 	Open     bool          `json:"open,omitempty"`
 	Force    bool          `json:"force,omitempty"`
 	Record   *coord.Record `json:"record,omitempty"`
+	Tenant   bool          `json:"tenant,omitempty"`
 	Val      []byte        `json:"val,omitempty"`
 }
 

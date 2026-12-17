@@ -159,6 +159,14 @@ func (s *Server) ask(ctx context.Context, app string, who link.Caller, has bool,
 		}
 		return &Answer{}
 	}
+	if in.Tenant {
+		// The tenant part of the key is the verified request's org, built here. The
+		// child sends the name and what follows it, never the org.
+		if !has || who.Org == "" || in.Key == "" || !strings.HasSuffix(in.Key, ":") {
+			return refuse(CodeForbidden, errors.New("relay: a tenant's key is built from the verified request"))
+		}
+		in.Key += who.Org
+	}
 	keys := in.Keys
 	if in.Key != "" {
 		keys = append(append([]string(nil), keys...), in.Key)
@@ -170,7 +178,7 @@ func (s *Server) ask(ctx context.Context, app string, who link.Caller, has bool,
 		if !s.permitsKey(app, k) {
 			return denied()
 		}
-		if !s.tenantOK(k, who, has) {
+		if !s.tenantOK(k, who, has, in.Tenant) {
 			return refuse(CodeForbidden, errors.New("relay: a tenant's key needs the verified request of that tenant"))
 		}
 	}

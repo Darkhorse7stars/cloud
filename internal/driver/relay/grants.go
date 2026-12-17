@@ -119,11 +119,11 @@ func okTime(ms int64) bool {
 // stream's reference and never a segment the child wrote.
 var tenantNames = []string{"reserve"}
 
-func (s *Server) tenantOK(key string, who link.Caller, has bool) bool {
+func (s *Server) tenantOK(key string, who link.Caller, has, built bool) bool {
 	_, tail, _ := strings.Cut(key[len(s.prefix):], ":")
 	for _, n := range tenantNames {
 		if org, ok := strings.CutPrefix(tail, n+":"); ok {
-			return has && who.Org != "" && org == who.Org
+			return built && has && who.Org != "" && org == who.Org
 		}
 	}
 	return true

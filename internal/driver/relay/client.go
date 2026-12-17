@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -122,7 +123,7 @@ func (c *Client) Once(ctx context.Context, key string, ttl time.Duration) (bool,
 }
 
 func (c *Client) Commit(ctx context.Context, key, id string, cents int64, ttl time.Duration) (int64, error) {
-	a, err := c.ask(ctx, &Ask{Method: AskCommit, Key: key, ID: id, Cents: cents, TTL: ms(ttl)})
+	a, err := c.ask(ctx, tenantAsk(&Ask{Method: AskCommit, Key: key, ID: id, Cents: cents, TTL: ms(ttl)}))
 	if err != nil {
 		return 0, err
 	}
@@ -130,12 +131,12 @@ func (c *Client) Commit(ctx context.Context, key, id string, cents int64, ttl ti
 }
 
 func (c *Client) Uncommit(ctx context.Context, key, id string, cents int64) error {
-	_, err := c.ask(ctx, &Ask{Method: AskUncommit, Key: key, ID: id, Cents: cents})
+	_, err := c.ask(ctx, tenantAsk(&Ask{Method: AskUncommit, Key: key, ID: id, Cents: cents}))
 	return err
 }
 
 func (c *Client) Committed(ctx context.Context, key string) (int64, error) {
-	a, err := c.ask(ctx, &Ask{Method: AskCommitted, Key: key})
+	a, err := c.ask(ctx, tenantAsk(&Ask{Method: AskCommitted, Key: key}))
 	if err != nil {
 		return 0, err
 	}
@@ -474,4 +475,21 @@ func (c *Client) Close() {
 	if b != nil {
 		_ = b.st.Close()
 	}
+}
+
+// tenantAsk drops the org from a hold under a tenant name: the host puts back the one
+// its verified request names, so a child cannot spell another tenant's key. The key
+// the host builds is the key the Coord builds, so holds already live stay readable.
+func tenantAsk(in *Ask) *Ask {
+	i := strings.Index(in.Key, ":hold:")
+	if i < 0 {
+		return in
+	}
+	for _, n := range tenantNames {
+		head := in.Key[:i+len(":hold:")] + n + ":"
+		if strings.HasPrefix(in.Key, head) {
+			in.Key, in.Tenant = head, true
+		}
+	}
+	return in
 }

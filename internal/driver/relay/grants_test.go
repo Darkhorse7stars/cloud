@@ -160,33 +160,40 @@ func TestListenRacesEnd(t *testing.T) {
 
 var _ = coord.ErrUnavailable
 
-// A tenant's key is used on behalf of that tenant's verified request: the reference
-// the host issued names the org, and a request for another org, or none, is refused.
+// A tenant's hold is built by the host from the verified request: a request for one
+// org lands in that org's key whatever the child spells, and no request is refused.
 func TestTenantNeedsItsRequest(t *testing.T) {
 	w := newWorld(t)
 	conn := link.Dial(w.sock)
 	t.Cleanup(func() { _ = conn.Close() })
 	cl := NewClient(conn)
 	t.Cleanup(cl.Close)
-	key := w.root.Prefix() + "hold:reserve:acme"
-	ask := func(ctx context.Context) error {
-		_, err := cl.Commit(ctx, key, "h", 5, time.Minute)
-		return err
+	key := func(org string) string { return w.root.Prefix() + "hold:reserve:" + org }
+	as := func(org string) context.Context {
+		return link.WithRef(context.Background(), refs.Issue("app", link.Caller{Org: org, User: "u"}, time.Minute))
 	}
-	if err := ask(context.Background()); err == nil {
+	if _, err := cl.Commit(context.Background(), key("acme"), "h", 5, time.Minute); err == nil {
 		t.Fatal("a tenant's hold with no request behind it was taken")
 	}
-	mine := link.WithRef(context.Background(), refs.Issue("app", link.Caller{Org: "acme", User: "u"}, time.Minute))
-	if err := ask(mine); err != nil {
+	if _, err := cl.Commit(as("acme"), key("acme"), "h", 5, time.Minute); err != nil {
 		t.Fatalf("the tenant's own request was refused: %v", err)
 	}
-	other := link.WithRef(context.Background(), refs.Issue("app", link.Caller{Org: "other", User: "u"}, time.Minute))
-	if err := ask(other); err == nil {
-		t.Fatal("another tenant's request took acme's hold")
+	// A request for another org naming acme's key lands in its own org's key.
+	if _, err := cl.Commit(as("other"), key("acme"), "h2", 7, time.Minute); err != nil {
+		t.Fatal(err)
 	}
-	// A reference issued to another app is nothing here.
+	if n, _ := cl.Committed(as("acme"), key("acme")); n != 5 {
+		t.Fatalf("acme holds %d; another tenant's request reached it", n)
+	}
+	if n, _ := cl.Committed(as("other"), key("acme")); n != 7 {
+		t.Fatalf("other holds %d, want 7", n)
+	}
 	stolen := link.WithRef(context.Background(), refs.Issue("kms", link.Caller{Org: "acme"}, time.Minute))
-	if err := ask(stolen); err == nil {
+	if _, err := cl.Commit(stolen, key("acme"), "h3", 1, time.Minute); err == nil {
 		t.Fatal("another app's reference was honoured")
+	}
+	// What the Coord builds for an org is what the host builds, so live holds stay readable.
+	if got := w.root.Prefix() + "hold:reserve:acme"; got != key("acme") {
+		t.Fatal("key shape drifted")
 	}
 }
