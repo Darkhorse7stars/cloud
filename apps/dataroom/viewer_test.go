@@ -1,16 +1,120 @@
 package dataroom
 
-// viewer_test.go proves what a PDF viewer needs from a share link: it can list a
+// viewer_test.go proves what a browser page needs from a share link: the public
+// face says enough to draw a gate and nothing more, and a PDF viewer can list a
 // room, read each document in ranges, save it when the link allows, and report the
 // pages it showed.
 
 import (
 	"fmt"
 	"net/http"
+	"sort"
+	"strings"
 	"testing"
 
 	"hanzo.ai/cloud/internal/sqltest"
 )
+
+func keysOf(m map[string]any) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// TestThePublicFaceOfALinkIsWhatAGateNeeds pins the key set of what GET
+// /view/{linkId} answers to anyone holding the id: exactly what a page needs to
+// draw a gate, and none of what stands behind it.
+func TestThePublicFaceOfALinkIsWhatAGateNeeds(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app, _ := mountFlowApp(t)
+		const org = "acme"
+		r := newRoom(t, app, org, "Deck", "Memo")
+		gated := newLink(t, app, org, r.id, map[string]any{
+			"name": "Investors", "password": "a-long-shared-phrase", "allowDownload": true, "enableWatermark": true,
+			"allowList": []string{"secret-investor@fund.example"}, "denyList": []string{"banned@rival.example"},
+		})
+		code, raw := req(t, app, http.MethodGet, "/v1/dataroom/view/"+gated, "", "", nil)
+		if code != http.StatusOK {
+			t.Fatalf("the face: %d %s", code, raw)
+		}
+		var face map[string]any
+		mustJSON(t, raw, &face)
+		link := face["link"].(map[string]any)
+
+		// What a gate is drawn from.
+		for _, want := range []string{"id", "name", "hasPassword", "emailProtected", "expired", "allowDownload", "enableWatermark", "linkType"} {
+			if _, ok := link[want]; !ok {
+				t.Errorf("the face lacks %q, which a page draws the gate from: %v", want, keysOf(link))
+			}
+		}
+		if link["hasPassword"] != true || link["emailProtected"] != true || link["expired"] != false || link["name"] != "Investors" {
+			t.Errorf("the gate facts are wrong: %v", link)
+		}
+		room, _ := link["dataroom"].(map[string]any)
+		if room["name"] != "Room of acme" {
+			t.Errorf("the room's name is not on the face: %v", link["dataroom"])
+		}
+
+		// Nothing else: exact key sets, so a field added later fails here.
+		allowed := map[string]bool{"id": true, "name": true, "hasPassword": true, "emailProtected": true, "expired": true,
+			"allowDownload": true, "enableWatermark": true, "linkType": true, "dataroom": true, "document": true}
+		for k := range link {
+			if !allowed[k] {
+				t.Errorf("the face carries %q, which a gate does not need", k)
+			}
+		}
+		for k := range room {
+			if k != "id" && k != "name" && k != "pId" && k != "description" {
+				t.Errorf("the room on the face carries %q", k)
+			}
+		}
+		// A gated link shows no document, folder, key, hash or list at all.
+		for _, leak := range []string{"$2a$", "$2b$", "dataroom/", "fileKey", "secret-investor", "banned@rival", "allowList", "denyList",
+			"Deck.pdf", "Memo.pdf", r.docs[0], r.docs[1], "documents", "folders", "createdAt", "updatedAt"} {
+			if strings.Contains(string(raw), leak) {
+				t.Errorf("the face of a gated link leaks %q: %s", leak, raw)
+			}
+		}
+
+		// A single-document link names its document and page count, and no key.
+		code, m := jsonReq(t, app, http.MethodPost, "/v1/dataroom/links", org, map[string]any{"documentId": r.docs[1], "password": "another-long-phrase"})
+		if code != http.StatusOK {
+			t.Fatalf("document link: %d %v", code, m)
+		}
+		docLink := str(m, "link", "id")
+		_, raw = req(t, app, http.MethodGet, "/v1/dataroom/view/"+docLink, "", "", nil)
+		mustJSON(t, raw, &face)
+		doc, _ := face["link"].(map[string]any)["document"].(map[string]any)
+		if len(doc) != 3 || doc["name"] != "Memo.pdf" || doc["numPages"] != float64(2) || doc["id"] != r.docs[1] {
+			t.Errorf("a document link's face: %v", doc)
+		}
+		if strings.Contains(string(raw), "dataroom/") || strings.Contains(string(raw), "$2") {
+			t.Errorf("a document link's face leaks storage or a hash: %s", raw)
+		}
+
+		// A link with no gate at all lists its documents: it is open, so this is what
+		// authenticating would answer anyway.
+		open := newLink(t, app, org, r.id, map[string]any{"emailProtected": false})
+		_, raw = req(t, app, http.MethodGet, "/v1/dataroom/view/"+open, "", "", nil)
+		mustJSON(t, raw, &face)
+		if docs, _ := face["link"].(map[string]any)["dataroom"].(map[string]any)["documents"].([]any); len(docs) != 2 {
+			t.Errorf("an open link lists %d documents, want 2", len(docs))
+		}
+		if strings.Contains(string(raw), "dataroom/") {
+			t.Errorf("an open link's face leaks a storage key: %s", raw)
+		}
+		// Even an expired open link shows no documents.
+		expire(t, org, open)
+		_, raw = req(t, app, http.MethodGet, "/v1/dataroom/view/"+open, "", "", nil)
+		mustJSON(t, raw, &face)
+		if _, listed := face["link"].(map[string]any)["dataroom"].(map[string]any)["documents"]; listed || face["link"].(map[string]any)["expired"] != true {
+			t.Errorf("an expired link lists documents or does not say it expired: %s", raw)
+		}
+	})
+}
 
 // TestAPDFViewerCanReadARoomFromALink is the page a browser draws: authenticate,
 // list the documents (with their page counts and sizes), read each one — whole, and
@@ -104,7 +208,7 @@ func TestAPDFViewerCanReadARoomFromALink(t *testing.T) {
 			}
 		}
 		for _, bad := range []map[string]any{
-			{"viewId": viewID}, {"pageNumber": 1},
+			{"viewId": viewID}, {"pageNumber": 1}, {"viewId": viewID, "pageNumber": 0}, {"viewId": viewID, "pageNumber": -3},
 		} {
 			if code, _ := jsonReq(t, app, http.MethodPost, "/v1/dataroom/view/"+linkID+"/pageview", "", bad); code != http.StatusBadRequest {
 				t.Errorf("page view %v answered %d, want 400", bad, code)
@@ -113,6 +217,16 @@ func TestAPDFViewerCanReadARoomFromALink(t *testing.T) {
 		code, stats := jsonReq(t, app, http.MethodGet, "/v1/dataroom/analytics/link/"+linkID, org, nil)
 		if code != http.StatusOK || stats["totalViews"] != float64(1) || stats["totalPageViews"] != float64(3) {
 			t.Errorf("the owner's analytics: %d %v, want 1 view and 3 page views", code, stats)
+		}
+
+		// The link's time passing closes the session it opened.
+		expire(t, org, linkID)
+		if code, _, _ := getWith(t, app, path, "", nil); code != http.StatusForbidden {
+			t.Errorf("an open session read a file after its link expired: %d, want 403", code)
+		}
+		if code, _ := jsonReq(t, app, http.MethodPost, "/v1/dataroom/view/"+linkID+"/pageview", "",
+			map[string]any{"viewId": viewID, "pageNumber": 1}); code != http.StatusForbidden {
+			t.Errorf("an open session reported a page after its link expired: %d, want 403", code)
 		}
 	})
 }

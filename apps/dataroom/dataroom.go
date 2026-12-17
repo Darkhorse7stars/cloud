@@ -173,6 +173,7 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	g.Get("/datarooms/:id/drive", o.getDataroomDrive)
 	g.Get("/links", o.listDataroomLinks)
 	g.Post("/links", o.createDataroomLink)
+	g.Post("/links/:linkId/archive", o.archiveDataroomLink)
 	g.Get("/analytics/link/:linkId", o.getLinkAnalytics)
 	g.Get("/analytics/dataroom/:dataroomId", o.getDataroomAnalytics)
 
@@ -304,17 +305,22 @@ func init() {
 
 	spec.Describe("/v1/dataroom/view/:linkId", http.MethodGet,
 		"What a share link's visitor sees before authenticating",
-		"Answers the pre-auth face of a link to anyone holding its id: name and type, which "+
-			"gates apply (whether an address is required, whether a password is set), whether "+
-			"download is permitted, whether it has expired, and the name and description of the "+
-			"room behind it — or, for a single-document link, that document's name and page "+
-			"count.\n\n"+
+		"Answers the pre-auth face of a link to anyone holding its id: what a page needs to "+
+			"draw its gate and nothing behind it. That is the link's id, name and type, whether "+
+			"an address is required (`emailProtected` — true for any link that names an address "+
+			"in its allow or deny list), whether a password is set (`hasPassword`), whether it "+
+			"has expired, whether download and the viewer watermark are on, and the name and "+
+			"description of the room behind it — or, for a single-document link, that document's "+
+			"name and page count. It never carries the password or its hash, an address list, a "+
+			"storage key or a timestamp.\n\n"+
 			"No principal is involved: the owning org is resolved from the link id through "+
 			"dataroom's one cross-tenant routing table, and an unknown or archived link is a 404.\n\n"+
-			"It is metadata only — a room's document list and every file stay behind the "+
-			"authenticate step. An expired link is REPORTED as expired here rather than refused, "+
-			"so a visitor learns why the next step will fail; nothing about the password beyond "+
-			"its existence is disclosed.")
+			"A link with no gate at all — no address, no password, not expired — is open to "+
+			"anyone who holds it, and for that link only the face also lists the room's documents "+
+			"and folder tree, which is exactly what authenticating would answer. Every other link "+
+			"keeps them behind the authenticate step. An expired link is REPORTED as expired here "+
+			"rather than refused, so a visitor learns why the next step will fail; nothing about "+
+			"the password beyond its existence is disclosed.")
 
 	spec.Describe("/v1/dataroom/view/:linkId/authenticate", http.MethodPost,
 		"Pass a share link's gates and open a viewing session",
@@ -323,11 +329,14 @@ func init() {
 			"viewer call is authorised by.\n\n"+
 			"No principal: the visitor is whoever holds the link id, and the org is resolved from "+
 			"it. The gates run in a fixed order and each is a flat refusal, never a hint. An "+
-			"archived or unknown link is 404 and an expired one 403. A missing address on an "+
-			"email-protected link is 401. An address on the deny list is 403, checked BEFORE the "+
-			"allow list so deny always wins. An address the allow list does not admit is 403 — an "+
-			"EMPTY allow list admits everyone, so a link with no list enforces the email gate "+
-			"alone. A wrong or absent password is 401, decided against the stored bcrypt hash.\n\n"+
+			"archived or unknown link is 404 and an expired one 403. An address that is given but "+
+			"is not an address is 400. A missing address on a link that asks for one — "+
+			"`emailProtected`, or any link that names an address in a list — is 401. An address "+
+			"on the deny list is 403, checked BEFORE the allow list so deny always wins. An "+
+			"address the allow list does not admit is 403 — an EMPTY allow list admits everyone, "+
+			"so a link with no list enforces the email gate alone. A wrong or absent password is "+
+			"401, decided against the stored bcrypt hash, and last: an address the lists turn "+
+			"away is refused before the password is looked at.\n\n"+
 			"The address is taken as stated and recorded UNVERIFIED: it names a viewer for "+
 			"analytics and repeat visits from it reuse one viewer record, but it proves nothing "+
 			"about who is on the other end. A link gated only by email is openable by anyone the "+
@@ -340,9 +349,11 @@ func init() {
 			"owner's analytics count.\n\n"+
 			"No principal: the `viewId` from the authenticate step IS the authorisation, and it "+
 			"must belong to THIS link or the call is 404, so a session opened on one link cannot "+
-			"write events onto another. `pageNumber` is required (400 without it); `documentId` "+
-			"falls back to the document the session was opened on, and `duration` is the caller's "+
-			"own dwell measure, summed per page by analytics.\n\n"+
+			"write events onto another. A session is only as live as its link: once the link is "+
+			"archived (404) or has expired (403) it reports nothing. `pageNumber` is required and "+
+			"counts from 1 (400 otherwise); `documentId` falls back to the document the link "+
+			"names, and `duration` is the caller's own dwell measure, summed per page by "+
+			"analytics.\n\n"+
 			"Events are additive: the same page reported twice is two views, which is the "+
 			"metric's whole point.")
 
@@ -353,11 +364,12 @@ func init() {
 			"downloads inert. That served `Content-Type` is the authority on what the file is; "+
 			"the `contentType` in the document list is what the uploader recorded.\n\n"+
 			"No principal: `?viewId=` from the authenticate step is the authorisation and must "+
-			"belong to this link, or the call is 403 — holding the link id alone gets no bytes. "+
-			"The document must be reachable THROUGH this link (a member of the room the link "+
-			"opens, or the single document the link names), so a visitor cannot walk to an "+
-			"unrelated document by guessing an id; anything else is a 404, as is an unknown or "+
-			"archived link. Bytes that cannot be fetched from object storage are 502.\n\n"+
+			"belong to this link, or the call is 403 — holding the link id alone gets no bytes — "+
+			"and it stops working the moment the link is archived (404) or expires (403). The "+
+			"document must be reachable THROUGH this link (a member of the room the link opens, "+
+			"or the single document the link names), so a visitor cannot walk to an unrelated "+
+			"document by guessing an id; anything else is a 404, as is an unknown or archived "+
+			"link. Bytes that cannot be fetched from object storage are 502.\n\n"+
 			"`?download=1` additionally requires the link's `allowDownload` and is 403 when the "+
 			"owner did not permit it, and when it is allowed the file comes as an attachment "+
 			"named for the document. Read that flag precisely: it gates the DOWNLOAD intent, not "+

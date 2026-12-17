@@ -110,6 +110,8 @@ func dispatchTx(ctx context.Context, tx *sql.Tx, req goja.BaseRequest) (*goja.Re
 		return handleLinkList(ctx, tx)
 	case "links.create":
 		return handleLinkCreate(ctx, tx, req)
+	case "links.archive":
+		return handleLinkArchive(ctx, tx, req.Params["linkId"])
 	case "view.link":
 		return handleViewLink(ctx, tx, req.Params["linkId"])
 	case "view.authenticate":
@@ -441,12 +443,12 @@ VALUES ($1, $2, $3, $4, $5, $6)`,
 // ── share links ───────────────────────────────────────────────────────────────
 
 type linkRow struct {
-	id             string
-	linkType       string
-	dataroomID     sql.NullString
-	documentID     sql.NullString
-	name           sql.NullString
-	passwordHash   sql.NullString
+	id              string
+	linkType        string
+	dataroomID      sql.NullString
+	documentID      sql.NullString
+	name            sql.NullString
+	passwordHash    sql.NullString
 	emailProtected  int64
 	enableWatermark int64
 	allowListJSON   string
@@ -458,6 +460,11 @@ type linkRow struct {
 	updatedAt       int64
 }
 
+// expired reports whether the link's closing time has passed at now (unix ms).
+func (r linkRow) expired(now int64) bool {
+	return r.expiresAt.Valid && r.expiresAt.Int64 > 0 && r.expiresAt.Int64 <= now
+}
+
 func (r linkRow) toPublic() dataroomLink {
 	return dataroomLink{
 		AllowDownload:   r.allowDownload != 0,
@@ -466,7 +473,7 @@ func (r linkRow) toPublic() dataroomLink {
 		DataroomId:      ptrFromNullString(r.dataroomID),
 		DenyList:        decodeStringList(r.denyListJSON),
 		DocumentId:      ptrFromNullString(r.documentID),
-		EmailProtected:  r.emailProtected != 0,
+		EmailProtected:  emailGate(r),
 		EnableWatermark: r.enableWatermark != 0,
 		ExpiresAt:       ptrFromNullInt64(r.expiresAt),
 		HasPassword:     r.passwordHash.Valid && r.passwordHash.String != "",
@@ -518,6 +525,16 @@ func handleLinkCreate(ctx context.Context, tx *sql.Tx, req goja.BaseRequest) (*g
 	if dataroomID == "" && documentID == "" {
 		return errResp(http.StatusBadRequest, "dataroomId or documentId is required")
 	}
+	// The lists are the access control: one that is silently dropped admits
+	// everyone, so a value that is not an array of strings is refused.
+	allowList, err := listField(m, "allowList")
+	if err != nil {
+		return errResp(http.StatusBadRequest, err.Error())
+	}
+	denyList, err := listField(m, "denyList")
+	if err != nil {
+		return errResp(http.StatusBadRequest, err.Error())
+	}
 
 	linkType := "DATAROOM_LINK"
 	var drPtr, docPtr *string
@@ -542,18 +559,22 @@ func handleLinkCreate(ctx context.Context, tx *sql.Tx, req goja.BaseRequest) (*g
 
 	name := optStr(m["name"])
 
-	// emailProtected defaults to true; disabled ONLY by JSON literal false.
+	// emailProtected defaults to true; disabled ONLY by JSON literal false. Naming an
+	// address in either list is itself an email gate: the lists judge the address a
+	// visitor states, so a link that lists addresses and asks for none would not
+	// enforce what it says.
 	emailProtected := true
 	if v, present := m["emailProtected"]; present {
 		if b, ok := v.(bool); ok && !b {
 			emailProtected = false
 		}
 	}
+	if len(allowList)+len(denyList) > 0 {
+		emailProtected = true
+	}
 
 	allowDownload := isTruthy(m["allowDownload"])
 	enableWatermark := isTruthy(m["enableWatermark"])
-	allowList := stringList(m["allowList"])
-	denyList := stringList(m["denyList"])
 	expiresAt := optInt64(m["expiresAt"])
 
 	var passwordHash *string
@@ -607,6 +628,63 @@ INSERT INTO link (
 	})
 }
 
+// handleLinkArchive retires a link: it stops opening, and stops listing, at once.
+// The row stays, so the views it collected and the trail that names it still read.
+// Archiving an archived link is not an error and writes nothing a second time.
+func handleLinkArchive(ctx context.Context, tx *sql.Tx, linkID string) (*goja.Response, error) {
+	r, err := scanLink(tx.QueryRowContext(ctx, `SELECT `+linkCols+` FROM link WHERE id = $1`, linkID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return errResp(http.StatusNotFound, "link not found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if r.isArchived == 0 {
+		now := millis()
+		if _, err := tx.ExecContext(ctx, `UPDATE link SET is_archived = 1, updated_at = $1 WHERE id = $2`, now, r.id); err != nil {
+			return nil, err
+		}
+		r.isArchived, r.updatedAt = 1, now
+	}
+	return jsonResp(http.StatusOK, dataroomLinkOne{Link: r.toPublic()})
+}
+
+// listField reads an address list off a request body: absent or null is empty, an
+// array of strings is that array without its blanks, and anything else is refused.
+func listField(m map[string]any, key string) ([]string, error) {
+	var items []any
+	switch v := m[key].(type) {
+	case nil:
+		return []string{}, nil
+	case []string: // a caller inside the process hands the list over as it holds it
+		for _, s := range v {
+			items = append(items, s)
+		}
+	case []any:
+		items = v
+	default:
+		return nil, fmt.Errorf("%s must be an array of strings", key)
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		s, ok := item.(string)
+		if !ok {
+			return nil, fmt.Errorf("%s must be an array of strings", key)
+		}
+		if t := strings.TrimSpace(s); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+// emailGate reports whether a link asks the visitor for an address: its own flag,
+// or any address named in either list, which a row from before the lists implied
+// the gate may still carry unset.
+func emailGate(r linkRow) bool {
+	return r.emailProtected != 0 || len(decodeStringList(r.allowListJSON)) > 0 || len(decodeStringList(r.denyListJSON)) > 0
+}
+
 // ── public viewer surface ─────────────────────────────────────────────────────
 
 type viewerDoc struct {
@@ -629,10 +707,9 @@ func handleViewLink(ctx context.Context, tx *sql.Tx, linkID string) (*goja.Respo
 		return nil, err
 	}
 
-	now := millis()
-	expired := r.expiresAt.Valid && r.expiresAt.Int64 > 0 && r.expiresAt.Int64 <= now
+	expired := r.expired(millis())
 	hasPassword := r.passwordHash.Valid && r.passwordHash.String != ""
-	emailProtected := r.emailProtected != 0
+	emailProtected := emailGate(r)
 
 	linkObj := map[string]any{
 		"allowDownload":   r.allowDownload != 0,
@@ -689,7 +766,7 @@ func handleViewLink(ctx context.Context, tx *sql.Tx, linkID string) (*goja.Respo
 }
 
 func handleViewAuthenticate(ctx context.Context, tx *sql.Tx, linkID string, req goja.BaseRequest) (*goja.Response, error) {
-	r, err := scanLink(tx.QueryRowContext(ctx, `SELECT `+linkCols+` FROM link WHERE id = $1 AND is_archived = 0`, linkID))
+	r, err := scanLink(tx.QueryRowContext(ctx, `SELECT `+linkCols+` FROM link WHERE id = $1`, linkID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return errResp(http.StatusNotFound, "link not found")
 	}
@@ -697,28 +774,32 @@ func handleViewAuthenticate(ctx context.Context, tx *sql.Tx, linkID string, req 
 		return nil, err
 	}
 
-	now := millis()
-	if r.expiresAt.Valid && r.expiresAt.Int64 > 0 && r.expiresAt.Int64 <= now {
-		return errResp(http.StatusForbidden, "link has expired")
-	}
-
 	m := bodyMap(req.Body)
 	email := strings.ToLower(strings.TrimSpace(scalarStr(m["email"])))
 	password := scalarStr(m["password"])
-
-	// Gate order: email presence -> deny list (deny wins) -> allow list -> password.
-	if r.emailProtected != 0 {
+	// The gates, in the order the route documents: an archived link is closed, an
+	// expired one refuses, then the address (missing, then deny list, then allow
+	// list), then the password.
+	if r.isArchived != 0 {
+		return errResp(http.StatusNotFound, "link not found")
+	}
+	now := millis()
+	if r.expired(now) {
+		return errResp(http.StatusForbidden, "link has expired")
+	}
+	if email != "" && !mailRe.MatchString(email) {
+		return errResp(http.StatusBadRequest, "a valid email address is required")
+	}
+	if emailGate(r) {
 		if email == "" {
 			return errResp(http.StatusUnauthorized, "email is required")
 		}
-		denyList := decodeStringList(r.denyListJSON)
-		for _, rule := range denyList {
+		for _, rule := range decodeStringList(r.denyListJSON) {
 			if emailMatchesRule(email, rule) {
 				return errResp(http.StatusForbidden, "email is not allowed")
 			}
 		}
-		allowList := decodeStringList(r.allowListJSON)
-		if len(allowList) > 0 {
+		if allowList := decodeStringList(r.allowListJSON); len(allowList) > 0 {
 			admitted := false
 			for _, rule := range allowList {
 				if emailMatchesRule(email, rule) {
@@ -829,6 +910,37 @@ func membersToViewerDocs(members []dataroomMember) []viewerDoc {
 	return out
 }
 
+// openLink loads the link a visitor is acting on and refuses one that is archived
+// or expired. It is what makes a viewing session only as live as the link that
+// opened it: the session outlives neither.
+func openLink(ctx context.Context, tx *sql.Tx, linkID string) (link linkRow, refusal *goja.Response, err error) {
+	link, err = scanLink(tx.QueryRowContext(ctx, `SELECT `+linkCols+` FROM link WHERE id = $1`, linkID))
+	if errors.Is(err, sql.ErrNoRows) {
+		refusal, err = errResp(http.StatusNotFound, "link not found")
+		return
+	}
+	if err != nil {
+		return
+	}
+	if link.isArchived != 0 {
+		refusal, err = errResp(http.StatusNotFound, "link not found")
+	} else if link.expired(millis()) {
+		refusal, err = errResp(http.StatusForbidden, "link has expired")
+	}
+	return
+}
+
+// viewerOf reports whether a viewing session exists on this link. A session of
+// another link is not found.
+func viewerOf(ctx context.Context, tx *sql.Tx, linkID, viewID string) (bool, error) {
+	var id string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM view WHERE id = $1 AND link_id = $2`, viewID, linkID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func handleViewRecordPage(ctx context.Context, tx *sql.Tx, linkID string, req goja.BaseRequest) (*goja.Response, error) {
 	m := bodyMap(req.Body)
 	viewID := strings.TrimSpace(scalarStr(m["viewId"]))
@@ -839,20 +951,23 @@ func handleViewRecordPage(ctx context.Context, tx *sql.Tx, linkID string, req go
 	if pageNum == nil {
 		return errResp(http.StatusBadRequest, "pageNumber is required")
 	}
-
-	var dataroomID, viewDocID sql.NullString
-	err := tx.QueryRowContext(ctx, `SELECT dataroom_id, document_id FROM view WHERE id = $1 AND link_id = $2`, viewID, linkID).
-		Scan(&dataroomID, &viewDocID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return errResp(http.StatusNotFound, "view not found")
+	if *pageNum < 1 {
+		return errResp(http.StatusBadRequest, "pageNumber counts from 1")
 	}
-	if err != nil {
+
+	link, refusal, err := openLink(ctx, tx, linkID)
+	if refusal != nil || err != nil {
+		return refusal, err
+	}
+	if found, err := viewerOf(ctx, tx, linkID, viewID); err != nil {
 		return nil, err
+	} else if !found {
+		return errResp(http.StatusNotFound, "view not found")
 	}
 
 	docID := strings.TrimSpace(scalarStr(m["documentId"]))
-	if docID == "" && viewDocID.Valid {
-		docID = viewDocID.String
+	if docID == "" && link.documentID.Valid {
+		docID = link.documentID.String
 	}
 	versionNum := optInt64(m["versionNumber"])
 	duration := int64(0)
@@ -868,7 +983,7 @@ func handleViewRecordPage(ctx context.Context, tx *sql.Tx, linkID string, req go
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO page_view (id, view_id, link_id, document_id, dataroom_id, page_number, version_number, duration, viewed_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-		pvID, viewID, linkID, nul(docID), dataroomID, *pageNum, nullInt64Ptr(versionNum), duration, now); err != nil {
+		pvID, viewID, linkID, nul(docID), link.dataroomID, *pageNum, nullInt64Ptr(versionNum), duration, now); err != nil {
 		return nil, err
 	}
 	return jsonResp(http.StatusOK, map[string]string{"id": pvID})
@@ -882,47 +997,42 @@ func wantsDownload(v string) bool {
 }
 
 func handleViewFile(ctx context.Context, tx *sql.Tx, linkID, documentID string, query map[string]string) (*goja.Response, error) {
-	r, err := scanLink(tx.QueryRowContext(ctx, `SELECT `+linkCols+` FROM link WHERE id = $1 AND is_archived = 0`, linkID))
-	if errors.Is(err, sql.ErrNoRows) {
-		return errResp(http.StatusNotFound, "link not found")
-	}
-	if err != nil {
-		return nil, err
-	}
-
 	viewID := strings.TrimSpace(query["viewId"])
+	r, refusal, err := openLink(ctx, tx, linkID)
+	if refusal != nil || err != nil {
+		return refusal, err
+	}
 	if viewID == "" {
 		return errResp(http.StatusForbidden, "viewId is required")
 	}
-	var validView string
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM view WHERE id = $1 AND link_id = $2`, viewID, linkID).Scan(&validView); errors.Is(err, sql.ErrNoRows) {
-		return errResp(http.StatusForbidden, "invalid viewing session")
-	} else if err != nil {
+	found, err := viewerOf(ctx, tx, linkID, viewID)
+	if err != nil {
 		return nil, err
 	}
+	if !found {
+		return errResp(http.StatusForbidden, "invalid viewing session")
+	}
 
-	if wantsDownload(query["download"]) && r.allowDownload == 0 {
+	download := wantsDownload(query["download"])
+	if download && r.allowDownload == 0 {
 		return errResp(http.StatusForbidden, "downloads are not permitted for this link")
 	}
 
 	// Ensure documentId is reachable through this link.
+	reachable := false
 	if r.linkType == "DOCUMENT_LINK" {
-		if !r.documentID.Valid || r.documentID.String != documentID {
-			return errResp(http.StatusNotFound, "document not found")
-		}
-	} else {
-		if !r.dataroomID.Valid {
-			return errResp(http.StatusNotFound, "document not found")
-		}
+		reachable = r.documentID.Valid && r.documentID.String == documentID
+	} else if r.dataroomID.Valid {
 		var memberID string
 		err := tx.QueryRowContext(ctx, `SELECT id FROM dataroom_document WHERE dataroom_id = $1 AND document_id = $2`,
 			r.dataroomID.String, documentID).Scan(&memberID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return errResp(http.StatusNotFound, "document not found")
-		}
-		if err != nil {
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
+		reachable = err == nil
+	}
+	if !reachable {
+		return errResp(http.StatusNotFound, "document not found")
 	}
 
 	return handleDocumentFile(ctx, tx, documentID)
@@ -1294,25 +1404,6 @@ func isTruthy(v any) bool {
 	default:
 		return true
 	}
-}
-
-func stringList(v any) []string {
-	out := make([]string, 0)
-	switch xs := v.(type) {
-	case []string:
-		for _, s := range xs {
-			if t := strings.TrimSpace(s); t != "" {
-				out = append(out, t)
-			}
-		}
-	case []any:
-		for _, item := range xs {
-			if t := strings.TrimSpace(scalarStr(item)); t != "" {
-				out = append(out, t)
-			}
-		}
-	}
-	return out
 }
 
 func decodeStringList(raw string) []string {

@@ -25123,8 +25123,9 @@ components:
             link.
           type: string
         emailProtected:
-          description: EmailProtected is whether a visitor must state an address to
-            enter.
+          description: |-
+            EmailProtected is whether a visitor must state an address to enter. It is
+            always true for a link that names an address in either list.
           type: boolean
         enableWatermark:
           description: EnableWatermark is whether viewer sessions render a dynamic
@@ -25169,7 +25170,9 @@ components:
             AllowList narrows which addresses pass the email gate. Optional; an entry
             may be a full address ("ada@example.com"), an "@domain.com" suffix, or a
             bare "domain.com". An omitted or EMPTY list admits everyone, so a link with
-            no list enforces the email gate alone.
+            no list enforces the email gate alone. It must be an array of strings: a
+            value of any other shape is refused 400, never dropped, because a dropped
+            list would admit everyone.
           items: {}
           type: array
         dataroomId:
@@ -25179,7 +25182,8 @@ components:
         denyList:
           description: |-
             DenyList rejects addresses, in the same three forms as the allow list.
-            Optional. It is checked BEFORE the allow list, so deny always wins.
+            Optional. It is checked BEFORE the allow list, so deny always wins. Like the
+            allow list it must be an array of strings.
           items: {}
           type: array
         documentId:
@@ -25190,7 +25194,8 @@ components:
           description: |-
             EmailProtected makes a visitor state an address before entering. Optional
             and ON by default: it is disabled only by the JSON literal false, so any
-            other value — including the string "false" — leaves the gate on.
+            other value — including the string "false" — leaves the gate on. A link that
+            names an address in either list keeps the gate on whatever this says.
         enableWatermark:
           description: |-
             EnableWatermark turns on dynamic viewer watermarking. Optional and OFF by
@@ -127087,6 +127092,10 @@ paths:
         by email is openable by anyone the link reaches. Use a password for a link that
         must not travel.
 
+        A list that is not an array of strings is refused 400 and no link is made: a
+        list that was silently dropped would admit everyone. A link that names an address
+        in either list asks for an address whatever `emailProtected` says.
+
         Only a SuperAdmin or an admin of the org may call it; a member who is neither is
         refused 403.
       operationId: post_dataroom_links
@@ -127112,6 +127121,52 @@ paths:
       summary: 'Grants access: it mints a public share link over one data room (`dataroomId`)
         or one document (`documentId`) — one of the two is required — and answers
         with the link, whose `id` is the token a visitor opens it with.'
+      tags:
+      - dataroom
+      x-app: dataroom
+      x-public: true
+      x-tool: true
+  /v1/dataroom/links/{linkId}/archive:
+    post:
+      description: |-
+        Retires a share link: it stops opening at once, for a
+        visitor who has not yet entered and for one who is already inside, and it leaves
+        the list of live links.
+
+        The link is kept, not deleted. The views it collected still count in the
+        analytics and the trail that names it still reads, so retiring a link never
+        rewrites who was let in through it. Archiving a link that is already archived
+        answers the same and records nothing a second time. A link id outside the
+        caller's own tenant store is not found.
+
+        Only a SuperAdmin or an admin of the org may call it; a member who is neither is
+        refused 403.
+      operationId: post_dataroom_links_by_linkid_archive
+      parameters:
+      - description: |-
+          LinkID is the link to report on. It is the path segment, resolved in the
+          caller's own tenant store.
+        in: path
+        name: linkId
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/dataroom.dataroomLinkOne'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: 'Retires a share link: it stops opening at once, for a visitor who
+        has not yet entered and for one who is already inside, and it leaves the list
+        of live links.'
       tags:
       - dataroom
       x-app: dataroom
@@ -127517,11 +127572,11 @@ paths:
   /v1/dataroom/view/{linkId}:
     get:
       description: |-
-        Answers the pre-auth face of a link to anyone holding its id: name and type, which gates apply (whether an address is required, whether a password is set), whether download is permitted, whether it has expired, and the name and description of the room behind it — or, for a single-document link, that document's name and page count.
+        Answers the pre-auth face of a link to anyone holding its id: what a page needs to draw its gate and nothing behind it. That is the link's id, name and type, whether an address is required (`emailProtected` — true for any link that names an address in its allow or deny list), whether a password is set (`hasPassword`), whether it has expired, whether download and the viewer watermark are on, and the name and description of the room behind it — or, for a single-document link, that document's name and page count. It never carries the password or its hash, an address list, a storage key or a timestamp.
 
         No principal is involved: the owning org is resolved from the link id through dataroom's one cross-tenant routing table, and an unknown or archived link is a 404.
 
-        It is metadata only — a room's document list and every file stay behind the authenticate step. An expired link is REPORTED as expired here rather than refused, so a visitor learns why the next step will fail; nothing about the password beyond its existence is disclosed.
+        A link with no gate at all — no address, no password, not expired — is open to anyone who holds it, and for that link only the face also lists the room's documents and folder tree, which is exactly what authenticating would answer. Every other link keeps them behind the authenticate step. An expired link is REPORTED as expired here rather than refused, so a visitor learns why the next step will fail; nothing about the password beyond its existence is disclosed.
       operationId: get_dataroom_view_by_linkid
       parameters:
       - in: path
@@ -127539,7 +127594,7 @@ paths:
       description: |-
         Clears the link's access controls and answers with the viewing session — a `viewId`, whether download is permitted, and the documents behind the link — which every later viewer call is authorised by.
 
-        No principal: the visitor is whoever holds the link id, and the org is resolved from it. The gates run in a fixed order and each is a flat refusal, never a hint. An archived or unknown link is 404 and an expired one 403. A missing address on an email-protected link is 401. An address on the deny list is 403, checked BEFORE the allow list so deny always wins. An address the allow list does not admit is 403 — an EMPTY allow list admits everyone, so a link with no list enforces the email gate alone. A wrong or absent password is 401, decided against the stored bcrypt hash.
+        No principal: the visitor is whoever holds the link id, and the org is resolved from it. The gates run in a fixed order and each is a flat refusal, never a hint. An archived or unknown link is 404 and an expired one 403. An address that is given but is not an address is 400. A missing address on a link that asks for one — `emailProtected`, or any link that names an address in a list — is 401. An address on the deny list is 403, checked BEFORE the allow list so deny always wins. An address the allow list does not admit is 403 — an EMPTY allow list admits everyone, so a link with no list enforces the email gate alone. A wrong or absent password is 401, decided against the stored bcrypt hash, and last: an address the lists turn away is refused before the password is looked at.
 
         The address is taken as stated and recorded UNVERIFIED: it names a viewer for analytics and repeat visits from it reuse one viewer record, but it proves nothing about who is on the other end. A link gated only by email is openable by anyone the link reaches.
       operationId: post_dataroom_view_by_linkid_authenticate
@@ -127559,7 +127614,7 @@ paths:
       description: |-
         Streams a document's bytes to a visitor holding an open viewing session, under the type read from those bytes: a picture or a PDF renders in place, anything else downloads inert. That served `Content-Type` is the authority on what the file is; the `contentType` in the document list is what the uploader recorded.
 
-        No principal: `?viewId=` from the authenticate step is the authorisation and must belong to this link, or the call is 403 — holding the link id alone gets no bytes. The document must be reachable THROUGH this link (a member of the room the link opens, or the single document the link names), so a visitor cannot walk to an unrelated document by guessing an id; anything else is a 404, as is an unknown or archived link. Bytes that cannot be fetched from object storage are 502.
+        No principal: `?viewId=` from the authenticate step is the authorisation and must belong to this link, or the call is 403 — holding the link id alone gets no bytes — and it stops working the moment the link is archived (404) or expires (403). The document must be reachable THROUGH this link (a member of the room the link opens, or the single document the link names), so a visitor cannot walk to an unrelated document by guessing an id; anything else is a 404, as is an unknown or archived link. Bytes that cannot be fetched from object storage are 502.
 
         `?download=1` additionally requires the link's `allowDownload` and is 403 when the owner did not permit it, and when it is allowed the file comes as an attachment named for the document. Read that flag precisely: it gates the DOWNLOAD intent, not access to the bytes — without the parameter an authorised visitor is served the file for in-place viewing whether or not downloads are allowed.
 
@@ -127586,7 +127641,7 @@ paths:
       description: |-
         Appends a single per-page analytics event — {viewId, pageNumber, documentId, versionNumber, duration} — and answers with its id. These events are what the owner's analytics count.
 
-        No principal: the `viewId` from the authenticate step IS the authorisation, and it must belong to THIS link or the call is 404, so a session opened on one link cannot write events onto another. `pageNumber` is required (400 without it); `documentId` falls back to the document the session was opened on, and `duration` is the caller's own dwell measure, summed per page by analytics.
+        No principal: the `viewId` from the authenticate step IS the authorisation, and it must belong to THIS link or the call is 404, so a session opened on one link cannot write events onto another. A session is only as live as its link: once the link is archived (404) or has expired (403) it reports nothing. `pageNumber` is required and counts from 1 (400 otherwise); `documentId` falls back to the document the link names, and `duration` is the caller's own dwell measure, summed per page by analytics.
 
         Events are additive: the same page reported twice is two views, which is the metric's whole point.
       operationId: post_dataroom_view_by_linkid_pageview

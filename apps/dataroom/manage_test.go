@@ -119,6 +119,13 @@ func TestOnlyAnAdminManagesTheDataRoom(t *testing.T) {
 			t.Fatalf("admin create link: %d %v", code, m)
 		}
 		linkID := str(m, "link", "id")
+		// A link of its own for the archive route, which closes what it is given.
+		code, m = sendJSON(t, app, orgAdmin, http.MethodPost, "/v1/dataroom/links",
+			map[string]any{"dataroomId": roomID, "name": "Spare", "emailProtected": false})
+		if code != http.StatusOK {
+			t.Fatalf("admin create spare link: %d %v", code, m)
+		}
+		spareID := str(m, "link", "id")
 
 		routes := []struct {
 			method, path, contentType string
@@ -134,6 +141,7 @@ func TestOnlyAnAdminManagesTheDataRoom(t *testing.T) {
 			{http.MethodPost, "/v1/dataroom/datarooms/" + roomID + "/documents", "application/json", []byte(`{"documentId":"` + docID + `"}`)},
 			{http.MethodGet, "/v1/dataroom/links", "", nil},
 			{http.MethodPost, "/v1/dataroom/links", "application/json", []byte(`{"dataroomId":"` + roomID + `","name":"Mine"}`)},
+			{http.MethodPost, "/v1/dataroom/links/" + spareID + "/archive", "", nil},
 			{http.MethodGet, "/v1/dataroom/analytics/link/" + linkID, "", nil},
 			{http.MethodGet, "/v1/dataroom/analytics/dataroom/" + roomID, "", nil},
 			{http.MethodGet, "/v1/dataroom/trust", "", nil},
@@ -235,6 +243,12 @@ func TestAWriteIsTheAdminsOwnRequest(t *testing.T) {
 			t.Fatalf("admin create link: %d %v", code, m)
 		}
 		linkID := str(m, "link", "id")
+		code, m = sendJSON(t, app, orgAdmin, http.MethodPost, "/v1/dataroom/links",
+			map[string]any{"dataroomId": roomID, "name": "Spare", "emailProtected": false})
+		if code != http.StatusOK {
+			t.Fatalf("admin create spare link: %d %v", code, m)
+		}
+		spareID := str(m, "link", "id")
 
 		writes := []struct {
 			method, path, contentType string
@@ -244,6 +258,7 @@ func TestAWriteIsTheAdminsOwnRequest(t *testing.T) {
 			{http.MethodPost, "/v1/dataroom/documents?name=x.pdf", "application/pdf", []byte("%PDF-1.7\nX\n%%EOF")},
 			{http.MethodPost, "/v1/dataroom/datarooms/" + roomID + "/documents", "application/json", []byte(`{"documentId":"nope"}`)},
 			{http.MethodPost, "/v1/dataroom/links", "application/json", []byte(`{"dataroomId":"` + roomID + `","name":"Other"}`)},
+			{http.MethodPost, "/v1/dataroom/links/" + spareID + "/archive", "", nil},
 			{http.MethodPut, "/v1/dataroom/trust", "application/json", []byte(`{"name":"Acme"}`)},
 			{http.MethodPost, "/v1/dataroom/trust/artifacts", "application/json", []byte(`{"name":"x","kind":"policy","attester":"self"}`)},
 			{http.MethodPatch, "/v1/dataroom/trust/artifacts/x", "application/json", []byte(`{"name":"x"}`)},

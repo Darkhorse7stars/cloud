@@ -1,6 +1,8 @@
 package dataroom
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -97,4 +99,25 @@ func enter(t *testing.T, app *zip.App, linkID string, body map[string]any) strin
 		t.Fatalf("authenticate: %d %v", code, m)
 	}
 	return str(m, "viewId")
+}
+
+// expire closes a link's time in the store, as the clock would.
+func expire(t *testing.T, org, linkID string) {
+	t.Helper()
+	err := mounted.State.host.Tx(context.Background(), org, func(tx *sql.Tx) error {
+		_, e := tx.Exec(`UPDATE link SET expires_at = 1 WHERE id = $1`, linkID)
+		return e
+	})
+	if err != nil {
+		t.Fatalf("expire %s: %v", linkID, err)
+	}
+}
+
+// setLists puts a deny list on a link and clears its email flag, the way a row
+// written before the lists implied the gate would carry them.
+func setLists(org, linkID, deny string) error {
+	return mounted.State.host.Tx(context.Background(), org, func(tx *sql.Tx) error {
+		_, e := tx.Exec(`UPDATE link SET deny_list = $1, email_protected = 0 WHERE id = $2`, deny, linkID)
+		return e
+	})
 }

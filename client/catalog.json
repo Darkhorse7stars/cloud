@@ -1136,23 +1136,23 @@
  "captable": [
   {
    "id": "delete_captable_convertibles_by_id",
-   "doc": "Removes one of the caller org's convertible notes, taking its\nprincipal out of the cap table's unconverted-instrument totals. An id this org\ndoes not hold is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
+   "doc": "Removes one of the caller org's convertible notes, taking its\nprincipal out of the cap table's unconverted-instrument totals. The ledger keeps\nthe note's issuance and records a cancellation beside it. An id this org does not\nhold is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
   },
   {
    "id": "delete_captable_options_by_id",
-   "doc": "Removes one of the caller org's option grants, taking its shares\nout of the cap table's granted-options and fully-diluted counts. An id this org\ndoes not hold is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
+   "doc": "Removes one of the caller org's option grants, taking its shares\nout of the cap table's granted-options and fully-diluted counts. The ledger keeps\nthe grant's issuance and records a cancellation beside it. An id this org does\nnot hold is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
   },
   {
    "id": "delete_captable_safes_by_id",
-   "doc": "Removes one of the caller org's SAFEs, taking its capital out of the\ncap table's unconverted-instrument totals. An id this org does not hold is not\nfound.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
+   "doc": "Removes one of the caller org's SAFEs, taking its capital out of the\ncap table's unconverted-instrument totals. The ledger keeps the SAFE's issuance\nand records a cancellation beside it. An id this org does not hold is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
   },
   {
    "id": "delete_captable_shares_by_id",
-   "doc": "Removes one of the caller org's share certificates, taking its\nshares out of the cap table's outstanding and fully-diluted counts. An id this\norg does not hold is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
+   "doc": "Removes one of the caller org's share certificates, taking its\nshares out of the cap table's outstanding and fully-diluted counts. The ledger\nkeeps the certificate's issuance and records a cancellation beside it. An id this\norg does not hold is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
   },
   {
    "id": "delete_captable_stakeholders_by_id",
-   "doc": "Removes one of the caller org's stakeholders. It REFUSES to\norphan issued equity: a holder that still holds share certificates or option\ngrants cannot be deleted, and answers 400 saying so — release or transfer the\nholdings first. An id this org does not hold is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
+   "doc": "Removes one of the caller org's stakeholders. It REFUSES to\norphan issued equity: a holder that still holds share certificates, option\ngrants, SAFEs, convertible notes or investments cannot be deleted, and answers\n400 saying so — transfer or delete the holdings first. An id this org does not\nhold is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
   },
   {
    "id": "get_captable_classes",
@@ -1175,6 +1175,11 @@
    "read": true
   },
   {
+   "id": "get_captable_ledger",
+   "doc": "Returns the caller org's ledger: the chronological, append-only record\nof what happened to its securities, oldest first. Each entry is an ISSUANCE (a\nshare certificate, option grant, SAFE, convertible note or investment was\nrecorded), a TRANSFER (shares moved from one holder to another, from\nPOST /v1/captable/shares/transfer) or a CANCELLATION (a certificate, grant, SAFE\nor note was deleted). A deleted row's issuance stays on the ledger beside its\ncancellation, so deleting never erases history.\n\nReplaying the SHARES entries — an issuance adds its quantity to its holder, a\ntransfer moves it, a cancellation removes it — gives each holder's certificates\nas the summary counts them. A SAFE, a note and an investment carry money in\namount and a quantity of 0.\n\nThe ledger is derived from this company's own rows and recorded transfers on\nevery call and is never cached. Nothing here is wired to a chain: it records\nwhat was entered in this cap table, not what an on-chain registry holds.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+   "read": true
+  },
+  {
    "id": "get_captable_options",
    "doc": "Returns the caller org's option grants, newest first. Each row is\njoined to its grantee and its equity plan. Grants that are EXERCISED, EXPIRED\nor CANCELLED are listed here but do not dilute the cap table.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
    "read": true
@@ -1191,7 +1196,7 @@
   },
   {
    "id": "get_captable_rounds_by_id",
-   "doc": "Returns one of the caller org's fundraising rounds together with every\ninvestment written into it, oldest first. A round id that does not exist in the\ncaller's org is not found — including one that exists in another tenant, since\nthe org comes from the caller's principal and is part of the lookup.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+   "doc": "Returns one of the caller org's fundraising rounds together with every\ninvestment written into it, oldest first, and — for a priced round — what the\ncompany's SAFEs and notes would convert into at its price. A round id that does not exist in the\ncaller's org is not found — including one that exists in another tenant, since\nthe org comes from the caller's principal and is part of the lookup.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
    "read": true
   },
   {
@@ -1260,7 +1265,7 @@
   },
   {
    "id": "post_captable_shares_transfer",
-   "doc": "Moves shares from one stakeholder to another.\n\nOmit `quantity` to transfer the whole certificate, which REASSIGNS it and mints\nno new share. Send a quantity below the amount held to SPLIT it — the source\ncertificate keeps the remainder, and a split additionally requires\n`certificateId` for the new certificate, which must be unique in the company.\nA quantity outside 1..held is refused, so a transfer can never over-issue.\n\nBoth outcomes answer 200: a transfer records a movement between holders and\nmints no security of its own, which is why this is not a 201 the way an\ninvestment is.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
+   "doc": "Moves shares from one stakeholder to another.\n\nOmit `quantity` to transfer the whole certificate, which REASSIGNS it and mints\nno new share. Send a quantity below the amount held to SPLIT it — the source\ncertificate keeps the remainder, and a split additionally requires\n`certificateId` for the new certificate, which must be unique in the company.\nA quantity outside 1..held is refused, so a transfer can never over-issue, and\nso is a transfer to the holder the certificate is already with.\n\nEvery transfer writes a durable record — from holder, to holder, class,\nquantity, price, date and the certificate it landed on — which\nGET /v1/captable/ledger reads, in the same transaction as the move. `date`\ndefaults to today and `pricePerShare` to the certificate's own price.\n\nBoth outcomes answer 200: a transfer records a movement between holders and\nmints no security of its own, which is why this is not a 201 the way an\ninvestment is.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
   },
   {
    "id": "put_captable_company",
@@ -2262,7 +2267,11 @@
   },
   {
    "id": "post_dataroom_links",
-   "doc": "Grants access: it mints a public share link over one data\nroom (`dataroomId`) or one document (`documentId`) — one of the two is\nrequired — and answers with the link, whose `id` is the token a visitor opens\nit with.\n\nThis is how a party is let in. The controls are declared HERE and enforced on\nthe viewer surface: `password` is hashed with bcrypt before storage and is\nnever readable back, `emailProtected` (on by default) makes a visitor state an\naddress, `allowList`/`denyList` narrow which addresses pass, `allowDownload`\n(off by default) governs downloads, and `expiresAt` closes the link. The target\nroom or document must exist in the caller's own store or it is not found.\n\nCreating a link also writes dataroom's ONE cross-tenant row: the link id to\nowning org mapping an anonymous visitor is routed through. That write is part\nof the operation — if it fails the call is 500 — so a link that no visitor\ncould open is never handed back as usable.\n\nThe address a visitor later states is recorded UNVERIFIED, so a link gated only\nby email is openable by anyone the link reaches. Use a password for a link that\nmust not travel.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
+   "doc": "Grants access: it mints a public share link over one data\nroom (`dataroomId`) or one document (`documentId`) — one of the two is\nrequired — and answers with the link, whose `id` is the token a visitor opens\nit with.\n\nThis is how a party is let in. The controls are declared HERE and enforced on\nthe viewer surface: `password` is hashed with bcrypt before storage and is\nnever readable back, `emailProtected` (on by default) makes a visitor state an\naddress, `allowList`/`denyList` narrow which addresses pass, `allowDownload`\n(off by default) governs downloads, and `expiresAt` closes the link. The target\nroom or document must exist in the caller's own store or it is not found.\n\nCreating a link also writes dataroom's ONE cross-tenant row: the link id to\nowning org mapping an anonymous visitor is routed through. That write is part\nof the operation — if it fails the call is 500 — so a link that no visitor\ncould open is never handed back as usable.\n\nThe address a visitor later states is recorded UNVERIFIED, so a link gated only\nby email is openable by anyone the link reaches. Use a password for a link that\nmust not travel.\n\nA list that is not an array of strings is refused 400 and no link is made: a\nlist that was silently dropped would admit everyone. A link that names an address\nin either list asks for an address whatever `emailProtected` says.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
+  },
+  {
+   "id": "post_dataroom_links_by_linkid_archive",
+   "doc": "Retires a share link: it stops opening at once, for a\nvisitor who has not yet entered and for one who is already inside, and it leaves\nthe list of live links.\n\nThe link is kept, not deleted. The views it collected still count in the\nanalytics and the trail that names it still reads, so retiring a link never\nrewrites who was let in through it. Archiving a link that is already archived\nanswers the same and records nothing a second time. A link id outside the\ncaller's own tenant store is not found.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
   },
   {
    "id": "post_dataroom_trust_artifacts",
@@ -2634,12 +2643,12 @@
   },
   {
    "id": "get_esign_documents_by_id_audit",
-   "doc": "Returns the document's full audit trail, oldest first.\n\nIt answers every recorded event for the document in order — created, recipient\nadded, field created, sent, opened, each field inserted, each recipient\ncompleted or rejected, and completion — with the actor and timestamp on each.\nThis is the evidence record behind a signature, so it is append-only and nothing\nin the surface edits it.\n\nThe id is resolved in the caller's OWN tenant store, so another org's document\nid is a 404.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+   "doc": "Returns the document's full audit trail, oldest first.\n\nIt answers every recorded event for the document in order — created, recipient\nadded, field created, sent, opened, each field inserted, each recipient\ncompleted or rejected, completion and the seal — with the actor, the timestamp\nand the address the request came from on each. This is the evidence record behind\na signature, so it is append-only and nothing in the surface edits it. The same\ntrail, up to completion, is printed on the sealed PDF's certificate page.\n\nThe id is resolved in the caller's OWN tenant store, so another org's document\nid is a 404.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
    "read": true
   },
   {
    "id": "get_esign_documents_by_id_download",
-   "doc": "Returns the document — the sealed PDF once it is complete.\n\nIt answers the document's current PDF as base64 with a sealed flag and a\nfilename. Before completion that is the original upload; once every signer has\nfinished it is the SEALED artifact, with the field values rendered onto the page\nand a real x509 PKCS#7 digital signature applied. There is one pdfBase64 field\neither way, so sealed is what tells you which you are holding.\n\nThe id is resolved in the caller's OWN tenant store, so another org's document\nid is a 404.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+   "doc": "Returns the document — the sealed PDF once it is complete.\n\nIt answers the document's current PDF as base64 with a sealed flag and a\nfilename. Before completion that is the original upload; once every signer has\nfinished it is the SEALED artifact: the field values rendered onto the page, a\nfinal page — the certificate of completion — listing the document, the SHA-256 of\nthe original upload, the sender, every signer with when and from where they\nsigned, and the audit trail with UTC timestamps, and a real x509 PKCS#7 digital\nsignature over the whole file, that page included. There is one pdfBase64 field\neither way, so sealed is what tells you which you are holding.\n\nThe id is resolved in the caller's OWN tenant store, so another org's document\nid is a 404.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
    "read": true
   },
   {
@@ -2666,7 +2675,7 @@
   },
   {
    "id": "post_esign_documents_by_id_send",
-   "doc": "Sends the document out and answers each signer's link.\n\nIt moves the document from DRAFT to PENDING and answers the signing tokens — one\nper signing recipient, with the path to hand them — which is how the links reach\nthe people who must sign. Nothing is emailed by this call; delivering the links\nis the caller's.\n\nIt refuses to send an unsignable document: no recipients at all is a 400, and so\nis any signing recipient with no fields to fill, named in the error. Re-sending\nan already-pending document is allowed and re-issues the same links rather than\nrestarting anything; a completed document is a 409, and an unknown one a 404.\nThe send is recorded on the audit trail.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
+   "doc": "Sends the document out, mails each signer their link, and answers\nevery link.\n\nIt moves the document from DRAFT to PENDING, emails each signing recipient an\ninvitation to their signing page on the org's own mail provider, and answers the\nsigning tokens — one per signing recipient — with whether each mail was\ndelivered. Delivery is best effort: a mail that fails is reported on its\nrecipient (delivered false, error saying why) and never undoes the send or holds\nback a link, so the answer always carries every link to pass on yourself.\n\nIt refuses to send an unsignable document: no recipients at all is a 400, and so\nis any signing recipient with no fields to fill, named in the error. Re-sending\nan already-pending document is allowed and re-issues the same links, mailing\neach signer who has not yet signed again, rather than restarting anything; a\ncompleted document is a 409, and an unknown one a 404.\nThe send is recorded on the audit trail.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
   },
   {
    "id": "post_esign_documents_by_id_void",
@@ -2674,7 +2683,7 @@
   },
   {
    "id": "post_esign_o_by_org_sign_by_token_complete",
-   "doc": "Finishes your signing — and seals the document if you were the\nlast.\n\nIt marks this recipient as done and answers whether the DOCUMENT sealed with it.\nWhen every signing recipient has completed, sealing happens right here in the\nsame call: the collected values are rendered onto the PDF, a real x509 PKCS#7\nsignature is applied, the sealed bytes are stored beside the untouched original,\nand the document moves to COMPLETED. Until then the answer is the recipient's\nown completion with the document still pending.\n\nIt refuses to complete a half-filled signature: a recipient with any unfilled\nfield is a 400 naming how many remain. A document not out for signature is a\n409, as is a recipient who has already completed, and under SEQUENTIAL order a\nsigner out of turn is a 403. The token is the whole credential — no account, and\na token that does not resolve under the org segment is a 404. Sealing and\ncompletion are one transaction, so a failure anywhere leaves the document\nexactly as it was."
+   "doc": "Finishes your signing — and seals the document if you were the\nlast.\n\nIt marks this recipient as done and answers whether the DOCUMENT sealed with it.\nWhen every signing recipient has completed, sealing happens right here in the\nsame call: the collected values are rendered onto the PDF, a certificate of\ncompletion is appended as its final page, a real x509 PKCS#7 signature is applied\nover the whole file, the sealed bytes are stored beside the untouched original,\nand the document moves to COMPLETED. Until then the answer is the recipient's\nown completion with the document still pending.\n\nIt refuses to complete a half-filled signature: a recipient with any unfilled\nfield is a 400 naming how many remain. A document not out for signature is a\n409, as is a recipient who has already completed, and under SEQUENTIAL order a\nsigner out of turn is a 403. The token is the whole credential — no account, and\na token that does not resolve under the org segment is a 404. Sealing and\ncompletion are one transaction, so a failure anywhere leaves the document\nexactly as it was."
   },
   {
    "id": "post_esign_o_by_org_sign_by_token_fields_by_fieldid",

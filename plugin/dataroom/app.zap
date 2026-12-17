@@ -413,9 +413,23 @@ interface dataroom {
     # The address a visitor later states is recorded UNVERIFIED, so a link gated only
     # by email is openable by anyone the link reaches. Use a password for a link that
     # must not travel.
+    # A list that is not an array of strings is refused 400 and no link is made: a
+    # list that was silently dropped would admit everyone. A link that names an address
+    # in either list asks for an address whatever `emailProtected` says.
     # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
     # refused 403.
     post_dataroom_links(req: dataroomLinkCreate) returns (rep: dataroomLinkOne)
+    # Retires a share link: it stops opening at once, for a
+    # visitor who has not yet entered and for one who is already inside, and it leaves
+    # the list of live links.
+    # The link is kept, not deleted. The views it collected still count in the
+    # analytics and the trail that names it still reads, so retiring a link never
+    # rewrites who was let in through it. Archiving a link that is already archived
+    # answers the same and records nothing a second time. A link id outside the
+    # caller's own tenant store is not found.
+    # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
+    # refused 403.
+    post_dataroom_links_by_linkid_archive(req: linkRef) returns (rep: dataroomLinkOne)
     # Puts an item on the caller org's trust centre and answers with it.
     # The item is GATED unless it says otherwise, so a kind nobody has thought of yet
     # arrives private and someone has to release it deliberately — that default is what
@@ -481,7 +495,7 @@ interface dataroom {
 }
 
 # ---------------------------------------------------------------------
-# 22 op(s) here. What follows is what this schema does not carry.
+# 23 op(s) here. What follows is what this schema does not carry.
 #
 # dropped (10) — the value does not cross, and nothing fails:
 #   dataroomAddDocument.SizedIn  goja.SizedIn  (empty message)

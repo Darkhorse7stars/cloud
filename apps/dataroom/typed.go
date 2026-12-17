@@ -6,7 +6,7 @@ package dataroom
 // and a method and nothing else.
 //
 // WHAT IS TYPED. Every JSON route on the ADMIN surface: the collection and detail
-// reads, the analytics rollups, the audit trail, and the writes. Each runs one
+// reads, the analytics rollups, and the writes. Each runs one
 // engine route (engine.go) on the caller's own tenant store and answers that
 // route's (status, body) exactly — through the kit in apps/goja that the other
 // native planes share (Scalar, ScalarList, SizedIn, BundleErr, Envelope). A
@@ -38,6 +38,7 @@ package dataroom
 // INTEGER 0/1 and cross as real booleans, so they are bool and not *bool.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -77,6 +78,16 @@ func refusalText(status int, body []byte) string {
 // goja.BundleErr, so the client gets the engine's bytes under its status.
 func (o ops) call(ctx context.Context, route string, params map[string]string, out any) error {
 	org, err := manage(ctx)
+	if err != nil {
+		return err
+	}
+	return o.run(ctx, org, route, params, nil, out)
+}
+
+// act is call for an op that changes something and carries no body: the change
+// must be the caller's own request (cloud.CSRF), as with write.
+func (o ops) act(ctx context.Context, route string, params map[string]string, out any) error {
+	org, err := change(ctx)
 	if err != nil {
 		return err
 	}
@@ -503,7 +514,8 @@ type dataroomLink struct {
 	DenyList []string `json:"denyList"`
 	// DocumentId is the document the link opens, null for a room link.
 	DocumentId *string `json:"documentId"`
-	// EmailProtected is whether a visitor must state an address to enter.
+	// EmailProtected is whether a visitor must state an address to enter. It is
+	// always true for a link that names an address in either list.
 	EmailProtected bool `json:"emailProtected"`
 	// EnableWatermark is whether viewer sessions render a dynamic viewer watermark.
 	EnableWatermark bool `json:"enableWatermark"`
@@ -558,20 +570,24 @@ type dataroomLinkCreate struct {
 	// AllowList narrows which addresses pass the email gate. Optional; an entry
 	// may be a full address ("ada@example.com"), an "@domain.com" suffix, or a
 	// bare "domain.com". An omitted or EMPTY list admits everyone, so a link with
-	// no list enforces the email gate alone.
+	// no list enforces the email gate alone. It must be an array of strings: a
+	// value of any other shape is refused 400, never dropped, because a dropped
+	// list would admit everyone.
 	AllowList goja.ScalarList `json:"allowList,omitempty"`
 	// DataroomId is the room to share. One of dataroomId or documentId is
 	// required, and the target must exist in the caller's own store.
 	DataroomId goja.Scalar `json:"dataroomId,omitempty"`
 	// DenyList rejects addresses, in the same three forms as the allow list.
-	// Optional. It is checked BEFORE the allow list, so deny always wins.
+	// Optional. It is checked BEFORE the allow list, so deny always wins. Like the
+	// allow list it must be an array of strings.
 	DenyList goja.ScalarList `json:"denyList,omitempty"`
 	// DocumentId shares a SINGLE document instead of a room. One of dataroomId or
 	// documentId is required.
 	DocumentId goja.Scalar `json:"documentId,omitempty"`
 	// EmailProtected makes a visitor state an address before entering. Optional
 	// and ON by default: it is disabled only by the JSON literal false, so any
-	// other value — including the string "false" — leaves the gate on.
+	// other value — including the string "false" — leaves the gate on. A link that
+	// names an address in either list keeps the gate on whatever this says.
 	EmailProtected goja.Scalar `json:"emailProtected,omitempty"`
 	// EnableWatermark turns on dynamic viewer watermarking. Optional and OFF by
 	// default; any truthy JSON value turns it on.
@@ -584,6 +600,12 @@ type dataroomLinkCreate struct {
 	// Password gates the link. Optional; it is hashed with bcrypt before storage
 	// and is never readable back through any route.
 	Password goja.Scalar `json:"password,omitempty"`
+
+	// allow and deny hold a list the caller sent in a shape that is not an array.
+	// goja.SizedIn.Fill drops such a value, which would leave the list absent — and
+	// an absent allow list admits everyone — so the token is kept as sent for the
+	// data room to refuse.
+	allow, deny goja.Raw
 }
 
 // UnmarshalJSON keeps the caller's tokens and records the body size; it refuses
@@ -594,7 +616,20 @@ func (in *dataroomLinkCreate) UnmarshalJSON(b []byte) error {
 	in.Fill(maxBody, b, &v)
 	v.SizedIn = in.SizedIn
 	*in = dataroomLinkCreate(v)
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(b, &raw) == nil {
+		in.allow, in.deny = notAnArray(raw["allowList"]), notAnArray(raw["denyList"])
+	}
 	return nil
+}
+
+// notAnArray returns a token that is present, is not null and is not an array.
+func notAnArray(raw json.RawMessage) goja.Raw {
+	t := bytes.TrimSpace(raw)
+	if len(t) == 0 || t[0] == '[' || string(t) == "null" {
+		return nil
+	}
+	return goja.Raw(t)
 }
 
 // dataroomLinkOne is one share link.
@@ -624,21 +659,32 @@ type dataroomLinkOne struct {
 // by email is openable by anyone the link reaches. Use a password for a link that
 // must not travel.
 //
+// A list that is not an array of strings is refused 400 and no link is made: a
+// list that was silently dropped would admit everyone. A link that names an address
+// in either list asks for an address whatever `emailProtected` says.
+//
 // Only a SuperAdmin or an admin of the org may call it; a member who is neither is
 // refused 403.
 func (o ops) createDataroomLink(ctx context.Context, in *dataroomLinkCreate) (*dataroomLinkOne, error) {
 	var out dataroomLinkOne
+	var allow, deny goja.BodyField = in.AllowList, in.DenyList
+	if len(in.allow) > 0 {
+		allow = in.allow
+	}
+	if len(in.deny) > 0 {
+		deny = in.deny
+	}
 	err := o.write(ctx, "links.create", in.SizedIn, nil, map[string]goja.BodyField{
-		"allowDownload":  in.AllowDownload,
-		"allowList":      in.AllowList,
-		"dataroomId":     in.DataroomId,
-		"denyList":       in.DenyList,
+		"allowDownload":   in.AllowDownload,
+		"allowList":       allow,
+		"dataroomId":      in.DataroomId,
+		"denyList":        deny,
 		"documentId":      in.DocumentId,
 		"emailProtected":  in.EmailProtected,
 		"enableWatermark": in.EnableWatermark,
 		"expiresAt":       in.ExpiresAt,
-		"name":           in.Name,
-		"password":       in.Password,
+		"name":            in.Name,
+		"password":        in.Password,
 	}, &out)
 	if err != nil {
 		return nil, err
@@ -663,6 +709,26 @@ func (o ops) createDataroomLink(ctx context.Context, in *dataroomLinkCreate) (*d
 func orgOf(ctx context.Context) string {
 	org, _ := principal.OrgFrom(ctx)
 	return org
+}
+
+// ArchiveDataroomLink retires a share link: it stops opening at once, for a
+// visitor who has not yet entered and for one who is already inside, and it leaves
+// the list of live links.
+//
+// The link is kept, not deleted. The views it collected still count in the
+// analytics and the trail that names it still reads, so retiring a link never
+// rewrites who was let in through it. Archiving a link that is already archived
+// answers the same and records nothing a second time. A link id outside the
+// caller's own tenant store is not found.
+//
+// Only a SuperAdmin or an admin of the org may call it; a member who is neither is
+// refused 403.
+func (o ops) archiveDataroomLink(ctx context.Context, in *linkRef) (*dataroomLinkOne, error) {
+	var out dataroomLinkOne
+	if err := o.act(ctx, "links.archive", map[string]string{"linkId": in.LinkID}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // ---- analytics ----
