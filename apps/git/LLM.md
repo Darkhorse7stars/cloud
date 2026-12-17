@@ -580,9 +580,9 @@ there; this store links it, and only caches, reads through and relays.
 **The link** is one fact on the row, `Repo.Origin`: the host's clone address.
 The view derives `link {provider, owner, name, cloneUrl}` from it (`linkOf`,
 `parseLink`); `provider` is `github` for github.com and `git` for any other host.
-`POST /v1/git/repos/:name/link {source}` records it (made on first use, as a
-create is; refused 409 when the repository holds refs here, since a link would
-hide them), and `POST /v1/git/link {owner}` (org admins) links every row with no
+`POST /v1/git/repos/:name/link {source}` (org admins) records it (made on first
+use, as a create is; refused 409 when the repository holds refs here, since a
+link would hide them), and `POST /v1/git/link {owner}` (org admins) links every row with no
 refs here and no link to `github.com/<owner>/<name>` where GitHub lets the caller
 read it, listing the rest with GitHub's answer and the rows holding history.
 `owner` defaults to `forge.Owner(org)` (the estate's table). Neither fetches.

@@ -35,7 +35,7 @@ func linkedIn(t *testing.T, app *zip.App, name, content string) (url, commit str
 	root := t.TempDir()
 	commit = gitSource(t, root, name, content, "")
 	url = serveGitHTTP(t, root) + "/" + name + ".git"
-	if code, b := do(t, app, http.MethodPost, "/v1/git/repos/"+name+"/link", "acme",
+	if code, b := as(t, app, http.MethodPost, "/v1/git/repos/"+name+"/link", "acme", "u_acme", orgAdmin,
 		map[string]any{"source": url}); code != http.StatusOK {
 		t.Fatalf("link %s: %d %s", name, code, b)
 	}
@@ -128,7 +128,7 @@ func TestARecordedOriginCarriesNoCredential(t *testing.T) {
 		src := serveGitHTTP(t, root)
 		withUser := "http://user:hunter2@" + src[len("http://"):] + "/creds.git"
 
-		if code, b := do(t, app, http.MethodPost, "/v1/git/repos/creds/link", "acme",
+		if code, b := as(t, app, http.MethodPost, "/v1/git/repos/creds/link", "acme", "u_acme", orgAdmin,
 			map[string]any{"source": withUser}); code != http.StatusOK {
 			t.Fatalf("link: %d %s", code, b)
 		}

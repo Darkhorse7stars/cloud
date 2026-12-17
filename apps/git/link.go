@@ -612,7 +612,8 @@ type linkReq struct {
 // the repository first when the org has none of that name. Nothing is copied:
 // a read is served from a cache filled from the host, as the host lets the
 // caller read, and a push goes to the host. A repository whose history is HERE
-// is refused (409): a link would hide what only this store holds.
+// is refused (409): a link would hide what only this store holds. It takes an
+// org admin (403), as /link and /home do.
 //
 // Example: {"name": "widgets", "source": "https://github.com/acme/widgets.git"}
 //
@@ -627,6 +628,9 @@ func (o ops) linkRepo(ctx context.Context, in *linkReq) (*repoView, error) {
 	t, err := tenantOf(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if !t.admin {
+		return nil, zip.ErrForbidden("linking a repository to another host takes an org admin")
 	}
 	store, err := storeFor(o.s, t.org)
 	if err != nil {

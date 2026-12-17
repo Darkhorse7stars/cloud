@@ -241,10 +241,10 @@ func as(t *testing.T, app *zip.App, method, path, org, user string, claims map[s
 	return resp.StatusCode, b
 }
 
-// linkAs links org's repo name to source as user.
+// linkAs links org's repo name to source as user, an org admin.
 func linkAs(t *testing.T, app *zip.App, org, user, name, source string) repoView {
 	t.Helper()
-	code, body := as(t, app, http.MethodPost, "/v1/git/repos/"+name+"/link", org, user, nil, map[string]any{"source": source})
+	code, body := as(t, app, http.MethodPost, "/v1/git/repos/"+name+"/link", org, user, orgAdmin, map[string]any{"source": source})
 	if code != http.StatusOK {
 		t.Fatalf("link %s/%s: %d %s", org, name, code, body)
 	}
@@ -526,12 +526,32 @@ func TestALinkNeverHidesAHistoryHeldHere(t *testing.T) {
 			t.Fatalf("push: %d %s", code, b)
 		}
 		before := refTip(t, app, "acme", "native", "main")
-		code, body := do(t, app, http.MethodPost, "/v1/git/repos/native/link", "acme", map[string]any{"source": src})
+		code, body := as(t, app, http.MethodPost, "/v1/git/repos/native/link", "acme", "u_acme", orgAdmin, map[string]any{"source": src})
 		if code != http.StatusConflict {
 			t.Fatalf("linking a repository with its own history answered %d %s", code, body)
 		}
 		if after := refTip(t, app, "acme", "native", "main"); after != before {
 			t.Fatalf("main moved: %s -> %s", before, after)
+		}
+	})
+}
+
+// A LINK IS AN ORG ADMIN'S: a member's link is refused and makes no repository;
+// an admin's makes it.
+func TestALinkTakesAnOrgAdmin(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app := mountApp(t)
+		h := serveHost(t)
+		src, _ := h.repo(t, "acme", "widgets", "# widgets\n", false)
+
+		if code, b := as(t, app, http.MethodPost, "/v1/git/repos/widgets/link", "acme", "u_acme", member, map[string]any{"source": src}); code != http.StatusForbidden {
+			t.Fatalf("a member linked: %d %s", code, b)
+		}
+		if code, _ := do(t, app, http.MethodGet, "/v1/git/repos/widgets", "acme", nil); code != http.StatusNotFound {
+			t.Fatalf("a refused link left a repository: %d", code)
+		}
+		if v := linkAs(t, app, "acme", "u_acme", "widgets", src); v.Link == nil {
+			t.Fatalf("an admin's link = %+v", v)
 		}
 	})
 }

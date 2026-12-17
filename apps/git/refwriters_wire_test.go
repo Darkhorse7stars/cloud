@@ -120,7 +120,7 @@ func TestALinkCannotReachAHistoryHeldHere(t *testing.T) {
 		gitRun(t, "", "clone", "-q", "--bare", work, filepath.Join(srcRoot, "evil.git"))
 		srcURL := serveGitHTTP(t, srcRoot) + "/evil.git"
 
-		if code, b := do(t, app, http.MethodPost, "/v1/git/repos/code/link", "acme",
+		if code, b := as(t, app, http.MethodPost, "/v1/git/repos/code/link", "acme", "u_acme", orgAdmin,
 			map[string]any{"source": srcURL}); code != http.StatusConflict {
 			t.Fatalf("a link over a history held here answered %d %s", code, b)
 		}
