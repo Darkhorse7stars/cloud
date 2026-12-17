@@ -14,7 +14,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -136,8 +135,9 @@ func TestAForgeLinkIsReadAsTheForgeLetsThePersonAsking(t *testing.T) {
 // A PUSH TO A FORGE LINK GOES AS THE PUSHER: their own Hanzo sign-in, exchanged
 // at IAM for a token addressed to the forge (write:repository, no longer than a
 // relayed push), is the credential the forge takes, the token they signed in
-// with never reaches it, and nothing lands here. A push with no sign-in to carry
-// (an API key) is refused and reaches nothing.
+// with never reaches it, and nothing lands here. The audience is asked of the
+// Factory host while the clone host refuses /v1 (403), and the push still lands.
+// A push with no sign-in to carry (an API key) is refused and reaches nothing.
 func TestAPushToAForgeLinkGoesAsThePusher(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := mountAs(t, principal.Person)
@@ -180,12 +180,12 @@ func TestAPushToAForgeLinkGoesAsThePusher(t *testing.T) {
 		}
 		ex.mu.Lock()
 		defer ex.mu.Unlock()
-		if len(ex.asked) == 0 {
-			t.Fatal("no exchange was asked for")
+		if len(ex.asked) == 0 || ex.authorities == 0 {
+			t.Fatalf("exchanges %d, Factory authority asked %d times; want both", len(ex.asked), ex.authorities)
 		}
 		for _, a := range ex.asked {
-			if a.client != "hanzo-git" || a.resource != h.url || a.scope != forgeScope || a.life <= 0 || a.life > relayTimeout {
-				t.Fatalf("exchange asked %+v, want client hanzo-git, resource %s, scope %s, life <= %v", a, h.url, forgeScope, relayTimeout)
+			if a.client != "hanzo-git" || a.resource != ex.factory || a.scope != forgeScope || a.life <= 0 || a.life > relayTimeout {
+				t.Fatalf("exchange asked %+v, want client hanzo-git, resource %s, scope %s, life <= %v", a, ex.factory, forgeScope, relayTimeout)
 			}
 		}
 	})
@@ -550,6 +550,10 @@ type exchanged struct {
 	asked []exchangeAsk
 	// answer, when set, replaces IAM's answer to every exchange.
 	answer func(bearer, resource string) (iam.Session, error)
+	// factory is the forge's Factory host, whose identity authority names it as
+	// the audience; authorities counts the times it was asked.
+	factory     string
+	authorities int
 }
 
 // exchangeAsk is one exchange as IAM was asked it.
@@ -561,21 +565,29 @@ type exchangeAsk struct {
 // exchanging gives the deployment its IAM client (hanzo-git) and answers the
 // exchange as IAM does for a person's own token: "fx:"+bearer, for the subject
 // subjects names for that bearer, addressed to the resource asked. The forge's
-// identity authority names the origin dialed.
+// Factory host (CLOUD_FACTORY_HOST) answers its identity authority as this IAM's,
+// naming itself the audience.
 func exchanging(t *testing.T, subjects map[string]string) *exchanged {
 	t.Helper()
 	t.Setenv("IAM_GIT_CLIENT_ID", "hanzo-git")
 	t.Setenv("IAM_GIT_CLIENT_SECRET", "shh")
-	wasEx, wasDisc := exchangeFn, discoverFn
-	t.Cleanup(func() { exchangeFn, discoverFn = wasEx, wasDisc })
-	discoverFn = func(_ context.Context, _ *http.Client, host, issuer string) (forge.Authority, error) {
-		u, err := url.Parse(host)
-		if err != nil {
-			return forge.Authority{}, err
-		}
-		return forge.Authority{Issuer: issuer, Audience: u.Scheme + "://" + u.Host, Advertised: true}, nil
-	}
 	ex := &exchanged{}
+	var factory *httptest.Server
+	factory = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != forge.API+"/identity-authority" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		ex.mu.Lock()
+		ex.authorities++
+		ex.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"authority": "hanzo-iam", "issuer": iam.Issuer(), "audience": factory.URL})
+	}))
+	t.Cleanup(factory.Close)
+	ex.factory = factory.URL
+	t.Setenv("CLOUD_FACTORY_HOST", factory.URL)
+	wasEx := exchangeFn
+	t.Cleanup(func() { exchangeFn = wasEx })
 	exchangeFn = func(_ context.Context, _, id, _, bearer string, life time.Duration, resource, scope string) (iam.Session, error) {
 		ex.mu.Lock()
 		ex.asked = append(ex.asked, exchangeAsk{client: id, bearer: bearer, resource: resource, scope: scope, life: life})

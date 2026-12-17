@@ -60,6 +60,13 @@ func serveHost(t *testing.T) *hostServer {
 		auth := r.Header.Get("Authorization")
 		h.mu.Lock()
 		h.sent = append(h.sent, r.Method+" "+r.URL.Path+" "+auth)
+		h.mu.Unlock()
+		if strings.HasPrefix(r.URL.Path, "/v1/") {
+			// The clone host serves git alone: its edge refuses the forge's API.
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		h.mu.Lock()
 		parts := strings.SplitN(strings.Trim(r.URL.Path, "/"), "/", 3)
 		private := len(parts) >= 2 && h.private[parts[0]+"/"+strings.TrimSuffix(parts[1], ".git")]
 		h.mu.Unlock()

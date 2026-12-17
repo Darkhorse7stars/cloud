@@ -24,7 +24,9 @@ import (
 // 8693) for one of the same subject that:
 //
 //   - is addressed to the audience the forge publishes at /v1/identity-authority
-//     (forge.Discover), never one the caller states;
+//     on its Factory host (forge.Host, the host the account client dials;
+//     forge.Discover), never one the caller states. The clone host serves git
+//     alone: its edge refuses /v1;
 //   - carries write:repository and no other scope, so a SuperAdmin's token is
 //     no wider than a git push needs;
 //   - lives no longer than one relayed push (relayTimeout);
@@ -42,9 +44,6 @@ const forgeScope = "write:repository"
 
 // exchangeFn is IAM's token exchange, a variable so a test can answer it.
 var exchangeFn = iam.Exchange
-
-// discoverFn is the forge's identity authority, a variable so a test can answer it.
-var discoverFn = forge.Discover
 
 // signedKey holds the principal.Signed person on a raw handler's context.
 type signedKey struct{}
@@ -75,9 +74,10 @@ func forgeToken(ctx context.Context, k *link) (string, error) {
 	if id == "" || secret == "" {
 		return "", zip.Errorf(http.StatusServiceUnavailable, "this deployment has no IAM client to push to %s with", host(k.CloneURL))
 	}
-	a, err := discoverFn(ctx, upstream(relayTimeout), k.CloneURL, iam.Issuer())
+	at := forge.Host(cloud.Domain())
+	a, err := forge.Discover(ctx, upstream(relayTimeout), at, iam.Issuer())
 	if err != nil {
-		return "", zip.Errorf(http.StatusBadGateway, "%s did not say which audience it answers to: %v", host(k.CloneURL), err)
+		return "", zip.Errorf(http.StatusBadGateway, "%s did not say which audience it answers to: %v", at, err)
 	}
 	s, err := exchangeFn(ctx, iam.Base(), id, secret, bearer, relayTimeout, a.Audience, forgeScope)
 	if err != nil {

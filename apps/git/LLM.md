@@ -667,7 +667,9 @@ pusher: the forge takes a Hanzo IAM token as a git credential for the account
 their Hanzo sign-in linked (hanzoai/git `services/auth/iam.go`, `basic.go`), so
 cloud relays the caller's own bearer, exchanged at IAM (`exchange.go`
 `forgeToken`, RFC 8693, client `IAM_GIT_CLIENT_ID`/`_SECRET`) for one of the same
-subject addressed to the audience the forge publishes (`forge.Discover`),
+subject addressed to the audience the forge publishes (`forge.Discover`, asked
+at its Factory host `forge.Host`, the host the account client dials; the clone
+host's edge refuses `/v1`),
 `write:repository` only, living at most `relayTimeout`, and only for a
 `principal.Signed` caller; IAM's answer must name that subject and audience and
 carry exactly `write:repository` (IAM drops a scope the exchanging application
