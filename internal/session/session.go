@@ -1,6 +1,7 @@
 package session
 
 import (
+	"bufio"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -48,7 +49,11 @@ type mux struct {
 	conn    net.Conn
 	window  int
 	maxMsg  int
-	wmu     sync.Mutex
+	wmu     sync.Mutex // guards the write queue below
+	wcond   *sync.Cond
+	wbuf    []byte // frames queued for the next write to conn
+	wspare  []byte // the buffer the last write used, kept to queue into again
+	flush   bool   // a goroutine is writing; it takes whatever is queued before it stops
 	mu      sync.Mutex
 	streams map[uint32]*Stream
 	next    uint32
@@ -63,11 +68,20 @@ type mux struct {
 }
 
 func newMux(conn net.Conn, first uint32, window, maxMsg, maxStreams int) *mux {
-	return &mux{
+	m := &mux{
 		conn: conn, window: window, maxMsg: maxMsg, max: maxStreams,
 		streams: map[uint32]*Stream{}, next: first, done: make(chan struct{}), ckick: make(chan struct{}, 1),
 	}
+	m.wcond = sync.NewCond(&m.wmu)
+	return m
 }
+
+// maxQueued bounds the bytes queued for the connection: a writer past it waits for the
+// write in progress, so a slow peer holds back its senders instead of growing memory.
+const maxQueued = 256 << 10
+
+// maxSpare is the largest queue buffer kept between writes.
+const maxSpare = 1 << 20
 
 type ctlFrame struct {
 	id      uint32
@@ -118,6 +132,9 @@ func (m *mux) fail(err error) {
 		m.streams = map[uint32]*Stream{}
 		m.mu.Unlock()
 		close(m.done)
+		m.wmu.Lock()
+		m.wcond.Broadcast()
+		m.wmu.Unlock()
 		_ = m.conn.Close()
 		for _, s := range all {
 			s.abort(ErrLost)
@@ -125,26 +142,58 @@ func (m *mux) fail(err error) {
 	})
 }
 
+// write queues one frame. A goroutine that finds no write in progress becomes the writer
+// and sends everything queued, frames from other streams that arrived meanwhile included,
+// in one write to the connection; the others return once their frame is queued. An idle
+// connection therefore pays one write per frame and a busy one far fewer. The queue holds
+// copies, so the caller's payload is free on return, and the queue is only ever read by
+// the writer: no reader of a stream sees it.
 func (m *mux) write(id uint32, kind, flags byte, payload []byte) error {
+	m.wmu.Lock()
+	for len(m.wbuf) >= maxQueued {
+		select {
+		case <-m.done:
+			m.wmu.Unlock()
+			return ErrClosed
+		default:
+		}
+		m.wcond.Wait()
+	}
+	select {
+	case <-m.done:
+		m.wmu.Unlock()
+		return ErrClosed
+	default:
+	}
 	var h [headerLen]byte
 	binary.BigEndian.PutUint32(h[0:], uint32(6+len(payload)))
 	binary.BigEndian.PutUint32(h[4:], id)
 	h[8], h[9] = kind, flags
-	m.wmu.Lock()
-	defer m.wmu.Unlock()
-	select {
-	case <-m.done:
-		return ErrClosed
-	default:
+	m.wbuf = append(append(m.wbuf, h[:]...), payload...)
+	if m.flush {
+		m.wmu.Unlock()
+		return nil
 	}
-	bufs := net.Buffers{h[:]}
-	if len(payload) > 0 {
-		bufs = append(bufs, payload)
+	m.flush = true
+	for len(m.wbuf) > 0 {
+		buf := m.wbuf
+		m.wbuf = m.wspare[:0]
+		m.wmu.Unlock()
+		_, err := m.conn.Write(buf)
+		m.wmu.Lock()
+		if cap(buf) <= maxSpare {
+			m.wspare = buf[:0]
+		}
+		m.wcond.Broadcast()
+		if err != nil {
+			m.flush = false
+			m.wmu.Unlock()
+			go m.fail(err)
+			return err
+		}
 	}
-	if _, err := bufs.WriteTo(m.conn); err != nil {
-		go m.fail(err)
-		return err
-	}
+	m.flush = false
+	m.wmu.Unlock()
 	return nil
 }
 
@@ -165,8 +214,9 @@ func (m *mux) remove(s *Stream) {
 func (m *mux) readLoop() {
 	go m.controlLoop()
 	var h [headerLen]byte
+	rd := bufio.NewReaderSize(m.conn, 64<<10)
 	for {
-		if _, err := io.ReadFull(m.conn, h[:]); err != nil {
+		if _, err := io.ReadFull(rd, h[:]); err != nil {
 			m.fail(err)
 			return
 		}
@@ -177,10 +227,18 @@ func (m *mux) readLoop() {
 			m.fail(fmt.Errorf("session: frame of %d bytes", n))
 			return
 		}
+		// The last frame of a message becomes the message the reader is handed, so it
+		// gets its own memory. A frame that is only part of one is copied into the
+		// message being assembled, so it is read into a buffer reused for the next.
 		var p []byte
+		pooled := false
 		if n > 6 {
-			p = make([]byte, n-6)
-			if _, err := io.ReadFull(m.conn, p); err != nil {
+			if flags&flagMore != 0 && kind == kindData {
+				p, pooled = getFrame(int(n-6)), true
+			} else {
+				p = make([]byte, n-6)
+			}
+			if _, err := io.ReadFull(rd, p); err != nil {
 				m.fail(err)
 				return
 			}
@@ -200,7 +258,11 @@ func (m *mux) readLoop() {
 		}
 		switch kind {
 		case kindData:
-			if err := s.onData(p, flags&flagMore != 0); err != nil {
+			err := s.onData(p, flags&flagMore != 0)
+			if pooled {
+				putFrame(p)
+			}
+			if err != nil {
 				s.abort(err)
 				m.control(id, kindReset, []byte(err.Error()))
 				m.remove(s)
@@ -526,4 +588,15 @@ func (s *Stream) Caller() (Caller, bool) { return s.caller, s.hasWho }
 // returned function stops the watch.
 func (s *Stream) Bind(ctx context.Context) (stop func() bool) {
 	return context.AfterFunc(ctx, func() { s.Reset(context.Cause(ctx).Error()) })
+}
+
+// frames holds the buffers a partial frame is read into. A buffer goes back as soon as
+// its bytes are copied into the message being assembled; it is never handed to a reader.
+var frames = sync.Pool{New: func() any { b := make([]byte, maxFrame); return &b }}
+
+func getFrame(n int) []byte { return (*frames.Get().(*[]byte))[:n] }
+
+func putFrame(p []byte) {
+	p = p[:cap(p)]
+	frames.Put(&p)
 }

@@ -54,13 +54,39 @@ func TestSessionBenchChild(t *testing.T) {
 	fmt.Println("WARM")
 	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 	lat := make([]int64, 0, 1000)
-	for i := 0; i < 1000; i++ {
-		s := time.Now()
-		if err := db.QueryRow(`SELECT id FROM thing WHERE id = $1`, 1).Scan(&one); err != nil {
-			fmt.Println("FAIL", err)
-			os.Exit(1)
+	if every, err := time.ParseDuration(os.Getenv("SQL_BENCH_EVERY")); err == nil && every > 0 {
+		// Open loop: queries arrive on a fixed schedule whether or not the last one has
+		// answered, and each is timed from its scheduled arrival, so a slow answer
+		// cannot hide by delaying the next question.
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		start := time.Now().Add(50 * time.Millisecond)
+		for i := 0; i < 400; i++ {
+			at := start.Add(time.Duration(i) * every)
+			time.Sleep(time.Until(at))
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				var id int
+				if err := db.QueryRow(`SELECT id FROM thing WHERE id = $1`, 1).Scan(&id); err != nil {
+					fmt.Println("FAIL", err)
+					os.Exit(1)
+				}
+				mu.Lock()
+				lat = append(lat, time.Since(at).Microseconds())
+				mu.Unlock()
+			}()
 		}
-		lat = append(lat, time.Since(s).Microseconds())
+		wg.Wait()
+	} else {
+		for i := 0; i < 1000; i++ {
+			s := time.Now()
+			if err := db.QueryRow(`SELECT id FROM thing WHERE id = $1`, 1).Scan(&one); err != nil {
+				fmt.Println("FAIL", err)
+				os.Exit(1)
+			}
+			lat = append(lat, time.Since(s).Microseconds())
+		}
 	}
 	sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
 	fmt.Println("P50", lat[len(lat)/2])
@@ -77,6 +103,9 @@ func TestBenchSixtyChildren(t *testing.T) {
 	// One child per app, as in the fleet: each opens a subsystem its own app owns.
 	owned := map[string]string{}
 	for sub, app := range manifest.SQLStores {
+		if manifest.SQLRefRequired(app) {
+			continue // the benchmark's children run no request a reference could name
+		}
 		if cur, ok := owned[app]; !ok || sub < cur {
 			owned[app] = sub
 		}
@@ -135,7 +164,7 @@ func TestBenchSixtyChildren(t *testing.T) {
 		warm.Add(1)
 		cmd := exec.Command(os.Args[0], "-test.run=^TestSessionBenchChild$", "-test.timeout=5m")
 		env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.Getenv("TMPDIR"),
-			"SQL_BENCH_CHILD=1", "SQL_BENCH_SUB=" + owned[app], "CLOUD_ENV=test", "CLOUD_SQL_CONNS=4", "ZIP_ADDR=/unused.sock"}
+			"SQL_BENCH_CHILD=1", "SQL_BENCH_SUB=" + owned[app], "CLOUD_ENV=test", "CLOUD_SQL_CONNS=4", "ZIP_ADDR=/unused.sock", "SQL_BENCH_EVERY=" + os.Getenv("SQL_BENCH_EVERY")}
 		if host != nil {
 			env = append(env, host.env()...)
 		} else {
