@@ -41,10 +41,14 @@ test:
       # of code was built. Fetch the whole graph first, with retries; the build
       # and vet below then read the module cache.
       for i in 1 2 3 4 5; do
-        go mod download && break
+        go mod download all && break
         [ "$i" = 5 ] && { echo "::error::module fetch failed five times"; exit 1; }
         sleep $((i * 15))
       done
+      # `all` fills the cache with every go.mod the build list can ask for, so the
+      # build and vet below read the cache and never open a connection: a dropped
+      # edge during a go.mod read used to fail the gate after the retries were spent.
+      export GOPROXY=off
       go build ./...
       go vet ./...
   - name: license
