@@ -420,3 +420,24 @@ func TestConfigurableBuildLimitsAndPluginJobs(t *testing.T) {
 		t.Fatalf("clamped requests = %v, want cpu=1 memory=2Gi", sreq)
 	}
 }
+
+// The volume's cap and the container's limit are one value: a lower cap evicts a
+// build at its export that the container limit still admits.
+func TestBuildScratchAndContainerLimitAgree(t *testing.T) {
+	k := fakeK8s()
+	job := k.buildJobSpec(estate, "pf-runner-t", "bld_t", "hanzoai", "runner", "push-hanzoai", "", []any{"buildctl-daemonless.sh"}, defaultArch, nil)
+	pod := job.Object["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+	c := pod["containers"].([]any)[0].(map[string]any)
+	limit := c["resources"].(map[string]any)["limits"].(map[string]any)["ephemeral-storage"]
+	for _, raw := range pod["volumes"].([]any) {
+		v := raw.(map[string]any)
+		if v["name"] != "buildkitd" {
+			continue
+		}
+		if got := v["emptyDir"].(map[string]any)["sizeLimit"]; got != limit {
+			t.Fatalf("buildkitd volume is capped at %v, the container at %v", got, limit)
+		}
+		return
+	}
+	t.Fatal("the build Job has no buildkitd volume")
+}

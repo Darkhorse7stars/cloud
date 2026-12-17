@@ -1600,11 +1600,15 @@ const buildkitRootlessImage = "moby/buildkit:v0.26.3-rootless"
 // buildCacheLimit bounds the buildkitd emptyDir — the build's whole working set,
 // and the only thing in the pod that grows without bound.
 //
-// It is a bound, not a measurement: half of a runner node's ~105G, which also
-// carries the node's images, its snapshots and any concurrent build. The number
-// matters far less than having one, because the failure it prevents is not this
-// build running out of room — it is the NODE running out, which the kubelet
-// answers by evicting every pod on it.
+// It is also the build container's ephemeral-storage limit: one value for both.
+// The kubelet enforces the volume's cap on its own, so a lower one here evicts a
+// build the container limit still admits, and it does so at the export, after the
+// compile is paid for. The fleet image needs more than 50Gi: the snapshotter in
+// the microVM copies the filesystem for every step, and the export is written
+// beside those copies.
+//
+// Having a bound is what keeps an overrun to this build. Without one the NODE
+// runs out, which the kubelet answers by evicting every pod on it.
 //
 // The consts below bound this package's OTHER emptyDirs for the same reason,
 // and they are stated here together because "how much node disk may a job
@@ -1613,12 +1617,12 @@ const buildkitRootlessImage = "moby/buildkit:v0.26.3-rootless"
 // `emptyDir: {}` says it is charged to the node's ephemeral storage, so every
 // one of these read as harmless scratch until a runaway filled a runner rootfs.
 const (
-	buildCacheLimit = "50Gi"
+	buildCacheLimit = "80Gi"
 
 	// artifactWorkspaceLimit bounds the artifact job's /w — the clone, HOME,
 	// GOPATH, the npm cache and every produced binary for every platform, for
-	// every recipe entry in turn, all in one volume. Same half-a-node bound as
-	// the build cache, and for the same reason: a recipe that loops is bounded
+	// every recipe entry in turn, all in one volume. Bounded for
+	// the same reason as the build cache: a recipe that loops is bounded
 	// by this or by the node.
 	artifactWorkspaceLimit = "50Gi"
 
@@ -1793,7 +1797,7 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 							// limits because CPU is compressible — a build bursts into an idle
 							// node and yields when one is busy.
 							"requests": map[string]any{"cpu": cpuReq, "memory": memReq, "ephemeral-storage": "12Gi"},
-							"limits":   map[string]any{"cpu": cpuLim, "memory": memLim, "ephemeral-storage": "80Gi"},
+							"limits":   map[string]any{"cpu": cpuLim, "memory": memLim, "ephemeral-storage": buildCacheLimit},
 						},
 						"securityContext": rootlessContext(),
 						// Credentials are added below only for authorized builds.
