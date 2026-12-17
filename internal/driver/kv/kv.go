@@ -18,6 +18,12 @@ import (
 // callTimeout bounds one question to the KV.
 const callTimeout = 300 * time.Millisecond
 
+// poolSize bounds the connections one pod holds to the KV for its questions. The
+// host asks for every process of the pod, and each question is one round trip of
+// about a millisecond, so this many carry far more than a pod asks; a burst beyond
+// it queues for a connection (PoolTimeout) instead of opening another.
+const poolSize = 16
+
 // kv answers across every pod that reaches the same Hanzo KV. Everything that must
 // be atomic is one script, and every expiry is read from the server's own clock
 // (TIME), so two pods whose clocks disagree still agree on who is alive.
@@ -63,6 +69,7 @@ func newKV(url string, openFor time.Duration) (*kv, error) {
 	opt.WriteTimeout = callTimeout
 	opt.PoolTimeout = callTimeout
 	opt.MaxRetries = -1
+	opt.PoolSize = poolSize
 	return &kv{c: kvc.NewClient(opt), openFor: openFor}, nil
 }
 
