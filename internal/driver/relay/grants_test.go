@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	link "hanzo.ai/cloud/internal/session"
 	"hanzo.ai/cloud/sdk/coord"
 )
 
@@ -95,11 +96,11 @@ func TestQuestionsAreBounded(t *testing.T) {
 		"one key, a list": {Method: AskCounted, Key: k},
 		"unknown":         {Method: "drop", Key: k},
 	} {
-		if a := s.ask(ctx, "form", q); a.Code == 0 {
+		if a := s.ask(ctx, "form", link.Caller{}, false, q); a.Code == 0 {
 			t.Errorf("%s: answered", name)
 		}
 	}
-	if a := s.ask(ctx, "form", &Ask{Method: AskMembers, Key: p + "set:other", TTL: 1000}); a.Code != CodeForbidden {
+	if a := s.ask(ctx, "form", link.Caller{}, false, &Ask{Method: AskMembers, Key: p + "set:other", TTL: 1000}); a.Code != CodeForbidden {
 		t.Errorf("another set read: %d", a.Code)
 	}
 }
@@ -158,3 +159,34 @@ func TestListenRacesEnd(t *testing.T) {
 }
 
 var _ = coord.ErrUnavailable
+
+// A tenant's key is used on behalf of that tenant's verified request: the reference
+// the host issued names the org, and a request for another org, or none, is refused.
+func TestTenantNeedsItsRequest(t *testing.T) {
+	w := newWorld(t)
+	conn := link.Dial(w.sock)
+	t.Cleanup(func() { _ = conn.Close() })
+	cl := NewClient(conn)
+	t.Cleanup(cl.Close)
+	key := w.root.Prefix() + "hold:reserve:acme"
+	ask := func(ctx context.Context) error {
+		_, err := cl.Commit(ctx, key, "h", 5, time.Minute)
+		return err
+	}
+	if err := ask(context.Background()); err == nil {
+		t.Fatal("a tenant's hold with no request behind it was taken")
+	}
+	mine := link.WithRef(context.Background(), refs.Issue("app", link.Caller{Org: "acme", User: "u"}, time.Minute))
+	if err := ask(mine); err != nil {
+		t.Fatalf("the tenant's own request was refused: %v", err)
+	}
+	other := link.WithRef(context.Background(), refs.Issue("app", link.Caller{Org: "other", User: "u"}, time.Minute))
+	if err := ask(other); err == nil {
+		t.Fatal("another tenant's request took acme's hold")
+	}
+	// A reference issued to another app is nothing here.
+	stolen := link.WithRef(context.Background(), refs.Issue("kms", link.Caller{Org: "acme"}, time.Minute))
+	if err := ask(stolen); err == nil {
+		t.Fatal("another app's reference was honoured")
+	}
+}

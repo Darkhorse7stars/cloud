@@ -18,6 +18,9 @@ import (
 
 // sessions serves a Server on a real session socket. Every connection is this
 // process, which Identify names an app.
+// refs is the host's record of the requests it handed to children.
+var refs = link.NewRefTable()
+
 func sessions(t *testing.T, srv *Server) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "relay")
@@ -31,8 +34,8 @@ func sessions(t *testing.T, srv *Server) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	ss := link.NewServer(link.Config{Identify: func(pid int) (string, error) {
-		if pid != os.Getpid() {
+	ss := link.NewServer(link.Config{Refs: refs, Identify: func(c link.Cred) (string, error) {
+		if c.PID != os.Getpid() {
 			return "", errors.New("not a child")
 		}
 		return "app", nil
@@ -56,6 +59,8 @@ func (c *counted) Subscribe(ch string, d func([]byte), g func()) (func(), error)
 }
 
 type world struct {
+	url  string
+	base int // KV connections before the host opened any
 	t    *testing.T
 	pod  func(string) *coord.Coord
 	root *coord.Coord
@@ -67,6 +72,7 @@ type world struct {
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	url := kvtest.KV(t) // a Valkey: the live set's read is a script miniredis cannot run
+	base := connections(t, url)
 	pod := func(id string) *coord.Coord { return kvtest.Pod(t, url, id) }
 	root := pod("host")
 	b, bus := root.Backing()
@@ -75,7 +81,7 @@ func newWorld(t *testing.T) *world {
 	}
 	cb := &counted{Bus: bus}
 	srv := New(b, cb, root.Prefix(), func(app string) []string { return []string{app} })
-	return &world{t: t, pod: pod, root: root, bus: cb, srv: srv, sock: sessions(t, srv)}
+	return &world{url: url, base: base, t: t, pod: pod, root: root, bus: cb, srv: srv, sock: sessions(t, srv)}
 }
 
 // client is a plugin's end: its own session to the host and a relay over it.
@@ -200,7 +206,7 @@ func TestRefusals(t *testing.T) {
 	}
 	// The live set is the root's to write.
 	for _, ask := range []*Ask{{Method: AskJoin, Key: w.root.Prefix() + "set:members"}, {Method: AskLeave, Key: w.root.Prefix() + "set:members"}} {
-		if a := w.srv.ask(ctx, "app", ask); a.Code != CodeForbidden {
+		if a := w.srv.ask(ctx, "app", link.Caller{}, false, ask); a.Code != CodeForbidden {
 			t.Fatalf("%s from a child answered %d", ask.Method, a.Code)
 		}
 	}

@@ -107,6 +107,7 @@ func dur(n int64) time.Duration { return time.Duration(n) * time.Millisecond }
 
 // KV answers one question.
 func (s *Server) KV(ctx context.Context, p link.Peer, open []byte, st *link.Stream) {
+	who, has := st.Caller()
 	var in Ask
 	var out *Answer
 	switch release, ok := s.slot(p.App); {
@@ -119,7 +120,7 @@ func (s *Server) KV(ctx context.Context, p link.Peer, open []byte, st *link.Stre
 		if err := json.Unmarshal(open, &in); err != nil {
 			out = refuse(CodeBad, errors.New("relay: unreadable question"))
 		} else {
-			out = s.ask(ctx, p.App, &in)
+			out = s.ask(ctx, p.App, who, has, &in)
 		}
 	}
 	b, _ := json.Marshal(out)
@@ -134,7 +135,7 @@ func denied() *Answer {
 
 // ask validates one question, then runs it. Nothing reaches the KV unless the app
 // the kernel named for the process owns every key and every length is in bounds.
-func (s *Server) ask(ctx context.Context, app string, in *Ask) *Answer {
+func (s *Server) ask(ctx context.Context, app string, who link.Caller, has bool, in *Ask) *Answer {
 	switch in.Method {
 	case AskJoin, AskLeave:
 		// The live set is the pod root's to write; a child reads it.
@@ -168,6 +169,9 @@ func (s *Server) ask(ctx context.Context, app string, in *Ask) *Answer {
 	for _, k := range keys {
 		if !s.permitsKey(app, k) {
 			return denied()
+		}
+		if !s.tenantOK(k, who, has) {
+			return refuse(CodeForbidden, errors.New("relay: a tenant's key needs the verified request of that tenant"))
 		}
 	}
 	single := in.Key != "" && len(in.Keys) == 0

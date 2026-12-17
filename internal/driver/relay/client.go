@@ -15,6 +15,10 @@ import (
 // to the KV.
 const callTimeout = time.Second
 
+// ErrUnknown is the error of a question that was sent and whose answer was lost: a
+// write it carried may or may not have been applied. Nothing here asks again.
+var ErrUnknown = errors.New("relay: the answer was lost, so whether the question was applied is not known")
+
 // Client is a plugin's Backend and Bus: every question goes to the host on the
 // session the plugin holds with it, and no connection to the KV is made here.
 type Client struct {
@@ -63,11 +67,13 @@ func (c *Client) ask(ctx context.Context, in *Ask) (*Answer, error) {
 	defer st.Close()
 	raw, err := st.Recv(ctx)
 	if err != nil {
-		return nil, errors.Join(coord.ErrUnavailable, err)
+		// The question went and the answer did not come back. Whether it was applied is
+		// not known, so it is not asked again.
+		return nil, errors.Join(coord.ErrUnavailable, ErrUnknown, err)
 	}
 	var a Answer
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, errors.Join(coord.ErrUnavailable, err)
+		return nil, errors.Join(coord.ErrUnavailable, ErrUnknown, err)
 	}
 	if a.Code != 0 {
 		return nil, refusal(a.Code, a.Err)
@@ -394,7 +400,7 @@ func (c *Client) Publish(ctx context.Context, channel string, msg []byte) (int, 
 	}
 	ev, err := b.say(ctx, Command{Do: DoPub, Channel: channel, Msg: msg})
 	if err != nil {
-		return 0, errors.Join(coord.ErrUnavailable, err)
+		return 0, errors.Join(coord.ErrUnavailable, ErrUnknown, err)
 	}
 	if ev.Code != 0 {
 		return 0, refusal(ev.Code, ev.Err)

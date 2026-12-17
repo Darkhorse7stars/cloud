@@ -3,6 +3,8 @@ package relay
 import (
 	"strings"
 	"time"
+
+	link "hanzo.ai/cloud/internal/session"
 )
 
 // Spaces names what an app may coordinate under: the host's own record of the app it
@@ -109,4 +111,20 @@ func okKeys(keys ...string) bool {
 func okTime(ms int64) bool {
 	d := dur(ms)
 	return d > 0 && d <= maxSpan
+}
+
+// tenantNames are the coordination names whose key is a tenant's own: a hold on an
+// org's spend is the org's. A key under one is used only on behalf of a request the
+// host verified for that org, so the tenant is the one the host resolved from the
+// stream's reference and never a segment the child wrote.
+var tenantNames = []string{"reserve"}
+
+func (s *Server) tenantOK(key string, who link.Caller, has bool) bool {
+	_, tail, _ := strings.Cut(key[len(s.prefix):], ":")
+	for _, n := range tenantNames {
+		if org, ok := strings.CutPrefix(tail, n+":"); ok {
+			return has && who.Org != "" && org == who.Org
+		}
+	}
+	return true
 }
