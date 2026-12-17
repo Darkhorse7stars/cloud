@@ -105,7 +105,7 @@ only: hanzoai/cloud, the OSS edition, stays SQLite-primary and never carries it.
     opens (`manifest.SQLStores`), runs registry work (make, state, exists, stores, subsystems, lease, unlease) as
     typed requests checked the same way, and lets a lock connection run advisory-lock statements only. A stream
     that ends any way but a close discards its backend. A request sent whose reply was lost is
-    `ErrOutcomeUnknown`, never `driver.ErrBadConn` (database/sql would run it again). Moves (`Move*`, `Slot`,
+    `ErrOutcomeUnknown`, never `driver.ErrBadConn` (database/sql would run it again). The host runs children's store statements on a pool of its own (`brokerPool`, at most half the budget), keeps a backend bound to the schema it last served (`bind` sets `search_path` only when it differs; any statement that changes session state pins the stream and its backend is discarded at the end), and each statement carries a request reference (`session.Ref`) or a system grant (`AsSystem`); `permit` resolves the reference to the tenant the host issued it for and refuses another tenant's store. Apps in `manifest.SQLRefRequiredApps` get nothing without one; the list is empty until the host issues references. Moves (`Move*`, `Slot`,
     `Scratch`, `Revert`) refuse in a child: the host moves. Tenant isolation is still `search_path` under the one
     role (no per-schema roles), so an injection in a child's SQL can still name another schema.
   - **A migration needs one slot**: `Dialect.Migrate(ctx, db, func(tx) error)` runs the
