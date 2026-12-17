@@ -1171,7 +1171,7 @@
   },
   {
    "id": "get_captable_investments",
-   "doc": "Returns the caller org's investments, newest first. It spans\nevery round, so it is the flat ledger of cheques written into the company,\neach naming its investor and the round it went into.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+   "doc": "Returns the caller org's investments, newest first. It spans\nevery round, so it is the flat list of cheques written into the company,\neach naming its investor and the round it went into.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
    "read": true
   },
   {

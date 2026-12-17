@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 
 	luxlog "github.com/luxfi/log"
@@ -17,6 +18,7 @@ import (
 	"hanzo.ai/cloud/goja"
 	"hanzo.ai/cloud/internal/magic"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/object"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/spec"
@@ -34,6 +36,7 @@ const maxUpload = 64 << 20 // 64 MiB
 type blobStore interface {
 	Put(ctx context.Context, key string, payload []byte) error
 	Get(ctx context.Context, key string) ([]byte, error)
+	Delete(ctx context.Context, key string) error
 }
 
 // state is dataroom's own data; shared deps live in the embedded cloud.Base,
@@ -239,62 +242,73 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 func init() {
 	spec.Describe("/v1/dataroom/health", http.MethodGet,
 		"Liveness of the dataroom subsystem",
-		"Answers {service, status} unconditionally — no principal, no tenant. It is registered "+
-			"BEFORE the store, the link index and the object-storage client are opened, so it keeps "+
-			"answering when any of those fail and the subsystem degrades to health-only. That is "+
-			"the point, and the limit: a 200 here says the process is alive, never that a data "+
-			"room can be read or written.")
+		"Answers {service, status} unconditionally — no principal, no tenant. It is "+
+			"registered BEFORE the store, the link index and the object-storage client are "+
+			"opened, so it keeps answering when any of those fail and the subsystem degrades to "+
+			"health-only. That is the point, and the limit: a 200 here says the process is alive, "+
+			"never that a data room can be read or written.")
 
 	// --- admin surface (validated principal → org) ---------------------------
 	spec.Describe("/v1/dataroom/documents", http.MethodPost,
 		"Upload a document's bytes and record it",
 		"Takes the file ITSELF as the raw request body — not a JSON envelope, not multipart — "+
 			"stores it on the object-storage client, and records the metadata row, answering with "+
-			"the new document. `?name=` names it (default \"document\"), the request's "+
-			"Content-Type is recorded as the document's mime type, and `?numPages=` is optional. "+
-			"That recorded type is metadata the owner sees; what the file is later SERVED as is "+
-			"read from the bytes.\n\n"+
+			"the new document. `?name=` names it (default \"document\"), the request's Content-Type "+
+			"is recorded as the document's mime type, and `?numPages=` is optional. That recorded "+
+			"type is metadata the owner sees; what the file is later SERVED as is read from the "+
+			"bytes.\n\n"+
 			"Requires a validated principal that is a SuperAdmin or an admin of the org; 401 "+
-			"without one, 403 for a member who is neither. An empty body is 400 and anything "+
-			"over 64 MiB is 413 — a data room holds decks and PDFs, not a media library.\n\n"+
+			"without one, 403 for a member who is neither. An empty body is 400 and anything over "+
+			"64 MiB is 413 — a data room holds decks and PDFs, not a media library. A "+
+			"deployment's edge refuses a body over its own limit (16 MiB unless the operator "+
+			"raises it) before this route runs, so that is the ceiling a client meets first. A "+
+			"name or type the store cannot hold (a NUL byte, bytes that are not UTF-8) is 400, "+
+			"answered before anything is stored.\n\n"+
 			"The storage key is 128 random bits under the tenant's own key prefix, minted before "+
-			"the bytes are written: if the system's randomness is unavailable the upload fails 500 "+
-			"rather than fall back to a predictable key that could overwrite another document's "+
-			"bytes. A storage write that fails is 502 and no metadata row is recorded, so a "+
-			"document never exists without its file.")
+			"the bytes are written: if the system's randomness is unavailable the upload fails "+
+			"500 rather than fall back to a predictable key that could overwrite another "+
+			"document's bytes. A storage write that fails is 502 and no metadata row is recorded, "+
+			"so a document never exists without its file; and if the row cannot be recorded the "+
+			"stored bytes are removed again. The document row holds the key and the byte count "+
+			"and nothing of the file.")
 
 	spec.Describe("/v1/dataroom/documents/:id/file", http.MethodGet,
 		"Download a document's bytes as its owner",
-		"Streams the stored file back under the type read from its BYTES — a raster image or a "+
-			"PDF renders in place, and anything else is served as application/octet-stream with an "+
-			"attachment disposition, so a stored file never executes as markup in this origin. "+
+		"Streams the stored file back under the type read from its BYTES — a raster image or "+
+			"a PDF renders in place, and anything else is served as application/octet-stream with "+
+			"an attachment disposition, so a stored file never executes as markup in this origin. "+
 			"Every response carries nosniff, which keeps the declared type binding.\n\n"+
 			"Requires a validated principal that is a SuperAdmin or an admin of the org; 401 "+
 			"without one, 403 for a member who is neither, and the document is resolved in the "+
-			"caller's own tenant store, so another org's id is a 404. This is the OWNER's path and "+
-			"applies no link gate at all — the per-link password, email and download controls live "+
-			"on the viewer surface, not here. Bytes that cannot be fetched from object storage are "+
-			"502, never a truncated or empty file.")
+			"caller's own tenant store, so another org's id is a 404. This is the OWNER's path "+
+			"and applies no link gate at all — the per-link password, email and download controls "+
+			"live on the viewer surface, not here. Bytes that cannot be fetched from object "+
+			"storage are 502, never a truncated or empty file.\n\n"+
+			"A single `Range: bytes=…` is honoured (206 with Content-Range; 416 past the end) and "+
+			"every answer says `Accept-Ranges: bytes`. `?download=1` serves the file as an "+
+			"attachment named for the document.")
 
 	spec.Describe("/v1/dataroom/trust/center/:slug/file/:item", http.MethodGet,
 		"Read a public trust-centre item's bytes",
 		"Streams the file behind an item a trust centre publishes openly — a policy, a filled "+
 			"questionnaire, a knowledge-base attachment — under the type read from its bytes: a "+
 			"picture or a PDF renders in place, anything else downloads inert.\n\n"+
-			"No principal and no link: these are the things an org states about itself, so they are "+
-			"served to anyone who asks. The narrowing is in the lookup rather than in a check: the "+
-			"item must be public, must not be retired, and must belong to a centre its owner has "+
-			"published, so an item released only on request is NOT FOUND here rather than refused — "+
-			"the same answer an id that never existed gets, which is what stops this reporting what "+
-			"the released-on-request tier holds.\n\n"+
-			"Bytes that cannot be fetched from object storage are 502, never a truncated file.")
+			"No principal and no link: these are the things an org states about itself, so they "+
+			"are served to anyone who asks. The narrowing is in the lookup rather than in a "+
+			"check: the item must be public, must not be retired, and must belong to a centre its "+
+			"owner has published, so an item released only on request is NOT FOUND here rather "+
+			"than refused — the same answer an id that never existed gets, which is what stops "+
+			"this reporting what the released-on-request tier holds.\n\n"+
+			"Bytes that cannot be fetched from object storage are 502, never a truncated file. A "+
+			"single `Range: bytes=…` is honoured, as on the owner's download.")
 
 	spec.Describe("/v1/dataroom/view/:linkId", http.MethodGet,
 		"What a share link's visitor sees before authenticating",
-		"Answers the pre-auth face of a link to anyone holding its id: name and type, which gates "+
-			"apply (whether an address is required, whether a password is set), whether download is "+
-			"permitted, whether it has expired, and the name and description of the room behind it "+
-			"— or, for a single-document link, that document's name and page count.\n\n"+
+		"Answers the pre-auth face of a link to anyone holding its id: name and type, which "+
+			"gates apply (whether an address is required, whether a password is set), whether "+
+			"download is permitted, whether it has expired, and the name and description of the "+
+			"room behind it — or, for a single-document link, that document's name and page "+
+			"count.\n\n"+
 			"No principal is involved: the owning org is resolved from the link id through "+
 			"dataroom's one cross-tenant routing table, and an unknown or archived link is a 404.\n\n"+
 			"It is metadata only — a room's document list and every file stay behind the "+
@@ -322,21 +336,22 @@ func init() {
 	spec.Describe("/v1/dataroom/view/:linkId/pageview", http.MethodPost,
 		"Record one page-view against an open viewing session",
 		"Appends a single per-page analytics event — {viewId, pageNumber, documentId, "+
-			"versionNumber, duration} — and answers with its id. These events are what the owner's "+
-			"analytics count.\n\n"+
+			"versionNumber, duration} — and answers with its id. These events are what the "+
+			"owner's analytics count.\n\n"+
 			"No principal: the `viewId` from the authenticate step IS the authorisation, and it "+
 			"must belong to THIS link or the call is 404, so a session opened on one link cannot "+
 			"write events onto another. `pageNumber` is required (400 without it); `documentId` "+
 			"falls back to the document the session was opened on, and `duration` is the caller's "+
 			"own dwell measure, summed per page by analytics.\n\n"+
-			"Events are additive: the same page reported twice is two views, which is the metric's "+
-			"whole point.")
+			"Events are additive: the same page reported twice is two views, which is the "+
+			"metric's whole point.")
 
 	spec.Describe("/v1/dataroom/view/:linkId/document/:documentId/file", http.MethodGet,
 		"Read a document's bytes as an authorised link visitor",
-		"Streams a document's bytes to a visitor holding an open viewing session, under the type "+
-			"read from those bytes: a picture or a PDF renders in place, anything else downloads "+
-			"inert.\n\n"+
+		"Streams a document's bytes to a visitor holding an open viewing session, under the "+
+			"type read from those bytes: a picture or a PDF renders in place, anything else "+
+			"downloads inert. That served `Content-Type` is the authority on what the file is; "+
+			"the `contentType` in the document list is what the uploader recorded.\n\n"+
 			"No principal: `?viewId=` from the authenticate step is the authorisation and must "+
 			"belong to this link, or the call is 403 — holding the link id alone gets no bytes. "+
 			"The document must be reachable THROUGH this link (a member of the room the link "+
@@ -344,9 +359,14 @@ func init() {
 			"unrelated document by guessing an id; anything else is a 404, as is an unknown or "+
 			"archived link. Bytes that cannot be fetched from object storage are 502.\n\n"+
 			"`?download=1` additionally requires the link's `allowDownload` and is 403 when the "+
-			"owner did not permit it. Read that flag precisely: it gates the DOWNLOAD intent, not "+
+			"owner did not permit it, and when it is allowed the file comes as an attachment "+
+			"named for the document. Read that flag precisely: it gates the DOWNLOAD intent, not "+
 			"access to the bytes — without the parameter an authorised visitor is served the file "+
-			"for in-place viewing whether or not downloads are allowed.")
+			"for in-place viewing whether or not downloads are allowed.\n\n"+
+			"The stream is range-safe, which is what a PDF viewer needs: every answer says "+
+			"`Accept-Ranges: bytes`, a single `Range: bytes=…` is answered 206 with its "+
+			"`Content-Range`, a range that starts past the end is 416, and a malformed or "+
+			"multi-part range is ignored and the whole file is sent.")
 }
 
 // === who manages the data room ===============================================
@@ -423,40 +443,78 @@ func uploadDocument(s *cloud.Service[state], c *zip.Ctx) error {
 	if err != nil {
 		return err
 	}
-	raw := c.Fiber().Body()
-	if len(raw) == 0 {
-		return zip.ErrBadRequest("empty body: send the file bytes as the request body")
+	resp, err := store(c.Context(), s.Log, s.State, org, c.Query("name"), c.Header("Content-Type"), c.Query("numPages"), c.Fiber().Body())
+	if err != nil {
+		return err
 	}
-	if len(raw) > maxUpload {
-		return zip.Errorf(http.StatusRequestEntityTooLarge, "document too large")
-	}
-	name := c.Query("name")
-	if name == "" {
-		name = "document"
-	}
-	ct := c.Header("Content-Type")
-	if ct == "" {
-		ct = "application/octet-stream"
-	}
-	// ONE tenant encoding everywhere: the object-store key prefix uses the SAME
-	// injective, path-safe goja.TenantSegment the per-tenant SQLite filename
-	// does — never the raw org (which could carry a '/' and traverse the key
-	// namespace, and would drift from the DB's encoding).
+	c.SetHeader("Content-Type", "application/json")
+	return c.Bytes(resp.Status, resp.Body)
+}
+
+// blobKey is the object-store key of a new file in org's own prefix. The prefix is
+// the SAME injective, path-safe goja.TenantSegment the per-tenant store's name
+// uses — never the raw org, which could carry a '/' and traverse the key namespace
+// and would drift from the store's own encoding. The rest is 128 random bits, so
+// no two files share a key.
+func blobKey(org string) (string, error) {
 	rk, err := randKey()
 	if err != nil {
-		s.Log.Error("dataroom: crypto/rand unavailable", "err", err)
-		return zip.Errorf(http.StatusInternalServerError, "storage key generation failed")
+		return "", err
 	}
-	key := "dataroom/" + goja.TenantSegment(org) + "/" + rk
-	if err := s.State.blob.Put(c.Context(), key, raw); err != nil {
-		s.Log.Error("dataroom storage put failed", "err", err)
-		return zip.Errorf(http.StatusBadGateway, "document storage unavailable")
+	return "dataroom/" + goja.TenantSegment(org) + "/" + rk, nil
+}
+
+// store is the one way a file enters the data room, for the upload route and for
+// Ingest alike: check the request, put the bytes on object storage under the org's
+// own key prefix, then record the document row that names the key. Nothing the
+// caller sent is stored before it has been checked, so a refused upload leaves no
+// file behind; and the row is written after the bytes, so a document never exists
+// without its file. If the row cannot be written the bytes are removed again.
+//
+// The answer is the engine's own (status, body) for the new document, or an error
+// that carries the HTTP status of what went wrong before the engine was reached.
+func store(ctx context.Context, log luxlog.Logger, st state, org, name, contentType, pages string, data []byte) (*goja.Response, error) {
+	if len(data) == 0 {
+		return nil, zip.ErrBadRequest("empty body: send the file bytes as the request body")
 	}
-	body := map[string]any{"name": name, "fileKey": key, "contentType": ct, "fileSize": len(raw)}
-	if np := c.Query("numPages"); np != "" {
-		body["numPages"] = np
+	if len(data) > maxUpload {
+		return nil, zip.Errorf(http.StatusRequestEntityTooLarge, "document too large")
 	}
-	return write(s, c, org, "documents.create", nil, nil, body)
+	if name = strings.TrimSpace(name); name == "" {
+		name = "document"
+	}
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	// Text the store cannot hold is refused in the data room's own envelope, as the
+	// engine would refuse it — but here, before the bytes are stored, not after.
+	if err := dialect.Text(name, contentType, pages); err != nil {
+		return nil, refusal(http.StatusBadRequest, err.Error())
+	}
+	key, err := blobKey(org)
+	if err != nil {
+		log.Error("dataroom: crypto/rand unavailable", "err", err)
+		return nil, zip.Errorf(http.StatusInternalServerError, "storage key generation failed")
+	}
+	if err := st.blob.Put(ctx, key, data); err != nil {
+		log.Error("dataroom storage put failed", "err", err)
+		return nil, zip.Errorf(http.StatusBadGateway, "document storage unavailable")
+	}
+	body := map[string]any{"name": name, "fileKey": key, "contentType": contentType, "fileSize": len(data)}
+	if pages != "" {
+		body["numPages"] = pages
+	}
+	resp, err := st.host.Dispatch(ctx, org, goja.BaseRequest{Route: "documents.create", Body: body})
+	if err != nil || resp.Status != http.StatusOK {
+		if delErr := st.blob.Delete(ctx, key); delErr != nil {
+			log.Error("dataroom: stored bytes of a refused document were not removed", "key", key, "err", delErr)
+		}
+	}
+	if err != nil {
+		log.Error("dataroom dispatch failed", "route", "documents.create", "err", err)
+		return nil, zip.Errorf(http.StatusInternalServerError, "dataroom dispatch failed")
+	}
+	return resp, nil
 }
 
 // adminDownload streams a document's bytes to an authenticated owner.
@@ -501,7 +559,12 @@ func viewerDownload(s *cloud.Service[state], c *zip.Ctx) error {
 // reads whatever that console holds. So a document renders in place only when its
 // bytes say picture or PDF; everything else leaves inert, as application/octet-stream
 // under an attachment disposition. nosniff keeps the declared type binding, so a PDF
-// that is also valid markup is still only a PDF.
+// that is also valid markup is still only a PDF. A request that says ?download=1
+// gets the attachment disposition, with the document's name as the filename, for any
+// type.
+//
+// The stream honours a single HTTP Range (and says so with Accept-Ranges), so a PDF
+// viewer can fetch the pages it shows rather than the whole file.
 func streamFile(s *cloud.Service[state], c *zip.Ctx, resp *goja.Response) error {
 	if resp.Status != http.StatusOK {
 		c.SetHeader("Content-Type", "application/json")
@@ -520,13 +583,70 @@ func streamFile(s *cloud.Service[state], c *zip.Ctx, resp *goja.Response) error 
 		return zip.Errorf(http.StatusBadGateway, "document storage unavailable")
 	}
 	c.SetHeader("X-Content-Type-Options", "nosniff")
-	if kind := magic.Type(data); kind != "" {
-		c.SetHeader("Content-Type", kind)
-	} else {
-		c.SetHeader("Content-Type", "application/octet-stream")
+	c.SetHeader("Accept-Ranges", "bytes")
+	from, to, ranged, satisfiable := byteRange(c.Header("Range"), c.Header("If-Range"), len(data))
+	if !satisfiable {
+		c.SetHeader("Content-Range", "bytes */"+strconv.Itoa(len(data)))
+		c.SetHeader("Content-Type", "application/json")
+		return c.Bytes(http.StatusRequestedRangeNotSatisfiable, []byte(`{"error":"range not satisfiable"}`))
+	}
+	kind := magic.Type(data)
+	if kind == "" {
+		kind = "application/octet-stream"
+	}
+	c.SetHeader("Content-Type", kind)
+	if kind == "application/octet-stream" || wantsDownload(c.Query("download")) {
 		c.SetHeader("Content-Disposition", disposition(f.Name))
 	}
+	if ranged {
+		c.SetHeader("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, to-1, len(data)))
+		return c.Bytes(http.StatusPartialContent, data[from:to])
+	}
 	return c.Bytes(http.StatusOK, data)
+}
+
+// byteRange reads a Range header over a body of size bytes and answers the slice
+// [from, to) to send, whether the request was ranged, and whether it can be
+// satisfied. Only a single `bytes=` range is honoured; anything else — no header,
+// another unit, several ranges, a malformed spec, or an If-Range condition this
+// stream has no validator to test — is ignored and the whole body is sent, which
+// RFC 9110 lets a server do. A range that starts at or past the end is the one
+// refusal: 416.
+func byteRange(header, ifRange string, size int) (from, to int, ranged, satisfiable bool) {
+	whole := func() (int, int, bool, bool) { return 0, size, false, true }
+	spec, ok := strings.CutPrefix(strings.TrimSpace(header), "bytes=")
+	if !ok || ifRange != "" || strings.Contains(spec, ",") {
+		return whole()
+	}
+	lo, hi, ok := strings.Cut(spec, "-")
+	if !ok {
+		return whole()
+	}
+	lo, hi = strings.TrimSpace(lo), strings.TrimSpace(hi)
+	if lo == "" { // the last hi bytes
+		n, err := strconv.Atoi(hi)
+		if err != nil || n < 0 {
+			return whole()
+		}
+		if n == 0 || size == 0 {
+			return 0, 0, true, false
+		}
+		return size - min(n, size), size, true, true
+	}
+	first, err := strconv.Atoi(lo)
+	if err != nil || first < 0 {
+		return whole()
+	}
+	last := size - 1
+	if hi != "" {
+		if last, err = strconv.Atoi(hi); err != nil || last < first {
+			return whole()
+		}
+	}
+	if first >= size {
+		return 0, 0, true, false
+	}
+	return first, min(last, size-1) + 1, true, true
 }
 
 // disposition names the download without letting the name reach the wire raw:

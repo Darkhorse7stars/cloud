@@ -874,6 +874,13 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 	return jsonResp(http.StatusOK, map[string]string{"id": pvID})
 }
 
+// wantsDownload reads the ?download= flag: the visitor's intent to save the file
+// rather than view it.
+func wantsDownload(v string) bool {
+	v = strings.ToLower(strings.TrimSpace(v))
+	return v == "1" || v == "true"
+}
+
 func handleViewFile(ctx context.Context, tx *sql.Tx, linkID, documentID string, query map[string]string) (*goja.Response, error) {
 	r, err := scanLink(tx.QueryRowContext(ctx, `SELECT `+linkCols+` FROM link WHERE id = $1 AND is_archived = 0`, linkID))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -894,10 +901,8 @@ func handleViewFile(ctx context.Context, tx *sql.Tx, linkID, documentID string, 
 		return nil, err
 	}
 
-	if dl := strings.ToLower(strings.TrimSpace(query["download"])); dl == "1" || dl == "true" {
-		if r.allowDownload == 0 {
-			return errResp(http.StatusForbidden, "downloads are not permitted for this link")
-		}
+	if wantsDownload(query["download"]) && r.allowDownload == 0 {
+		return errResp(http.StatusForbidden, "downloads are not permitted for this link")
 	}
 
 	// Ensure documentId is reachable through this link.
@@ -1362,4 +1367,12 @@ func jsonResp(status int, v any) (*goja.Response, error) {
 
 func errResp(status int, msg string) (*goja.Response, error) {
 	return jsonResp(status, map[string]string{"error": msg})
+}
+
+// refusal is errResp for a caller that answers with an error rather than a
+// response: the data room's own {"error": …} bytes, carried by the kit the typed
+// ops share, which the group's envelope writes back verbatim.
+func refusal(status int, msg string) *goja.BundleErr {
+	body, _ := json.Marshal(map[string]string{"error": msg})
+	return &goja.BundleErr{Status: status, Body: body, Msg: msg}
 }

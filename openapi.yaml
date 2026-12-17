@@ -126923,9 +126923,9 @@ paths:
       description: |-
         Takes the file ITSELF as the raw request body — not a JSON envelope, not multipart — stores it on the object-storage client, and records the metadata row, answering with the new document. `?name=` names it (default "document"), the request's Content-Type is recorded as the document's mime type, and `?numPages=` is optional. That recorded type is metadata the owner sees; what the file is later SERVED as is read from the bytes.
 
-        Requires a validated principal that is a SuperAdmin or an admin of the org; 401 without one, 403 for a member who is neither. An empty body is 400 and anything over 64 MiB is 413 — a data room holds decks and PDFs, not a media library.
+        Requires a validated principal that is a SuperAdmin or an admin of the org; 401 without one, 403 for a member who is neither. An empty body is 400 and anything over 64 MiB is 413 — a data room holds decks and PDFs, not a media library. A deployment's edge refuses a body over its own limit (16 MiB unless the operator raises it) before this route runs, so that is the ceiling a client meets first. A name or type the store cannot hold (a NUL byte, bytes that are not UTF-8) is 400, answered before anything is stored.
 
-        The storage key is 128 random bits under the tenant's own key prefix, minted before the bytes are written: if the system's randomness is unavailable the upload fails 500 rather than fall back to a predictable key that could overwrite another document's bytes. A storage write that fails is 502 and no metadata row is recorded, so a document never exists without its file.
+        The storage key is 128 random bits under the tenant's own key prefix, minted before the bytes are written: if the system's randomness is unavailable the upload fails 500 rather than fall back to a predictable key that could overwrite another document's bytes. A storage write that fails is 502 and no metadata row is recorded, so a document never exists without its file; and if the row cannot be recorded the stored bytes are removed again. The document row holds the key and the byte count and nothing of the file.
       operationId: post_dataroom_documents
       summary: Upload a document's bytes and record it
       tags:
@@ -126981,6 +126981,8 @@ paths:
         Streams the stored file back under the type read from its BYTES — a raster image or a PDF renders in place, and anything else is served as application/octet-stream with an attachment disposition, so a stored file never executes as markup in this origin. Every response carries nosniff, which keeps the declared type binding.
 
         Requires a validated principal that is a SuperAdmin or an admin of the org; 401 without one, 403 for a member who is neither, and the document is resolved in the caller's own tenant store, so another org's id is a 404. This is the OWNER's path and applies no link gate at all — the per-link password, email and download controls live on the viewer surface, not here. Bytes that cannot be fetched from object storage are 502, never a truncated or empty file.
+
+        A single `Range: bytes=…` is honoured (206 with Content-Range; 416 past the end) and every answer says `Accept-Ranges: bytes`. `?download=1` serves the file as an attachment named for the document.
       operationId: get_dataroom_documents_by_id_file
       parameters:
       - in: path
@@ -127336,7 +127338,7 @@ paths:
 
         No principal and no link: these are the things an org states about itself, so they are served to anyone who asks. The narrowing is in the lookup rather than in a check: the item must be public, must not be retired, and must belong to a centre its owner has published, so an item released only on request is NOT FOUND here rather than refused — the same answer an id that never existed gets, which is what stops this reporting what the released-on-request tier holds.
 
-        Bytes that cannot be fetched from object storage are 502, never a truncated file.
+        Bytes that cannot be fetched from object storage are 502, never a truncated file. A single `Range: bytes=…` is honoured, as on the owner's download.
       operationId: get_dataroom_trust_center_by_slug_file_by_item
       parameters:
       - in: path
@@ -127552,11 +127554,13 @@ paths:
   /v1/dataroom/view/{linkId}/document/{documentId}/file:
     get:
       description: |-
-        Streams a document's bytes to a visitor holding an open viewing session, under the type read from those bytes: a picture or a PDF renders in place, anything else downloads inert.
+        Streams a document's bytes to a visitor holding an open viewing session, under the type read from those bytes: a picture or a PDF renders in place, anything else downloads inert. That served `Content-Type` is the authority on what the file is; the `contentType` in the document list is what the uploader recorded.
 
         No principal: `?viewId=` from the authenticate step is the authorisation and must belong to this link, or the call is 403 — holding the link id alone gets no bytes. The document must be reachable THROUGH this link (a member of the room the link opens, or the single document the link names), so a visitor cannot walk to an unrelated document by guessing an id; anything else is a 404, as is an unknown or archived link. Bytes that cannot be fetched from object storage are 502.
 
-        `?download=1` additionally requires the link's `allowDownload` and is 403 when the owner did not permit it. Read that flag precisely: it gates the DOWNLOAD intent, not access to the bytes — without the parameter an authorised visitor is served the file for in-place viewing whether or not downloads are allowed.
+        `?download=1` additionally requires the link's `allowDownload` and is 403 when the owner did not permit it, and when it is allowed the file comes as an attachment named for the document. Read that flag precisely: it gates the DOWNLOAD intent, not access to the bytes — without the parameter an authorised visitor is served the file for in-place viewing whether or not downloads are allowed.
+
+        The stream is range-safe, which is what a PDF viewer needs: every answer says `Accept-Ranges: bytes`, a single `Range: bytes=…` is answered 206 with its `Content-Range`, a range that starts past the end is 416, and a malformed or multi-part range is ignored and the whole file is sent.
       operationId: get_dataroom_view_by_linkid_document_by_documentid_file
       parameters:
       - in: path

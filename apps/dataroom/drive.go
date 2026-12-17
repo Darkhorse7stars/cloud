@@ -528,11 +528,10 @@ func (o ops) syncOneDriveItem(ctx context.Context, org, roomID string, item gdri
 		}
 	}
 
-	rk, err := randKey()
+	fileKey, err := blobKey(org)
 	if err != nil {
 		return 0, 0, 0, zip.Errorf(http.StatusInternalServerError, "storage key generation failed")
 	}
-	fileKey := "dataroom/" + goja.TenantSegment(org) + "/" + rk
 	if err := o.s.State.blob.Put(ctx, fileKey, data); err != nil {
 		return 0, 0, 0, zip.Errorf(http.StatusBadGateway, "document storage unavailable")
 	}

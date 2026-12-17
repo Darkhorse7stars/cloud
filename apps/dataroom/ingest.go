@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-
-	"hanzo.ai/cloud/goja"
 )
 
 // ingest.go is the in-process ingestion client: it lets a sibling subsystem (Hanzo
@@ -32,32 +30,9 @@ func Ingest(ctx context.Context, org, name, contentType string, data []byte) (st
 	if org == "" {
 		return "", fmt.Errorf("dataroom.Ingest: empty org")
 	}
-	if len(data) == 0 {
-		return "", fmt.Errorf("dataroom.Ingest: empty document")
-	}
-	if len(data) > maxUpload {
-		return "", fmt.Errorf("dataroom.Ingest: document too large")
-	}
-	if name == "" {
-		name = "document"
-	}
-	if contentType == "" {
-		contentType = "application/octet-stream"
-	}
-	rk, err := randKey()
+	resp, err := store(ctx, mounted.Log, mounted.State, org, name, contentType, "", data)
 	if err != nil {
-		return "", fmt.Errorf("dataroom.Ingest: storage key: %w", err)
-	}
-	key := "dataroom/" + goja.TenantSegment(org) + "/" + rk
-	if err := mounted.State.blob.Put(ctx, key, data); err != nil {
-		return "", fmt.Errorf("dataroom.Ingest: blob put: %w", err)
-	}
-	resp, err := mounted.State.host.Dispatch(ctx, org, goja.BaseRequest{
-		Route: "documents.create",
-		Body:  map[string]any{"name": name, "fileKey": key, "contentType": contentType, "fileSize": len(data)},
-	})
-	if err != nil {
-		return "", fmt.Errorf("dataroom.Ingest: dispatch: %w", err)
+		return "", fmt.Errorf("dataroom.Ingest: %w", err)
 	}
 	if resp.Status != http.StatusOK {
 		return "", fmt.Errorf("dataroom.Ingest: documents.create returned %d: %s", resp.Status, string(resp.Body))
