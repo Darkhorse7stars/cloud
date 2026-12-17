@@ -33,7 +33,7 @@ import (
 //     IAM application, carried in the batch's resource as tokenAttr and checked by the
 //     identity boundary's validator; the org of its rows is that token's verified
 //     owner. Any org the sender names is removed first, so it can never name a tenant
-//     it is not proven for. Without a valid token the batch is unproven.
+//     it is not proven for. A batch without a valid token is refused.
 //
 // The receivers are the o11y library's and report no peer, so each kind has its own
 // receiver on a private socket, and a relay in front of it decides which connections
@@ -152,10 +152,11 @@ func (s sender) standing(res map[string]string, attrs []map[string]any, id Ident
 // watch while the senders are given their tokens: refusal waits for it to stop moving.
 var unproven atomic.Uint64
 
-// admit decides what an unproven batch gets.
+// admit refuses a batch whose sender IAM has not identified.
 func (s sender) admit(proven bool) error {
 	if !proven {
 		unproven.Add(1)
+		return errUnproven
 	}
 	return nil
 }

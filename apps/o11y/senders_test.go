@@ -132,30 +132,20 @@ func TestSenders(t *testing.T) {
 	if len(rows) != 1 || rows[0][0] != "acme" || attrsOf(rows[0])[senderAttr] != "host" {
 		t.Fatalf("a host sender's row: %v", rows)
 	}
-	// A network sender with no token that names an org is not believed: the row is the
-	// platform's, nothing in it names the tenant it claimed, and it is counted.
+	// A network sender with no token is refused, whatever org it names, and counted.
 	emit(t, r.tcp, "stranger", "victim", "")
-	rows = r.wait(t, 2)
-	a := attrsOf(rows[1])
-	if rows[1][0] != platformOrg || a["hanzo.org"] != "" || a["gen_ai.hanzo.org_id"] != platformOrg || a[senderAttr] != "network" {
-		t.Fatalf("a forged org over TCP became %v %v", rows[1][0], a)
-	}
-	if unproven.Load() != before+1 {
-		t.Fatalf("the unproven batch was not counted")
-	}
-	// A token IAM does not know proves nothing either.
 	emit(t, r.tcp, "forger", "victim", "made-up")
-	rows = r.wait(t, 3)
-	if rows[2][0] != platformOrg {
-		t.Fatalf("a made-up token named %v", rows[2][0])
+	time.Sleep(300 * time.Millisecond)
+	if rows := r.wait(t, 0); len(rows) != 1 || unproven.Load() != before+2 {
+		t.Fatalf("an unidentified sender wrote: %v (counted %d)", rows, unproven.Load()-before)
 	}
 	// The node agent's token makes its rows the platform's own, and another cluster's
 	// its own org, whatever either states in the batch; the token itself is not stored.
 	emit(t, r.tcp, "otel-agent", "victim", "agent-token")
 	emit(t, r.tcp, "other-cluster", "", "lux-agent-token")
-	rows = r.wait(t, 5)
-	if rows[3][0] != "hanzo" || rows[4][0] != "lux" {
-		t.Fatalf("proven network rows: %v %v", rows[3][0], rows[4][0])
+	rows = r.wait(t, 3)
+	if rows[1][0] != "hanzo" || rows[2][0] != "lux" {
+		t.Fatalf("proven network rows: %v %v", rows[1][0], rows[2][0])
 	}
 	for _, row := range rows {
 		if attrsOf(row)[tokenAttr] != "" {
