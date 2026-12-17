@@ -906,8 +906,11 @@ func (k *k8sClient) launchBuildJobForTier(ctx context.Context, l lane, tier buil
 	if err != nil {
 		return "", err
 	}
-	job := k.buildJobSpec(l, jobName, buildID, org, a.Slug, pushSecret, image, command, defaultArch,
-		solveSecrets(l, buildCtx, l == estate && githubRead(ctx, org, cleanURL, cleanRef)))
+	secrets := solveSecrets(l, buildCtx, l == estate && githubRead(ctx, org, cleanURL, cleanRef))
+	if err := bindIdentity(ctx, secrets); err != nil {
+		return "", err
+	}
+	job := k.buildJobSpec(l, jobName, buildID, org, a.Slug, pushSecret, image, command, defaultArch, secrets)
 	applyBuildTierBounds(job, tier)
 	if _, err := k.createBuildJob(ctx, job); err != nil {
 		return "", err
@@ -1310,39 +1313,6 @@ func s3CacheEndpoint(ep string) string {
 	return "http://" + ep
 }
 
-// forgeTokenSecret is the Secret (same namespace as the build Jobs) whose `token`
-// key authenticates reads of the fabric's OWN forge. Two lanes present it: the
-// artifact lane's prepare step as GIT_TOKEN (artifact.go), which clones
-// git.hanzo.ai and nothing else, and the BuildKit git context as GIT_AUTH_TOKEN,
-// for an estate build whose context is the forge (solveSecrets). It reconciles
-// from KMS orgs/hanzo/deploy/FORGE_TOKEN@prod — universe
-// infra/k8s/hanzo-build/forge-token-kmssecret.yaml.
-//
-// NAMED FOR THE HOST IT AUTHENTICATES TO. git.hanzo.ai and github.com both speak
-// git and take different credentials, so a name saying only "git" leaves the two
-// interchangeable, and the forge answers a credential it does not know by asking
-// for a username — which reads as no credential rather than the wrong one. A
-// foreign host in the allowlist serves anonymously what it serves anonymously and
-// is never challenged for this one.
-//
-// NOT optional, unlike registryTokenSecret below. REQUIRE_SIGNIN_VIEW is on, so
-// the forge refuses an anonymous fetch even of a public repo, and the fabric
-// builds its own repositories. A required mount stops the pod on the Secret and
-// the key it wanted; an optional one starts it and leaves the absence to surface
-// as a clone asking for a username.
-const forgeTokenSecret = "forge-token"
-
-// registryTokenSecret is the Secret (same namespace as the build Jobs) whose
-// `token` key reads the fabric's own package registry — git.hanzo.ai serves npm
-// and Go modules, and REQUIRE_SIGNIN_VIEW gates them, so an anonymous install
-// 401s even against a public repo's packages. Kept apart from forgeTokenSecret
-// because the two authenticate to different SERVICES on that host and rotate on
-// their own schedules; folding them into one credential is how a package read
-// starts depending on a git-fetch rotation. Optional, and here that is real
-// rather than residual: a build with no package credential installs from public
-// registries exactly as before, which is a working build, not a silent one.
-const registryTokenSecret = "forge-registry-token"
-
 // githubReadSecret is the Secret (same namespace as the build Jobs) whose
 // `gh_token` key reads private GitHub repositories — the C++ and GPU sources
 // under lux-cpp and lux-gpu that the forge does not mirror and that a Lux or Zoo
@@ -1444,10 +1414,16 @@ func githubTrusts(ctx context.Context, org, owner, name, ref string) bool {
 // perBuild marks a credential minted for ONE build and held in a Secret that
 // build's Job owns (checkoutSecret). It is the only kind a customer's solve is
 // handed (buildJobSpec).
+//
+// identity marks the build's own IAM token instead of a Secret: minted in the
+// Job by the factory-identity init container (factory_identity.go), bound to the
+// forge, and declared to the solve from its tmpfs file. Only an estate solve is
+// handed one.
 type solveSecret struct {
 	id, secret, key string
 	optional        bool
 	perBuild        bool
+	identity        bool
 }
 
 // handSecret declares s to the solve (`--secret id=<id>,env=<env>`) and sources
@@ -1476,19 +1452,14 @@ func (s solveSecret) env() string {
 
 var (
 	// forgeRead opens the forge's repositories to the git context: buildkit's
-	// gitsource presents GIT_AUTH_TOKEN as the HTTPS credential. Required, for
-	// the reason stated on forgeTokenSecret.
-	forgeRead = solveSecret{id: "GIT_AUTH_TOKEN", secret: forgeTokenSecret, key: "token"}
+	// gitsource presents GIT_AUTH_TOKEN as the HTTPS credential. The forge serves
+	// nothing anonymously, and the fabric builds its own repositories.
+	forgeRead = solveSecret{id: "GIT_AUTH_TOKEN", identity: true}
 
-	// Both names carry the same KMS-backed value; no second credential exists.
-
-	// registryRead reads the fabric's own package registry, for a build that
-	// installs the estate's npm or Go packages. Optional in the strong sense:
-	// buildkit's secretsprovider skips its stat when `env` is named and answers a
-	// missing variable with an EMPTY secret rather than an error (v0.16.0 store.go
-	// NewStore/GetSecret), so a build with no Secret behind it installs from
-	// public registries.
-	registryRead = solveSecret{id: "REGISTRY_TOKEN", secret: registryTokenSecret, key: "token", optional: true}
+	// registryRead reads the fabric's own package registry (npm and Go modules
+	// on the forge), for a build that installs the estate's packages. The same
+	// token as forgeRead, under the id the Dockerfiles mount.
+	registryRead = solveSecret{id: "REGISTRY_TOKEN", identity: true}
 
 	// githubSource reads the private GitHub sources githubReadRepos names.
 	githubSource = solveSecret{id: "GH_READ_TOKEN", secret: githubReadSecret, key: "gh_token", optional: true}
@@ -1570,8 +1541,8 @@ func laneOf(org string, staff bool) lane {
 // buildkit treats an empty per-host token as absent and falls back to the
 // forge's. The only anonymous fetch is one with no credential declared at all.
 //
-// The package-registry credential is separate from the git one because they
-// authenticate to different services on the forge and rotate independently.
+// Both forge credentials are the build's own IAM token (factory_identity.go),
+// read-only and bound to the forge's audience; nothing is read from a Secret.
 //
 // GH_READ_TOKEN and its checkout twin have their own admission besides, by org,
 // repository and ref (githubRead), and only estate orgs appear in githubReadRepos.
@@ -1853,16 +1824,17 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 	c["volumeMounts"] = append([]any{registryMount()}, c["volumeMounts"].([]any)...)
 	pod["volumes"] = append([]any{registryVolume(pushSecret)}, pod["volumes"].([]any)...)
 	// Each fabric credential the build was handed (solveSecrets): declared to the
-	// solve and sourced from the Job env, both from the one value. A credential
-	// not in the list is in neither, so its Secret is never referenced by this Job.
-	// The value only ever arrives by secretKeyRef — never argv, never a build-arg.
-	if nativeFactoryBuilds() && l == estate {
+	// solve and sourced from the one place it lives, the build token's tmpfs file
+	// (identity) or the Job env by secretKeyRef. A credential not in the list is in
+	// neither, so its Secret is never referenced by this Job. The value never
+	// arrives by argv or a build-arg.
+	if carriesIdentity(secrets) {
 		addFactoryIdentity(pod)
 		c["volumeMounts"] = append(c["volumeMounts"].([]any), factoryIdentityMount(true))
 	}
 	declared := slices.Clone(command)
 	for _, s := range secrets {
-		if nativeFactoryBuilds() && l == estate && factoryIdentitySecret(s) {
+		if s.identity {
 			declared = append(declared, "--secret", "id="+s.id+",src="+factoryTokenPath)
 			continue
 		}
@@ -2185,6 +2157,9 @@ func (k *k8sClient) launchBuild(ctx context.Context, l lane, tier buildTier, org
 	}
 	if builder != "" {
 		command, arch = onBuilder(command, builder, k.buildNS), ""
+	}
+	if err := bindIdentity(ctx, secrets); err != nil {
+		return "", err
 	}
 	job := k.buildJobSpec(l, jobName, buildID, org, "runner", pushSecret, push, command, arch, secrets)
 	applyBuildTierBounds(job, tier)

@@ -82,9 +82,9 @@ type Source struct {
 	// HTTPClient is optional transport configuration (e.g. a private CA).
 	HTTPClient *http.Client
 	// WorkloadToken overrides the native projected-identity exchange for an
-	// embedded host. It is asked for [Scope], for the forge's origin as the
-	// resource (the token's `aud`), and must refuse a token IAM did not grant every
-	// scope of, as [secret.WorkloadToken] does.
+	// embedded host. It is asked for [Scope], for the audience the forge names
+	// ([Discover]) as the resource (the token's `aud`), and must refuse a token
+	// IAM did not grant every scope of, as [secret.WorkloadToken] does.
 	WorkloadToken func(ctx context.Context, scope, resource string) (*oauth2.Token, error)
 	window        time.Duration
 

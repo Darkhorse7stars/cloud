@@ -263,13 +263,13 @@ func TestEveryJobEmptyDirIsCapped(t *testing.T) {
 
 // The fabric's own package registry sits behind the forge's REQUIRE_SIGNIN_VIEW,
 // so an anonymous `npm ci` for an @hanzoteam/* dependency 401s even though the
-// repo is public. An estate build therefore carries a registry credential —
-// separate from GIT_AUTH_TOKEN, which authenticates a git fetch and rotates on its
-// own schedule. They differ in whether the mount is optional, and that difference
-// is the point: one has a working degraded mode and the other has none.
-func TestBuildCarriesAPackageRegistryCredentialApartFromTheForgeOne(t *testing.T) {
+// repo is public. An estate build reads both the git context and the registry
+// with the build's own IAM token, from its tmpfs file: no Secret holds a forge
+// credential, so none is sourced into the solve's environment.
+func TestAnEstateSolveReadsTheForgeWithTheBuildIdentityAlone(t *testing.T) {
 	forgeHost = "git.hanzo.ai"
 	t.Cleanup(func() { forgeHost = "" })
+	holdAudience(t, "https://git.hanzo.ai")
 	k := fakeK8s()
 	secrets := solveSecrets(estate, "https://git.hanzo.ai/hanzoai/app.git#main", false)
 	job := k.buildJobSpec(estate, "pf-runner-t", "bld_t", "hanzo", "runner", "push-hanzoai", "", []any{"buildctl-daemonless.sh"}, defaultArch, secrets)
@@ -278,48 +278,11 @@ func TestBuildCarriesAPackageRegistryCredentialApartFromTheForgeOne(t *testing.T
 		t.Fatalf("no containers: %v", err)
 	}
 	env, _ := cs[0].(map[string]any)["env"].([]any)
-
-	from := map[string]string{}
-	optional := map[string]bool{}
 	for _, e := range env {
-		m, ok := e.(map[string]any)
-		if !ok {
-			continue
+		m, _ := e.(map[string]any)
+		if name := m["name"]; name == "REGISTRY_TOKEN" || name == "GIT_AUTH_TOKEN" {
+			t.Fatalf("%v is sourced into the solve's environment: %v", name, m)
 		}
-		vf, ok := m["valueFrom"].(map[string]any)
-		if !ok {
-			continue
-		}
-		skr, ok := vf["secretKeyRef"].(map[string]any)
-		if !ok {
-			continue
-		}
-		name, _ := m["name"].(string)
-		from[name], _ = skr["name"].(string)
-		optional[name], _ = skr["optional"].(bool)
-	}
-
-	if from["REGISTRY_TOKEN"] != registryTokenSecret {
-		t.Fatalf("REGISTRY_TOKEN comes from %q, want %q", from["REGISTRY_TOKEN"], registryTokenSecret)
-	}
-	if from["GIT_AUTH_TOKEN"] != forgeTokenSecret {
-		t.Fatalf("GIT_AUTH_TOKEN comes from %q, want %q", from["GIT_AUTH_TOKEN"], forgeTokenSecret)
-	}
-	if registryTokenSecret == forgeTokenSecret {
-		t.Fatal("the two credentials share one Secret; a package read now depends on a git-fetch rotation")
-	}
-
-	// A package credential is optional because losing it DEGRADES — the build
-	// installs from public registries. A forge credential is not, because losing
-	// it does not degrade anything: the forge serves nothing anonymously, so the
-	// build fetches no source and says only that it wanted a username. Optional
-	// there buys a fetch that cannot work in exchange for the kubelet's error
-	// naming the Secret and the key.
-	if !optional["REGISTRY_TOKEN"] {
-		t.Error("REGISTRY_TOKEN must stay optional; without the Secret a build should install from public registries, not fail to schedule")
-	}
-	if optional["GIT_AUTH_TOKEN"] {
-		t.Error("GIT_AUTH_TOKEN must not be optional; an absent forge credential has to name itself at the pod, not surface as a clone asking for a username")
 	}
 }
 
@@ -328,6 +291,7 @@ func TestBuildCarriesAPackageRegistryCredentialApartFromTheForgeOne(t *testing.T
 func TestTheRegistryCredentialReachesTheSolve(t *testing.T) {
 	forgeHost = "git.hanzo.ai"
 	t.Cleanup(func() { forgeHost = "" })
+	holdAudience(t, "https://git.hanzo.ai")
 	const buildCtx = "https://git.hanzo.ai/hanzoai/app.git#main"
 	job := fakeK8s().buildJobSpec(estate, "pf-runner-t", "bld_t", "hanzo", "runner", "push-hanzoai", "",
 		buildFrontendCmd(estate, buildCtx, "Dockerfile", "ghcr.io/hanzoai/app:1"), defaultArch, solveSecrets(estate, buildCtx, false))
@@ -336,7 +300,7 @@ func TestTheRegistryCredentialReachesTheSolve(t *testing.T) {
 		s, _ := a.(string)
 		joined += s + " "
 	}
-	for _, want := range []string{"id=REGISTRY_TOKEN,env=REGISTRY_TOKEN", "id=GIT_AUTH_TOKEN,env=GIT_AUTH_TOKEN"} {
+	for _, want := range []string{"id=REGISTRY_TOKEN,src=" + factoryTokenPath, "id=GIT_AUTH_TOKEN,src=" + factoryTokenPath} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("the solve never receives %q, so no Dockerfile can mount it", want)
 		}

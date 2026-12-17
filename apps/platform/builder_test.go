@@ -111,7 +111,7 @@ func TestTheReleaseIsSolvedOnItsBuilder(t *testing.T) {
 			}
 		}
 		for _, kept := range []string{"--frontend=dockerfile.v0", "context=https://git.hanzo.ai/hanzo-inc/cloud.git#0123456789abcdef0123456789abcdef01234567",
-			"build-arg:REVISION=0123456789abcdef0123456789abcdef01234567", "push=true", "--secret id=GIT_AUTH_TOKEN,env=GIT_AUTH_TOKEN"} {
+			"build-arg:REVISION=0123456789abcdef0123456789abcdef01234567", "push=true", "--secret id=GIT_AUTH_TOKEN,src=" + factoryTokenPath} {
 			if !strings.Contains(cmd, kept) {
 				t.Errorf("the solve lost %q: %s", kept, cmd)
 			}

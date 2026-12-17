@@ -231,11 +231,12 @@ func TestBuildKitAndArtifactPodHardening(t *testing.T) {
 
 	t.Run("estate buildkit with native IAM factory-identity initContainer", func(t *testing.T) {
 		t.Setenv(buildRuntimeEnv, "")
-		t.Setenv("CLOUD_FACTORY_BUILD_AUTH", "iam")
-		t.Setenv("CLOUD_FACTORY_TOKEN_IMAGE", "ghcr.io/hanzoai/factory-token:5@sha256:"+strings.Repeat("a", 64))
 		k := fakeK8s()
 		job := k.buildJobSpec(estate, "pf-runner-iam", "bld_iam", "hanzo", "runner", "push-hanzoai", "",
-			[]any{"buildctl-daemonless.sh", "build"}, defaultArch, nil)
+			[]any{"buildctl-daemonless.sh", "build"}, defaultArch, []solveSecret{forgeRead, registryRead})
+		if inits, _ := podSpec(job.Object)["initContainers"].([]any); len(inits) == 0 || inits[0].(map[string]any)["name"] != "factory-identity" {
+			t.Fatal("an estate build handed the forge carries no factory-identity init container")
+		}
 		assertHardenedPod(t, "estate-buildkit-iam", job, microVMRuntime, "buildkit")
 		// Ensure projected SA token volume is mounted ONLY in factory-identity, NEVER in buildkit.
 		buildCtr := podSpec(job.Object)["containers"].([]any)[0].(map[string]any)

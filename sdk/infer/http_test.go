@@ -227,6 +227,11 @@ func TestAIHTTP_M2M(t *testing.T) {
 			if r.PostFormValue("client_id") != "hanzo-cloud" || r.PostFormValue("client_secret") != "s3cr3t" {
 				t.Errorf("creds not in form body: id=%q", r.PostFormValue("client_id"))
 			}
+			// A scope-less grant is answered with the application's whole declared
+			// list, the forge's write:admin included (iam.MachineScope).
+			if r.PostFormValue("scope") != "openid" {
+				t.Errorf("scope: got %q want openid", r.PostFormValue("scope"))
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"access_token":"` + minted + `","token_type":"Bearer","expires_in":3600}`))
 		case "/chat/completions":

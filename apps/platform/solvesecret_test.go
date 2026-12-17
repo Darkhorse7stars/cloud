@@ -2,7 +2,9 @@ package platform
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,12 +19,10 @@ import (
 // handed none of them: not the `--secret` declaration, and not the env var or
 // Secret reference behind it.
 
-// fabricSecrets are the Secrets in the build namespace that hold the estate's
-// forge credentials, keyed by the build-secret id each would be declared as.
-var fabricSecrets = map[string]string{
-	"GIT_AUTH_TOKEN": "forge-token",
-	"REGISTRY_TOKEN": "forge-registry-token",
-}
+// fabricIDs are the build-secret ids the estate's forge credential is declared
+// as. Both are the build's own IAM token, read from factoryTokenPath; no Secret
+// holds a forge credential.
+var fabricIDs = []string{"GIT_AUTH_TOKEN", "REGISTRY_TOKEN"}
 
 // handed reads one build Job's solve — the container that runs buildctl, an
 // init container on a customer Job: the build-secret ids its argv declares, and,
@@ -73,35 +73,33 @@ func job(t *testing.T, k *k8sClient, name string) *unstructured.Unstructured {
 }
 
 // noFabricSecret fails when the Job declares, or holds in its env, any of the
-// estate's forge credentials.
+// estate's forge credentials, or carries the build identity that mints them.
 func noFabricSecret(t *testing.T, what string, j *unstructured.Unstructured) {
 	t.Helper()
 	declared, env := handed(t, j)
-	for id, secret := range fabricSecrets {
+	for _, id := range fabricIDs {
 		if declared[id] {
 			t.Errorf("%s: the solve declares %s, so a RUN --mount=type=secret,id=%s step reads it", what, id, id)
 		}
 		if _, ok := env[id]; ok {
 			t.Errorf("%s: the Job's env carries %s (from Secret %q)", what, id, env[id])
 		}
-		for name, from := range env {
-			if from == secret {
-				t.Errorf("%s: env %s reads Secret %q", what, name, secret)
-			}
-		}
+	}
+	if raw, _ := json.Marshal(j.Object); strings.Contains(string(raw), "factory-identity") {
+		t.Errorf("%s: the Job carries the build identity", what)
 	}
 }
 
-// hasSecret fails unless the Job both declares id to the solve and sources it
-// from secret.
+// hasSecret fails unless the Job declares id to the solve from the build's own
+// token file, and sources it from no Secret.
 func hasSecret(t *testing.T, what string, j *unstructured.Unstructured, id string) {
 	t.Helper()
-	declared, env := handed(t, j)
-	if !declared[id] {
-		t.Errorf("%s: the solve does not declare %s", what, id)
+	c, _ := solverOf(t, j)
+	if want := "id=" + id + ",src=" + factoryTokenPath; !slices.Contains(argvOf(c), want) {
+		t.Errorf("%s: the solve does not declare %s", what, want)
 	}
-	if env[id] != fabricSecrets[id] {
-		t.Errorf("%s: env %s comes from %q, want Secret %q", what, id, env[id], fabricSecrets[id])
+	if _, env := handed(t, j); env[id] != "" {
+		t.Errorf("%s: env %s comes from Secret %q", what, id, env[id])
 	}
 }
 

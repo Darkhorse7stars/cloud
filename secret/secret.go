@@ -165,6 +165,17 @@ func login(ctx context.Context, assertion string) (string, error) {
 	return token.AccessToken, nil
 }
 
+// Projected reports whether this process holds a projected workload assertion:
+// nil when it does, an error wrapping fs.ErrNotExist when it has none (a process
+// outside a pod). A caller asks before doing work that only an identity makes
+// worth doing.
+func Projected() error {
+	if _, err := os.Stat(env.Or(tokenVar, tokenFile)); err != nil {
+		return fmt.Errorf("secret: read workload assertion: %w", err)
+	}
+	return nil
+}
+
 // WorkloadToken exchanges this pod's projected assertion using the native IAM
 // grant, asking for scope (RFC 6749 §3.3; empty asks for none) and naming the
 // resource server the token is for (RFC 8707; IAM makes it the token's `aud`, and

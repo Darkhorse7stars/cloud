@@ -235,18 +235,6 @@ func origin(host string) (*url.URL, error) {
 	return &url.URL{Scheme: u.Scheme, Host: u.Host}, nil
 }
 
-// Resource is the deployment's forge as an RFC 8707 resource indicator: its
-// origin, which IAM writes as the `aud` of a token minted for it. Every token this
-// deployment mints for the forge names it, the client's own ([Source]) and a
-// build's. "" when the forge's host is not one [New] accepts.
-func Resource(domain string) string {
-	u, err := origin(Host(domain))
-	if err != nil {
-		return ""
-	}
-	return u.String()
-}
-
 // Reuse points c at prev's read caches, so REFRESHING THE MACHINE CREDENTIAL
 // does not throw away a warm repository list.
 //

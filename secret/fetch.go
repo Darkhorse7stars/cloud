@@ -107,12 +107,14 @@ func fetch(ctx context.Context, args []string) error {
 // container via tmpfs. The projected assertion stays mounted only in the init
 // container.
 //
-//	cloud secret token --out <file> --scope "<scope> [<scope> …]" [--resource <origin>]
+//	cloud secret token --out <file> --scope "<scope> [<scope> …]" --resource <origin>
 //
-// --scope is required: a token handed to another container states what it is for,
-// and IAM must grant every scope named (WorkloadToken) or no file is written.
-// --resource names the server the token is presented to (RFC 8707), which IAM
-// writes as its `aud`; it must be an absolute https origin (http only on loopback).
+// Both are required: a token handed to another container states what it is for
+// and whom. IAM must grant every scope named (WorkloadToken) or no file is
+// written. --resource names the server the token is presented to (RFC 8707),
+// which IAM writes as its `aud`; it must be an absolute https origin (http only on
+// loopback). Without it IAM would address the token to the client itself, which
+// binds it to no server.
 func writeToken(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("cloud secret token", flag.ContinueOnError)
 	out := flags.String("out", "", "token file on a memory-backed emptyDir")
@@ -127,7 +129,7 @@ func writeToken(ctx context.Context, args []string) error {
 	if strings.TrimSpace(*scope) == "" {
 		return errors.New("cloud secret token: --scope is required")
 	}
-	if *resource != "" && !origin(*resource) {
+	if !origin(*resource) {
 		return fmt.Errorf("cloud secret token: --resource %q is not an https origin", *resource)
 	}
 	token, err := WorkloadToken(ctx, *scope, *resource)

@@ -2,13 +2,16 @@
 // through this process's own IAM workload identity, with no stored credential.
 //
 // One server plays both parts. It answers IAM's workload grant (RFC 7523) at
-// /v1/iam/oauth/token, minting [Token] for the projected assertion it wrote and
-// granting the scope asked, and the forge's /v1/identity-authority naming its own
-// URL as the issuer. Every other request reaches the test's handler, which sees
-// the forge calls alone.
+// /v1/iam/oauth/token, granting the scope asked, and the forge's anonymous
+// /v1/identity-authority naming its own URL as the issuer and an audience. Like
+// the forge it plays, it accepts only a token minted for that audience: IAM mints
+// [Token] when the grant names it as the resource and [Misaddressed] otherwise,
+// and every request carrying [Misaddressed] is refused 401. Every other request
+// reaches the test's handler, which sees the forge calls alone.
 package forgetest
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -17,22 +20,32 @@ import (
 	"testing"
 )
 
-// Token is the JWT the stand's IAM mints for this process: the credential every
-// forge call presents.
+// Token is the JWT the stand's IAM mints for this process when it asks for the
+// forge's audience: the credential every forge call presents.
 const Token = "eyForge.e30.workload"
 
 // Bearer is the Authorization header every forge call carries.
 const Bearer = "Bearer " + Token
 
+// Misaddressed is the JWT the stand's IAM mints for any other resource, none
+// included. The forge refuses it.
+const Misaddressed = "eyElsewhere.e30.workload"
+
 const assertion = "projected.assertion"
 
-// Serve starts h as the forge and points this process's workload identity at it
-// for the test (HANZO_SA_TOKEN, HANZO_IAM_URL, HANZO_IAM_ISSUER). Which forge a
-// client dials is still the test's to say: CLOUD_FACTORY_HOST or a Source's Host.
-func Serve(t testing.TB, h http.Handler) *httptest.Server {
+// Serve starts h as the forge, advertising its own URL as its audience, and points
+// this process's workload identity at it for the test (HANZO_SA_TOKEN,
+// HANZO_IAM_URL, HANZO_IAM_ISSUER). Which forge a client dials is still the
+// test's to say: CLOUD_FACTORY_HOST or a Source's Host.
+func Serve(t testing.TB, h http.Handler) *httptest.Server { return ServeAs(t, "", h) }
+
+// ServeAs is Serve for a forge whose ROOT_URL is audience rather than the address
+// that reaches it; "" is the server's own URL.
+func ServeAs(t testing.TB, audience string, h http.Handler) *httptest.Server {
 	t.Helper()
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		aud := cmp.Or(audience, srv.URL)
 		switch r.URL.Path {
 		case "/v1/iam/oauth/token":
 			_ = r.ParseForm()
@@ -40,17 +53,25 @@ func Serve(t testing.TB, h http.Handler) *httptest.Server {
 				http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
 				return
 			}
+			token := Misaddressed
+			if r.Form.Get("resource") == aud {
+				token = Token
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"access_token": Token, "token_type": "Bearer", "expires_in": 3600, "scope": r.Form.Get("scope"),
+				"access_token": token, "token_type": "Bearer", "expires_in": 3600, "scope": r.Form.Get("scope"),
 			})
 		case "/v1/identity-authority":
-			if r.Header.Get("Authorization") != Bearer {
-				http.Error(w, `{"message":"Only signed in user is allowed to call APIs."}`, http.StatusForbidden)
+			if r.Header.Get("Authorization") != "" {
+				http.Error(w, `{"message":"discovery is asked before any token exists"}`, http.StatusBadRequest)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(map[string]string{"authority": "hanzo-iam", "issuer": srv.URL})
+			_ = json.NewEncoder(w).Encode(map[string]string{"authority": "hanzo-iam", "issuer": srv.URL, "audience": aud})
 		default:
+			if r.Header.Get("Authorization") == "Bearer "+Misaddressed {
+				http.Error(w, `{"message":"token audience is not this forge"}`, http.StatusUnauthorized)
+				return
+			}
 			h.ServeHTTP(w, r)
 		}
 	}))
