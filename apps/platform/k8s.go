@@ -1865,12 +1865,15 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 		declared = handSecret(c, declared, s)
 	}
 	// The object-store cache credential (artifact-s3) is the object store's ADMIN
-	// key, and buildkitd runs with processSandboxOff, so a RUN step can read its
-	// environment. It is available only to an ESTATE build, whose Dockerfile is the
-	// fabric's own. The credential is optional (absent ⇒ a cache miss, never a
-	// failed build), and the S3 cache backend is selected by
-	// BUILD_CACHE_S3_ENDPOINT (cacheArgs). The scoped fix is a bucket-read-only
-	// key; until one exists, no admin key rides in a customer pod.
+	// key, in buildkitd's environment. A RUN step cannot read it: buildkitd holds
+	// capabilities a RUN step lacks, so the kernel refuses the step its
+	// /proc/<pid>/environ and root (EPERM, probed). It is available only to an
+	// ESTATE build, whose Dockerfile is the fabric's own, so an escape into
+	// buildkitd from a customer's solve finds no admin key. The credential is
+	// optional (absent ⇒ a cache miss, never a failed build), and the S3 cache
+	// backend is selected by BUILD_CACHE_S3_ENDPOINT (cacheArgs). The scoped fix
+	// is a bucket-read-only key; until one exists, no admin key rides in a
+	// customer pod.
 	c["env"] = append(c["env"].([]any),
 		map[string]any{"name": "AWS_ACCESS_KEY_ID", "valueFrom": map[string]any{
 			"secretKeyRef": map[string]any{"name": artifactS3Secret, "key": "access-key", "optional": true},

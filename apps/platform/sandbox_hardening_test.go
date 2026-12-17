@@ -449,10 +449,13 @@ func TestRootlessBuildkitOnlyInsideKata(t *testing.T) {
 			if err := microVMOnly(podSpec(off.Object)); err == nil || !strings.Contains(err.Error(), "buildkit") {
 				t.Errorf("rootless buildkit on runc: microVMOnly = %v, want a refusal naming the container", err)
 			}
-			unlabelled := job.DeepCopy()
-			delete(podSpec(unlabelled.Object)["nodeSelector"].(map[string]any), microVMNodeLabel)
-			if err := microVMOnly(podSpec(unlabelled.Object)); err == nil {
-				t.Error("rootless buildkit off the kata-labelled nodes: microVMOnly accepted it")
+			// The rule names the class, as the admission policy does: every
+			// RuntimeClass whose handler is Kata. Placement is the class's own
+			// scheduling, which the API server merges into the pod.
+			fc := job.DeepCopy()
+			podSpec(fc.Object)["runtimeClassName"] = "kata-fc"
+			if err := microVMOnly(podSpec(fc.Object)); err != nil {
+				t.Errorf("rootless buildkit under kata-fc: microVMOnly = %v, want admitted", err)
 			}
 			gone := job.DeepCopy()
 			delete(podSpec(gone.Object), "runtimeClassName")
@@ -492,6 +495,38 @@ func TestRootlessBuildkitOnlyInsideKata(t *testing.T) {
 		}
 	})
 
+	t.Run("the microVM relaxes no more than rootlesskit needs", func(t *testing.T) {
+		cases := map[string]func(pod, sc map[string]any){
+			"another capability": func(_, sc map[string]any) {
+				sc["capabilities"].(map[string]any)["add"] = []any{"SETUID", "SETGID", "SYS_ADMIN"}
+			},
+			"drop not ALL": func(_, sc map[string]any) {
+				sc["capabilities"].(map[string]any)["drop"] = []any{"NET_RAW"}
+			},
+			"Localhost seccomp": func(_, sc map[string]any) {
+				sc["seccompProfile"] = map[string]any{"type": "Localhost", "localhostProfile": "allow-all.json"}
+			},
+			"root": func(_, sc map[string]any) { sc["runAsUser"] = int64(0) },
+			"pod-level Unconfined": func(pod, _ map[string]any) {
+				pod["securityContext"].(map[string]any)["seccompProfile"] = map[string]any{"type": "Unconfined"}
+			},
+			"hostNetwork":    func(pod, _ map[string]any) { pod["hostNetwork"] = true },
+			"hostIPC":        func(pod, _ map[string]any) { pod["hostIPC"] = true },
+			"unmasked /proc": func(_, sc map[string]any) { sc["procMount"] = "Unmasked" },
+			"hostPath": func(pod, _ map[string]any) {
+				pod["volumes"] = append(pod["volumes"].([]any), map[string]any{"name": "host", "hostPath": map[string]any{"path": "/"}})
+			},
+		}
+		for name, relax := range cases {
+			job := specs["estate"].DeepCopy()
+			pod := podSpec(job.Object)
+			relax(pod, pod["containers"].([]any)[0].(map[string]any)["securityContext"].(map[string]any))
+			if err := microVMOnly(pod); err == nil {
+				t.Errorf("%s under kata-clh: microVMOnly admitted it", name)
+			}
+		}
+	})
+
 	t.Run("privileged is refused inside kata too", func(t *testing.T) {
 		job := specs["estate"].DeepCopy()
 		c := podSpec(job.Object)["containers"].([]any)[0].(map[string]any)
@@ -503,16 +538,18 @@ func TestRootlessBuildkitOnlyInsideKata(t *testing.T) {
 }
 
 // createBuildJob is the one place a build Job is created, so the refusal holds
-// there: a rootless spec that lost its kata placement creates nothing.
-func TestCreateBuildJobRefusesRootlessOffKata(t *testing.T) {
+// there: it sets the verified class itself, and a spec that reaches the host
+// creates nothing on any class.
+func TestCreateBuildJobRefusesHostReach(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv(buildRuntimeEnv, "")
 	k := fakeK8sRaw(mkRuntimeClass("kata-clh"))
 	job := k.buildJobSpec(estate, "pf-runner-off", "bld_off", "hanzo", "runner", "push-hanzoai", "",
 		[]any{"buildctl-daemonless.sh", "build"}, defaultArch, nil)
-	delete(podSpec(job.Object)["nodeSelector"].(map[string]any), microVMNodeLabel)
-	if _, err := k.createBuildJob(ctx, job); err == nil || !strings.Contains(err.Error(), microVMRuntime) {
-		t.Fatalf("createBuildJob = %v, want a refusal naming %s", err, microVMRuntime)
+	pod := podSpec(job.Object)
+	pod["volumes"] = append(pod["volumes"].([]any), map[string]any{"name": "host", "hostPath": map[string]any{"path": "/"}})
+	if _, err := k.createBuildJob(ctx, job); err == nil || !strings.Contains(err.Error(), "hostPath") {
+		t.Fatalf("createBuildJob = %v, want a refusal naming the hostPath", err)
 	}
 	for _, a := range k.dyn.(*dynamicfake.FakeDynamicClient).Actions() {
 		if a.GetVerb() == "create" {
