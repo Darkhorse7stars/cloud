@@ -514,8 +514,9 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 			return err
 		}
 		annotations[archAnnotation] = pick.arch
-		// The request is what the workload used before and the limit what the
-		// namespace and the node allow (capacity.go size).
+		// The CPU request is what the workload used before and its limit what the
+		// namespace and the node allow; the memory request is the limit, the
+		// microVM's whole size (capacity.go size).
 		container["resources"] = pick.shape.resources()
 		if register != nil {
 			register["resources"] = registerShape(v.bounds).resources()
@@ -557,6 +558,7 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 			"workload", work, "node", pick.node, "arch", pick.arch, "accelerator", nd.accel, "priority", priority,
 			"cpu", milli(pick.shape.req.cpu), "memory", binary(pick.shape.req.mem),
 			"cpu_limit", milli(pick.shape.lim.cpu), "memory_limit", binary(pick.shape.lim.mem),
+			"memory_max", binary(pick.shape.lim.mem+v.runtime.overhead.mem),
 			"sized_by_runs", pick.runs, "score", fmt.Sprintf("%.3f", pick.score), "metrics", v.metrics,
 			"limit_clamped_by", pick.clamped)
 		return nil

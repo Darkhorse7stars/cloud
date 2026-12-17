@@ -46,6 +46,7 @@ import (
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/secret"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 const (
@@ -106,6 +107,8 @@ var (
 	// forgeAbsentUntil is when, in Unix nanoseconds, a drain next asks KMS for the
 	// forge token after finding none.
 	forgeAbsentUntil atomic.Int64
+	// outgrownLog says why each outgrown forge job waits once an hour.
+	outgrownLog = cloud.NewLogLimiter(time.Hour)
 )
 
 // forgeAbsentRecheck is how long the queue leaves the forge alone after this
@@ -126,12 +129,12 @@ func forgeUnconfigured(err error) bool {
 // drain fills the cluster's room for runners from the forge's queue, then from
 // GitHub's failed deliveries, then — when github is set — from GitHub's queue
 // counted against its runners, and answers whether it reconciled GitHub's queue.
-// A full cluster reads none, and while it is full no org's wait lapses (stall):
-// nothing it waits for has been offered. Every pass first hears the waits other
-// processes marked (heard). free counts runners of the baseline size
-// (view.room); each launch is still admitted on its own size. A runner stranded
-// on a node that takes no pod (view.stranded) is deleted first, so its job is
-// placed again.
+// A full cluster reads none, says why — each node's reason and each quota's —
+// and while it is full no org's wait lapses (stall): nothing it waits for has
+// been offered. Every pass first hears the waits other processes marked
+// (heard). free counts runners of the least size (view.room); each launch is
+// still admitted on its own size. A runner stranded on a node that takes no pod
+// (view.stranded) is deleted first, so its job is placed again.
 func drain(s *cloud.Service[state], ctx context.Context, github bool) bool {
 	k := s.State.k8s
 	ns, err := ownNamespace()
@@ -145,9 +148,10 @@ func drain(s *cloud.Service[state], ctx context.Context, github bool) bool {
 	}
 	reapStranded(s, ctx, ns, v)
 	heard(s, ctx)
-	free := v.room(runnerPolicy(ctx))
+	free, why := v.room(runnerPolicy(ctx))
 	if free <= 0 {
 		s.State.demand.stall(time.Now())
+		s.Log.Info("runner queue: no room for a runner; queued jobs wait", "why", why)
 		return false
 	}
 	if now := time.Now(); now.UnixNano() < forgeAbsentUntil.Load() {
@@ -286,6 +290,18 @@ func queued(s *cloud.Service[state], ctx context.Context, fc *forge.Client) int 
 		s.Log.Warn("runner queue: forge queue", "err", err)
 		return 0
 	}
+	// A job whose runner Job is made and not finished has its runner, booting or
+	// registering, and the forge lists it until it registers: asked again, it
+	// would count that runner against its own room and hold its lane. A finished
+	// one is asked again, so a spent runner is reclaimed (IsAlreadyExists).
+	made := map[string]bool{}
+	if ns, err := ownNamespace(); err == nil {
+		if list, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace(ns).List(ctx, metav1.ListOptions{LabelSelector: "hanzo.ai/managed-by=platform,hanzo.ai/runner"}); err == nil {
+			for i := range list.Items {
+				made[list.Items[i].GetName()] = !jobFinished(&list.Items[i])
+			}
+		}
+	}
 	started := 0
 	full := map[string]error{}    // each lane held this pass, by the refusal that holds it
 	spent := map[string]bool{}    // each share refused this pass, by lane
@@ -301,6 +317,9 @@ func queued(s *cloud.Service[state], ctx context.Context, fc *forge.Client) int 
 		arch, err := runnerNode(j.Labels)
 		if err != nil {
 			continue // a macOS or Windows job, which a host takes and a pod cannot
+		}
+		if made[cloud.RunnerName("forge", j.Repo, j.ID, 0)] {
+			continue
 		}
 		lane := runnerLane(need{arch: arch, accel: runnerAccel(j.Labels)})
 		priority := runnerPriority(org, j.Labels)
@@ -350,6 +369,12 @@ func queued(s *cloud.Service[state], ctx context.Context, fc *forge.Client) int 
 		case errors.Is(err, errTooManyRunners), errors.Is(err, errNoNode):
 			full[lane] = err
 			s.Log.Info("runner queue: lane waits", "lane", lane, "repo", repo, "job", j.ID, "err", err)
+		case errors.Is(err, errOutgrown):
+			// Asked every pass, in case a node's room grew; said once an hour.
+			if ok, _ := outgrownLog.Allow(repo + "#" + strconv.FormatInt(j.ID, 10)); ok {
+				s.Log.Warn("runner queue: job outgrows every node of its architecture and stays queued; give a node more room for runners (fewer other pods, more memory, a higher LimitRange max), or its peak governs until it ages out",
+					"repo", repo, "job", j.ID, "ages_out_after", historyAge.String(), "err", err)
+			}
 		case apierrors.IsAlreadyExists(err):
 			// The job has its runner — unless that runner is SPENT. An ephemeral
 			// runner takes whatever task the forge hands it, so the Job named for

@@ -7,11 +7,11 @@ package platform
 // usageInterval; when the pod ends, its mean CPU, peak CPU and peak memory are
 // written to platform_runner_usage under its org, workload and architecture,
 // once, each held to the pod's limits. A runner the kubelet reports OOMKilled is
-// recorded as having peaked at its limit, which a reading every usageInterval
-// would not show, so its next runner's limit grows past it — also when it was
-// killed before its first reading. One replica samples at a time, and records
-// only the runs it saw from their start. A cluster that serves no metrics API
-// records nothing, and every runner asks the baseline.
+// recorded as having peaked at its containers' limit, which a reading every
+// usageInterval would not show, so its next runner's limit grows past it — also
+// when it was killed before its first reading. One replica samples at a time,
+// and records only the runs it saw from their start. A cluster that serves no
+// metrics API records nothing, and every runner asks the baseline.
 //
 // A microVM's guest has the pod's memory limit and the runtime's overhead, and
 // its own kernel may kill the job's process for memory before the pod's cgroup
@@ -146,9 +146,11 @@ type sampled struct {
 	lim, req                  amount // what it may hold (podLimit) and what it asked (podRequest)
 }
 
-// killedAt is the memory limit of a pod whose container the kubelet reports
-// killed for memory — terminated OOMKilled — and 0 for any other pod. Exit 137
-// alone is any SIGKILL: preemption, the Job's deadline, a guest kernel's.
+// killedAt is the memory limit of the containers of a pod whose container the
+// kubelet reports killed for memory — terminated OOMKilled — and 0 for any other
+// pod: the figure a peak is read against (size), not the runtime's overhead
+// beside it. Exit 137 alone is any SIGKILL: preemption, the Job's deadline, a
+// guest kernel's.
 func killedAt(pod map[string]any) int64 {
 	statuses, _, _ := unstructured.NestedSlice(pod, "status", "containerStatuses")
 	for _, st := range statuses {
@@ -156,7 +158,8 @@ func killedAt(pod map[string]any) int64 {
 		for _, state := range []string{"state", "lastState"} {
 			if reason, _, _ := unstructured.NestedString(m, state, "terminated", "reason"); reason == "OOMKilled" {
 				spec, _, _ := unstructured.NestedMap(pod, "spec")
-				return podLimit(spec).mem
+				overhead, _, _ := unstructured.NestedMap(spec, "overhead")
+				return podLimit(spec).sub(read(overhead, 0)).mem
 			}
 		}
 	}
@@ -274,11 +277,12 @@ func (s *Store) recordRun(ctx context.Context, r record, at time.Time) error {
 	return tx.Commit()
 }
 
-// runs is a workload's newest n finished runs on one architecture, newest first.
-func (s *Store) runs(ctx context.Context, org, workload, arch string, n int) ([]run, error) {
+// runs is a workload's newest n finished runs on one architecture that ended
+// at or after since, newest first.
+func (s *Store) runs(ctx context.Context, org, workload, arch string, n int, since time.Time) ([]run, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT cpu, cpu_peak, memory FROM platform_runner_usage WHERE org=$1 AND workload=$2 AND arch=$3 ORDER BY ended_at DESC, pod DESC LIMIT $4`,
-		org, workload, arch, n)
+		`SELECT cpu, cpu_peak, memory FROM platform_runner_usage WHERE org=$1 AND workload=$2 AND arch=$3 AND ended_at >= $4 ORDER BY ended_at DESC, pod DESC LIMIT $5`,
+		org, workload, arch, since.Unix(), n)
 	if err != nil {
 		return nil, fmt.Errorf("runner usage: %w", err)
 	}

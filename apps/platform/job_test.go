@@ -110,9 +110,11 @@ func ciOnly(q *unstructured.Unstructured) *unstructured.Unstructured {
 	return q
 }
 
-// liveQuota is hanzo-ci-quota as hanzo-inc/universe declares it.
+// liveQuota is hanzo-ci-quota with the memory hanzo-inc/universe declares
+// (requests.memory 192Gi, limits.memory 512Gi) and six pods and 24 cores of
+// requests, so the shares bind on pods and cores before memory.
 func liveQuota() *unstructured.Unstructured {
-	return runnerQuota(map[string]any{"pods": "6", "requests.cpu": "24", "requests.memory": "48Gi", "limits.cpu": "128", "limits.memory": "224Gi"})
+	return runnerQuota(map[string]any{"pods": "6", "requests.cpu": "24", "requests.memory": "192Gi", "limits.cpu": "128", "limits.memory": "512Gi"})
 }
 
 // liveLimits is hanzo-default-limits as hanzo-inc/universe declares it.
@@ -302,15 +304,16 @@ func TestLaunchRendersAForgeRunner(t *testing.T) {
 	if res["limits"].(map[string]any)["ephemeral-storage"] == nil {
 		t.Fatal("no ephemeral-storage limit: one runaway job evicts every neighbour")
 	}
-	// The request is what a job uses: CPU p50 1.12 cores, memory p90 1.4Gi.
-	// Under it the scheduler packs runners past the node's cores and all starve;
-	// over it memory fills a node's requests while most of it sits unused.
-	req := res["requests"].(map[string]any)
+	// The CPU request is what a job uses, p50 1.12 cores: under it the scheduler
+	// packs runners past the node's cores and all starve. Memory is not shared by
+	// time: the microVM boots at its limit and holds what its guest touches, so
+	// the request is the limit, and the scheduler and the quota charge all of it.
+	req, lim := res["requests"].(map[string]any), res["limits"].(map[string]any)
 	if cpu := resource.MustParse(req["cpu"].(string)); cpu.MilliValue() < 1500 {
 		t.Fatalf("cpu request %s is below what a job uses", req["cpu"])
 	}
-	if mem := resource.MustParse(req["memory"].(string)); mem.Value() > 1536<<20 {
-		t.Fatalf("memory request %s reserves memory a job does not use", req["memory"])
+	if req["memory"] != lim["memory"] || lim["memory"] != "16Gi" {
+		t.Fatalf("memory request %v, limit %v: want both the baseline, 16Gi", req["memory"], lim["memory"])
 	}
 }
 
@@ -396,9 +399,9 @@ func TestADeployJobOutranksTheOtherRunners(t *testing.T) {
 }
 
 // A runner is sized by what its workload used before, and a workload with no
-// history asks the baseline. Its limit is sized the same way — the microVM boots
-// at it — never below the baseline limit nor below the largest peak the
-// workload reached, and held to the LimitRange's max and the node's allocatable.
+// history asks the baseline. Its memory is one figure, request and limit — the
+// microVM boots at it — the largest peak the workload reached with headroom,
+// never below floorMem, and held to the LimitRange's max and the node's room.
 func TestALaunchIsSizedByItsWorkload(t *testing.T) {
 	ctx := context.Background()
 	release, lint, test := []string{"linux-amd64", "release"}, []string{"linux-amd64", "lint"}, []string{"linux-amd64", "test"}
@@ -419,26 +422,25 @@ func TestALaunchIsSizedByItsWorkload(t *testing.T) {
 		cpuLimit, memLimit string
 	}{
 		// A release build, 11-12.5 cores on average, all 32 at its peak, 20-30Gi: the
-		// p90 of the mean CPU (12.5 cores) and of the peak memory (30Gi), each with 25%
-		// headroom; limits of four and two times those, held to evo's 29 cores and the
-		// LimitRange's 56Gi.
-		{release, []run{{12000, 32000, 20 << 30}, {11000, 32000, 22 << 30}, {12500, 32000, 30 << 30}}, "15625m", "38400Mi", "29", "56Gi"},
-		// A lint job, under a core and 900Mi: its request is its use with headroom,
-		// its limit the baseline limit.
-		{lint, []run{{800, 3000, 900 << 20}}, "1", "1125Mi", "6", "24Gi"},
-		// The suite asks what most runs use; its limit is its largest peak with
+		// p90 of the mean CPU (12.5 cores) with 25% headroom, a CPU limit four times
+		// it held to evo's 29 cores; its memory its largest peak (30Gi) with headroom.
+		{release, []run{{12000, 32000, 20 << 30}, {11000, 32000, 22 << 30}, {12500, 32000, 30 << 30}}, "15625m", "38400Mi", "29", "38400Mi"},
+		// A lint job, under a core and 900Mi: its CPU request is its use with
+		// headroom, its CPU limit the baseline limit, its memory the floor.
+		{lint, []run{{800, 3000, 900 << 20}}, "1", "8Gi", "6", "8Gi"},
+		// The suite's CPU is what most runs use; its memory its largest peak with
 		// headroom, not what the newest run used.
-		{test, suite, "1", "1125Mi", "6", "38400Mi"},
-		// Nothing recorded: the baseline, up to the baseline limit.
-		{[]string{"linux-amd64"}, nil, "1500m", "1536Mi", "6", "24Gi"},
-		{[]string{"linux-arm64"}, nil, "1500m", "1536Mi", "6", "24Gi"},
+		{test, suite, "1", "38400Mi", "6", "38400Mi"},
+		// Nothing recorded: the baseline.
+		{[]string{"linux-amd64"}, nil, "1500m", "16Gi", "6", "16Gi"},
+		{[]string{"linux-arm64"}, nil, "1500m", "16Gi", "6", "16Gi"},
 	} {
 		t.Setenv(runnerRuntimeEnv, "")
 		s := clusterService(t, []string{microVMRuntime}, append(lanNodes(), liveLimits())...)
 		work := workload("forge", "hanzo-inc/cloud", c.labels)
 		for j, r := range c.runs {
 			if err := s.State.store.recordRun(ctx, record{org: "hanzo", workload: work, arch: "amd64", pod: fmt.Sprint(work, j),
-				cpu: r.cpu, cpuPeak: r.peak, mem: r.mem, samples: 40}, time.Unix(int64(1000+j), 0)); err != nil {
+				cpu: r.cpu, cpuPeak: r.peak, mem: r.mem, samples: 40}, recent(j)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -715,11 +717,11 @@ func TestNoOrgHoldsHalfTheQuota(t *testing.T) {
 	}
 }
 
-// The quota, LimitRange and microVM runtime as universe declares them hold six
-// baseline runners — three 24Gi microVMs on each of evo and dgx, the count the
-// quota's pods allow — and the queue loop's count of room says six before and
-// none after, as admission does. Each runner's pod is made, so once it exists
-// the quota's own status charges it, not its Job.
+// The quota, LimitRange and microVM runtime hold six baseline runners — 16Gi
+// microVMs, request and limit, the count the quota's pods allow — and the queue
+// loop's count of room says six before and none after, naming the quota, as
+// admission does. Each runner's pod is made, so once it exists the quota's own
+// status charges it, not its Job.
 func TestTheLiveQuotaHoldsSixRunners(t *testing.T) {
 	s := liveService(t)
 	ctx := context.Background()
@@ -729,7 +731,8 @@ func TestTheLiveQuotaHoldsSixRunners(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return v.room(runnerPolicy(ctx))
+		n, _ := v.room(runnerPolicy(ctx))
+		return n
 	}
 	if got := room(); got != 6 {
 		t.Fatalf("room %d before any runner, want 6", got)
@@ -748,18 +751,20 @@ func TestTheLiveQuotaHoldsSixRunners(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := readRunner(job)
-		if r.shape != (shape{amount{1500, 1536 * mi, 10 * gi}, amount{6000, 24 * gi, 80 * gi}}) {
+		if r.shape != (shape{amount{1500, 16 * gi, 10 * gi}, amount{6000, 16 * gi, 80 * gi}}) {
 			t.Fatalf("runner %d: %+v, want the baseline", i+1, r.shape)
 		}
 		limits = limits.add(r.shape.lim).add(amount{1000, 32 * mi, 0})
 		on[r.node]++
 		bind(t, s, name, r.node)
 	}
-	if limits.cpu > 128000 || limits.mem > 224*gi {
+	if limits.cpu > 128000 || limits.mem > 512*gi {
 		t.Fatalf("six runners' limits %+v are over the quota's", limits)
 	}
-	if on["evo"] != 3 || on["dgx"] != 3 {
-		t.Fatalf("runners on %v, want three on each of evo and dgx", on)
+	// dgx takes four, evo two: evo carries a GPU these jobs do not ask for. Each
+	// holds its runners' whole microVMs in its room: 65664Mi of dgx's 96424Mi.
+	if on["evo"] != 2 || on["dgx"] != 4 {
+		t.Fatalf("runners on %v, want two on evo and four on dgx", on)
 	}
 	q, err := s.State.k8s.dyn.Resource(resourceQuotasGVR).Namespace("hanzo").Get(ctx, "hanzo-ci-quota", metav1.GetOptions{})
 	if err != nil {
@@ -771,6 +776,13 @@ func TestTheLiveQuotaHoldsSixRunners(t *testing.T) {
 	if got := room(); got != 0 {
 		t.Fatalf("room %d after six, want 0", got)
 	}
+	v, err := s.State.k8s.readCluster(ctx, "hanzo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, why := v.room(runnerPolicy(ctx)); !strings.HasSuffix(why, "quota hanzo-ci-quota pods: 1 asked, 0 free") {
+		t.Fatalf("no room, and why %q: want the quota's pods named", why)
+	}
 	for i, c := range []struct{ org, label string }{{"hanzo", "linux-amd64"}, {"admin", "deploy-linux-amd64"}, {"acme", "ubuntu-latest"}} {
 		ev.ID, ev.Org, ev.Labels = int64(200+i), c.org, []string{c.label}
 		if _, err := launch(s, ctx, ev); !errors.Is(err, errTooManyRunners) {
@@ -780,8 +792,9 @@ func TestTheLiveQuotaHoldsSixRunners(t *testing.T) {
 }
 
 // Runners sized by a heavy workload's history fit the live quota and nodes by
-// their limits: a release build's microVM boots at 56Gi, so evo holds one, and
-// the next amd64 runner is refused for evo's room rather than shrunk.
+// their whole microVM: a release build's boots at 37.5Gi, so evo holds it and two
+// baseline runners beside it, and the next amd64 runner is refused for evo's room
+// rather than shrunk.
 func TestHistorySizedRunnersUnderTheLiveQuota(t *testing.T) {
 	s := liveService(t)
 	ctx := context.Background()
@@ -789,7 +802,7 @@ func TestHistorySizedRunnersUnderTheLiveQuota(t *testing.T) {
 	work := workload("github", "hanzoai/cloud", release)
 	for i := range 3 {
 		if err := s.State.store.recordRun(ctx, record{org: "hanzo", workload: work, arch: "amd64", pod: fmt.Sprint(work, i),
-			cpu: 16000, cpuPeak: 32000, mem: 30 << 30, samples: 40}, time.Unix(int64(1000+i), 0)); err != nil {
+			cpu: 16000, cpuPeak: 32000, mem: 30 << 30, samples: 40}, recent(i)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -802,23 +815,31 @@ func TestHistorySizedRunnersUnderTheLiveQuota(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Its request is its history with headroom, held to half the quota's requests
-	// less the microVM's overhead; its limit evo's cores and the LimitRange's 56Gi.
-	if r := readRunner(job); r.node != "evo" || r.shape.req != (amount{11000, 24544 * mi, 10 * gi}) || r.shape.lim != (amount{29000, 56 * gi, 80 * gi}) {
+	// Its CPU request is its history with headroom, held to half the quota's
+	// requests less the microVM's overhead, and its CPU limit evo's cores; its
+	// memory its peak with headroom, request and limit.
+	if r := readRunner(job); r.node != "evo" || r.shape.req != (amount{11000, 38400 * mi, 10 * gi}) || r.shape.lim != (amount{29000, 38400 * mi, 80 * gi}) {
 		t.Fatalf("release runner on %s sized %+v", r.node, r.shape)
 	}
 	bind(t, s, name, "evo")
-	ev.ID, ev.Labels = 2, []string{"linux-amd64"}
-	if _, err := launch(s, ctx, ev); !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), "evo: no room for memory limits") {
-		t.Fatalf("a second amd64 runner beside a 56Gi microVM: %v, want evo's refusal for limits", err)
+	ev.Labels = []string{"linux-amd64"}
+	for id := int64(2); id <= 3; id++ {
+		ev.ID = id
+		if _, err := launch(s, ctx, ev); err != nil {
+			t.Fatalf("baseline amd64 runner %d of 2 beside a 37.5Gi microVM: %v", id-1, err)
+		}
 	}
-	// hanzo holds 12 of the quota's 24 cores. With acme's runner in the cluster,
+	ev.ID = 4
+	if _, err := launch(s, ctx, ev); !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), "evo: no room for memory: 16416Mi asked, 9017Mi free") {
+		t.Fatalf("a third amd64 runner beside a 37.5Gi microVM and two 16Gi ones: %v, want evo's refusal for memory", err)
+	}
+	// hanzo holds 17 of the quota's 24 cores. With acme's runner in the cluster,
 	// hanzo's next is past half of them; acme's next fits.
 	acme := cloud.JobEvent{Provider: "github", Org: "acme", Repo: "acme/web", Token: "jit", Labels: []string{"linux-arm64"}, ID: 3}
 	if _, err := launch(s, ctx, acme); err != nil {
 		t.Fatalf("acme's arm64 runner: %v", err)
 	}
-	ev.ID, ev.Labels = 4, []string{"linux-arm64"}
+	ev.ID, ev.Labels = 5, []string{"linux-arm64"}
 	if _, err := launch(s, ctx, ev); !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), "org hanzo would hold more than half") {
 		t.Fatalf("hanzo past half the quota's requests: %v, want its share's refusal", err)
 	}
@@ -828,27 +849,27 @@ func TestHistorySizedRunnersUnderTheLiveQuota(t *testing.T) {
 	}
 }
 
-// A node holds runners by the sum of their memory limits, not their requests:
-// the microVM boots at its limit. evo has 98Gi, 80% of it for runners, and a
-// baseline microVM is 24Gi and 32Mi of overhead, so it holds three, though its
-// requests would hold a dozen.
+// A node holds runners by the sum of their memory limits — the microVM boots at
+// its limit — and a runner's request is that limit, so the scheduler's ledger and
+// placement's agree. evo has 98Gi, 80% of it for runners, and a baseline microVM
+// is 16Gi and 32Mi of overhead, so it holds four, bound or still pinned.
 func TestANodeHoldsRunnersByTheirLimits(t *testing.T) {
 	s := liveService(t)
 	ctx := context.Background()
 	ev := cloud.JobEvent{Provider: "github", Repo: "hanzoai/gui", Token: "jit", Labels: []string{"linux-amd64"}}
-	for i := range 3 {
+	for i := range 4 {
 		ev.ID, ev.Org = int64(100+i), []string{"hanzo", "acme"}[i%2]
 		name, err := launch(s, ctx, ev)
 		if err != nil {
-			t.Fatalf("amd64 runner %d of 3 refused: %v", i+1, err)
+			t.Fatalf("amd64 runner %d of 4 refused: %v", i+1, err)
 		}
 		if i == 0 {
 			bind(t, s, name, "evo")
 		}
 	}
-	ev.ID, ev.Org = 199, "acme"
-	if _, err := launch(s, ctx, ev); !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), "evo: no room for memory limits") {
-		t.Fatalf("a fourth 24Gi microVM on evo: %v, want evo's refusal for limits", err)
+	ev.ID, ev.Org = 199, "zoo"
+	if _, err := launch(s, ctx, ev); !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), "evo: no room for memory: 16416Mi asked, 14617Mi free") {
+		t.Fatalf("a fifth 16Gi microVM on evo: %v, want evo's refusal for memory", err)
 	}
 }
 
@@ -864,7 +885,7 @@ func TestTheForgeHalfCountsTheRunnerItAdds(t *testing.T) {
 	}{{"hanzo-inc/a", "linux-arm64", "arm64", 8720}, {"hanzo-inc/b", "linux-amd64", "amd64", 20000}} {
 		work := workload("forge", c.repo, []string{c.label})
 		if err := s.State.store.recordRun(ctx, record{org: "hanzo", workload: work, arch: c.arch, pod: work,
-			cpu: c.cpu, cpuPeak: 2 * c.cpu, mem: gi, samples: 40}, time.Unix(int64(1000+i), 0)); err != nil {
+			cpu: c.cpu, cpuPeak: 2 * c.cpu, mem: gi, samples: 40}, recent(i)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -883,12 +904,170 @@ func TestTheForgeHalfCountsTheRunnerItAdds(t *testing.T) {
 	}
 }
 
+// recent is when the i-th of a test's runs ended: within the history's age,
+// later for a larger i.
+func recent(i int) time.Time {
+	return time.Now().Add(-time.Hour).Add(time.Duration(i) * time.Second)
+}
+
+// measuredLAN is the LAN cluster's nodes as they report themselves — van
+// (amd64, 54.5 cores, 57341064Ki), dgx (arm64, 20 cores, 123404088Ki), and evo,
+// which carries no microVM label and a serving PreferNoSchedule taint — with a
+// 10Gi serving pod on van, and the quota, LimitRange and kata-clh RuntimeClass
+// (1 CPU and 6Gi of overhead) as hanzo-inc/universe declares them.
+func measuredLAN() []runtime.Object {
+	kvm := map[string]any{"hanzo.ai.node-restriction.kubernetes.io/kvm-isolated": "true"}
+	evo := testNode("evo", "amd64", "29", "102964768Ki", map[string]any{gpuLabel: "amd"},
+		map[string]any{"key": "hanzo.ai/serving", "value": "live", "effect": "PreferNoSchedule"})
+	unstructured.RemoveNestedField(evo.Object, "metadata", "labels", microVMNodeLabel)
+	serving := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "Pod",
+		"metadata": map[string]any{"name": "relay", "namespace": "edge"},
+		"spec": map[string]any{"nodeName": "van", "containers": []any{map[string]any{"name": "relay",
+			"resources": map[string]any{"requests": map[string]any{"cpu": "4", "memory": "10Gi"}}}}},
+		"status": map[string]any{"phase": "Running"},
+	}}
+	rc := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "node.k8s.io/v1", "kind": "RuntimeClass", "metadata": map[string]any{"name": microVMRuntime}, "handler": microVMRuntime,
+		"overhead": map[string]any{"podFixed": map[string]any{"cpu": "1", "memory": "6Gi"}},
+		"scheduling": map[string]any{
+			"nodeSelector": map[string]any{microVMNodeLabel: "true", "hanzo.ai.node-restriction.kubernetes.io/kvm-isolated": "true"},
+			"tolerations":  []any{map[string]any{"key": "dedicated", "operator": "Equal", "value": "code-exec", "effect": "NoSchedule"}},
+		},
+	}}
+	// kata-fc, the sandbox's microVM, as universe declares it beside kata-clh.
+	fc := rc.DeepCopy()
+	fc.SetName("kata-fc")
+	fc.Object["handler"] = "kata-fc"
+	quota := runnerQuota(map[string]any{"pods": "26", "requests.cpu": "80", "requests.memory": "192Gi", "limits.cpu": "192", "limits.memory": "512Gi"})
+	return []runtime.Object{
+		testNode("van", "amd64", "54500m", "57341064Ki", kvm),
+		testNode("dgx", "arm64", "20", "123404088Ki", kvm),
+		evo, serving, rc, fc, quota, liveLimits(),
+	}
+}
+
+// On the LAN as measured, a runner's pod asks the scheduler for its whole
+// microVM — memory request and limit one figure, and 6Gi of overhead beside it —
+// so every Job admission makes is a pod the scheduler binds at once: van's
+// runners and its serving pod ask no more than van has. van has 33.75Gi of room
+// for runners after its serving pod: two 8Gi runners of a light workload (14Gi
+// each with the overhead), or one runner of a workload nothing is known of
+// (16Gi, 22Gi with it). A runner that fits no node of its architecture makes no
+// Job and says why; a runner of either architecture goes to dgx, and evo, with
+// no microVM label, takes none.
+func TestTheMeasuredLANAdmitsRunnersByTheirWholeMicroVM(t *testing.T) {
+	t.Setenv(runnerRuntimeEnv, "")
+	ctx := context.Background()
+	jobs := func(s *cloud.Service[state]) []runner {
+		t.Helper()
+		list, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").List(ctx, metav1.ListOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []runner
+		for i := range list.Items {
+			out = append(out, readRunner(&list.Items[i]))
+		}
+		return out
+	}
+	// What the scheduler charges van — every pod's requests and the runtime's
+	// overhead — is within van's allocatable, so no runner pinned to it pends.
+	fitsVan := func(s *cloud.Service[state]) {
+		t.Helper()
+		asked := 10 * gi
+		for _, r := range jobs(s) {
+			if r.shape.req.mem != r.shape.lim.mem {
+				t.Fatalf("%s asks %d of memory up to %d: the request must be the limit", r.name, r.shape.req.mem, r.shape.lim.mem)
+			}
+			if r.node == "van" {
+				asked += r.shape.req.mem + 6*gi
+			}
+		}
+		if allocatable := int64(57341064) << 10; asked > allocatable {
+			t.Fatalf("van's pods ask %d of its %d: a runner pends", asked, allocatable)
+		}
+	}
+
+	// A light workload: its runs peaked at 2119Mi, so it takes floorMem.
+	s := clusterService(t, nil, measuredLAN()...)
+	light := []string{"linux-amd64"}
+	work := workload("github", "hanzoai/universe", light)
+	if err := s.State.store.recordRun(ctx, record{org: "hanzo", workload: work, arch: "amd64", pod: "u0",
+		cpu: 1000, cpuPeak: 2000, mem: 2119 * mi, samples: 40}, recent(0)); err != nil {
+		t.Fatal(err)
+	}
+	ev := cloud.JobEvent{Provider: "github", Org: "hanzo", Repo: "hanzoai/universe", Token: "jit", Labels: light}
+	for id := int64(1); id <= 2; id++ {
+		ev.ID = id
+		name, err := launch(s, ctx, ev)
+		if err != nil {
+			t.Fatalf("light runner %d of 2: %v", id, err)
+		}
+		if id == 1 {
+			// Its pod is bound and still being created: it holds its room as a
+			// running one does.
+			bind(t, s, name, "van")
+			pod, err := s.State.k8s.dyn.Resource(k8s.Pods).Namespace("hanzo").Get(ctx, name+"-pod", metav1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pod.Object["status"] = map[string]any{"phase": "Pending", "containerStatuses": []any{map[string]any{"name": "runner",
+				"state": map[string]any{"waiting": map[string]any{"reason": "ContainerCreating"}}}}}
+			if _, err := s.State.k8s.dyn.Resource(k8s.Pods).Namespace("hanzo").Update(ctx, pod, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, r := range jobs(s) {
+		if r.node != "van" || r.shape.req.mem != floorMem || r.shape.lim.mem != floorMem {
+			t.Fatalf("light runner %s on %s sized %+v, want van and floorMem", r.name, r.node, r.shape)
+		}
+	}
+	fitsVan(s)
+	ev.ID = 3
+	_, err := launch(s, ctx, ev)
+	if !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), "van: no room for memory: 14Gi asked, 5885Mi free") ||
+		strings.Contains(err.Error(), "evo") || strings.Contains(err.Error(), "dgx") {
+		t.Fatalf("a third light runner on van: %v, want van's refusal for its room, naming no other node", err)
+	}
+	if n := len(jobs(s)); n != 2 {
+		t.Fatalf("%d Jobs after the refusal, want 2: a runner that fits no node makes no Job", n)
+	}
+	ev.ID, ev.Labels = 4, []string{"ubuntu-latest"}
+	name, err := launch(s, ctx, ev)
+	if err != nil {
+		t.Fatalf("a job of either architecture beside a full van: %v", err)
+	}
+	if r := jobs(s); !slices.ContainsFunc(r, func(r runner) bool { return r.name == name && r.node == "dgx" }) {
+		t.Fatalf("runners %+v: want %s on dgx", r, name)
+	}
+
+	// A workload nothing is known of takes baselineMem: van holds one.
+	s = clusterService(t, nil, measuredLAN()...)
+	ev = cloud.JobEvent{Provider: "forge", Org: "hanzo", Repo: "hanzoai/cloud", URL: "https://git.hanzo.ai", Token: "reg", Labels: []string{"heavy-linux-amd64"}, ID: 10}
+	if _, err := launch(s, ctx, ev); err != nil {
+		t.Fatalf("a runner of a workload with no history: %v", err)
+	}
+	if r := jobs(s); len(r) != 1 || r[0].node != "van" || r[0].shape.req.mem != baselineMem || r[0].shape.lim.mem != baselineMem {
+		t.Fatalf("runners %+v, want one on van at baselineMem", r)
+	}
+	fitsVan(s)
+	ev.ID = 11
+	if _, err := launch(s, ctx, ev); !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), "van: no room for memory: 22Gi asked, 12029Mi free") {
+		t.Fatalf("a second such runner on van: %v, want van's refusal for its room", err)
+	}
+	if n := len(jobs(s)); n != 1 {
+		t.Fatalf("%d Jobs after the refusal, want 1", n)
+	}
+}
+
 // A runner's limit is not shrunk below its floor to fit what the quota's limits
 // have left: the launch is refused, as the queue loop's count of room says.
 // Shrunk, a 3Gi microVM ran a job its history says needs 24Gi.
 func TestARunnerLimitIsNotSqueezedUnderTheQuota(t *testing.T) {
 	q := liveQuota()
-	_ = unstructured.SetNestedStringMap(q.Object, map[string]string{"pods": "1", "requests.cpu": "2", "requests.memory": "2Gi", "limits.cpu": "8", "limits.memory": "221Gi"}, "status", "used")
+	_ = unstructured.SetNestedStringMap(q.Object, map[string]string{"pods": "1", "requests.cpu": "2", "requests.memory": "2Gi", "limits.cpu": "8", "limits.memory": "509Gi"}, "status", "used")
 	t.Setenv(runnerRuntimeEnv, "")
 	s := clusterService(t, nil, append(lanNodes(), q, liveLimits(), kataClass())...)
 	ctx := context.Background()
@@ -896,8 +1075,8 @@ func TestARunnerLimitIsNotSqueezedUnderTheQuota(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if room := v.room(runnerPolicy(ctx)); room != 0 {
-		t.Fatalf("room %d with 3Gi of the quota's limits left, want 0", room)
+	if room, why := v.room(runnerPolicy(ctx)); room != 0 || why != "van: disk pressure; quota hanzo-ci-quota limits.memory: 8224Mi asked, 3Gi free" {
+		t.Fatalf("room %d with 3Gi of the quota's limits left, why %q; want 0, naming the quota's memory limits", room, why)
 	}
 	_, err = launch(s, ctx, cloud.JobEvent{Org: "hanzo", Provider: "github", Repo: "hanzoai/docs", ID: 8, Labels: []string{"linux-amd64"}, Token: "jit"})
 	if !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), "no quota left for limits.memory") {
@@ -1096,20 +1275,20 @@ func TestAFullNodeRefusesOnlyItsOwnArchitecture(t *testing.T) {
 	s := jobService(t)
 	ctx := context.Background()
 	ev := cloud.JobEvent{Provider: "github", Org: "acme", Repo: "hanzoai/gui", Token: "jit", Labels: []string{"linux-arm64"}}
-	// dgx: 117.7Gi, 80% of it for runners, a 24Gi microVM a runner.
-	for i := range 3 {
+	// dgx: 117.7Gi, 80% of it for runners, a 16Gi microVM a runner.
+	for i := range 5 {
 		ev.ID = int64(300 + i)
 		name, err := launch(s, ctx, ev)
 		if err != nil {
-			t.Fatalf("arm64 runner %d of 3 refused: %v", i+1, err)
+			t.Fatalf("arm64 runner %d of 5 refused: %v", i+1, err)
 		}
 		if i%2 == 0 {
 			bind(t, s, name, "dgx")
 		}
 	}
 	ev.ID, ev.Org = 999, "zoo"
-	if _, err := launch(s, ctx, ev); !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), "dgx: no room for memory limits") {
-		t.Fatalf("a fourth arm64 runner on a full dgx must be refused for room, got %v", err)
+	if _, err := launch(s, ctx, ev); !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), "dgx: no room for memory: 16Gi asked, 14499Mi free") {
+		t.Fatalf("a sixth arm64 runner on a full dgx must be refused for room, got %v", err)
 	}
 	ev.ID, ev.Labels = 1000, []string{"linux-amd64"}
 	if _, err := launch(s, ctx, ev); err != nil {

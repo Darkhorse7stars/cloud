@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net"
@@ -121,6 +122,41 @@ func ownerToken(r *http.Request) (string, bool) {
 	return strings.CutSuffix(rest, "/actions/runners/registration-token")
 }
 
+// A pass that finds no room for a runner of the least size reads no queue and
+// makes no Job, and says why: each node's reason and each quota's.
+func TestAFullClusterSaysWhyItsJobsWait(t *testing.T) {
+	t.Setenv(runnerRuntimeEnv, "")
+	objs := measuredLAN()
+	for _, o := range objs {
+		u := o.(*unstructured.Unstructured)
+		switch {
+		case u.GetName() == "dgx":
+			_ = unstructured.SetNestedSlice(u.Object, []any{map[string]any{"type": "Ready", "status": "True"},
+				map[string]any{"type": "MemoryPressure", "status": "True"}}, "status", "conditions")
+		case u.GetKind() == "ResourceQuota":
+			_ = unstructured.SetNestedStringMap(u.Object, map[string]string{"limits.memory": "509Gi"}, "status", "used")
+		}
+	}
+	s := clusterService(t, nil, objs...)
+	var buf bytes.Buffer
+	s.Log = luxlog.New("test").Output(&buf)
+	dial := forgeDial
+	t.Cleanup(func() { forgeDial = dial })
+	forgeDial = func(context.Context) (*forge.Client, error) {
+		t.Error("a full cluster read the forge's queue")
+		return nil, errors.New("not dialed")
+	}
+	ctx := context.Background()
+	drain(s, ctx, true)
+	want := `"why":"dgx: MemoryPressure; quota hanzo-ci-quota limits.memory: 14Gi asked, 3Gi free"`
+	if logs := buf.String(); !strings.Contains(logs, "runner queue: no room for a runner; queued jobs wait") || !strings.Contains(logs, want) {
+		t.Fatalf("a full pass logged:\n%s\nwant %s", logs, want)
+	}
+	if jobs, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").List(ctx, metav1.ListOptions{}); err != nil || len(jobs.Items) != 0 {
+		t.Fatalf("a full pass made Jobs: %v, %v", jobs, err)
+	}
+}
+
 // A full arm64 node does not end the pass. The older arm64 job waits, and so
 // does the one behind it in its lane, while the newer amd64 job starts: the
 // queue is oldest first, so ending the pass at the first refusal left every
@@ -128,11 +164,11 @@ func ownerToken(r *http.Request) (string, bool) {
 func TestAFullArm64NodeDoesNotHoldBackAnAmd64Job(t *testing.T) {
 	s := jobService(t)
 	ctx := context.Background()
-	// dgx: 117.7Gi, 80% of it for runners, a 24Gi microVM a runner.
-	for id := int64(1); id <= 3; id++ {
+	// dgx: 117.7Gi, 80% of it for runners, a 16Gi microVM a runner.
+	for id := int64(1); id <= 5; id++ {
 		if _, err := launch(s, ctx, cloud.JobEvent{Org: "acme", Provider: "github", Repo: "acme/gui", ID: id,
 			Labels: []string{"linux-arm64"}, Token: "jit"}); err != nil {
-			t.Fatalf("arm64 runner %d of 3: %v", id, err)
+			t.Fatalf("arm64 runner %d of 5: %v", id, err)
 		}
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -171,6 +207,60 @@ func TestAFullArm64NodeDoesNotHoldBackAnAmd64Job(t *testing.T) {
 	}
 	if nodes != 2 {
 		t.Fatalf("%d cluster reads, want 2", nodes)
+	}
+}
+
+// A job whose workload peaked above the most memory any node of its
+// architecture gives one runner holds no lane: no room that frees would admit
+// it, so the newer job behind it in the amd64 lane, of another workload (its
+// labels differ), starts at its own size, and the pass says why the older one
+// waits.
+func TestAnOutgrownJobDoesNotHoldBackItsLane(t *testing.T) {
+	t.Setenv(runnerRuntimeEnv, "")
+	s := clusterService(t, nil, measuredLAN()...)
+	var buf bytes.Buffer
+	s.Log = luxlog.New("test").Output(&buf)
+	ctx := context.Background()
+	org, err := forge.Org("hanzo-inc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// van, the one amd64 node of the microVM runtime, gives a runner 28413Mi at
+	// most: 80% of its 54.68Gi, less its 10Gi serving pod, less the 6Gi overhead.
+	labels := []string{"linux-amd64"}
+	if err := s.State.store.recordRun(ctx, record{org: org, workload: workload("forge", "hanzo-inc/big", labels), arch: "amd64", pod: "b0",
+		cpu: 1000, cpuPeak: 2000, mem: 38 * gi, samples: 40}, recent(0)); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/admin/actions/jobs":
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 2, "jobs": []map[string]any{
+				{"id": 4, "labels": labels, "url": "https://git.hanzo.ai/v1/repos/hanzo-inc/big/actions/jobs/4"},
+				{"id": 5, "labels": []string{"heavy-linux-amd64"}, "url": "https://git.hanzo.ai/v1/repos/hanzo-inc/cloud/actions/jobs/5"},
+			}})
+		case "POST /v1/orgs/hanzo-inc/actions/runners/registration-token":
+			_ = json.NewEncoder(w).Encode(map[string]any{"token": "reg"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	fc, err := forge.New(srv.URL, "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := queued(s, ctx, fc.Machine()); n != 1 {
+		t.Fatalf("started %d, want 1 (job 5)\n%s", n, buf.String())
+	}
+	if _, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(ctx, "runner-factory-cloud-5", metav1.GetOptions{}); err != nil {
+		t.Fatalf("job 5 got no runner behind the outgrown job 4: %v", err)
+	}
+	if _, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(ctx, "runner-factory-big-4", metav1.GetOptions{}); err == nil {
+		t.Fatal("job 4 got a runner below its 38Gi peak")
+	}
+	if want := "van: no room above its largest peak: 43776Mi needed, 28413Mi at most"; !strings.Contains(buf.String(), want) {
+		t.Fatalf("the pass logged:\n%s\nwant %s", buf.String(), want)
 	}
 }
 

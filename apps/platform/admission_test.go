@@ -49,13 +49,13 @@ func (d slowJob) Create(ctx context.Context, obj *unstructured.Unstructured, opt
 }
 
 // Launches are admitted one at a time: each reads the cluster, places its
-// runner and makes its Job before the next reads. evo holds three 24Gi
-// microVMs; four deliveries at once used to read it empty and pin all four.
+// runner and makes its Job before the next reads. evo holds four 16Gi
+// microVMs; five deliveries at once used to read it empty and pin all five.
 func TestLaunchesAreAdmittedOneAtATime(t *testing.T) {
 	s := liveService(t)
 	s.State.k8s.dyn = slowJobs{s.State.k8s.dyn}
 	var wg sync.WaitGroup
-	errs := make([]error, 4)
+	errs := make([]error, 5)
 	for i := range errs {
 		wg.Add(1)
 		go func() {
@@ -76,12 +76,12 @@ func TestLaunchesAreAdmittedOneAtATime(t *testing.T) {
 		}
 	}
 	for _, err := range errs {
-		if errors.Is(err, errTooManyRunners) && strings.Contains(err.Error(), "evo: no room for memory limits") {
+		if errors.Is(err, errTooManyRunners) && strings.Contains(err.Error(), "evo: no room for memory") {
 			refused++
 		}
 	}
-	if onEvo != 3 || refused != 1 {
-		t.Fatalf("four launches at once: %d runners on evo, %d refused for its room (%v); want three and one", onEvo, refused, errs)
+	if onEvo != 4 || refused != 1 {
+		t.Fatalf("five launches at once: %d runners on evo, %d refused for its room (%v); want four and one", onEvo, refused, errs)
 	}
 }
 
@@ -120,8 +120,8 @@ func TestOnlyTheQueueLeaseHolderAdmits(t *testing.T) {
 }
 
 // Every microVM on a node boots at its limit, a build's as much as a runner's:
-// two builds (4Gi asked, 16Gi limit) and two 24Gi runners are 80Gi, past evo's
-// 78.4Gi of room for microVMs.
+// two builds (4Gi asked, 16Gi limit) and three 16Gi runners are 80.2Gi, past
+// evo's 78.4Gi of room for microVMs, though their requests are 56.2Gi.
 func TestBuildMicroVMsHoldTheirLimits(t *testing.T) {
 	build := func(name string) *unstructured.Unstructured {
 		return &unstructured.Unstructured{Object: map[string]any{
@@ -142,12 +142,15 @@ func TestBuildMicroVMsHoldTheirLimits(t *testing.T) {
 	s := clusterService(t, nil, append(lanNodes(), liveQuota(), liveLimits(), kataClass(), build("b1"), build("b2"))...)
 	ctx := context.Background()
 	ev := cloud.JobEvent{Provider: "github", Org: "hanzo", Repo: "hanzoai/gui", Token: "jit", Labels: []string{"linux-amd64"}, ID: 1}
-	if _, err := launch(s, ctx, ev); err != nil {
-		t.Fatalf("a runner beside two builds: %v", err)
+	for i, org := range []string{"hanzo", "acme"} {
+		ev.ID, ev.Org = int64(1+i), org
+		if _, err := launch(s, ctx, ev); err != nil {
+			t.Fatalf("runner %d of 2 beside two builds: %v", i+1, err)
+		}
 	}
-	ev.ID, ev.Org = 2, "acme"
-	if _, err := launch(s, ctx, ev); !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), "evo: no room for memory limits") {
-		t.Fatalf("a second runner beside two builds on evo: %v, want evo's refusal for limits", err)
+	ev.ID, ev.Org = 3, "zoo"
+	if _, err := launch(s, ctx, ev); !errors.Is(err, errTooManyRunners) || !strings.Contains(err.Error(), "evo: no room for memory limits: 16416Mi asked, 14617Mi free") {
+		t.Fatalf("a third runner beside two builds on evo: %v, want evo's refusal for limits", err)
 	}
 }
 
@@ -163,10 +166,10 @@ func TestAnOrgHoldsHalfTheMicroVMRoom(t *testing.T) {
 		for i := range 20 {
 			mem := int64(gi)
 			if i == 0 {
-				mem = 50 * gi
+				mem = 48 * gi
 			}
 			if err := s.State.store.recordRun(ctx, record{org: "hog", workload: work, arch: c.arch, pod: fmt.Sprint(work, i),
-				cpu: 1000, cpuPeak: 2000, mem: mem, samples: 40}, time.Unix(int64(1000+i), 0)); err != nil {
+				cpu: 1000, cpuPeak: 2000, mem: mem, samples: 40}, recent(i)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -548,10 +551,10 @@ func TestAnOrgHoldingNoRunnerIsNotRefusedByItsShare(t *testing.T) {
 		for i := range 20 {
 			mem := gi
 			if i == 0 {
-				mem = 50 * gi // its p90 limit: 56Gi with headroom, past half of what dgx holds for microVMs
+				mem = 48 * gi // 60Gi with headroom, held to the LimitRange's 56Gi: past half of what dgx holds for microVMs
 			}
 			if err := s.State.store.recordRun(ctx, record{org: org, workload: work, arch: "arm64", pod: fmt.Sprint(work, i),
-				cpu: 1000, cpuPeak: 2000, mem: mem, samples: 40}, time.Unix(int64(1000+i), 0)); err != nil {
+				cpu: 1000, cpuPeak: 2000, mem: mem, samples: 40}, recent(i)); err != nil {
 				t.Fatal(err)
 			}
 		}
