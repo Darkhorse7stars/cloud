@@ -16,10 +16,10 @@
 // the daemon, dials it over mTLS and streams the solve. The daemon holds the
 // CPU, the disk and the cache.
 //
-// The Deployment is Hanzo CD's. cloud changes only its replicas, between zero
-// and one, through the scale subresource: that is all the build door
-// (universe infra/k8s/zt/build-door.yaml) admits from cloud on a builder, and
-// all cloud's Role there grants.
+// The Deployment is Hanzo CD's. cloud reads and changes only its replicas,
+// between zero and one, through the scale subresource: that is all the build
+// door (universe infra/k8s/zt/build-door.yaml) admits from cloud on a builder,
+// and all cloud's Role there grants.
 
 package platform
 
@@ -33,6 +33,7 @@ import (
 
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk/env"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	k8stypes "k8s.io/apimachinery/pkg/types"
@@ -165,8 +166,20 @@ func (k *k8sClient) hasBuilder(ctx context.Context, name string) bool {
 	if k.dyn == nil {
 		return false
 	}
-	_, err := k.dyn.Resource(k8s.Deployments).Namespace(k.buildNS).Get(ctx, name, metav1.GetOptions{})
+	_, err := k.builderReplicas(ctx, name)
 	return err == nil
+}
+
+// builderReplicas is builder's desired replicas, read through its scale
+// subresource: the one view of a builder cloud's Role grants. A Scale at zero
+// omits spec.replicas.
+func (k *k8sClient) builderReplicas(ctx context.Context, name string) (int64, error) {
+	s, err := k.dyn.Resource(k8s.Deployments).Namespace(k.buildNS).Get(ctx, name, metav1.GetOptions{}, "scale")
+	if err != nil {
+		return 0, err
+	}
+	n, _, _ := unstructured.NestedInt64(s.Object, "spec", "replicas")
+	return n, nil
 }
 
 // builders is the repositories CLOUD_PLATFORM_BUILDERS names, by clone URL.
@@ -207,11 +220,11 @@ func (k *k8sClient) wakeBuilder(ctx context.Context, name string) bool {
 	if k.dyn == nil {
 		return false
 	}
-	d, err := k.dyn.Resource(k8s.Deployments).Namespace(k.buildNS).Get(ctx, name, metav1.GetOptions{})
+	n, err := k.builderReplicas(ctx, name)
 	if err != nil {
 		return false
 	}
-	if n, _, _ := unstructured.NestedInt64(d.Object, "spec", "replicas"); n == 0 {
+	if n == 0 {
 		return k.scaleBuilder(ctx, name, 1) == nil
 	}
 	pods, ok := k.builderPods(ctx, name)
@@ -259,30 +272,51 @@ func (k *k8sClient) sleepBuilders(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+// sleepBuilder puts one builder to sleep when it is idle. Another replica may
+// make a client Job between the look and the sleep; launchBuild wakes the
+// builder again once its Job exists, and this looks again once the builder
+// sleeps, so whichever comes second sees the other and the builder is awake.
 func (k *k8sClient) sleepBuilder(ctx context.Context, name string) error {
-	d, err := k.dyn.Resource(k8s.Deployments).Namespace(k.buildNS).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
+	n, err := k.builderReplicas(ctx, name)
+	if apierrors.IsNotFound(err) {
 		return nil // not declared here
 	}
-	if n, _, _ := unstructured.NestedInt64(d.Object, "spec", "replicas"); n == 0 {
+	if err != nil {
+		return fmt.Errorf("read its scale: %w", err)
+	}
+	if n == 0 {
 		return nil
 	}
-	recent := func(o metav1.Object) bool { return time.Since(o.GetCreationTimestamp().Time) < builderIdle }
 	pods, ok := k.builderPods(ctx, name)
 	if !ok {
 		return errors.New("list its pods")
 	}
-	if slices.ContainsFunc(pods, func(p unstructured.Unstructured) bool { return recent(&p) }) {
+	if slices.ContainsFunc(pods, func(p unstructured.Unstructured) bool { return lately(&p) }) {
 		return nil
 	}
+	if used, err := k.builderUsed(ctx, name); err != nil || used {
+		return err
+	}
+	if err := k.scaleBuilder(ctx, name, 0); err != nil {
+		return err
+	}
+	if used, err := k.builderUsed(ctx, name); err != nil || used {
+		return errors.Join(err, k.scaleBuilder(ctx, name, 1))
+	}
+	return nil
+}
+
+// lately is an object made within builderIdle.
+func lately(o metav1.Object) bool { return time.Since(o.GetCreationTimestamp().Time) < builderIdle }
+
+// builderUsed reports whether builder has a client Job running or made within
+// builderIdle.
+func (k *k8sClient) builderUsed(ctx context.Context, name string) (bool, error) {
 	jobs, err := k.dyn.Resource(jobsGVR).Namespace(k.buildNS).List(ctx, metav1.ListOptions{LabelSelector: builderLabel + "=" + name})
 	if err != nil {
-		return fmt.Errorf("list its clients: %w", err)
+		return false, fmt.Errorf("list its clients: %w", err)
 	}
-	if slices.ContainsFunc(jobs.Items, func(j unstructured.Unstructured) bool { return !jobFinished(&j) || recent(&j) }) {
-		return nil
-	}
-	return k.scaleBuilder(ctx, name, 0)
+	return slices.ContainsFunc(jobs.Items, func(j unstructured.Unstructured) bool { return !jobFinished(&j) || lately(&j) }), nil
 }
 
 // builderPods is a builder's pods that are not being deleted.

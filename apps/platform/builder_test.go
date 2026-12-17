@@ -13,6 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 const cloudRepo = "https://git.hanzo.ai/hanzo-inc/cloud"
@@ -60,13 +61,15 @@ func withBuilder(t *testing.T, replicas int64, ready string) *k8sClient {
 	return k
 }
 
+// replicas reads the builder from the fake's store, so the read is not among
+// the actions cloud made.
 func replicas(t *testing.T, k *k8sClient) int64 {
 	t.Helper()
-	d, err := k.dyn.Resource(k8s.Deployments).Namespace(k.buildNS).Get(context.Background(), "builder-hanzo-inc-cloud", metav1.GetOptions{})
+	d, err := k.dyn.(*dynamicfake.FakeDynamicClient).Tracker().Get(k8s.Deployments, k.buildNS, "builder-hanzo-inc-cloud")
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, _, _ := unstructured.NestedInt64(d.Object, "spec", "replicas")
+	n, _, _ := unstructured.NestedInt64(d.(*unstructured.Unstructured).Object, "spec", "replicas")
 	return n
 }
 
@@ -238,13 +241,15 @@ func TestABuilderWakesForABuildAndSleepsWhenIdle(t *testing.T) {
 		}
 		var scaled int
 		for _, a := range k.dyn.(*dynamicfake.FakeDynamicClient).Actions() {
-			if a.GetResource() != k8s.Deployments || (a.GetVerb() != "patch" && a.GetVerb() != "update") {
+			if a.GetResource() != k8s.Deployments {
 				continue
 			}
 			if a.GetSubresource() != "scale" {
-				t.Fatalf("cloud wrote the builder Deployment itself (%s %q), not its scale", a.GetVerb(), a.GetSubresource())
+				t.Fatalf("cloud touched the builder Deployment itself (%s %q), not its scale", a.GetVerb(), a.GetSubresource())
 			}
-			scaled++
+			if a.GetVerb() == "patch" || a.GetVerb() == "update" {
+				scaled++
+			}
 		}
 		if scaled != 2 {
 			t.Fatalf("%d writes to the builder's scale, want 2 (wake, sleep)", scaled)
@@ -271,6 +276,66 @@ func TestAJustWokenBuilderIsNotPutToSleep(t *testing.T) {
 	if err := k.sleepBuilders(context.Background()); err != nil || replicas(t, k) != 0 {
 		t.Fatalf("a builder up %s with no client kept its node (%v)", 2*builderIdle, err)
 	}
+}
+
+// A client Job made by another replica between the sleeper's look and its
+// sleep is seen when the sleeper looks again, and the builder is woken.
+func TestASleepThatRacesAClientIsUndone(t *testing.T) {
+	k := withBuilder(t, 1, "True")
+	pods := k.dyn.Resource(k8s.Pods).Namespace(k.buildNS)
+	p, err := pods.Get(context.Background(), "builder-hanzo-inc-cloud-0", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.SetCreationTimestamp(metav1.NewTime(time.Now().Add(-2 * builderIdle)))
+	if _, err := pods.Update(context.Background(), p, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	fake := k.dyn.(*dynamicfake.FakeDynamicClient)
+	fake.PrependReactor("patch", "deployments", func(a clienttesting.Action) (bool, runtime.Object, error) {
+		if !strings.Contains(string(a.(clienttesting.PatchAction).GetPatch()), `"replicas":0`) {
+			return false, nil, nil
+		}
+		client := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "batch/v1", "kind": "Job",
+			"metadata": map[string]any{
+				"name": "client", "namespace": k.buildNS,
+				"labels":            map[string]any{builderLabel: "builder-hanzo-inc-cloud"},
+				"creationTimestamp": time.Now().UTC().Format(time.RFC3339),
+			},
+		}}
+		return false, nil, fake.Tracker().Create(jobsGVR, client, k.buildNS)
+	})
+	if err := k.sleepBuilders(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if replicas(t, k) != 1 {
+		t.Fatal("a builder put to sleep while a client was being made stayed asleep")
+	}
+}
+
+// A builder another replica put to sleep after builderFor woke it, but before
+// the build's Job existed, is woken again once the Job exists.
+func TestABuilderSleptBeforeItsClientExistsIsWokenAgain(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		k := withBuilder(t, 1, "True")
+		fake := k.dyn.(*dynamicfake.FakeDynamicClient)
+		fake.PrependReactor("create", "jobs", func(clienttesting.Action) (bool, runtime.Object, error) {
+			d, err := fake.Tracker().Get(k8s.Deployments, k.buildNS, "builder-hanzo-inc-cloud")
+			if err != nil {
+				return true, nil, err
+			}
+			u := d.(*unstructured.Unstructured).DeepCopy()
+			_ = unstructured.SetNestedField(u.Object, int64(0), "spec", "replicas")
+			return false, nil, fake.Tracker().Update(k8s.Deployments, u, k.buildNS)
+		})
+		if _, _, c := cloudBuild(t, k, estate, cloudRepo, mainSHA, "", nil, "linux/amd64"); !strings.HasPrefix(argv(c), "/bin/sh -c ") {
+			t.Fatalf("the release did not go to its builder: %s", argv(c))
+		}
+		if replicas(t, k) != 1 {
+			t.Fatal("a builder put to sleep before its client existed stayed asleep")
+		}
+	})
 }
 
 // The client's wait ends in a reason the door can read: the builder's address

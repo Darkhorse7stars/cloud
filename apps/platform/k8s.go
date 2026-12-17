@@ -2262,6 +2262,13 @@ func (k *k8sClient) launchBuild(ctx context.Context, l lane, tier buildTier, org
 			return "", err
 		}
 	}
+	if builder != "" {
+		// Another replica may have put the builder to sleep since builderFor
+		// woke it (sleepBuilder). Now the Job exists, waking it again is final:
+		// a sleeper looks again after it sleeps. A builder that stays down fails
+		// the Job, which names it (builderScript).
+		k.wakeBuilder(ctx, builder)
+	}
 	return jobName, nil
 }
 
