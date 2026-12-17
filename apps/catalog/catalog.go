@@ -238,7 +238,7 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 func loop(b cloud.Base) {
 	for t := time.NewTimer(firstAfter); ; t.Reset(every) {
 		<-t.C
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		ctx, cancel := context.WithTimeout(cloud.AsSystem(context.Background(), "background"), 5*time.Minute)
 		kept, pruned, err := run(ctx)
 		cancel()
 		if err != nil {

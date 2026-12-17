@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	cloud "hanzo.ai/cloud/sdk"
 	"net/http"
 	"regexp"
 	"strings"
@@ -171,7 +172,7 @@ func Mount(app *zip.App, deps Deps) error {
 	if _, err := catalog(); err != nil {
 		return fmt.Errorf("template.Mount: %w", err)
 	}
-	store, err := openStore(context.Background(), deps.Open)
+	store, err := openStore(cloud.AsSystem(context.Background(), "migrate"), deps.Open)
 	if err != nil {
 		return fmt.Errorf("template.Mount: %w", err)
 	}

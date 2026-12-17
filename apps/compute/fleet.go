@@ -1192,7 +1192,7 @@ func (o ops) ingestSample(ctx context.Context, in *sampleIngest) (*sampleAccepte
 		return nil, zip.ErrBadRequest(err.Error())
 	}
 	go func() {
-		wctx, cancel := context.WithTimeout(context.Background(), sampleIngestTimeout)
+		wctx, cancel := context.WithTimeout(cloud.AsSystem(context.Background(), "background"), sampleIngestTimeout)
 		defer cancel()
 		if err := samples.Record(wctx, smp); err != nil {
 			o.Log.Warn("byo fleet sample ingest failed", "org", org, "unit", smp.Unit, "err", err)

@@ -597,17 +597,23 @@ func (l *lease) take(ctx context.Context) (*sql.Conn, error) {
 	return c, nil
 }
 
-// backend takes a backend from the broker's pool. When the pool is spent it gives up a
-// warm one, which is idle by definition, and tries again.
+// backend takes a backend from the broker's pool. A free or new backend is taken with
+// the request's own deadline: a dial is never cut short by anything shorter. Only when the
+// pool is spent, so that the call can do nothing but wait, does it give up a warm
+// backend (idle by definition) after a moment and try again.
 func (l *lease) backend(ctx context.Context) (*sql.Conn, error) {
 	if l.kind != kindStore {
 		return l.db.Conn(ctx)
 	}
 	for {
+		if st := l.db.Stats(); st.OpenConnections < brokerOpen() || st.Idle > 0 {
+			return l.db.Conn(ctx)
+		}
 		tctx, cancel := context.WithTimeout(ctx, 3*time.Millisecond)
 		c, err := l.db.Conn(tctx)
+		waited := tctx.Err() != nil && ctx.Err() == nil
 		cancel()
-		if err == nil || ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
+		if err == nil || !waited {
 			return c, err
 		}
 		if !l.s.evictWarm() {

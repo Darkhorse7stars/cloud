@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"hanzo.ai/cloud/internal/session"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -191,6 +192,11 @@ func Held(ctx context.Context, wait time.Duration, begin func(context.Context) (
 // nothing to forget; a caller waiting for it waits inside the transaction, holding
 // one slot, behind a holder that needs no more.
 func (d Dialect) Migrate(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) error) error {
+	// A store's migration is the owner's own work, not a request's: unless a request
+	// or a grant already stands behind ctx, it runs under the "migrate" grant.
+	if session.RefOf(ctx) == "" && session.GrantOf(ctx) == "" {
+		ctx = session.AsSystem(ctx, "migrate")
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
