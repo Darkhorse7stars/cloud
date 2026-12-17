@@ -348,3 +348,18 @@ func (a App) sqlEnv() []string {
 	}
 	return []string{sqlDSNEnv + "=" + sqlMarker, sqlConnsEnv + "=" + strconv.Itoa(SQLShare(a.Name))}
 }
+
+// SQLRefRequiredApps names the apps whose statements the host runs only for a verified
+// request or under a named system grant. An app moves here when the host hands it a
+// reference for each request it serves and its background work names a grant.
+var SQLRefRequiredApps = map[string]bool{}
+
+// SQLSystemGrants names, for each app, the system grants its statements may claim: work
+// that no request stands behind.
+var SQLSystemGrants = map[string][]string{}
+
+// SQLRefRequired reports whether the named app must present a reference or a grant.
+func SQLRefRequired(app string) bool { return SQLRefRequiredApps[app] }
+
+// SQLSystem reports whether app holds the system grant name.
+func SQLSystem(app, name string) bool { return slices.Contains(SQLSystemGrants[app], name) }

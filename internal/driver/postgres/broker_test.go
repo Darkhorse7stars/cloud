@@ -161,6 +161,27 @@ func TestSessionChild(t *testing.T) {
 		}
 		say("PASS lock connection refuses other statements")
 		must("advisory unlock", c.Close())
+	case "ref":
+		ref := session.Ref(os.Getenv("SQL_REF"))
+		ctx := session.WithRef(context.Background(), ref)
+		db, err := locus.Open(acme, "flags", dir)
+		must("open", err)
+		_, err = db.ExecContext(ctx, `CREATE TABLE r (n INT)`)
+		must("own tenant's store with its request's reference", err)
+		g, err := locus.Open(globex, "flags", dir)
+		must("open other", err)
+		if _, err := g.ExecContext(ctx, `CREATE TABLE r (n INT)`); err == nil {
+			must("cross-tenant", errors.New("a request for acme wrote globex's store"))
+		}
+		say("PASS another tenant's store refused for acme's reference")
+		if _, err := g.QueryContext(session.WithRef(context.Background(), "invented"), `SELECT 1`); err == nil {
+			must("invented ref", errors.New("an invented reference ran"))
+		}
+		say("PASS invented reference refused")
+		if _, err := g.ExecContext(AsSystemFor(), `SELECT 1`); err == nil {
+			must("ungranted system", errors.New("an ungranted system grant ran"))
+		}
+		say("PASS ungranted system grant refused")
 	case "lost":
 		db, err := locus.Open(acme, "flags", dir)
 		must("open", err)
@@ -200,10 +221,12 @@ func TestSessionChild(t *testing.T) {
 }
 
 type fleet struct {
-	srv  *session.Server
-	dir  string
-	mu   sync.Mutex
-	apps map[int]string
+	refs    *session.RefTable
+	nextRef string // handed to the next child in its environment
+	srv     *session.Server
+	dir     string
+	mu      sync.Mutex
+	apps    map[int]string
 }
 
 func newFleet(t *testing.T) *fleet {
@@ -214,15 +237,9 @@ func newFleet(t *testing.T) *fleet {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	f := &fleet{dir: dir, apps: map[int]string{}}
-	f.srv = session.NewServer(session.Config{Identify: func(c session.Cred) (string, error) {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		if a, ok := f.apps[c.PID]; ok {
-			return a, nil
-		}
-		return "", errors.New("not a child")
-	}})
-	postgres.Serve(f.srv)
+	f.refs = session.NewRefTable()
+	f.srv = session.NewServer(session.Config{Refs: f.refs, Identify: f.identify})
+	postgres.Serve(f.srv, f.refs)
 	ln, err := net.Listen("unix", filepath.Join(dir, session.SocketName))
 	if err != nil {
 		t.Fatal(err)
@@ -230,6 +247,15 @@ func newFleet(t *testing.T) *fleet {
 	t.Cleanup(func() { _ = ln.Close() })
 	go func() { _ = f.srv.Serve(ln) }()
 	return f
+}
+
+func (f *fleet) identify(c session.Cred) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if a, ok := f.apps[c.PID]; ok {
+		return a, nil
+	}
+	return "", errors.New("not a child")
 }
 
 // spawn runs the child as app and returns its output lines.
@@ -240,6 +266,7 @@ func (f *fleet) spawn(t *testing.T, app, mode string) (*exec.Cmd, <-chan string)
 		"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.Getenv("TMPDIR"),
 		"SQL_CHILD=" + mode, "ZIP_ADDR=" + filepath.Join(f.dir, "child.sock"), "ZIP_RUNTIME_DIR=" + f.dir,
 		"CLOUD_SQL_DSN=postgres://session@localhost/session?sslmode=disable", "CLOUD_ENV=test", "CLOUD_SQL_CONNS=4",
+		"SQL_REF=" + f.nextRef,
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -404,5 +431,24 @@ func TestALostConnectionIsNeverRetried(t *testing.T) {
 	// to find out, which is what the error says.
 	if count != "0" && count != "1" {
 		t.Fatalf("the statement left %q rows: it was retried", count)
+	}
+}
+
+// AsSystemFor is a context claiming a system grant no app holds.
+func AsSystemFor() context.Context { return postgres.AsSystem(context.Background(), "nobody") }
+
+func TestAChildsStatementsAreHeldToItsRequestsTenant(t *testing.T) {
+	sqltest.Server(t)
+	f := newFleet(t)
+	f.nextRef = string(f.refs.Issue("flag", session.Caller{Org: "acme", User: "u1"}, time.Minute))
+	cmd, lines := f.spawn(t, "flag", "ref")
+	for l := range lines {
+		t.Log(l)
+		if strings.HasPrefix(l, "FAIL") {
+			t.Fatal(l)
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
 	}
 }

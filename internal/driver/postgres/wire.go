@@ -59,7 +59,8 @@ const (
 	msgNOff    = 8
 	msgTextOff = 16
 	msgBlobOff = 24
-	msgSize    = 32
+	msgRefOff  = 32
+	msgSize    = 40
 )
 
 type msg struct {
@@ -68,6 +69,7 @@ type msg struct {
 	n    int64
 	text string
 	blob []byte
+	ref  string // the request the statement serves, or "system:" and a grant's name
 }
 
 func (m msg) bytes() []byte {
@@ -79,6 +81,9 @@ func (m msg) bytes() []byte {
 	ob.SetText(msgTextOff, m.text)
 	if len(m.blob) > 0 {
 		ob.SetBytes(msgBlobOff, m.blob)
+	}
+	if m.ref != "" {
+		ob.SetText(msgRefOff, m.ref)
 	}
 	ob.FinishAsRoot()
 	return b.Finish()
@@ -96,6 +101,7 @@ func parseMsg(data []byte) (msg, error) {
 		n:    o.Int64(msgNOff),
 		text: strings.Clone(o.Text(msgTextOff)),
 		blob: append([]byte(nil), o.Bytes(msgBlobOff)...),
+		ref:  strings.Clone(o.Text(msgRefOff)),
 	}, nil
 }
 

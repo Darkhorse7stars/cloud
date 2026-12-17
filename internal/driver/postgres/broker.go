@@ -50,7 +50,13 @@ const Service = "sql"
 const batchBytes = 48 << 10
 
 // Serve registers the sql service on the host's session server.
-func Serve(srv *link.Server) { srv.Handle(Service, handle) }
+func Serve(srv *link.Server, r link.Refs) {
+	refs = r
+	srv.Handle(Service, handle)
+}
+
+// refs resolves the request references children present with their statements.
+var refs link.Refs
 
 var (
 	slotsMu sync.Mutex
@@ -130,7 +136,7 @@ func typed(ctx context.Context, app string, m msg) msg {
 		if err := s.ensure(schema, ns, sub); err != nil {
 			return fail(err)
 		}
-		granted.Store(app+"\x00"+schema, struct{}{})
+		granted.Store(app+"\x00"+schema, ns.String())
 		return msg{op: opOK, text: schema}
 	case opState:
 		s, err := serverOf(DSN())
@@ -230,20 +236,63 @@ func unleaseFor(ctx context.Context, app, holder string) error {
 
 // authorize says whether app may hold connections on schema: it made the store, or the
 // registry names a subsystem it opens.
-func authorize(ctx context.Context, s *server, app, schema string) error {
-	if _, ok := granted.Load(app + "\x00" + schema); ok {
+func authorize(ctx context.Context, s *server, app, schema string) (string, error) {
+	if ns, ok := granted.Load(app + "\x00" + schema); ok {
+		return ns.(string), nil
+	}
+	var sub, ns string
+	err := s.admin.QueryRowContext(ctx, `SELECT subsystem, namespace FROM `+registry+` WHERE schema = $1`, schema).Scan(&sub, &ns)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !owns(app, sub)) {
+		return "", fmt.Errorf("postgres: %s has no store in schema %q", app, schema)
+	}
+	if err != nil {
+		return "", err
+	}
+	granted.Store(app+"\x00"+schema, ns)
+	return ns, nil
+}
+
+// permit says whether a statement may run on the store of namespace ns. The reference
+// it carries is resolved by the host to the tenant and user it was issued for; the
+// store must be that tenant's (or that user's). With no reference the statement must
+// name a system grant the app holds, and an app the host requires a reference of is
+// refused without either.
+func permit(app, ns, ref string) error {
+	if name, ok := strings.CutPrefix(ref, "system:"); ok {
+		if manifest.SQLSystem(app, name) {
+			return nil
+		}
+		return fmt.Errorf("postgres: %s holds no system grant %q", app, name)
+	}
+	if ref == "" {
+		if manifest.SQLRefRequired(app) {
+			return fmt.Errorf("postgres: %s ran a statement with no verified request and no system grant", app)
+		}
 		return nil
 	}
-	var sub string
-	err := s.admin.QueryRowContext(ctx, `SELECT subsystem FROM `+registry+` WHERE schema = $1`, schema).Scan(&sub)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && !owns(app, sub)) {
-		return fmt.Errorf("postgres: %s has no store in schema %q", app, schema)
+	var who link.Caller
+	var ok bool
+	if refs != nil {
+		who, ok = refs.Resolve(app, link.Ref(ref))
 	}
+	if !ok {
+		return errors.New("postgres: the statement's request reference is unknown, expired or another app's")
+	}
+	n, err := namespace.Parse(ns)
 	if err != nil {
 		return err
 	}
-	granted.Store(app+"\x00"+schema, struct{}{})
-	return nil
+	switch n.Kind() {
+	case namespace.KindOrg:
+		if n.ID() == who.Org {
+			return nil
+		}
+	case namespace.KindUser:
+		if n.ID() == who.User {
+			return nil
+		}
+	}
+	return fmt.Errorf("postgres: a request for %q cannot use the store of %s", who.Org, ns)
 }
 
 var (
@@ -263,6 +312,7 @@ type lease struct {
 	s      *server
 	kind   int64
 	schema string
+	ns     string // the namespace of the store, as the registry records it
 	db     *sql.DB
 	quoted string
 	slot   chan struct{}
@@ -349,9 +399,11 @@ func (l *lease) setup(ctx context.Context) error {
 	}
 	actx, cancel := context.WithTimeout(ctx, opTimeout)
 	defer cancel()
-	if err := authorize(actx, s, l.app, l.schema); err != nil {
+	ns, err := authorize(actx, s, l.app, l.schema)
+	if err != nil {
 		return err
 	}
+	l.ns = ns
 	quoted, err := ormpool.QuoteSchema(l.schema)
 	if err != nil {
 		return err
@@ -645,6 +697,11 @@ func (l *lease) serve(ctx context.Context, m msg, st *link.Stream) bool {
 	l.cur.Store(&running{seq: m.seq, cancel: cancel})
 	defer l.cur.Store(nil)
 
+	if l.kind == kindStore && (m.op == opExec || m.op == opQuery || m.op == opBegin) {
+		if err := permit(l.app, l.ns, m.ref); err != nil {
+			return send(errMsg(err))
+		}
+	}
 	switch m.op {
 	case opExec, opQuery:
 		if l.kind == kindLock && !lockOnly.MatchString(m.text) {

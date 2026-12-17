@@ -42,11 +42,13 @@ func startSession(ctx context.Context, app *zip.App) error {
 		_ = ln.Close()
 		return err
 	}
+	refs := session.NewRefTable()
 	srv := session.NewServer(session.Config{
+		Refs:       refs,
 		Identify:   func(c session.Cred) (string, error) { return childOf(app, c) },
 		MaxStreams: childStreams,
 	})
-	postgres.Serve(srv)
+	postgres.Serve(srv, refs)
 	go func() {
 		<-ctx.Done()
 		_ = ln.Close()

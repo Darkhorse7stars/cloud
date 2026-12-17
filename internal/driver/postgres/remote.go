@@ -147,6 +147,7 @@ func (c *remoteConn) call(ctx context.Context, m msg) (msg, error) {
 	if err := ctx.Err(); err != nil {
 		return msg{}, err
 	}
+	m.ref = refOf(ctx)
 	seq, err := c.send(ctx, m)
 	if err != nil {
 		return msg{}, err
@@ -460,4 +461,26 @@ func remoteShared(schema string) *sql.DB {
 	}
 	db, _ := sharedFacades.LoadOrStore(schema, remoteDB(kindStore, schema))
 	return db.(*sql.DB)
+}
+
+type systemKey struct{}
+
+// AsSystem marks work that no request stands behind (a sweep, a schedule, a loop) as
+// acting under the named grant. The host runs such a statement only if the app holds
+// the grant (manifest.SQLSystem); a statement with neither a request nor a grant is
+// refused for an app the host requires one of.
+func AsSystem(ctx context.Context, grant string) context.Context {
+	return context.WithValue(ctx, systemKey{}, grant)
+}
+
+// refOf is what a statement tells the host about whose it is: the request reference on
+// ctx, else the system grant, else nothing.
+func refOf(ctx context.Context) string {
+	if r := link.RefOf(ctx); r != "" {
+		return string(r)
+	}
+	if g, _ := ctx.Value(systemKey{}).(string); g != "" {
+		return "system:" + g
+	}
+	return ""
 }
