@@ -1,5 +1,7 @@
 # Modules the license gate (cmd/license) denies and we ship anyway, each with the
 # reason: `<module path> <reason>`. A line here is printed on every run, marked
-# ALLOWED, so it never goes quiet. There is no entry for the AGPL, SSPL, BUSL or
-# GPL: those are removed, not excused.
-github.com/luxfi/geth first-party fork: LICENSE is BSD-3 (Lux Industries Inc), the upstream COPYING and COPYING.LESSER files are retained; linked by plugin/ai, plugin/company, plugin/treasury and plugin/validator, none of them the P0 apps; owner decides whether the fork is relicensed or the four plugins drop it
+# ALLOWED, so it never goes quiet. There is no entry for the AGPL, SSPL or BUSL:
+# those are removed, not excused. A GPL or LGPL entry is a first-party fork whose
+# upstream license cannot change, and names the owner's decision.
+github.com/luxfi/geth first-party fork: LICENSE is BSD-3 (Lux Industries Inc), the upstream COPYING and COPYING.LESSER files are retained and its license cannot change (owner decision 2026-12-16); linked by plugin/ai, plugin/company, plugin/treasury and plugin/validator, none of them the P0 apps
+github.com/luxfi/crypto Apache-2.0 OR MIT for what Lux wrote; 20 files derived from go-ethereum keep their LGPL-3.0 headers (crypto.go, signature.go, keccak.go, kzg4844, rlp, common, common/hexutil and others, listed in the module's NOTICE) and sit in packages every plugin links; open owner decision: keep under LGPL-3.0 section 4 or replace those files with Lux-written code

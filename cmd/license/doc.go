@@ -11,6 +11,12 @@
 // ecosystem), is not copyleft and does not fail the build, but it is printed on
 // every run as REVIEW so that nobody has to go looking for it.
 //
+// The headers of the files of every linked package are read too: a module whose license
+// file says MIT can hold a file whose header says it is free software under the GNU
+// Lesser General Public License, and the license file does not see it. A header counts
+// when it grants the license, not when it mentions it. The verdict names how many files
+// and the first.
+//
 // The second is the repository's own tracked files: a file that carries the title
 // of the AGPL (or an SPDX tag naming it) is a file we copied from a project we
 // cannot ship, and it is denied wherever it sits.

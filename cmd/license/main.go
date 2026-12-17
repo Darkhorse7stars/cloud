@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -84,11 +85,33 @@ type module struct {
 	Denied, Reviewed   []string
 	Permitted          []string
 	Files              int
-	Allowed            string // the allow file's reason, when it excuses this module
+	Headers            map[string][]string // copyleft kind -> files of linked packages that carry it in their header
+	Allowed            string              // the allow file's reason, when it excuses this module
 }
 
-// verdict is what stops the build: a denied license, and nothing else.
-func (m module) verdict() string { return strings.Join(m.Denied, "+") }
+// verdict is what stops the build: a denied license named by the module's license
+// file, or by the header of a file in a package the build links. The module's license
+// file speaks for the module; a header speaks for its file, and a module whose
+// license file says MIT can still hold a file that says LGPL.
+func (m module) verdict() string {
+	kinds := slices.Clone(m.Denied)
+	var detail []string
+	for _, k := range []string{"AGPL", "GPL", "LGPL"} {
+		files := m.Headers[k]
+		if len(files) == 0 {
+			continue
+		}
+		if !slices.Contains(kinds, k) {
+			kinds = append(kinds, k)
+		}
+		detail = append(detail, fmt.Sprintf("%d %s header files in linked packages, e.g. %s", len(files), k, files[0]))
+	}
+	v := strings.Join(kinds, "+")
+	if len(detail) > 0 {
+		v += " (" + strings.Join(detail, "; ") + ")"
+	}
+	return v
+}
 
 // note is what a reviewer should see about a module the build accepts: a license
 // of ours that is not permissive, no license at all, or one this tool cannot read.
@@ -144,10 +167,69 @@ func read(path, version, dir string) (module, error) {
 	return m, nil
 }
 
+// copyleftHeader names the copyleft license a source file's header grants it under.
+// A mention is not a grant: the header has to say the software is free software or is
+// licensed under the terms of the GNU license, or carry an SPDX tag for one.
+var (
+	grantsCopyleft = regexp.MustCompile(`(?is)(is free software|under the terms of the GNU|is licensed under the GNU|SPDX-License-Identifier:[^\n]*GPL)`)
+	gnuAffero      = regexp.MustCompile(`(?i)GNU Affero General Public License|AGPL`)
+	gnuLesser      = regexp.MustCompile(`(?i)GNU Lesser General Public License|GNU Library General Public License|LGPL`)
+	gnuGeneral     = regexp.MustCompile(`(?i)GNU General Public License|GPL`)
+)
+
+const headerBytes = 3 << 10
+
+func copyleftHeader(head []byte) string {
+	if !grantsCopyleft.Match(head) {
+		return ""
+	}
+	switch {
+	case gnuAffero.Match(head):
+		return "AGPL"
+	case gnuLesser.Match(head):
+		return "LGPL"
+	case gnuGeneral.Match(head):
+		return "GPL"
+	}
+	return ""
+}
+
+// scanPackage reads the headers of the files a package links and records the copyleft
+// ones on its module.
+func scanPackage(m *module, dir string, files []string) error {
+	for _, f := range files {
+		if f == "" {
+			continue
+		}
+		fh, err := os.Open(filepath.Join(dir, f))
+		if err != nil {
+			return err
+		}
+		head := make([]byte, headerBytes)
+		n, err := io.ReadFull(fh, head)
+		fh.Close()
+		if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+			return err
+		}
+		if k := copyleftHeader(head[:n]); k != "" {
+			if m.Headers == nil {
+				m.Headers = map[string][]string{}
+			}
+			rel, err := filepath.Rel(m.Dir, filepath.Join(dir, f))
+			if err != nil {
+				rel = f
+			}
+			m.Headers[k] = append(m.Headers[k], filepath.ToSlash(rel))
+		}
+	}
+	return nil
+}
+
 // graph lists the modules that supply a package the patterns link.
 func graph(root string, patterns []string) ([]module, error) {
 	args := append([]string{"list", "-deps", "-e", "-f",
-		`{{if and .Module (not .Standard) (not .Module.Main)}}{{.Module.Path}}` + "\t" + `{{.Module.Version}}` + "\t" + `{{.Module.Dir}}{{end}}`},
+		`{{if and .Module (not .Standard) (not .Module.Main)}}{{.Module.Path}}` + "\t" + `{{.Module.Version}}` + "\t" + `{{.Module.Dir}}` + "\t" + `{{.Dir}}` + "\t" +
+			`{{join .GoFiles ","}},{{join .CgoFiles ","}},{{join .CFiles ","}},{{join .HFiles ","}},{{join .SFiles ","}}{{end}}`},
 		patterns...)
 	cmd := exec.Command("go", args...)
 	cmd.Dir = root
@@ -157,26 +239,41 @@ func graph(root string, patterns []string) ([]module, error) {
 	if err != nil {
 		return nil, fmt.Errorf("go list: %w\n%s", err, stderr.String())
 	}
-	seen := map[string]bool{}
-	var mods []module
+	byKey := map[string]*module{}
+	var mods []*module
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
 		f := strings.Split(sc.Text(), "\t")
-		if len(f) != 3 || seen[f[0]+"@"+f[1]] {
+		if len(f) != 5 {
 			continue
 		}
-		seen[f[0]+"@"+f[1]] = true
-		if f[2] == "" {
-			return nil, fmt.Errorf("%s@%s has no directory: download the module graph first", f[0], f[1])
+		key := f[0] + "@" + f[1]
+		m := byKey[key]
+		if m == nil {
+			if f[2] == "" {
+				return nil, fmt.Errorf("%s has no directory: download the module graph first", key)
+			}
+			read, err := read(f[0], f[1], f[2])
+			if err != nil {
+				return nil, err
+			}
+			m = &read
+			byKey[key] = m
+			mods = append(mods, m)
 		}
-		m, err := read(f[0], f[1], f[2])
-		if err != nil {
+		if err := scanPackage(m, f[3], strings.Split(f[4], ",")); err != nil {
 			return nil, err
 		}
-		mods = append(mods, m)
+	}
+	if err := sc.Err(); err != nil {
+		return nil, err
 	}
 	sort.Slice(mods, func(i, j int) bool { return mods[i].Path < mods[j].Path })
-	return mods, sc.Err()
+	out2 := make([]module, len(mods))
+	for i, m := range mods {
+		out2[i] = *m
+	}
+	return out2, nil
 }
 
 // allowed parses the allow file: `<module path> <reason>` per line, `#` comments.

@@ -114,3 +114,43 @@ func TestSources(t *testing.T) {
 		t.Fatalf("hits %v scanned %d; want %v and 3 (skipped and untracked files are not read)", hits, scanned, want)
 	}
 }
+
+func TestCopyleftHeader(t *testing.T) {
+	for _, tc := range []struct{ name, head, want string }{
+		{"lgpl grant", "// This file is part of the x library.\n//\n// The x library is free software: you can redistribute it and/or modify\n// it under the terms of the GNU Lesser General Public License as published by", "LGPL"},
+		{"gpl grant", "// x is free software; you can redistribute it under the terms of the GNU General Public License", "GPL"},
+		{"agpl grant", "// Licensed under the terms of the GNU Affero General Public License, version 3", "AGPL"},
+		{"spdx tag", "// SPDX-License-Identifier: AGPL-3.0-or-later", "AGPL"},
+		{"a mention is not a grant", "// This package detects the GNU General Public License in a header.", ""},
+		{"permissive", "// Copyright The Go Authors. Use of this source code is governed by a BSD-style license", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := copyleftHeader([]byte(tc.head)); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A module whose license file is permissive is denied for a copyleft file in a package the
+// build links, and the verdict names the file.
+func TestScanPackage(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("// The library is free software under the terms of the GNU Lesser General Public License\npackage a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.go"), []byte("// MIT\npackage a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := module{Path: "x/m", Dir: dir, Files: 1, Permitted: []string{"MIT"}}
+	if err := scanPackage(&m, dir, []string{"a.go", "b.go", ""}); err != nil {
+		t.Fatal(err)
+	}
+	if v := m.verdict(); !strings.HasPrefix(v, "LGPL (1 LGPL header files in linked packages, e.g. a.go)") {
+		t.Fatalf("verdict %q", v)
+	}
+	clean := module{Path: "x/c", Dir: dir, Files: 1, Permitted: []string{"MIT"}}
+	if err := scanPackage(&clean, dir, []string{"b.go"}); err != nil || clean.verdict() != "" {
+		t.Fatalf("a clean package must not be denied: %q %v", clean.verdict(), err)
+	}
+}
