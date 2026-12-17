@@ -187,9 +187,21 @@ func TestTwoContractsIsLouder(t *testing.T) {
 	}
 }
 
-// THE FILES ALREADY IN THE ESTATE. This repository's own hanzo.yml declares no
-// images, and must go on meaning exactly that: no build, no error, no new name
-// required to be present.
+// A contract with no images must enqueue nothing, return no error, and require
+// no new name to be present.
+func TestReadPipelineNoImagesContract(t *testing.T) {
+	const noImages = "version: 1.0.0\ntest:\n  - name: unit\n    run: go test ./...\n"
+	pl, from, err := readPipeline(context.Background(), tree{"hanzo.yml": noImages}, "abc")
+	if err != nil {
+		t.Fatalf("a contract with no images does not read: %v", err)
+	}
+	if pl != nil || from != "" {
+		t.Fatalf("a contract with no images: must enqueue nothing, got %+v from %q", pl, from)
+	}
+}
+
+// THE FILES ALREADY IN THE ESTATE. This repository's own hanzo.yml declares the
+// OSS cloud image build contract and must continue reading cleanly.
 func TestReadPipelineOwnContract(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join("..", "..", "hanzo.yml"))
 	if err != nil {
@@ -199,8 +211,12 @@ func TestReadPipelineOwnContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the repo's own contract does not read: %v", err)
 	}
-	if pl != nil || from != "" {
-		t.Fatalf("a contract with no images: must enqueue nothing, got %+v from %q", pl, from)
+	if from != "hanzo.yml" || pl == nil || len(pl.Images) != 1 {
+		t.Fatalf("own contract: want 1 image from hanzo.yml, got %+v from %q", pl, from)
+	}
+	img := pl.Images[0]
+	if img.Name != "cloud" || img.Repo != "ghcr.io/hanzoai/cloud" || img.Context != "." || img.Dockerfile != "Dockerfile" {
+		t.Fatalf("own contract image mismatch: got %+v", img)
 	}
 }
 

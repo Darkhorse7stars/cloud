@@ -30,9 +30,10 @@ ARG FLEET=core
 ENV GOTOOLCHAIN=auto \
     GOENV=off \
     GOWORK=off \
-    GOPROXY=https://proxy.golang.org,direct \
+    GOPROXY=https://proxy.golang.org|direct \
     GOSUMDB=sum.golang.org \
-    GONOSUMDB=github.com/zap-proto/*,zap-proto.io/*,github.com/hanzoai/*,hanzo.ai/*,github.com/hanzozt/* \
+    GONOPROXY=none \
+    GONOSUMDB=github.com/zap-proto/*,zap-proto.io/*,github.com/hanzoai/*,hanzo.ai/*,github.com/hanzo-inc/*,github.com/hanzozt/* \
     GOFLAGS=-mod=readonly \
     CGO_ENABLED=0
 

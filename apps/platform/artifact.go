@@ -353,18 +353,18 @@ echo "prepared: source in /w/src, modules in /w/go"
 // It is the environment the image build states in the Dockerfile's ENV, and
 // TestPrepareResolvesModulesAsTheImageBuildDoes holds the two equal. The proxy
 // comes first because it is the only copy that survives a repository being
-// re-rooted: a module may pin a pseudo-version commit that
-// only refs/archive and proxy.golang.org still hold. GOPRIVATE bypasses the
-// checksum database, which has no entry for a module we publish, and GONOPROXY
-// undoes the other half of that shorthand so hanzoai modules still use the
-// proxy. A module the proxy does not serve, for any error from it (`|`, not `,`),
-// falls back to git, where
-// artifactModuleRoutes decides the host. -mod=readonly makes the committed go.sum
-// the only source of truth.
+// re-rooted: a module may pin a pseudo-version commit that only refs/archive
+// and proxy.golang.org still hold. GONOSUMDB bypasses the checksum database for
+// modules we publish without disabling proxy resolution, and GONOPROXY=none
+// keeps proxy routing explicit even if a caller sets GOPRIVATE. A module the
+// proxy does not serve, for any error from it (`|`, not `,`), falls back to
+// git, where artifactModuleRoutes decides the host. -mod=readonly makes the
+// committed go.sum the only source of truth.
 var moduleEnv = []string{
-	"GOPRIVATE=github.com/hanzoai/*,github.com/hanzo-inc/*,zap-proto.io/*",
-	"GONOPROXY=none",
 	"GOPROXY=https://proxy.golang.org|direct",
+	"GOSUMDB=sum.golang.org",
+	"GONOPROXY=none",
+	"GONOSUMDB=github.com/zap-proto/*,zap-proto.io/*,github.com/hanzoai/*,hanzo.ai/*,github.com/hanzo-inc/*,github.com/hanzozt/*",
 	"GOFLAGS=-mod=readonly",
 }
 
