@@ -130,13 +130,16 @@ func TestApplicationsWithoutTheCDCRDIsNotAnError(t *testing.T) {
 }
 
 // TestApplicationsAndGitOpsExposeOrgAuthorizedCDAppsWithStrictTenantIsolation
-// pins that an org-authorized caller in "hanzo" sees "hanzo"'s CD Applications
-// on /v1/deploy/applications, /v1/deploy/applications/{name}, and /v1/deploy/gitops
-// without requiring X-User-IsAdmin, while another tenant ("acme") sees none of them.
+// pins that an org-authorized caller in "hanzo" sees the CD Applications in the
+// namespace the platform derived for it (tenant-hanzo) on /v1/deploy/applications,
+// /v1/deploy/applications/{name}, and /v1/deploy/gitops without requiring
+// X-User-IsAdmin, never the platform's own namespace hanzo, which only shares its
+// name, and that another tenant ("acme") sees none of them.
 func TestApplicationsAndGitOpsExposeOrgAuthorizedCDAppsWithStrictTenantIsolation(t *testing.T) {
 	s := fakeService(
-		cdApp("cloud", "https://git.hanzo.ai/hanzoai/universe", "3af69f9d", "Synced", "Healthy", nil),
-		cdApp("iam", "https://git.hanzo.ai/hanzoai/universe", "def456", "Synced", "Healthy", nil),
+		cdAppIn("cloud", "tenant-hanzo", "tenant-hanzo"),
+		cdAppIn("iam", "tenant-hanzo", "tenant-hanzo"),
+		cdAppIn("hanzo-gateway", "hanzo", "hanzo-platform"),
 	)
 
 	// 1. Validated "hanzo" org caller sees "hanzo"'s CD applications without SuperAdmin.

@@ -37,6 +37,7 @@ import (
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/env"
+	"hanzo.ai/cloud/sdk/kube"
 	"hanzo.ai/cloud/sdk/text"
 	"hanzo.ai/namespace"
 
@@ -293,7 +294,7 @@ func tenantNamespace(org string) string {
 	// tenant-quota / tenant-limits objects derived from this prefix. The literal
 	// "tenant-" string is retained until that infrastructure migration ships; the
 	// rest of cloud's identity vocabulary is org-native (see LLM.md doctrine).
-	return "tenant-" + org
+	return kube.Tenant(org)
 }
 
 // buildImageRef is the deterministic per-tenant output image for a git build:

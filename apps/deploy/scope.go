@@ -30,7 +30,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strings"
 
 	"hanzo.ai/orm"
 	"zap-proto.io/zip"
@@ -40,6 +39,7 @@ import (
 
 	iamclient "hanzo.ai/cloud/apps/iam"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/kube"
 	"hanzo.ai/cloud/sdk/principal"
 	model "hanzo.ai/iam/pkg/model"
 	iamstore "hanzo.ai/iam/pkg/store"
@@ -176,33 +176,18 @@ func (sc scope) allows(cr *unstructured.Unstructured) bool {
 }
 
 // allowsCD reports whether a Hanzo CD Application CR is visible to this scope.
-// A SuperAdmin sees every CD Application; a validated org caller sees only CD
-// Applications belonging to its org (by label, project, destination namespace,
-// or `<org>-` prefix), never another tenant's.
+// A SuperAdmin sees every CD Application. An org sees one only when the
+// namespace it deploys into, or the AppProject fence it syncs under, is one the
+// platform derived for that org (kube.Owns: tenant-<org>, ml-<org>). A
+// namespace, project or name that merely shares the org's slug grants nothing:
+// zen, zoo, team, enso and hanzo are platform namespaces whatever an org is
+// called.
 func (sc scope) allowsCD(g GitOpsApp, raw *unstructured.Unstructured) bool {
 	if sc.superAdmin {
 		return true
 	}
-	if sc.org == "" {
-		return false
-	}
-	if raw != nil && orgOf(raw) == sc.org {
-		return true
-	}
-	tNS := tenantNS(sc.org)
-	if raw != nil {
-		destNS, _, _ := unstructured.NestedString(raw.Object, "spec", "destination", "namespace")
-		if destNS == tNS || destNS == sc.org || strings.HasPrefix(destNS, sc.org+"-") {
-			return true
-		}
-	}
-	if g.Project == tNS || g.Project == sc.org || strings.HasPrefix(g.Project, sc.org+"-") {
-		return true
-	}
-	if strings.HasPrefix(g.Name, sc.org+"-") {
-		return true
-	}
-	return false
+	destNS, _, _ := unstructured.NestedString(raw.Object, "spec", "destination", "namespace")
+	return kube.Owns(destNS, sc.org) || kube.Owns(g.Project, sc.org)
 }
 
 // namespaces is the ordered set of namespaces this scope reads App CRs from. A SuperAdmin
@@ -215,13 +200,11 @@ func (sc scope) namespaces() []string {
 	return []string{tenantNS(sc.org)}
 }
 
-// tenantNS is the tenant namespace for an ALREADY-sanitized org slug: "tenant-"+slug — the
-// read twin of clients/platform.tenantNamespace (which is "tenant-"+namespace.Sanitize(org)).
-// sc.org is never empty here (resolveScope gates it to a non-empty injective slug), so no
-// "unknown" fallback is needed. The "tenant-" prefix is a frozen infra convention (renaming
-// it is a gated namespace migration — see apps/platform/k8s.go); sc.org is the SAME
-// namespace.Sanitize slug platform stamps, so the two derive the same namespace.
-func tenantNS(org string) string { return "tenant-" + org }
+// tenantNS is the tenant namespace for an ALREADY-sanitized org slug. sc.org is
+// never empty here (resolveScope gates it to a non-empty injective slug), and it
+// is the SAME namespace.Sanitize slug platform stamps, so the two derive the same
+// namespace through the one derivation, kube.Tenant.
+func tenantNS(org string) string { return kube.Tenant(org) }
 
 // appCRs collects every App CR VISIBLE to this scope across its namespaces, filtered by the
 // org label (a SuperAdmin's filter admits all). Used where per-namespace running-tag

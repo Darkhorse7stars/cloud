@@ -34,35 +34,62 @@ var (
 	syncPathOfApp = "/v1/deploy/applications/hanzo-git/sync"
 )
 
+// acmeGit is a CD Application in the namespace the platform derived for acme.
+func acmeGit() *unstructured.Unstructured {
+	cr := hanzoGit()
+	cr.SetName("acme-git")
+	spec := cr.Object["spec"].(map[string]any)
+	spec["project"] = "tenant-acme"
+	spec["destination"] = map[string]any{"namespace": "tenant-acme"}
+	return cr
+}
+
 // Every read of an application answers for a CD Application exactly as `get` does,
-// and refuses another tenant's identically.
+// and refuses another tenant's identically. hanzo-git is the platform's, so a
+// member of the org that merely shares its name is refused like any other org.
 func TestEveryOperationResolvesACDApplicationTheSameWay(t *testing.T) {
-	s := fakeService(hanzoGit())
+	s := fakeService(hanzoGit(), acmeGit())
 	for _, suffix := range readsOfAnApp {
 		path := "/v1/deploy/applications/hanzo-git" + suffix
-		for who, h := range map[string]map[string]string{"hanzo member": hanzoMember, "SuperAdmin": superHeaders, "SuperAdmin in hanzo": superInHanzo} {
+		for who, h := range map[string]map[string]string{"SuperAdmin": superHeaders, "SuperAdmin in hanzo": superInHanzo} {
 			resp := getAs(t, s, path, h)
 			_ = resp.Body.Close()
 			if resp.StatusCode != http.StatusOK {
 				t.Errorf("GET %s as %s = %d, want 200", path, who, resp.StatusCode)
 			}
 		}
-		resp := getAs(t, s, path, acmeMember)
+		for who, h := range map[string]map[string]string{"hanzo member": hanzoMember, "another org": acmeMember} {
+			resp := getAs(t, s, path, h)
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusNotFound {
+				t.Errorf("GET %s as %s = %d, want 404", path, who, resp.StatusCode)
+			}
+		}
+		own := "/v1/deploy/applications/acme-git" + suffix
+		resp := getAs(t, s, own, acmeMember)
 		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusNotFound {
-			t.Errorf("GET %s as another org = %d, want 404", path, resp.StatusCode)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("GET %s as its org = %d, want 200", own, resp.StatusCode)
 		}
 	}
 }
 
-// A SuperAdmin acting in an org resolves that org's bare name; a member does too.
+// A SuperAdmin acting in an org resolves that org's bare name; a member resolves
+// its own org's, and never the platform's that shares its org's name.
 func TestABareNameResolvesInTheActingOrg(t *testing.T) {
-	s := fakeService(hanzoGit())
-	for who, h := range map[string]map[string]string{"hanzo member": hanzoMember, "SuperAdmin in hanzo": superInHanzo} {
-		resp := getAs(t, s, "/v1/deploy/applications/git/resource-tree", h)
+	s := fakeService(hanzoGit(), acmeGit())
+	for who, c := range map[string]struct {
+		h    map[string]string
+		want int
+	}{
+		"SuperAdmin in hanzo": {superInHanzo, http.StatusOK},
+		"acme member":         {acmeMember, http.StatusOK},
+		"hanzo member":        {hanzoMember, http.StatusNotFound},
+	} {
+		resp := getAs(t, s, "/v1/deploy/applications/git/resource-tree", c.h)
 		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Errorf("bare name as %s = %d, want 200", who, resp.StatusCode)
+		if resp.StatusCode != c.want {
+			t.Errorf("bare name as %s = %d, want %d", who, resp.StatusCode, c.want)
 		}
 	}
 	resp := getAs(t, s, "/v1/deploy/applications/git/resource-tree", superHeaders)

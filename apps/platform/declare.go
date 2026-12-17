@@ -76,6 +76,7 @@ import (
 
 	sprig "github.com/Masterminds/sprig/v3"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/kube"
 	"gopkg.in/yaml.v3"
 	syaml "sigs.k8s.io/yaml"
 )
@@ -349,12 +350,16 @@ func platformOwned(dir string) bool {
 // list. It stays until those namespaces are migrated onto the bare-org layout —
 // a migration, not a rename, because it moves live workloads.
 //
+// `ml-` is the same shadow from apps/ml, which derives ml-<org> per org: an org
+// slugged `ml-acme` would otherwise claim acme's ML namespace. kube.Derived names
+// both families once, for every app that derives or reads them.
+//
 // A `tenant-<x>` directory is NOT platform-owned though, and that distinction is
 // the whole reason these are two predicates: it belongs to org <x>, who must
 // still be able to READ it. Conflating "nobody may claim this" with "nobody owns
 // this" would have blanked every legacy tenant's own board — see owner.
 func reserved(dir string) bool {
-	return platformOwned(dir) || strings.HasPrefix(dir, "tenant-")
+	return platformOwned(dir) || kube.Derived(dir)
 }
 
 // owner is the READ question: which org does a namespace BELONG to, or "" when
@@ -368,12 +373,16 @@ func reserved(dir string) bool {
 // "hanzo", so the ORG ADMIN of the brand org was handed the platform tier every
 // tenant runs on. A per-org isAdmin is never platform-privileged (HIP-0519);
 // platformOwned answering "" is what states that once, for both boards.
+//
+// A derived namespace (tenant-<org>, ml-<org>) belongs only to the org it was
+// derived for, read by kube.Owner — the same rule the deploy console asks —
+// never to an org that registered the namespace's own name as its slug.
 func owner(ns string) string {
 	if platformOwned(ns) {
 		return ""
 	}
-	if t, found := strings.CutPrefix(ns, "tenant-"); found && t != "" {
-		return t
+	if kube.Derived(ns) {
+		return kube.Owner(ns)
 	}
 	return ns
 }

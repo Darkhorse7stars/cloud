@@ -134,8 +134,10 @@ func TestLiveIsScopedToTheCallersOrg(t *testing.T) {
 		}
 		return n
 	}
-	if got := names(decodeLive(t, getAs(t, s, "/v1/deploy/live", orgHeaders("hanzo")))); len(got) != 1 || got[0] != "hanzo-cloud" {
-		t.Fatalf("hanzo saw %v, want [hanzo-cloud]", got)
+	// hanzo-cloud runs in the platform namespace hanzo, which only shares the
+	// org's name: the org hanzo is shown nothing of it.
+	if got := names(decodeLive(t, getAs(t, s, "/v1/deploy/live", orgHeaders("hanzo")))); len(got) != 0 {
+		t.Fatalf("hanzo saw %v, want none of the platform namespace", got)
 	}
 	if got := names(decodeLive(t, getAs(t, s, "/v1/deploy/live", orgHeaders("acme")))); len(got) != 1 || got[0] != "acme-shop" {
 		t.Fatalf("acme saw %v, want [acme-shop]", got)
