@@ -2,13 +2,16 @@ package platform
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 
 	"hanzo.ai/cloud/k8s"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	utiljson "k8s.io/apimachinery/pkg/util/json"
 )
 
 // All platform CI and build Jobs require the Kata Cloud Hypervisor class.
@@ -135,12 +138,14 @@ func rootlessContext() map[string]any {
 // whose Dockerfile is the fabric's own, runs with it (buildJobSpec).
 const processSandboxOff = "--oci-worker-no-process-sandbox"
 
-// microVMClasses are the RuntimeClasses whose handler is a Kata one, by name. A
-// pod names its class, not the handler, so this guard and the cluster's admission
-// policy (universe infra/k8s/zt/runtime-isolation-admission.yaml, variable
-// microVM) both match the name; universe declares exactly these two, each with
-// the handler of its own name. readCluster counts the same classes by handler.
-var microVMClasses = map[string]bool{"kata-clh": true, "kata-fc": true}
+// microVMClasses are the RuntimeClasses that may relax a container, by name: a
+// Kata handler that schedules only on a node label kubelets cannot write
+// (hanzo.ai.node-restriction.kubernetes.io/kvm-isolated). A pod names its class,
+// not the handler, so this guard and the cluster's admission policy (universe
+// infra/k8s/zt/runtime-isolation-admission.yaml, variable microVM) both match the
+// name. kata-fc is a Kata handler too, but it selects hanzo.ai/kata, which a node
+// can set on itself, so it relaxes nothing.
+var microVMClasses = map[string]bool{"kata-clh": true}
 
 // rootlessCaps is everything a container may add, and only inside a microVM: the
 // file capabilities of rootlesskit's newuidmap and newgidmap (rootlessContext).
@@ -165,56 +170,86 @@ var rootlessCaps = map[string]bool{"SETUID": true, "SETGID": true}
 // The microVM is where the guest kernel answers the relaxed syscalls. It is no
 // licence for host reach, so the first list holds inside it too: a privileged
 // Kata container is handed the host's devices, and a hostPath is the host's disk.
+//
+// It reads the spec as the API server will: the map is encoded as the dynamic
+// client sends it and decoded into a corev1.PodSpec with case-sensitive keys, so
+// a field carried by an unexpected Go type ([]map[string]any, []string, uint32)
+// is checked like any other, and a spec that does not decode is refused.
 func microVMOnly(pod map[string]any) error {
-	for _, f := range []string{"hostPID", "hostNetwork", "hostIPC"} {
-		if pod[f] == true {
+	spec, err := asPodSpec(pod)
+	if err != nil {
+		return fmt.Errorf("the pod spec does not decode as a PodSpec: %w", err)
+	}
+	for f, on := range map[string]bool{"hostPID": spec.HostPID, "hostNetwork": spec.HostNetwork, "hostIPC": spec.HostIPC} {
+		if on {
 			return fmt.Errorf("the pod sets %s, which no runtime may", f)
 		}
 	}
-	vols, _ := pod["volumes"].([]any)
-	for _, raw := range vols {
-		if v, _ := raw.(map[string]any); v["hostPath"] != nil {
-			return fmt.Errorf("volume %v is a hostPath, which no runtime may mount", v["name"])
+	for _, v := range spec.Volumes {
+		if v.HostPath != nil {
+			return fmt.Errorf("volume %s is a hostPath, which no runtime may mount", v.Name)
 		}
 	}
-	sc, _ := pod["securityContext"].(map[string]any)
-	if sc["runAsNonRoot"] != true || zero(sc["runAsUser"]) || zero(sc["runAsGroup"]) || zero(sc["fsGroup"]) || anyZero(sc["supplementalGroups"]) {
+	sc := spec.SecurityContext
+	if sc == nil || sc.RunAsNonRoot == nil || !*sc.RunAsNonRoot || zero(sc.RunAsUser) || zero(sc.RunAsGroup) ||
+		zero(sc.FSGroup) || slices.Contains(sc.SupplementalGroups, 0) {
 		return fmt.Errorf("the pod may run as root: it must set runAsNonRoot true and no uid or gid 0")
 	}
-	for _, f := range []string{"seccompProfile", "appArmorProfile"} {
-		if t := profile(sc, f); t != "RuntimeDefault" {
-			return fmt.Errorf("the pod's %s is %q; it must be RuntimeDefault, and only a container may relax it", f, t)
-		}
+	if t := seccomp(sc.SeccompProfile); t != corev1.SeccompProfileTypeRuntimeDefault {
+		return fmt.Errorf("the pod's seccompProfile is %q; it must be RuntimeDefault, and only a container may relax it", t)
 	}
-	class, _ := pod["runtimeClassName"].(string)
-	for _, field := range []string{"initContainers", "containers", "ephemeralContainers"} {
-		cs, _ := pod[field].([]any)
-		for _, raw := range cs {
-			c, _ := raw.(map[string]any)
-			sc, _ := c["securityContext"].(map[string]any)
-			never, inVM := relaxes(sc)
-			switch {
-			case never != "":
-				return fmt.Errorf("container %v %s, which no runtime may run", c["name"], never)
-			case inVM != "" && !microVMClasses[class]:
-				return fmt.Errorf("container %v %s, which only a Kata microVM (%s) may run; runtimeClassName is %q",
-					c["name"], inVM, microVMRuntime, class)
-			}
+	if t := apparmor(sc.AppArmorProfile); t != corev1.AppArmorProfileTypeRuntimeDefault {
+		return fmt.Errorf("the pod's appArmorProfile is %q; it must be RuntimeDefault, and only a container may relax it", t)
+	}
+	class := ""
+	if spec.RuntimeClassName != nil {
+		class = *spec.RuntimeClassName
+	}
+	type container struct {
+		name string
+		sc   *corev1.SecurityContext
+	}
+	var cs []container
+	for _, c := range append(spec.InitContainers, spec.Containers...) {
+		cs = append(cs, container{c.Name, c.SecurityContext})
+	}
+	for _, c := range spec.EphemeralContainers {
+		cs = append(cs, container{c.Name, c.SecurityContext})
+	}
+	for _, c := range cs {
+		never, inVM := relaxes(c.sc)
+		switch {
+		case never != "":
+			return fmt.Errorf("container %s %s, which no runtime may run", c.name, never)
+		case inVM != "" && !microVMClasses[class]:
+			return fmt.Errorf("container %s %s, which only a Kata microVM (%s) may run; runtimeClassName is %q",
+				c.name, inVM, microVMRuntime, class)
 		}
 	}
 	return nil
 }
 
+// asPodSpec decodes a pod spec map the way the API server receives it: encoded as
+// the dynamic client encodes it, decoded with case-sensitive keys.
+func asPodSpec(pod map[string]any) (corev1.PodSpec, error) {
+	var spec corev1.PodSpec
+	raw, err := json.Marshal(pod)
+	if err != nil {
+		return spec, err
+	}
+	return spec, utiljson.Unmarshal(raw, &spec)
+}
+
 // relaxes reports what a container's securityContext relaxes: never is refused on
 // every runtime, inVM everywhere but a Kata class. Empty means fully confined.
-func relaxes(sc map[string]any) (never, inVM string) {
+func relaxes(sc *corev1.SecurityContext) (never, inVM string) {
 	if sc == nil {
 		return "sets no securityContext", ""
 	}
-	if sc["privileged"] == true {
+	if sc.Privileged != nil && *sc.Privileged {
 		return "is privileged", ""
 	}
-	if sc["runAsNonRoot"] == false || zero(sc["runAsUser"]) || zero(sc["runAsGroup"]) {
+	if (sc.RunAsNonRoot != nil && !*sc.RunAsNonRoot) || zero(sc.RunAsUser) || zero(sc.RunAsGroup) {
 		return "may run as root", ""
 	}
 	note := func(why string) {
@@ -222,8 +257,11 @@ func relaxes(sc map[string]any) (never, inVM string) {
 			inVM = why
 		}
 	}
-	for _, f := range []string{"seccompProfile", "appArmorProfile"} {
-		switch t := profile(sc, f); t {
+	for f, t := range map[string]string{
+		"seccompProfile":  string(seccomp(sc.SeccompProfile)),
+		"appArmorProfile": string(apparmor(sc.AppArmorProfile)),
+	} {
+		switch t {
 		case "", "RuntimeDefault":
 		case "Unconfined":
 			note("sets " + f + " Unconfined")
@@ -231,58 +269,40 @@ func relaxes(sc map[string]any) (never, inVM string) {
 			return "sets " + f + " " + t, ""
 		}
 	}
-	if pm, _ := sc["procMount"].(string); pm != "" && pm != "Default" {
-		return "sets procMount " + pm, ""
+	if sc.ProcMount != nil && *sc.ProcMount != corev1.DefaultProcMount {
+		return "sets procMount " + string(*sc.ProcMount), ""
 	}
-	caps, _ := sc["capabilities"].(map[string]any)
-	if drop, _ := caps["drop"].([]any); !slices.Contains(drop, any("ALL")) {
+	if sc.Capabilities == nil || !slices.Contains(sc.Capabilities.Drop, "ALL") {
 		return "does not drop ALL capabilities", ""
 	}
-	add, _ := caps["add"].([]any)
-	for _, a := range add {
-		if s, _ := a.(string); !rootlessCaps[s] {
-			return fmt.Sprintf("adds capability %v", a), ""
+	for _, a := range sc.Capabilities.Add {
+		if !rootlessCaps[string(a)] {
+			return "adds capability " + string(a), ""
 		}
-		note(fmt.Sprintf("adds capability %v", a))
+		note("adds capability " + string(a))
 	}
-	switch sc["allowPrivilegeEscalation"] {
-	case false:
-	case true:
-		note("allows privilege escalation")
-	default:
+	switch {
+	case sc.AllowPrivilegeEscalation == nil:
 		return "leaves allowPrivilegeEscalation unset", ""
+	case *sc.AllowPrivilegeEscalation:
+		note("allows privilege escalation")
 	}
 	return "", inVM
 }
 
-// profile is the type of a securityContext's seccomp or AppArmor profile, "" when unset.
-func profile(sc map[string]any, field string) string {
-	p, _ := sc[field].(map[string]any)
-	t, _ := p["type"].(string)
-	return t
+func seccomp(p *corev1.SeccompProfile) corev1.SeccompProfileType {
+	if p == nil {
+		return ""
+	}
+	return p.Type
 }
 
-// zero reports a uid or gid that is set to 0, whatever integer type carries it.
-func zero(v any) bool {
-	switch n := v.(type) {
-	case int:
-		return n == 0
-	case int32:
-		return n == 0
-	case int64:
-		return n == 0
-	case float64:
-		return n == 0
+func apparmor(p *corev1.AppArmorProfile) corev1.AppArmorProfileType {
+	if p == nil {
+		return ""
 	}
-	return false
+	return p.Type
 }
 
-func anyZero(v any) bool {
-	switch ids := v.(type) {
-	case []any:
-		return slices.ContainsFunc(ids, zero)
-	case []int64:
-		return slices.Contains(ids, 0)
-	}
-	return false
-}
+// zero reports a uid or gid that is set to 0.
+func zero(id *int64) bool { return id != nil && *id == 0 }

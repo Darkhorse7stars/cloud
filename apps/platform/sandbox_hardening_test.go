@@ -449,13 +449,13 @@ func TestRootlessBuildkitOnlyInsideKata(t *testing.T) {
 			if err := microVMOnly(podSpec(off.Object)); err == nil || !strings.Contains(err.Error(), "buildkit") {
 				t.Errorf("rootless buildkit on runc: microVMOnly = %v, want a refusal naming the container", err)
 			}
-			// The rule names the class, as the admission policy does: every
-			// RuntimeClass whose handler is Kata. Placement is the class's own
-			// scheduling, which the API server merges into the pod.
+			// The rule names the class, as the admission policy does: a Kata
+			// handler that schedules only on a label kubelets cannot write.
+			// kata-fc selects hanzo.ai/kata, which any node can set on itself.
 			fc := job.DeepCopy()
 			podSpec(fc.Object)["runtimeClassName"] = "kata-fc"
-			if err := microVMOnly(podSpec(fc.Object)); err != nil {
-				t.Errorf("rootless buildkit under kata-fc: microVMOnly = %v, want admitted", err)
+			if err := microVMOnly(podSpec(fc.Object)); err == nil || !strings.Contains(err.Error(), "buildkit") {
+				t.Errorf("rootless buildkit under kata-fc: microVMOnly = %v, want a refusal naming the container", err)
 			}
 			gone := job.DeepCopy()
 			delete(podSpec(gone.Object), "runtimeClassName")
@@ -523,6 +523,53 @@ func TestRootlessBuildkitOnlyInsideKata(t *testing.T) {
 			relax(pod, pod["containers"].([]any)[0].(map[string]any)["securityContext"].(map[string]any))
 			if err := microVMOnly(pod); err == nil {
 				t.Errorf("%s under kata-clh: microVMOnly admitted it", name)
+			}
+		}
+	})
+
+	// The spec is read as the API server reads it, so a field carried by an
+	// unexpected Go type is checked like any other.
+	t.Run("an unexpected Go type hides nothing", func(t *testing.T) {
+		confined := func() map[string]any {
+			return map[string]any{
+				"runtimeClassName": "runc",
+				"securityContext": map[string]any{"runAsNonRoot": true,
+					"seccompProfile": map[string]any{"type": "RuntimeDefault"}, "appArmorProfile": map[string]any{"type": "RuntimeDefault"}},
+				"containers": []any{map[string]any{"name": "app", "securityContext": hardenedContainerSecurityContext(1000, 1000)}},
+			}
+		}
+		if err := microVMOnly(confined()); err != nil {
+			t.Fatalf("a confined pod on runc: microVMOnly = %v", err)
+		}
+		container := func(pod map[string]any) map[string]any {
+			return pod["containers"].([]any)[0].(map[string]any)["securityContext"].(map[string]any)
+		}
+		cases := map[string]func(pod map[string]any){
+			"privileged containers as []map[string]any": func(pod map[string]any) {
+				pod["containers"] = []map[string]any{{"name": "app", "securityContext": map[string]any{"privileged": true}}}
+			},
+			"hostPath volumes as []map[string]any": func(pod map[string]any) {
+				pod["volumes"] = []map[string]any{{"name": "host", "hostPath": map[string]any{"path": "/"}}}
+			},
+			"capabilities added as []string": func(pod map[string]any) {
+				container(pod)["capabilities"] = map[string]any{"drop": []any{"ALL"}, "add": []string{"SYS_ADMIN", "SYS_PTRACE"}}
+			},
+			"runAsUser int32(0) with runAsNonRoot unset": func(pod map[string]any) {
+				delete(container(pod), "runAsNonRoot")
+				container(pod)["runAsUser"] = int32(0)
+			},
+			"runAsUser uint32(0)":   func(pod map[string]any) { container(pod)["runAsUser"] = uint32(0) },
+			"pod fsGroup uint64(0)": func(pod map[string]any) { pod["securityContext"].(map[string]any)["fsGroup"] = uint64(0) },
+			"pod supplementalGroups []int32{0}": func(pod map[string]any) {
+				pod["securityContext"].(map[string]any)["supplementalGroups"] = []int32{0}
+			},
+			"a spec that does not decode": func(pod map[string]any) { pod["containers"] = "app" },
+		}
+		for name, edit := range cases {
+			pod := confined()
+			edit(pod)
+			if err := microVMOnly(pod); err == nil {
+				t.Errorf("%s: microVMOnly admitted it", name)
 			}
 		}
 	})

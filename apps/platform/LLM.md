@@ -69,17 +69,22 @@ capabilities.
 
 `microVMOnly` (at `createBuildJob` and the runner create) and universe's
 `infra/k8s/zt/runtime-isolation-admission.yaml` (variable `microVM`) state one rule. The
-cluster policy is the fence; `microVMOnly` is the early refusal with a readable reason.
+cluster policy is the fence; `microVMOnly` is the early refusal with a readable reason. It
+reads the spec as the API server does: JSON-encoded as the dynamic client sends it, decoded
+case-sensitively into a `corev1.PodSpec`. A field carried as `[]map[string]any`, `[]string`
+or `uint32` is checked like any other; a spec that does not decode is refused.
 
 - On every class, never: privileged, hostPID/hostNetwork/hostIPC, hostPath, root (uid or gid
   0, `runAsNonRoot: false`), Localhost profiles, procMount other than Default, pod-level profiles other than
   `RuntimeDefault`, a container not dropping ALL or leaving `allowPrivilegeEscalation` unset,
   an added capability other than SETUID/SETGID.
-- In a Kata class (`kata-clh`, `kata-fc`: names, because a policy cannot read a handler), a
-  container may also run Unconfined, escalate, and add SETUID/SETGID. Off one, it keeps
-  `hardenedContainerSecurityContext`.
-- No node label in the rule. Placement is the RuntimeClass's `scheduling`, which the API
-  server merges into the pod, and universe's `kata-runtime-contract.yaml` pins it.
+- In `kata-clh` a container may also run Unconfined, escalate, and add SETUID/SETGID. Off
+  it, a container keeps `hardenedContainerSecurityContext`. The rule names the class,
+  because a policy cannot read a handler: a Kata handler that schedules only on
+  `hanzo.ai.node-restriction.kubernetes.io/kvm-isolated`, a label kubelets cannot write.
+  `kata-fc` selects `hanzo.ai/kata`, which a node can set on itself, so it relaxes nothing.
+- Placement is the RuntimeClass's `scheduling`, which the API server merges into the pod,
+  and universe's `kata-runtime-contract.yaml` pins it.
 
 Build Jobs reach `hanzo-build` only through this door: universe's
 `infra/k8s/zt/build-door.yaml` refuses Jobs, CronJobs, bare pods, exec and ephemeral
