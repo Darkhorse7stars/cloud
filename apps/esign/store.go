@@ -601,6 +601,17 @@ func (o ops) linkFor(org string) linker {
 	}
 }
 
+// signedCopyWindow is how long a signer may still fetch the sealed copy after the
+// document completes. A signing link is for signing: it ends when its holder has signed
+// or declined or the document has ended, and this is all that is left of it.
+const signedCopyWindow = 24 * time.Hour
+
+// linkEnded reports whether rec's signing link has done its work: its holder has signed
+// or declined, or the document is sealed or declined. A voided document is its own answer.
+func linkEnded(doc *docRow, rec *recipientRow) bool {
+	return rec.signingStatus != "NOT_SIGNED" || doc.status == "COMPLETED" || doc.status == "REJECTED"
+}
+
 // signingPath is the API path a signer's page calls: org and token, nothing else.
 func signingPath(org, token string) string { return "/v1/esign/o/" + org + "/sign/" + token }
 
@@ -1305,8 +1316,13 @@ func (o ops) doDownloadSigned(ctx context.Context, org, token string) (*esignPDF
 		}
 		switch doc.status {
 		case "COMPLETED":
+			if !doc.completedAt.Valid || time.Now().UnixMilli() > doc.completedAt.Int64+signedCopyWindow.Milliseconds() {
+				return errResp(http.StatusGone, "this signing link has ended")
+			}
 		case "VOIDED":
 			return errResp(http.StatusGone, "document has been voided")
+		case "REJECTED":
+			return errResp(http.StatusGone, "this signing link has ended")
 		default:
 			return errResp(http.StatusConflict, "document is not completed")
 		}
@@ -1385,6 +1401,9 @@ func (o ops) doViewSigning(ctx context.Context, org, token string) (*esignSessio
 		}
 		if doc.status == "VOIDED" {
 			return errResp(http.StatusGone, "document has been voided")
+		}
+		if linkEnded(doc, rec) {
+			return errResp(http.StatusGone, "this signing link has ended")
 		}
 		if rec.readStatus == "NOT_OPENED" {
 			now := time.Now().UnixMilli()

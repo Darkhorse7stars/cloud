@@ -242,11 +242,10 @@ func TestABrowserSignsFromTheLinkToTheSignedCopy(t *testing.T) {
 			t.Errorf("the stamp check finds text that was never set")
 		}
 
-		// After completion the link still opens, now showing a finished document, and
-		// every write is refused.
-		done := view(t, app, org, aliceTok, "203.0.113.7")
-		if done["document"].(map[string]any)["status"] != "COMPLETED" || done["recipient"].(map[string]any)["signingStatus"] != "SIGNED" {
-			t.Errorf("link after completion = %v", done)
+		// After completion the link has done its work: it no longer opens the document
+		// (the sealed copy above is what is left of it), and every write is refused.
+		if code, body := do(t, app, http.MethodGet, base, "", nil); code != http.StatusGone {
+			t.Errorf("link after completion: %d %s, want 410", code, body)
 		}
 		for name, c := range map[string]struct {
 			path string
@@ -366,19 +365,20 @@ func TestADocumentThatIsNotLiveRefusesTheSigner(t *testing.T) {
 			t.Fatalf("reject: %d %s", code, body)
 		}
 		bobBase := "/v1/esign/o/" + org + "/sign/" + bobTok
-		if st := view(t, app, org, bobTok, "198.51.100.1")["document"].(map[string]any)["status"]; st != "REJECTED" {
-			t.Errorf("bob's page shows the document as %v, want REJECTED", st)
-		}
+		// A declined document has ended every link on it: bob's page, his copy and his
+		// writes are refused.
 		for name, c := range map[string]struct {
 			method, path string
 			body         any
+			want         int
 		}{
-			"fill":     {http.MethodPost, bobBase + "/fields/" + bobField, map[string]any{"value": "x"}},
-			"complete": {http.MethodPost, bobBase + "/complete", map[string]any{}},
-			"download": {http.MethodGet, bobBase + "/download", nil},
+			"view":     {http.MethodGet, bobBase, nil, http.StatusGone},
+			"fill":     {http.MethodPost, bobBase + "/fields/" + bobField, map[string]any{"value": "x"}, http.StatusConflict},
+			"complete": {http.MethodPost, bobBase + "/complete", map[string]any{}, http.StatusConflict},
+			"download": {http.MethodGet, bobBase + "/download", nil, http.StatusGone},
 		} {
-			if code, body := do(t, app, c.method, c.path, "", c.body); code != http.StatusConflict {
-				t.Errorf("%s on a rejected document: %d %s, want 409", name, code, body)
+			if code, body := do(t, app, c.method, c.path, "", c.body); code != c.want {
+				t.Errorf("%s on a rejected document: %d %s, want %d", name, code, body, c.want)
 			}
 		}
 		// The refusal is on the trail with its reason, who made it and from where.
