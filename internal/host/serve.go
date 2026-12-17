@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/egress"
 	"net/http"
 	"os"
 	"os/signal"
@@ -52,6 +53,14 @@ import (
 // pipeline (Recover → RequestID → Logger), and shuts down gracefully on
 // SIGINT/SIGTERM.
 func listenAll(plugins []cloud.Plugin, enable []string) error {
+	// A plugin whose apps all have an egress policy reaches the internet through
+	// the host, over its session, from here on: every http.Client that names no
+	// Transport, and http.DefaultTransport itself.
+	names := make([]string, len(plugins))
+	for i, p := range plugins {
+		names[i] = p.Name
+	}
+	egress.InstallRuntime(names...)
 	// `<binary> describe <dir>` projects instead of serving. Before LoadConfig
 	// AND before BootMaster because the artifacts must be a function of the code
 	// alone: both read the environment, and a route set that moved with a
