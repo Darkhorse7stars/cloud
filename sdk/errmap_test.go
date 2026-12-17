@@ -208,12 +208,14 @@ func TestDenialKeepsAnUpstreamStatus(t *testing.T) {
 // hanzo-inc/cloud#420). A handler that issued its own challenge keeps it.
 func TestUnauthorizedNamesTheScheme(t *testing.T) {
 	t.Setenv("CLOUD_DOMAIN", "")
+	t.Setenv("CLOUD_BRAND", "")
 	for host, want := range map[string]string{
 		"api.hanzo.ai": `Bearer resource_metadata="https://api.hanzo.ai/.well-known/oauth-protected-resource"`,
-		// No resource this binary answers as: the scheme alone, never metadata
-		// for a resource the boundary would refuse.
+		// No resource this deployment answers as: the scheme alone, never
+		// metadata for a resource the boundary would refuse.
 		"example.com":       "Bearer",
 		"platform.hanzo.ai": "Bearer",
+		"api.lux.network":   "Bearer",
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/v1/thing", nil)
 		req.Host = host
@@ -359,15 +361,19 @@ func TestTheMoneyWireCarriesTheSameMembers(t *testing.T) {
 // where the app trusts its proxies: the challenge names the host the request was
 // sent to, and neither it nor the body names a host a caller wrote.
 func TestTheChallengeReadsTheRequestsOwnHost(t *testing.T) {
-	t.Setenv("CLOUD_DOMAIN", "localhost:8000")
 	app := zip.New(zip.Config{ErrorHandler: ErrorHandler, TrustProxy: true,
 		TrustedProxies: []string{"0.0.0.0/0", "::/0"}, ProxyHeader: "X-Forwarded-For"})
 	app.Raw(http.MethodGet, "/v1/thing", func(c *zip.Ctx) error { return zip.ErrUnauthorized("no key") })
-	for host, want := range map[string]string{
-		"api.lux.network": `Bearer resource_metadata="https://api.lux.network/.well-known/oauth-protected-resource"`,
-		"api.hanzo.ai":    `Bearer resource_metadata="https://api.hanzo.ai/.well-known/oauth-protected-resource"`,
-		"localhost:8000":  `Bearer resource_metadata="http://localhost:8000/.well-known/oauth-protected-resource"`,
+	// Each host is reached at the deployment that serves it: a Lux deployment at
+	// api.lux.network, Hanzo's at api.hanzo.ai, a local one at its --domain.
+	for host, at := range map[string]struct{ brand, domain, want string }{
+		"api.lux.network": {"lux", "", `Bearer resource_metadata="https://api.lux.network/.well-known/oauth-protected-resource"`},
+		"api.hanzo.ai":    {"hanzo", "", `Bearer resource_metadata="https://api.hanzo.ai/.well-known/oauth-protected-resource"`},
+		"localhost:8000":  {"hanzo", "localhost:8000", `Bearer resource_metadata="http://localhost:8000/.well-known/oauth-protected-resource"`},
 	} {
+		t.Setenv("CLOUD_BRAND", at.brand)
+		t.Setenv("CLOUD_DOMAIN", at.domain)
+		want := at.want
 		req := httptest.NewRequest(http.MethodGet, "/v1/thing", nil)
 		req.Host = host
 		req.Header.Set("X-Forwarded-Host", "red-probe.example")

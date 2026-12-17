@@ -680,24 +680,32 @@ func Discoveries() []string {
 // DiscoveryFor is the discovery URL of a brand id, and empty when it states none.
 func DiscoveryFor(id string) string { return For(id).Discovery }
 
-// Resources are the RFC 8707 resources this binary answers as: every brand's API
-// host and the MCP host it names, and the deployment's own host (CLOUD_DOMAIN,
-// which the router publishes from --domain), each as its origin (the API) and as
-// origin+mcp.Path (the MCP server), in [canonical] form. It is the one list: the
-// bearer boundary admits a resource-addressed token for one of these alone, and
-// the RFC 9728 metadata and the 401 challenges name these alone, so a client is
-// never sent to sign in for a resource the boundary then refuses. It is
-// configuration, never the request: a Host header is what a caller chose.
+// Home is the brand this deployment speaks for: CLOUD_BRAND, which the router
+// publishes from --brand, and Hanzo when it is unset.
+func Home() string { return env.Or("CLOUD_BRAND", Default) }
+
+// Host is this deployment's own public API host: CLOUD_DOMAIN, which the router
+// publishes from --domain, and its brand's API host when that is unset.
+func Host() string { return env.Or("CLOUD_DOMAIN", APIHost(Home())) }
+
+// Resources are the RFC 8707 resources this deployment answers as: its own API
+// host (Host) and, when that is its brand's API host, the MCP host its brand
+// names (Info.MCP), each as its origin (the API) and as origin+mcp.Path (the MCP
+// server), in [normal] form. Never another brand's hosts: those are other servers
+// (a Lux API host is Lux's own gateway), and a token addressed to one is that
+// server's credential. Nor its brand's MCP host when this is another deployment
+// of the brand (a devnet, a local one), which is not the server that host names.
+//
+// It is the one list: the bearer boundary admits a resource-addressed token for
+// one of these alone, and the RFC 9728 metadata and the 401 challenges name these
+// alone, so a client is never sent to sign in for a resource the boundary then
+// refuses. It is configuration, never the request: a Host header is what a
+// caller chose.
 func Resources() []string {
-	var hosts []string
-	if d := env.Or("CLOUD_DOMAIN", ""); d != "" {
-		hosts = append(hosts, d)
-	}
-	for _, id := range IDs() {
-		hosts = append(hosts, APIHost(id))
-		if m := brands[id].MCP; m != "" {
-			hosts = append(hosts, m)
-		}
+	id, host := Home(), Host()
+	hosts := []string{host}
+	if m := For(id).MCP; m != "" && host == APIHost(id) {
+		hosts = append(hosts, m)
 	}
 	out := make([]string, 0, 2*len(hosts))
 	for _, h := range hosts {

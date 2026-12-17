@@ -39,8 +39,12 @@ const (
 // golang.org/x/oauth2/jwt). Declaring that an application holds a grant
 // (GrantTypes: {"client_credentials"}, or "grantTypes" in a body sent to IAM) is
 // the one place the name may appear elsewhere; a sentence that mentions a grant
-// builds none. What the ledger cannot see is a grant assembled at run time from
-// pieces no one of which names it; that is left to review.
+// builds none. An import of one of this module's packages resolves to its real
+// declarations, so an exported constant holding a grant (iam.ClientGrant) is
+// computed where another package reads it; and a file allowed to hold a grant
+// may not hand it out — as an exported constant or variable, or as what an
+// exported function returns. What the ledger cannot see is a grant assembled
+// at run time from pieces no one of which names it; that is left to review.
 //
 // The only other client_credentials forms in the tree go to other identity
 // providers, and each is named here with the one it goes to.
@@ -76,25 +80,48 @@ func TestEveryMachineMintIsTheOneConstruction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("walk: %v", err)
 	}
-	offenders := map[string][]string{}
-	for _, files := range dirs {
-		fset := gotoken.NewFileSet()
+	module := modulePath(t, filepath.Join(root, "go.mod"))
+	tr := newTree()
+	for dir, files := range dirs {
 		byPkg := map[string][]*ast.File{}
 		for _, path := range files {
-			f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+			f, err := parser.ParseFile(tr.fset, path, nil, parser.SkipObjectResolution)
 			if err != nil {
 				continue
 			}
 			byPkg[f.Name.Name] = append(byPkg[f.Name.Name], f)
 		}
-		for _, pkg := range byPkg {
-			for _, g := range grantsIn(fset, pkg) {
-				rel, _ := filepath.Rel(root, g.file)
-				if rel == home[g.grant] || rel == stand || (g.grant == clientGrant && elsewhere[rel] != "") {
-					continue
-				}
-				offenders[g.grant] = append(offenders[g.grant], rel)
+		rel, _ := filepath.Rel(root, dir)
+		path := strings.TrimSuffix(module+"/"+filepath.ToSlash(rel), "/.")
+		// The importable package of a directory is its largest one that is not
+		// main; a file kept out of the build by a tag may name another.
+		importable := ""
+		for name, pkg := range byPkg {
+			if name != "main" && (importable == "" || len(pkg) > len(byPkg[importable])) {
+				importable = name
 			}
+		}
+		for name, pkg := range byPkg {
+			key := path
+			if name != importable {
+				key = path + "@" + name
+			}
+			tr.files[key] = pkg
+		}
+	}
+	offenders := map[string][]string{}
+	for key, files := range tr.files {
+		_, info := tr.check(key)
+		for _, g := range grantsIn(tr.fset, files, info) {
+			rel, _ := filepath.Rel(root, g.file)
+			home := rel == home[g.grant] || rel == stand || (g.grant == clientGrant && elsewhere[rel] != "")
+			switch {
+			case home && !g.exposed:
+				continue
+			case home:
+				rel += " (exports it)"
+			}
+			offenders[g.grant] = append(offenders[g.grant], rel)
 		}
 	}
 	for grant, files := range offenders {
@@ -150,7 +177,7 @@ func TestTheLedgerReadsAGrantNotItsSpelling(t *testing.T) {
 		"golang.org/x/oauth2/clientcredentials": clientGrant,
 		"golang.org/x/oauth2/jwt":               bearerGrant,
 	} {
-		if got := grantsInSource(t, imp, ""); !slices.Contains(got, found{"p.go", grant}) {
+		if got := grantsInSource(t, imp, ""); !slices.Contains(got, found{"p.go", grant, false}) {
 			t.Errorf("importing %s is not seen as a %s grant: %v", imp, grant, got)
 		}
 	}
@@ -170,6 +197,54 @@ func TestTheLedgerReadsAGrantNotItsSpelling(t *testing.T) {
 	}
 }
 
+// A grant another package of this module exports is a grant where it is read:
+// its import resolves to its source, so the constant is computed at the call.
+func TestTheLedgerReadsAGrantAcrossPackages(t *testing.T) {
+	const g = "hanzo.ai/cloud/g"
+	lib := "package g\nconst ClientGrant = \"client_credentials\"\nconst Prefix = \"urn:ietf:params:oauth:grant-type:\"\nconst Key = \"grant_type\"\n"
+	for name, stmt := range map[string]string{
+		"an exported constant": `v.Set("grant_type", g.ClientGrant)`,
+		"a constant built on":  `v.Set(g.Key, g.Prefix+"jwt-bearer")`,
+		"a form of its pieces": `body := g.Key + "=" + g.ClientGrant`,
+	} {
+		src := "package p\nimport (\"net/url\"\n\"hanzo.ai/cloud/g\")\nvar v url.Values\nfunc f() {\n" + stmt + "\n_ = body\n}\nvar body string\n"
+		if got := grantsInTree(t, map[string]string{"p": src, g: lib}, "p"); !slices.ContainsFunc(got, func(f found) bool { return f.file == "p.go" }) {
+			t.Errorf("%s: %s is not seen as a grant in the package that reads it: %v", name, stmt, got)
+		}
+	}
+}
+
+// A file allowed to hold a grant does not hand it out: an exported constant or
+// variable holding it, or an exported function or method returning it, is
+// exposed. Holding it unexported and building with it is not.
+func TestAHomeExportsNoGrant(t *testing.T) {
+	const head = "package p\nimport \"net/url\"\nvar v url.Values\nconst bearerGrant = \"urn:ietf:params:oauth:grant-type:jwt-bearer\"\ntype T struct{}\n"
+	for name, decl := range map[string]string{
+		"an exported constant": `const ClientGrant = "client_credentials"`,
+		"an exported variable": `var BearerGrant = bearerGrant`,
+		"one of several names": `const a, B = 1, bearerGrant`,
+		"a function's result":  `func Grant() string { return bearerGrant }`,
+		"a method's result":    `func (T) Grant() string { return "client_credentials" }`,
+		"a form it returns":    `func Body() string { return "grant_type=client_credentials" }`,
+	} {
+		got := grantsInTree(t, map[string]string{"p": head + decl + "\n"}, "p")
+		if !slices.ContainsFunc(got, func(f found) bool { return f.exposed }) {
+			t.Errorf("%s: %s is not seen as handing the grant out: %v", name, decl, got)
+		}
+	}
+	for name, decl := range map[string]string{
+		"an unexported constant": `const clientGrant = "client_credentials"`,
+		"built with, not handed": `func Mint() string { v.Set("grant_type", bearerGrant); return v.Encode() }`,
+		"an unexported function": `func grant() string { return bearerGrant }`,
+		"a closure's own return": `func Mint() string { f := func() string { return bearerGrant }; v.Set("grant_type", f()); return "" }`,
+	} {
+		got := grantsInTree(t, map[string]string{"p": head + decl + "\n"}, "p")
+		if slices.ContainsFunc(got, func(f found) bool { return f.exposed }) {
+			t.Errorf("%s: %s is read as handing the grant out: %v", name, decl, got)
+		}
+	}
+}
+
 func grantsInSource(t *testing.T, imp, stmt string) []found {
 	t.Helper()
 	src := "package p\nimport (\n\"fmt\"\n\"net/url\"\n\"strings\"\n"
@@ -177,15 +252,93 @@ func grantsInSource(t *testing.T, imp, stmt string) []found {
 		src += "_ \"" + imp + "\"\n"
 	}
 	src += ")\nvar _, _ = fmt.Sprint, strings.Join\nvar v url.Values\nvar grant string\nvar app struct{ GrantTypes []string }\nfunc f() {\n" + stmt + "\n}\n"
-	fset := gotoken.NewFileSet()
-	f, err := parser.ParseFile(fset, "p.go", src, parser.SkipObjectResolution)
-	if err != nil {
-		t.Fatalf("%s: %v", stmt, err)
-	}
-	return grantsIn(fset, []*ast.File{f})
+	return grantsInTree(t, map[string]string{"p": src}, "p")
 }
 
-type found struct{ file, grant string }
+// grantsInTree is what grantsIn finds in the package at path of a tree whose
+// packages are srcs (import path → the source of its one file, <base>.go), each
+// import of one of them resolved to its source.
+func grantsInTree(t *testing.T, srcs map[string]string, path string) []found {
+	t.Helper()
+	tr := newTree()
+	for p, src := range srcs {
+		f, err := parser.ParseFile(tr.fset, filepath.Base(p)+".go", src, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+		tr.files[p] = []*ast.File{f}
+	}
+	_, info := tr.check(path)
+	return grantsIn(tr.fset, tr.files[path], info)
+}
+
+// found is one grant a file builds; exposed is that it hands the grant out, as
+// the value of an exported constant or variable or the result of an exported
+// function, so another package holds it without naming it.
+type found struct {
+	file, grant string
+	exposed     bool
+}
+
+// tree is the module's own packages by import path, in one file set, each
+// type-checked once and on demand: an import of one of them resolves to its
+// real declarations, so a constant another package exports is computed where it
+// is read. Every other import resolves to an empty package (stub).
+type tree struct {
+	fset  *gotoken.FileSet
+	files map[string][]*ast.File
+	pkgs  map[string]*types.Package
+	infos map[string]*types.Info
+}
+
+func newTree() *tree {
+	return &tree{fset: gotoken.NewFileSet(), files: map[string][]*ast.File{},
+		pkgs: map[string]*types.Package{}, infos: map[string]*types.Info{}}
+}
+
+func (tr *tree) Import(path string) (*types.Package, error) {
+	if _, ok := tr.files[path]; !ok {
+		return stub{}.Import(path)
+	}
+	pkg, _ := tr.check(path)
+	return pkg, nil
+}
+
+// check type-checks the package at path, once; a type error does not stop it. A
+// package still being checked is a cycle, which Go forbids, and reads as empty.
+func (tr *tree) check(path string) (*types.Package, *types.Info) {
+	if pkg, seen := tr.pkgs[path]; seen {
+		if pkg == nil {
+			pkg, _ = stub{}.Import(path)
+		}
+		return pkg, tr.infos[path]
+	}
+	tr.pkgs[path] = nil
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
+	conf := types.Config{Importer: tr, Error: func(error) {}}
+	pkg, _ := conf.Check(path, tr.fset, tr.files[path], info)
+	if pkg == nil {
+		pkg, _ = stub{}.Import(path)
+	}
+	tr.pkgs[path], tr.infos[path] = pkg, info
+	return pkg, info
+}
+
+// modulePath is the module go.mod declares.
+func modulePath(t *testing.T, gomod string) string {
+	t.Helper()
+	b, err := os.ReadFile(gomod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if m, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
+			return strings.TrimSpace(m)
+		}
+	}
+	t.Fatalf("%s declares no module", gomod)
+	return ""
+}
 
 // libraries build a grant themselves: importing one is a construction of it.
 var libraries = map[string]string{
@@ -196,15 +349,10 @@ var libraries = map[string]string{
 // grantsIn is every grant one package builds: each string the type checker
 // computes that names a grant, once percent-decoded, outside a GrantTypes
 // declaration; each read of a declaration; and each import of a library that
-// builds one. Imports resolve to empty packages, so what it computes is what the
-// package's own source fixes; a type error elsewhere does not stop it.
-func grantsIn(fset *gotoken.FileSet, files []*ast.File) []found {
-	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
-	conf := types.Config{
-		Importer: stub{},
-		Error:    func(error) {},
-	}
-	_, _ = conf.Check(files[0].Name.Name, fset, files, info)
+// builds one, read with info, the package's types as tree computed them. Each
+// is exposed when it is the value of an exported constant or variable or the
+// result of an exported function or method.
+func grantsIn(fset *gotoken.FileSet, files []*ast.File, info *types.Info) []found {
 	value := func(e ast.Expr) (string, bool) {
 		tv, ok := info.Types[e]
 		if !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
@@ -267,15 +415,27 @@ func grantsIn(fset *gotoken.FileSet, files []*ast.File) []found {
 		return true
 	}
 	var out []found
-	for _, f := range files {
-		file := fset.Position(f.Pos()).Filename
-		ast.Inspect(f, func(n ast.Node) bool {
+	// walk records every grant under n; exposed says each is handed out, and
+	// exported that a return under n is an exported function's.
+	var walk func(file string, n ast.Node, exposed, exported bool)
+	walk = func(file string, n ast.Node, exposed, exported bool) {
+		ast.Inspect(n, func(n ast.Node) bool {
 			switch n := n.(type) {
 			case *ast.ImportSpec:
 				if g := libraries[strings.Trim(n.Path.Value, "\"`")]; g != "" {
-					out = append(out, found{file, g})
+					out = append(out, found{file, g, false})
 				}
 				return false
+			case *ast.FuncLit:
+				walk(file, n.Body, exposed, false) // its returns are its own
+				return false
+			case *ast.ReturnStmt:
+				if exported && !exposed {
+					for _, r := range n.Results {
+						walk(file, r, true, exported)
+					}
+					return false
+				}
 			case *ast.KeyValueExpr:
 				// A declaration: that an application holds these grants.
 				if names(n.Key) && list(n.Value) {
@@ -291,18 +451,32 @@ func grantsIn(fset *gotoken.FileSet, files []*ast.File) []found {
 				// Anywhere else a declaration is read back, and what it holds is in
 				// hand: x.GrantTypes[0], m["grantTypes"], a scalar under the key.
 				if names(n) {
-					out = append(out, found{file, readGrant})
+					out = append(out, found{file, readGrant, exposed})
 					return false
 				}
 				if s, ok := value(n); ok {
 					if g := grant(s); g != "" {
-						out = append(out, found{file, g})
+						out = append(out, found{file, g, exposed})
 					}
 					return false
 				}
 			}
 			return true
 		})
+	}
+	for _, f := range files {
+		file := fset.Position(f.Pos()).Filename
+		for _, d := range f.Decls {
+			switch d := d.(type) {
+			case *ast.GenDecl:
+				for _, sp := range d.Specs {
+					vs, ok := sp.(*ast.ValueSpec)
+					walk(file, sp, ok && slices.ContainsFunc(vs.Names, (*ast.Ident).IsExported), false)
+				}
+			case *ast.FuncDecl:
+				walk(file, d, false, d.Name.IsExported())
+			}
+		}
 	}
 	return out
 }

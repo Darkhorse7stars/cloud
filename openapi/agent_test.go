@@ -136,18 +136,19 @@ func TestTheCrawlableSetIsWhatAnswersOpen(t *testing.T) {
 
 // Each row answers where its scope holds and yields everywhere else: the API
 // host's documents on the API host alone, the agent's page on every host a brand
-// claims, the resource metadata on every host this binary answers as a resource
-// (brand.Resources) and nowhere else — not a console host, a brand's site, a
-// customer's site, or a host no server serves.
+// claims, the resource metadata on every host this deployment answers as a
+// resource (brand.Resources) and nowhere else — not another brand's API host, a
+// console host, a brand's site, a customer's site, or a host no server serves.
 func TestTheDoorAnswersEachRowWhereItsScopeHolds(t *testing.T) {
 	t.Setenv("CLOUD_DOMAIN", "")
+	t.Setenv("CLOUD_BRAND", "")
 	app := doored(t)
 	for _, p := range pages {
 		site := p.scope == brandHost || p.scope == claimedHost
 		for host, want := range map[string]bool{
 			"api.hanzo.ai":      true,
 			"API.Hanzo.AI:443":  true,
-			"api.lux.network":   true,
+			"api.lux.network":   p.scope != resourceHost, // Lux's own server, not this deployment
 			"mcp.hanzo.ai":      p.scope == resourceHost || site,
 			"mcp.lux.network":   site,
 			"console.hanzo.ai":  site,
@@ -457,7 +458,10 @@ func TestTheCardAnswersOnABrandsHostsAtBothAddresses(t *testing.T) {
 // trusting is doored behind a host that trusts every proxy's forwarded headers,
 // the way cmd/cloud trusts its ingress: a forwarded header a caller wrote reaches
 // these handlers exactly as it would in production.
-func trusting(t *testing.T) *zip.App {
+func trusting(t *testing.T) *zip.App { return trustingAs(t, "https://hanzo.ai", "hanzo") }
+
+// trustingAs is trusting for the deployment of brand home, whose issuer is issuer.
+func trustingAs(t *testing.T, issuer, home string) *zip.App {
 	t.Helper()
 	app := zip.New(zip.Config{DisableStartupMessage: true, TrustProxy: true,
 		TrustedProxies: []string{"0.0.0.0/0", "::/0"}, ProxyHeader: "X-Forwarded-For"})
@@ -465,7 +469,7 @@ func trusting(t *testing.T) *zip.App {
 	r := Read(subsets)
 	UseIndex(app, r)
 	UseFleet(app, subsets)
-	UseAgent(app, r, []string{"/login/oauth"}, "https://hanzo.ai", "hanzo")
+	UseAgent(app, r, []string{"/login/oauth"}, issuer, home)
 	app.Raw(zip.MethodAll, "/*", func(c *zip.Ctx) error { return c.String(http.StatusNotFound, "console") })
 	return app
 }
@@ -525,9 +529,17 @@ func TestNoForwardedHeaderNamesAHost(t *testing.T) {
 // client is never sent to sign in for a resource whose token is then refused, and
 // no resource is admitted that no metadata names.
 func TestTheMetadataNamesExactlyTheResourcesAdmitted(t *testing.T) {
-	t.Setenv("CLOUD_DOMAIN", "localhost:8000")
+	for _, at := range []struct{ brand, domain string }{{"", ""}, {"", "localhost:8000"}, {"lux", ""}, {"hanzo", "api.devnet.hanzo.ai"}} {
+		t.Setenv("CLOUD_BRAND", at.brand)
+		t.Setenv("CLOUD_DOMAIN", at.domain)
+		oneList(t, at.brand+" "+at.domain)
+	}
+}
+
+func oneList(t *testing.T, at string) {
+	t.Helper()
 	app := doored(t)
-	for _, host := range []string{"api.hanzo.ai", "mcp.hanzo.ai", "API.Hanzo.AI:443", "api.lux.network", "api.zoo.ngo",
+	for _, host := range []string{"api.devnet.hanzo.ai", "api.hanzo.ai", "mcp.hanzo.ai", "API.Hanzo.AI:443", "api.lux.network", "api.zoo.ngo",
 		"localhost:8000", "localhost:3000", "cloud", "platform.hanzo.ai", "console.lux.cloud", "mcp.lux.network",
 		"mcp.zoo.ngo", "mcp.pars.network", "mcp.bootno.de", "factory.hanzo.ai", "hanzo.ai", "acme.hanzo.app", "karma.style"} {
 		for path, suffix := range map[string]string{mcp.Metadata: "", mcp.MetadataMCP: mcp.Path} {
@@ -537,31 +549,33 @@ func TestTheMetadataNamesExactlyTheResourcesAdmitted(t *testing.T) {
 			if served {
 				var meta Resource
 				if err := json.Unmarshal([]byte(body), &meta); err != nil || meta.Resource != named {
-					t.Errorf("GET %s%s names %q (%v), want %q", host, path, meta.Resource, err, named)
+					t.Errorf("[%s] GET %s%s names %q (%v), want %q", at, host, path, meta.Resource, err, named)
 				}
 			}
 			if admitted := brand.Resource(named); served != admitted {
-				t.Errorf("%s%s: metadata served %v, its resource %s admitted %v", host, path, served, named, admitted)
+				t.Errorf("[%s] %s%s: metadata served %v, its resource %s admitted %v", at, host, path, served, named, admitted)
 			}
 		}
 	}
 }
 
 // The resource metadata describes the host the request was sent to, and names
-// the identity host of that host's brand: a Lux caller signs in at lux.id, a Zoo
-// caller at zoolabs.id, never at Hanzo's; the deployment's own brand, and a host
-// no brand claims, get the deployment's issuer. The resource is the URL the
-// client asked about (RFC 9728 §3.3): the API's origin at the root address, the
-// MCP server's own URL at the path-suffixed one.
+// the identity host of the brand that deployment speaks for: a Lux deployment's
+// caller signs in at lux.id, a Zoo deployment's at zoolabs.id, never at Hanzo's;
+// a deployment at its own --domain gets its brand's issuer. The resource is the
+// URL the client asked about (RFC 9728 §3.3): the API's origin at the root
+// address, the MCP server's own URL at the path-suffixed one.
 func TestTheResourceMetadataIsTheHostsBrands(t *testing.T) {
-	t.Setenv("CLOUD_DOMAIN", "cloud")
-	app := trusting(t)
-	for _, tc := range []struct{ host, resource, issuer, name, docs string }{
-		{"api.hanzo.ai", "https://api.hanzo.ai", "https://hanzo.ai", "Hanzo API", brand.For("hanzo").Docs},
-		{"api.lux.network", "https://api.lux.network", "https://lux.id", "Lux API", brand.For("lux").Docs},
-		{"api.zoo.ngo", "https://api.zoo.ngo", "https://zoolabs.id", "Zoo API", brand.For("zoo").Docs},
-		{"cloud", "http://cloud", "https://hanzo.ai", "Hanzo API", brand.For("hanzo").Docs},
+	for _, tc := range []struct{ brand, domain, host, resource, issuer, name, docs string }{
+		{"hanzo", "", "api.hanzo.ai", "https://api.hanzo.ai", "https://hanzo.ai", "Hanzo API", brand.For("hanzo").Docs},
+		{"hanzo", "", "mcp.hanzo.ai", "https://mcp.hanzo.ai", "https://hanzo.ai", "Hanzo API", brand.For("hanzo").Docs},
+		{"lux", "", "api.lux.network", "https://api.lux.network", "https://lux.id", "Lux API", brand.For("lux").Docs},
+		{"zoo", "", "api.zoo.ngo", "https://api.zoo.ngo", "https://zoolabs.id", "Zoo API", brand.For("zoo").Docs},
+		{"hanzo", "cloud", "cloud", "http://cloud", "https://hanzo.ai", "Hanzo API", brand.For("hanzo").Docs},
 	} {
+		t.Setenv("CLOUD_BRAND", tc.brand)
+		t.Setenv("CLOUD_DOMAIN", tc.domain)
+		app := trustingAs(t, brand.IssuerFor(tc.brand), tc.brand)
 		for path, resource := range map[string]string{mcp.Metadata: tc.resource, mcp.MetadataMCP: tc.resource + mcp.Path} {
 			req, err := http.NewRequest(http.MethodGet, "http://"+tc.host+path, nil)
 			if err != nil {

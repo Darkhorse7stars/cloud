@@ -167,6 +167,8 @@ func TestThePlaneEndpointIsNeverChallenged(t *testing.T) {
 // header, even behind a host that trusts its proxies: a caller's X-Forwarded-Host
 // reaches neither the header nor the body.
 func TestTheChallengeNamesTheRequestsOwnHost(t *testing.T) {
+	t.Setenv("CLOUD_BRAND", "lux") // the Lux deployment, whose own API host this is
+	t.Setenv("CLOUD_DOMAIN", "")
 	app := zip.New(zip.Config{DisableStartupMessage: true, MCP: zip.MCPConfig{Disabled: true}, TrustProxy: true,
 		TrustedProxies: []string{"0.0.0.0/0", "::/0"}, ProxyHeader: "X-Forwarded-For"})
 	client.Use(app, manifest.MCPPath, nil, nowhere)
@@ -192,17 +194,20 @@ func TestTheChallengeNamesTheRequestsOwnHost(t *testing.T) {
 	}
 }
 
-// A host this binary does not answer as a resource (brand.Resources) is challenged
-// with the scheme alone: naming metadata there would send the client to sign in
-// for a resource the boundary refuses (platform.hanzo.ai, a console host), or to
-// one no server serves (mcp.lux.network).
+// A host this deployment does not answer as a resource (brand.Resources) is
+// challenged with the scheme alone: naming metadata there would send the client
+// to sign in for a resource the boundary refuses (platform.hanzo.ai, a console
+// host), one no server serves (mcp.lux.network), or another server's
+// (api.lux.network).
 func TestTheChallengeNamesNoMetadataOffAResource(t *testing.T) {
 	t.Setenv("CLOUD_DOMAIN", "")
+	t.Setenv("CLOUD_BRAND", "")
 	app := zip.New(zip.Config{DisableStartupMessage: true, MCP: zip.MCPConfig{Disabled: true}})
 	client.Use(app, manifest.MCPPath, nil, nowhere)
 	for host, want := range map[string]string{
 		"platform.hanzo.ai": "Bearer",
 		"mcp.lux.network":   "Bearer",
+		"api.lux.network":   "Bearer", // Lux's own gateway, not this deployment
 		"karma.style":       "Bearer",
 		"cloud":             "Bearer",
 		"mcp.hanzo.ai":      `Bearer resource_metadata="https://mcp.hanzo.ai` + mcp.MetadataMCP + `"`,

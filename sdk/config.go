@@ -357,7 +357,7 @@ func LoadConfig() *Config {
 		ReadBufferSize:          edge.ReadBufferSize(),
 		BodyLimit:               edge.BodyLimit(),
 		MarkdownDefaultPrefixes: splitTrim(env.Or("CLOUD_MARKDOWN_DEFAULT_PREFIXES", "")),
-		Brand:                   env.Or("CLOUD_BRAND", brand.Default),
+		Brand:                   brand.Home(),
 		Version:                 env.Version(),
 		Env:                     env.Or("CLOUD_ENV", ""),
 		Role:                    role.Writer, // safe default; Serve refines + validates from CLOUD_ROLE
@@ -513,7 +513,7 @@ func DataDir() string { return env.DataDir() }
 //
 // A caller holding a Config keeps reading cfg.Brand: it is the same value by
 // construction. These exist for the callers that have no Config in hand.
-func Brand() string { return env.Or("CLOUD_BRAND", brand.Default) }
+func Brand() string { return brand.Home() }
 
 // Env is the deployment environment (mainnet|testnet|devnet), empty when unset. It
 // is stamped for per-env attribution and never gates billing — every env bills
@@ -526,7 +526,7 @@ func Env() string { return env.Or("CLOUD_ENV", "") }
 // It is the HOST and never the apex; a sibling host (git.hanzo.ai) comes from
 // brand.Sibling and a trust root from brand.Apex. Reading one for the other is what
 // made every native build fail once, and those two are the one derivation of it.
-func Domain() string { return domainFor(env.Or("CLOUD_DOMAIN", ""), Brand()) }
+func Domain() string { return brand.Host() }
 
 // ZTBase is the Zero Trust controller's public address — scheme and host, no
 // trailing slash, no API path — from ZT_CONTROLLER_URL, else Hanzo's. Its

@@ -26,6 +26,7 @@ import (
 // as it always was, and so is one minted for this API itself.
 func TestATokenForAnotherResourceIsNotACredentialHere(t *testing.T) {
 	t.Setenv("CLOUD_DOMAIN", "")
+	t.Setenv("CLOUD_BRAND", "")
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +37,7 @@ func TestATokenForAnotherResourceIsNotACredentialHere(t *testing.T) {
 	for aud, ok := range map[string]bool{
 		"hanzo-console":                     true,
 		"https://api.hanzo.ai":              true,
-		"https://api.lux.network":           true,
+		"https://api.lux.network":           false, // Lux's own gateway, another server
 		"https://git.hanzo.ai":              false,
 		"https://factory.hanzo.ai":          false,
 		"https://kms.hanzo.ai":              false,
@@ -57,11 +58,14 @@ func TestATokenForAnotherResourceIsNotACredentialHere(t *testing.T) {
 }
 
 // A TOKEN IS ADDRESSED HERE BY WHAT THIS BINARY PUBLISHES, NEVER BY THE REQUEST.
-// The resources are the brand registry's API and MCP hosts and this deployment's
-// Domain, as the RFC 9728 metadata names them; every other resource is another
-// server's, the forge's and a developer's local MCP server among them.
+// The resources are the hosts this deployment serves, as the RFC 9728 metadata
+// names them: its own API host and, when that is its brand's, the MCP host its
+// brand names. Every other resource is another server's: the forge's, another
+// brand's API (Lux's and Zoo's are their own gateways), and a developer's local
+// MCP server among them.
 func TestOnlyAResourceThisBinaryPublishesIsACredentialHere(t *testing.T) {
 	t.Setenv("CLOUD_DOMAIN", "")
+	t.Setenv("CLOUD_BRAND", "")
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +77,8 @@ func TestOnlyAResourceThisBinaryPublishesIsACredentialHere(t *testing.T) {
 		"https://MCP.hanzo.ai/v1/mcp/":       true,
 		"https://api.hanzo.ai/v1/mcp":        true,
 		"https://mcp.hanzo.ai":               true,
-		"https://api.lux.network/v1/mcp":     true,
+		"https://api.lux.network/v1/mcp":     false,
+		"https://api.zoo.ngo":                false,
 		"https://api.hanzo.ai:443/v1/mcp":    true,
 		"https://api.hanzo.ai./v1/mcp":       true,
 		"https://mcp.lux.network/v1/mcp":     false,
@@ -97,17 +102,39 @@ func TestOnlyAResourceThisBinaryPublishesIsACredentialHere(t *testing.T) {
 			t.Errorf("aud %q remembered: err = %v, want accepted = %v", aud, err, ok)
 		}
 	}
-	// A deployment's own Domain is published as configured, in the clear only
-	// for a name of this machine.
-	t.Setenv("CLOUD_DOMAIN", "localhost:8000")
-	for aud, ok := range map[string]bool{
-		"http://localhost:8000/v1/mcp":  true,
-		"http://localhost:3000/v1/mcp":  false,
-		"https://localhost:8000/v1/mcp": false,
+	// Another deployment answers as its own hosts alone: a local one as its
+	// Domain (in the clear only for a name of this machine), a devnet as its own
+	// API host and never the brand's production hosts, a Lux deployment as Lux's.
+	for _, tc := range []struct {
+		brand, domain string
+		auds          map[string]bool
+	}{
+		{"", "localhost:8000", map[string]bool{
+			"http://localhost:8000/v1/mcp":  true,
+			"http://localhost:3000/v1/mcp":  false,
+			"https://localhost:8000/v1/mcp": false,
+			"https://api.hanzo.ai/v1/mcp":   false,
+			"https://mcp.hanzo.ai/v1/mcp":   false,
+		}},
+		{"hanzo", "api.devnet.hanzo.ai", map[string]bool{
+			"https://api.devnet.hanzo.ai/v1/mcp": true,
+			"https://api.hanzo.ai":               false,
+			"https://mcp.hanzo.ai/v1/mcp":        false,
+		}},
+		{"lux", "", map[string]bool{
+			"https://api.lux.network/v1/mcp": true,
+			"https://api.hanzo.ai":           false,
+			"https://mcp.hanzo.ai/v1/mcp":    false,
+			"https://mcp.lux.network/v1/mcp": false,
+		}},
 	} {
-		tok := signWith(t, key, tokenClaims(aud, "acme", "joe@acme.io", false, time.Now().Add(time.Hour)))
-		if _, err := v.validate(tok); (err == nil) != ok {
-			t.Errorf("CLOUD_DOMAIN=localhost:8000, aud %q: err = %v, want accepted = %v", aud, err, ok)
+		t.Setenv("CLOUD_BRAND", tc.brand)
+		t.Setenv("CLOUD_DOMAIN", tc.domain)
+		for aud, ok := range tc.auds {
+			tok := signWith(t, key, tokenClaims(aud, "acme", "joe@acme.io", false, time.Now().Add(time.Hour)))
+			if _, err := v.validate(tok); (err == nil) != ok {
+				t.Errorf("CLOUD_BRAND=%q CLOUD_DOMAIN=%q, aud %q: err = %v, want accepted = %v", tc.brand, tc.domain, aud, err, ok)
+			}
 		}
 	}
 }
