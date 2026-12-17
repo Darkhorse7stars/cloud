@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/coord/coordtest"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -453,7 +454,9 @@ func (d *demand) orgs(now time.Time) map[string]bool {
 // A wait ages only while the cluster has room: each full pass stands for a
 // queueInterval in which it does not age, and none restarts it. A wait ends when
 // its org is served, or once it is demandWindow old, and the mark it was heard
-// from is not heard again; a later mark is.
+// from is not heard again; a later mark is. A serve heard from another clock
+// ends marks up to skew past it, and the same serve heard again ends nothing
+// seen since.
 func TestAWaitAgesOnlyWhileTheClusterHasRoom(t *testing.T) {
 	var d demand
 	t0 := time.Unix(1_000_000, 0)
@@ -471,15 +474,62 @@ func TestAWaitAgesOnlyWhileTheClusterHasRoom(t *testing.T) {
 		t.Fatal("the mark of a wait that lapsed was heard again")
 	}
 
+	acme := waiter{"acme", "amd64"}
 	d.wait("acme", "amd64", t0)
-	d.serve("acme", "amd64", t0.Add(time.Second))
+	d.end(acme, t0.Add(time.Second), 0)
 	d.hear("acme", "amd64", t0)
-	if d.waiting(t0.Add(2 * time.Second))[waiter{"acme", "amd64"}] {
+	if d.waiting(t0.Add(2 * time.Second))[acme] {
 		t.Fatal("acme waits after its runner was admitted")
 	}
 	d.hear("acme", "amd64", t0.Add(3*time.Second))
-	if !d.waiting(t0.Add(4 * time.Second))[waiter{"acme", "amd64"}] {
+	if !d.waiting(t0.Add(4 * time.Second))[acme] {
 		t.Fatal("acme refused again after it was served does not wait")
+	}
+
+	zoo, skew := waiter{"zoo", "amd64"}, 5*time.Second
+	d.hear("zoo", "amd64", t0.Add(3*time.Second)) // marked before the serve by a clock 3 s ahead
+	d.end(zoo, t0.Add(time.Second), skew)
+	d.hear("zoo", "amd64", t0.Add(4*time.Second))
+	if d.waiting(t0.Add(2 * time.Second))[zoo] {
+		t.Fatal("zoo waits after its runner was admitted: a mark within skew of the serve was heard")
+	}
+	d.wait("zoo", "amd64", t0.Add(2*time.Second)) // refused here after the serve
+	d.end(zoo, t0.Add(time.Second), skew)         // the serve, heard back from the KV
+	if !d.waiting(t0.Add(3 * time.Second))[zoo] {
+		t.Fatal("zoo refused after it was served does not wait once the serve is heard again")
+	}
+}
+
+// A served wait is served for every process: the next queue lease holder, a
+// restart or a roll, does not hear it again from the mark it left in the KV.
+func TestAServedWaitIsNotHeardByTheNextHolder(t *testing.T) {
+	one := liveService(t)
+	m := coord.NewMemory()
+	two := &cloud.Service[state]{Log: one.Log, Brand: one.Brand, State: state{k8s: one.State.k8s, store: one.State.store}}
+	one.Coord, two.Coord = m.Pod("cloud-0"), m.Pod("cloud-1")
+	ctx := context.Background()
+	t.Cleanup(func() { one.Coord.Close(ctx); two.Coord.Close(ctx) })
+	for i, l := range []string{"linux-arm64", "linux-arm64", "linux-amd64"} {
+		if _, err := launch(one, ctx, cloud.JobEvent{Org: "hanzo", Provider: "github", Repo: "hanzoai/gui", ID: int64(100 + i),
+			Labels: []string{l}, Token: "jit"}); err != nil {
+			t.Fatalf("hanzo runner %d: %v", i, err)
+		}
+	}
+	waits(one, ctx, "lux", "")       // lux refused once
+	serves(one, ctx, "lux", "amd64") // and admitted, as launch records it
+	heard(one, ctx)
+	if one.State.demand.orgs(time.Now())["lux"] {
+		t.Fatal("the process that served lux still has it waiting")
+	}
+	_, err := launch(two, ctx, cloud.JobEvent{Org: "hanzo", Provider: "github", Repo: "hanzoai/gui", ID: 199, Labels: []string{"linux-amd64"}, Token: "jit"})
+	if err != nil {
+		t.Fatalf("lux, served with nothing queued, still waits on the next holder %v; hanzo refused: %v", two.State.demand.orgs(time.Now()), err)
+	}
+	serves(one, ctx, "zoo", "amd64")
+	waits(one, ctx, "zoo", "amd64") // refused again before the next pass
+	heard(one, ctx)
+	if !one.State.demand.waiting(time.Now())[waiter{"zoo", "amd64"}] {
+		t.Fatal("zoo refused after it was served does not wait once its serve is heard back")
 	}
 }
 
@@ -517,10 +567,13 @@ func TestAnOrgHoldingNoRunnerIsNotRefusedByItsShare(t *testing.T) {
 	}
 }
 
-// An org whose runner is admitted no longer waits there.
+// An org whose runner is admitted no longer waits there, and the KV marks it
+// served for every process.
 func TestAnAdmittedRunnerServesItsOrgsWait(t *testing.T) {
 	s := liveService(t)
+	s.Coord = coord.NewMemory().Pod("cloud-0")
 	ctx := context.Background()
+	t.Cleanup(func() { s.Coord.Close(ctx) })
 	s.State.demand.wait("acme", "", time.Now())
 	s.State.demand.wait("acme", "amd64", time.Now())
 	s.State.demand.wait("acme", "arm64", time.Now())
@@ -530,5 +583,50 @@ func TestAnAdmittedRunnerServesItsOrgsWait(t *testing.T) {
 	got := s.State.demand.waiting(time.Now())
 	if got[waiter{"acme", ""}] || got[waiter{"acme", "amd64"}] || !got[waiter{"acme", "arm64"}] {
 		t.Fatalf("after acme's amd64 runner was admitted: %v, want acme waiting on arm64 alone", got)
+	}
+	if served := s.Coord.Marked(ctx, servedMarks, 2*demandWindow); len(served) != 2 || served["amd64/acme"].IsZero() || served["/acme"].IsZero() {
+		t.Fatalf("served marks %v, want amd64/acme and /acme", served)
+	}
+}
+
+// ending is a shared KV that answers nothing to a caller whose context ended,
+// as the driver does.
+type ending struct{ coord.Backend }
+
+func (e ending) Join(ctx context.Context, set string, r coord.Record, ttl time.Duration, force bool) (*coord.Record, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return e.Backend.Join(ctx, set, r, ttl, force)
+}
+
+func endingPod(b coord.Backend, id string) *coord.Coord {
+	return coord.OnBackend(ending{b}, coord.Config{Deployment: "memory", Self: coord.Member{ID: id, Addr: id + ":8443"}, Instance: id})
+}
+
+// A serve is marked in the KV even when the admission's context has ended: the
+// lease ending between the Job and the mark is when the next holder reads it.
+func TestAServeMarkedAsTheLeaseEndsIsSeenByTheNextHolder(t *testing.T) {
+	one := liveService(t)
+	m := coord.NewMemory()
+	two := &cloud.Service[state]{Log: one.Log, Brand: one.Brand, State: state{k8s: one.State.k8s, store: one.State.store}}
+	one.Coord, two.Coord = endingPod(m.Backend(), "cloud-0"), endingPod(m.Backend(), "cloud-1")
+	ctx := context.Background()
+	t.Cleanup(func() { one.Coord.Close(ctx); two.Coord.Close(ctx) })
+	for i, l := range []string{"linux-arm64", "linux-arm64", "linux-amd64"} {
+		if _, err := launch(one, ctx, cloud.JobEvent{Org: "hanzo", Provider: "github", Repo: "hanzoai/gui", ID: int64(100 + i),
+			Labels: []string{l}, Token: "jit"}); err != nil {
+			t.Fatalf("hanzo runner %d: %v", i, err)
+		}
+	}
+	waits(one, ctx, "lux", "")
+	lost, cancel := context.WithCancel(ctx)
+	cancel()
+	serves(one, lost, "lux", "amd64")
+	if served := two.Coord.Marked(ctx, servedMarks, 2*demandWindow); served["amd64/lux"].IsZero() || served["/lux"].IsZero() {
+		t.Fatalf("the serve did not reach the KV: %v", served)
+	}
+	if _, err := launch(two, ctx, cloud.JobEvent{Org: "hanzo", Provider: "github", Repo: "hanzoai/gui", ID: 199, Labels: []string{"linux-amd64"}, Token: "jit"}); err != nil {
+		t.Fatalf("lux, served as the lease moved, still waits on the next holder %v; hanzo refused: %v", two.State.demand.orgs(time.Now()), err)
 	}
 }

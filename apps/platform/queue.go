@@ -341,7 +341,7 @@ func queued(s *cloud.Service[state], ctx context.Context, fc *forge.Client) int 
 		switch {
 		case err == nil:
 			started++
-			delete(waited, waiter{org, arch}) // launch served these waits (demand.serve)
+			delete(waited, waiter{org, arch}) // launch served these waits (serves)
 			delete(waited, waiter{org, ""})
 			s.Log.Info("runner queue: runner started for class", "org", org, "owner", j.Owner, "labels", j.Labels, "queued", j.ID, "runner", name)
 		case errors.Is(err, errShare):

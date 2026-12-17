@@ -207,7 +207,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		go runQueue(s, ctx)
 		go runUsage(s, ctx)
 		// Say once, at start, which cluster reads a runner launch needs and this
-		// process is not granted (capacity.go).
+		// process is not granted, and whether a quota bounds runners (capacity.go).
 		go checkRunnerGrants(s, ctx)
 		// Meter running deployments' compute onto their org's ledger every interval —
 		// the last wire in the OSS compute-royalty loop (computemeter.go). Same cancel

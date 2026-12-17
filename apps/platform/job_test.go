@@ -1241,6 +1241,19 @@ func TestTheRegisterStepRetriesOnlyANetworkFailure(t *testing.T) {
 	}
 }
 
+// A daemon that declared and ran is not run again, however its declare got
+// there: git-runner's own warning of a declare it tries again names the same
+// failure, and a daemon then killed mid-job ends the step with its own status.
+func TestADaemonThatDeclaredIsNotRunAgain(t *testing.T) {
+	retry := `time="2026-12-17T01:00:00Z" level=warning msg="declare: the forge was not reached (try 1 of 6); again in 2s" error="zip: call post_runner_declare at factory.hanzo.ai: lookup factory.hanzo.ai: i/o timeout"`
+	ran := "137 " + retry + "\nlevel=info msg=\"runner: runner-factory-cli-1, with version: v9.1.2, with labels: [linux-amd64], declare successfully\"\nlevel=info msg=\"task 42 ran\""
+	err, out, calls, waits := stepRun(t, daemonScript, ran, "0 declare successfully")
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 137 || calls != 1 || waits != "" {
+		t.Fatalf("a daemon that declared after one retry, ran a task and was killed: err %v after %d calls, waits %q; want its status 137 at once\n%s", err, calls, waits, out)
+	}
+}
+
 // The daemon is run again only when its declare never left the pod, as the
 // register is; a declare the forge refused, or any later call's failure, ends
 // the step with the daemon's own status. What the daemon prints is printed.

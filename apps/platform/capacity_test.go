@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	luxlog "github.com/luxfi/log"
 	"hanzo.ai/cloud/k8s"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -587,6 +589,26 @@ func TestARunnerPodsStateDecidesStranded(t *testing.T) {
 	}
 }
 
+// A runner namespace no quota holds runners in is named once at start: the
+// nodes are then all that bounds them.
+func TestTheBootSaysWhenNoQuotaHoldsRunners(t *testing.T) {
+	for _, c := range []struct {
+		objs []runtime.Object
+		warn bool
+	}{
+		{append(lanNodes(), liveLimits(), kataClass()), true},
+		{append(lanNodes(), liveQuota(), liveLimits(), kataClass()), false},
+	} {
+		s := clusterService(t, nil, c.objs...)
+		var buf bytes.Buffer
+		s.Log = luxlog.New("test").Output(&buf)
+		checkRunnerGrants(s, context.Background())
+		if got := strings.Count(buf.String(), `{"level":"warn","namespace":"hanzo","priorityClass":"hanzo-ci"`); got != map[bool]int{true: 1, false: 0}[c.warn] {
+			t.Fatalf("with a quota %v: warned %d times\n%s", !c.warn, got, buf.String())
+		}
+	}
+}
+
 // Each runner read the process is not granted is named.
 func TestMissingGrants(t *testing.T) {
 	k := fakeK8sRaw()
@@ -804,5 +826,22 @@ func TestRunnerUsageStore(t *testing.T) {
 	}
 	if arm, err := st.runs(ctx, "hanzo", "w", "arm64", 10); err != nil || len(arm) != 1 || arm[0].cpu != 7 {
 		t.Fatalf("arm64: %+v, %v", arm, err)
+	}
+}
+
+// A quota that bounds nothing a runner pod is charged — services and configmaps
+// alone — does not silence the warning.
+func TestAQuotaThatBoundsNoRunnerKeepsTheWarning(t *testing.T) {
+	plain := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "ResourceQuota",
+		"metadata": map[string]any{"name": "object-counts", "namespace": "hanzo"},
+		"spec":     map[string]any{"hard": map[string]any{"services": "10", "configmaps": "50"}},
+	}}
+	s := clusterService(t, nil, append(lanNodes(), runtime.Object(plain), liveLimits(), kataClass())...)
+	var buf bytes.Buffer
+	s.Log = luxlog.New("test").Output(&buf)
+	checkRunnerGrants(s, context.Background())
+	if strings.Count(buf.String(), "no resource quota holds runners") != 1 {
+		t.Fatalf("a quota of services and configmaps alone silenced the warning\n%s", buf.String())
 	}
 }

@@ -525,6 +525,12 @@ func (q quota) counts(priority string) bool {
 	return q.covers(priority) || priority == deployPriorityClass && q.covers(runnerPriorityClass)
 }
 
+// bounds reports whether the quota limits anything a runner pod is charged:
+// pods, requests or limits. One of services and configmaps alone holds no runner.
+func (q quota) bounds() bool {
+	return q.hard.pods != unbounded || q.hard.req != boundless || q.hard.lim != boundless
+}
+
 // overflows names what c would take the quota past, or "".
 func (q quota) overflows(c charge) string {
 	if c.pods > q.hard.pods-q.used.pods {
@@ -1318,13 +1324,14 @@ func (v view) share(org, provider, priority, arch string, c charge, p policy) er
 // age is the time since it was last seen less the time the cluster was full
 // since, each pass that found it full (stall) counting as full until the next
 // pass is due; a full pass stops a wait's age and never restarts it. A wait ends
-// when its org's runner is admitted (serve) or once it is demandWindow old, and
-// a mark no later than its end is not heard again.
+// when its org's runner is admitted (serves), on whichever process admits it, or
+// once it is demandWindow old, and a mark no later than its end is not heard
+// again.
 type demand struct {
 	mu     sync.Mutex
 	flight map[string]int       // launches of each org not yet decided
 	seen   map[waiter]time.Time // when each wait was last seen
-	ended  map[waiter]time.Time // each wait that ended, by when it was last seen or served
+	ended  map[waiter]time.Time // each wait that ended: a mark no later than this is not heard
 	full   []span               // when the cluster was full, in order and apart
 }
 
@@ -1339,8 +1346,13 @@ type span struct{ from, to time.Time }
 // deliver a refused job again while it waits.
 const demandWindow = 2 * githubEvery * queueInterval
 
-// demandMarks is the KV set every process marks a wait in, "<arch>/<org>".
-const demandMarks = "platform:waiting"
+// demandMarks is the KV set every process marks a wait in, "<arch>/<org>", and
+// servedMarks the one it marks a wait served in, the same way. A served mark
+// outlives every wait mark it ends.
+const (
+	demandMarks = "platform:waiting"
+	servedMarks = "platform:served"
+)
 
 // enter counts a launch of org in flight until the answer it returns is called.
 func (d *demand) enter(org string) func() {
@@ -1383,18 +1395,22 @@ func (d *demand) hear(org, arch string, at time.Time) {
 	}
 }
 
-// serve records that org's runner was admitted at at on nodes of arch: its wait
-// there, and its wait for any architecture, are met.
-func (d *demand) serve(org, arch string, at time.Time) {
+// end records that w was met at at, by a clock within skew of this one's: no
+// sighting or mark that old is a wait. An end no later than one recorded is not
+// applied again, so a wait seen since stays.
+func (d *demand) end(w waiter, at time.Time, skew time.Duration) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.ended == nil {
 		d.ended = map[waiter]time.Time{}
 	}
-	for _, w := range []waiter{{org, arch}, {org, ""}} {
-		delete(d.seen, w)
-		d.ended[w] = later(d.ended[w], at)
+	if at = at.Add(skew); !at.After(d.ended[w]) {
+		return
 	}
+	if seen, ok := d.seen[w]; ok && !seen.After(at) {
+		delete(d.seen, w)
+	}
+	d.ended[w] = at
 }
 
 // stall records that the cluster had no room for a runner at now: it counts as
@@ -1489,11 +1505,38 @@ func waits(s *cloud.Service[state], ctx context.Context, org, arch string) {
 	}
 }
 
-// heard adds every wait the deployment's processes marked to this one's demand.
+// serves records that org's runner was admitted now on nodes of arch, which
+// meets its wait there and its wait for any architecture, here and in the
+// deployment's KV: the process that admits next, wherever the lease goes, does
+// not hear those waits again. It ends them here no earlier than the KV marks
+// them, so the mark, heard back, ends nothing seen since. The marks are written
+// past the end of ctx, the admission's: a lease that ends between the Job and
+// this call is exactly when the next holder reads them.
+func serves(s *cloud.Service[state], ctx context.Context, org, arch string) {
+	var skew time.Duration
+	if c := shared(s); c != nil {
+		for _, a := range []string{arch, ""} {
+			c.Mark(context.WithoutCancel(ctx), servedMarks, a+"/"+org, 2*demandWindow)
+		}
+		skew = c.Skew()
+	}
+	now := time.Now()
+	for _, a := range []string{arch, ""} {
+		s.State.demand.end(waiter{org, a}, now, skew)
+	}
+}
+
+// heard adds every wait the deployment's processes marked to this one's demand,
+// less those a process has marked served since.
 func heard(s *cloud.Service[state], ctx context.Context) {
 	c := shared(s)
 	if c == nil {
 		return
+	}
+	for id, at := range c.Marked(ctx, servedMarks, 2*demandWindow) {
+		if arch, org, ok := strings.Cut(id, "/"); ok && org != "" {
+			s.State.demand.end(waiter{org, arch}, at, c.Skew())
+		}
 	}
 	for id, at := range c.Marked(ctx, demandMarks, demandWindow) {
 		if arch, org, ok := strings.Cut(id, "/"); ok && org != "" {
@@ -1747,7 +1790,8 @@ func (k *k8sClient) missingGrants(ctx context.Context, ns string) ([]grant, erro
 }
 
 // checkRunnerGrants logs, once at start, each runner grant this process lacks
-// and what is lost without it.
+// and what is lost without it, and a runner namespace no ResourceQuota holds
+// runners in: the nodes are then all that bounds them.
 func checkRunnerGrants(s *cloud.Service[state], ctx context.Context) {
 	ns, err := ownNamespace()
 	if err != nil || s.State.k8s.ready() != nil {
@@ -1760,6 +1804,16 @@ func checkRunnerGrants(s *cloud.Service[state], ctx context.Context) {
 	for _, g := range missing {
 		s.Log.Error("runner capacity: missing grant", "grant", g.String(), "effect", g.effect)
 	}
+	quotas, err := s.State.k8s.dyn.Resource(resourceQuotasGVR).Namespace(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return // a grant it lacks is named above
+	}
+	for i := range quotas.Items {
+		if q := readQuota(&quotas.Items[i]); q.counts(runnerPriorityClass) && q.bounds() {
+			return
+		}
+	}
+	s.Log.Warn("runner capacity: no resource quota holds runners; only the nodes bound them", "namespace", ns, "priorityClass", runnerPriorityClass)
 }
 
 // workload names what a runner's usage is kept under: its pool — the provider,

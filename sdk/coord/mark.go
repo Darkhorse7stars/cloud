@@ -24,6 +24,10 @@ func (c *Coord) seal(set string, r Record) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+// Skew is how far two pods' clocks may disagree: a mark another pod put may be
+// stamped this far from this pod's clock.
+func (c *Coord) Skew() time.Duration { return c.p.Skew }
+
 // Mark puts id in the set named name for ttl, stamped now.
 func (c *Coord) Mark(ctx context.Context, name, id string, ttl time.Duration) {
 	set := c.Key("mark", name)

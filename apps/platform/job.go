@@ -199,14 +199,17 @@ func registration(name, secret string) map[string]any {
 const runnerState = "/data"
 
 // unsent is a shell case pattern matching what git-runner prints when its call
-// of op failed before it left the pod: zip's transport failure, "zip: call <op>
-// at <host>: ", on a name that did not resolve ("lookup") or a connection that
-// was never made ("error when dialing", "dial tcp"). An answer the forge gave,
-// or one that never came after the request was sent ("error when reading
-// response headers: read tcp ...: i/o timeout"), does not match: the forge may
-// have acted on that request, so it is not sent again.
-func unsent(op string) string {
+// of op failed before it left the pod: msg, when given, then zip's transport
+// failure, "zip: call <op> at <host>: ", on a name that did not resolve
+// ("lookup") or a connection that was never made ("error when dialing", "dial
+// tcp"). An answer the forge gave, or one that never came after the request was
+// sent ("error when reading response headers: read tcp ...: i/o timeout"), does
+// not match: the forge may have acted on that request, so it is not sent again.
+func unsent(msg, op string) string {
 	at := `*"zip: call ` + op + ` at "*": `
+	if msg != "" {
+		at = `*"` + msg + `"` + at
+	}
 	return at + `lookup "* | ` + at + `error when dialing "* | ` + at + `dial tcp"*`
 }
 
@@ -224,7 +227,7 @@ while :; do
   fi
   printf '%s\n' "$out" >&2
   case $out in
-  ` + unsent("post_runner_register") + `) ;;
+  ` + unsent("", "post_runner_register") + `) ;;
   *) exit 1 ;;
   esac
   [ "$try" -lt 6 ] || exit 1
@@ -237,10 +240,13 @@ done`
 // declares the runner to the forge, and a declare that never left the pod
 // (unsent) ends it before it asks for work: the daemon is run again, as register
 // is, six times in all, 2, 4, 6, 8 and 10 s apart. What it prints passes through
-// a reader that notes such a declare. A job runs as the daemon's children, so ten
-// minutes with none is a runner with nothing left to do — the job went to
-// another runner, or its task ended and the forge dropped the ephemeral
-// registration — and it exits rather than poll until the deadline.
+// a reader that notes the line the daemon ends on, "fail to invoke Declare" with
+// such a failure; a line git-runner prints as it tries a declare again itself
+// is not that, so a daemon that declared, ran and then died is not run again. A
+// job runs as the daemon's children, so ten minutes with none is a runner with
+// nothing left to do — the job went to another runner, or its task ended and the
+// forge dropped the ephemeral registration — and it exits rather than poll until
+// the deadline.
 var daemonScript = `dir=$(mktemp -d) && mkfifo "$dir/out" || exit 1
 trap 'rm -rf "$dir"' EXIT
 try=1
@@ -249,7 +255,7 @@ while :; do
   ( while IFS= read -r line || [ -n "$line" ]; do
       printf '%s\n' "$line"
       case $line in
-      ` + unsent("post_runner_declare") + `) : > "$dir/unsent" ;;
+      ` + unsent("fail to invoke Declare", "post_runner_declare") + `) : > "$dir/unsent" ;;
       esac
     done < "$dir/out" ) &
   reader=$!
@@ -543,7 +549,7 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 			return err
 		}
 		if !deploy {
-			s.State.demand.serve(ev.Org, pick.arch, time.Now())
+			serves(s, ctx, ev.Org, pick.arch)
 		}
 		// The runner takes the oldest job of its pool its labels cover, which may
 		// be another repository's than the one that queued it.

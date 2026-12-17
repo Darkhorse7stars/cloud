@@ -69,7 +69,10 @@ registers an ephemeral runner and writes `.runner` to an emptyDir at `/data`; th
 runs `git-runner daemon --once` from that file (`daemonScript`, with the 10-minute idle exit) and
 carries no registration in its environment, which a job's steps can read. The daemon declares
 before it asks for work; a declare that never left the pod ends it, and the script runs it again
-as register is run (below). git-runner itself sends such a declare again from hanzoai/git-runner#1
+as register is run (below), matching only the line the daemon ends on (`fail to invoke Declare`):
+git-runner's own warning of a declare it tries again names the same failure, and a daemon that
+declared, ran and died is not run again. Once every runner image is 9.1.2 the script's retry can
+go. git-runner itself sends such a declare again from hanzoai/git-runner#1
 on (typed: `*net.DNSError`, a dial `*net.OpError`); the runner image carries it once hanzoai/ci
 `runner/Dockerfile` `GIT_RUNNER_REV` names that merge (`runner/VERSION` 9.1.2) and universe's
 `RUNNER_IMAGE` pins that image. The queue asks each
@@ -216,8 +219,10 @@ context of its own (`cleanupTimeout`).
   since a quota is every lane's. A wait ages only while the cluster has room: its age is the time
   since it was seen less the time the cluster was full since, each full pass (`drain`'s `free <=
   0`, `stall`) counting until the next is due; it lapses at 10 minutes of age, and ends when its
-  org's runner is admitted on that architecture (`serve`, which also ends its any-architecture
-  wait). A mark no later than a wait's end is not heard again. Every process marks its waits in
+  org's runner is admitted on that architecture (`serves`, which also ends its any-architecture
+  wait, and marks both served in the KV, set `platform:served`, 20-minute TTL, so the next lease
+  holder ends them too). A mark no later than a wait's end, plus the KV's 5 s clock skew for a
+  serve, is not heard again; a serve heard again ends nothing seen since. Every process marks its waits in
   the KV (`coord.Mark`, set `platform:waiting`, `<arch>/<org>`, 10-minute TTL, signed with its
   own key over the set's name, so a mark is no live-set member); the lease holder
   adds them to its own on every pass and admission (`heard`), so a refusal on any replica is demand
@@ -256,7 +261,9 @@ Knobs are platform switches on admin.hanzo.ai's board (`flagsplane`); a value ou
 
 Ceilings are not knobs. hanzo-inc/universe `infra/k8s/priority/runner-quota.yaml` (the LimitRange and
 ResourceQuota of the runner namespace) is the single policy source, read on every launch, never
-assumed. `CLOUD_PLATFORM_MAX_CONCURRENT_RUNNERS` is gone; the quota's `pods` is the count.
+assumed. `CLOUD_PLATFORM_MAX_CONCURRENT_RUNNERS` is gone; the quota's `pods` is the count. A
+runner namespace no quota holds runners in is warned once at start (`checkRunnerGrants`): only the
+nodes bound them then.
 
 The service account needs: `runtimeclasses` get, `nodes` and `pods` list in every namespace,
 `metrics.k8s.io` `nodes` list and `pods` list, and in the runner namespace `jobs` list/get/create/delete,
