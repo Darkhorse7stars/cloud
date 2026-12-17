@@ -22,6 +22,7 @@ func TestLoginBrokerRateLimited(t *testing.T) {
 		var iamHits atomic.Int64
 		iam := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			iamHits.Add(1)
+			w.Header().Set("Content-Type", "application/json") // as IAM answers
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"access_token": "iam-token", "expires_in": 3600, "token_type": "Bearer",
 			})

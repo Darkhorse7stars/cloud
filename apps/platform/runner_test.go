@@ -79,11 +79,19 @@ func postRunnerWith(t *testing.T, app *zip.App, hdrs map[string]string, auth str
 	return resp.StatusCode, b
 }
 
-// postRunner POSTs /v1/build as a platform SuperAdmin acting in hanzo, so it
-// reaches hanzo's namespaces and no other brand's.
+// postRunner POSTs /v1/build as hanzo's own CI (hanzo-ci), the one caller whose
+// build of hanzo's repositories is the estate's, so it reaches hanzo's
+// namespaces and no other brand's.
 func postRunner(t *testing.T, app *zip.App, body any) (int, []byte) {
 	t.Helper()
-	return postRunnerWith(t, app, identity("platform", "hanzo", false, true), "", body)
+	return postRunnerWith(t, app, appIdentity("hanzo-ci", "hanzo"), "", body)
+}
+
+// onePlatform is body as a customer's build asks it: one platform, so a caller
+// who is not its org's CI (ciOf) builds, as a customer, what it may.
+func onePlatform(body map[string]any) map[string]any {
+	body["platforms"] = []string{"linux/amd64"}
+	return body
 }
 
 // postRunnerAs POSTs /v1/build as a VALIDATED IAM principal: it sets the
@@ -147,9 +155,9 @@ func TestRunnerBuild_NoIdentity(t *testing.T) {
 func TestRunnerBuild_IAMAdminLaunches(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := runnerApp(t)
-		code, body := postRunnerAs(t, app, "e7d7-uuid", "hanzo", true, false, map[string]any{
+		code, body := postRunnerAs(t, app, "e7d7-uuid", "hanzo", true, false, onePlatform(map[string]any{
 			"repo": "https://github.com/hanzoai/app", "sha": "00971263b1c4e5f60718293a4b5c6d7e8f90a1b2",
-			"image": "ghcr.io/hanzoai/app-web:00971263b"})
+			"image": "ghcr.io/hanzoai/app-web:00971263b"}))
 		if code != http.StatusAccepted {
 			t.Fatalf("IAM org-admin same-org build: want 202, got %d (%s)", code, body)
 		}
@@ -185,9 +193,9 @@ func TestRunnerBuild_IAMCrossOrgImageRejected(t *testing.T) {
 func TestRunnerBuild_IAMAdNexusOwnsItsRegistry(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := runnerApp(t)
-		code, body := postRunnerAs(t, app, "ad-uuid", "adnexus", true, false, map[string]any{
+		code, body := postRunnerAs(t, app, "ad-uuid", "adnexus", true, false, onePlatform(map[string]any{
 			"repo": "https://github.com/adnexustech/universe", "sha": "00971263b1c4e5f60718293a4b5c6d7e8f90a1b2",
-			"image": "ghcr.io/adnexustech/adx:00971263b"})
+			"image": "ghcr.io/adnexustech/adx:00971263b"}))
 		if code != http.StatusAccepted {
 			t.Fatalf("adnexus admin → ghcr.io/adnexustech: want 202, got %d (%s)", code, body)
 		}
@@ -207,9 +215,9 @@ func TestRunnerBuild_IAMAdNexusOwnsItsRegistry(t *testing.T) {
 func TestRunnerBuild_IAMSameOrgLuxLaunches(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := runnerApp(t)
-		code, body := postRunnerAs(t, app, "lx-uuid", "lux", true, false, map[string]any{
+		code, body := postRunnerAs(t, app, "lx-uuid", "lux", true, false, onePlatform(map[string]any{
 			"repo": "https://github.com/luxfi/wallet", "sha": "00971263b1c4e5f60718293a4b5c6d7e8f90a1b2",
-			"image": "ghcr.io/luxfi/wallet-web:00971263b"})
+			"image": "ghcr.io/luxfi/wallet-web:00971263b"}))
 		if code != http.StatusAccepted {
 			t.Fatalf("IAM lux admin same-org build: want 202, got %d (%s)", code, body)
 		}
@@ -222,9 +230,9 @@ func TestRunnerBuild_IAMSameOrgLuxLaunches(t *testing.T) {
 func TestRunnerBuild_SuperAdminBuildsOnlyWhereItActs(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app, store := runnerAppStore(t)
-		req := map[string]any{
+		req := onePlatform(map[string]any{
 			"repo": "https://github.com/luxfi/wallet", "sha": "00971263b1c4e5f60718293a4b5c6d7e8f90a1b2",
-			"image": "ghcr.io/luxfi/wallet-web:00971263b"}
+			"image": "ghcr.io/luxfi/wallet-web:00971263b"})
 		code, body := postRunnerAs(t, app, "root-uuid", "hanzo", true, true, req)
 		if code != http.StatusForbidden || !bytes.Contains(body, []byte("must match your organization")) {
 			t.Fatalf("SuperAdmin acting in hanzo → ghcr.io/luxfi: want 403 on the org binding, got %d (%s)", code, body)
@@ -330,9 +338,9 @@ func TestRunnerBuild_IAMAdminDisallowedImage(t *testing.T) {
 func TestRunnerBuild_StatedOrgNamesNothing(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app, store := runnerAppStore(t)
-		code, body := postRunnerAs(t, app, "e7d7-uuid", "hanzo", true, false, map[string]any{
+		code, body := postRunnerAs(t, app, "e7d7-uuid", "hanzo", true, false, onePlatform(map[string]any{
 			"repo": "https://github.com/hanzoai/app", "image": "ghcr.io/hanzoai/app-web:v1",
-			"organizationId": "lux"})
+			"organizationId": "lux"}))
 		if code != http.StatusAccepted {
 			t.Fatalf("stated organizationId: want 202 (the field names nothing), got %d (%s)", code, body)
 		}
@@ -362,9 +370,9 @@ func TestRunnerBuild_StatedOrgNamesNothing(t *testing.T) {
 func TestRunnerBuild_AppIdentityBuildsItsOwnOrg(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app, store := runnerAppStore(t)
-		code, body := postRunnerWith(t, app, appIdentity("hanzo-kms", "hanzo"), "", map[string]any{
+		code, body := postRunnerWith(t, app, appIdentity("hanzo-kms", "hanzo"), "", onePlatform(map[string]any{
 			"repo": "https://github.com/hanzoai/app", "sha": "00971263b1c4e5f60718293a4b5c6d7e8f90a1b2",
-			"image": "ghcr.io/hanzoai/app-web:00971263b"})
+			"image": "ghcr.io/hanzoai/app-web:00971263b"}))
 		if code != http.StatusAccepted {
 			t.Fatalf("an org's own machine identity building its own namespace: want 202, got %d (%s)", code, body)
 		}
@@ -582,6 +590,14 @@ func TestRunnerBuild_GitHubReadIsBoundToOrgRepoAndRef(t *testing.T) {
 				code, body := postRunnerWith(t, app, appIdentity(tc.org+"-ci", tc.org), "", map[string]any{
 					"repo": tc.repo, "ref": tc.ref,
 					"image": tc.image, "dockerfile": "Dockerfile", "platforms": []string{"linux/amd64", "linux/arm64"}})
+				if !estateSource(tc.repo) {
+					// Not a repository the estate holds: a customer's build, which
+					// fans out nothing and is handed nothing (ownLane).
+					if code != http.StatusBadRequest {
+						t.Fatalf("a build of %s: want the customer's 400, got %d (%s)", tc.repo, code, body)
+					}
+					return
+				}
 				if code != http.StatusAccepted {
 					t.Fatalf("build: want 202, got %d (%s)", code, body)
 				}

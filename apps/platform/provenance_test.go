@@ -57,7 +57,7 @@ func TestNoReceiptIsInventedWhereThereIsNone(t *testing.T) {
 // put it on the one node that is congested and refuses CI work.
 func TestTheArtifactLaneAsksForNoArchitecture(t *testing.T) {
 	k := &k8sClient{buildNS: "hanzo-build"}
-	job := k.artifactJobSpec("pf-art-x", "hanzo", "https://git.example/x.git", "main", "v1",
+	job := k.artifactJobSpec("pf-art-x", estate, "hanzo", "https://git.example/x.git", "main", "v1",
 		"https://s3.example", "https://s3.example", []binarySpec{{Name: "x", Main: "."}})
 	spec := podSpec(job.Object)
 	// Prove the right map is being read before concluding anything from a missing

@@ -268,7 +268,7 @@ func TestBuildKitAndArtifactPodHardening(t *testing.T) {
 		t.Setenv(buildRuntimeEnv, "")
 		k := fakeK8s()
 		bins := []binarySpec{{Name: "cloud", Image: "golang:1.25", Main: "./cmd/cloud"}}
-		job := k.artifactJobSpec("pf-artifact-1", "hanzo", "https://github.com/hanzoai/cloud", "main", "v1.0.0",
+		job := k.artifactJobSpec("pf-artifact-1", estate, "hanzo", "https://github.com/hanzoai/cloud", "main", "v1.0.0",
 			"https://s3.hanzo.ai/bin", "http://s3.hanzo.svc:9000/bin", bins)
 		assertHardenedPod(t, "artifact-build", job, microVMRuntime, "")
 	})
@@ -469,7 +469,7 @@ func TestRootlessBuildkitOnlyInsideKata(t *testing.T) {
 	t.Run("confined pods are admitted on any runtime", func(t *testing.T) {
 		client := specs["estate"].DeepCopy()
 		asClient(client, "builder-cloud")
-		artifact := k.artifactJobSpec("pf-artifact-x", "hanzo", "https://github.com/hanzoai/cloud", "main", "v1.0.0",
+		artifact := k.artifactJobSpec("pf-artifact-x", estate, "hanzo", "https://github.com/hanzoai/cloud", "main", "v1.0.0",
 			"https://s3.hanzo.ai/bin", "http://s3.hanzo.svc:9000/bin", []binarySpec{{Name: "cloud", Image: "golang:1.25", Main: "./cmd/cloud"}})
 		for name, job := range map[string]*unstructured.Unstructured{"client": client, "artifact": artifact} {
 			podSpec(job.Object)["runtimeClassName"] = "runc"

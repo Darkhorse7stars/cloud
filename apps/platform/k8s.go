@@ -195,12 +195,15 @@ type k8sClient struct {
 	// How long a checkout token's revoker waits for its build Job, and how often
 	// it looks (revokeWhenDone). Zero ⇒ checkoutLife / jobPollInterval.
 	checkoutWait, checkoutPoll time.Duration
+	// self is the pod this process runs as, whose image mints a build's token
+	// (factory_identity.go ownImage).
+	self self
 }
 
 // newK8sClient builds the dynamic client from the in-cluster service account,
 // falling back to KUBECONFIG for local/dev — identical to newFleetDynamic.
 func newK8sClient(imagePrefix, buildNS string) *k8sClient {
-	c := &k8sClient{imagePrefix: imagePrefix, buildNS: buildNS, limits: newResourceLimits(), kmsSync: newKMSSyncConfig()}
+	c := &k8sClient{imagePrefix: imagePrefix, buildNS: buildNS, limits: newResourceLimits(), kmsSync: newKMSSyncConfig(), self: selfPod()}
 	cfg, err := rest.InClusterConfig()
 	if err != nil {
 		cc := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
@@ -872,6 +875,7 @@ func (k *k8sClient) launchBuildJobForTier(ctx context.Context, l lane, tier buil
 	if err != nil {
 		return "", fmt.Errorf("invalid build input: %w", err)
 	}
+	l = ownLane(l, org, cleanURL)
 	image = cleanImage
 	dockerfile := cleanDockerfile
 	if dockerfile == "" {
@@ -907,7 +911,7 @@ func (k *k8sClient) launchBuildJobForTier(ctx context.Context, l lane, tier buil
 		return "", err
 	}
 	secrets := solveSecrets(l, buildCtx, l == estate && githubRead(ctx, org, cleanURL, cleanRef))
-	if err := bindIdentity(ctx, secrets); err != nil {
+	if err := k.bindIdentity(ctx, secrets); err != nil {
 		return "", err
 	}
 	job := k.buildJobSpec(l, jobName, buildID, org, a.Slug, pushSecret, image, command, defaultArch, secrets)
@@ -1520,6 +1524,26 @@ func laneOf(org string, staff bool) lane {
 	return customer
 }
 
+// ownLane is l for a build of repoURL charged to org: an estate build builds a
+// repository org itself holds, on a host that carries the estate's repositories
+// (estateSource) under a namespace org owns (repoOwnerInOrg). Its Dockerfile is
+// then written by those the org lets write it. Any other repository builds as a
+// customer's, whoever asked: staff of org building someone else's Dockerfile
+// hand it nothing of the estate's.
+func ownLane(l lane, org, repoURL string) lane {
+	if l == estate && estateSource(repoURL) && repoOwnerInOrg(repoURL, org) {
+		return estate
+	}
+	return customer
+}
+
+// estateContext reports whether a buildkit git context names a repository the
+// estate holds (estateSource), its #ref[:dir] aside. A local context names none.
+func estateContext(buildCtx string) bool {
+	repo, _, _ := strings.Cut(buildCtx, "#")
+	return estateSource(repo)
+}
+
 // solveSecrets is every fabric credential one build is handed, decided at the
 // choke point that launches it (launchBuildJob, launchDirectBuild) from the
 // build's lane, the git context it clones, and the caller's githubRead verdict.
@@ -1542,7 +1566,10 @@ func laneOf(org string, staff bool) lane {
 // forge's. The only anonymous fetch is one with no credential declared at all.
 //
 // Both forge credentials are the build's own IAM token (factory_identity.go),
-// read-only and bound to the forge's audience; nothing is read from a Secret.
+// read-only, bound to the forge's audience and its org's own reader; nothing is
+// read from a Secret. Neither goes to a solve whose Dockerfile is not the
+// estate's own: the context must name a repository the estate holds
+// (estateContext), since any RUN step of any Dockerfile can mount either.
 //
 // GH_READ_TOKEN and its checkout twin have their own admission besides, by org,
 // repository and ref (githubRead), and only estate orgs appear in githubReadRepos.
@@ -1551,10 +1578,12 @@ func solveSecrets(l lane, buildCtx string, github bool) []solveSecret {
 		return nil
 	}
 	var out []solveSecret
-	if h := gitHost(buildCtx); h == "" || h == forgeHost {
-		out = append(out, forgeRead)
+	if estateContext(buildCtx) {
+		if gitHost(buildCtx) == forgeHost {
+			out = append(out, forgeRead)
+		}
+		out = append(out, registryRead)
 	}
-	out = append(out, registryRead)
 	if github {
 		out = append(out, githubSource, githubCheckout)
 	}
@@ -1829,7 +1858,7 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 	// neither, so its Secret is never referenced by this Job. The value never
 	// arrives by argv or a build-arg.
 	if carriesIdentity(secrets) {
-		addFactoryIdentity(pod)
+		addFactoryIdentity(pod, org)
 		c["volumeMounts"] = append(c["volumeMounts"].([]any), factoryIdentityMount(true))
 	}
 	declared := slices.Clone(command)
@@ -2072,6 +2101,7 @@ func (k *k8sClient) launchTieredBuild(ctx context.Context, l lane, tier buildTie
 	if err != nil {
 		return "", fmt.Errorf("invalid build input: %w", err)
 	}
+	l = ownLane(l, org, cleanURL)
 	if target, err = validateTarget(target); err != nil {
 		return "", fmt.Errorf("invalid build input: %w", err)
 	}
@@ -2158,7 +2188,7 @@ func (k *k8sClient) launchBuild(ctx context.Context, l lane, tier buildTier, org
 	if builder != "" {
 		command, arch = onBuilder(command, builder, k.buildNS), ""
 	}
-	if err := bindIdentity(ctx, secrets); err != nil {
+	if err := k.bindIdentity(ctx, secrets); err != nil {
 		return "", err
 	}
 	job := k.buildJobSpec(l, jobName, buildID, org, "runner", pushSecret, push, command, arch, secrets)

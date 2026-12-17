@@ -111,7 +111,7 @@ func TestTheForgeCredentialIsNotOfferedElsewhere(t *testing.T) {
 	forgeHost = "git.hanzo.ai"
 	t.Cleanup(func() { forgeHost = "" })
 
-	for _, ctx := range []string{"https://git.hanzo.ai/hanzoai/app.git#main", "ctx"} {
+	for _, ctx := range []string{"https://git.hanzo.ai/hanzoai/app.git#main"} {
 		if got := solveSecrets(estate, ctx, false); !slices.Contains(got, forgeRead) {
 			t.Errorf("%s must carry the forge credential\ngot: %v", ctx, got)
 		}
@@ -120,6 +120,8 @@ func TestTheForgeCredentialIsNotOfferedElsewhere(t *testing.T) {
 		"https://github.com/hanzoai/app.git#v1",
 		"https://gitlab.com/someone/app.git",
 		"git@github.com:hanzoai/app.git",
+		"https://git.hanzo.ai/someone-else/app.git#main",
+		"ctx",
 	} {
 		if got := solveSecrets(estate, ctx, false); slices.Contains(got, forgeRead) {
 			t.Errorf("%s must fetch with no git credential\ngot: %v", ctx, got)

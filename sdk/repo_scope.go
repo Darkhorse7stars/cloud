@@ -17,6 +17,21 @@ const (
 	scopeReadPackage    = "read:package"
 )
 
+// identityScopes say whom a token is about, never what it reaches (OpenID
+// Connect Core §5.4, §11).
+var identityScopes = []string{"openid", "profile", "email", "address", "phone", "offline_access"}
+
+// reachOf is what a scope says a token reaches here: every scope it names but
+// the identity scopes. It is the one reading of a scope at this boundary, so
+// openid widens and narrows nothing: a token is confined by what else it names
+// (read-only repository and package reads, or the GrantKinds of Grant.Reach), and
+// one that names nothing else is its whole principal. A mint asks for what it
+// means to reach; a machine that Boots asks openid and is its application's
+// whole principal, which its application declaring openid permits.
+func reachOf(scope string) Grant {
+	return slices.DeleteFunc(ParseGrant(scope), func(s string) bool { return slices.Contains(identityScopes, s) })
+}
+
 // isRepoReadScoped reports whether verified claims carry a non-empty OAuth
 // `scope` consisting exclusively of standard read-only repository/package
 // scopes (`read:repository`, `read:package`).
@@ -28,7 +43,7 @@ func isRepoReadScoped(c *idClaims) bool {
 }
 
 func repoReadOnlyScopes(scope string) bool {
-	fields := ParseGrant(scope)
+	fields := reachOf(scope)
 	if len(fields) == 0 {
 		return false
 	}

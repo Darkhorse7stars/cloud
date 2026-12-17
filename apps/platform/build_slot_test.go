@@ -214,7 +214,7 @@ func TestOverdueRunningArtifactBuildsGiveBackTheirSlots(t *testing.T) {
 	var builds []Build
 	for i := range 5 {
 		name := fmt.Sprintf("pf-artifact-tarpit%d", i)
-		job := k.artifactJobSpec(name, "acme", "https://github.com/acme/tool", "v1.0.0", "v1.0.0",
+		job := k.artifactJobSpec(name, customer, "acme", "https://github.com/acme/tool", "v1.0.0", "v1.0.0",
 			"https://s3.hanzo.ai/bin", "http://s3.hanzo.svc:9000/bin", bins)
 		if got, _, _ := unstructured.NestedInt64(job.Object, "spec", "activeDeadlineSeconds"); got != buildDeadlineForTier(tierPaid) {
 			t.Fatalf("artifact Job activeDeadlineSeconds = %d, want the paid deadline %d", got, buildDeadlineForTier(tierPaid))
@@ -349,7 +349,7 @@ func TestALostNodeDoesNotFailTheBuild(t *testing.T) {
 	for lane, job := range map[string]*unstructured.Unstructured{
 		"image":    k.buildJobSpec(estate, "pf-runner-t", "bld_t", "hanzo", "runner", "push-hanzoai", "", []any{"buildctl-daemonless.sh"}, defaultArch, nil),
 		"index":    k.buildJobSpec(estate, "pf-runner-t-index", "bld_t", "hanzo", "runner", "push-hanzoai", "", indexCmd("ghcr.io/hanzoai/x:v1", []string{"linux/amd64", "linux/arm64"}), "", nil),
-		"artifact": k.artifactJobSpec("pf-artifact-t", "hanzo", "https://github.com/hanzoai/cloud", "v1.2.3", "v1.2.3", "https://s3.hanzo.ai/plugins/hanzoai/cloud/v1.2.3", "http://s3.hanzo.svc:9000/plugins/hanzoai/cloud/v1.2.3", bins),
+		"artifact": k.artifactJobSpec("pf-artifact-t", estate, "hanzo", "https://github.com/hanzoai/cloud", "v1.2.3", "v1.2.3", "https://s3.hanzo.ai/plugins/hanzoai/cloud/v1.2.3", "http://s3.hanzo.svc:9000/plugins/hanzoai/cloud/v1.2.3", bins),
 	} {
 		rules, _, _ := unstructured.NestedSlice(job.Object, "spec", "podFailurePolicy", "rules")
 		ignored := false

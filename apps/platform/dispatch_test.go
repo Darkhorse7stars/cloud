@@ -85,7 +85,7 @@ func TestAFanOutStartsAndWaitsAsOneBuild(t *testing.T) {
 	k := fakeK8s()
 	both := []string{"linux/amd64", "linux/arm64"}
 	for i := 0; i <= client.PlatformBuildsPerOrgSeed; i++ {
-		if _, err := k.launchDirectBuild(ctx, estate, "lux", "", "https://github.com/hanzoai/app", "main",
+		if _, err := k.launchDirectBuild(ctx, estate, "lux", "", "https://github.com/luxfi/app", "main",
 			"ghcr.io/luxfi/app:v1."+itoa(i), "Dockerfile", "", "", "bld_fan"+itoa(i), nil, both); err != nil {
 			t.Fatalf("fan-out %d was refused: %v", i, err)
 		}

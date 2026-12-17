@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk/env"
+	"hanzo.ai/cloud/sdk/iam"
 	"golang.org/x/oauth2"
 )
 
@@ -152,13 +153,15 @@ func fromEnv(keys []string) (map[string]string, error) {
 	return out, nil
 }
 
-// login exchanges the ServiceAccount token for a bearer at IAM.
+// login exchanges the ServiceAccount token for a bearer at IAM, asking the
+// minimal scope (iam.MachineScope): a KMS read needs the identity alone, never
+// the forge scopes the application may declare.
 //
 // The assertion is form-encoded like every other grant IAM serves, so this is
 // the same endpoint and the same shape as the client_credentials exchange
 // beside it — one token endpoint, one encoding, a different grant.
 func login(ctx context.Context, assertion string) (string, error) {
-	token, err := exchangeToken(ctx, assertion, "", "")
+	token, err := exchangeToken(ctx, assertion, iam.MachineScope, "")
 	if err != nil {
 		return "", err
 	}
@@ -177,7 +180,8 @@ func Projected() error {
 }
 
 // WorkloadToken exchanges this pod's projected assertion using the native IAM
-// grant, asking for scope (RFC 6749 §3.3; empty asks for none) and naming the
+// grant, asking for scope (RFC 6749 §3.3; required, since IAM answers an empty
+// ask with the application's whole declared list) and naming the
 // resource server the token is for (RFC 8707; IAM makes it the token's `aud`, and
 // empty leaves the application's own). Callers keep the returned bearer in memory
 // and refresh before its expiry.
@@ -201,10 +205,13 @@ func exchangeToken(ctx context.Context, assertion, scope, resource string) (*oau
 		"grant_type": {bearerGrant},
 		"assertion":  {strings.TrimSpace(assertion)},
 	}
+	// A grant that asks no scope is answered with the application's whole declared
+	// list (RFC 6749 §3.3), forge scopes included, so none is sent without one.
 	asked := strings.Fields(scope)
-	if len(asked) > 0 {
-		form.Set("scope", strings.Join(asked, " "))
+	if len(asked) == 0 {
+		return nil, errors.New("secret: iam token: no scope asked")
 	}
+	form.Set("scope", strings.Join(asked, " "))
 	if resource = strings.TrimSpace(resource); resource != "" {
 		form.Set("resource", resource)
 	}

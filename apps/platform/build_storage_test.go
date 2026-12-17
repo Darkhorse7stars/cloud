@@ -249,7 +249,7 @@ func TestEveryJobEmptyDirIsCapped(t *testing.T) {
 		want string
 	}{
 		{"build", k.buildJobSpec(estate, "pf-runner-t", "bld_t", "hanzoai", "runner", "push-hanzoai", "", []any{"buildctl-daemonless.sh"}, defaultArch, nil), "buildkitd", buildCacheLimit},
-		{"artifact", k.artifactJobSpec("pf-art-t", "hanzo", "https://github.com/hanzoai/runner", "main", "v1", "base", "put", nil), "w", artifactWorkspaceLimit},
+		{"artifact", k.artifactJobSpec("pf-art-t", estate, "hanzo", "https://github.com/hanzoai/runner", "main", "v1", "base", "put", nil), "w", artifactWorkspaceLimit},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := capOf(t, c.job, c.vol); got != c.want {

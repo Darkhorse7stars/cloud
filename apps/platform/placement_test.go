@@ -126,7 +126,7 @@ func TestTheArchlessIndexSolveRequiresTheCIPool(t *testing.T) {
 func TestAnArtifactBuildRequiresTheCIPool(t *testing.T) {
 	k := fakeK8s()
 	bins := []binarySpec{{Name: "x", Main: ".", Platforms: []string{"linux/amd64"}, Image: defaultToolchainImage}}
-	name, err := k.launchArtifactBuild(context.Background(), "hanzo", "https://github.com/hanzoai/cloud",
+	name, err := k.launchArtifactBuild(context.Background(), estate, "hanzo", "https://github.com/hanzoai/cloud",
 		"v1", "v1", "https://s3/x", "http://s3/x", bins, "bld_art")
 	if err != nil {
 		t.Fatalf("artifact build: %v", err)

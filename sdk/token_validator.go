@@ -95,8 +95,10 @@ type VerifiedIdentity struct {
 	// outlive it.
 	Expiry time.Time
 	// Audience is the validated `aud` claim — WHICH registered app IAM minted this
-	// token for. Validate does not gate on it (see below), so it is published for a
-	// consumer that must: a resource server narrower than the boundary — one whose
+	// token for, or which resource server. A token minted for a resource other than
+	// this API is refused before it gets here (addressedHere); which CLIENT a
+	// client-addressed token names is not gated, so it is published for a consumer
+	// that must: a resource server narrower than the boundary — one whose
 	// credential is a SESSION rather than an API call — decides for itself which
 	// apps' tokens it accepts as one.
 	Audience []string
@@ -133,7 +135,7 @@ func (t *TokenValidator) Validate(raw string) (VerifiedIdentity, error) {
 	if t == nil || t.v == nil {
 		return VerifiedIdentity{}, fmt.Errorf("no identity validator configured")
 	}
-	claims, err := t.v.validate(raw)
+	claims, err := t.v.validate(raw, "")
 	if err != nil {
 		return VerifiedIdentity{}, err
 	}

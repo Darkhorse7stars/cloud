@@ -11,7 +11,6 @@
 package forgetest
 
 import (
-	"cmp"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -37,15 +36,11 @@ const assertion = "projected.assertion"
 // this process's workload identity at it for the test (HANZO_SA_TOKEN,
 // HANZO_IAM_URL, HANZO_IAM_ISSUER). Which forge a client dials is still the
 // test's to say: CLOUD_FACTORY_HOST or a Source's Host.
-func Serve(t testing.TB, h http.Handler) *httptest.Server { return ServeAs(t, "", h) }
-
-// ServeAs is Serve for a forge whose ROOT_URL is audience rather than the address
-// that reaches it; "" is the server's own URL.
-func ServeAs(t testing.TB, audience string, h http.Handler) *httptest.Server {
+func Serve(t testing.TB, h http.Handler) *httptest.Server {
 	t.Helper()
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		aud := cmp.Or(audience, srv.URL)
+		aud := srv.URL
 		switch r.URL.Path {
 		case "/v1/iam/oauth/token":
 			_ = r.ParseForm()

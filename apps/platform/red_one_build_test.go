@@ -12,7 +12,7 @@ func TestRedMicroVMOnlyRefusesEveryRelaxationOffKata(t *testing.T) {
 	t.Setenv(buildRuntimeEnv, "")
 	k := fakeK8s()
 	base := func() map[string]any {
-		job := k.artifactJobSpec("pf-artifact-red", "hanzo", "https://github.com/hanzoai/cloud", "main", "v1.0.0",
+		job := k.artifactJobSpec("pf-artifact-red", estate, "hanzo", "https://github.com/hanzoai/cloud", "main", "v1.0.0",
 			"https://s3.hanzo.ai/bin", "http://s3.hanzo.svc:9000/bin", []binarySpec{{Name: "cloud", Image: "golang:1.25", Main: "./cmd/cloud"}})
 		pod := podSpec(job.Object)
 		pod["runtimeClassName"] = "runc"

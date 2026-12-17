@@ -166,7 +166,7 @@ func TestArtifactJobSpec_ToolchainPerEntryAndCredentialOnlyInPublisher(t *testin
 			t.Fatalf("validate %d: %v", i, err)
 		}
 	}
-	job := k.artifactJobSpec("pf-artifact-x", "hanzo", "https://github.com/hanzoai/cloud", "v1.2.3", "v1.2.3", "https://s3.hanzo.ai/plugins/hanzoai/cloud/v1.2.3", "http://s3.hanzo.svc:9000/plugins/hanzoai/cloud/v1.2.3", bins)
+	job := k.artifactJobSpec("pf-artifact-x", estate, "hanzo", "https://github.com/hanzoai/cloud", "v1.2.3", "v1.2.3", "https://s3.hanzo.ai/plugins/hanzoai/cloud/v1.2.3", "http://s3.hanzo.svc:9000/plugins/hanzoai/cloud/v1.2.3", bins)
 	pod, _, err := unstructured.NestedMap(job.Object, "spec", "template", "spec")
 	if err != nil {
 		t.Fatalf("pod spec: %v", err)
@@ -186,7 +186,7 @@ func TestArtifactJobSpec_ToolchainPerEntryAndCredentialOnlyInPublisher(t *testin
 	if prep["name"] != "prepare" || prep["image"] != defaultToolchainImage {
 		t.Fatalf("initContainer[0] = %v/%v, want prepare on the constant toolchain", prep["name"], prep["image"])
 	}
-	if got := prep["command"].([]any)[2].(string); got != "GIT_TOKEN=\"$(cat "+factoryTokenPath+")\"\n"+artifactPrepareScript {
+	if got := prep["command"].([]any)[2].(string); got != prepareScript(estate) || !strings.Contains(got, "GIT_TOKEN=\"$(cat "+factoryTokenPath+")\"") {
 		t.Error("prepare must read the build token and run the constant script, nothing recipe-supplied")
 	}
 	for _, e := range prep["env"].([]any) {
@@ -201,14 +201,14 @@ func TestArtifactJobSpec_ToolchainPerEntryAndCredentialOnlyInPublisher(t *testin
 	}
 	// The token stays in the ENVIRONMENT. Written to a .gitconfig it would land
 	// on /w, which every recipe container reads.
-	if !strings.Contains(artifactPrepareScript, "GIT_CONFIG_COUNT") ||
-		strings.Contains(artifactPrepareScript, "git config --global") {
+	if !strings.Contains(prepareScript(estate), "GIT_CONFIG_COUNT") ||
+		strings.Contains(prepareScript(estate), "git config --global") {
 		t.Error("prepare must carry the credential in the environment, not a .gitconfig")
 	}
 	// Both halves, one mechanism: the clone is authenticated AND module fetches
 	// are pointed at the forge.
 	for _, want := range []string{".extraheader", "insteadOf", "go mod download"} {
-		if !strings.Contains(artifactPrepareScript, want) {
+		if !strings.Contains(prepareScript(estate), want) {
 			t.Errorf("prepare must do %q — it is the only credentialed step", want)
 		}
 	}
@@ -256,7 +256,7 @@ func TestAnArtifactBuildRunsConfined(t *testing.T) {
 			t.Fatalf("validate %d: %v", i, err)
 		}
 	}
-	name, err := k.launchArtifactBuild(context.Background(), "hanzo", "https://github.com/hanzoai/cloud",
+	name, err := k.launchArtifactBuild(context.Background(), estate, "hanzo", "https://github.com/hanzoai/cloud",
 		"v1", "v1", "https://s3/x", "http://s3/x", bins, "bld_confined")
 	if err != nil {
 		t.Fatalf("artifact build: %v", err)
@@ -373,7 +373,7 @@ func TestLaunchArtifactBuild_JoinsTheBuildLine(t *testing.T) {
 	k := fakeK8s()
 	bins := []binarySpec{{Name: "x", Main: ".", Platforms: []string{"linux/amd64"}, Image: defaultToolchainImage}}
 	for i := 0; i <= client.PlatformBuildsPerOrgSeed; i++ {
-		if _, err := k.launchArtifactBuild(context.Background(), "hanzo", "https://github.com/hanzoai/cloud", "v1", "v1", "https://s3/x", "http://s3/x", bins, "bld_"+itoa(i)); err != nil {
+		if _, err := k.launchArtifactBuild(context.Background(), estate, "hanzo", "https://github.com/hanzoai/cloud", "v1", "v1", "https://s3/x", "http://s3/x", bins, "bld_"+itoa(i)); err != nil {
 			t.Fatalf("launch %d: %v", i, err)
 		}
 	}
@@ -401,7 +401,7 @@ func TestLaunchArtifactBuild_ClonesAnAllowedSource(t *testing.T) {
 	}
 	for _, tc := range refused {
 		k := fakeK8s()
-		if _, err := k.launchArtifactBuild(context.Background(), "hanzo", tc.repo, tc.ref, "v1", "https://s3/x", "http://s3/x", bins, "bld_x"); err == nil {
+		if _, err := k.launchArtifactBuild(context.Background(), estate, "hanzo", tc.repo, tc.ref, "v1", "https://s3/x", "http://s3/x", bins, "bld_x"); err == nil {
 			t.Fatalf("%s: launched a build from %q@%q", tc.name, tc.repo, tc.ref)
 		}
 		list, _ := k.dyn.Resource(jobsGVR).Namespace(k.buildNS).List(context.Background(), metav1.ListOptions{})
@@ -410,7 +410,7 @@ func TestLaunchArtifactBuild_ClonesAnAllowedSource(t *testing.T) {
 		}
 	}
 	k := fakeK8s()
-	if _, err := k.launchArtifactBuild(context.Background(), "hanzo", "https://github.com/hanzoai/cloud", "v1.2.3", "v1.2.3", "https://s3/x", "http://s3/x", bins, "bld_ok"); err != nil {
+	if _, err := k.launchArtifactBuild(context.Background(), estate, "hanzo", "https://github.com/hanzoai/cloud", "v1.2.3", "v1.2.3", "https://s3/x", "http://s3/x", bins, "bld_ok"); err != nil {
 		t.Fatalf("an ordinary source: %v", err)
 	}
 }
@@ -869,7 +869,7 @@ func TestPrepareResolvesModulesAsTheImageBuildDoes(t *testing.T) {
 		}
 	}
 	for _, kv := range moduleEnv {
-		if !strings.Contains(artifactPrepareScript, "'"+kv+"'") {
+		if !strings.Contains(prepareScript(estate), "'"+kv+"'") || !strings.Contains(prepareScript(customer), "'"+kv+"'") {
 			t.Errorf("the prepare step does not export %s", kv)
 		}
 	}
