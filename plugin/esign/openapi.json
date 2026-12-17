@@ -57,7 +57,7 @@
       "post": {
         "operationId": "post_esign_documents",
         "summary": "Uploads a PDF and opens a draft ready for recipients and fields.",
-        "description": "Uploads a PDF and opens a draft ready for recipients and fields.\n\nIt answers 201 with the document in DRAFT — the state where recipients and\nfields may still be added, and the only state they may. The bytes go to object\nstorage rather than into the tenant database, and the original is kept under its\nown key so it survives sealing untouched: a completed document can always be\ncompared against what was uploaded. Creation is recorded on the audit trail.\n\nThis is the sender's surface: a validated principal is required, and the document\nlands in that principal's OWN org. Isolation is physical rather than a filter —\neach tenant has its own store — so another org's document id is simply not\nthere. A body over 32 MiB is refused with 413.\n\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+        "description": "Uploads a PDF and opens a draft ready for recipients and fields.\n\nIt answers 201 with the document in DRAFT — the state where recipients and\nfields may still be added, and the only state they may. The bytes go to object\nstorage rather than into the tenant database, and the original is kept under its\nown key so it survives sealing untouched: a completed document can always be\ncompared against what was uploaded. Creation is recorded on the audit trail.\n\nThis is the sender's surface: a validated principal is required, and the document\nlands in that principal's OWN org. Isolation is physical rather than a filter —\neach tenant has its own store — so another org's document id is simply not\nthere. A body over 32 MiB is refused with 413, and an upload that is not a\nreadable PDF with 400 — nothing is stored for either.\n\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
         "tags": [
           "esign"
         ],
@@ -1336,7 +1336,7 @@
             "description": "Message is the covering note in the invitation email, above the link.\nOptional. It is set as text, never as markup."
           },
           "pdfBase64": {
-            "description": "PdfBase64 is the document itself, base64-encoded; a `data:` URL prefix is\naccepted and stripped. Required. The bytes go to object storage rather than\ninto the tenant database, and this ORIGINAL is kept under its own key so it\nsurvives sealing untouched."
+            "description": "PdfBase64 is the document itself, base64-encoded; a `data:` URL prefix is\naccepted and stripped. Required, and it must be a PDF the platform can read\nand stamp — anything else is a 400 here rather than a failure when the last\nsigner completes. The bytes go to object storage rather than\ninto the tenant database, and this ORIGINAL is kept under its own key so it\nsurvives sealing untouched."
           },
           "signingOrder": {
             "description": "SigningOrder chooses PARALLEL — the default, where everyone may sign at once\n— or SEQUENTIAL, where each signer waits for the ones ahead of them. Anything\nelse reads as PARALLEL, and the choice is fixed for the document's life."

@@ -239,7 +239,8 @@ interface esign {
     # This is the sender's surface: a validated principal is required, and the document
     # lands in that principal's OWN org. Isolation is physical rather than a filter —
     # each tenant has its own store — so another org's document id is simply not
-    # there. A body over 32 MiB is refused with 413.
+    # there. A body over 32 MiB is refused with 413, and an upload that is not a
+    # readable PDF with 400 — nothing is stored for either.
     # Only a SuperAdmin or an admin of the org may call it; a member who is neither is
     # refused 403.
     post_esign_documents(req: esignUploadIn) returns (rep: esignDocument)

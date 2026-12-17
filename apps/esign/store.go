@@ -18,6 +18,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/pdfcpu/pdfcpu/pkg/api"
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 	"hanzo.ai/cloud/goja"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/dialect"
@@ -652,6 +654,27 @@ func checkSequentialTurn(ctx context.Context, tx *sql.Tx, doc *docRow, rec *reci
 // domain operations
 // ─────────────────────────────────────────────────────────────────────────────
 
+// readablePDF reports whether b is a PDF the seal can work on: it opens with the PDF
+// header and pdfcpu — the parser stamping and the certificate use — reads at least
+// one page from it. An upload that fails here would otherwise be stored, sent to
+// signers, and fail only when the last of them completes, with nobody able to fix it.
+func readablePDF(b []byte) (ok bool) {
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	head := b
+	if len(head) > 1024 {
+		head = head[:1024]
+	}
+	if !bytes.Contains(head, []byte("%PDF-")) {
+		return false
+	}
+	n, err := api.PageCount(bytes.NewReader(b), model.NewDefaultConfiguration())
+	return err == nil && n > 0
+}
+
 func (o ops) doCreateDocument(ctx context.Context, org string, in *esignUploadIn) (*esignDocument, error) {
 	if in.Oversize() {
 		return nil, zip.Errorf(http.StatusRequestEntityTooLarge, "request body too large")
@@ -667,6 +690,9 @@ func (o ops) doCreateDocument(ctx context.Context, org string, in *esignUploadIn
 	pdfBytes, err := decodeBase64(pdfRawStr)
 	if err != nil || len(pdfBytes) == 0 {
 		return nil, errResp(http.StatusBadRequest, "invalid pdfBase64")
+	}
+	if !readablePDF(pdfBytes) {
+		return nil, errResp(http.StatusBadRequest, "pdfBase64 is not a readable PDF")
 	}
 
 	signingOrder := strings.ToUpper(scalarTrimString(in.SigningOrder))

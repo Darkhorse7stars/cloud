@@ -187,7 +187,9 @@ type esignUploadIn struct {
 	// stored.
 	Title goja.Scalar `json:"title,omitempty" url:"-"`
 	// PdfBase64 is the document itself, base64-encoded; a `data:` URL prefix is
-	// accepted and stripped. Required. The bytes go to object storage rather than
+	// accepted and stripped. Required, and it must be a PDF the platform can read
+	// and stamp — anything else is a 400 here rather than a failure when the last
+	// signer completes. The bytes go to object storage rather than
 	// into the tenant database, and this ORIGINAL is kept under its own key so it
 	// survives sealing untouched.
 	PdfBase64 goja.Scalar `json:"pdfBase64,omitempty" url:"-"`
@@ -735,7 +737,8 @@ func health(context.Context, *esignNone) (*esignHealth, error) {
 // This is the sender's surface: a validated principal is required, and the document
 // lands in that principal's OWN org. Isolation is physical rather than a filter —
 // each tenant has its own store — so another org's document id is simply not
-// there. A body over 32 MiB is refused with 413.
+// there. A body over 32 MiB is refused with 413, and an upload that is not a
+// readable PDF with 400 — nothing is stored for either.
 //
 // Example: {"title":"Mutual NDA","pdfBase64":"JVBERi0xLjQK…","signingOrder":"SEQUENTIAL"}
 //
