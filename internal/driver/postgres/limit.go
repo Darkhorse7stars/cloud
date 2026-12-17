@@ -262,6 +262,10 @@ type slotConn struct {
 	mu    sync.Mutex
 	since time.Time // when database/sql took it back; zero while it is in use
 	dead  bool
+
+	// path is the search_path the host last set on this backend for a child's lease,
+	// or empty when none was set. Only the broker reads it.
+	path string
 }
 
 // IsValid is asked by database/sql each time it takes the connection back from a

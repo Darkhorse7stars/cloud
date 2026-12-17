@@ -106,6 +106,7 @@ type server struct {
 	inMove sync.Map             // schema -> struct{}: moving in this process right now
 	mover  chan struct{}        // 1-slot gate: at most one move runs in this process at a time
 	locks  lockPool
+	broker brokerState
 	remote bool // reached through the host's session: no pool of its own
 }
 

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"database/sql"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"sort"
@@ -49,6 +50,9 @@ func TestSessionBenchChild(t *testing.T) {
 		os.Exit(1)
 	}
 	fmt.Println("FIRST", time.Since(began).Microseconds())
+	// Every child measures its steady queries together, after all have made their first.
+	fmt.Println("WARM")
+	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 	lat := make([]int64, 0, 1000)
 	for i := 0; i < 1000; i++ {
 		s := time.Now()
@@ -124,8 +128,11 @@ func TestBenchSixtyChildren(t *testing.T) {
 	if n > len(apps) {
 		t.Fatalf("only %d apps own stores", len(apps))
 	}
+	var ins []io.WriteCloser
+	var warm sync.WaitGroup
 	for i := 0; i < n; i++ {
 		app := apps[i]
+		warm.Add(1)
 		cmd := exec.Command(os.Args[0], "-test.run=^TestSessionBenchChild$", "-test.timeout=5m")
 		env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.Getenv("TMPDIR"),
 			"SQL_BENCH_CHILD=1", "SQL_BENCH_SUB=" + owned[app], "CLOUD_ENV=test", "CLOUD_SQL_CONNS=4", "ZIP_ADDR=/unused.sock"}
@@ -139,6 +146,11 @@ func TestBenchSixtyChildren(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		in, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ins = append(ins, in)
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -150,7 +162,7 @@ func TestBenchSixtyChildren(t *testing.T) {
 		go func() {
 			defer done.Done()
 			var r result
-			signalled := false
+			signalled, warmed := false, false
 			sc := bufio.NewScanner(out)
 			for sc.Scan() {
 				f := strings.Fields(sc.Text())
@@ -170,6 +182,9 @@ func TestBenchSixtyChildren(t *testing.T) {
 					r.p99 = v
 				case "FAIL":
 					t.Error(sc.Text())
+				case "WARM":
+					warm.Done()
+					warmed = true
 				case "READY":
 					mu.Lock()
 					results = append(results, r)
@@ -178,13 +193,38 @@ func TestBenchSixtyChildren(t *testing.T) {
 					signalled = true
 				}
 			}
+			if !warmed {
+				warm.Done()
+			}
 			if !signalled {
 				ready.Done()
 			}
 			_ = cmd.Wait()
 		}()
 	}
+	warm.Wait()
+	peak := 0
+	stopSample := make(chan struct{})
+	sampled := make(chan struct{})
+	go func() {
+		defer close(sampled)
+		for {
+			if b := backends(); b > peak {
+				peak = b
+			}
+			select {
+			case <-stopSample:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}()
+	for _, in := range ins {
+		_, _ = io.WriteString(in, "go\n")
+	}
 	ready.Wait()
+	close(stopSample)
+	<-sampled
 	atReady := backends()
 	time.Sleep(3 * time.Second)
 	later := backends()
@@ -198,9 +238,9 @@ func TestBenchSixtyChildren(t *testing.T) {
 		sort.Slice(xs, func(i, j int) bool { return xs[i] < xs[j] })
 		return xs[min(len(xs)-1, len(xs)*q/100)]
 	}
-	t.Logf("BENCH children=%d first_query_us p50=%d p95=%d max=%d | query_us p50(median child)=%d p99(median child)=%d p99(worst child)=%d | backends before=%d at_ready=%d 3s_later=%d",
+	t.Logf("BENCH children=%d first_query_us p50=%d p95=%d max=%d | query_us p50(median child)=%d p99(median child)=%d p99(worst child)=%d | backends before=%d peak_during_queries=%d at_ready=%d 3s_later=%d",
 		len(results),
 		pct(func(r result) int64 { return r.first }, 50), pct(func(r result) int64 { return r.first }, 95), pct(func(r result) int64 { return r.first }, 100),
 		pct(func(r result) int64 { return r.p50 }, 50), pct(func(r result) int64 { return r.p99 }, 50), pct(func(r result) int64 { return r.p99 }, 100),
-		before, atReady, later)
+		before, peak, atReady, later)
 }

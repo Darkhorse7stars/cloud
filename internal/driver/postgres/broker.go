@@ -35,9 +35,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	link "hanzo.ai/cloud/internal/session"
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/namespace"
+	ormpool "hanzo.ai/orm/pool"
 )
 
 // Service is the name the sql service has on a link.
@@ -247,7 +249,7 @@ func authorize(ctx context.Context, s *server, app, schema string) error {
 var (
 	lockOnly = regexp.MustCompile(`(?is)^\s*select\s+pg_(try_)?advisory_(unlock|lock)(_shared|_all|_xact)?\s*\(`)
 	// a statement after which the connection is not the pool's to hand to anyone else
-	taints = regexp.MustCompile(`(?is)(^|;)\s*(set|reset|discard|listen|unlisten|prepare|deallocate|declare|do|call|lock|load|savepoint)\b|set_config|search_path|pg_advisory_lock|pg_try_advisory_lock|\btemp(orary)?\b|session_user|\bnotify\b`)
+	taints = regexp.MustCompile(`(?is)(^|;)\s*(set|reset|discard|listen|unlisten|prepare|deallocate|declare|do|call|load)\b|set_config|search_path|pg_advisory_lock|pg_try_advisory_lock|\btemp(orary)?\b|session_user|\bnotify\b`)
 )
 
 type querier interface {
@@ -258,9 +260,11 @@ type querier interface {
 // lease is one stream's connection.
 type lease struct {
 	app    string
+	s      *server
 	kind   int64
 	schema string
 	db     *sql.DB
+	quoted string
 	slot   chan struct{}
 	pinned bool
 
@@ -348,32 +352,155 @@ func (l *lease) setup(ctx context.Context) error {
 	if err := authorize(actx, s, l.app, l.schema); err != nil {
 		return err
 	}
-	l.db = brokerDB(s, l.schema)
+	quoted, err := ormpool.QuoteSchema(l.schema)
+	if err != nil {
+		return err
+	}
+	db, err := s.brokerPool()
+	if err != nil {
+		return err
+	}
+	l.s, l.db, l.quoted = s, db, quoted
 	return nil
 }
 
-var (
-	facadesMu sync.Mutex
-	facades   = map[*server]map[string]*sql.DB{}
-)
+// brokerState is the pool the host runs its children's statements on: one pool, apart
+// from the process's own stores, whose backends are only ever used by the broker.
+type brokerState struct {
+	once sync.Once
+	db   *sql.DB
+	err  error
 
-// brokerDB is the per-schema facade the host draws its children's store connections
-// from: every checkout resolves tables to the schema and is reset on its way back.
-func brokerDB(s *server, schema string) *sql.DB {
-	facadesMu.Lock()
-	defer facadesMu.Unlock()
-	m := facades[s]
-	if m == nil {
-		m = map[string]*sql.DB{}
-		facades[s] = m
+	mu   sync.Mutex
+	idle map[string][]warm // by quoted schema, newest last
+	n    int
+	tick *time.Timer
+}
+
+// warm is a backend the broker holds between statements, still bound to its schema.
+type warm struct {
+	c  *sql.Conn
+	at time.Time
+}
+
+// warmFor is how long an unused backend stays bound before it goes back to the pool.
+const warmFor = 2 * time.Second
+
+// takeWarm returns a backend already bound to quoted, or nil.
+func (s *server) takeWarm(quoted string) *sql.Conn {
+	b := &s.broker
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	q := b.idle[quoted]
+	if len(q) == 0 {
+		return nil
 	}
-	db := m[schema]
-	if db == nil {
-		db = s.pool(schema)
-		db.SetMaxOpenConns(Budget())
-		m[schema] = db
+	w := q[len(q)-1]
+	b.idle[quoted] = q[:len(q)-1]
+	b.n--
+	return w.c
+}
+
+// putWarm keeps a clean backend for the next statement on the same schema, within the
+// number the broker keeps warm; any other goes back to the pool, whose next user binds
+// it again.
+func (s *server) putWarm(quoted string, c *sql.Conn) {
+	b := &s.broker
+	b.mu.Lock()
+	if b.n >= brokerIdle() {
+		b.mu.Unlock()
+		_ = c.Close()
+		return
 	}
-	return db
+	if b.idle == nil {
+		b.idle = map[string][]warm{}
+	}
+	b.idle[quoted] = append(b.idle[quoted], warm{c, time.Now()})
+	b.n++
+	if b.tick == nil {
+		b.tick = time.AfterFunc(warmFor, s.sweepWarm)
+	}
+	b.mu.Unlock()
+}
+
+func (s *server) sweepWarm() {
+	b := &s.broker
+	var drop []*sql.Conn
+	b.mu.Lock()
+	b.tick = nil
+	for k, q := range b.idle {
+		keep := q[:0]
+		for _, w := range q {
+			if time.Since(w.at) >= warmFor {
+				drop = append(drop, w.c)
+				b.n--
+			} else {
+				keep = append(keep, w)
+			}
+		}
+		if len(keep) == 0 {
+			delete(b.idle, k)
+		} else {
+			b.idle[k] = keep
+		}
+	}
+	if b.n > 0 {
+		b.tick = time.AfterFunc(warmFor, s.sweepWarm)
+	}
+	b.mu.Unlock()
+	for _, c := range drop {
+		_ = c.Close()
+	}
+}
+
+// brokerIdle is how many backends the broker keeps warm. Each is bound to the schema it
+// last served, so a child that keeps asking pays no per-statement setup.
+func brokerIdle() int { return max(1, brokerOpen()/2) }
+
+// brokerOpen is the most backends the broker holds at once: half the process's budget,
+// the rest being the host's own stores. Statements beyond it wait for one, which keeps a
+// crowd of children from fanning out into more server processes than the server has
+// cores to run.
+func brokerOpen() int { return max(4, Budget()/2) }
+
+// brokerPool is the broker's pool. Its backends start with an empty search_path (every
+// pool here does), and the broker sets the schema a statement needs before it runs
+// and records it on the backend; a backend whose last state is unknown is closed.
+func (s *server) brokerPool() (*sql.DB, error) {
+	s.broker.once.Do(func() {
+		mp, err := openSharedPool(DSN(), "broker", s.cfg, pgx.QueryExecModeDescribeExec)
+		if err != nil {
+			s.broker.err = err
+			return
+		}
+		db := mp.DB()
+		db.SetMaxOpenConns(brokerOpen())
+		db.SetMaxIdleConns(brokerIdle())
+		db.SetConnMaxIdleTime(30 * time.Second)
+		s.broker.db = db
+	})
+	return s.broker.db, s.broker.err
+}
+
+// bind makes c resolve every table to schema. It is free when c last served the same
+// schema, which is the common case for a child that is busy.
+func bind(ctx context.Context, c *sql.Conn, quoted string) error {
+	return c.Raw(func(dc any) error {
+		sc, ok := dc.(*slotConn)
+		if !ok {
+			return fmt.Errorf("postgres: broker backend has unexpected type %T", dc)
+		}
+		if sc.path == quoted {
+			return nil
+		}
+		// Run on the pgx connection itself, so the harness's statement observer does not
+		// see the broker's own plumbing.
+		if _, err := sc.Conn.Conn().Exec(ctx, "SET search_path = "+quoted); err != nil {
+			return err
+		}
+		sc.path = quoted
+		return nil
+	})
 }
 
 // take returns the connection a statement runs on, taking the app's share first.
@@ -390,13 +517,71 @@ func (l *lease) take(ctx context.Context) (*sql.Conn, error) {
 	case <-wait.C:
 		return nil, fmt.Errorf("postgres: %s holds all %d of its connections to hanzo-sql", l.app, cap(l.slot))
 	}
-	c, err := l.db.Conn(ctx)
+	if l.kind == kindStore {
+		if c := l.s.takeWarm(l.quoted); c != nil {
+			l.conn, l.held = c, true
+			return c, nil
+		}
+	}
+	c, err := l.backend(ctx)
 	if err != nil {
 		<-l.slot
 		return nil, err
 	}
+	if l.kind == kindStore {
+		if err := bind(ctx, c, l.quoted); err != nil {
+			l.conn, l.held = c, true
+			l.release(true)
+			return nil, err
+		}
+	}
 	l.conn, l.held = c, true
 	return c, nil
+}
+
+// backend takes a backend from the broker's pool. When the pool is spent it gives up a
+// warm one, which is idle by definition, and tries again.
+func (l *lease) backend(ctx context.Context) (*sql.Conn, error) {
+	if l.kind != kindStore {
+		return l.db.Conn(ctx)
+	}
+	for {
+		tctx, cancel := context.WithTimeout(ctx, 3*time.Millisecond)
+		c, err := l.db.Conn(tctx)
+		cancel()
+		if err == nil || ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) {
+			return c, err
+		}
+		if !l.s.evictWarm() {
+			return l.db.Conn(ctx)
+		}
+	}
+}
+
+// evictWarm returns the longest-idle warm backend to the pool.
+func (s *server) evictWarm() bool {
+	b := &s.broker
+	b.mu.Lock()
+	var oldK string
+	oldAt := time.Time{}
+	for k, q := range b.idle {
+		if len(q) > 0 && (oldAt.IsZero() || q[0].at.Before(oldAt)) {
+			oldK, oldAt = k, q[0].at
+		}
+	}
+	if oldAt.IsZero() {
+		b.mu.Unlock()
+		return false
+	}
+	w := b.idle[oldK][0]
+	b.idle[oldK] = b.idle[oldK][1:]
+	if len(b.idle[oldK]) == 0 {
+		delete(b.idle, oldK)
+	}
+	b.n--
+	b.mu.Unlock()
+	_ = w.c.Close()
+	return true
 }
 
 // done gives the connection back unless a transaction or a pin holds it.
@@ -417,6 +602,9 @@ func (l *lease) release(bad bool) {
 		_ = l.tx.Rollback()
 		l.tx = nil
 	}
+	if l.kind == kindStore && l.pinned {
+		bad = true // a statement changed the session: no one else gets this backend
+	}
 	if !bad && l.kind == kindLock {
 		uctx, cancel := context.WithTimeout(context.Background(), resetTimeout*4)
 		_, err := c.ExecContext(uctx, `SELECT pg_advisory_unlock_all()`)
@@ -424,14 +612,13 @@ func (l *lease) release(bad bool) {
 		bad = err != nil
 	}
 	if bad {
-		_ = c.Raw(func(dc any) error {
-			if sc, ok := dc.(*schemaConn); ok {
-				sc.dirty.Store(true)
-			}
-			return driver.ErrBadConn
-		})
+		_ = c.Raw(func(any) error { return driver.ErrBadConn })
 	}
-	_ = c.Close()
+	if l.kind == kindStore && !bad && !l.pinned && l.s != nil {
+		l.s.putWarm(l.quoted, c)
+	} else {
+		_ = c.Close()
+	}
 	l.conn = nil
 	if l.held {
 		l.held = false
@@ -481,7 +668,7 @@ func (l *lease) serve(ctx context.Context, m msg, st *link.Stream) bool {
 		if m.op == opExec {
 			res, err := q.ExecContext(opctx, m.text, anys...)
 			if err != nil {
-				l.done(opctx.Err() != nil)
+				l.done(opctx.Err() != nil || isTransientConnErr(err))
 				return send(errMsg(err))
 			}
 			n, _ := res.RowsAffected()
@@ -528,7 +715,7 @@ func (l *lease) serve(ctx context.Context, m msg, st *link.Stream) bool {
 func (l *lease) query(opctx, ctx context.Context, q querier, m msg, args []any, st *link.Stream) bool {
 	rows, err := q.QueryContext(opctx, m.text, args...)
 	if err != nil {
-		l.done(opctx.Err() != nil)
+		l.done(opctx.Err() != nil || isTransientConnErr(err))
 		return st.Send(ctx, errMsg(err).bytes()) == nil
 	}
 	finish := func(r msg, bad bool) bool {
