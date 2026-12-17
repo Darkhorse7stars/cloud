@@ -349,6 +349,11 @@ func planeTransfer(ctx context.Context, in *client.TransferIn) (*client.Transfer
 	if amount.Sign() <= 0 {
 		return nil, zip.ErrBadRequest("transfer: amount must be positive")
 	}
+	// The ledger holds USD. The digits of another currency are not dollars, and reading
+	// them as such would move a different amount than the one asked.
+	if !strings.EqualFold(amount.Currency().Code, "USD") {
+		return nil, zip.ErrBadRequest("transfer: the ledger holds USD, not " + amount.Currency().Code)
+	}
 	exact := credit.FromDecimal(amount.Decimal()) // the same digits, in the ledger's own type
 	fin, err := books("transfer")
 	if err != nil {
@@ -367,7 +372,7 @@ func planeTransfer(ctx context.Context, in *client.TransferIn) (*client.Transfer
 	switch {
 	case errors.Is(terr, financeclient.ErrRefTaken):
 		return nil, zip.Errorf(409, "%v", terr)
-	case errors.Is(terr, financeclient.ErrShortWallet):
+	case errors.Is(terr, financeclient.ErrShortWallet), errors.Is(terr, financeclient.ErrBadParty):
 		return nil, zip.Errorf(400, "%v", terr)
 	case terr != nil:
 		return nil, zip.Errorf(500, "transfer %s: %v", in.Ref, terr)

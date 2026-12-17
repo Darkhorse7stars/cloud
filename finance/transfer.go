@@ -64,6 +64,25 @@ type Party struct {
 	Subject string
 }
 
+// ErrBadParty is a Subject that is neither the org's pool (empty) nor <org>/<name> in
+// the org it names. walletAcct reads anything else as the pool — a bare "bob", "hanzo/"
+// or "other/bob" would carry the org's own money — so a transfer refuses it first.
+var ErrBadParty = errors.New("a wallet is <org>/<name> in its own org, or empty for the org's pool")
+
+// valid reports whether p names the pool or one person of its own org, exactly as
+// written: no padding, one slash, a name.
+func (p Party) valid() error {
+	if p.Subject == "" {
+		return nil
+	}
+	owner, name, ok := strings.Cut(p.Subject, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") ||
+		p.Subject != strings.TrimSpace(p.Subject) || !strings.EqualFold(owner, strings.TrimSpace(p.Org)) {
+		return fmt.Errorf("finance: transfer subject %q: %w", p.Subject, ErrBadParty)
+	}
+	return nil
+}
+
 // TransferInput names the two wallets, the amount and the transfer's own name.
 type TransferInput struct {
 	From, To Party
@@ -105,8 +124,12 @@ func transitIn(in TransferInput, from string) string {
 	return acctTransfer + ":from:" + in.From.Org + ":" + from
 }
 
-func outRef(ref string) string { return "transfer:" + ref + ":out" }
-func inRef(ref string) string  { return "transfer:" + ref + ":in" }
+// A ref is the transfer's name in its SOURCE's books, so each leg is keyed by the org it
+// leaves: the destination's in-leg carries the source org, and a second org using the same
+// ref is another transfer, never a claim on the first one's arrival (which would leave the
+// first's debit in transit for good).
+func outRef(ref string) string         { return "transfer:" + ref + ":out" }
+func inRef(fromOrg, ref string) string { return "transfer:" + fromOrg + ":" + ref + ":in" }
 
 // Transfer carries in.Amount of credit from in.From's wallet to in.To's, exactly
 // once per in.Ref. See the file comment for the order and what a failure leaves.
@@ -117,10 +140,16 @@ func (f *ledgerFinance) Transfer(ctx context.Context, in TransferInput) (Transfe
 	if strings.TrimSpace(in.Ref) == "" {
 		return Transferred{}, errors.New("finance: a transfer names itself: ref is required")
 	}
-	from, to := walletAcct(in.From.Subject), walletAcct(in.To.Subject)
 	if in.From.Org == "" || in.To.Org == "" {
 		return Transferred{}, errors.New("finance: a transfer names the books at both ends")
 	}
+	if err := in.From.valid(); err != nil {
+		return Transferred{}, err
+	}
+	if err := in.To.valid(); err != nil {
+		return Transferred{}, err
+	}
+	from, to := walletAcct(in.From.Subject), walletAcct(in.To.Subject)
 	if in.From.Org == in.To.Org && from == to {
 		return Transferred{}, errors.New("finance: a transfer moves money between two wallets, and these are one")
 	}
@@ -201,7 +230,7 @@ func (f *ledgerFinance) checkIn(ctx context.Context, in TransferInput, from, to 
 		return err
 	}
 	return store.Tx(ctx, func(tx ledger.Tx) error {
-		prior, ok, gerr := tx.EntryByRef(string(KindDeposit), transferProgram, inRef(in.Ref))
+		prior, ok, gerr := tx.EntryByRef(string(KindDeposit), transferProgram, inRef(in.From.Org, in.Ref))
 		if gerr != nil || !ok {
 			return gerr
 		}
@@ -223,7 +252,7 @@ func (f *ledgerFinance) takeIn(ctx context.Context, in TransferInput, from, to s
 	var id string
 	posted := false
 	if err := store.Tx(ctx, func(tx ledger.Tx) error {
-		prior, ok, gerr := tx.EntryByRef(string(KindDeposit), transferProgram, inRef(in.Ref))
+		prior, ok, gerr := tx.EntryByRef(string(KindDeposit), transferProgram, inRef(in.From.Org, in.Ref))
 		if gerr != nil {
 			return gerr
 		}
@@ -236,7 +265,7 @@ func (f *ledgerFinance) takeIn(ctx context.Context, in TransferInput, from, to s
 		}
 		id, posted = mint.ID("xfr"), true
 		return tx.Insert(ledger.JournalEntry{
-			ID: id, Kind: string(KindDeposit), Program: transferProgram, Ref: inRef(in.Ref),
+			ID: id, Kind: string(KindDeposit), Program: transferProgram, Ref: inRef(in.From.Org, in.Ref),
 			Memo: in.Notes, Amount: in.Amount, CreatedAt: time.Now().Unix(),
 		}, []ledger.Posting{
 			{Account: transitIn(in, from), Amount: in.Amount.Neg()},

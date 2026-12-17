@@ -86,3 +86,33 @@ func TestABalanceIsCarriedOnceBySuperAdmin(t *testing.T) {
 		t.Fatalf("a refused transfer moved money: the destination holds %s", got)
 	}
 }
+
+// THE LEDGER HOLDS USD AND NAMES ACCOUNTS. An amount in another currency was read as the
+// same digits of dollars, and a subject that was not <org>/<name> read as the org's pool;
+// both are 400 before anything moves.
+func TestATransferIsUSDBetweenNamedAccounts(t *testing.T) {
+	fin := agented(t)
+	ctx := context.Background()
+	src, dst := fresh("src"), fresh("dst")
+	if _, err := fin.Deposit(ctx, money.DepositInput{Org: src, Subject: src + "/ada", Amount: money.FromCents(1000), Ref: "grant-" + src}); err != nil {
+		t.Fatal(err)
+	}
+	staff := superAdmin(ctx)
+	for what, in := range map[string]*client.TransferIn{
+		"euros":       {FromOrg: src, FromSubject: src + "/ada", ToOrg: dst, Amount: client.Money{Decimal: "5.00", Currency: "EUR"}, Ref: "c:eur", By: "z@hanzo.ai"},
+		"a bare name": {FromOrg: src, FromSubject: "ada", ToOrg: dst, Amount: client.Money{Decimal: "5.00", Currency: "USD"}, Ref: "c:bare", By: "z@hanzo.ai"},
+		"no name":     {FromOrg: src, FromSubject: src + "/", ToOrg: dst, Amount: client.Money{Decimal: "5.00", Currency: "USD"}, Ref: "c:noname", By: "z@hanzo.ai"},
+		"to a stranger's name": {FromOrg: src, FromSubject: src + "/ada", ToOrg: dst, ToSubject: "other/bob",
+			Amount: client.Money{Decimal: "5.00", Currency: "USD"}, Ref: "c:other", By: "z@hanzo.ai"},
+	} {
+		if _, err := planeTransfer(staff, in); statusOf(err) != 400 {
+			t.Errorf("%s: %v, want 400", what, err)
+		}
+	}
+	if b, _ := fin.Balance(ctx, src, src+"/ada", "usd", false); b.Cents() != 1000 {
+		t.Fatalf("a refused transfer moved money: the source holds %s", b)
+	}
+	if b, _ := fin.Balance(ctx, dst, "", "usd", false); b.Sign() != 0 {
+		t.Fatalf("a refused transfer moved money: the destination holds %s", b)
+	}
+}

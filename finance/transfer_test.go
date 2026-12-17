@@ -149,21 +149,76 @@ func TestTransferIsExactlyOncePerRef(t *testing.T) {
 	mustBalance(t, f, "ada", "", 700)
 	mustBalance(t, f, "bob", "", 0)
 
-	// The same ref from another source into the same destination: refused BEFORE the
-	// second source is debited, not after it has paid for money that cannot arrive.
+	// A ref is the transfer's name in its SOURCE's books, so the same ref from another
+	// org is another transfer: it lands beside the first and neither is refused.
 	if _, err := f.Deposit(ctx, money.DepositInput{Org: "elsewhere", Subject: "elsewhere/cy", Amount: money.FromCents(900), Ref: "g2"}); err != nil {
 		t.Fatal(err)
 	}
 	rival := in
 	rival.From = Party{"elsewhere", "elsewhere/cy"}
-	if _, err := f.Transfer(ctx, rival); !errors.Is(err, ErrRefTaken) {
-		t.Fatalf("the same ref from another org's wallet = %v, want ErrRefTaken", err)
+	rival.Amount = money.FromCents(900)
+	if got, err := f.Transfer(ctx, rival); err != nil || !got.Posted {
+		t.Fatalf("the same ref from another org's wallet = %+v, %v, want its own transfer", got, err)
 	}
-	mustBalance(t, f, "elsewhere", "elsewhere/cy", 900)
-	if inflight := transit(t, f, "elsewhere"); inflight.Sign() != 0 {
-		t.Fatalf("the refused transfer left %s in transit at the second source", inflight)
+	mustBalance(t, f, "elsewhere", "elsewhere/cy", 0)
+	mustBalance(t, f, "ada", "", 1600)
+}
+
+// The destination does not hold a ref for whoever asked first. A transfer that has left
+// its source and not arrived is finished by asking again, and another org using the same
+// ref in the meantime must not make the first one's money unarriveable: its debit would
+// sit in transit for good.
+func TestAnotherSourcesRefNeverStrandsATransferInFlight(t *testing.T) {
+	ctx := context.Background()
+	f := New(Local(t.TempDir(), testMaster))
+	defer func() { _ = f.Close() }()
+	for _, d := range []struct{ org, subject string }{{"hanzo", "hanzo/kim"}, {"elsewhere", "elsewhere/cy"}} {
+		if _, err := f.Deposit(ctx, money.DepositInput{Org: d.org, Subject: d.subject, Amount: money.FromCents(500), Ref: "g-" + d.org}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	mustBalance(t, f, "ada", "", 700)
+	first := TransferInput{From: Party{"hanzo", "hanzo/kim"}, To: Party{Org: "kim"}, Amount: money.FromCents(500), Ref: "carry:1"}
+	if _, _, err := f.sendOut(ctx, first, walletAcct("hanzo/kim"), walletAcct("")); err != nil { // a crash after the debit
+		t.Fatal(err)
+	}
+	second := first
+	second.From = Party{"elsewhere", "elsewhere/cy"}
+	if got, err := f.Transfer(ctx, second); err != nil || !got.Posted {
+		t.Fatalf("the other org's transfer = %+v, %v", got, err)
+	}
+	if got, err := f.Transfer(ctx, first); err != nil || got.In == "" {
+		t.Fatalf("finishing the first = %+v, %v, want it to arrive", got, err)
+	}
+	mustBalance(t, f, "kim", "", 1000)
+	if net := transit(t, f, "hanzo").Add(transit(t, f, "elsewhere")).Add(transit(t, f, "kim")); net.Sign() != 0 {
+		t.Fatalf("transit holds %s across the books, want zero", net)
+	}
+}
+
+// A wallet is <org>/<name> in its own org, and the org's pool is the empty subject.
+// Anything else used to read as the pool: a bare "bob" or "hanzo/" named nobody and
+// moved the org's own money. Refused before anything is posted.
+func TestTransferNamesAnAccountOrThePool(t *testing.T) {
+	ctx := context.Background()
+	f := New(Local(t.TempDir(), testMaster))
+	defer func() { _ = f.Close() }()
+	if _, err := f.Deposit(ctx, money.DepositInput{Org: "hanzo", Subject: "", Amount: money.FromCents(1000), Ref: "pool"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, subject := range []string{"bob", "hanzo/", "/bob", "hanzo/a/b", "acme/bob", " ", " hanzo/bob", "hanzo/bob "} {
+		in := TransferInput{From: Party{"hanzo", subject}, To: Party{Org: "bob"}, Amount: money.FromCents(100), Ref: "carry:" + subject}
+		if _, err := f.Transfer(ctx, in); !errors.Is(err, ErrBadParty) {
+			t.Errorf("source subject %q = %v, want ErrBadParty", subject, err)
+		}
+		in = TransferInput{From: Party{Org: "hanzo"}, To: Party{"bob", subject}, Amount: money.FromCents(100), Ref: "to:" + subject}
+		if _, err := f.Transfer(ctx, in); !errors.Is(err, ErrBadParty) {
+			t.Errorf("destination subject %q = %v, want ErrBadParty", subject, err)
+		}
+	}
+	mustBalance(t, f, "hanzo", "", 1000) // the pool was never touched
+	if net := transit(t, f, "hanzo"); net.Sign() != 0 {
+		t.Fatalf("a refused transfer left %s in transit", net)
+	}
 }
 
 // A wallet that does not hold the amount is refused before anything is posted at
