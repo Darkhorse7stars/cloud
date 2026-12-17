@@ -2,10 +2,12 @@ package datastore
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
 
+	"hanzo.ai/cloud/internal/driver/pq"
 	"hanzo.ai/cloud/sdk/audit"
 )
 
@@ -92,5 +94,14 @@ func TestMirrorDropsNonBlockinglyWhenQueueFull(t *testing.T) {
 	close(release)
 	if err := m.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
+	}
+}
+
+func TestMirrorNewFailsClosedWhenRequirePQWithoutTLS(t *testing.T) {
+	t.Setenv("CLOUD_AUDIT_DATASTORE_ADDR", "127.0.0.1:9000")
+	t.Setenv("CLOUD_AUDIT_DATASTORE_TLS", "")
+	t.Setenv(pq.RequirePQEnv, "true")
+	if _, err := New(nil); !errors.Is(err, pq.ErrPQRequired) {
+		t.Fatalf("New() without TLS when RequirePQ=true: err=%v, want pq.ErrPQRequired", err)
 	}
 }

@@ -36,7 +36,6 @@ require (
 	github.com/hanzoai/flags/go v0.1.1
 	github.com/hanzoai/flow/core v0.1.0
 	github.com/hanzoai/go-openai v1.41.0
-	github.com/hanzoai/ha v0.2.0
 	github.com/hanzoai/kafka v1.3.6
 	github.com/hanzoai/notify v1.7.3
 	github.com/hanzoai/personas v1.3.2
@@ -108,6 +107,7 @@ require (
 	hanzo.ai/doctype v0.1.6
 	hanzo.ai/form v0.1.5
 	hanzo.ai/framework v0.1.14
+	hanzo.ai/ha v1.1.2
 	hanzo.ai/iam v1.34.215
 	hanzo.ai/money v0.2.6
 	hanzo.ai/namespace v1.2.1
@@ -128,7 +128,7 @@ require (
 	rsc.io/pdf v0.1.1
 	sigs.k8s.io/yaml v1.6.0
 	zap-proto.io/fiber/v3 v3.4.2
-	zap-proto.io/go v1.9.5
+	zap-proto.io/go v1.9.6
 	zap-proto.io/http v0.3.13
 	zap-proto.io/mcp v1.0.7
 	zap-proto.io/md v0.1.1
@@ -243,6 +243,7 @@ require (
 	github.com/cognusion/imaging v1.0.3 // indirect
 	github.com/cohere-ai/cohere-go/v2 v2.5.2 // indirect
 	github.com/consensys/gnark-crypto v0.20.1 // indirect
+	github.com/coreos/go-semver v0.3.1 // indirect
 	github.com/coreos/go-systemd/v22 v22.7.0 // indirect
 	github.com/corpix/uarand v0.2.0 // indirect
 	github.com/crate-crypto/go-eth-kzg v1.5.0 // indirect
@@ -692,6 +693,9 @@ require (
 	github.com/zitadel/logging v0.7.0 // indirect
 	github.com/zitadel/oidc/v3 v3.45.4 // indirect
 	github.com/zitadel/schema v1.3.2 // indirect
+	go.etcd.io/etcd/api/v3 v3.6.8 // indirect
+	go.etcd.io/etcd/client/pkg/v3 v3.6.8 // indirect
+	go.etcd.io/etcd/client/v3 v3.6.8 // indirect
 	go.mongodb.org/mongo-driver v1.17.9 // indirect
 	go.mozilla.org/pkcs7 v0.9.0 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect

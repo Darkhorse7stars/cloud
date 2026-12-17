@@ -3,6 +3,8 @@ package host
 import (
 	"cmp"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -21,13 +23,15 @@ import (
 
 	"hanzo.ai/cloud/apps/commerce/transport"
 	"hanzo.ai/cloud/internal/aimodel"
+	"hanzo.ai/cloud/internal/driver/pq"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/iam"
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/spec"
 	"hanzo.ai/cloud/sdk/tenure"
-	"github.com/hanzoai/ha"
+	"hanzo.ai/ha"
+	"hanzo.ai/ha/kine"
 	metrics "hanzo.ai/o11y/metrics"
 	sqlitedrv "hanzo.ai/sqlite"
 	"hanzo.ai/vfs/replica"
@@ -774,7 +778,78 @@ func buildDurability(cfg *cloud.Config, c *coord.Coord, log luxlog.Logger) (*ten
 	if c.Shared() {
 		opts = append(opts, tenure.WithLive(c.Live))
 	}
+	if qs, eps := quasarStoreFromEnv(log); qs != nil {
+		log.Info("durability using unified Quasar HA fencer", "endpoints", len(eps), "require_pq", pq.RequirePQ())
+		opts = append(opts, tenure.WithQuasar(qs))
+	}
 	return tenure.NewDurability(cond, members, cipher, opts...), members.Members
+}
+
+// quasarStoreFromEnv builds a unified Quasar/Kine lease store when
+// HANZO_QUASAR_ENDPOINTS (or QUASAR_ENDPOINTS) is configured, replacing the
+// interim S3 CAS lease with the shared Quasar consensus plane. Returns nil when
+// unconfigured so single-node/legacy deployments keep CASFencer unchanged.
+func quasarStoreFromEnv(log luxlog.Logger) (*kine.Store, []string) {
+	raw := strings.TrimSpace(os.Getenv("HANZO_QUASAR_ENDPOINTS"))
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv("QUASAR_ENDPOINTS"))
+	}
+	if raw == "" {
+		return nil, nil
+	}
+	var eps []string
+	useTLS := strings.EqualFold(strings.TrimSpace(os.Getenv("HANZO_QUASAR_TLS")), "true")
+	for _, part := range strings.Split(raw, ",") {
+		ep := strings.TrimSpace(part)
+		if ep == "" {
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(ep), "https://") {
+			useTLS = true
+		}
+		eps = append(eps, ep)
+	}
+	if len(eps) == 0 {
+		return nil, nil
+	}
+
+	caFile := strings.TrimSpace(os.Getenv("HANZO_QUASAR_CA_FILE"))
+	certFile := strings.TrimSpace(os.Getenv("HANZO_QUASAR_CERT_FILE"))
+	keyFile := strings.TrimSpace(os.Getenv("HANZO_QUASAR_KEY_FILE"))
+	var tlsCfg *tls.Config
+	if useTLS || caFile != "" || certFile != "" {
+		base := &tls.Config{
+			ServerName: strings.TrimSpace(os.Getenv("HANZO_QUASAR_SERVER_NAME")),
+		}
+		if caFile != "" {
+			pem, err := os.ReadFile(caFile)
+			if err != nil {
+				log.Error("quasar CA load failed (failing closed)", "file", caFile, "error", err)
+				return tenure.NewQuasarKineStore(kine.Config{Endpoints: eps, RequirePQ: true}), eps
+			}
+			pool := x509.NewCertPool()
+			if !pool.AppendCertsFromPEM(pem) {
+				log.Error("quasar CA parse failed (failing closed)", "file", caFile)
+				return tenure.NewQuasarKineStore(kine.Config{Endpoints: eps, RequirePQ: true}), eps
+			}
+			base.RootCAs = pool
+		}
+		if certFile != "" && keyFile != "" {
+			cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+			if err != nil {
+				log.Error("quasar client cert load failed (failing closed)", "cert", certFile, "error", err)
+				return tenure.NewQuasarKineStore(kine.Config{Endpoints: eps, RequirePQ: true}), eps
+			}
+			base.Certificates = []tls.Certificate{cert}
+		}
+		tlsCfg = pq.PQTLSConfig(base)
+	}
+
+	return tenure.NewQuasarKineStore(kine.Config{
+		Endpoints: eps,
+		TLSConfig: tlsCfg,
+		RequirePQ: pq.RequirePQ(),
+	}), eps
 }
 
 // disabledDurability records that the durable plane is OFF, at ERROR when the

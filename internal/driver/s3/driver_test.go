@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"hanzo.ai/cloud/internal/driver/pq"
 	"hanzo.ai/cloud/sdk/object"
 	hs3 "github.com/hanzos3/go"
 )
@@ -172,5 +173,18 @@ func TestRefusedConditionalWritesAreConflicts(t *testing.T) {
 			t.Errorf("%d %s: err = %v, want a conflict", tc.status, tc.code, err)
 		}
 		srv.Close()
+	}
+}
+
+func TestS3AdminClientRequirePQFailsClosedWhenInsecure(t *testing.T) {
+	a := configured(t)
+	t.Setenv(pq.RequirePQEnv, "true")
+	if _, err := a.Client(); !errors.Is(err, pq.ErrPQRequired) {
+		t.Fatalf("Admin.Client() with S3_SECURE=false and RequirePQ=true: err=%v, want pq.ErrPQRequired", err)
+	}
+	t.Setenv("S3_SECURE", "true")
+	a = New()
+	if _, err := a.Client(); err != nil {
+		t.Fatalf("Admin.Client() with S3_SECURE=true and RequirePQ=true: %v", err)
 	}
 }

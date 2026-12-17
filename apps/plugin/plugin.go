@@ -16,7 +16,7 @@ import (
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
-	"github.com/hanzoai/ha"
+	"hanzo.ai/ha"
 	"zap-proto.io/zip"
 )
 

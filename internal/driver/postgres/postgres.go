@@ -35,6 +35,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
+	"hanzo.ai/cloud/internal/driver/pq"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/env"
@@ -274,18 +275,23 @@ func dial(dsn string) (*server, error) {
 // went out in the clear. Whatever pgx will do is what is checked: the first attempt
 // and every fallback it would make must have a TLS configuration.
 func requireTLS(cfg *pgx.ConnConfig) error {
-	type hop struct {
-		host string
-		tls  bool
+	if !local(cfg.Host) && cfg.TLSConfig == nil {
+		return fmt.Errorf("%s names %s without sslmode=require: tenant data and money would cross the network in the clear. Turn ssl on at that server and say sslmode=require (encrypts), or sslmode=verify-full with the server's CA (encrypts and proves the server is the one named)", Env, cfg.Host)
 	}
-	hops := []hop{{cfg.Host, cfg.TLSConfig != nil}}
+	pinned, err := pq.EnforceTLS(cfg.TLSConfig)
+	if err != nil {
+		return fmt.Errorf("%s names %s without TLS: %w", Env, cfg.Host, err)
+	}
+	cfg.TLSConfig = pinned
 	for _, f := range cfg.Fallbacks {
-		hops = append(hops, hop{f.Host, f.TLSConfig != nil})
-	}
-	for _, h := range hops {
-		if !local(h.host) && !h.tls {
-			return fmt.Errorf("%s names %s without sslmode=require: tenant data and money would cross the network in the clear. Turn ssl on at that server and say sslmode=require (encrypts), or sslmode=verify-full with the server's CA (encrypts and proves the server is the one named)", Env, h.host)
+		if !local(f.Host) && f.TLSConfig == nil {
+			return fmt.Errorf("%s names %s without sslmode=require: tenant data and money would cross the network in the clear. Turn ssl on at that server and say sslmode=require (encrypts), or sslmode=verify-full with the server's CA (encrypts and proves the server is the one named)", Env, f.Host)
 		}
+		fp, err := pq.EnforceTLS(f.TLSConfig)
+		if err != nil {
+			return fmt.Errorf("%s names %s without TLS: %w", Env, f.Host, err)
+		}
+		f.TLSConfig = fp
 	}
 	return nil
 }

@@ -30,7 +30,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/hanzoai/ha"
+	"hanzo.ai/ha"
 	"hanzo.ai/vfs/replica"
 )
 

@@ -66,17 +66,27 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanzoai/ha"
+	"hanzo.ai/ha"
 	"hanzo.ai/namespace"
 	"hanzo.ai/vfs/replica"
 )
+
+// tenureFencer is the internal lease seam satisfied by both CASFencer (interim
+// S3 CAS register) and QuasarFencer (unified Quasar consensus plane).
+type tenureFencer interface {
+	ha.Leases
+	Self() string
+	ElectsSelf(orgID string) bool
+	Holder(ctx context.Context, orgID string) (string, ha.Round, error)
+	Gone(id string) bool
+}
 
 // Durability is the per-deployment, org-agnostic durable-store factory: the shared
 // election+fence over ONE object store, plus the optional at-rest envelope. It holds
 // no per-org state — For() mints a Durable per org DB. nil ⇒ durability disabled
 // (local-only single-node/dev), the caller's default open path unchanged.
 type Durability struct {
-	fencer *CASFencer
+	fencer tenureFencer
 	fenced *replica.FencedStore
 	cipher *Cipher
 	codec  snapshotCodec // how the durable payload is produced/applied (swappable ship)
@@ -144,8 +154,12 @@ func NewDurability(cond replica.ConditionalStore, view ownerView, cipher *Cipher
 	for _, fn := range opts {
 		fn(&o)
 	}
+	var fencer tenureFencer = NewCASFencer(cond, view)
+	if o.quasar != nil {
+		fencer = NewQuasarFencer(o.quasar, view, o.quasarOpts...)
+	}
 	return &Durability{
-		fencer: NewCASFencer(cond, view),
+		fencer: fencer,
 		fenced: replica.NewFencedStore(cond),
 		cipher: cipher,
 		codec:  wholeFile{seal: o.seal},
@@ -160,11 +174,23 @@ func NewDurability(cond replica.ConditionalStore, view ownerView, cipher *Cipher
 type DurabilityOption func(*durabilityOpts)
 
 type durabilityOpts struct {
-	seal    func(*sql.DB) error
-	reader  opener
-	writers int
-	live    func() bool
-	lister  Lister
+	seal       func(*sql.DB) error
+	reader     opener
+	writers    int
+	live       func() bool
+	lister     Lister
+	quasar     QuasarLeaseStore
+	quasarOpts []QuasarFencerOption
+}
+
+// WithQuasar replaces the interim S3 CAS lease fencer with the unified Quasar
+// consensus fencer backed by store (e.g. *hanzo.ai/ha/kine.Store). The object
+// store conditional register (cond) continues to fence data ships via FencedStore.
+func WithQuasar(store QuasarLeaseStore, opts ...QuasarFencerOption) DurabilityOption {
+	return func(o *durabilityOpts) {
+		o.quasar = store
+		o.quasarOpts = append([]QuasarFencerOption(nil), opts...)
+	}
 }
 
 // WithLister supplies what names the store's keys (the S3 store itself; the CAS
@@ -364,7 +390,7 @@ func (d *Durable) Owned() bool {
 		d.failedAt = time.Now()
 		return d.held && live
 	}
-	ok := holder == d.dy.fencer.view.Self() && round == lease.Round
+	ok := holder == d.dy.fencer.Self() && round == lease.Round
 	d.held, d.heldAt, d.failedAt = ok, time.Now(), time.Time{}
 	if !ok {
 		d.owned, d.replaced, d.rival = false, time.Now(), holder
@@ -409,7 +435,7 @@ func (d *Durable) PendingPromotion() bool {
 		return false
 	}
 	if !replaced.IsZero() && time.Since(replaced) < replacedBackoff &&
-		rival != d.dy.fencer.view.Self() && !d.dy.fencer.Gone(rival) {
+		rival != d.dy.fencer.Self() && !d.dy.fencer.Gone(rival) {
 		return false
 	}
 	return d.dy.fencer.ElectsSelf(d.ns.ID())

@@ -1,10 +1,14 @@
 package postgres
 
 import (
+	"crypto/tls"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+
+	"hanzo.ai/cloud/internal/driver/pq"
 )
 
 // requireTLS decides from the configuration pgx will dial with, not from the text of
@@ -41,5 +45,28 @@ func TestRequireTLSReadsWhatPgxWillDo(t *testing.T) {
 		if !refused && err != nil {
 			t.Errorf("%s: refused: %v", dsn, err)
 		}
+	}
+}
+
+func TestRequireTLSPinsPQAndFailsClosedWhenRequirePQSet(t *testing.T) {
+	cfg, err := pgx.ParseConfig("postgres://u@db.example.com/x?sslmode=require")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := requireTLS(cfg); err != nil {
+		t.Fatalf("requireTLS(sslmode=require): %v", err)
+	}
+	if cfg.TLSConfig == nil || cfg.TLSConfig.MinVersion != tls.VersionTLS13 ||
+		len(cfg.TLSConfig.CurvePreferences) != 1 || cfg.TLSConfig.CurvePreferences[0] != tls.X25519MLKEM768 {
+		t.Fatalf("pgx TLSConfig not PQ-pinned: %+v", cfg.TLSConfig)
+	}
+
+	t.Setenv(pq.RequirePQEnv, "true")
+	loopback, err := pgx.ParseConfig("postgres://u@127.0.0.1:5432/x?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := requireTLS(loopback); !errors.Is(err, pq.ErrPQRequired) {
+		t.Fatalf("loopback sslmode=disable with RequirePQ=true: err=%v, want pq.ErrPQRequired", err)
 	}
 }

@@ -7,7 +7,7 @@ package runtime
 import (
 	"context"
 
-	"github.com/hanzoai/ha"
+	"hanzo.ai/ha"
 	luxlog "github.com/luxfi/log"
 	"zap-proto.io/zip"
 

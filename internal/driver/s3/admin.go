@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"hanzo.ai/cloud/internal/driver/pq"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/object"
 	hs3 "github.com/hanzos3/go"
@@ -77,11 +78,22 @@ func (a Admin) Client() (*hs3.Client, error) {
 	if !a.Configured() {
 		return nil, fmt.Errorf("s3: S3_ADMIN_ACCESS_KEY/SECRET_KEY not set")
 	}
-	return hs3.New(a.endpoint, &hs3.Options{
+	opts := &hs3.Options{
 		Creds:  credentials.NewStaticV4(a.ak, a.sk, ""),
 		Secure: a.secure,
 		Region: a.region,
-	})
+	}
+	if a.secure {
+		tr, err := hs3.DefaultTransport(true)
+		if err != nil {
+			return nil, fmt.Errorf("s3: transport: %w", err)
+		}
+		tr.TLSClientConfig = pq.PQTLSConfig(tr.TLSClientConfig)
+		opts.Transport = tr
+	} else if pq.RequirePQ() {
+		return nil, fmt.Errorf("s3: S3_SECURE=false: %w", pq.ErrPQRequired)
+	}
+	return hs3.New(a.endpoint, opts)
 }
 
 // PresignConfigured reports whether a public host is available to sign

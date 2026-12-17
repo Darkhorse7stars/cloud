@@ -30,7 +30,7 @@ import (
 
 	cloud "hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/coord"
-	"github.com/hanzoai/ha"
+	"hanzo.ai/ha"
 	"hanzo.ai/namespace"
 	luxlog "github.com/luxfi/log"
 	"github.com/valyala/fasthttp"

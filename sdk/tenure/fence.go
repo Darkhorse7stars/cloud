@@ -47,7 +47,7 @@ import (
 	"fmt"
 	"path"
 
-	"github.com/hanzoai/ha"
+	"hanzo.ai/ha"
 	"hanzo.ai/vfs/replica"
 )
 
@@ -151,6 +151,14 @@ func (f *CASFencer) claim(ctx context.Context, orgID, self string) (ha.Lease, er
 func (f *CASFencer) Holder(ctx context.Context, orgID string) (string, ha.Round, error) {
 	recorded, owner, _, err := f.readLease(ctx, leaseKey(orgID))
 	return owner, ha.Round(recorded), err
+}
+
+// Self returns this replica's stable identifier from the membership view.
+func (f *CASFencer) Self() string {
+	if f.view == nil {
+		return ""
+	}
+	return f.view.Self()
 }
 
 // Gone reports whether the live set held id and has dropped it (the view's Gone): a

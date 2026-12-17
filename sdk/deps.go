@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"hanzo.ai/cloud/sdk/meter"
-	"github.com/hanzoai/ha"
+	"hanzo.ai/ha"
 	luxlog "github.com/luxfi/log"
 
 	"hanzo.ai/cloud/sdk/audit"

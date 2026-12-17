@@ -11,6 +11,7 @@ import (
 
 	kvc "github.com/hanzokv/go/v9"
 
+	"hanzo.ai/cloud/internal/driver/pq"
 	"hanzo.ai/cloud/sdk/coord"
 )
 
@@ -47,6 +48,11 @@ func newKV(url string, openFor time.Duration) (*kv, error) {
 	if err != nil {
 		return nil, fmt.Errorf("coord: KV_URL: %w", err)
 	}
+	tlsCfg, err := pq.EnforceTLS(opt.TLSConfig)
+	if err != nil {
+		return nil, fmt.Errorf("coord: KV_URL: %w", err)
+	}
+	opt.TLSConfig = tlsCfg
 	opt.DialTimeout = callTimeout
 	opt.ReadTimeout = callTimeout
 	opt.WriteTimeout = callTimeout

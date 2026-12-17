@@ -25,7 +25,7 @@ package tenure
 // second name for one thing.
 
 import (
-	"github.com/hanzoai/ha"
+	"hanzo.ai/ha"
 )
 
 type (

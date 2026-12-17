@@ -16,7 +16,7 @@ import (
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/geo"
 	"hanzo.ai/cloud/sdk/principal"
-	"github.com/hanzoai/ha"
+	"hanzo.ai/ha"
 	"zap-proto.io/zip"
 )
 

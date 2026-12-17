@@ -21,14 +21,17 @@ package datastore
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	datastore "github.com/hanzo-ds/go"
+	"hanzo.ai/cloud/internal/driver/pq"
 	"hanzo.ai/cloud/sdk/audit"
 	luxlog "github.com/luxfi/log"
 )
@@ -91,6 +94,17 @@ func New(log luxlog.Logger) (audit.Mirror, error) {
 	db := auditEnvOr("DB", "hanzo")
 	table := auditEnvOr("TABLE", "audit_log")
 
+	var baseTLS *tls.Config
+	if v := strings.TrimSpace(auditEnv("TLS")); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil && b {
+			baseTLS = &tls.Config{}
+		}
+	}
+	tlsCfg, err := pq.EnforceTLS(baseTLS)
+	if err != nil {
+		return nil, fmt.Errorf("audit mirror: %w", err)
+	}
+
 	conn, err := datastore.Open(&datastore.Options{
 		Addr: []string{addr},
 		Auth: datastore.Auth{
@@ -98,6 +112,7 @@ func New(log luxlog.Logger) (audit.Mirror, error) {
 			Username: auditEnv("USER"),
 			Password: auditEnv("PASSWORD"),
 		},
+		TLS:         tlsCfg,
 		DialTimeout: 5 * time.Second,
 	})
 	if err != nil {
