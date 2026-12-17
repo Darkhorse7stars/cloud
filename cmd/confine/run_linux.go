@@ -35,6 +35,16 @@ func run(s confine.Spec, path string) error {
 		}
 		unix.Close(listener)
 	}
+	// What seccomp cannot tell by address, the kernel's Landlock can, where it has it:
+	// abstract unix sockets and signals outside the plugin, and every socket file but
+	// the session's and the plugin's own.
+	allow := []string{filepath.Join(os.Getenv("ZIP_RUNTIME_DIR"), confine.SessionSocket)}
+	if own := os.Getenv("ZIP_ADDR"); own != "" {
+		allow = append(allow, filepath.Dir(own))
+	}
+	if _, err := confine.Landlock(allow...); err != nil {
+		return err
+	}
 	if err := confine.Tidy(); err != nil {
 		return err
 	}

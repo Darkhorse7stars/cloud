@@ -40,13 +40,12 @@ const (
 
 // ceiling is how many apps may be listed. It is lowered when an app leaves the list
 // and never raised: a test fails if the list is longer, and if it is shorter.
-const ceiling = 60
+const ceiling = 59
 
 // Network is the list.
 var Network = map[string]Reach{
 	"finance":      {Via: ViaEgress, To: []string{"api.teller.io (mTLS transport)", "production.plaid.com"}},
 	"account":      {Via: ViaEgress, To: []string{"https destinations not yet read from the code"}},
-	"ad":           {Via: ViaEgress, To: []string{"graph.facebook.com", "api.linkedin.com", "and other ad platforms"}},
 	"ai":           {Via: ViaEgress, To: []string{"model providers (apps/ai)"}},
 	"amqp":         {Via: ViaBus, To: []string{"nats (the bus)", "amqp listener :5672 (Wire port)"}},
 	"analytics":    {Via: ViaDatastore, To: []string{"datastore / kv"}},
@@ -57,6 +56,7 @@ var Network = map[string]Reach{
 	"compute":      {Via: ViaEgress, To: []string{"https destinations not yet read from the code"}},
 	"content":      {Via: ViaEgress, To: []string{"https destinations not yet read from the code"}},
 	"crawl":        {Via: ViaEgress, To: []string{"https destinations not yet read from the code"}},
+	"validator":    {Via: ViaHost, To: []string{"kubernetes API (in-cluster, dynamic client)", "an EVM RPC (https, through egress)"}},
 	"deploy":       {Via: ViaGit, To: []string{"git clone (exec)", "kubernetes API"}},
 	"destination":  {Via: ViaEgress, To: []string{"googleads.googleapis.com", "oauth2.googleapis.com", "tenant-configured endpoints"}},
 	"domain":       {Via: ViaEgress, To: []string{"api.name.com", "api.dev.name.com", "hanzodns (in-cluster)"}},
@@ -83,7 +83,6 @@ var Network = map[string]Reach{
 	"provider":     {Via: ViaEgress, To: []string{"googleapis.com", "github.com", "gitlab.com", "graph.facebook.com", "accounts.google.com", "and more: 52 files"}},
 	"provisioning": {Via: ViaEgress, To: []string{"https destinations not yet read from the code"}},
 	"pubsub":       {Via: ViaBus, To: []string{"nats listener (apps/pubsub)", "nats"}},
-	"reference":    {Via: ViaEgress, To: []string{"https destinations not yet read from the code"}},
 	"registry":     {Via: ViaEgress, To: []string{"https destinations not yet read from the code"}},
 	"reward":       {Via: ViaEgress, To: []string{"api.github.com", "tenant-supplied URLs behind a dial guard (apps/reward/social)"}},
 	"s3":           {Via: ViaObject, To: []string{"tcp listeners and probes (plugin/s3/store.go)"}},

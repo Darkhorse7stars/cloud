@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/internal/confine"
+	"hanzo.ai/cloud/internal/session"
 )
 
 func TestMain(m *testing.M) {
@@ -110,6 +111,21 @@ func probeRun(t *testing.T, app string) run {
 	}
 	serveAndClose(t, abs)
 
+	// A sibling plugin's socket, in a directory of its own, and this plugin's own.
+	sibDir, ownDir := filepath.Join(dir, "sibling"), filepath.Join(dir, "own")
+	for _, d := range []string{sibDir, ownDir} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sibSock := filepath.Join(sibDir, "s.sock")
+	sl, err := net.Listen("unix", sibSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveAndClose(t, sl)
+	t.Setenv("ZIP_ADDR", filepath.Join(ownDir, "p.sock"))
+
 	var mu sync.Mutex
 	var refusals []confine.Refusal
 	ctx, cancel := context.WithCancel(context.Background())
@@ -122,7 +138,7 @@ func probeRun(t *testing.T, app string) run {
 	}
 
 	self, _ := os.Executable()
-	cmd := exec.Command(l, dir, self, "-", unixPath, abstract, strconv.Itoa(os.Getppid()), tcp.Addr().String())
+	cmd := exec.Command(l, dir, self, "-", unixPath, abstract, strconv.Itoa(os.Getppid()), tcp.Addr().String(), sibSock)
 	cmd.Args[0] = probeName
 	// A connected TCP socket the host forgot to close, as standard input and fd 3.
 	c, err := net.Dial("tcp", tcp.Addr().String())
@@ -227,8 +243,34 @@ func TestRefusalsAreFastAndNamedAndCounted(t *testing.T) {
 // What the block does not stop, logged as behaviour so a change in it shows.
 func TestWhatItDoesNotStop(t *testing.T) {
 	r := probeRun(t, "probe-app")
+	t.Logf("landlock abi %d; sibling's socket file: %s", confine.ABI(), r.got["unix-connect-sibling-path"])
 	t.Logf("abstract unix socket in this network namespace: %s", r.got["unix-connect-abstract"])
 	t.Logf("a same-user process's /proc/<pid>/mem open: %s; its fd list: %s", r.got["proc-sibling-mem-open"], r.got["proc-sibling-fd-list"])
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+func TestTheSessionSocketNameIsTheSessions(t *testing.T) {
+	if confine.SessionSocket != session.SocketName {
+		t.Fatalf("%q != %q", confine.SessionSocket, session.SocketName)
+	}
+}
+
+// Where the kernel has Landlock's scoping the abstract sockets and a sibling's
+// socket file are out of reach; where it has not, they are open, and the log says so.
+func TestLandlockScopesWhatSeccompCannotSee(t *testing.T) {
+	r := probeRun(t, "probe-app")
+	abi := confine.ABI()
+	if abi < 6 {
+		t.Skipf("landlock abi %d: abstract sockets are open (connect: %s)", abi, r.got["unix-connect-abstract"])
+	}
+	if r.got["unix-connect-abstract"] != "EPERM" {
+		t.Errorf("abstract unix socket: %q, want EPERM", r.got["unix-connect-abstract"])
+	}
+	if abi >= 9 && r.got["unix-connect-sibling-path"] != "EACCES" && r.got["unix-connect-sibling-path"] != "EPERM" {
+		t.Errorf("a sibling's socket file: %q, want refused", r.got["unix-connect-sibling-path"])
+	}
+	if r.got["unix-connect-path"] != "ok" {
+		t.Errorf("the session socket: %q", r.got["unix-connect-path"])
+	}
+}

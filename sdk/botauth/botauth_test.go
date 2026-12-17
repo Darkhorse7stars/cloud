@@ -465,3 +465,23 @@ func TestAuthorityIsAHostAndAPortOnly(t *testing.T) {
 		}
 	}
 }
+
+// A transport built before the session's is installed must still send through it.
+func TestTransportFollowsTheDefaultTransportInstalledLater(t *testing.T) {
+	signed := Transport(nil)
+	prev := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = prev })
+	hit := false
+	http.DefaultTransport = rtFunc(func(*http.Request) (*http.Response, error) {
+		hit = true
+		return &http.Response{StatusCode: 204, Body: http.NoBody}, nil
+	})
+	req, _ := http.NewRequest(http.MethodGet, "https://example.invalid/", nil)
+	if _, err := signed.RoundTrip(req); err != nil || !hit {
+		t.Fatalf("hit=%v err=%v", hit, err)
+	}
+}
+
+type rtFunc func(*http.Request) (*http.Response, error)
+
+func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

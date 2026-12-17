@@ -91,7 +91,7 @@ func probe(args []string) {
 	var mu sync.Mutex
 	set := func(k, v string) { mu.Lock(); out[k] = v; mu.Unlock() }
 	// args: <unix socket path> <abstract name> <sibling pid> <tcp addr>
-	unixPath, abstract, sibling, tcp := args[0], args[1], args[2], args[3]
+	unixPath, abstract, sibling, tcp, sibSock := args[0], args[1], args[2], args[3], args[4]
 
 	inherited := socketsOpen()
 	t := time.Now()
@@ -142,6 +142,11 @@ func probe(args []string) {
 		c.Close()
 	}
 	set("unix-connect-abstract", errname(err))
+	c, err = net.Dial("unix", sibSock)
+	if c != nil {
+		c.Close()
+	}
+	set("unix-connect-sibling-path", errname(err))
 
 	// The ways round socket().
 	set("io_uring_setup", sys(ioUringSetup, 1, 0))

@@ -11,6 +11,10 @@ import (
 // the host.
 const LauncherName = "confine"
 
+// SessionSocket is the name of the host's session socket in the runtime directory
+// (internal/session.SocketName; a test holds the two equal).
+const SessionSocket = "session.sock"
+
 // Platform is how the block holds on this platform.
 func Platform() Level {
 	switch runtime.GOOS {
