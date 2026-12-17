@@ -27,6 +27,7 @@ import (
 )
 
 func TestRuntimeForAsksTheVolumeNotTheClass(t *testing.T) {
+	t.Setenv("SANDBOX_KATA_FC", "true")
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		// api.go sets Volume from the PROJECT, never from the class. These three are
 		// the shapes that reach runtimeFor.
@@ -48,12 +49,13 @@ func TestRuntimeForAsksTheVolumeNotTheClass(t *testing.T) {
 			want    string
 			wantErr string
 		}{
-			{"empty preference", "", "", keeps, shared, ""},
+			{"empty preference", "", "", keeps, preferred, ""},
 			{"legacy preference", "visor", "", dev, shared, ""},
 			{"legacy preference with project", "kata-fc", "", execVol, shared, ""},
 			{"explicit clh", "visor", "kata-clh", dev, shared, ""},
 			{"invalid volume boundary", "", "kata-fc", dev, "", "cannot mount project volume"},
-			{"no fc even without a volume", "", "kata-fc", keeps, "", "is not one we run"},
+			{"explicit fc", "", "kata-fc", keeps, preferred, ""},
+			{"wrong class", "", "kata-clh", keeps, "", "is not one we run"},
 			{"no alternative kernel", "", "visor", keeps, "", "is not one we run"},
 			{"unknown runtime", "", "runsc", keeps, "", "is not one we run"},
 			{"case matters", "", "KATA-CLH", keeps, "", "is not one we run"},

@@ -5688,15 +5688,8 @@ type LeaseIn struct {
 	// a second lease over a project that already has one is refused by name rather
 	// than handed a silently empty disk.
 	Project string `json:"project,omitempty"`
-	// Runtime is the isolation boundary asked for: `gvisor` shares a filesystem
-	// and holds a project volume, `kata-fc` is a microVM that boots slower and
-	// reads files faster but has no shared filesystem at all. Empty asks for the
-	// fleet's default, which is the right answer unless you are measuring.
-	//
-	// It is a REQUEST. The owner decides, and refuses a combination it cannot
-	// honour — a volume under a runtime with no shared filesystem would write
-	// into a tmpfs and lose the bytes at exit. Read Leased.Runtime for what the
-	// sandbox actually got.
+	// Runtime must match the lease class if set. Leases use kata-clh unless
+	// kata-fc is enabled for scratch. Zero Trust leases always use kata-clh.
 	Runtime string `json:"runtime,omitempty"`
 	// TTLSec bounds the lease in seconds. Unset takes the class default. Nothing
 	// runs forever, because a sandbox is somebody else's code on our nodes.
@@ -5704,8 +5697,8 @@ type LeaseIn struct {
 	// Cluster names one of the org's ATTACHED clusters to run the lease on —
 	// the fleet-local name a BYO cluster was registered under. Empty runs where
 	// leases have always run, the home cluster. The named cluster must carry
-	// the sandbox namespace and the gvisor runtime class; a name the org has
-	// not attached is refused 404.
+	// the sandbox namespace and the required Kata runtime class. An unknown
+	// cluster returns 404.
 	Cluster string `json:"cluster,omitempty"`
 	// Disk gives a sandbox with no Project a disk of its OWN, so what it writes
 	// survives a park: small — the size its working directory always had — billed

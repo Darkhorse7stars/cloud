@@ -42,15 +42,17 @@ func leased(org, volume string) Sandbox {
 
 // The reserved org receives the same restrictions as every tenant,
 // including clusters that still advertise a dedicated runc pool.
-func TestOnlyKataCLHCanBeLeased(t *testing.T) {
+func TestOnlyMatchingKataClassCanBeLeased(t *testing.T) {
+	t.Setenv("SANDBOX_KATA_FC", "true")
 	for _, org := range []string{"acme", authz.AdminOrg} {
 		for _, volume := range []string{"", "project"} {
 			for _, fleet := range append([]string{""}, sorted()...) {
 				r := &runtime{pools: everywhere(), bare: "runc", fast: "visor"}
 				for _, want := range append([]string{"", "unknown"}, sorted()...) {
 					got, err := r.runtimeFor(leased(org, volume), want, fleet)
-					if want == "" || want == "kata-clh" {
-						if err != nil || got != "kata-clh" {
+					expected := leaseClass(volume, "")
+					if want == "" || want == expected {
+						if err != nil || got != expected {
 							t.Fatalf("org=%q fleet=%q request=%q: got %q, %v", org, fleet, want, got, err)
 						}
 					} else if err == nil || got != "" {
@@ -79,7 +81,7 @@ func TestNoOrgReachesTheNodesKernel(t *testing.T) {
 							if err != nil {
 								continue // refused, which is the other acceptable answer
 							}
-							if got != shared || !runtimes[got].kernel {
+							if got != leaseClass(vol, "") || !runtimes[got].kernel {
 								t.Fatalf("org=%q deploy=%q ask=%q vol=%q contained=%v answered %q, "+
 									"which is the node's own kernel", org, deploy, ask, vol, contained, got)
 							}
@@ -440,4 +442,44 @@ func ask(t *testing.T, app *zip.App, org, user, body string) int {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	return resp.StatusCode
+}
+
+func TestResumeHonorsStoredNetwork(t *testing.T) {
+	t.Setenv("SANDBOX_KATA_FC", "true")
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		away(t)
+		t.Setenv("CLOUD_DATA_DIR", t.TempDir())
+		s, err := New(cloud.Deps{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := context.Background()
+		const org = "acme"
+		store, err := storeFor(s, org)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := Sandbox{ID: "m_resume", Org: org, Kind: KindSandbox, Class: "exec", Network: networkZT,
+			Runtime: shared, Status: statusRunning, Pod: podName("m_resume"), CreatedAt: time.Now().Unix()}
+		if err := store.Put(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+		resume := func(spec Spec) (Sandbox, error) {
+			spec.ID = m.ID
+			return Lease(s, ctx, org, account.Org(org), false, "", spec)
+		}
+		if got, err := resume(Spec{}); err != nil || got.ID != m.ID || got.Network != networkZT || got.Runtime != shared {
+			t.Fatalf("ZT resume lost the stored network or class: %+v, %v", got, err)
+		}
+		if _, err := resume(Spec{Runtime: preferred}); err == nil {
+			t.Fatal("accepted Firecracker on a resumed ZT lease")
+		}
+		m.Network, m.Runtime = "", preferred
+		if err := store.Put(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := resume(Spec{Network: networkZT}); err == nil {
+			t.Fatal("accepted a new ZT tunnel on a running Firecracker lease")
+		}
+	})
 }

@@ -162,30 +162,18 @@ func TestNoFleetValuePutsATenantOnTheNodesKernel(t *testing.T) {
 	})
 }
 
-// The DEFAULT is the strongest boundary the sandbox can hold, and the two facts
-// that would make that wrong are both asked before it is reached.
-//
-// `fast` is empty until the cluster is seen to install the class, so a
-// deployment without it keeps the floor rather than getting a pod that waits
-// Pending; and a sandbox carrying a volume does not fit on a boundary with no
-// shared filesystem, so it keeps the floor too — its writes would land in a
-// tmpfs and be lost when the sandbox ends.
-//
-// Set as a FIELD rather than through the constructor because that is the fact
-// the constructor resolves against a live cluster, and the derivation is pure
-// over it — which is the whole reason it can be stated here at all.
-func TestTheDefaultIsTheStrongestBoundaryTheSandboxCanHold(t *testing.T) {
+// Inventory hints cannot change a lease's required class.
+func TestInventoryCannotOverrideTheLeaseClass(t *testing.T) {
+	t.Setenv("SANDBOX_KATA_FC", "true")
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		for _, c := range []struct {
 			name, fast, volume, want string
 		}{
 			{"installed, keeps nothing", preferred, "", preferred},
 			{"installed, carries a disk", preferred, "m-acme-p-abc", shared},
-			{"not installed, keeps nothing", "", "", shared},
+			{"not installed, keeps nothing", "", "", preferred},
 			{"not installed, carries a disk", "", "m-acme-p-abc", shared},
-			// A cluster that answered with a name we do not run fits nothing, so the
-			// floor takes it — the same answer a typo gets everywhere else here.
-			{"unknown class", "runsc", "", shared},
+			{"unknown class", "runsc", "", preferred},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				r := &runtime{fast: c.fast}

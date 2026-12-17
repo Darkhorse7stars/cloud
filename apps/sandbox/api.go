@@ -56,7 +56,7 @@ type Spec struct {
 	Class   string
 	Project string
 	Image   string
-	// Runtime accepts kata-clh or the empty default. Other values are rejected.
+	// Runtime requires kata-clh unless kata-fc is enabled for standard scratch leases.
 	Runtime string
 	TTLSec  int
 	// Cluster names one of the org's ATTACHED clusters to run the lease on,
@@ -194,11 +194,10 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 		return Sandbox{}, zip.ErrForbidden("privileged leases require an identified platform administrator")
 	}
 	if id := strings.TrimSpace(spec.ID); id != "" {
-		if _, err := s.State.rt.runtimeFor(Sandbox{}, spec.Runtime, ""); err != nil {
-			return Sandbox{}, zip.ErrBadRequest(err.Error())
-		}
+		var resumeNetwork string
 		if spec.Network != "" || len(spec.ZTServices) > 0 {
-			if _, _, err := resolveNetwork(spec.Network, spec.ZTServices); err != nil {
+			resumeNetwork, _, err = resolveNetwork(spec.Network, spec.ZTServices)
+			if err != nil {
 				return Sandbox{}, err
 			}
 		}
@@ -217,8 +216,17 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 		}
 		// Existing pods cannot change RuntimeClass. Do not hand an old
 		// lease or its stored session back as if it met today's policy.
-		if err == nil && (m.Status == statusRunning || parked(m)) && m.Runtime != shared {
-			return Sandbox{}, zip.Errorf(http.StatusConflict, "sandbox uses an obsolete runtime, end it and request a new lease")
+		if err == nil && (m.Status == statusRunning || parked(m)) {
+			if resumeNetwork != "" && resumeNetwork != m.Network {
+				return Sandbox{}, zip.Errorf(http.StatusConflict, "sandbox network cannot change on resume, request a new lease")
+			}
+			required, classErr := requestedClass(m.Volume, m.Network, spec.Runtime)
+			if classErr != nil {
+				return Sandbox{}, zip.ErrBadRequest(classErr.Error())
+			}
+			if m.Runtime != required {
+				return Sandbox{}, zip.Errorf(http.StatusConflict, "sandbox uses an obsolete runtime, end it and request a new lease")
+			}
 		}
 		// An admin taking back a sandbox somebody else leased reaches their session
 		// and whatever the run armed into it, so the resume is on the trail before
@@ -317,7 +325,7 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 	// THE CLUSTER, before anything is built or billed. A lease may name one of
 	// the org's ATTACHED clusters and run there; empty is the home cluster,
 	// exactly as every lease has always run. Resolving here is what makes an
-	// unknown name a clean 404 and a cluster without the kata-clh handler a clean
+	// unknown name a clean 404 and a cluster without the required handler a clean
 	// refusal — with no row, no PVC and no charge behind either.
 	cluster := strings.ToLower(strings.TrimSpace(spec.Cluster))
 	rt, err := s.State.rt.at(ctx, org, cluster)
@@ -347,6 +355,19 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 		volume = volumeName(org, projectOwner(org, h.actor), project)
 	case spec.Disk:
 		volume = diskName(id)
+	}
+
+	// Reject incompatible requests before billing. Attached clusters need
+	// only this lease's class. Placement rechecks the handler on every start.
+	boundary, err := rt.runtimeFor(Sandbox{Volume: volume, Network: network}, spec.Runtime, "")
+	if err != nil {
+		return Sandbox{}, zip.ErrBadRequest(err.Error())
+	}
+	if boundary == preferred && !rt.installed(ctx, boundary) {
+		return Sandbox{}, zip.Errorf(http.StatusServiceUnavailable, "scratch runtime requires kata-fc with certified emptyDir support")
+	}
+	if cluster != "" && boundary != preferred && !rt.installed(ctx, boundary) {
+		return Sandbox{}, zip.Errorf(http.StatusBadRequest, "cluster %q needs runtime class %q with a matching handler", cluster, boundary)
 	}
 
 	// THE MONEY, before the pod. A sandbox is a microVM on somebody's node and it
@@ -430,21 +451,10 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 		MeteredAt: now,
 		CreatedAt: now, LastUsedAt: now,
 	}
-	// THE ISOLATION BOUNDARY, derived from the volume decided above.
-	// Asked here rather than at start() so that a request which cannot be honoured
-	// leaves nothing behind — no row, no PVC, no pod.
-	//
-	// The ANSWER is recorded, not the question. A caller that asked for one
-	// runtime and can only have another must be able to see which it got, or the
-	// two are indistinguishable from the outside and a comparison between them
-	// measures nothing.
 	if super || h.super {
 		m.sessionScope = platformScope
 	}
-	m.Runtime, err = rt.runtimeFor(m, spec.Runtime, rt.preference(ctx))
-	if err != nil {
-		return Sandbox{}, zip.ErrBadRequest(err.Error())
-	}
+	m.Runtime = boundary
 	m.ExpiresAt = now + int64(ttl)
 	m.Network = network
 	m.ZTServices = ztServices

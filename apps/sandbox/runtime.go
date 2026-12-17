@@ -1,7 +1,8 @@
 // runtime.go — the Kubernetes half: what a sandbox IS in the cluster, and the
 // one channel into it.
 //
-// Every lease runs on kata-clh. Each placement verifies the RuntimeClass
+// Leases use kata-clh by default. SANDBOX_KATA_FC=true requires kata-fc
+// for standard scratch leases only. Each placement verifies the RuntimeClass
 // handler on the selected cluster before creating any pod or project disk.
 // The installer's inventory is separate from the lease policy.
 // There is no os/exec in this file and there must never be. It creates
@@ -182,8 +183,8 @@ type runtime struct {
 	// deployment attaches nothing and every named cluster is absent.
 	attached attached
 	// remote holds the runtime built for each attached cluster a lease has
-	// named, by "<org>/<cluster>", so one lease pays the resolve and the probes
-	// and every later call reuses them. mu guards it.
+	// named, by "<org>/<cluster>", so one lease pays the resolve
+	// and later calls reuse the client. mu guards it.
 	mu     sync.Mutex
 	remote map[string]*runtime
 }
@@ -204,7 +205,7 @@ const coldStart = 300
 // images from oci.hanzo.ai. The start budget stays the bound for everything
 // else — scheduling, a pull that failed, a pod that never gets a node — so an
 // outage still answers in coldStart, and only a download in progress is given
-// longer. universe's sandbox-prepull keeps the images on every visor node, so
+// longer. universe's sandbox-prepull keeps the images on eligible sandbox nodes, so
 // this is the path of a node that joined moments ago.
 const coldPull = 10 * time.Minute
 
@@ -255,9 +256,6 @@ func newRuntime() *runtime {
 	if n := bare(); r.confine(context.Background(), n) {
 		r.bare = n
 	}
-	if r.installed(context.Background(), preferred) {
-		r.fast = preferred
-	}
 	r.pools = r.pooled(context.Background())
 	return r
 }
@@ -274,7 +272,7 @@ func (r *runtime) ready() error {
 
 // at is the runtime a sandbox runs on: this one for the home cluster, or the
 // org's attached cluster of that name — resolved through the fleet registry,
-// probed once, and kept for every later call into every sandbox leased there.
+// built once, and kept for every later call into every sandbox leased there.
 //
 // Attached clusters must expose the same class and handler as the home
 // cluster. The live mapping is rechecked on every placement.
@@ -312,18 +310,8 @@ func (r *runtime) at(ctx context.Context, org, cluster string) (*runtime, error)
 		startTimeout: r.startTimeout, pullTimeout: r.pullTimeout, execTimeout: r.execTimeout,
 		bound: r.bound, dyn: dyn, str: &spdy{cfg: cfg},
 	}
-	if !rt.installed(ctx, shared) {
-		return nil, zip.Errorf(http.StatusBadRequest,
-			"cluster %q does not install the %q runtime class, which every sandbox stands on — install it and lease again",
-			cluster, shared)
-	}
-	if n := bare(); rt.confine(ctx, n) {
-		rt.bare = n
-	}
-	if rt.installed(ctx, preferred) {
-		rt.fast = preferred
-	}
-	rt.pools = rt.pooled(ctx)
+	// Startup inventory is only logged for the home cluster. Defer remote
+	// class checks to admission and placement, outside the registry lock.
 	// The remote runtime knows itself, so a method that resolves again — exec
 	// called from inside start, on the remote receiver — finds this runtime
 	// rather than asking a registry it does not carry.
@@ -347,8 +335,8 @@ func (r *runtime) on(ctx context.Context, m Sandbox) (*runtime, error) {
 // Reject new connections to pre-policy leases, including their web
 // previews. Cleanup must still be able to stop and purge these rows.
 func (r *runtime) forSession(ctx context.Context, m Sandbox) (*runtime, error) {
-	if m.Runtime != shared {
-		return nil, fmt.Errorf("sandbox requires %s, end the old lease and request a new one", shared)
+	if required := leaseClass(m.Volume, m.Network); m.Runtime != required {
+		return nil, fmt.Errorf("sandbox requires %s, end the old lease and request a new one", required)
 	}
 	return r.on(ctx, m)
 }
@@ -481,11 +469,6 @@ var runtimes = map[string]struct{ kernel, shares bool }{
 	"kata-fc":  {kernel: true},
 }
 
-// Kata Cloud Hypervisor supports project volumes as well as ephemeral
-// leases. The node default and legacy handlers are never lease options.
-const shared = "kata-clh"
-const preferred = shared
-
 // bare identifies the node-owned kernel for inventory reporting only.
 func bare() string {
 	for _, name := range sorted() {
@@ -496,17 +479,8 @@ func bare() string {
 	return ""
 }
 
-// A caller can request kata-clh or leave the field empty. Fleet preferences,
-// administrator status and volume placement cannot weaken this rule.
 func (r *runtime) runtimeFor(m Sandbox, want, _ string) (string, error) {
-	want = strings.TrimSpace(want)
-	if want == "" || want == shared {
-		return shared, nil
-	}
-	if b, known := runtimes[want]; known && !b.shares && m.Volume != "" {
-		return "", fmt.Errorf("runtime %q cannot mount project volume %q, use %s", want, m.Volume, shared)
-	}
-	return "", fmt.Errorf("runtime %q is not one we run for sandbox leases, use %s", want, shared)
+	return requestedClass(m.Volume, m.Network, want)
 }
 
 // sorted is the closed set, in one order. A Go map range would give a different
@@ -535,7 +509,15 @@ func (r *runtime) installed(ctx context.Context, name string) bool {
 				return false
 			}
 			handler, _, err := unstructured.NestedString(rc.Object, "handler")
-			return err == nil && handler == name
+			if err != nil || handler != name {
+				return false
+			}
+			if name == preferred {
+				// A matching handler alone does not establish scratch-volume support.
+				value, _, err := unstructured.NestedString(rc.Object, "scheduling", "nodeSelector", "hanzo.ai/kata-fc-emptydir")
+				return err == nil && value == "true"
+			}
+			return true
 		}
 	}
 	return false
@@ -712,8 +694,9 @@ func (r *runtime) start(ctx context.Context, m Sandbox, cr cred) error {
 // place makes the sandbox's disk (if it has one), its ZT identity Secret (if
 // network=="zt"), and its pod, and waits for the pod to run.
 func (r *runtime) place(ctx context.Context, m Sandbox, cr cred) error {
-	if m.Runtime != shared || !r.installed(ctx, shared) {
-		return fmt.Errorf("sandbox requires runtime class %s with matching handler", shared)
+	required := leaseClass(m.Volume, m.Network)
+	if m.Runtime != required || !r.installed(ctx, required) {
+		return fmt.Errorf("sandbox requires runtime class %s with matching handler", required)
 	}
 	if m.Volume != "" {
 		if err := r.ensureVolume(ctx, m); err != nil {
@@ -1059,8 +1042,9 @@ func (r *runtime) podSpec(m Sandbox, cr cred) *unstructured.Unstructured {
 		}},
 	}
 	// Pin the class on the pod itself, including retries and replacements.
-	spec["runtimeClassName"] = shared
-	spec["nodeSelector"] = map[string]any{"hanzo.ai/kata-clh": "true"}
+	required := leaseClass(m.Volume, m.Network)
+	spec["runtimeClassName"] = required
+	spec["nodeSelector"] = leaseSelector(required)
 	// WHICH POOL is the RuntimeClass's; WHICH ARCHITECTURE is the image's. The
 	// two compose: the RuntimeClass merges its nodeSelector, this adds a node
 	// affinity on kubernetes.io/arch, and a node must satisfy both. An affinity
@@ -1238,8 +1222,8 @@ func (r *runtime) waitRunning(ctx context.Context, m Sandbox) error {
 		case "Running":
 			// Never deliver credentials to a pre-existing or mutated pod on
 			// a weaker runtime, even when its name and phase match.
-			if name, _, _ := unstructured.NestedString(obj.Object, "spec", "runtimeClassName"); name != shared {
-				return fmt.Errorf("sandbox pod %s is missing required runtime %s", m.Pod, shared)
+			if name, _, _ := unstructured.NestedString(obj.Object, "spec", "runtimeClassName"); name != leaseClass(m.Volume, m.Network) {
+				return fmt.Errorf("sandbox pod %s is missing required runtime %s", m.Pod, leaseClass(m.Volume, m.Network))
 			}
 			return nil
 		case "Failed", "Succeeded":
