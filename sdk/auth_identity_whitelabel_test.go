@@ -25,13 +25,13 @@ func TestValidate_FailSecureOnEmptyTrustSet(t *testing.T) {
 	tok := signWith(t, key, tokenClaims("hanzo-console", "acme", "", false, future))
 
 	// Sanity: a properly configured validator accepts the token.
-	if _, err := newIdentityValidator(testIssuer, jwks.URL, 0).validate(tok, ""); err != nil {
+	if _, err := newIdentityValidator(testIssuer, jwks.URL, 0).validate(tok); err != nil {
 		t.Fatalf("baseline valid token must be accepted, got %v", err)
 	}
 
 	// A validator that trusts no provider must DENY, not skip the check.
 	vNone := &Boundary{claims: newIdentityCache(), keys: newIAMKeys()}
-	if _, err := vNone.validate(tok, ""); err == nil {
+	if _, err := vNone.validate(tok); err == nil {
 		t.Error("a validator with no provider must REJECT (fail-secure), not accept")
 	}
 }
@@ -74,16 +74,16 @@ func TestNewBoundary_EveryBrandByItsOwnDiscovery(t *testing.T) {
 		return signWith(t, key, c)
 	}
 	for _, p := range providers {
-		if _, err := v.validate(sign(p.issuer), ""); err != nil {
+		if _, err := v.validate(sign(p.issuer)); err != nil {
 			t.Errorf("validator must trust the %s issuer: %v", p.issuer, err)
 		}
 		for _, sib := range brand.Siblings(p.issuer) {
-			if _, err := v.validate(sign(sib), ""); err != nil {
+			if _, err := v.validate(sign(sib)); err != nil {
 				t.Errorf("validator must trust sibling AlsoIssuer %s of %s: %v", sib, p.issuer, err)
 			}
 		}
 	}
-	if _, err := v.validate(sign("https://evil.id"), ""); err == nil {
+	if _, err := v.validate(sign("https://evil.id")); err == nil {
 		t.Error("validator must reject an untrusted issuer")
 	}
 }

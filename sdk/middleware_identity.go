@@ -512,7 +512,8 @@ func sanitizeSubScopes(c *zip.Ctx, org, project, app, billingAccount string) {
 // holds against the address that presented it (strike): a key IAM refused by name
 // (a key_* reason), or a token that does not verify. It is NOT an expired token,
 // which verified and merely ran out (a browser holding yesterday's session); not a
-// publishable key, which never becomes a principal by design; not a key IAM
+// token whose scope names what this API does not grant (errScope), which IAM
+// issued as asked; not a publishable key, which never becomes a principal by design; not a key IAM
 // said nothing about (keyRefused); and not a confined token IAM could not vouch
 // for or whose run is over (confinedStrike).
 //
@@ -553,13 +554,13 @@ func validatedPrincipal(c *zip.Ctx, v *Boundary, selected string) (claims *idCla
 	// authenticated connection. A hit requires the same token bytes that
 	// validated, so this is a memo of the verification — not a second way to be
 	// trusted. See identity_cache.go.
-	claims, err := v.admitted(tok, requestOrigin(c))
+	claims, err := v.admitted(tok)
 	if err != nil {
 		// A confined token is verified or refused, never nobody (confined.go).
 		if presentsConfined(tok) {
 			return nil, confinedRefusal(err), confinedStrike(err)
 		}
-		return nil, nil, !errors.Is(err, jwt.ErrTokenExpired)
+		return nil, nil, !errors.Is(err, jwt.ErrTokenExpired) && !errors.Is(err, errScope)
 	}
 	// A confined token is honoured only while IAM still holds its grant, asked on
 	// every request through a short memo — a cached verification included, since
@@ -570,17 +571,6 @@ func validatedPrincipal(c *zip.Ctx, v *Boundary, selected string) (claims *idCla
 		}
 	}
 	return claims, nil, false
-}
-
-// requestOrigin is the origin the request reached, as the RFC 9728 metadata
-// names it (openapi agent.go: brand.Origin of the Host header); empty with no
-// Host.
-func requestOrigin(c *zip.Ctx) string {
-	host := strings.TrimSpace(string(c.Fiber().Request().Header.Host()))
-	if host == "" {
-		return ""
-	}
-	return brand.Origin(host)
 }
 
 // confinedStrike reports whether a confined token's refusal is the edge's to hold
@@ -622,7 +612,7 @@ func (v *Boundary) Glance(c *zip.Ctx) Glance {
 		}
 		return Glance{}
 	}
-	if _, err := v.admitted(tok, requestOrigin(c)); err != nil {
+	if _, err := v.admitted(tok); err != nil {
 		return Glance{}
 	}
 	return Glance{Somebody: true}

@@ -128,11 +128,19 @@ func identity(user, org string, orgAdmin, superAdmin bool) map[string]string {
 }
 
 // appIdentity is the header set SanitizeIdentity mints for an ORGANIZATION'S OWN
-// MACHINE IDENTITY — a client_credentials application acting as itself. It carries
-// the org (which such a token cannot select: IAM mints it no membership set) and
-// the kind, and NEITHER admin bit, because an application holds neither.
+// MACHINE IDENTITY — a client_credentials application acting as itself. Its user
+// id is app:<owner>/<name>, the IAM id the boundary marks (the platform's
+// applications are owned by the reserved admin org). It carries the org (which
+// such a token cannot select: IAM mints it no membership set) and the kind, and
+// NEITHER admin bit, because an application holds neither.
 func appIdentity(app, org string) map[string]string {
-	return map[string]string{"X-User-Id": org + "/" + app, "X-Org-Id": org, "X-User-IsApp": "true"}
+	return ownedAppIdentity("admin", app, org)
+}
+
+// ownedAppIdentity is appIdentity for an application owned by owner: one an org
+// registered for itself is owned by that org.
+func ownedAppIdentity(owner, app, org string) map[string]string {
+	return map[string]string{"X-User-Id": "app:" + owner + "/" + app, "X-Org-Id": org, "X-User-IsApp": "true"}
 }
 
 // No validated principal ⇒ fail closed (403). There is no shared token to present
@@ -433,6 +441,7 @@ func TestRunnerBuild_AppIdentityArtifactConfined(t *testing.T) {
 // credential — however privileged — is a push credential for all three
 // registries. Pinned so that widening it again is a test failure.
 func TestRunnerBuild_SuperAdminConfinedToItsOrg(t *testing.T) {
+	publishing(t)
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := runnerApp(t)
 		// None of them the cloud image: cloud is versioned by its own release lane and
@@ -502,6 +511,14 @@ func TestRunnerBuild_ReservedOrgPublishesNothing(t *testing.T) {
 			}
 		}
 	})
+}
+
+// publishing is a GitHub that says every ref is one its repository publishes
+// from, for a test of an estate build about something else: the estate lane
+// takes GitHub's word on the ref (ownLane).
+func publishing(t *testing.T) {
+	t.Helper()
+	serveGitHubPeer(t, &githubPeer{trusted: func(_, _, _ string) string { return "branch" }})
 }
 
 // publishesFrom is luxfi/node, zooai/node and lux-cpp/node as GitHub answers for
@@ -590,11 +607,12 @@ func TestRunnerBuild_GitHubReadIsBoundToOrgRepoAndRef(t *testing.T) {
 				code, body := postRunnerWith(t, app, appIdentity(tc.org+"-ci", tc.org), "", map[string]any{
 					"repo": tc.repo, "ref": tc.ref,
 					"image": tc.image, "dockerfile": "Dockerfile", "platforms": []string{"linux/amd64", "linux/arm64"}})
-				if !estateSource(tc.repo) {
-					// Not a repository the estate holds: a customer's build, which
-					// fans out nothing and is handed nothing (ownLane).
+				if !estateSource(tc.repo) || publishesFrom("", "", tc.ref) == "" {
+					// Not a repository the estate holds, or not at a ref it publishes
+					// from: a customer's build, which fans out nothing and is handed
+					// nothing (ownLane).
 					if code != http.StatusBadRequest {
-						t.Fatalf("a build of %s: want the customer's 400, got %d (%s)", tc.repo, code, body)
+						t.Fatalf("a build of %s at %s: want the customer's 400, got %d (%s)", tc.repo, tc.ref, code, body)
 					}
 					return
 				}
@@ -611,15 +629,18 @@ func TestRunnerBuild_GitHubReadIsBoundToOrgRepoAndRef(t *testing.T) {
 						t.Fatalf("%s: GH_READ_TOKEN declared=%v env=%v, want both %v", arch, declared, env, tc.want)
 					}
 				}
-				// The ref is asked of GitHub only for a repository on the list; any
-				// other build never names its repository or ref to the App.
+				// GitHub is asked about this repository at this ref and nothing else:
+				// by the estate lane (ownLane) and, for a listed repository, by the
+				// GH_READ_TOKEN admission (githubRead).
+				owner, name, _ := strings.Cut(repoSlug(tc.repo), "/")
 				asked := peer.refsAsked()
-				if _, _, listed := githubReadRepo(tc.org, tc.repo); listed {
-					if len(asked) != 1 || asked[0].Ref != tc.ref {
-						t.Fatalf("a listed repository's ref must be judged once as asked: %+v", asked)
+				if len(asked) == 0 {
+					t.Fatal("an estate build was not judged by its ref")
+				}
+				for _, a := range asked {
+					if a.Owner != owner || a.Repo != name || a.Ref != tc.ref {
+						t.Fatalf("asked GitHub about %+v, want only %s at %s", a, repoSlug(tc.repo), tc.ref)
 					}
-				} else if len(asked) != 0 {
-					t.Fatalf("an unlisted repository asked GitHub about %+v", asked)
 				}
 			})
 		}
@@ -747,6 +768,7 @@ func TestRunnerBuild_DisallowedImage(t *testing.T) {
 // directory on every architecture it fans out to, and its Dockerfile path stays
 // relative to the repository root.
 func TestRunnerBuild_TargetAndContextReachEveryArchitecture(t *testing.T) {
+	publishing(t)
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		k := fakeK8s()
 		app, _ := runnerAppOn(t, k)
@@ -855,6 +877,7 @@ func TestRunnerBuild_TargetAndContextRefusedWhenUnbuildable(t *testing.T) {
 
 // valid token + repo + owned image ⇒ 202 with a build job id.
 func TestRunnerBuild_Launches(t *testing.T) {
+	publishing(t)
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := runnerApp(t)
 		code, body := postRunner(t, app, map[string]any{

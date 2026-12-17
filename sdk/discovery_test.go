@@ -130,14 +130,14 @@ func TestBoundaryTrustsWhatDiscoveryNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.validate(mint(t, key, "k1", p.srv.URL), ""); err != nil {
+	if _, err := b.validate(mint(t, key, "k1", p.srv.URL)); err != nil {
 		t.Fatalf("a token from the discovered issuer: %v", err)
 	}
 	// The same key under another issuer is refused: the issuer is the provider's, not a label.
-	if _, err := b.validate(mint(t, key, "k1", "https://hanzo.ai"), ""); err == nil {
+	if _, err := b.validate(mint(t, key, "k1", "https://hanzo.ai")); err == nil {
 		t.Error("a token from another issuer was accepted")
 	}
-	if _, err := b.validate(mint(t, key, "k1", ""), ""); err == nil {
+	if _, err := b.validate(mint(t, key, "k1", "")); err == nil {
 		t.Error("a token naming no issuer was accepted")
 	}
 }
@@ -155,7 +155,7 @@ func TestDiscoveryRefusesAForeignIssuer(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, iss := range []string{p.srv.URL, "https://hanzo.ai"} {
-		if _, err := b.validate(mint(t, key, "k1", iss), ""); err == nil {
+		if _, err := b.validate(mint(t, key, "k1", iss)); err == nil {
 			t.Errorf("a token under %q passed against a document that lied about its issuer", iss)
 		}
 	}
@@ -178,7 +178,7 @@ func TestDiscoveryNeverGoodFailsClosed(t *testing.T) {
 	}
 	tok := mint(t, key, "k1", p.srv.URL)
 	for range 20 {
-		if _, err := b.validate(tok, ""); err == nil {
+		if _, err := b.validate(tok); err == nil {
 			t.Fatal("a token was accepted with no discovery document")
 		}
 	}
@@ -193,7 +193,7 @@ func TestDiscoveryNeverGoodFailsClosed(t *testing.T) {
 	d.attemptAt = time.Now().Add(-time.Minute)
 	d.mu.Unlock()
 	b2, _ := newBoundary([]string{p.url()}, nil, 0)
-	if _, err := b2.validate(tok, ""); err != nil {
+	if _, err := b2.validate(tok); err != nil {
 		t.Fatalf("after the provider came back: %v", err)
 	}
 }
@@ -252,17 +252,17 @@ func TestBoundaryFollowsKeyRotationAndANewJWKSURI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.validate(mint(t, old, "k1", p.srv.URL), ""); err != nil {
+	if _, err := b.validate(mint(t, old, "k1", p.srv.URL)); err != nil {
 		t.Fatal(err)
 	}
 	// The provider publishes a new key beside the old one; a token under it verifies.
 	p.set(func(p *idp) { p.keys = []jwkKey{{"k1", &old.PublicKey}, {"k2", &rotated.PublicKey}} })
 	time.Sleep(5 * time.Millisecond)
-	if _, err := b.validate(mint(t, rotated, "k2", p.srv.URL), ""); err != nil {
+	if _, err := b.validate(mint(t, rotated, "k2", p.srv.URL)); err != nil {
 		t.Fatalf("a token under a rotated-in key: %v", err)
 	}
 	// An unknown key is still refused.
-	if _, err := b.validate(mint(t, newKey(t), "k3", p.srv.URL), ""); err == nil {
+	if _, err := b.validate(mint(t, newKey(t), "k3", p.srv.URL)); err == nil {
 		t.Error("a token under a key the provider never published was accepted")
 	}
 	// The document moves its key set: the verifier follows it.
@@ -274,7 +274,7 @@ func TestBoundaryFollowsKeyRotationAndANewJWKSURI(t *testing.T) {
 	d.mu.Unlock()
 	_, _ = d.Document()
 	eventually(t, func() bool { got, _ := d.Document(); return got.JWKSURI == p.srv.URL+"/keys2" })
-	if _, err := b.validate(mint(t, rotated, "k2", p.srv.URL), ""); err != nil {
+	if _, err := b.validate(mint(t, rotated, "k2", p.srv.URL)); err != nil {
 		t.Fatalf("after the key set moved: %v", err)
 	}
 }
@@ -286,7 +286,7 @@ func TestNoFetchPerRequest(t *testing.T) {
 	p.set(func(p *idp) { p.keys = []jwkKey{{"k1", &key.PublicKey}} })
 	b, _ := newBoundary([]string{p.url()}, nil, 0)
 	for range 50 {
-		if _, err := b.validate(mint(t, key, "k1", p.srv.URL), ""); err != nil {
+		if _, err := b.validate(mint(t, key, "k1", p.srv.URL)); err != nil {
 			t.Fatal(err)
 		}
 	}

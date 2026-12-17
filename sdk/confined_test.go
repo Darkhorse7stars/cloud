@@ -369,7 +369,7 @@ func TestDelegationKeysUnreachableIsSaid(t *testing.T) {
 	iam.mu.Unlock()
 	t.Setenv("IAM_CLIENT_SECRET", "wrong")
 	v := newIdentityValidator(testIssuer, "http://127.0.0.1:1", 0)
-	if _, err := v.validate(tok, ""); !errors.Is(err, errDelegationKeys) {
+	if _, err := v.validate(tok); !errors.Is(err, errDelegationKeys) {
 		t.Fatalf("a refused credential read a delegation key: %v", err)
 	}
 }
@@ -380,7 +380,7 @@ func TestDelegatedTokenIsNoSessionAndHoldsNoSecret(t *testing.T) {
 	if _, err := (&TokenValidator{v: v}).Validate(tok); err == nil {
 		t.Fatal("a delegated token validated as a session")
 	}
-	c, err := v.validate(tok, "")
+	c, err := v.validate(tok)
 	if err != nil {
 		t.Fatalf("validate: %v", err)
 	}

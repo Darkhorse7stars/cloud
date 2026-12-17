@@ -307,6 +307,7 @@ func TestAFanOutIsGivenTimeForBothOfItsPhases(t *testing.T) {
 // A half's Job deleted by its TTL before the other half lands leaves the build
 // without its index, so a half lives as long as a build may run.
 func TestEachHalfOfAFanOutOutlivesTheOther(t *testing.T) {
+	publishing(t)
 	k := fakeK8s()
 	if _, err := k.launchDirectBuild(context.Background(), estate, "hanzo", "", "https://github.com/hanzoai/app", "main",
 		"ghcr.io/hanzoai/app:v1", "Dockerfile", "", "", "bld_ttl", nil, []string{"linux/amd64", "linux/arm64"}); err != nil {

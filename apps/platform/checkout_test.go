@@ -291,6 +291,7 @@ func TestACustomerSolveHoldsOnlyItsOwnBuildsSecret(t *testing.T) {
 // build, attaches it via a Job-owned Secret to single-arch and multi-platform
 // halves alike, and revokes it once all halves finish.
 func TestEstateRunnerBuildMintsPerBuildCheckoutForPrivateRepo(t *testing.T) {
+	publishing(t)
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		rev := serveRevoker(t)
 		asked := serveGrant(t, func(owner, repo string) (*client.GitHubGrant, error) {
@@ -341,6 +342,7 @@ func TestEstateRunnerBuildMintsPerBuildCheckoutForPrivateRepo(t *testing.T) {
 }
 
 func TestEstateFanOutCheckoutAttachesToBothHalves(t *testing.T) {
+	publishing(t)
 	k := fakeK8s()
 	g := &gitCheckout{owner: "hanzoai", repo: "zrok", token: testToken}
 	id := genID("bld")

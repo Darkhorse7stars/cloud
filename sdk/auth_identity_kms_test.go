@@ -38,7 +38,7 @@ func TestIdentityValidator_KMSMachinePrincipal(t *testing.T) {
 	}
 
 	t.Run("a machine token resolves the org it cannot choose", func(t *testing.T) {
-		c, err := v.validate(signWith(t, key, program("maxpower-platform-kms", "maxpower", false, future)), "")
+		c, err := v.validate(signWith(t, key, program("maxpower-platform-kms", "maxpower", false, future)))
 		if err != nil {
 			t.Fatalf("machine token rejected: %v", err)
 		}
@@ -55,7 +55,7 @@ func TestIdentityValidator_KMSMachinePrincipal(t *testing.T) {
 	// longer read: a program is one because IAM said so, and sudo refuses every
 	// machine, so the denial is the same fact rather than a second one.
 	t.Run("a machine in the reserved org holds no platform authority", func(t *testing.T) {
-		c, err := v.validate(signWith(t, key, program("admin-platform-kms", "admin", true, future)), "")
+		c, err := v.validate(signWith(t, key, program("admin-platform-kms", "admin", true, future)))
 		if err != nil {
 			t.Fatalf("admin machine token rejected: %v", err)
 		}
@@ -74,7 +74,7 @@ func TestIdentityValidator_KMSMachinePrincipal(t *testing.T) {
 	// absent one changes nothing, because the kind and the org are both claims.
 	t.Run("the audience decides nothing", func(t *testing.T) {
 		for _, aud := range []string{"acme-platform-kms", "hanzo-console", "-platform-kms"} {
-			c, err := v.validate(signWith(t, key, program(aud, "maxpower", false, future)), "")
+			c, err := v.validate(signWith(t, key, program(aud, "maxpower", false, future)))
 			if err != nil {
 				t.Fatalf("aud %q: token rejected: %v", aud, err)
 			}
@@ -88,7 +88,7 @@ func TestIdentityValidator_KMSMachinePrincipal(t *testing.T) {
 	})
 
 	t.Run("a person is not admitted as a program however its token is addressed", func(t *testing.T) {
-		c, err := v.validate(signWith(t, key, tokenClaims("maxpower-platform-kms", "maxpower", "z@example.test", false, future)), "")
+		c, err := v.validate(signWith(t, key, tokenClaims("maxpower-platform-kms", "maxpower", "z@example.test", false, future)))
 		if err != nil {
 			t.Fatalf("token rejected: %v", err)
 		}
@@ -98,7 +98,7 @@ func TestIdentityValidator_KMSMachinePrincipal(t *testing.T) {
 	})
 
 	t.Run("machine token expiry still enforced", func(t *testing.T) {
-		if _, err := v.validate(signWith(t, key, program("maxpower-platform-kms", "maxpower", false, time.Now().Add(-time.Hour))), ""); err == nil {
+		if _, err := v.validate(signWith(t, key, program("maxpower-platform-kms", "maxpower", false, time.Now().Add(-time.Hour)))); err == nil {
 			t.Fatal("expired machine token must be rejected")
 		}
 	})

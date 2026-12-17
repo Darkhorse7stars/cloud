@@ -268,6 +268,7 @@ func TestTheCustomerPushRunsNoCustomerCode(t *testing.T) {
 // AN ESTATE BUILD KEEPS ITS ONE CREDENTIALED CONTAINER: the push, the layer
 // cache and the estate's build credentials, as it had them.
 func TestAnEstateBuildKeepsItsOneContainer(t *testing.T) {
+	publishing(t)
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		k := fakeK8s()
 		app := mountAppK8s(t, k)
@@ -349,6 +350,7 @@ func TestAPushOfACustomerRepositoryBuildsAsACustomerInAnEstateOrg(t *testing.T) 
 // staff signal a push carries. The Job must be byte for byte the estate lane's,
 // build id aside.
 func TestAPushOfAnEstateRepositoryBuildsTheEstateJob(t *testing.T) {
+	publishing(t)
 	const commit = "deadbeefcafe0123456789abcdef0123456789ab"
 	for _, clone := range []string{
 		"https://github.com/hanzoai/console.git",   // the GitHub App's delivery

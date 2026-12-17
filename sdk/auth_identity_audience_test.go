@@ -34,7 +34,7 @@ func TestValidate_AudienceIsNotAGate(t *testing.T) {
 		"a-brand-new-first-party-app-never-listed-anywhere",
 	} {
 		tok := signWith(t, key, tokenClaims(aud, "acme", "", false, future))
-		id, err := v.validate(tok, "")
+		id, err := v.validate(tok)
 		if err != nil {
 			t.Fatalf("aud=%q from a trusted issuer must validate (no allowlist), got %v", aud, err)
 		}
@@ -46,7 +46,7 @@ func TestValidate_AudienceIsNotAGate(t *testing.T) {
 	// Expiry is STILL enforced (dropping the aud gate must not disable time checks):
 	// a token expired beyond the 2m leeway is rejected whatever its aud.
 	expired := signWith(t, key, tokenClaims("hanzo-commerce", "acme", "", false, time.Now().Add(-time.Hour)))
-	if _, err := v.validate(expired, ""); err == nil {
+	if _, err := v.validate(expired); err == nil {
 		t.Error("expired token must be REJECTED even though audience is no longer gated")
 	}
 }

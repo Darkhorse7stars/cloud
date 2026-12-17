@@ -566,6 +566,13 @@ func Sibling(host, label string) string {
 // twice, brand-blind in both places, and nothing made the two agree.
 func APIHost(id string) string { return "api." + For(id).Domain }
 
+// MCPHost is where brand `id` serves its MCP server: mcp.<that brand's apex>,
+// the host whose RFC 9728 metadata names <origin>/v1/mcp as the resource.
+func MCPHost(id string) string { return "mcp." + For(id).Domain }
+
+// IDs is every brand id the registry holds, sorted.
+func IDs() []string { return slices.Sorted(maps.Keys(brands)) }
+
 // ZapHost is where brand `id` serves ZAP to browsers: zap.<that brand's apex>. It
 // is a name of its own because a WebTransport session cannot cross the proxy the
 // API host sits behind.

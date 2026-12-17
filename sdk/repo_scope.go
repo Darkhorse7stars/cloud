@@ -5,6 +5,8 @@ package cloud
 // verified OAuth `scope` claim — never by hardcoded client or subject names.
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -21,16 +23,39 @@ const (
 // Connect Core §5.4, §11).
 var identityScopes = []string{"openid", "profile", "email", "address", "phone", "offline_access"}
 
-// reachOf is what a scope says a token reaches here: every scope it names but
-// the identity scopes. It is the one reading of a scope at this boundary, so
-// openid widens and narrows nothing: a token is confined by what else it names
-// (read-only repository and package reads, or the GrantKinds of Grant.Reach), and
-// one that names nothing else is its whole principal. A mint asks for what it
-// means to reach; a machine that Boots asks openid and is its application's
-// whole principal, which its application declaring openid permits.
-func reachOf(scope string) Grant {
-	return slices.DeleteFunc(ParseGrant(scope), func(s string) bool { return slices.Contains(identityScopes, s) })
+// reachOf is what a scope says a token reaches here, and the one reading of a
+// scope at this boundary. The identity scopes say whom the token is about and
+// are dropped: openid widens and narrows nothing. Every other entry must be a
+// reach this API grants, kind:name of a kind GrantKinds names (read:repository
+// and read:package among them), and the token is confined to those. A token
+// naming only identity scopes is its whole principal; a machine that Boots asks
+// openid and is its application's whole principal, which its application
+// declaring openid permits.
+//
+// Anything else refuses the token (errScope). IAM passes a scope it does not
+// keep verbatim, and the forge's vocabulary (write:package, write:admin, all)
+// is that forge's: read as nothing here, it would leave the grant empty, and an
+// empty grant is the whole principal. A scope this API cannot enforce is a
+// narrowing it cannot honour, so it is no credential here.
+func reachOf(scope string) (Grant, error) {
+	var out Grant
+	for _, s := range ParseGrant(scope) {
+		if slices.Contains(identityScopes, s) {
+			continue
+		}
+		kind, name, ok := strings.Cut(s, ":")
+		if !ok || name == "" || !slices.Contains(GrantKinds, kind) {
+			return nil, fmt.Errorf("%w: %q", errScope, s)
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
+
+// errScope is a verified token whose scope names something this API grants
+// nothing for. It is the issuer's token and no forgery, so the boundary treats
+// its holder as anonymous without holding it against the address.
+var errScope = errors.New("identity: a scope this API does not grant")
 
 // isRepoReadScoped reports whether verified claims carry a non-empty OAuth
 // `scope` consisting exclusively of standard read-only repository/package
@@ -43,8 +68,8 @@ func isRepoReadScoped(c *idClaims) bool {
 }
 
 func repoReadOnlyScopes(scope string) bool {
-	fields := reachOf(scope)
-	if len(fields) == 0 {
+	fields, err := reachOf(scope)
+	if err != nil || len(fields) == 0 {
 		return false
 	}
 	for _, f := range fields {

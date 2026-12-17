@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk/brand"
+	"hanzo.ai/cloud/sdk/mcp"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/authz"
 	"hanzo.ai/authz/edge"
@@ -798,9 +799,9 @@ func orgSlugs(orgs []authz.Membership) string {
 }
 
 // validate parses raw, verifies its signature against the JWKS, and enforces
-// issuer/audience/expiry for a request that reached origin (requestOrigin; empty
-// when there is no request). Returns the claims on success, an error otherwise.
-func (v *Boundary) validate(raw, origin string) (*idClaims, error) {
+// issuer/audience/expiry and the scope vocabulary. Returns the claims on
+// success, an error otherwise.
+func (v *Boundary) validate(raw string) (*idClaims, error) {
 	// Everything a token has to prove is proved in ONE place. This function used to
 	// hold its own algorithm allowlist, its own key selection, its own issuer set
 	// comparison and its own expiry check — four opportunities to answer differently
@@ -824,16 +825,21 @@ func (v *Boundary) validate(raw, origin string) (*idClaims, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := addressedHere(claims.Audience, origin); err != nil {
+	if err := addressedHere(claims.Audience); err != nil {
+		return nil, err
+	}
+	// Enforce native IAM OAuth2 `scope` capability restrictions (e.g.
+	// `read:repository read:package`) through the same Grant engine used for
+	// API keys, read as reachOf reads every scope: the identity scopes say whom
+	// the token is about and leave c.grant empty (unrestricted), and a scope
+	// naming anything this API does not grant refuses the token.
+	g, err := reachOf(claims.Scope)
+	if err != nil {
 		return nil, err
 	}
 	a := actorOf(raw)
 	c := &idClaims{Claims: *claims, acted: a.acted}
-	// Enforce native IAM OAuth2 `scope` capability restrictions (e.g.
-	// `read:repository read:package`) through the same Grant engine used for
-	// API keys, read as reachOf reads every scope: the identity scopes say whom
-	// the token is about and leave c.grant empty (unrestricted).
-	if g := reachOf(claims.Scope).Reach(); len(g) > 0 {
+	if len(g) > 0 {
 		c.grant = g
 	}
 	if a.acted && !a.imp {
@@ -849,34 +855,27 @@ func (v *Boundary) validate(raw, origin string) (*idClaims, error) {
 }
 
 // addressedHere refuses a token minted for another resource server. IAM makes an
-// RFC 8707 resource the token's only audience (the forge's https://factory.hanzo.ai,
-// this binary's https://mcp.hanzo.ai/v1/mcp); a token minted with none is
-// addressed to its client by id. A client-addressed token is what every
-// first-party app presents here and is accepted as before. A resource-addressed
-// one is this API's credential when one of its audiences is on the origin the
-// request reached (origin, the same derivation the RFC 9728 metadata publishes as
-// the resource) or on an API host this binary answers as (brand.APIHost, any
-// brand, or this deployment's own Domain): a forge token replayed here is a forge
-// token, not a session.
-func addressedHere(aud []string, origin string) error {
+// RFC 8707 resource the token's only audience, verbatim, for any resource it is
+// asked for (the forge's https://factory.hanzo.ai, this binary's
+// https://mcp.hanzo.ai/v1/mcp); a token minted with none is addressed to its
+// client by id. A client-addressed token is what every first-party app presents
+// here and is accepted as before. A resource-addressed one is this API's
+// credential when one of its audiences is a resource this binary publishes
+// (published): a forge token replayed here is a forge token, not a session,
+// whatever Host the request names.
+func addressedHere(aud []string) error {
 	resources := 0
+	own := published()
 	for _, a := range aud {
 		u, err := url.Parse(strings.TrimSpace(a))
 		if err != nil || u.Scheme == "" || u.Host == "" {
 			continue
 		}
 		resources++
-		host := strings.ToLower(u.Host)
-		if origin != "" && strings.EqualFold(u.Scheme+"://"+u.Host, origin) {
-			return nil
-		}
-		if u.Scheme != "https" {
+		if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 			continue
 		}
-		if host == strings.ToLower(Domain()) {
-			return nil
-		}
-		if id, ok := brand.ForHostOK(host); ok && host == brand.APIHost(id) {
+		if slices.Contains(own, strings.ToLower(u.Scheme+"://"+u.Host)+strings.TrimSuffix(u.Path, "/")) {
 			return nil
 		}
 	}
@@ -886,18 +885,36 @@ func addressedHere(aud []string, origin string) error {
 	return errors.New("identity: a token minted for another resource server")
 }
 
-// admitted is tok verified for a request that reached origin: remembered when the
-// same bytes verified before (identity_cache.go), and asked where it is addressed
-// on every use, so a token remembered on one host is not thereby a credential on
-// another.
-func (v *Boundary) admitted(tok, origin string) (*idClaims, error) {
+// published is every RFC 8707 resource this binary answers as: for each brand,
+// its API host and its MCP host, and this deployment's own Domain, each as the
+// origin its RFC 9728 metadata names for the API and as the MCP server's URL
+// (origin + mcp.Path). It is configuration, the brand registry and Domain, and
+// never the request: the Host header is whatever a caller that reaches :8000
+// directly chose to send, so a set derived from it is a set the caller writes.
+func published() []string {
+	hosts := []string{Domain()}
+	for _, id := range brand.IDs() {
+		hosts = append(hosts, brand.APIHost(id), brand.MCPHost(id))
+	}
+	out := make([]string, 0, 2*len(hosts))
+	for _, h := range hosts {
+		o := strings.ToLower(brand.Origin(h))
+		out = append(out, o, o+mcp.Path)
+	}
+	return out
+}
+
+// admitted is tok verified: remembered when the same bytes verified before
+// (identity_cache.go), and asked where it is addressed on every use, so a
+// remembered verification holds no further than a fresh one.
+func (v *Boundary) admitted(tok string) (*idClaims, error) {
 	if claims := v.claims.get(tok, time.Now()); claims != nil {
-		if err := addressedHere(claims.Audience, origin); err != nil {
+		if err := addressedHere(claims.Audience); err != nil {
 			return nil, err
 		}
 		return claims, nil
 	}
-	claims, err := v.validate(tok, origin)
+	claims, err := v.validate(tok)
 	if err != nil {
 		return nil, err
 	}

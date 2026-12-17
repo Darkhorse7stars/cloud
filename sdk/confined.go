@@ -222,7 +222,7 @@ func Confined(token string) error {
 	claims := v.claims.get(token, time.Now())
 	if claims == nil {
 		var err error
-		if claims, err = v.validate(token, ""); err != nil {
+		if claims, err = v.validate(token); err != nil {
 			return confinedRefusal(err)
 		}
 		v.claims.put(token, claims)

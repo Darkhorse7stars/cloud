@@ -71,13 +71,13 @@ func TestTokenIsVerifiedByTheKeyItNamed(t *testing.T) {
 		return raw
 	}
 
-	if _, err := v.validate(sign(named, "cert-hanzo"), ""); err != nil {
+	if _, err := v.validate(sign(named, "cert-hanzo")); err != nil {
 		t.Fatalf("a token signed by the key it named was refused: %v", err)
 	}
-	if _, err := v.validate(sign(other, "cert-hanzo"), ""); err == nil {
+	if _, err := v.validate(sign(other, "cert-hanzo")); err == nil {
 		t.Error("SECURITY: a token naming cert-hanzo verified against a DIFFERENT published key")
 	}
-	if _, err := v.validate(sign(named, ""), ""); err == nil {
+	if _, err := v.validate(sign(named, "")); err == nil {
 		t.Error("SECURITY: a token naming NO key verified against the set")
 	}
 }

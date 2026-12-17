@@ -135,7 +135,7 @@ func (t *TokenValidator) Validate(raw string) (VerifiedIdentity, error) {
 	if t == nil || t.v == nil {
 		return VerifiedIdentity{}, fmt.Errorf("no identity validator configured")
 	}
-	claims, err := t.v.validate(raw, "")
+	claims, err := t.v.validate(raw)
 	if err != nil {
 		return VerifiedIdentity{}, err
 	}

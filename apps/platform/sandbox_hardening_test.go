@@ -219,6 +219,7 @@ func TestCIRunnerPodHardeningAndFactoryPrefix(t *testing.T) {
 }
 
 func TestBuildKitAndArtifactPodHardening(t *testing.T) {
+	publishing(t)
 	ctx := context.Background()
 
 	t.Run("estate buildkit spec", func(t *testing.T) {

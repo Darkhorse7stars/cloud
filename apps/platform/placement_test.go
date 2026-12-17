@@ -73,6 +73,7 @@ func getJob(t *testing.T, k *k8sClient, name string) *unstructured.Unstructured 
 // An architecture build requires the pool AND its architecture: the default
 // single-platform build (amd64) and each half of a fan-out.
 func TestAnArchitectureBuildRequiresTheCIPoolAndItsArchitecture(t *testing.T) {
+	publishing(t)
 	k := fakeK8s()
 	ctx := context.Background()
 	if _, err := k.launchDirectBuild(ctx, estate, "hanzo", "", "https://github.com/hanzoai/app", "main",

@@ -81,6 +81,7 @@ func TestABuildPastTheOrgCeilingWaitsAndIsNeverRefused(t *testing.T) {
 // A FAN-OUT IS ONE BUILD. Its two Jobs take one place and start together, and a build past the
 // ceiling waits with both of them suspended.
 func TestAFanOutStartsAndWaitsAsOneBuild(t *testing.T) {
+	publishing(t)
 	ctx := context.Background()
 	k := fakeK8s()
 	both := []string{"linux/amd64", "linux/arm64"}

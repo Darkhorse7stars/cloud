@@ -3,12 +3,17 @@ package cloud
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"hanzo.ai/authz"
+	"zap-proto.io/zip"
 )
 
 // A TOKEN MINTED FOR ANOTHER RESOURCE SERVER IS NOT A CREDENTIAL HERE. IAM makes
@@ -36,23 +41,23 @@ func TestATokenForAnotherResourceIsNotACredentialHere(t *testing.T) {
 		"https://api.hanzo.ai.evil.example": false,
 	} {
 		c := tokenClaims(aud, "acme", "joe@acme.io", false, future)
-		_, err := v.validate(signWith(t, key, c), "")
+		_, err := v.validate(signWith(t, key, c))
 		if (err == nil) != ok {
 			t.Errorf("aud %q: err = %v, accepted = %v, want %v", aud, err, err == nil, ok)
 		}
 	}
 	c := tokenClaims("hanzo-console", "acme", "joe@acme.io", false, future)
 	c.Audience = jwt.ClaimStrings{"hanzo-console", "https://git.hanzo.ai"}
-	if _, err := v.validate(signWith(t, key, c), ""); err == nil {
+	if _, err := v.validate(signWith(t, key, c)); err == nil {
 		t.Error("a token naming a client and another resource was accepted")
 	}
 }
 
-// A token addressed to the resource this binary publishes on a host (RFC 9728:
-// https://mcp.hanzo.ai/v1/mcp on mcp.hanzo.ai) is a credential on that host,
-// whether it verifies there first or was remembered verified on another, and on
-// no other host than that one and the API's own.
-func TestATokenForTheDoorItReachedIsACredentialThereOnly(t *testing.T) {
+// A TOKEN IS ADDRESSED HERE BY WHAT THIS BINARY PUBLISHES, NEVER BY THE REQUEST.
+// The resources are the brand registry's API and MCP hosts and this deployment's
+// Domain, as the RFC 9728 metadata names them; every other resource is another
+// server's, the forge's and a developer's local MCP server among them.
+func TestOnlyAResourceThisBinaryPublishesIsACredentialHere(t *testing.T) {
 	t.Setenv("CLOUD_DOMAIN", "")
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -60,25 +65,92 @@ func TestATokenForTheDoorItReachedIsACredentialThereOnly(t *testing.T) {
 	}
 	jwks := jwksServer(t, &key.PublicKey)
 	v := newIdentityValidator(testIssuer, jwks.URL, 0)
-	mcp := signWith(t, key, tokenClaims("https://mcp.hanzo.ai/v1/mcp", "acme", "joe@acme.io", false, time.Now().Add(time.Hour)))
-	for origin, ok := range map[string]bool{
-		"https://mcp.hanzo.ai":         true,
-		"https://MCP.hanzo.ai":         true,
-		"https://api.hanzo.ai":         false,
-		"https://factory.hanzo.ai":     false,
-		"http://mcp.hanzo.ai":          false,
-		"https://mcp.hanzo.ai.example": false,
-		"":                             false,
+	for aud, ok := range map[string]bool{
+		"https://mcp.hanzo.ai/v1/mcp":        true,
+		"https://MCP.hanzo.ai/v1/mcp/":       true,
+		"https://api.hanzo.ai/v1/mcp":        true,
+		"https://mcp.hanzo.ai":               true,
+		"https://mcp.lux.network/v1/mcp":     true,
+		"https://factory.hanzo.ai":           false,
+		"https://factory.hanzo.ai/v1/mcp":    false,
+		"http://mcp.hanzo.ai/v1/mcp":         false,
+		"http://localhost:3000":              false,
+		"http://localhost:3000/v1/mcp":       false,
+		"https://mcp.hanzo.ai.example":       false,
+		"https://mcp.hanzo.ai/v1/mcp?x=1":    false,
+		"https://joe@mcp.hanzo.ai/v1/mcp":    false,
+		"https://mcp.hanzo.ai/v1/mcp/../git": false,
 	} {
-		if _, err := v.admitted(mcp, origin); (err == nil) != ok {
-			t.Errorf("reached %q: err = %v, want accepted = %v", origin, err, ok)
+		tok := signWith(t, key, tokenClaims(aud, "acme", "joe@acme.io", false, time.Now().Add(time.Hour)))
+		if _, err := v.validate(tok); (err == nil) != ok {
+			t.Errorf("aud %q: err = %v, want accepted = %v", aud, err, ok)
+		}
+		// Remembered or not, the answer is the same.
+		if _, err := v.admitted(tok); (err == nil) != ok {
+			t.Errorf("aud %q remembered: err = %v, want accepted = %v", aud, err, ok)
 		}
 	}
-	if _, err := v.admitted(mcp, "https://mcp.hanzo.ai"); err != nil {
+	// A deployment's own Domain is published as configured, in the clear only
+	// for a name of this machine.
+	t.Setenv("CLOUD_DOMAIN", "localhost:8000")
+	for aud, ok := range map[string]bool{
+		"http://localhost:8000/v1/mcp":  true,
+		"http://localhost:3000/v1/mcp":  false,
+		"https://localhost:8000/v1/mcp": false,
+	} {
+		tok := signWith(t, key, tokenClaims(aud, "acme", "joe@acme.io", false, time.Now().Add(time.Hour)))
+		if _, err := v.validate(tok); (err == nil) != ok {
+			t.Errorf("CLOUD_DOMAIN=localhost:8000, aud %q: err = %v, want accepted = %v", aud, err, ok)
+		}
+	}
+}
+
+// THE HOST HEADER CHOOSES NOTHING. A caller that reaches :8000 directly (a pod
+// on the host network, the NodePort, the Service) sends any Host it likes; a
+// forge token replayed with Host: factory.hanzo.ai, or a local MCP server's with
+// Host: localhost:3000, is still the other server's and reaches nobody here,
+// while a token for the published MCP resource is a credential on any host.
+func TestASpoofedHostMakesNoTokenACredential(t *testing.T) {
+	t.Setenv("CLOUD_DOMAIN", "")
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := v.admitted(mcp, "https://api.hanzo.ai"); err == nil {
-		t.Error("a token remembered verified on mcp.hanzo.ai was a credential on api.hanzo.ai")
+	app := zip.New(zip.Config{})
+	app.Use(SanitizeIdentity(newIdentityValidator(testIssuer, jwksServer(t, &key.PublicKey).URL, 0)))
+	app.Use(zip.Handler(func(c *zip.Ctx) error { return c.JSON(http.StatusOK, c.User()) }))
+	who := func(host, aud, scope string) string {
+		c := tokenClaims(aud, "hanzo", "", false, time.Now().Add(time.Hour))
+		c.Subject, c.Scope = "u-ci", scope
+		req := httptest.NewRequest(http.MethodGet, "/v1/whoami", nil)
+		req.Host = host
+		req.Header.Set("Authorization", "Bearer "+signWith(t, key, c))
+		res, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		var user string
+		if err := json.NewDecoder(res.Body).Decode(&user); err != nil {
+			t.Fatal(err)
+		}
+		return user
+	}
+	for _, tc := range []struct{ host, aud, scope string }{
+		{"factory.hanzo.ai", "https://factory.hanzo.ai", "openid"},
+		{"factory.hanzo.ai", "https://factory.hanzo.ai", "write:package"},
+		{"factory.hanzo.ai", "https://factory.hanzo.ai", "read:repository"},
+		{"localhost:3000", "http://localhost:3000/v1/mcp", "openid"},
+		{"git.hanzo.ai", "https://git.hanzo.ai", "openid"},
+	} {
+		if got := who(tc.host, tc.aud, tc.scope); got != "" {
+			t.Errorf("Host %s, aud %s, scope %q: reached the handler as %q, want nobody", tc.host, tc.aud, tc.scope, got)
+		}
+	}
+	for _, host := range []string{"mcp.hanzo.ai", "api.hanzo.ai", "factory.hanzo.ai", "10.0.0.5:8000"} {
+		if got := who(host, "https://mcp.hanzo.ai/v1/mcp", "openid"); got != "u-ci" {
+			t.Errorf("Host %s, the published MCP resource: reached the handler as %q, want u-ci", host, got)
+		}
 	}
 }
 
@@ -92,13 +164,68 @@ func TestIdentityScopesNeitherWidenNorNarrowAToken(t *testing.T) {
 		if isRepoReadScoped(bare) != isRepoReadScoped(with) {
 			t.Errorf("%q: read-only repository posture %v alone, %v beside openid", reach, isRepoReadScoped(bare), isRepoReadScoped(with))
 		}
-		if !slices.Equal(reachOf(bare.Scope).Reach(), reachOf(with.Scope).Reach()) {
-			t.Errorf("%q: reach %v alone, %v beside openid", reach, reachOf(bare.Scope).Reach(), reachOf(with.Scope).Reach())
+		b, berr := reachOf(bare.Scope)
+		w, werr := reachOf(with.Scope)
+		if berr != nil || werr != nil || !slices.Equal(b, w) {
+			t.Errorf("%q: reach %v (%v) alone, %v (%v) beside openid", reach, b, berr, w, werr)
 		}
 	}
 	for _, who := range []string{"", "openid", "openid profile email offline_access"} {
-		if g := reachOf(who); len(g) != 0 {
-			t.Errorf("%q reaches %v; a token naming only whom it is about is its principal", who, g)
+		if g, err := reachOf(who); err != nil || len(g) != 0 {
+			t.Errorf("%q reaches %v (%v); a token naming only whom it is about is its principal", who, g, err)
 		}
+	}
+}
+
+// AN UNKNOWN SCOPE IS NO CREDENTIAL HERE. A scope that is neither an identity
+// scope nor a reach this API grants (GrantKinds) cannot be honoured, and read as
+// nothing it would leave the grant empty, which is the whole principal. So the
+// token is refused, alone or beside a reach this API does grant, and the refusal
+// is not held against the address: IAM issued the token as it was asked.
+func TestAScopeThisAPIDoesNotGrantRefusesTheToken(t *testing.T) {
+	t.Setenv("CLOUD_DOMAIN", "")
+	for _, scope := range []string{"write:package", "write:admin", "all", "public-only", "write:repository",
+		"read:repository write:package", "openid write:package", "api", "read:", "publish", "spend:month:5", "rate:minute:60"} {
+		if g, err := reachOf(scope); !errors.Is(err, errScope) {
+			t.Errorf("scope %q: reach %v, err %v; want errScope", scope, g, err)
+		}
+		if repoReadOnlyScopes(scope) {
+			t.Errorf("scope %q reads as a read-only repository token", scope)
+		}
+	}
+	for scope, want := range map[string]string{
+		"read:repository read:package": "read:repository,read:package",
+		"read:user":                    "read:user",
+		"openid model:zen5":            "model:zen5",
+		"deploy:sync product:deploy":   "deploy:sync,product:deploy",
+	} {
+		if g, err := reachOf(scope); err != nil || g.String() != want {
+			t.Errorf("scope %q: reach %v, err %v; want %s", scope, g, err, want)
+		}
+	}
+
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := newIdentityValidator(testIssuer, jwksServer(t, &key.PublicKey).URL, 0)
+	c := tokenClaims("hanzo-ci", "hanzo", "", false, time.Now().Add(time.Hour))
+	c.Scope = "openid write:package"
+	tok := signWith(t, key, c)
+	if _, err := v.validate(tok); !errors.Is(err, errScope) {
+		t.Fatalf("a client-addressed token with scope write:package: err = %v, want errScope", err)
+	}
+	app := zip.New(zip.Config{})
+	app.Use(zip.Handler(func(z *zip.Ctx) error {
+		claims, refusal, strike := validatedPrincipal(z, v, "")
+		if claims != nil || refusal != nil || strike {
+			t.Errorf("unknown scope at the boundary: claims %v, refusal %v, strike %v; want anonymous, unrefused, no strike", claims, refusal, strike)
+		}
+		return nil
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/v1/whoami", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	if _, err := app.Test(req); err != nil {
+		t.Fatal(err)
 	}
 }

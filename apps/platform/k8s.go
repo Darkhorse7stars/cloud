@@ -875,7 +875,7 @@ func (k *k8sClient) launchBuildJobForTier(ctx context.Context, l lane, tier buil
 	if err != nil {
 		return "", fmt.Errorf("invalid build input: %w", err)
 	}
-	l = ownLane(l, org, cleanURL)
+	l = ownLane(ctx, l, org, cleanURL, cleanRef)
 	image = cleanImage
 	dockerfile := cleanDockerfile
 	if dockerfile == "" {
@@ -1524,14 +1524,17 @@ func laneOf(org string, staff bool) lane {
 	return customer
 }
 
-// ownLane is l for a build of repoURL charged to org: an estate build builds a
-// repository org itself holds, on a host that carries the estate's repositories
-// (estateSource) under a namespace org owns (repoOwnerInOrg). Its Dockerfile is
-// then written by those the org lets write it. Any other repository builds as a
-// customer's, whoever asked: staff of org building someone else's Dockerfile
-// hand it nothing of the estate's.
-func ownLane(l lane, org, repoURL string) lane {
-	if l == estate && estateSource(repoURL) && repoOwnerInOrg(repoURL, org) {
+// ownLane is l for a build of repoURL at ref charged to org: an estate build
+// builds a repository org itself holds, on a host that carries the estate's
+// repositories (estateSource) under a namespace org owns (repoOwnerInOrg), at a
+// ref that repository publishes from (refPublished). Its Dockerfile is then
+// written by those the org lets write it: a pull request's ref, an unprotected
+// branch, or a commit GitHub serves through the repository only because a fork
+// holds it, is written by whoever opened it. Any other build is a customer's,
+// whoever asked: staff of org building someone else's Dockerfile hand it nothing
+// of the estate's.
+func ownLane(ctx context.Context, l lane, org, repoURL, ref string) lane {
+	if l == estate && estateSource(repoURL) && repoOwnerInOrg(repoURL, org) && refPublished(ctx, org, repoURL, ref) {
 		return estate
 	}
 	return customer
@@ -2101,7 +2104,7 @@ func (k *k8sClient) launchTieredBuild(ctx context.Context, l lane, tier buildTie
 	if err != nil {
 		return "", fmt.Errorf("invalid build input: %w", err)
 	}
-	l = ownLane(l, org, cleanURL)
+	l = ownLane(ctx, l, org, cleanURL, cleanRef)
 	if target, err = validateTarget(target); err != nil {
 		return "", fmt.Errorf("invalid build input: %w", err)
 	}

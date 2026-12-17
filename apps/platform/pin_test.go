@@ -224,6 +224,13 @@ func serveGrant(t *testing.T, answer func(owner, repo string) (*client.GitHubGra
 			return answer(in.Owner, in.Repo)
 		},
 		zip.WithOperationID(client.IntegrationsGitHubGrant))
+	// Every ref is one its repository publishes from, so an estate build reached
+	// through this provider keeps its lane (ownLane).
+	cloud.Plane().Post("/integrations/github/ref",
+		func(ctx context.Context, in *client.GitHubRefIn) (*client.GitHubRef, error) {
+			return &client.GitHubRef{Trusted: true, Kind: "branch"}, nil
+		},
+		zip.WithOperationID(client.IntegrationsGitHubRef))
 	stop, err := cloud.ServePlane(providerpeer.App, nil)
 	if err != nil {
 		t.Fatalf("ServePlane(provider): %v", err)

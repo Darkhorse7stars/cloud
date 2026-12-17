@@ -59,7 +59,7 @@ func TestATokenSignedByATenantCertIsRefusedAtTheBoundary(t *testing.T) {
 	}
 
 	// The control: the same person, claims and audience, signed by the platform.
-	if _, err := v.validate(sign(platform, "cert-hanzo", testIssuer), ""); err != nil {
+	if _, err := v.validate(sign(platform, "cert-hanzo", testIssuer)); err != nil {
 		t.Fatalf("a platform-signed token was refused: %v", err)
 	}
 	probe(t, app, bearer(sign(platform, "cert-hanzo", testIssuer)))
@@ -73,7 +73,7 @@ func TestATokenSignedByATenantCertIsRefusedAtTheBoundary(t *testing.T) {
 		"a platform kid, signed by the tenant's key":                sign(tenant, "cert-hanzo", testIssuer),
 		"the tenant's issuer, a platform kid, the platform's key":   sign(platform, "cert-hanzo", tenantIssuer),
 	} {
-		if _, err := v.validate(tok, ""); err == nil {
+		if _, err := v.validate(tok); err == nil {
 			t.Errorf("SECURITY: %s verified at the boundary", name)
 		}
 		*got = captured{}
@@ -145,7 +145,7 @@ func TestBothPlatformIssuersAuthenticateAndATenantIssuerDoesNot(t *testing.T) {
 		"the new issuer, signed by a tenant key":                      sign(tenant, "cert-hanzo", "https://hanzo.ai"),
 		"the sibling issuer, signed by a tenant key":                  sign(tenant, "cert-hanzo", "https://hanzo.id"),
 	} {
-		if _, err := v.validate(tok, ""); err == nil {
+		if _, err := v.validate(tok); err == nil {
 			t.Errorf("SECURITY: %s verified at the boundary", name)
 		}
 		*got = captured{}

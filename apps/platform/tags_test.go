@@ -84,6 +84,7 @@ func decodeBuild(t *testing.T, body []byte) runnerBuildResp {
 }
 
 func TestTagsRideTheOneExport(t *testing.T) {
+	publishing(t)
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		k := fakeK8s()
 		app, store := runnerAppOn(t, k)
@@ -125,6 +126,7 @@ func TestTagsRideTheOneExport(t *testing.T) {
 }
 
 func TestAFanOutWritesItsTagsFromTheIndexAlone(t *testing.T) {
+	publishing(t)
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		k := fakeK8s()
 		app, store := runnerAppOn(t, k)
@@ -168,6 +170,7 @@ func TestAFanOutWritesItsTagsFromTheIndexAlone(t *testing.T) {
 }
 
 func TestBadTagsAreRefusedBeforeAnyJob(t *testing.T) {
+	publishing(t)
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		nine := []string{"t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9"}
 		for name, c := range map[string]struct {

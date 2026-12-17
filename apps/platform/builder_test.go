@@ -20,16 +20,19 @@ const mainSHA = "0123456789abcdef0123456789abcdef01234567"
 
 // withBuilder is a cluster where cloud's builder is declared with replicas and,
 // when ready is non-empty, a pod whose Ready condition is ready; and a GitHub
-// that trusts mainSHA in hanzo-inc/cloud and nothing else.
+// where every repository publishes from main and mainSHA, and nothing else.
 func withBuilder(t *testing.T, replicas int64, ready string) *k8sClient {
 	t.Helper()
 	self, fh := selfGitHost, forgeHost
 	selfGitHost, forgeHost = "hanzo.ai", "git.hanzo.ai"
 	t.Cleanup(func() { selfGitHost, forgeHost = self, fh })
 	t.Setenv("CLOUD_PLATFORM_BUILDERS", cloudRepo)
-	serveGitHubPeer(t, &githubPeer{trusted: func(owner, repo, ref string) string {
-		if owner == "hanzo-inc" && repo == "cloud" && ref == mainSHA {
-			return "branch"
+	serveGitHubPeer(t, &githubPeer{trusted: func(_, _, ref string) string {
+		switch ref {
+		case mainSHA:
+			return "commit"
+		case "main":
+			return "default"
 		}
 		return ""
 	}})
@@ -159,7 +162,6 @@ func TestOnlyTheReleaseShapeReachesABuilder(t *testing.T) {
 			args                           map[string]string
 			platforms                      []string
 		}{
-			{"a commit GitHub does not trust", "True", cloudRepo, other, "", nil, []string{"linux/amd64"}},
 			{"a branch name", "True", cloudRepo, "main", "", nil, []string{"linux/amd64"}},
 			{"a target", "True", cloudRepo, mainSHA, "dev", nil, []string{"linux/amd64"}},
 			{"a build-arg", "True", cloudRepo, mainSHA, "", map[string]string{"BASE": base}, []string{"linux/amd64"}},
@@ -172,6 +174,14 @@ func TestOnlyTheReleaseShapeReachesABuilder(t *testing.T) {
 			_, _, ctr := cloudBuild(t, withBuilder(t, 1, c.ready), estate, c.repo, c.ref, c.target, c.args, c.platforms...)
 			if cmd := argv(ctr); !strings.HasPrefix(cmd, "buildctl-daemonless.sh build") {
 				t.Errorf("%s reached the builder: %s", c.what, cmd)
+			}
+		}
+		// A commit GitHub does not trust is not the estate's to build (ownLane): it
+		// builds as a customer's, and none of its containers is the builder's client.
+		_, pod, _ := cloudBuild(t, withBuilder(t, 1, "True"), estate, cloudRepo, other, "", nil, "linux/amd64")
+		for _, c := range pod["containers"].([]any) {
+			if cmd := argv(c.(map[string]any)); strings.HasPrefix(cmd, "/bin/sh -c ") {
+				t.Errorf("a commit GitHub does not trust reached the builder: %s", cmd)
 			}
 		}
 	})

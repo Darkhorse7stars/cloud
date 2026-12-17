@@ -84,6 +84,7 @@ func jobExists(k *k8sClient, name string) bool {
 // that never started is deleted and the slot comes back; the half that finished
 // is left for its TTL.
 func TestAStuckBuildGivesBackItsSlot(t *testing.T) {
+	publishing(t)
 	ctx := context.Background()
 	k := fakeK8s()
 	both := []string{"linux/amd64", "linux/arm64"}

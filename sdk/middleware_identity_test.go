@@ -577,7 +577,7 @@ func TestIdentityValidator(t *testing.T) {
 	future := time.Now().Add(time.Hour)
 
 	t.Run("valid token", func(t *testing.T) {
-		c, err := v.validate(signWith(t, key, tokenClaims("hanzo-console", "admin", "z@hanzo.ai", true, future)), "")
+		c, err := v.validate(signWith(t, key, tokenClaims("hanzo-console", "admin", "z@hanzo.ai", true, future)))
 		if err != nil {
 			t.Fatalf("validate: %v", err)
 		}
@@ -588,19 +588,19 @@ func TestIdentityValidator(t *testing.T) {
 	t.Run("wrong issuer rejected", func(t *testing.T) {
 		c := tokenClaims("hanzo-console", "admin", "", true, future)
 		c.Issuer = "https://evil.iam"
-		if _, err := v.validate(signWith(t, key, c), ""); err == nil {
+		if _, err := v.validate(signWith(t, key, c)); err == nil {
 			t.Fatal("wrong issuer must be rejected")
 		}
 	})
 	t.Run("missing issuer rejected", func(t *testing.T) {
 		c := tokenClaims("hanzo-console", "admin", "", true, future)
 		c.Issuer = ""
-		if _, err := v.validate(signWith(t, key, c), ""); err == nil {
+		if _, err := v.validate(signWith(t, key, c)); err == nil {
 			t.Fatal("missing issuer must be rejected")
 		}
 	})
 	t.Run("expired rejected", func(t *testing.T) {
-		if _, err := v.validate(signWith(t, key, tokenClaims("hanzo-console", "admin", "", true, time.Now().Add(-time.Hour))), ""); err == nil {
+		if _, err := v.validate(signWith(t, key, tokenClaims("hanzo-console", "admin", "", true, time.Now().Add(-time.Hour)))); err == nil {
 			t.Fatal("expired token must be rejected")
 		}
 	})
@@ -609,12 +609,12 @@ func TestIdentityValidator(t *testing.T) {
 		// expire. We reject it explicitly.
 		c := tokenClaims("hanzo-console", "admin", "", true, future)
 		c.ExpiresAt = nil
-		if _, err := v.validate(signWith(t, key, c), ""); err == nil {
+		if _, err := v.validate(signWith(t, key, c)); err == nil {
 			t.Fatal("token without exp must be rejected")
 		}
 	})
 	t.Run("bad signature rejected", func(t *testing.T) {
-		if _, err := v.validate(signWith(t, other, tokenClaims("hanzo-console", "admin", "", true, future)), ""); err == nil {
+		if _, err := v.validate(signWith(t, other, tokenClaims("hanzo-console", "admin", "", true, future))); err == nil {
 			t.Fatal("token signed by an unknown key must be rejected")
 		}
 	})

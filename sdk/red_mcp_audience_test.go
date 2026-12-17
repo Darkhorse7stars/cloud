@@ -23,7 +23,7 @@ func TestRedTheMCPDoorAcceptsTheTokenItsMetadataAsksFor(t *testing.T) {
 	v := newIdentityValidator(testIssuer, jwks.URL, 0)
 	for _, aud := range []string{"https://mcp.hanzo.ai/v1/mcp", "https://api.hanzo.ai/v1/mcp"} {
 		c := tokenClaims(aud, "acme", "joe@acme.io", false, time.Now().Add(time.Hour))
-		if _, err := v.validate(signWith(t, key, c), "https://mcp.hanzo.ai"); err != nil { // the request reached mcp.hanzo.ai
+		if _, err := v.validate(signWith(t, key, c)); err != nil { // Blue r4: no request origin; the published set holds it
 			t.Errorf("aud %q (the resource cloud's own metadata names): refused: %v", aud, err)
 		}
 	}

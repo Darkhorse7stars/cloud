@@ -20,6 +20,7 @@ import (
 //  3. the output image ref is forced server-side, so a client `--output`
 //     override cannot push to another tenant's repository.
 func TestRED_CommandInjectionBlocked(t *testing.T) {
+	publishing(t)
 	// (0) Legitimate build renders EXEC-FORM argv, not `sh -c`.
 	k := fakeK8s()
 	good := mkApp("lux", "proj_x", "api")
@@ -96,6 +97,7 @@ func TestRED_CommandInjectionBlocked(t *testing.T) {
 // argv is exactly the server-computed ref (buildImageRef from the validated
 // tenant) — a client cannot influence where the build pushes.
 func TestRED_ForcedImageRefServerSide(t *testing.T) {
+	publishing(t)
 	k := fakeK8s()
 	a := mkApp("lux", "proj_x", "api")
 	a.Source = "git"

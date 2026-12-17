@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/internal/remote"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/principal"
@@ -424,17 +425,25 @@ func repoOwnerInOrg(repoURL, org string) bool {
 // only credential that still reached this endpoint from a pipeline was the fabric's
 // shared token, which names no org and is therefore wider than any single build.
 // ciOf reports whether the caller, acting in org (runnerOrg), is org's own CI:
-// the application `<org>-ci` acting as itself, whose user id the boundary mints
-// as `app:<owner>/<org>-ci`. Its token is obtained with that application's
-// credential, held by org's pipelines alone; an org admin, a SuperAdmin and
-// every other application of org are not it. It reads the accessors runnerOrg
-// reads, for the same reason.
+// the application IAM keeps as admin/<org>-ci, acting as itself. That is its
+// IAM id, <owner>/<name>, and the boundary mints its user id as
+// app:admin/<org>-ci. The owner is the reserved org (authz.AdminOrg), where
+// only the platform registers an application; an application an org registers
+// for itself under its own name is another application whatever it is called,
+// the rule IAM applies to its own capabilities (a reserved signing owner). Its
+// token is obtained with that application's credential, held by org's
+// pipelines alone. An org admin, a SuperAdmin, every other application of org,
+// and an operator impersonating the CI application are not it. It reads the
+// accessors runnerOrg reads, for the same reason, and the impersonation the
+// boundary attested.
 func ciOf(c *zip.Ctx, org string) bool {
 	if !principal.IsApp(c) {
 		return false
 	}
-	_, name, ok := strings.Cut(strings.TrimPrefix(c.User(), "app:"), "/")
-	return ok && name == org+"-ci"
+	if _, acted := principal.Impersonated(c); acted {
+		return false
+	}
+	return c.User() == "app:"+authz.AdminOrg+"/"+org+"-ci"
 }
 
 func runnerOrg(c *zip.Ctx) string {
@@ -515,9 +524,10 @@ func build(s *cloud.Service[state], ctx context.Context, l lane, org string, req
 
 	req.Repo = strings.TrimSpace(req.Repo)
 	req.Image = strings.TrimSpace(req.Image)
-	// An estate build builds a repository org holds; any other builds as a
-	// customer's (ownLane), recorded and charged as one.
-	l = ownLane(l, org, req.Repo)
+	ref := cmp.Or(strings.TrimSpace(req.SHA), strings.TrimSpace(req.Ref), strings.TrimSpace(req.Branch), "main")
+	// An estate build builds a repository org holds at a ref it publishes from;
+	// any other builds as a customer's (ownLane), recorded and charged as one.
+	l = ownLane(ctx, l, org, req.Repo, ref)
 
 	// EVERY BUILD HERE IS A TENANT'S BUILD, and the allowlist below is what bounds
 	// it: an ordinary build publishes ONE tenant's artifact into the namespace that
@@ -529,7 +539,6 @@ func build(s *cloud.Service[state], ctx context.Context, l lane, org string, req
 	// .hanzo/workflows/cicd.yml, beside the commit it is numbering. A second
 	// allocator reading the same registry cannot reserve anything the first one
 	// honours, so there is one.
-	ref := cmp.Or(strings.TrimSpace(req.SHA), strings.TrimSpace(req.Ref), strings.TrimSpace(req.Branch), "main")
 	if len(req.Binaries) > 0 {
 		return runnerArtifactBuild(s, ctx, l, req, ref, org)
 	}

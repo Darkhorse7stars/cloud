@@ -169,18 +169,21 @@ func builders() []string {
 	return strings.FieldsFunc(env.Or("CLOUD_PLATFORM_BUILDERS", ""), func(r rune) bool { return r == ',' || r == ' ' })
 }
 
-// refTrusted reports whether ref is a commit the repository's maintainers
-// published: a full SHA, on a host that holds the estate's repositories under
-// their own path (mirrored), which GitHub — the home both spellings mirror —
-// says its default branch, a protected branch or a tag contains. It is asked of
-// GitHub through the platform App's installation (githubTrusts), and every doubt
-// is a no.
+// refTrusted reports whether ref is a full SHA, on a host that holds the
+// estate's repositories under their own path (mirrored), that the repository
+// publishes from (refPublished).
 func refTrusted(ctx context.Context, org, repoURL, ref string) bool {
-	if !env.IsCommit(ref) || !mirrored(gitHost("https://"+repoKey(repoURL))) {
-		return false
-	}
+	return env.IsCommit(ref) && mirrored(gitHost("https://"+repoKey(repoURL))) && refPublished(ctx, org, repoURL, ref)
+}
+
+// refPublished reports whether ref is one the maintainers of repoURL publish
+// from: its default branch, a protected branch, a tag, or a full commit one of
+// those contains. GitHub answers, the home both spellings of an estate
+// repository mirror, through the platform App's installation (githubTrusts),
+// and every doubt is a no.
+func refPublished(ctx context.Context, org, repoURL, ref string) bool {
 	owner, name, ok := strings.Cut(repoSlug("https://"+repoKey(repoURL)), "/")
-	return ok && githubTrusts(ctx, org, owner, name, ref)
+	return ok && strings.TrimSpace(ref) != "" && githubTrusts(ctx, org, owner, name, ref)
 }
 
 // wakeBuilder stamps builder's Deployment as used, makes it run one pod, and

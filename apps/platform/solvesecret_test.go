@@ -177,6 +177,7 @@ func TestCustomerDeclareBuildIsHandedNoFabricCredential(t *testing.T) {
 // ride an export the customer solve does not make. Both are refused before a
 // Job exists, and both stay the estate's.
 func TestACustomerBuildPublishesOneImage(t *testing.T) {
+	publishing(t)
 	k := fakeK8s()
 	ctx := context.Background()
 	image := k.buildImageRef("acme", "app", "v1")
@@ -248,6 +249,7 @@ func TestACaseVariantOfAnEstateOrgIsACustomer(t *testing.T) {
 // An estate build keeps what it had: the package-registry credential on every
 // build, and the forge's git credential when its context is the forge.
 func TestEstateBuildIsHandedTheFabricCredentials(t *testing.T) {
+	publishing(t)
 	self, fh := selfGitHost, forgeHost
 	selfGitHost, forgeHost = "hanzo.ai", "git.hanzo.ai"
 	t.Cleanup(func() { selfGitHost, forgeHost = self, fh })
@@ -299,6 +301,7 @@ func TestTheIndexJobIsHandedNoFabricCredential(t *testing.T) {
 // daemon's /proc. A customer's build Job carries neither AWS key; an estate build
 // keeps them, for the layer cache.
 func TestTheObjectStoreAdminKeyIsEstateOnly(t *testing.T) {
+	publishing(t)
 	k := fakeK8s()
 
 	name, err := k.launchBuildJob(context.Background(), customer, "acme",
