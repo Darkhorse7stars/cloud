@@ -332,11 +332,12 @@ func TestDataroomEndToEndFlow(t *testing.T) {
 			t.Fatalf("authenticated viewer want 5 hierarchical folders, got %d (%v)", len(authFolders), authFolders)
 		}
 
-		// Verify view-only enforcement: inline PDF viewing succeeds with exact bytes, ?download=1 is 403.
+		// Verify view-only enforcement: inline PDF viewing succeeds with the reader's own
+		// stamped copy (the link is watermarked), never the stored bytes; ?download=1 is 403.
 		code, viewedPDF := req(t, app, http.MethodGet,
 			"/v1/dataroom/view/"+linkID+"/document/"+seeds[0].id+"/file?viewId="+viewID, "", "", nil)
-		if code != http.StatusOK || !bytes.Equal(viewedPDF, seeds[0].pdf) {
-			t.Fatalf("inline view Deck.pdf: code=%d len=%d want 200 len=%d", code, len(viewedPDF), len(seeds[0].pdf))
+		if code != http.StatusOK || bytes.Equal(viewedPDF, seeds[0].pdf) || !bytes.HasPrefix(viewedPDF, []byte("%PDF")) {
+			t.Fatalf("inline view Deck.pdf: code=%d len=%d, want 200 and a stamped PDF other than the stored %d bytes", code, len(viewedPDF), len(seeds[0].pdf))
 		}
 		if code, _ := req(t, app, http.MethodGet,
 			"/v1/dataroom/view/"+linkID+"/document/"+seeds[0].id+"/file?viewId="+viewID+"&download=1", "", "", nil); code != http.StatusForbidden {

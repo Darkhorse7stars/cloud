@@ -375,9 +375,12 @@ func init() {
 			"link. Bytes that cannot be fetched from object storage are 502.\n\n"+
 			"`?download=1` additionally requires the link's `allowDownload` and is 403 when the "+
 			"owner did not permit it, and when it is allowed the file comes as an attachment "+
-			"named for the document. Read that flag precisely: it gates the DOWNLOAD intent, not "+
-			"access to the bytes — without the parameter an authorised visitor is served the file "+
-			"for in-place viewing whether or not downloads are allowed.\n\n"+
+			"named for the document. Without the parameter an authorised visitor is served the file "+
+			"for in-place viewing, and the link's terms decide which bytes: where downloads are "+
+			"not allowed a file that can only be downloaded (anything but a PDF or a picture) is "+
+			"403, and where the watermark is on a PDF is served stamped with the reader's address, "+
+			"the date and the link, for every read and every range of it — the stored bytes never "+
+			"leave — and a file that cannot carry a stamp is 403.\n\n"+
 			"The stream is range-safe, which is what a PDF viewer needs: every answer says "+
 			"`Accept-Ranges: bytes`, a single `Range: bytes=…` is answered 206 with its "+
 			"`Content-Range`, a range that starts past the end is 416, and a malformed or "+
@@ -590,6 +593,11 @@ func streamFile(s *cloud.Service[state], c *zip.Ctx, resp *goja.Response) error 
 	var f struct {
 		FileKey string `json:"fileKey"`
 		Name    string `json:"name"`
+		// NoDownload and Watermark are the viewer link's terms, set only on a read through
+		// one: nothing that can only be downloaded is served where downloads are not
+		// allowed, and a watermark is stamped into the PDF before a byte of it leaves.
+		NoDownload bool   `json:"noDownload"`
+		Watermark  string `json:"watermark"`
 	}
 	if err := json.Unmarshal(resp.Body, &f); err != nil || f.FileKey == "" {
 		return zip.Errorf(http.StatusInternalServerError, "malformed file reference")
@@ -601,15 +609,31 @@ func streamFile(s *cloud.Service[state], c *zip.Ctx, resp *goja.Response) error 
 	}
 	c.SetHeader("X-Content-Type-Options", "nosniff")
 	c.SetHeader("Accept-Ranges", "bytes")
+	kind := magic.Type(data)
+	if kind == "" {
+		kind = "application/octet-stream"
+	}
+	if f.NoDownload && kind == "application/octet-stream" {
+		c.SetHeader("Content-Type", "application/json")
+		return c.Bytes(http.StatusForbidden, []byte(`{"error":"this link does not allow downloads, and this file can only be downloaded"}`))
+	}
+	if f.Watermark != "" {
+		if kind != "application/pdf" {
+			c.SetHeader("Content-Type", "application/json")
+			return c.Bytes(http.StatusForbidden, []byte(`{"error":"this link is watermarked, and this file cannot carry a watermark"}`))
+		}
+		marked, err := stampedCopyOf(data, f.Watermark)
+		if err != nil {
+			s.Log.Error("dataroom watermark failed", "key", f.FileKey, "err", err)
+			return zip.Errorf(http.StatusBadGateway, "the document could not be watermarked")
+		}
+		data = marked // a ranged read slices the stamped copy, never the stored bytes
+	}
 	from, to, ranged, satisfiable := byteRange(c.Header("Range"), c.Header("If-Range"), len(data))
 	if !satisfiable {
 		c.SetHeader("Content-Range", "bytes */"+strconv.Itoa(len(data)))
 		c.SetHeader("Content-Type", "application/json")
 		return c.Bytes(http.StatusRequestedRangeNotSatisfiable, []byte(`{"error":"range not satisfiable"}`))
-	}
-	kind := magic.Type(data)
-	if kind == "" {
-		kind = "application/octet-stream"
 	}
 	c.SetHeader("Content-Type", kind)
 	if kind == "application/octet-stream" || wantsDownload(c.Query("download")) {
