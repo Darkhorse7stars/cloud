@@ -31,6 +31,7 @@ import (
 // token unless held is false (an IAM as() token).
 func mountAs(t *testing.T, kind principal.Kind, held ...bool) *zip.App {
 	t.Helper()
+	admitHosts(t, "127.0.0.1")
 	app := zip.New(zip.Config{Logger: luxlog.New("test")})
 	app.Use(zip.H(func(c *zip.Ctx) error {
 		if u := c.Header("X-User-Id"); u != "" {

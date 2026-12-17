@@ -467,9 +467,11 @@ func writer(ctx context.Context, org string, k *link) (gitCred, func(), error) {
 // credential, and answers with what the host answered. Nothing lands here.
 //
 // A forge that answers a person 401 has no account bound to their IAM subject:
-// one is made for the verified address IAM holds ([enlist]) and the request is
-// sent once more. The account is seated in no team, so the forge's ACL decides
-// that second answer from the teams the repository's owners placed them in.
+// when the request arrived on that person's own token (principal.Signed), one is
+// made for the verified address IAM holds ([enlist]) and the request is sent
+// once more; any other caller gets the forge's refusal. The account is seated in
+// no team, so the forge's ACL decides that second answer from the teams the
+// repository's owners placed them in.
 func relay(ctx context.Context, c *zip.Ctx, org string, k *link, method, path string, body []byte) error {
 	u, err := url.Parse(k.CloneURL)
 	if err != nil || u.Scheme != "https" {
@@ -514,16 +516,8 @@ func relay(ctx context.Context, c *zip.Ctx, org string, k *link, method, path st
 	}
 
 	if resp.StatusCode == http.StatusUnauthorized && k.Provider == "forge" {
-		var sub string
-		if p, ok := principal.Minted(c); ok && p.Kind == principal.Person && p.Stable && p.Subject != "" {
-			sub = p.Subject
-		} else if s, err := seated(ctx); err == nil && s != "" {
-			sub = s
-		} else if u := c.User(); u != "" {
-			sub = u
-		}
-		if sub != "" {
-			if err := enlist(ctx, sub); err != nil {
+		if p, ok := principal.Signed(c); ok {
+			if err := enlist(ctx, p.Subject); err != nil {
 				return err
 			}
 			if resp, out, err = send(); err != nil {

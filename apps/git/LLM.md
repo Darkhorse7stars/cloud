@@ -669,7 +669,9 @@ cloud relays the caller's own bearer (`bearerOf`: `cloud.CallerBearer`). What
 that needs and does not have: a person who never signed in to the forge has no
 linked account there, so their token resolves to nobody and the push is 401;
 an API key is no person's sign-in and is refused before anything is sent. On
-that 401 `relay` makes the account bound to their IAM subject (`enlist` →
+that 401 `relay` takes the subject from `principal.Signed` only (a person's
+own token; an as() token, a key or an unattested request makes nothing) and makes
+the account bound to it (`enlist` →
 `forge.Client.Provision`, never an account bound to another sign-in) with the
 address IAM holds verified (`verified`; none is 403, and no other address is
 written), seats it in no team, and sends once more. Org membership grants
@@ -677,7 +679,8 @@ nothing on the forge — every self sign-up is a member of hanzo
 (`account.SignupOrg`) — so read and write come solely from a team the
 repository's owners placed the person in
 (`TestA401PushLinksThePusherAndSeatsThemNowhere`,
-`TestAnUnverifiedAddressMakesNoForgeAccount`).
+`TestAnUnverifiedAddressMakesNoForgeAccount`,
+`TestOnlyAPersonsOwnTokenMakesAForgeAccount`).
 `POST /v1/git/repos/:name/home` (org admins) moves a repository whose history is
 here to the forge: `forge.Client.Receive` makes it empty in the org's namespace,
 every branch and tag is pushed while nothing protects it, the forge's refs are

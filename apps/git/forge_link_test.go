@@ -23,6 +23,7 @@ import (
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/internal/sqltest"
+	"hanzo.ai/cloud/sdk/principal"
 	"zap-proto.io/zip"
 )
 
@@ -174,7 +175,7 @@ func TestAPushToAForgeLinkGoesAsThePusher(t *testing.T) {
 // identity from their IAM subject and verified email, and retries the push once.
 func TestAPushToAForgeLinkAutoProvisionsOn401(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		app := mountApp(t)
+		app := mountAs(t, principal.Person)
 		base := liveServer(t, app)
 		h, api := serveForge(t)
 		src, _ := h.repo(t, "acme", "app", "# app\n", false)
@@ -382,7 +383,7 @@ func (f *forgeACL) seats(login string) map[string]*aclTeam {
 // the same push is 200 and lands.
 func TestA401PushLinksThePusherAndSeatsThemNowhere(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		h, acl, url := hanzoPush(t, true)
+		h, acl, url := hanzoPush(t, mountAs(t, principal.Person), true)
 		bearer := []string{"-c", "http.extraHeader=Authorization: Bearer dave-iam"}
 
 		work := filepath.Join(t.TempDir(), "work")
@@ -431,7 +432,7 @@ func TestA401PushLinksThePusherAndSeatsThemNowhere(t *testing.T) {
 // is refused with the reason, and the forge is asked to make nobody.
 func TestAnUnverifiedAddressMakesNoForgeAccount(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		_, acl, url := hanzoPush(t, false)
+		_, acl, url := hanzoPush(t, mountAs(t, principal.Person), false)
 		code, body := advertise(t, url)
 		acl.mu.Lock()
 		made := len(acl.accounts)
@@ -445,12 +446,39 @@ func TestAnUnverifiedAddressMakesNoForgeAccount(t *testing.T) {
 	})
 }
 
-// hanzoPush links hanzo's `app` to hanzoai/app on a forge whose ACL is acl, with
-// dave's bearer resolving to his subject and IAM holding his address, proved
-// when verified is set. It answers the host, the ACL and the clone address.
-func hanzoPush(t *testing.T, verified bool) (*hostServer, *forgeACL, string) {
+// ONLY A PERSON'S OWN TOKEN MAKES A FORGE ACCOUNT. A request no boundary
+// attested, an IAM as() token held by someone acting for dave, and an API key
+// all state dave, and the forge's 401 to each makes no account: the push is
+// refused 403.
+func TestOnlyAPersonsOwnTokenMakesAForgeAccount(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		for name, mount := range map[string]func(*testing.T) *zip.App{
+			"unattested": mountApp,
+			"acting":     func(t *testing.T) *zip.App { return mountAs(t, principal.Person, false) },
+			"key":        func(t *testing.T) *zip.App { return mountAs(t, principal.Key) },
+		} {
+			t.Run(name, func(t *testing.T) {
+				_, acl, url := hanzoPush(t, mount(t), true)
+				code, body := advertise(t, url)
+				acl.mu.Lock()
+				made := len(acl.accounts)
+				acl.mu.Unlock()
+				if made != 0 {
+					t.Fatalf("%d accounts were made for a caller holding no token of their own", made)
+				}
+				if code != http.StatusForbidden {
+					t.Fatalf("push answered %d %q, want 403", code, body)
+				}
+			})
+		}
+	})
+}
+
+// hanzoPush links hanzo's `app` on app to hanzoai/app on a forge whose ACL is
+// acl, with dave's bearer resolving to his subject and IAM holding his address,
+// proved when verified is set. It answers the host, the ACL and the clone address.
+func hanzoPush(t *testing.T, app *zip.App, verified bool) (*hostServer, *forgeACL, string) {
 	t.Helper()
-	app := mountApp(t)
 	base := liveServer(t, app)
 	h, api := serveForge(t)
 	src, _ := h.repo(t, "hanzoai", "app", "# app\n", true)
