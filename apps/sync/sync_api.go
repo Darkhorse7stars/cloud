@@ -158,6 +158,12 @@ type syncView struct {
 	// stands. Absent for an account link, and absent when the forge could not be
 	// read — an unread forge is not reported as a healthy one.
 	Native *nativeView `json:"native,omitempty"`
+	// Refused is why the engine would not reach one of the link's endpoints the
+	// last time it tried, as "source: " or "target: " and one of a fixed set of
+	// reasons — a locator naming another host, a namespace that is not the
+	// org's — so the link moves nothing until it is fixed. Absent once a
+	// reconcile reaches both.
+	Refused string `json:"refused,omitempty"`
 }
 
 // nativeView is a repo link's copy on the forge.
@@ -194,7 +200,7 @@ func syncToView(v Sync) syncView {
 		Target:    endpointView{Connector: v.Target.Connector, Provider: v.Target.Provider, Locator: v.Target.Locator},
 		Direction: v.Direction, Trigger: v.Trigger, Actor: v.Actor,
 		CreatedAt: text.Unix(v.CreatedAt), UpdatedAt: text.Unix(v.UpdatedAt),
-		Scope: scope,
+		Scope: scope, Refused: v.Refused,
 	}
 }
 

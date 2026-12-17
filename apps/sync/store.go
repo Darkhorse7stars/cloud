@@ -67,7 +67,8 @@ type Sync struct {
 	Cursor    string // engine state: JSON map[position]fingerprint (git: branch→sha)
 	Actor     string // the identity a reconcile writes AS — the loop-guard identity
 	CreatedAt int64
-	UpdatedAt int64 // bumped on every reconcile — the last-synced time
+	UpdatedAt int64  // bumped on every reconcile — the last-synced time
+	Refused   string // why the engine last would not reach an endpoint; "" once it does
 }
 
 type store struct{ db *sql.DB }
@@ -98,8 +99,21 @@ func (s *store) migrate() error {
 				return err
 			}
 		}
-		_, err := tx.ExecContext(ctx, ddl)
-		return err
+		if _, err := tx.ExecContext(ctx, ddl); err != nil {
+			return err
+		}
+		// A sync row from before the column says nothing was refused, which is
+		// what '' means.
+		has, err := d.HasColumn(ctx, tx, "sync", "refused")
+		if err != nil {
+			return fmt.Errorf("read sync columns: %w", err)
+		}
+		if !has {
+			if _, err := tx.ExecContext(ctx, `ALTER TABLE sync ADD COLUMN refused TEXT NOT NULL DEFAULT ''`); err != nil {
+				return fmt.Errorf("add sync.refused: %w", err)
+			}
+		}
+		return nil
 	}); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
@@ -122,7 +136,8 @@ CREATE TABLE IF NOT EXISTS sync (
   cursor           TEXT NOT NULL DEFAULT '',
   actor            TEXT NOT NULL DEFAULT '',
   created_at       BIGINT NOT NULL,
-  updated_at       BIGINT NOT NULL
+  updated_at       BIGINT NOT NULL,
+  refused          TEXT NOT NULL DEFAULT ''
 );
 -- One sync per (org, kind, source, target): a re-sync updates in place.
 CREATE UNIQUE INDEX IF NOT EXISTS ux_sync ON sync(org, kind, source_locator, target_locator);
@@ -210,27 +225,28 @@ func dropPreAccount(ctx context.Context, d dialect.Dialect, tx *sql.Tx, table st
 
 func (s *store) Close() error { return s.db.Close() }
 
-const syncCols = `id,org,kind,source_connector,source_provider,source_locator,target_connector,target_provider,target_locator,direction,trigger,cursor,actor,created_at,updated_at`
+const syncCols = `id,org,kind,source_connector,source_provider,source_locator,target_connector,target_provider,target_locator,direction,trigger,cursor,actor,created_at,updated_at,refused`
 
 func scanSync(sc interface{ Scan(...any) error }) (Sync, error) {
 	var v Sync
 	err := sc.Scan(&v.ID, &v.Org, &v.Kind,
 		&v.Source.Connector, &v.Source.Provider, &v.Source.Locator,
 		&v.Target.Connector, &v.Target.Provider, &v.Target.Locator,
-		&v.Direction, &v.Trigger, &v.Cursor, &v.Actor, &v.CreatedAt, &v.UpdatedAt)
+		&v.Direction, &v.Trigger, &v.Cursor, &v.Actor, &v.CreatedAt, &v.UpdatedAt, &v.Refused)
 	return v, err
 }
 
 // Upsert inserts a sync, or updates the mutable fields of the existing row for the
-// same (org, kind, source, target) in place — the id, cursor, and created_at are
-// preserved so a re-sync never orphans a row or loses cursor state.
+// same (org, kind, source, target) in place — the id, cursor, created_at and
+// refusal are preserved so a re-sync never orphans a row or loses cursor state,
+// and a refusal stands until a reconcile reaches both endpoints.
 func (s *store) Upsert(ctx context.Context, v Sync) error {
 	if err := dialect.Text(v.ID, v.Org, v.Kind, v.Source.Connector, v.Source.Provider, v.Source.Locator,
-		v.Target.Connector, v.Target.Provider, v.Target.Locator, v.Direction, v.Trigger, v.Cursor, v.Actor); err != nil {
+		v.Target.Connector, v.Target.Provider, v.Target.Locator, v.Direction, v.Trigger, v.Cursor, v.Actor, v.Refused); err != nil {
 		return fmt.Errorf("upsert sync: %w", err)
 	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO sync (`+syncCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+		`INSERT INTO sync (`+syncCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 		 ON CONFLICT(org,kind,source_locator,target_locator) DO UPDATE SET
 		   source_connector=excluded.source_connector, source_provider=excluded.source_provider,
 		   target_connector=excluded.target_connector, target_provider=excluded.target_provider,
@@ -239,7 +255,7 @@ func (s *store) Upsert(ctx context.Context, v Sync) error {
 		v.ID, v.Org, v.Kind,
 		v.Source.Connector, v.Source.Provider, v.Source.Locator,
 		v.Target.Connector, v.Target.Provider, v.Target.Locator,
-		v.Direction, v.Trigger, v.Cursor, v.Actor, v.CreatedAt, v.UpdatedAt)
+		v.Direction, v.Trigger, v.Cursor, v.Actor, v.CreatedAt, v.UpdatedAt, v.Refused)
 	if err != nil {
 		return fmt.Errorf("upsert sync: %w", err)
 	}
@@ -342,6 +358,20 @@ func (s *store) SetCursor(ctx context.Context, org, id, cursor string, at int64)
 		`UPDATE sync SET cursor=$1, updated_at=$2 WHERE org=$3 AND id=$4`, cursor, at, org, id)
 	if err != nil {
 		return fmt.Errorf("set cursor: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errNotFound
+	}
+	return nil
+}
+
+// SetRefused records why the engine would not reach one of the sync's endpoints
+// ([refusal]'s words), or clears it with "". UpdatedAt stays the last time it
+// synced.
+func (s *store) SetRefused(ctx context.Context, org, id, reason string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE sync SET refused=$1 WHERE org=$2 AND id=$3`, reason, org, id)
+	if err != nil {
+		return fmt.Errorf("set refused: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return errNotFound

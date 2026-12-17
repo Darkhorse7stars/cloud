@@ -3,15 +3,17 @@ package cloud
 import "testing"
 
 // A push is ours when the login is empty, carries GitHub's App suffix in any
-// case, or is one of the forge accounts that write on the estate's behalf.
-// Anything else is a person, including a name that merely starts like ours.
+// case, or is the forge account that writes on the estate's behalf. Anything else
+// is a person, including a name that merely starts like ours and hanzo-sync,
+// which no longer exists and whose name anyone may now hold.
 func TestIsBotActor(t *testing.T) {
 	for login, want := range map[string]bool{
 		"":                 true,
 		"  ":               true,
 		"hanzo-actions":    true,
-		"hanzo-sync":       true,
-		"Hanzo-Sync":       true,
+		"Hanzo-Actions":    true,
+		"hanzo-sync":       false,
+		"Hanzo-Sync":       false,
 		"renovate[BOT]":    true,
 		"hanzo-cloud[bot]": true,
 		"zeekay":           false,

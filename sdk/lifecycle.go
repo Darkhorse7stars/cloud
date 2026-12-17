@@ -33,10 +33,9 @@ type GitPushEvent struct {
 // person. Every inbound push transport asks this BEFORE firing OnGitPush: our own
 // release and mirror automation push AS these identities, so without the guard a
 // release's own commit triggers the next release, forever. The two wires we ingest
-// spell a bot differently — GitHub suffixes App-authored logins with "[bot]", our
-// forge attributes workflow-made pushes to its Actions system user, and the sync
-// plane advances mirrors as its own forge account — so the ONE predicate knows all
-// three.
+// spell a bot differently — GitHub suffixes App-authored logins with "[bot]", and
+// our forge attributes workflow-made pushes to its Actions system user — so the
+// ONE predicate knows both.
 //
 // IT ANSWERS THE UNKNOWN ACTOR "BOT", and that direction is the point. This is a
 // LOOP GUARD, so the question it really asks is "could this push be one of ours?"
@@ -58,10 +57,11 @@ func IsBotActor(login string) bool {
 }
 
 // forgeBots are the forge accounts that push on the estate's behalf: the forge's
-// Actions system user, and hanzo-sync, the account whose token the sync plane
-// holds (forge.TokenRef). A forge username cannot carry the "[bot]" suffix, so
-// these are named.
-var forgeBots = map[string]bool{"hanzo-actions": true, "hanzo-sync": true}
+// Actions system user. A forge username cannot carry the "[bot]" suffix, so it is
+// named. The forge's inbound sync pushes as the repository's owner, the way a pull
+// mirror's fetch does, and the platform reaches the forge as its IAM workload
+// identity, so neither is an account named here.
+var forgeBots = map[string]bool{"hanzo-actions": true}
 
 // pushBuilder is the registered git-push-to-deploy trigger. clients/platform
 // installs it in Mount; clients/git calls OnGitPush after a push lands. The

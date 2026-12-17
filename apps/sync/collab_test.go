@@ -412,7 +412,7 @@ func (m *mockGitHubServer) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// mockForgeServer simulates forge.hanzo.ai /api/v1 (Gitea REST API).
+// mockForgeServer simulates the forge's REST API (<origin>/v1).
 type mockForgeServer struct {
 	mu            sync.Mutex
 	srv           *httptest.Server
@@ -1102,7 +1102,7 @@ func setupThreeWay(t *testing.T, kind string) *threeWayHarness {
 		case provGitHub:
 			return newGitHubCollabClient(gh.URL(), "gh-tok", gh.srv.Client()), repo, nil
 		case provForge:
-			return newForgeCollabClient(fg.URL(), "forge-tok", fg.srv.Client()), repo, nil
+			return newForgeCollabClient(fg.URL(), "token forge-tok", fg.srv.Client()), repo, nil
 		case provGitLab:
 			return newGitLabCollabClient(gl.URL(), "gl-tok", gl.srv.Client()), repo, nil
 		default:

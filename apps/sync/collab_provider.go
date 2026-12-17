@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -60,6 +61,18 @@ func resolveCollabClient(ctx context.Context, org string, ep Endpoint, ev Event)
 		return fn(ctx, org, ep, ev)
 	}
 	return defaultCollabClient(ctx, org, ep, ev)
+}
+
+// refuse records on the sync's row why side's endpoint was refused, in the fixed
+// words of [refusal], so a link the engine will not reach says why on GET
+// /v1/sync rather than standing declared and idle. It returns err whole, for the
+// log.
+func refuse(ctx context.Context, st *store, sy Sync, side string, err error) error {
+	err = fmt.Errorf("collab %s client: %w", side, err)
+	if serr := st.SetRefused(ctx, sy.Org, sy.ID, side+": "+refusal(err)); serr != nil {
+		return errors.Join(err, serr)
+	}
+	return err
 }
 
 type collabProvider struct{}
@@ -328,11 +341,16 @@ func reconcileCollab(ctx context.Context, sy Sync, ev Event, statusOnly bool) (b
 
 	cSrc, rSrc, err := resolveCollabClient(ctx, sy.Org, sy.Source, ev)
 	if err != nil {
-		return false, fmt.Errorf("collab source client: %w", err)
+		return false, refuse(ctx, st, sy, "source", err)
 	}
 	cTgt, rTgt, err := resolveCollabClient(ctx, sy.Org, sy.Target, ev)
 	if err != nil {
-		return false, fmt.Errorf("collab target client: %w", err)
+		return false, refuse(ctx, st, sy, "target", err)
+	}
+	if sy.Refused != "" {
+		if err := st.SetRefused(ctx, sy.Org, sy.ID, ""); err != nil {
+			return false, err
+		}
 	}
 
 	epSrc := collabEndpoint{ep: sy.Source, prov: canonicalCollabProvider(sy.Source.Provider), client: cSrc, repo: rSrc}
