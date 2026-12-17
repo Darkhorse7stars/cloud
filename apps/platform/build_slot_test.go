@@ -10,6 +10,7 @@ import (
 	"hanzo.ai/cloud/k8s"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	k8stypes "k8s.io/apimachinery/pkg/types"
 )
 
 // jobSucceeded marks one Job terminal the way the Job controller would.
@@ -27,9 +28,20 @@ func jobSucceeded(t *testing.T, k *k8sClient, name string) {
 }
 
 // jobPod gives a Job the pod the Job controller would create, bound to node, or
-// Pending when node is empty.
-func jobPod(t *testing.T, k *k8sClient, job, node string) {
+// Pending when node is empty, and returns it.
+func jobPod(t *testing.T, k *k8sClient, job, node string) *unstructured.Unstructured {
 	t.Helper()
+	jobs := k.dyn.Resource(jobsGVR).Namespace(k.buildNS)
+	j, err := jobs.Get(context.Background(), job, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get %s: %v", job, err)
+	}
+	if j.GetUID() == "" { // the fake API server assigns none
+		j.SetUID(k8stypes.UID("uid-" + job))
+		if j, err = jobs.Update(context.Background(), j, metav1.UpdateOptions{}); err != nil {
+			t.Fatalf("update %s: %v", job, err)
+		}
+	}
 	spec := map[string]any{}
 	if node != "" {
 		spec["nodeName"] = node
@@ -39,12 +51,21 @@ func jobPod(t *testing.T, k *k8sClient, job, node string) {
 		"metadata": map[string]any{
 			"name": job + "-x", "namespace": k.buildNS,
 			"labels": map[string]any{"batch.kubernetes.io/job-name": job, "job-name": job},
+			"ownerReferences": []any{map[string]any{"apiVersion": "batch/v1", "kind": "Job", "name": job,
+				"uid": string(j.GetUID()), "controller": true, "blockOwnerDeletion": true}},
 		},
 		"spec": spec,
 	}}
-	if _, err := k.dyn.Resource(k8s.Pods).Namespace(k.buildNS).Create(context.Background(), pod, metav1.CreateOptions{}); err != nil {
+	created, err := k.dyn.Resource(k8s.Pods).Namespace(k.buildNS).Create(context.Background(), pod, metav1.CreateOptions{})
+	if err != nil {
 		t.Fatalf("create pod for %s: %v", job, err)
 	}
+	return created
+}
+
+func podExists(k *k8sClient, name string) bool {
+	_, err := k.dyn.Resource(k8s.Pods).Namespace(k.buildNS).Get(context.Background(), name, metav1.GetOptions{})
+	return err == nil
 }
 
 // placesHeld is how many unfinished builds an org has: running, or waiting their turn.
@@ -116,6 +137,64 @@ func TestAStartedBuildKeepsItsSlot(t *testing.T) {
 	}
 	if n, _ := placesHeld(ctx, k, "hanzo"); n != 1 {
 		t.Fatalf("a running build holds %d slots, want 1", n)
+	}
+}
+
+// A pod its Job does not control is ended by nothing: given another owner, or
+// left behind by a delete that did not cascade, it keeps its share of the build
+// quota past the Job's deadline. Whatever the Job's state, such a pod is deleted;
+// the pods the Job controls are the Job's to end.
+func TestAPodItsJobDoesNotControlGivesBackItsSlot(t *testing.T) {
+	ctx := context.Background()
+	k := fakeK8s()
+	pods := k.dyn.Resource(k8s.Pods).Namespace(k.buildNS)
+	launch := func(id string) Build {
+		if _, err := k.launchDirectBuild(ctx, estate, "hanzo", "", "https://github.com/hanzoai/app", "main",
+			"ghcr.io/hanzoai/app:v1", "Dockerfile", "", "", id, nil, []string{"linux/amd64"}); err != nil {
+			t.Fatalf("launch: %v", err)
+		}
+		return Build{ID: id, Org: "hanzo", JobName: buildJobName(id, "")}
+	}
+	stray := func(job, name string, owners ...any) {
+		p := jobPod(t, k, job, "node-amd64")
+		p.SetName(name)
+		p.SetResourceVersion("")
+		_ = unstructured.SetNestedSlice(p.Object, owners, "metadata", "ownerReferences")
+		if _, err := pods.Create(ctx, p, metav1.CreateOptions{}); err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+	}
+	cm := map[string]any{"apiVersion": "v1", "kind": "ConfigMap", "name": "kube-root-ca.crt", "uid": "uid-cm", "controller": true}
+
+	// Running inside its deadline: its own pod stays, the re-parented one goes.
+	running := launch("bld_reparented")
+	stray(running.JobName, "reparented", cm)
+	if n, err := k.releaseOverdue(ctx, running); err != nil || n != 1 {
+		t.Fatalf("released %d (%v), want the re-parented pod", n, err)
+	}
+	if podExists(k, "reparented") {
+		t.Error("the re-parented pod still holds its quota share")
+	}
+	if !podExists(k, running.JobName+"-x") || !jobExists(k, running.JobName) {
+		t.Error("the running build's own Job or pod was deleted")
+	}
+
+	// Finished: the Job controller is done with it, the stray is not.
+	finished := launch("bld_finished")
+	stray(finished.JobName, "finished-stray", cm)
+	jobSucceeded(t, k, finished.JobName)
+	if n, err := k.releaseOverdue(ctx, finished); err != nil || n != 1 || podExists(k, "finished-stray") {
+		t.Fatalf("released %d (%v) from a finished build with a stray pod", n, err)
+	}
+
+	// Deleted with --cascade=orphan: no Job, the pod lingers with no owner.
+	orphaned := launch("bld_orphaned")
+	stray(orphaned.JobName, "orphan")
+	if err := k.dyn.Resource(jobsGVR).Namespace(k.buildNS).Delete(ctx, orphaned.JobName, metav1.DeleteOptions{}); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if n, err := k.releaseOverdue(ctx, orphaned); err != nil || n != 2 || podExists(k, "orphan") {
+		t.Fatalf("released %d (%v), want both pods the orphaning delete left", n, err)
 	}
 }
 

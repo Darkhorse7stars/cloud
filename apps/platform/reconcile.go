@@ -280,7 +280,7 @@ func giveUp(s *cloud.Service[state], ctx context.Context, b Build) {
 		return
 	}
 	if n > 0 {
-		s.Log.Info("reconcile: released a stuck build's slot", "build", b.ID, "jobs", n)
+		s.Log.Info("reconcile: released a stuck build's slot", "build", b.ID, "deleted", n)
 	}
 	finishDirectBuild(s, ctx, b, "failed", stuckReason(s, ctx, b), "")
 }

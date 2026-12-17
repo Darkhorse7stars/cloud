@@ -2438,13 +2438,17 @@ func jobFinished(job *unstructured.Unstructured) bool {
 }
 
 // releaseOverdue deletes each of b's unfinished Jobs that nothing else will end,
-// and reports how many it deleted. The reconciler calls it once it has recorded
-// the build failed, so a Job left behind holds its org's place and its share of
-// the build quota for a build nobody is waiting on.
+// and every pod labelled with one of b's Jobs that the Job does not control, and
+// reports how many objects it deleted. The reconciler calls it once it has
+// recorded the build failed, so a Job left behind holds its org's place and its
+// share of the build quota for a build nobody is waiting on.
 //
 //   - A Job whose pod never reached a node never finishes. It did no work.
 //   - A running Job with no activeDeadlineSeconds, or past it, ends only when its
 //     work does, and a build blocked on a slow fetch never does.
+//   - A pod its Job does not control (orphaned by a delete that did not cascade,
+//     or given another owner) is ended by nothing: the Job's deadline and a
+//     Background delete reach only the pods it controls.
 //
 // A running Job inside its own activeDeadlineSeconds is left alone: the Job
 // controller ends it at that deadline, and slow is not stuck.
@@ -2467,23 +2471,28 @@ func (k *k8sClient) releaseOverdue(ctx context.Context, b Build) (int, error) {
 			continue
 		}
 		job, err := jobs.Get(ctx, name, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			continue
-		}
-		if err != nil {
+		gone := apierrors.IsNotFound(err)
+		if err != nil && !gone {
 			return released, err
-		}
-		if jobFinished(job) {
-			continue
 		}
 		list, err := pods.List(ctx, metav1.ListOptions{LabelSelector: "batch.kubernetes.io/job-name=" + name})
 		if err != nil {
 			return released, err
 		}
-		if slices.ContainsFunc(list.Items, func(p unstructured.Unstructured) bool {
-			node, _, _ := unstructured.NestedString(p.Object, "spec", "nodeName")
-			return node != ""
-		}) && withinOwnDeadline(job, time.Now()) {
+		onNode := false
+		for i := range list.Items {
+			p := &list.Items[i]
+			if ref := metav1.GetControllerOfNoCopy(p); !gone && ref != nil && ref.UID == job.GetUID() {
+				node, _, _ := unstructured.NestedString(p.Object, "spec", "nodeName")
+				onNode = onNode || node != ""
+				continue
+			}
+			if err := pods.Delete(ctx, p.GetName(), metav1.DeleteOptions{PropagationPolicy: &policy}); err != nil && !apierrors.IsNotFound(err) {
+				return released, err
+			}
+			released++
+		}
+		if gone || jobFinished(job) || (onNode && withinOwnDeadline(job, time.Now())) {
 			continue
 		}
 		if err := jobs.Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: &policy}); err != nil && !apierrors.IsNotFound(err) {
