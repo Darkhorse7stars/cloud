@@ -191,12 +191,13 @@ func (c *Client) Account(ctx context.Context, subject string) (string, error) {
 }
 
 // Provision gives p an account bound to their IAM subject that can sign in
-// (login_name: p.Subject, restricted: true, and no prohibit_login): the forge's IAM
-// sign-in resolves the subject to it by that login name. An account this call
-// made is confined ([Client.confine]), and deleted when it will not confine. A
-// found account is confined only when it already has that shape (restricted,
-// no site administrator); any other is the person's own or an administrator's
-// and is left as it is.
+// (login_name: p.Subject, restricted: true, and no prohibit_login), linked to the
+// subject at the forge ([Client.link]) so the forge's IAM sign-in resolves the
+// subject to it. An account this call made is confined ([Client.confine]) and
+// linked, and deleted when either is refused. A found account is confined and
+// linked only when it already has that shape (restricted, no site
+// administrator); any other is the person's own or an administrator's and is
+// left as it is.
 // If an account already exists for p.Subject, it is returned with made=false.
 // An address the forge holds for an account bound to anything else is
 // [ErrAddressHeld]: that account is never answered as p's.
@@ -230,13 +231,38 @@ func (c *Client) Provision(ctx context.Context, p Person) (string, bool, error) 
 		}
 		return login, false, nil
 	}
-	if err := c.confine(ctx, login, p.Subject); err != nil {
+	err = c.confine(ctx, login, p.Subject)
+	if err == nil {
+		err = c.link(ctx, login, p.Subject)
+	}
+	if err != nil {
 		if made {
 			_ = c.send(context.WithoutCancel(ctx), sendOpts{method: http.MethodDelete, path: "/admin/users/" + url.PathEscape(login)})
 		}
 		return "", false, err
 	}
 	return login, made, nil
+}
+
+// link records at the forge that IAM subject's tokens name the account login
+// (PUT /admin/users/{login}/iam): a forge that resolves a subject by its external
+// link alone finds a provisioned account only through it. The forge refuses to
+// move a link (409) and to link a site administrator (422). A forge without the
+// route (404) resolves the subject by the login name confine set.
+func (c *Client) link(ctx context.Context, login, subject string) error {
+	err := c.send(ctx, sendOpts{
+		method: http.MethodPut,
+		path:   "/admin/users/" + url.PathEscape(login) + "/iam",
+		body:   map[string]string{"subject": subject},
+	})
+	switch {
+	case errors.Is(err, ErrNotFound):
+		slog.Warn("forge: no IAM link route; the account resolves by its login name", "login", login)
+		return nil
+	case err != nil:
+		return fmt.Errorf("forge: link the account %s to its IAM subject: %w", login, err)
+	}
+	return nil
 }
 
 // create makes p's account under the first free login the address derives, and

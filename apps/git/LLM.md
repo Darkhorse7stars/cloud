@@ -676,7 +676,10 @@ the account bound to it (`enlist` →
 address IAM holds verified (`verified`; none is 403, and no other address is
 written), confines it (`forge.Client.confine`: restricted, `max_repo_creation`
 0, no organization of its own; a found account only when it is already
-restricted and no site administrator), seats it in no team, and sends once more. Org membership grants
+restricted and no site administrator), links it to the subject at the forge
+(`forge.Client.link`: `PUT /admin/users/{login}/iam`, which never moves a link;
+a forge without the route resolves by `login_name`), seats it in no team, and
+sends once more. Org membership grants
 nothing on the forge — every self sign-up is a member of hanzo
 (`account.SignupOrg`) — so read and write come solely from a team the
 repository's owners placed the person in

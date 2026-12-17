@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -58,6 +59,7 @@ type roll struct {
 	nextID  int64
 	created []map[string]any
 	edited  []map[string]any
+	links   map[string]string // IAM subject → login, the forge's external links; nil is a forge without the link route
 }
 
 func newRoll(t *testing.T, orgs ...string) *roll {
@@ -203,6 +205,36 @@ func (r *roll) serve(w http.ResponseWriter, q *http.Request) {
 				break
 			}
 		}
+		for sub, login := range r.links {
+			if strings.EqualFold(login, parts[2]) {
+				delete(r.links, sub)
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
+
+	case len(parts) == 4 && parts[0] == "admin" && parts[1] == "users" && parts[3] == "iam" && q.Method == http.MethodPut && r.links != nil:
+		// The forge's Bind: a person's subject, an individual that is not a site
+		// administrator, and a link that is never moved.
+		p := r.find(parts[2])
+		if p == nil {
+			fail(http.StatusNotFound, "no user")
+			return
+		}
+		var in struct {
+			Subject string `json:"subject"`
+		}
+		_ = json.NewDecoder(q.Body).Decode(&in)
+		if in.Subject == "" || strings.ContainsAny(in.Subject, "/: ") || p.Admin {
+			fail(http.StatusUnprocessableEntity, "only a person's IAM subject links")
+			return
+		}
+		for sub, login := range r.links {
+			if (sub == in.Subject) != strings.EqualFold(login, p.Login) {
+				fail(http.StatusConflict, "already linked to another")
+				return
+			}
+		}
+		r.links[in.Subject] = p.Login
 		w.WriteHeader(http.StatusNoContent)
 
 	case len(parts) == 2 && parts[0] == "users" && q.Method == http.MethodGet:
@@ -652,6 +684,83 @@ func TestProvisionConfinesOnlyAFoundProvisionAccount(t *testing.T) {
 		if confined != c.change || (!c.change && len(r.wrote()) != 0) {
 			t.Fatalf("%s: account %+v, wrote %v; want confined=%v", c.name, p, r.wrote(), c.change)
 		}
+	}
+}
+
+// WHAT PROVISION CONFINES IT LINKS TO THE SUBJECT AT THE FORGE: the account it
+// makes and a found account of its shape resolve from the subject's link, and
+// provisioning again changes nothing; the person's own account and a site
+// administrator's are never linked; a forge without the link route (404) still
+// provisions, resolving the subject by login name.
+func TestProvisionLinksWhatItConfines(t *testing.T) {
+	ctx := context.Background()
+	r := newRoll(t)
+	r.links = map[string]string{}
+	m := r.machine(t)
+	for range 2 {
+		if login, _, err := m.Provision(ctx, josh); err != nil || login != "josh" || r.links[josh.Subject] != "josh" {
+			t.Fatalf("Provision = %q, %v; links %v", login, err, r.links)
+		}
+	}
+	if len(r.links) != 1 {
+		t.Fatalf("links %v; want one", r.links)
+	}
+
+	for _, c := range []struct {
+		name              string
+		restricted, admin bool
+		linked            bool
+	}{
+		{"provisioned", true, false, true},
+		{"own sign-in", false, false, false},
+		{"administrator", true, true, false},
+	} {
+		r := newRoll(t)
+		r.links = map[string]string{}
+		r.people = append(r.people, &person{ID: 1, Login: "josh", Email: josh.Address, LoginName: josh.Subject,
+			Restricted: c.restricted, Admin: c.admin, MaxRepos: -1, MakesOrgs: true})
+		if login, made, err := r.machine(t).Provision(ctx, josh); err != nil || made || login != "josh" {
+			t.Fatalf("%s: Provision = %q, %v, %v", c.name, login, made, err)
+		}
+		if got := r.links[josh.Subject] == "josh"; got != c.linked {
+			t.Fatalf("%s: links %v, wrote %v; want linked=%v", c.name, r.links, r.wrote(), c.linked)
+		}
+	}
+
+	old := newRoll(t)
+	if login, made, err := old.machine(t).Provision(ctx, josh); err != nil || !made || login != "josh" {
+		t.Fatalf("a forge without the link route: Provision = %q, %v, %v", login, made, err)
+	}
+	if !slices.Contains(old.wrote(), "PUT /admin/users/josh/iam") {
+		t.Fatalf("no link was asked: %v", old.wrote())
+	}
+}
+
+// A LINK THE FORGE REFUSES IS PROVISION'S ERROR: the subject already names another
+// account (409), so the account Provision made is deleted, and a found account of
+// Provision's shape is answered as nobody's and left in place.
+func TestAProvisionTheForgeWillNotLinkIsRefused(t *testing.T) {
+	ctx := context.Background()
+	other := &person{ID: 1, Login: "someone", Email: "someone@else.example"}
+
+	r := newRoll(t)
+	r.people = append(r.people, other)
+	r.links = map[string]string{josh.Subject: "someone"}
+	if login, made, err := r.machine(t).Provision(ctx, josh); !errors.Is(err, ErrExists) || login != "" || made {
+		t.Fatalf("Provision = %q, %v, %v; want the forge's refusal", login, made, err)
+	}
+	if p := r.find("josh"); p != nil || r.links[josh.Subject] != "someone" {
+		t.Fatalf("the made account %+v was left, links %v", p, r.links)
+	}
+
+	r = newRoll(t)
+	r.people = append(r.people, other, &person{ID: 2, Login: "josh", Email: josh.Address, LoginName: josh.Subject, Restricted: true})
+	r.links = map[string]string{josh.Subject: "someone"}
+	if login, made, err := r.machine(t).Provision(ctx, josh); !errors.Is(err, ErrExists) || login != "" || made {
+		t.Fatalf("found: Provision = %q, %v, %v; want the forge's refusal", login, made, err)
+	}
+	if r.find("josh") == nil {
+		t.Fatal("a found account was deleted")
 	}
 }
 
