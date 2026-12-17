@@ -93,12 +93,9 @@ func (o ops) openWorkspace(ctx context.Context, _ *cloud.Unit) (*workspaceView, 
 	if err != nil {
 		return nil, err
 	}
-	who, err := madeEmail(ctx)
+	who, err := verified(ctx)
 	if err != nil {
-		return nil, zip.Errorf(seatFailed, "your account could not be read: %v", err)
-	}
-	if who == nil || !who.Verified || strings.TrimSpace(who.Address) == "" {
-		return nil, zip.ErrForbidden("verify your email address first: a seat in the code workspace is tied to a verified address")
+		return nil, err
 	}
 	ws, err := madeWorkspace(t.org, true)
 	switch {
@@ -125,6 +122,20 @@ func (o ops) openWorkspace(ctx context.Context, _ *cloud.Unit) (*workspaceView, 
 			"account", got.Made, "seated", got.Seated, "request", zip.CallerOf(ctx).RequestID)
 	}
 	return &workspaceView{Owner: ws.Owner, Made: true, Login: got.Login}, nil
+}
+
+// verified is the caller's address as IAM holds it, refused when IAM holds none
+// they proved. An account on the forge is made only with that address, and no
+// other address is ever written there as verified.
+func verified(ctx context.Context) (*client.Email, error) {
+	who, err := madeEmail(ctx)
+	if err != nil {
+		return nil, zip.Errorf(seatFailed, "your account could not be read: %v", err)
+	}
+	if who == nil || !who.Verified || strings.TrimSpace(who.Address) == "" {
+		return nil, zip.ErrForbidden("verify your email address first: an account on the code forge is tied to a verified address")
+	}
+	return who, nil
 }
 
 // seated is the IAM subject a seat is bound to: the `sub` of an access token a

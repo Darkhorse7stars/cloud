@@ -24,10 +24,10 @@ package forge
 // forge's ACL reads when cloud acts as the person — the board's second control,
 // beside the validated org.
 //
-// A member of an estate org ([admitted]) is seated in its namespace's readers
-// team instead ([Client.Admit]): read on code and packages, nothing written. Org
-// membership grants no write anywhere on the forge; write on a repository comes
-// only from a team its owners placed the person in.
+// Membership of an estate org seats nobody on the forge. Every self sign-up lands
+// in the estate's IAM org (account.SignupOrg), so that membership names nobody in
+// particular: read and write on an estate repository come only from a team its
+// owners placed the person in.
 
 import (
 	"context"
@@ -454,115 +454,55 @@ func (c *Client) close(ctx context.Context, login string, p Person) error {
 	return nil
 }
 
-// held is a team as the forge lists it: who it is and what it grants.
-type held struct {
-	ID         int64             `json:"id"`
-	Name       string            `json:"name"`
-	Permission string            `json:"permission"`
-	Units      map[string]string `json:"units_map"`
-	Make       bool              `json:"can_create_org_repo"`
-}
-
-// reads reports whether t grants read at most: every unit and its permission
-// none or read, and no repository made. A team that lists no units, or an access
-// this does not name, is not read-only.
-func (t held) reads() bool {
-	ro := func(a string) bool { return a == "none" || a == "read" }
-	if t.Make || len(t.Units) == 0 || !ro(strings.ToLower(t.Permission)) {
-		return false
-	}
-	for _, a := range t.Units {
-		if !ro(strings.ToLower(a)) {
-			return false
-		}
-	}
-	return true
-}
-
-// teamNamed finds team with name in owner, or makes it if owner has none, and
-// answers it as the forge lists it.
-func (c *Client) teamNamed(ctx context.Context, owner, name, permission string, units map[string]string) (held, error) {
+// members is the id of owner's members team, made when owner has none.
+func (c *Client) members(ctx context.Context, owner string) (int64, error) {
 	path := "/orgs/" + url.PathEscape(owner) + "/teams"
-	find := func() (held, error) {
-		var teams []held
-		if err := c.do(ctx, path, url.Values{"limit": {"50"}}, &teams); err != nil {
-			return held{}, fmt.Errorf("forge: read the teams of %s: %w", owner, err)
-		}
-		for _, t := range teams {
-			if strings.EqualFold(t.Name, name) {
-				return t, nil
+	// find reads every page: a team past the first is still found, and so is
+	// never made a second time.
+	find := func() (int64, error) {
+		for p := 1; p <= maxPages; p++ {
+			var teams []struct {
+				ID   int64  `json:"id"`
+				Name string `json:"name"`
+			}
+			q := url.Values{"limit": {strconv.Itoa(page)}, "page": {strconv.Itoa(p)}}
+			if err := c.do(ctx, path, q, &teams); err != nil {
+				return 0, fmt.Errorf("forge: read the teams of %s: %w", owner, err)
+			}
+			for _, t := range teams {
+				if strings.EqualFold(t.Name, team) {
+					return t.ID, nil
+				}
+			}
+			if len(teams) < page {
+				return 0, nil
 			}
 		}
-		return held{}, nil
+		return 0, fmt.Errorf("forge: %s has more than %d teams", owner, maxPages*page)
 	}
-	if t, err := find(); err != nil || t.ID != 0 {
-		return t, err
+	if id, err := find(); err != nil || id != 0 {
+		return id, err
 	}
 	err := c.send(ctx, sendOpts{
 		method: http.MethodPost,
 		path:   path,
 		body: map[string]any{
-			"name":                      name,
-			"description":               "The " + name + " team of " + owner,
-			"permission":                permission,
+			"name":                      team,
+			"description":               "The " + team + " team of " + owner,
+			"permission":                "read",
 			"includes_all_repositories": true,
 			"can_create_org_repo":       false,
-			"units_map":                 units,
+			"units_map":                 teamUnits,
 		},
 	})
 	if err != nil && !errors.Is(err, ErrInvalid) { // ErrInvalid: a racing call made it first
-		return held{}, fmt.Errorf("forge: make team %q in %s: %w", name, owner, err)
+		return 0, fmt.Errorf("forge: make team %q in %s: %w", team, owner, err)
 	}
-	t, err := find()
-	if err == nil && t.ID == 0 {
-		err = fmt.Errorf("%w: team %q in %s is not listed", ErrUnanswered, name, owner)
+	id, err := find()
+	if err == nil && id == 0 {
+		err = fmt.Errorf("%w: team %q in %s is not listed", ErrUnanswered, team, owner)
 	}
-	return t, err
-}
-
-// members is the id of owner's members team, made when owner has none.
-func (c *Client) members(ctx context.Context, owner string) (int64, error) {
-	t, err := c.teamNamed(ctx, owner, team, "read", teamUnits)
-	return t.ID, err
-}
-
-// readers is the team [Client.Admit] seats an estate org's members in.
-const readers = "readers"
-
-// readerUnits is what the readers team may do in every repository of the
-// namespace: read code and packages, nothing else.
-var readerUnits = map[string]string{
-	"repo.code":     "read",
-	"repo.packages": "read",
-}
-
-// ErrTeamWrites is a readers team the forge lists with more than read. Seating an
-// org's members in it would hand write to everyone in the org, so nobody is.
-var ErrTeamWrites = errors.New("forge: the readers team grants more than read")
-
-// Admit seats login in the readers team of the namespace an estate org owns
-// ([admitted], [owners]), made when the namespace has none, and says whether this
-// call did. It never seats anyone in a team that writes: org membership is read,
-// and write comes only from a team a repository's owners placed the person in.
-// It refuses an org [admitted] does not name, and a readers team that grants more
-// than read ([ErrTeamWrites]).
-func (c *Client) Admit(ctx context.Context, org, login string) (bool, error) {
-	if !c.machine {
-		return false, fmt.Errorf("forge: a person is admitted by the machine identity, not %q", c.actor)
-	}
-	key := strings.ToLower(strings.TrimSpace(org))
-	owner, ok := owners[key]
-	if !ok || !admitted[key] {
-		return false, fmt.Errorf("forge: org %q admits nobody to the forge", org)
-	}
-	t, err := c.teamNamed(ctx, owner, readers, "read", readerUnits)
-	if err != nil {
-		return false, err
-	}
-	if !t.reads() {
-		return false, fmt.Errorf("%w: %s/%s (%s, %v)", ErrTeamWrites, owner, readers, t.Permission, t.Units)
-	}
-	return c.seat(ctx, t.ID, owner, login)
+	return id, err
 }
 
 // seat puts login in team id, and says whether this call did.

@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -373,50 +374,16 @@ func (f *forgeACL) seats(login string) map[string]*aclTeam {
 	return out
 }
 
-// A 401 PUSH LINKS THE PUSHER TO READ, NEVER TO WRITE. dave, a member of hanzo
-// with no forge account, pushes to a hanzoai repository: the forge answers 401,
-// cloud makes his account bound to his subject and seats him in hanzoai's
-// readers team (read on code and packages) and in no other — not `members`,
-// which writes — and the push is refused 403 and lands nothing. Once the
-// repository's owners place him in `core`, a team that writes, the same push is
-// 200 and lands.
-func TestA401PushLinksThePusherToReadNeverWrite(t *testing.T) {
+// A 401 PUSH LINKS THE PUSHER AND SEATS THEM NOWHERE. dave signed up, so he is
+// a member of hanzo (account.SignupOrg), and has no forge account. He pushes to a
+// hanzoai repository: the forge answers 401, cloud makes his account bound to his
+// subject and places it in no team, and the push is refused 403 and lands
+// nothing. Once the repository's owners place him in `core`, a team that writes,
+// the same push is 200 and lands.
+func TestA401PushLinksThePusherAndSeatsThemNowhere(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		app := mountApp(t)
-		base := liveServer(t, app)
-		h, api := serveForge(t)
-		src, before := h.repo(t, "hanzoai", "app", "# app\n", true)
-		api.let("hanzoai/app", "dave")
-		setPaidStanding(t, true, nil)
-		acl := serveACL(t, h, "hanzoai")
-		acl.mu.Lock()
-		acl.bearers["dave-iam"] = "dave"
-		acl.mu.Unlock()
-		wasEmail := madeEmail
-		t.Cleanup(func() { madeEmail = wasEmail })
-		madeEmail = func(context.Context) (*client.Email, error) {
-			return &client.Email{Address: "dave@example.com", Verified: true, Name: "Dave"}, nil
-		}
-		linkAs(t, app, "hanzo", "dave", "app", src)
-		url := base + "/v1/git/hanzo/app.git"
+		h, acl, url := hanzoPush(t, true)
 		bearer := []string{"-c", "http.extraHeader=Authorization: Bearer dave-iam"}
-
-		advertise := func() int {
-			t.Helper()
-			req, err := http.NewRequest(http.MethodGet, url+"/info/refs?service="+svcReceivePack, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			req.Header.Set("X-Org-Id", "hanzo")
-			req.Header.Set("X-User-Id", "dave")
-			req.Header.Set("Authorization", "Bearer dave-iam")
-			resp, err := http.DefaultClient.Do(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_ = resp.Body.Close()
-			return resp.StatusCode
-		}
 
 		work := filepath.Join(t.TempDir(), "work")
 		gitRun(t, "", append(bearer, gitAs("hanzo", "dave", "clone", "-q", url, work)...)...)
@@ -424,8 +391,9 @@ func TestA401PushLinksThePusherToReadNeverWrite(t *testing.T) {
 		gitRun(t, work, "add", "-A")
 		gitRun(t, work, "-c", "user.email=dave@example.com", "-c", "user.name=dave", "commit", "-q", "-m", "dave")
 		pushed := gitOut(t, work, "rev-parse", "HEAD")
+		before := h.tip(t, "hanzoai", "app")
 
-		if code := advertise(); code != http.StatusForbidden {
+		if code, _ := advertise(t, url); code != http.StatusForbidden {
 			t.Fatalf("a member in no team that writes: push answered %d, want 403", code)
 		}
 		acl.mu.Lock()
@@ -434,11 +402,8 @@ func TestA401PushLinksThePusherToReadNeverWrite(t *testing.T) {
 		if login == "" {
 			t.Fatal("the 401 made no account bound to dave's subject")
 		}
-		in := acl.seats(login)
-		rd := in["readers"]
-		if len(in) != 1 || rd == nil || rd.Perm != "read" || rd.Make || len(rd.Units) != 2 ||
-			rd.Units["repo.code"] != "read" || rd.Units["repo.packages"] != "read" {
-			t.Fatalf("dave sits in %v (readers = %+v), want the readers team alone, read on code and packages", keys(in), rd)
+		if in := acl.seats(login); len(in) != 0 {
+			t.Fatalf("dave sits in %v, want no team", keys(in))
 		}
 		if err := gitTry(t, work, append(bearer, gitAs("hanzo", "dave", "push", "-q", "origin", "main")...)...); err == nil {
 			t.Fatal("a member in no team that writes pushed")
@@ -451,7 +416,7 @@ func TestA401PushLinksThePusherToReadNeverWrite(t *testing.T) {
 		acl.mu.Lock()
 		acl.teams[1].seats[login] = true
 		acl.mu.Unlock()
-		if code := advertise(); code != http.StatusOK {
+		if code, _ := advertise(t, url); code != http.StatusOK {
 			t.Fatalf("a member of a team that writes: push answered %d, want 200", code)
 		}
 		gitRun(t, work, append(bearer, gitAs("hanzo", "dave", "push", "-q", "origin", "main")...)...)
@@ -459,6 +424,70 @@ func TestA401PushLinksThePusherToReadNeverWrite(t *testing.T) {
 			t.Fatalf("the forge's main is %s, want %s", got, pushed)
 		}
 	})
+}
+
+// AN UNPROVED ADDRESS MAKES NO FORGE ACCOUNT. IAM holds dave's address unverified
+// while the request states it in X-User-Email: the 401 makes no account, the push
+// is refused with the reason, and the forge is asked to make nobody.
+func TestAnUnverifiedAddressMakesNoForgeAccount(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		_, acl, url := hanzoPush(t, false)
+		code, body := advertise(t, url)
+		acl.mu.Lock()
+		made := len(acl.accounts)
+		acl.mu.Unlock()
+		if made != 0 {
+			t.Fatalf("%d accounts were made for an unverified address", made)
+		}
+		if code != http.StatusForbidden || !strings.Contains(body, "verify your email address") {
+			t.Fatalf("push answered %d %q, want 403 asking to verify the address", code, body)
+		}
+	})
+}
+
+// hanzoPush links hanzo's `app` to hanzoai/app on a forge whose ACL is acl, with
+// dave's bearer resolving to his subject and IAM holding his address, proved
+// when verified is set. It answers the host, the ACL and the clone address.
+func hanzoPush(t *testing.T, verified bool) (*hostServer, *forgeACL, string) {
+	t.Helper()
+	app := mountApp(t)
+	base := liveServer(t, app)
+	h, api := serveForge(t)
+	src, _ := h.repo(t, "hanzoai", "app", "# app\n", true)
+	api.let("hanzoai/app", "dave")
+	setPaidStanding(t, true, nil)
+	acl := serveACL(t, h, "hanzoai")
+	acl.mu.Lock()
+	acl.bearers["dave-iam"] = "dave"
+	acl.mu.Unlock()
+	was := madeEmail
+	t.Cleanup(func() { madeEmail = was })
+	madeEmail = func(context.Context) (*client.Email, error) {
+		return &client.Email{Address: "dave@example.com", Verified: verified, Name: "Dave"}, nil
+	}
+	linkAs(t, app, "hanzo", "dave", "app", src)
+	return h, acl, base + "/v1/git/hanzo/app.git"
+}
+
+// advertise asks for the push advertisement of url as dave, stating his address
+// in X-User-Email, and answers the status and the body.
+func advertise(t *testing.T, url string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, url+"/info/refs?service="+svcReceivePack, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Org-Id", "hanzo")
+	req.Header.Set("X-User-Id", "dave")
+	req.Header.Set("X-User-Email", "dave@example.com")
+	req.Header.Set("Authorization", "Bearer dave-iam")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body)
 }
 
 func keys(m map[string]*aclTeam) []string {

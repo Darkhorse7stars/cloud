@@ -467,9 +467,9 @@ func writer(ctx context.Context, org string, k *link) (gitCred, func(), error) {
 // credential, and answers with what the host answered. Nothing lands here.
 //
 // A forge that answers a person 401 has no account bound to their IAM subject:
-// one is made, a member of an estate org is seated in its namespace's readers
-// team (read only), and the request is sent once more. The forge's ACL decides
-// that second answer; org membership never makes it a write.
+// one is made for the verified address IAM holds ([enlist]) and the request is
+// sent once more. The account is seated in no team, so the forge's ACL decides
+// that second answer from the teams the repository's owners placed them in.
 func relay(ctx context.Context, c *zip.Ctx, org string, k *link, method, path string, body []byte) error {
 	u, err := url.Parse(k.CloneURL)
 	if err != nil || u.Scheme != "https" {
@@ -523,33 +523,11 @@ func relay(ctx context.Context, c *zip.Ctx, org string, k *link, method, path st
 			sub = u
 		}
 		if sub != "" {
-			who, err := madeEmail(ctx)
-			if err != nil || who == nil || !who.Verified || strings.TrimSpace(who.Address) == "" {
-				if email := c.UserEmail(); email != "" {
-					name := c.UserName()
-					if name == "" {
-						name = c.User()
-					}
-					who = &client.Email{Address: email, Verified: true, Name: name}
-					err = nil
-				}
+			if err := enlist(ctx, sub); err != nil {
+				return err
 			}
-			if err == nil && who != nil && who.Verified && strings.TrimSpace(who.Address) != "" {
-				if fc, ferr := madeSource(ctx); ferr == nil {
-					m := fc.Machine()
-					login, _, perr := m.Provision(ctx, forge.Person{Subject: sub, Address: who.Address, Name: who.Name})
-					if perr == nil && login != "" {
-						// Read on the org's namespace, never write: a push that
-						// needs write lands only for someone the repository's
-						// owners placed in a team that writes (forge.Client.Admit).
-						if !supporting(ctx, org) {
-							_, _ = m.Admit(ctx, org, login)
-						}
-						if resp2, out2, serr := send(); serr == nil {
-							resp, out = resp2, out2
-						}
-					}
-				}
+			if resp, out, err = send(); err != nil {
+				return err
 			}
 		}
 	}
@@ -573,6 +551,28 @@ const (
 	relayTimeout = 10 * time.Minute
 	relayBytes   = 64 << 20
 )
+
+// enlist makes the forge account bound to sub, the pusher's IAM subject, with
+// the address IAM holds for them and has seen them prove ([verified]). It seats
+// the account in no team: membership of an org grants nothing on the forge.
+func enlist(ctx context.Context, sub string) error {
+	who, err := verified(ctx)
+	if err != nil {
+		return err
+	}
+	fc, err := madeSource(ctx)
+	if err != nil {
+		return zip.Errorf(seatFailed, "the code forge is unreachable: %v", err)
+	}
+	_, _, err = fc.Machine().Provision(ctx, forge.Person{Subject: sub, Address: who.Address, Name: who.Name})
+	switch {
+	case errors.Is(err, forge.ErrAddressHeld):
+		return zip.ErrConflict("your address belongs to another account on the code forge; contact support to free it")
+	case err != nil:
+		return zip.Errorf(seatFailed, "your account on the code forge could not be made: %v", err)
+	}
+	return nil
+}
 
 // caller is c's context carrying who asked: the validated principal, or nobody
 // for an anonymous request. A raw handler's own context states no caller, and a

@@ -207,6 +207,12 @@ func (r *roll) serve(w http.ResponseWriter, q *http.Request) {
 		if teams == nil {
 			teams = []*crew{}
 		}
+		// Paged as the forge pages: `limit` a page, `page` counted from 1.
+		if n, _ := strconv.Atoi(q.URL.Query().Get("limit")); n > 0 {
+			p, _ := strconv.Atoi(q.URL.Query().Get("page"))
+			lo := min(max(p-1, 0)*n, len(teams))
+			teams = teams[lo:min(lo+n, len(teams))]
+		}
 		_ = json.NewEncoder(w).Encode(teams)
 
 	case len(parts) == 3 && parts[0] == "orgs" && parts[2] == "teams" && q.Method == http.MethodPost:
@@ -581,81 +587,26 @@ func TestProvision(t *testing.T) {
 	}
 }
 
-// AN ESTATE ORG'S MEMBER IS SEATED TO READ, NEVER TO WRITE: Admit makes the
-// namespace's readers team with read on code and packages and nothing else, and
-// seats the person there and in no other team — not the members team the
-// namespace already holds with write. A second Admit changes nothing; an org the
-// closed table does not admit, and a caller that is not the machine, are refused.
-func TestAdmitSeatsReadersOnly(t *testing.T) {
-	r := newRoll(t, "hanzoai")
-	r.orgs["hanzoai"] = []*crew{{ID: 7, Name: "members", All: true, Perm: "write",
-		Units: map[string]any{"repo.code": "write"}, seats: map[string]bool{}}}
-	m := r.machine(t)
-	ctx := context.Background()
-
-	login, _, err := m.Provision(ctx, josh)
-	if err != nil {
-		t.Fatalf("Provision = %v", err)
+// A MEMBERS TEAM PAST THE FIRST PAGE IS FOUND, NEVER MADE AGAIN: a namespace
+// with more teams than one page holds keeps its members team on the second, and
+// Enroll seats the person there and makes no team.
+func TestEnrollFindsTheMembersTeamPastTheFirstPage(t *testing.T) {
+	r := newRoll(t, "acme")
+	for i := range page + 10 {
+		r.orgs["acme"] = append(r.orgs["acme"], &crew{ID: int64(i + 1), Name: fmt.Sprintf("team-%d", i), seats: map[string]bool{}})
 	}
-	ok, err := m.Admit(ctx, "hanzo", login)
-	if err != nil || !ok {
-		t.Fatalf("Admit = %v, %v", ok, err)
+	r.orgs["acme"][page+5].Name = team
+	got, err := r.machine(t).Enroll(context.Background(), "acme", josh)
+	if err != nil || !got.Seated {
+		t.Fatalf("Enroll = %+v, %v", got, err)
 	}
-	var rd *crew
-	for _, x := range r.orgs["hanzoai"] {
-		if x.Name == "readers" {
-			rd = x
+	if !r.orgs["acme"][page+5].seats[strings.ToLower(got.Login)] {
+		t.Fatal("the person was not seated in the members team on the second page")
+	}
+	for _, w := range r.wrote() {
+		if w == "POST /orgs/acme/teams" {
+			t.Fatalf("a second members team was made: %v", r.wrote())
 		}
-	}
-	if rd == nil || rd.Perm != "read" || rd.Make || !rd.All || len(rd.Units) != 2 ||
-		rd.Units["repo.code"] != "read" || rd.Units["repo.packages"] != "read" || !rd.seats[login] {
-		t.Fatalf("readers team = %+v", rd)
-	}
-	if r.orgs["hanzoai"][0].seats[login] {
-		t.Fatal("Admit seated an org member in the members team, which writes")
-	}
-
-	if ok, err := m.Admit(ctx, "hanzo", login); err != nil || ok {
-		t.Fatalf("second Admit = %v, %v", ok, err)
-	}
-	for _, org := range []string{"unknown-org", "lux", "acme"} {
-		if _, err := m.Admit(ctx, org, login); err == nil {
-			t.Fatalf("Admit into %q accepted", org)
-		}
-	}
-	if _, err := m.As("z").Admit(ctx, "hanzo", login); err == nil {
-		t.Fatal("non-machine Admit accepted")
-	}
-}
-
-// A READERS TEAM THAT GRANTS MORE THAN READ SEATS NOBODY: one an owner's hand made
-// with write on a unit, a write permission, the right to make repositories, or no
-// units the forge will state is refused, and the person is in no team.
-func TestAdmitRefusesAReadersTeamThatWrites(t *testing.T) {
-	for name, bad := range map[string]*crew{
-		"unit writes":       {Perm: "read", Units: map[string]any{"repo.code": "write", "repo.packages": "read"}},
-		"permission writes": {Perm: "write", Units: map[string]any{"repo.code": "read"}},
-		"admin":             {Perm: "admin", Units: map[string]any{"repo.code": "admin"}},
-		"makes repos":       {Perm: "read", Make: true, Units: map[string]any{"repo.code": "read"}},
-		"no units":          {Perm: "read"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			r := newRoll(t, "hanzoai")
-			bad.ID, bad.Name, bad.All, bad.seats = 9, "readers", true, map[string]bool{}
-			r.orgs["hanzoai"] = []*crew{bad}
-			m := r.machine(t)
-			ctx := context.Background()
-			login, _, err := m.Provision(ctx, josh)
-			if err != nil {
-				t.Fatalf("Provision = %v", err)
-			}
-			if ok, err := m.Admit(ctx, "hanzo", login); !errors.Is(err, ErrTeamWrites) || ok {
-				t.Fatalf("Admit = %v, %v; want ErrTeamWrites", ok, err)
-			}
-			if bad.seats[login] {
-				t.Fatal("a member was seated in a readers team that writes")
-			}
-		})
 	}
 }
 
