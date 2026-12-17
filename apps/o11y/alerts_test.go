@@ -62,6 +62,10 @@ func post(t *testing.T, app *zip.App, path, body string) (int, string) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	// the alert manager's own application
+	req.Header.Set("X-User-Id", "app:admin/alertmanager")
+	req.Header.Set("X-User-IsApp", "true")
+	req.Header.Set("X-User-Owner", "admin")
 	code, b := do(t, app, req)
 	return code, string(b)
 }
@@ -274,7 +278,9 @@ func TestAlertSenderIsThePlatformsApplication(t *testing.T) {
 		"person": {"X-User-Id": "u", "X-User-Owner": "admin"},
 		"member": {"X-User-Id": "app:acme/x", "X-User-IsApp": "true", "X-User-Owner": "acme"},
 	} {
-		post(h)
+		if c := post(h); c != http.StatusUnauthorized && c != http.StatusForbidden {
+			t.Errorf("%s was served: %d", name, c)
+		}
 		if anonymousAlerts.Load() == before {
 			t.Errorf("%s was not counted", name)
 		}

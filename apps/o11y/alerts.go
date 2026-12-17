@@ -219,6 +219,10 @@ func mountAlerts(a *zip.App) {
 func receive(c *zip.Ctx) error {
 	if !alertSender(c) {
 		anonymousAlerts.Add(1)
+		if !principal.Validated(c) {
+			return principal.Refused(c)
+		}
+		return zip.ErrForbidden("alerts: the alert manager's application delivers here")
 	}
 	var p webhook
 	// A body that will not parse still proves delivery, so it is recorded with

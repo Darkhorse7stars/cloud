@@ -46,8 +46,7 @@ func alertSender(c *zip.Ctx) bool {
 	return principal.Validated(c) && principal.IsApp(c) && principal.Owner(c) == authz.AdminOrg
 }
 
-// anonymousAlerts counts deliveries that carried no such credential. It is the number
-// to watch while the alert manager is given its token: refusal waits for it to stop.
+// anonymousAlerts counts deliveries refused for carrying no such credential.
 var anonymousAlerts atomic.Uint64
 
 var tokenLoop struct {
