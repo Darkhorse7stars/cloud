@@ -663,7 +663,9 @@ var Apps = []App{
 	//
 	// Turn because the platform's cron runs here: a schedule fires only while
 	// this child is up, so a lazy one misses every night nobody asked for it.
-	{Name: "workflow", Prefixes: []string{"/v1/workflow"}, Turn: true, Embedded: true},
+	// /v1/admin/backup is the operator's hold on the scheduled backups, which are
+	// schedules of this engine.
+	{Name: "workflow", Prefixes: []string{"/v1/workflow", "/v1/admin/backup"}, Turn: true, Embedded: true},
 	{Name: "tel", Prefixes: []string{"/v1/tel"}},
 	// The address was already the word: the product is Hanzo Auto, the app has
 	// always served one group at /v1/auto, and HIP-1063's front matter reads

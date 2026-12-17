@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -15,13 +16,13 @@ import (
 	"testing"
 	"time"
 
+	luxlog "github.com/luxfi/log"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/kit"
 	tasksclient "hanzo.ai/tasks/pkg/sdk/client"
 	"hanzo.ai/tasks/pkg/sdk/temporal"
 	tasksworker "hanzo.ai/tasks/pkg/sdk/worker"
 	tasksengine "hanzo.ai/tasks/pkg/tasks"
-	luxlog "github.com/luxfi/log"
 )
 
 // fakeKube is an in-memory cluster: entries + job lifecycle.
@@ -104,6 +105,12 @@ func (f *fakeKube) recordRun(_ context.Context, data map[string]string) error {
 		f.status[k] = v
 	}
 	return nil
+}
+
+func (f *fakeKube) runs(context.Context) (map[string]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return maps.Clone(f.status), nil
 }
 
 // quick is the pace these tests run cron at: a Job is looked at, and a firing

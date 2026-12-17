@@ -7,6 +7,33 @@ import (
 )
 
 func init() {
+	zip.Describe("hanzo.ai/cloud/apps/workflow GET /v1/admin/backup", zip.Doc{
+		Description: "Lists the scheduled backups: what each saves, whether it is on, its last run and\nthe size of the copy it last checked. A SuperAdmin's alone.",
+		Fields: map[string]string{
+			"Backup.about":       "About says what it saves.",
+			"Backup.error":       "Error is why the last run failed.",
+			"Backup.last":        "Last is when its last run ended, RFC 3339; empty if none is on record.",
+			"Backup.name":        "Name is the entry's name, and how it is addressed.",
+			"Backup.next":        "Next is when it runs next, RFC 3339; empty while it is off.",
+			"Backup.on":          "On is false while it is switched off.",
+			"Backup.result":      "Result is ok or failed, of the last run.",
+			"Backup.running":     "Running is true while a run is in progress.",
+			"Backup.schedule":    "Schedule is its cron expression, in UTC.",
+			"Backup.stored":      "Stored is what its last good run reported about the copy; absent when the\narchive has no report or cannot be read.",
+			"Stored.at":          "At is when the copy was checked, RFC 3339.",
+			"Stored.bytes":       "Bytes is the size of the copy.",
+			"Stored.free":        "Free and Total are the archive drive's bytes, from the job that can see it.",
+			"Stored.note":        "Note is one line about it.",
+			"backupList.backups": "Backups holds one row per scheduled backup, by name.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/workflow POST /v1/admin/backup/:name/run", zip.Doc{
+		Description: "Starts one backup now, whether it is on or off. While one is already running no\nsecond one starts. A SuperAdmin's alone.",
+		Fields: map[string]string{
+			"backupDone.name": "Name is the backup it was made to.",
+			"backupRef.name":  "Name is the backup, from the path.",
+		},
+	})
 	zip.Describe("hanzo.ai/cloud/apps/workflow POST /workflow/activities", zip.Doc{
 		Description: "Reads one page of one namespace out of the engine this process owns, so an app\nthat has no such engine can still see what was written here.\n\nThe ORG is the caller's — the gateway's assertion, or what a background job\nstated once and explicitly — and cannot be named in the input, so a caller can\nnever page another tenant's activities. The NAMESPACE is the caller's to choose,\nbut only inside that org's shard, which its identity already pinned.\n\nThe rows cross as the engine's own JSON. Re-shaping them into a type declared\non the plane would put a second copy of hanzoai/tasks' StandaloneActivity in a\npackage that does not own it, and a relayed answer reshaped to fit a local\nstruct is the wire break the typed-op migration exists to avoid.\n\nA missing engine is an ERROR, never an empty page: answering \"no activities\"\nfrom the process that owns the file is how an online fleet reads as no fleet.",
 	})
@@ -25,6 +52,14 @@ func init() {
 			"EnqueueIn.namespace": "Namespace is the lane, and only gpu-jobs is accepted.",
 			"EnqueueIn.queue":     "Queue is the task queue within the lane a worker claims from: gpu-jobs, or\ngpu:<identity> for one machine.",
 			"EnqueueIn.type":      "Type is the job type a worker dispatches on, and only studio.render is accepted.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/workflow PUT /v1/admin/backup/:name", zip.Doc{
+		Description: "Turns one backup on or off. Off holds across restarts until it is turned on again;\na run in progress finishes. A SuperAdmin's alone.",
+		Fields: map[string]string{
+			"backupDone.name":   "Name is the backup it was made to.",
+			"backupSwitch.name": "Name is the backup, from the path.",
+			"backupSwitch.on":   "On is the state to leave it in.",
 		},
 	})
 }

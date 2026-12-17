@@ -15,9 +15,9 @@ import (
 
 	"hanzo.ai/cloud/sdk/env"
 
+	luxlog "github.com/luxfi/log"
 	"hanzo.ai/cloud/sdk"
 	tasksengine "hanzo.ai/tasks/pkg/tasks"
-	luxlog "github.com/luxfi/log"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -65,6 +65,7 @@ type entry struct {
 	Kind     entryKind
 	JobYAML  []byte   // kind=job: the batchv1 Job manifest
 	Poke     pokeSpec // kind=poke
+	Backup   string   // what it saves, for an entry that is a backup (backup.go)
 }
 
 // kube is the k8s client — an interface so the engine e2e tests drive the
@@ -84,6 +85,8 @@ type kube interface {
 	// recordRun sets these keys of the cron-status ConfigMap (statusMap) and
 	// leaves every other key as it is.
 	recordRun(ctx context.Context, data map[string]string) error
+	// runs reads cron-status back; a map nobody has written yet is empty.
+	runs(ctx context.Context) (map[string]string, error)
 }
 
 // ── package wiring (set once by start; test-overridable) ────────────────
@@ -145,6 +148,7 @@ func (e errKube) createJob(context.Context, string, string, []byte) error    { r
 func (e errKube) jobDone(context.Context, string) (bool, bool, error)        { return false, false, e.err }
 func (e errKube) jobFailure(context.Context, string) string                  { return "" }
 func (e errKube) recordRun(context.Context, map[string]string) error         { return e.err }
+func (e errKube) runs(context.Context) (map[string]string, error)            { return nil, e.err }
 
 // ── real cluster implementation ─────────────────────────────────────────
 
@@ -204,6 +208,17 @@ func (k *clusterKube) recordRun(ctx context.Context, data map[string]string) err
 	return err
 }
 
+func (k *clusterKube) runs(ctx context.Context) (map[string]string, error) {
+	cm, err := k.cs.CoreV1().ConfigMaps(k.ns).Get(ctx, statusMap, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return cm.Data, nil
+}
+
 func (k *clusterKube) getEntry(ctx context.Context, name string) (entry, error) {
 	cm, err := k.cs.CoreV1().ConfigMaps(k.ns).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
@@ -215,7 +230,7 @@ func (k *clusterKube) getEntry(ctx context.Context, name string) (entry, error) 
 // parseEntry validates one ConfigMap's data into an entry. Exactly one of
 // job.yaml / poke.json must be present.
 func parseEntry(name string, data map[string]string) (entry, error) {
-	e := entry{Name: name, Schedule: data["schedule"]}
+	e := entry{Name: name, Schedule: data["schedule"], Backup: data["backup"]}
 	if e.Schedule == "" {
 		return entry{}, fmt.Errorf("missing data.schedule")
 	}

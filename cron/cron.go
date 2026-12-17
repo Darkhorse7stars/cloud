@@ -11,12 +11,12 @@ import (
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/env"
 
+	luxlog "github.com/luxfi/log"
 	"hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk"
 	tasksclient "hanzo.ai/tasks/pkg/sdk/client"
 	tasksworker "hanzo.ai/tasks/pkg/sdk/worker"
 	tasksengine "hanzo.ai/tasks/pkg/tasks"
-	luxlog "github.com/luxfi/log"
 )
 
 const (
@@ -329,6 +329,9 @@ func reconcile(ctx context.Context, view tasksengine.View, k kube, log luxlog.Lo
 		// hanzo_cron_last_action_timestamp_seconds and BackupStale alerts).
 		want.Info.ActionCount = s.Info.ActionCount
 		want.Info.UpdateTime = s.Info.UpdateTime
+		// A schedule somebody paused stays paused: an edit of its ConfigMap is not
+		// a decision to turn it back on.
+		want.State = s.State
 		desired[s.ScheduleId] = want
 	}
 	for id, s := range desired {
