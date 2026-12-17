@@ -325,6 +325,7 @@ func (g *Gate) Serve(base context.Context, child string, who session.Caller, kno
 	var out counter
 	sk := &sink{w: st}
 	cw := wire.NewChunkWriter(sk)
+	cw.Fill = resp.ContentLength >= wire.ChunkSize
 	_, rerr := cw.ReadFrom(out.wrap(&capped{r: resp.Body, left: rule.response(), what: "response"}))
 	call.Out = out.n.Load()
 	call.Elapsed = time.Since(start)

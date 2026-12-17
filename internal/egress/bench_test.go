@@ -205,6 +205,7 @@ func BenchmarkConcurrentStreams(b *testing.B) {
 	g := &egress.Gate{Policy: egress.Table{"c": {Hosts: []string{strings.TrimPrefix(up.URL, "http://")}, MaxInflight: 1024, MaxTenantInflight: 1024}}, Upstream: &http.Transport{MaxIdleConnsPerHost: 64}}
 	s := newSession(b, g, "c")
 	c := &http.Client{Transport: s.Transport("acme")}
+	runtime.GC() // what earlier benchmarks left is not this one's
 	var peak atomic.Uint64
 	stop := make(chan struct{})
 	go func() {

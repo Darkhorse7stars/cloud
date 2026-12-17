@@ -31,8 +31,9 @@ const (
 	maxField = 1 << 15
 	maxHeads = 512
 	// ChunkSize is the largest body chunk written at once. It is the unit of
-	// memory per direction per request.
-	ChunkSize = 32 << 10
+	// memory per direction per request. With its 4-byte length it fills exactly one
+	// session frame (32 KiB); a larger chunk would cost a second, tiny frame.
+	ChunkSize = 32<<10 - 4
 	// maxChunk bounds a chunk read from the far side.
 	maxChunk = 1 << 20
 	maxMsg   = 1 << 10
@@ -265,6 +266,10 @@ func readHead(r *bufio.Reader) (*dec, error) {
 type ChunkWriter struct {
 	w   io.Writer
 	buf []byte
+	// Fill makes ReadFrom gather reads into whole chunks. It is for a body of known
+	// length, which is data in bulk; a body of unknown length (events) is sent as
+	// each read arrives, so nothing waits for a chunk to fill.
+	Fill bool
 }
 
 // NewChunkWriter returns a writer that frames onto w.
@@ -298,7 +303,17 @@ func (c *ChunkWriter) ReadFrom(r io.Reader) (int64, error) {
 	}
 	var total int64
 	for {
-		n, err := r.Read(c.buf[4:])
+		var n int
+		var err error
+		if c.Fill {
+			for n < ChunkSize && err == nil {
+				var k int
+				k, err = r.Read(c.buf[4+n:])
+				n += k
+			}
+		} else {
+			n, err = r.Read(c.buf[4:])
+		}
 		if n > 0 {
 			binary.BigEndian.PutUint32(c.buf, uint32(n))
 			if _, werr := c.w.Write(c.buf[:4+n]); werr != nil {

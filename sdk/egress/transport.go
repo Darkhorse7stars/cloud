@@ -120,6 +120,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		go func() {
 			defer closeBody()
 			cw := NewChunkWriter(st)
+			cw.Fill = req.ContentLength >= ChunkSize
 			_, rerr := cw.ReadFrom(req.Body)
 			_ = cw.End(rerr)
 		}()
