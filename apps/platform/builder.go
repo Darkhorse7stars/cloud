@@ -15,11 +15,18 @@
 // is paid for while builds run. The build Job becomes its client: it waits for
 // the daemon, dials it over mTLS and streams the solve. The daemon holds the
 // CPU, the disk and the cache.
+//
+// The Deployment is Hanzo CD's. cloud changes only its replicas, between zero
+// and one, through the scale subresource: that is all the build door
+// (universe infra/k8s/zt/build-door.yaml) admits from cloud on a builder, and
+// all cloud's Role there grants.
 
 package platform
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -98,14 +105,12 @@ func builderAddr(name, ns string) string {
 	return "tcp://" + name + "." + ns + ".svc.cluster.local:" + builderPort
 }
 
-// builderIdle is how long a builder stays awake after its last build was
-// asked for. Its state is an emptyDir, so a builder that sleeps wakes cold: an
-// hour keeps a working day's commits warm and releases the node overnight.
+// builderIdle is how long a builder stays awake after it woke and after its
+// last client Job was made. Its state is an emptyDir, so a builder that sleeps
+// wakes cold: an hour keeps a working day's commits warm and releases the node
+// overnight. A client Job outlives it (ttlSecondsAfterFinished is twice
+// buildDeadline), so the Jobs are the record of use.
 const builderIdle = time.Hour
-
-// builderUsed is the Deployment annotation wakeBuilder stamps with the time of
-// each build it admits, and sleepBuilders reads.
-const builderUsed = "hanzo.ai/used"
 
 // builderFor is the builder that runs one build, or "" for a private daemon.
 //
@@ -193,31 +198,21 @@ func refPublished(ctx context.Context, org, repoURL, ref string) (string, error)
 	return publishedCommit(ctx, org, owner, name, ref)
 }
 
-// wakeBuilder stamps builder's Deployment as used, makes it run one pod, and
-// reports whether a client may be sent to it: it is Ready, or it was asleep and
-// is now waking, or its pod is younger than builderWake and still starting. A
-// builder whose pod has been up that long and is not Ready is broken, and the
-// build runs in a private daemon. Any read or write the door may not make is a
-// no.
+// wakeBuilder makes builder run one pod and reports whether a client may be
+// sent to it: it is Ready, or it was asleep and is now waking, or its pod is
+// younger than builderWake and still starting. A builder whose pod has been up
+// that long and is not Ready is broken, and the build runs in a private daemon.
+// Any read or write the door may not make is a no.
 func (k *k8sClient) wakeBuilder(ctx context.Context, name string) bool {
 	if k.dyn == nil {
 		return false
 	}
-	deps := k.dyn.Resource(k8s.Deployments).Namespace(k.buildNS)
-	d, err := deps.Get(ctx, name, metav1.GetOptions{})
+	d, err := k.dyn.Resource(k8s.Deployments).Namespace(k.buildNS).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return false
 	}
-	asleep := false
 	if n, _, _ := unstructured.NestedInt64(d.Object, "spec", "replicas"); n == 0 {
-		asleep = true
-	}
-	patch := `{"metadata":{"annotations":{"` + builderUsed + `":"` + time.Now().UTC().Format(time.RFC3339) + `"}},"spec":{"replicas":1}}`
-	if _, err := deps.Patch(ctx, name, k8stypes.MergePatchType, []byte(patch), metav1.PatchOptions{FieldManager: "cloud-platform"}); err != nil {
-		return false
-	}
-	if asleep {
-		return true
+		return k.scaleBuilder(ctx, name, 1) == nil
 	}
 	pods, ok := k.builderPods(ctx, name)
 	if !ok {
@@ -232,44 +227,62 @@ func (k *k8sClient) wakeBuilder(ctx context.Context, name string) bool {
 // daemon up. It is builderScript's wait.
 const builderWake = 10 * time.Minute
 
-// sleepBuilders puts back to zero replicas every awake builder that has no
-// client Job and was last used more than builderIdle ago, so its node goes back
-// to the autoscaler. The reconciler calls it each tick.
-func (k *k8sClient) sleepBuilders(ctx context.Context) {
+// scaleBuilder sets builder's replicas through its scale subresource, the one
+// write to a builder the build door admits from cloud.
+func (k *k8sClient) scaleBuilder(ctx context.Context, name string, replicas int) error {
+	patch := fmt.Sprintf(`{"spec":{"replicas":%d}}`, replicas)
+	_, err := k.dyn.Resource(k8s.Deployments).Namespace(k.buildNS).Patch(ctx, name, k8stypes.MergePatchType,
+		[]byte(patch), metav1.PatchOptions{FieldManager: "cloud-platform"}, "scale")
+	return err
+}
+
+// sleepBuilders puts back to zero replicas every awake builder whose pods are
+// older than builderIdle and that has no client Job running or made within
+// builderIdle, so its node goes back to the autoscaler. The reconciler calls it
+// each tick and logs what it could not put to sleep.
+func (k *k8sClient) sleepBuilders(ctx context.Context) error {
 	if k.dyn == nil {
-		return
+		return nil
 	}
-	deps := k.dyn.Resource(k8s.Deployments).Namespace(k.buildNS)
+	var errs []error
 	for _, repo := range builders() {
 		for _, name := range []string{
 			builderName(repo),
 			builderNameForArch(repo, "amd64"),
 			builderNameForArch(repo, "arm64"),
 		} {
-			k.sleepBuilder(ctx, deps, name)
+			if err := k.sleepBuilder(ctx, name); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", name, err))
+			}
 		}
 	}
+	return errors.Join(errs...)
 }
 
-func (k *k8sClient) sleepBuilder(ctx context.Context, deps interface {
-	Get(context.Context, string, metav1.GetOptions, ...string) (*unstructured.Unstructured, error)
-	Patch(context.Context, string, k8stypes.PatchType, []byte, metav1.PatchOptions, ...string) (*unstructured.Unstructured, error)
-}, name string) {
-	d, err := deps.Get(ctx, name, metav1.GetOptions{})
+func (k *k8sClient) sleepBuilder(ctx context.Context, name string) error {
+	d, err := k.dyn.Resource(k8s.Deployments).Namespace(k.buildNS).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return
+		return nil // not declared here
 	}
 	if n, _, _ := unstructured.NestedInt64(d.Object, "spec", "replicas"); n == 0 {
-		return
+		return nil
 	}
-	if used, err := time.Parse(time.RFC3339, d.GetAnnotations()[builderUsed]); err == nil && time.Since(used) < builderIdle {
-		return
+	recent := func(o metav1.Object) bool { return time.Since(o.GetCreationTimestamp().Time) < builderIdle }
+	pods, ok := k.builderPods(ctx, name)
+	if !ok {
+		return errors.New("list its pods")
+	}
+	if slices.ContainsFunc(pods, func(p unstructured.Unstructured) bool { return recent(&p) }) {
+		return nil
 	}
 	jobs, err := k.dyn.Resource(jobsGVR).Namespace(k.buildNS).List(ctx, metav1.ListOptions{LabelSelector: builderLabel + "=" + name})
-	if err != nil || slices.ContainsFunc(jobs.Items, func(j unstructured.Unstructured) bool { return !jobFinished(&j) }) {
-		return
+	if err != nil {
+		return fmt.Errorf("list its clients: %w", err)
 	}
-	_, _ = deps.Patch(ctx, name, k8stypes.MergePatchType, []byte(`{"spec":{"replicas":0}}`), metav1.PatchOptions{FieldManager: "cloud-platform"})
+	if slices.ContainsFunc(jobs.Items, func(j unstructured.Unstructured) bool { return !jobFinished(&j) || recent(&j) }) {
+		return nil
+	}
+	return k.scaleBuilder(ctx, name, 0)
 }
 
 // builderPods is a builder's pods that are not being deleted.

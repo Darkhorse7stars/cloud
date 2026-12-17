@@ -12,6 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
 const cloudRepo = "https://git.hanzo.ai/hanzo-inc/cloud"
@@ -188,7 +189,10 @@ func TestOnlyTheReleaseShapeReachesABuilder(t *testing.T) {
 }
 
 // A sleeping builder is woken by the build that needs it, and the build waits
-// for it; one unused for builderIdle with no client left goes back to sleep.
+// for it; one whose pods are older than builderIdle, with no client running or
+// made within builderIdle, goes back to sleep. Every write to the builder is to
+// its scale subresource: the Deployment is CD's, and the build door admits
+// nothing else from cloud.
 func TestABuilderWakesForABuildAndSleepsWhenIdle(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		k := withBuilder(t, 0, "")
@@ -196,29 +200,77 @@ func TestABuilderWakesForABuildAndSleepsWhenIdle(t *testing.T) {
 		if !strings.HasPrefix(argv(c), "/bin/sh -c ") || replicas(t, k) != 1 {
 			t.Fatalf("a sleeping builder was not woken for the release: replicas %d, %s", replicas(t, k), argv(c))
 		}
-		k.sleepBuilders(context.Background())
-		if replicas(t, k) != 1 {
-			t.Fatal("a builder just used was put to sleep")
+		sleep := func() {
+			t.Helper()
+			if err := k.sleepBuilders(context.Background()); err != nil {
+				t.Fatal(err)
+			}
 		}
-		deps := k.dyn.Resource(k8s.Deployments).Namespace(k.buildNS)
-		d, _ := deps.Get(context.Background(), "builder-hanzo-inc-cloud", metav1.GetOptions{})
-		d.SetAnnotations(map[string]string{builderUsed: time.Now().Add(-2 * builderIdle).UTC().Format(time.RFC3339)})
-		if _, err := deps.Update(context.Background(), d, metav1.UpdateOptions{}); err != nil {
-			t.Fatal(err)
+		// The fake API server stamps no creationTimestamp; the real one does.
+		jobs := k.dyn.Resource(jobsGVR).Namespace(k.buildNS)
+		made := func(age time.Duration) {
+			t.Helper()
+			list, _ := jobs.List(context.Background(), metav1.ListOptions{})
+			for _, j := range list.Items {
+				j.SetCreationTimestamp(metav1.NewTime(time.Now().Add(-age)))
+				if _, err := jobs.Update(context.Background(), &j, metav1.UpdateOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
 		}
-		k.sleepBuilders(context.Background())
+		made(0)
+		sleep()
 		if replicas(t, k) != 1 {
 			t.Fatal("a builder with a client still running was put to sleep")
 		}
-		jobs, _ := k.dyn.Resource(jobsGVR).Namespace(k.buildNS).List(context.Background(), metav1.ListOptions{})
-		for _, j := range jobs.Items {
+		list, _ := jobs.List(context.Background(), metav1.ListOptions{})
+		for _, j := range list.Items {
 			jobSucceeded(t, k, j.GetName())
 		}
-		k.sleepBuilders(context.Background())
+		sleep()
+		if replicas(t, k) != 1 {
+			t.Fatal("a builder used within builderIdle was put to sleep")
+		}
+		made(2 * builderIdle)
+		sleep()
 		if replicas(t, k) != 0 {
 			t.Fatal("an idle builder kept its node")
 		}
+		var scaled int
+		for _, a := range k.dyn.(*dynamicfake.FakeDynamicClient).Actions() {
+			if a.GetResource() != k8s.Deployments || (a.GetVerb() != "patch" && a.GetVerb() != "update") {
+				continue
+			}
+			if a.GetSubresource() != "scale" {
+				t.Fatalf("cloud wrote the builder Deployment itself (%s %q), not its scale", a.GetVerb(), a.GetSubresource())
+			}
+			scaled++
+		}
+		if scaled != 2 {
+			t.Fatalf("%d writes to the builder's scale, want 2 (wake, sleep)", scaled)
+		}
 	})
+}
+
+// A builder woken within builderIdle stays awake with no client yet: its pod's
+// age is the record of the wake.
+func TestAJustWokenBuilderIsNotPutToSleep(t *testing.T) {
+	k := withBuilder(t, 1, "True")
+	if err := k.sleepBuilders(context.Background()); err != nil || replicas(t, k) != 1 {
+		t.Fatalf("a builder whose pod is %s old was put to sleep (%v)", 2*builderWake, err)
+	}
+	pods := k.dyn.Resource(k8s.Pods).Namespace(k.buildNS)
+	p, err := pods.Get(context.Background(), "builder-hanzo-inc-cloud-0", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.SetCreationTimestamp(metav1.NewTime(time.Now().Add(-2 * builderIdle)))
+	if _, err := pods.Update(context.Background(), p, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.sleepBuilders(context.Background()); err != nil || replicas(t, k) != 0 {
+		t.Fatalf("a builder up %s with no client kept its node (%v)", 2*builderIdle, err)
+	}
 }
 
 // The client's wait ends in a reason the door can read: the builder's address

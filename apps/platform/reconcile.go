@@ -85,7 +85,9 @@ func reconcileOnce(s *cloud.Service[state], ctx context.Context) {
 		s.Log.Info("reconcile: released stray build pods", "deleted", n)
 	}
 	reconcileLive(s, ctx)
-	s.State.k8s.sleepBuilders(ctx)
+	if err := s.State.k8s.sleepBuilders(ctx); err != nil {
+		s.Log.Warn("reconcile: put idle builders to sleep", "err", err)
+	}
 }
 
 // reconcileLive moves a deployment from "deploying" to "live" once the Service its app
