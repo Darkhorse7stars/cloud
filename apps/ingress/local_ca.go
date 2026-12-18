@@ -2,8 +2,7 @@ package ingress
 
 import (
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -49,9 +48,9 @@ type cachedLeaf struct {
 }
 
 // localCA is a local-development-only TLS certificate authority that mints
-// short-lived ECDSA P-256 leaf certificates on demand for loopback and local
-// dev domains (*.zt, *.hanzo.zt, *.hanzo.local, *.localhost) plus hosts
-// configured in Engine.TLSHost. It NEVER activates in production CLOUD_ENV.
+// short-lived post-quantum ML-DSA-65 leaf certificates on demand for loopback
+// and local dev domains (*.zt, *.hanzo.zt, *.hanzo.local, *.localhost) plus
+// hosts configured in Engine.TLSHost. It NEVER activates in production CLOUD_ENV.
 type localCA struct {
 	cert     *x509.Certificate
 	certPEM  []byte
@@ -162,7 +161,7 @@ func loadOrCreateLocalCA(dir string, engine *Engine) (*localCA, error) {
 		}
 	}
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		return nil, fmt.Errorf("ingress local-ca: generate key: %w", err)
 	}
@@ -170,7 +169,7 @@ func loadOrCreateLocalCA(dir string, engine *Engine) (*localCA, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ingress local-ca: serial: %w", err)
 	}
-	pubDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	pubDER, err := x509.MarshalPKIXPublicKey(key.Public())
 	if err != nil {
 		return nil, fmt.Errorf("ingress local-ca: marshal pubkey: %w", err)
 	}
@@ -192,7 +191,7 @@ func loadOrCreateLocalCA(dir string, engine *Engine) (*localCA, error) {
 		MaxPathLenZero:        true,
 		SubjectKeyId:          ski[:20],
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
 	if err != nil {
 		return nil, fmt.Errorf("ingress local-ca: create root cert: %w", err)
 	}
@@ -226,9 +225,9 @@ func loadOrCreateLocalCA(dir string, engine *Engine) (*localCA, error) {
 }
 
 // GetCertificate implements tls.Config.GetCertificate, returning an in-memory
-// cached ECDSA P-256 leaf certificate (7-day TTL) signed by the local dev CA
-// for permitted loopback, *.zt, *.hanzo.local, *.localhost, and Engine.TLSHost
-// names.
+// cached post-quantum ML-DSA-65 leaf certificate (7-day TTL) signed by the
+// local dev CA for permitted loopback, *.zt, *.hanzo.local, *.localhost, and
+// Engine.TLSHost names.
 func (c *localCA) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 	if hello == nil {
 		return nil, errors.New("ingress local-ca: nil ClientHelloInfo")
@@ -283,7 +282,7 @@ func (c *localCA) certFor(canonical string, ip net.IP) (*tls.Certificate, error)
 }
 
 func (c *localCA) mintLeaf(canonical string, ip net.IP, now time.Time) (*tls.Certificate, time.Time, error) {
-	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	leafKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("ingress local-ca: generate leaf key: %w", err)
 	}
@@ -308,7 +307,7 @@ func (c *localCA) mintLeaf(canonical string, ip net.IP, now time.Time) (*tls.Cer
 		tmpl.DNSNames = []string{canonical}
 	}
 
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, c.cert, &leafKey.PublicKey, c.key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, c.cert, leafKey.Public(), c.key)
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("ingress local-ca: sign leaf for %q: %w", canonical, err)
 	}

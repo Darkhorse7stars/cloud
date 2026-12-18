@@ -2,8 +2,7 @@ package ingress
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -96,9 +95,10 @@ func TestLocalCAPQTLSHandshakeAndSANs(t *testing.T) {
 	for _, host := range hosts {
 		t.Run(host, func(t *testing.T) {
 			dialCfg := &tls.Config{
-				RootCAs:    roots,
-				ServerName: host,
-				MinVersion: tls.VersionTLS13,
+				RootCAs:          roots,
+				ServerName:       host,
+				MinVersion:       tls.VersionTLS13,
+				CurvePreferences: []tls.CurveID{tls.MLKEM1024},
 			}
 			conn, err := tls.Dial("tcp4", rawLn.Addr().String(), dialCfg)
 			if err != nil {
@@ -110,8 +110,8 @@ func TestLocalCAPQTLSHandshakeAndSANs(t *testing.T) {
 			if cs.Version != tls.VersionTLS13 {
 				t.Fatalf("host=%s TLS version = 0x%x, want TLS 1.3 (0x%x)", host, cs.Version, tls.VersionTLS13)
 			}
-			if cs.CurveID != tls.X25519MLKEM768 {
-				t.Fatalf("host=%s CurveID = %v (%d), want X25519MLKEM768 (%d)", host, cs.CurveID, cs.CurveID, tls.X25519MLKEM768)
+			if cs.CurveID != tls.MLKEM1024 {
+				t.Fatalf("host=%s CurveID = %v (%d), want MLKEM1024 (%d)", host, cs.CurveID, cs.CurveID, tls.MLKEM1024)
 			}
 			if len(cs.PeerCertificates) == 0 {
 				t.Fatalf("host=%s missing peer certificate", host)
@@ -120,9 +120,9 @@ func TestLocalCAPQTLSHandshakeAndSANs(t *testing.T) {
 			if err := leaf.VerifyHostname(host); err != nil {
 				t.Fatalf("host=%s VerifyHostname failed: %v", host, err)
 			}
-			pub, ok := leaf.PublicKey.(*ecdsa.PublicKey)
-			if !ok || pub.Curve != elliptic.P256() {
-				t.Fatalf("host=%s leaf key = %T, want ECDSA P-256", host, leaf.PublicKey)
+			pub, ok := leaf.PublicKey.(*mldsa.PublicKey)
+			if !ok || pub.Parameters() != mldsa.MLDSA65() {
+				t.Fatalf("host=%s leaf key = %T, want ML-DSA-65", host, leaf.PublicKey)
 			}
 			ttl := leaf.NotAfter.Sub(leaf.NotBefore)
 			if ttl < 6*24*time.Hour || ttl > 8*24*time.Hour {
@@ -167,8 +167,8 @@ func TestLocalCAPQTLSHandshakeAndSANs(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || string(body) != "ok:api.hanzo.zt" {
 		t.Fatalf("GET api.hanzo.zt = %d %q, want 200 ok:api.hanzo.zt", resp.StatusCode, string(body))
 	}
-	if resp.TLS == nil || resp.TLS.CurveID != tls.X25519MLKEM768 {
-		t.Fatalf("HTTP response TLS CurveID = %v, want X25519MLKEM768", resp.TLS)
+	if resp.TLS == nil || (resp.TLS.CurveID != tls.MLKEM1024 && resp.TLS.CurveID != tls.X25519MLKEM768) {
+		t.Fatalf("HTTP response TLS CurveID = %v, want PQ (MLKEM1024 or X25519MLKEM768)", resp.TLS)
 	}
 
 	// Verify ::1 loopback IP SAN minting.

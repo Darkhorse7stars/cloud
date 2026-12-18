@@ -18,13 +18,12 @@ import (
 // production endpoint is autocert's default (acme.LetsEncryptURL).
 const leStagingDirectory = "https://acme-staging-v02.api.letsencrypt.org/directory"
 
-// edgeCurvePreferences prefers post-quantum hybrid X25519MLKEM768 (TLS 1.3)
-// ahead of classical ECDHE curves for modern browsers, Go 1.27+, and Lux PQ TLS.
+// edgeCurvePreferences enforces post-quantum TLS 1.3 key exchange only:
+// pure ML-KEM-1024 first (Go 1.27+ and fleet clients), with hybrid
+// X25519MLKEM768 for modern browsers — zero P-256/P-384 or classical fallback.
 var edgeCurvePreferences = []tls.CurveID{
+	tls.MLKEM1024,
 	tls.X25519MLKEM768,
-	tls.X25519,
-	tls.CurveP256,
-	tls.CurveP384,
 }
 
 // edgeConfig is the deployment-level ACME/listener config, resolved from env at
@@ -64,7 +63,8 @@ func newEdge(engine *Engine, cfg edgeConfig, cache autocert.Cache, log luxlog.Lo
 		tlsCfg = &tls.Config{
 			GetCertificate:   cfg.localCA.GetCertificate,
 			NextProtos:       []string{"h2", "http/1.1"},
-			MinVersion:       tls.VersionTLS12,
+			MinVersion:       tls.VersionTLS13,
+			MaxVersion:       tls.VersionTLS13,
 			CurvePreferences: slices.Clone(edgeCurvePreferences),
 		}
 	} else {
@@ -95,7 +95,8 @@ func newEdge(engine *Engine, cfg edgeConfig, cache autocert.Cache, log luxlog.Lo
 			// acme.ALPNProto enables the tls-alpn-01 challenge over the same :443
 			// listener; h2/http1 are the served protocols.
 			NextProtos:       []string{"h2", "http/1.1", acme.ALPNProto},
-			MinVersion:       tls.VersionTLS12,
+			MinVersion:       tls.VersionTLS13,
+			MaxVersion:       tls.VersionTLS13,
 			CurvePreferences: slices.Clone(edgeCurvePreferences),
 		}
 	}

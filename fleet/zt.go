@@ -101,7 +101,13 @@ func fabricContext() (zt.Context, error) {
 // ext-jwt with tokens from src. roots verify the controller; the CAs it
 // publishes join them to verify its routers.
 func open(base string, src oauth2.TokenSource, roots *x509.CertPool) (zt.Context, error) {
-	cas, err := rest_util.GetControllerWellKnownCasWithTlsConfig(base, &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12})
+	cas, err := rest_util.GetControllerWellKnownCasWithTlsConfig(base, &tls.Config{
+		RootCAs:                roots,
+		MinVersion:             tls.VersionTLS13,
+		MaxVersion:             tls.VersionTLS13,
+		SessionTicketsDisabled: true,
+		CurvePreferences:       []tls.CurveID{tls.MLKEM1024, tls.X25519MLKEM768},
+	})
 	if err != nil {
 		return nil, fmt.Errorf("read the fabric CAs from %s: %w", base, err)
 	}
