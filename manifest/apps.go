@@ -124,7 +124,7 @@ var Apps = []App{
 	// Turn because every key a child resolves is answered here, the key on each
 	// model call a turn makes among them, and a resolve that waits past five
 	// seconds is cached as anonymous for a minute (auth_apikey.go).
-	{Name: "iam", Prefixes: []string{"/.well-known/jwks", "/.well-known/oauth-authorization-server", "/.well-known/openid-configuration", "/:org/.well-known/jwks", "/:org/.well-known/openid-configuration", "/login/oauth", "/v1/iam"}, Turn: true, Embedded: true},
+	{Name: "iam", Prefixes: []string{"/.well-known/jwks", "/.well-known/jwks.json", "/.well-known/oauth-authorization-server", "/.well-known/openid-configuration", "/:org/.well-known/jwks", "/:org/.well-known/jwks.json", "/:org/.well-known/openid-configuration", "/login/oauth", "/v1/iam"}, Turn: true, Embedded: true},
 	// One prefix for the org's Base, because everything it serves is under it now.
 	// The table wire used to need a second one at /rest/v1, outside /v1 by a REST
 	// client's convention rather than by ours; Base moved it beneath the mount
