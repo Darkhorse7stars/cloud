@@ -753,8 +753,9 @@ func brandHost(host string) bool {
 // request and an extension-less path are the same case: try the exact key, then
 // the two ways a static export can spell that page.
 //   - ""            → index.html                                 (site root)
-//   - "assets/a.js" → assets/a.js                                 (a file with an extension)
+//   - "assets/a.js" → assets/a.js                                 (a file: its extension names a type)
 //   - "docs"        → docs, docs.html, then docs/index.html
+//   - "models/gemini-2.5-pro" → the same three: a dot in a page's name is a name
 //
 // `rel + ".html"` is the one that makes Next.js hostable here. `output: export`
 // without `trailingSlash` writes a route as the FLAT file `docs.html`, not as
@@ -782,7 +783,7 @@ func (s *Server) candidates(rel string, declared func() (routes, error)) iter.Se
 		switch {
 		case rel == "":
 			keys = []string{"index.html"}
-		case path.Ext(rel) == "":
+		case pageShaped(rel):
 			keys = []string{rel, rel + ".html", rel + "/index.html"}
 		default:
 			keys = []string{rel}
@@ -792,7 +793,7 @@ func (s *Server) candidates(rel string, declared func() (routes, error)) iter.Se
 				return
 			}
 		}
-		if declared == nil || path.Ext(rel) != "" {
+		if declared == nil || !pageShaped(rel) {
 			return
 		}
 		table, err := declared()
@@ -804,6 +805,17 @@ func (s *Server) candidates(rel string, declared func() (routes, error)) iter.Se
 			yield(page, nil)
 		}
 	}
+}
+
+// pageShaped reports whether a cleaned request path asks for a page rather than
+// a file: its last segment has no extension, or one that names no content type
+// (ContentType). A dot inside a page's name is a name, not an extension —
+// hanzo.ai/models/google/gemini-2.5-pro and /models/zai/glm-4.5 are pages, and
+// path.Ext alone read ".5-pro" as a file type, so 217 published model pages were
+// 404 while their `.html` objects sat in the store. A file is known by the type it
+// would be served as; an extension the type table does not know is a name.
+func pageShaped(rel string) bool {
+	return path.Ext(rel) == "" || ContentType(rel) == ""
 }
 
 // headBytes is how much of an object the edge reads before it answers. Enough to

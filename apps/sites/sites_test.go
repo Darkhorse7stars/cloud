@@ -145,6 +145,16 @@ func TestCandidates(t *testing.T) {
 	eq("docs", "docs", "docs.html", "docs/index.html")
 	eq("zen/models", "zen/models", "zen/models.html", "zen/models/index.html")
 	eq("assets/app.js", "assets/app.js")
+	// A dot in a page's name is a name. 217 model pages (gemini-2.5-pro, glm-4.5)
+	// were published as `<path>.html` and `<path>/index.html` and answered 404,
+	// because ".5-pro" was read as a file's extension.
+	eq("models/google/gemini-2.5-pro", "models/google/gemini-2.5-pro", "models/google/gemini-2.5-pro.html", "models/google/gemini-2.5-pro/index.html")
+	eq("models/zai/glm-4.5", "models/zai/glm-4.5", "models/zai/glm-4.5.html", "models/zai/glm-4.5/index.html")
+	eq("release/v1.2", "release/v1.2", "release/v1.2.html", "release/v1.2/index.html")
+	// A file stays a file: an extension the type table knows is never a page.
+	eq("fonts/zen.woff2", "fonts/zen.woff2")
+	eq("data/models.json", "data/models.json")
+	eq("sitemap.xml", "sitemap.xml")
 }
 
 // ---- siteSlug: host routing + reserved exclusions -----------------------
