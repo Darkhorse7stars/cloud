@@ -64,12 +64,16 @@ func registerHooks() {
 	framework.RegisterHook(dtStockEntry, framework.ActionOnCancel, stockEntryCancel)
 	framework.RegisterHook(dtJournalEntry, framework.ActionOnCancel, journalEntryCancel)
 	framework.RegisterHook(dtPaymentEntry, framework.ActionOnCancel, paymentEntryCancel)
+
+	// Datacenter buildout, GPU fleet lifecycle, GPU CapEx acquisitions & compute cycles.
+	registerDatacenterHooks()
 }
 
 // glLeg is one side of a general-ledger posting (a debit XOR a credit, in practice).
 type glLeg struct {
 	account       string
 	debit, credit float64
+	party         string
 	remarks       string
 }
 
@@ -296,13 +300,15 @@ func postGL(ctx context.Context, ev *framework.Event, date string, legs []glLeg)
 func reverseGL(ctx context.Context, ev *framework.Event, date string, legs []glLeg) error {
 	rev := make([]glLeg, len(legs))
 	for i, l := range legs {
-		rev[i] = glLeg{account: l.account, debit: l.credit, credit: l.debit, remarks: "Reversal — " + l.remarks}
+		rev[i] = glLeg{account: l.account, debit: l.credit, credit: l.debit, party: l.party, remarks: "Reversal — " + l.remarks}
 	}
 	return writeGL(ctx, ev, date, rev, "glrev")
 }
 
 // writeGL appends the legs as immutable erp.gl-entry rows with DETERMINISTIC names
-// (voucher-<kind>-<index>), so a concurrent or retried post is idempotent.
+// (voucher-<kind>-<index>), so a concurrent or retried post is idempotent. When the
+// /v1/finance ledger sink is mounted (books.Use), it also mirrors balanced GAAP legs
+// atomically into /v1/finance so ERP operations and GAAP statements share one truth.
 func writeGL(ctx context.Context, ev *framework.Event, date string, legs []glLeg, kind string) error {
 	glDT, err := ev.Store.GetDocType(ctx, ev.Org, dtGLEntry)
 	if err != nil {
@@ -322,7 +328,7 @@ func writeGL(ctx context.Context, ev *framework.Event, date string, legs []glLeg
 			return err
 		}
 	}
-	return nil
+	return mirrorToFinance(ctx, ev, date, legs, kind)
 }
 
 func postSLE(ctx context.Context, ev *framework.Event, date string, moves []sleMove) error {

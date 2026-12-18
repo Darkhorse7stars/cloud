@@ -108,6 +108,8 @@ func TestReadsAnswerTheirFrozenEnvelope(t *testing.T) {
 			{"/v1/finance/transactions", `{"transactions":[]}`},
 			{"/v1/finance/questions", `{"questions":[]}`},
 			{"/v1/finance/bank/unreconciled", `{"transactions":[],"questions":[]}`},
+			{"/v1/finance/schedules", `{"schedules":[]}`},
+			{"/v1/finance/entities", `{"entities":[]}`},
 		} {
 			code, cache, body := hit(t, app, http.MethodGet, tc.path, "acme", nil)
 			if code != http.StatusOK {
@@ -231,6 +233,11 @@ func TestEveryRouteRefusesWithoutAValidatedPrincipal(t *testing.T) {
 			{http.MethodGet, "/v1/finance/transactions"},
 			{http.MethodGet, "/v1/finance/bank/transactions"},
 			{http.MethodGet, "/v1/finance/bank/unreconciled"},
+			{http.MethodGet, "/v1/finance/schedules"},
+			{http.MethodGet, "/v1/finance/close"},
+			{http.MethodGet, "/v1/finance/diligence"},
+			{http.MethodGet, "/v1/finance/entities"},
+			{http.MethodGet, "/v1/finance/consolidated"},
 			{http.MethodPost, "/v1/finance/sync"},
 			{http.MethodPost, "/v1/finance/ask"},
 			{http.MethodPost, "/v1/finance/scan"},
@@ -240,6 +247,13 @@ func TestEveryRouteRefusesWithoutAValidatedPrincipal(t *testing.T) {
 			{http.MethodPost, "/v1/finance/rules"},
 			{http.MethodPost, "/v1/finance/bank/import"},
 			{http.MethodPost, "/v1/finance/bank/sync"},
+			{http.MethodPost, "/v1/finance/entries"},
+			{http.MethodPost, "/v1/finance/schedules"},
+			{http.MethodPost, "/v1/finance/schedules/run"},
+			{http.MethodPost, "/v1/finance/close"},
+			{http.MethodPost, "/v1/finance/import/quickbooks"},
+			{http.MethodPost, "/v1/finance/import/gdrive"},
+			{http.MethodPost, "/v1/finance/entities"},
 		} {
 			var body []byte
 			if r.method == http.MethodPost {

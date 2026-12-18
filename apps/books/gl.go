@@ -30,6 +30,9 @@ type Leg struct {
 	Debit int64 `json:"debit"`
 	// Credit is the leg's credit in exact cents. Set this or Debit, not both.
 	Credit int64 `json:"credit"`
+	// Party is an optional counterparty identifier carried onto the GL leg (e.g.
+	// "intercompany:hanzo-ai" or "ic:hanzo-industries" for ASC 810 eliminations).
+	Party string `json:"party,omitempty"`
 }
 
 // Voucher is one accounting EVENT: a set of legs that must balance, tagged with its
@@ -108,6 +111,9 @@ func mergeSimilar(raw []Leg) []Leg {
 		if i, ok := idx[l.Account]; ok {
 			out[i].Debit += l.Debit
 			out[i].Credit += l.Credit
+			if out[i].Party == "" && l.Party != "" {
+				out[i].Party = l.Party
+			}
 			continue
 		}
 		idx[l.Account] = len(out)
@@ -126,9 +132,9 @@ func toggleNegative(in []Leg) []Leg {
 		net := l.Debit - l.Credit
 		switch {
 		case net > 0:
-			out = append(out, Leg{Account: l.Account, Debit: net})
+			out = append(out, Leg{Account: l.Account, Debit: net, Party: l.Party})
 		case net < 0:
-			out = append(out, Leg{Account: l.Account, Credit: -net})
+			out = append(out, Leg{Account: l.Account, Credit: -net, Party: l.Party})
 		}
 	}
 	return out

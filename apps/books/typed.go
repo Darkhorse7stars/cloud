@@ -64,11 +64,27 @@ func tenant(ctx context.Context, action string) (string, error) {
 // read starts here, so the tenant gate and the live/sandbox choice are made once
 // instead of once per op.
 func (o booksOps) ledger(ctx context.Context, sandbox, action string) (*store, error) {
+	return o.ledgerEntity(ctx, sandbox, "", action)
+}
+
+// ledgerEntity opens either the org's default ledger (entity == "") or an isolated
+// per-entity ledger under the caller's validated org (entity != ""). Tenant auth is
+// checked first so an unauthenticated caller always receives 401 before parameter
+// validation.
+func (o booksOps) ledgerEntity(ctx context.Context, sandbox, entity, action string) (*store, error) {
 	org, err := tenant(ctx, action)
 	if err != nil {
 		return nil, err
 	}
-	st, err := o.s.State.storeFor(org, sandboxOf(sandbox))
+	entityID := strings.TrimSpace(entity)
+	if entityID != "" {
+		norm, err := normalizeEntityID(entityID)
+		if err != nil {
+			return nil, zip.ErrBadRequest(err.Error())
+		}
+		entityID = norm
+	}
+	st, err := o.s.State.storeForEntity(org, entityID, sandboxOf(sandbox))
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "books open failed")
 	}
@@ -100,6 +116,41 @@ func sandboxFrom(ctx context.Context) bool {
 		return sandboxQuery(c)
 	}
 	return false
+}
+
+// callerForward holds the authenticated caller context forwarded to sibling
+// /v1/provider endpoints (e.g. Google Drive) on behalf of the signed-in caller.
+// It lives here beside sandboxFrom so cloud.Request remains concentrated in typed.go.
+type callerForward struct {
+	baseURL string
+	auth    string
+	org     string
+	user    string
+}
+
+func forwardFrom(ctx context.Context, org string) callerForward {
+	f := callerForward{org: org}
+	if u := strings.TrimSpace(zip.CallerOf(ctx).User); u != "" {
+		f.user = u
+	}
+	if c, ok := cloud.Request(ctx); ok {
+		if b := cloud.CallerBearer(c); b != "" {
+			f.auth = "Bearer " + b
+		} else if h := strings.TrimSpace(c.Header("Authorization")); h != "" {
+			f.auth = h
+		}
+		if f.user == "" {
+			f.user = strings.TrimSpace(c.User())
+		}
+		if host := strings.TrimSpace(c.Host()); host != "" {
+			scheme := "http"
+			if strings.EqualFold(strings.TrimSpace(c.Header("X-Forwarded-Proto")), "https") {
+				scheme = "https"
+			}
+			f.baseURL = scheme + "://" + host
+		}
+	}
+	return f
 }
 
 // sandboxOf is the ledger selector, and the ONE rule both the typed ops and the

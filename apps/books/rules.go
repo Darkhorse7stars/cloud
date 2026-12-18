@@ -63,7 +63,7 @@ type rulesOut struct {
 //
 // Example: {"sandbox": "false"}
 func (o booksOps) listRules(ctx context.Context, in *ledgerIn) (*rulesOut, error) {
-	st, err := o.ledger(ctx, in.Sandbox, "view rules")
+	st, err := o.ledgerEntity(ctx, in.Sandbox, in.Entity, "view rules")
 	if err != nil {
 		return nil, err
 	}

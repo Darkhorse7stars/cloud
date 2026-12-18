@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/cloud/apps/erp"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/client/commerce"
 	"hanzo.ai/cloud/finance"
@@ -37,7 +38,10 @@ type state struct {
 	// stored + fetched through it (bank engine), NEVER persisted in books.db. nil on
 	// a deployment without KMS wired — every credentialed bank op then fails closed.
 	kms secret.Store
-	log luxlog.Logger
+	// drive is the injectable Google Drive reader for POST /v1/finance/import/gdrive.
+	// nil defaults to providerDriveReader calling /v1/provider/google/drive/files.
+	drive driveReader
+	log   luxlog.Logger
 }
 
 // mounted is the process-wide handle the in-process ingestion client reaches the stores
@@ -66,6 +70,10 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// The ledger's headline figures, for the peers that live in other processes —
 	// the unified advisor above all (see figures_rpc.go).
 	exposeFigures()
+	// Wire native Go ERP (/v1/framework module=erp) vouchers directly into /v1/finance
+	// so datacenter builds, GPU acquisitions, compute cycle sales, invoices, and payments
+	// automatically post balanced GAAP entries into the matching org/entity ledger.
+	erp.SetFinanceSink(mounted.postERP)
 	// No "commerce configured" bit to report: the ledger is reached BY NAME, so
 	// there is nothing a deployment sets and nothing that can be set wrong.
 	b.Log.Info("finance mounted", "prefix", "/v1/finance")
@@ -74,6 +82,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 
 // Shutdown closes every open per-org book store (live + sandbox).
 func Shutdown() error {
+	erp.SetFinanceSink(nil)
 	if mounted == nil {
 		return nil
 	}
@@ -126,6 +135,10 @@ func routes(app cloud.Router, s *cloud.Service[*state]) {
 	// figures. Its body IS its In; the ?sandbox selector stays on the URL (query,
 	// typed.go), so typing described the route without moving it.
 	g.Post("/ask", o.ask)
+	// Native QuickBooks Online (CSV/JSON) and Google Drive financial importers
+	// (import_qbo_gdrive.go): idempotent double-entry ingestion through store.post.
+	g.Post("/import/quickbooks", o.importQuickBooks)
+	g.Post("/import/gdrive", o.importGoogleDrive)
 
 	// The shared BANK engine surface (bank_api.go): OFX/CSV import, connector sync,
 	// transaction + unreconciled reads, and the Plaid/Teller link plumbing stubs.
@@ -134,6 +147,13 @@ func routes(app cloud.Router, s *cloud.Service[*state]) {
 	// one Post(); the inbox queue, vendor + rule auto-categorization, and the unified
 	// filterable transactions read over the booked ledger.
 	scannerRoutes(app, s)
+	// The AGENTIC BOOKKEEPER & DILIGENCE suite (agentic.go): balanced manual/AI journal
+	// entries, automated accrual/prepaid/depreciation schedules, agentic month-end close
+	// with SHA-256 period-lock certificates, and the Republic Reg CF diligence package.
+	agenticRoutes(app, s)
+	// The ASC 810 MULTI-ENTITY CONSOLIDATION suite (consolidation.go): holding-company
+	// entity registry, per-entity isolated ledgers, intercompany eliminations, and NCI.
+	consolidationRoutes(app, s)
 }
 
 // ledger picks the registry for the requested book (live or sandbox). The two
@@ -146,11 +166,26 @@ func (s *state) ledger(sandbox bool) *cloud.OrgStore[*store] {
 	return s.live
 }
 
-// storeFor is the ONE way this package reaches a book store: it names the
-// database through orgns.OrgNamespace — the single check a validated org
-// passes — and asks the chosen registry for that name.
+// storeFor is the ONE way this package reaches the org's default book store: it names
+// the database through orgns.OrgNamespace — the single check a validated org passes —
+// and asks the chosen registry for that name.
 func (s *state) storeFor(org string, sandbox bool) (*store, error) {
-	ns, err := principal.OrgNamespace(org, "")
+	return s.storeForEntity(org, "", sandbox)
+}
+
+// storeForEntity opens either the org's default ledger (entityID == "") or an isolated
+// per-entity double-entry ledger under the org (entityID != "") using OrgNamespace's
+// group slot. Empty entityID stays identical to storeFor with zero regressions.
+func (s *state) storeForEntity(org, entityID string, sandbox bool) (*store, error) {
+	entityID = strings.TrimSpace(entityID)
+	if entityID != "" {
+		norm, err := normalizeEntityID(entityID)
+		if err != nil {
+			return nil, err
+		}
+		entityID = norm
+	}
+	ns, err := principal.OrgNamespace(org, entityID)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +196,21 @@ func (s *state) storeFor(org string, sandbox bool) (*store, error) {
 // went to and ships THAT one, so a write and its ship can never address
 // different files.
 func (s *state) shipLedger(org string, sandbox bool) (acked bool, err error) {
-	ns, err := principal.OrgNamespace(org, "")
+	return s.shipLedgerEntity(org, "", sandbox)
+}
+
+// shipLedgerEntity durably ships either the org's root ledger (entityID == "") or an
+// isolated per-entity ledger (entityID != "").
+func (s *state) shipLedgerEntity(org, entityID string, sandbox bool) (acked bool, err error) {
+	entityID = strings.TrimSpace(entityID)
+	if entityID != "" {
+		norm, err := normalizeEntityID(entityID)
+		if err != nil {
+			return false, err
+		}
+		entityID = norm
+	}
+	ns, err := principal.OrgNamespace(org, entityID)
 	if err != nil {
 		return false, err
 	}

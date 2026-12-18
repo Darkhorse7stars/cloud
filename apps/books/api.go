@@ -26,6 +26,9 @@ type ledgerIn struct {
 	// Sandbox reads the org's SANDBOX ledger when it is exactly "true"; anything else
 	// reads the live one.
 	Sandbox string `json:"sandbox"`
+	// Entity optionally selects an isolated legal entity ledger under the org (e.g.
+	// "hanzo-industries" or "hanzo-ai"). Empty reads the org's default ledger.
+	Entity string `json:"entity,omitempty"`
 }
 
 // periodIn is a report over a posting-time window, on the caller's chosen ledger.
@@ -36,6 +39,9 @@ type periodIn struct {
 	From string `json:"from"`
 	// To is the RFC3339 end of the window, inclusive. Empty means up to now.
 	To string `json:"to"`
+	// Entity optionally selects an isolated legal entity ledger under the org for
+	// standalone entity statements (e.g. "hanzo-ai"). Empty reads the org's default ledger.
+	Entity string `json:"entity,omitempty"`
 }
 
 // accountList is the chart of accounts as the route answers it: a bare JSON array.
@@ -49,7 +55,7 @@ type glList []GLRow
 //
 // Example: {"sandbox": "false"}
 func (o booksOps) listAccounts(ctx context.Context, in *ledgerIn) (*accountList, error) {
-	st, err := o.ledger(ctx, in.Sandbox, "view books")
+	st, err := o.ledgerEntity(ctx, in.Sandbox, in.Entity, "view books")
 	if err != nil {
 		return nil, err
 	}
@@ -67,6 +73,9 @@ type glIn struct {
 	Sandbox string `json:"sandbox"`
 	// Limit caps how many rows come back; 500 when absent or not positive.
 	Limit int `json:"limit"`
+	// Entity optionally selects an isolated legal entity ledger under the org (e.g.
+	// "hanzo-ai"). Empty reads the org's default ledger.
+	Entity string `json:"entity,omitempty"`
 }
 
 // ListGL returns the org's most recent GL Entry rows, newest first. This is the raw
@@ -75,7 +84,7 @@ type glIn struct {
 //
 // Example: {"limit": 100}
 func (o booksOps) listGL(ctx context.Context, in *glIn) (*glList, error) {
-	st, err := o.ledger(ctx, in.Sandbox, "view books")
+	st, err := o.ledgerEntity(ctx, in.Sandbox, in.Entity, "view books")
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +102,7 @@ func (o booksOps) listGL(ctx context.Context, in *glIn) (*glList, error) {
 //
 // Example: {"from": "2026-01-01T00:00:00Z", "to": "2026-03-31T23:59:59Z"}
 func (o booksOps) trialBalance(ctx context.Context, in *periodIn) (*TrialBalance, error) {
-	st, err := o.ledger(ctx, in.Sandbox, "view books")
+	st, err := o.ledgerEntity(ctx, in.Sandbox, in.Entity, "view books")
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +118,7 @@ func (o booksOps) trialBalance(ctx context.Context, in *periodIn) (*TrialBalance
 //
 // Example: {"from": "2026-01-01T00:00:00Z", "to": "2026-03-31T23:59:59Z"}
 func (o booksOps) profitAndLoss(ctx context.Context, in *periodIn) (*PnL, error) {
-	st, err := o.ledger(ctx, in.Sandbox, "view books")
+	st, err := o.ledgerEntity(ctx, in.Sandbox, in.Entity, "view books")
 	if err != nil {
 		return nil, err
 	}
@@ -126,6 +135,9 @@ type asOfIn struct {
 	Sandbox string `json:"sandbox"`
 	// To is the RFC3339 instant the statement is struck as of. Empty means all time.
 	To string `json:"to"`
+	// Entity optionally selects an isolated legal entity ledger under the org for a
+	// standalone entity balance sheet (e.g. "hanzo-ai"). Empty reads the org's default ledger.
+	Entity string `json:"entity,omitempty"`
 }
 
 // BalanceSheet returns the org's Balance Sheet as of `to` (empty = all time), with the
@@ -133,7 +145,7 @@ type asOfIn struct {
 //
 // Example: {"to": "2026-03-31T23:59:59Z"}
 func (o booksOps) balanceSheet(ctx context.Context, in *asOfIn) (*BalanceSheet, error) {
-	st, err := o.ledger(ctx, in.Sandbox, "view books")
+	st, err := o.ledgerEntity(ctx, in.Sandbox, in.Entity, "view books")
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +244,7 @@ func (o booksOps) sync(ctx context.Context, _ *syncIn) (*syncTally, error) {
 //
 // Example: {"from": "2026-01-01T00:00:00Z", "to": "2026-06-30T23:59:59Z"}
 func (o booksOps) metrics(ctx context.Context, in *periodIn) (*MetricsResponse, error) {
-	st, err := o.ledger(ctx, in.Sandbox, "view books")
+	st, err := o.ledgerEntity(ctx, in.Sandbox, in.Entity, "view books")
 	if err != nil {
 		return nil, err
 	}

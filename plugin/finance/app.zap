@@ -48,6 +48,76 @@ struct BookResponse {
     Posted bool @8
 }
 
+struct ClosePeriodRequest {
+    Sandbox      bool @0
+    Period       text @8
+    RunSchedules bool @16
+    Strict       bool @17
+}
+
+struct ClosePeriodResponse {
+    Certificate     bytes      @0
+    SchedulesPosted i64        @8
+    TrialBalance    bytes      @16
+    PnL             bytes      @24
+    BalanceSheet    bytes      @32
+    Blockers        list<text> @40
+}
+
+struct CloseReadiness {
+    Period             text        @0
+    From               text        @8
+    To                 text        @16
+    TrialBalanced      bool        @24
+    EquationBalanced   bool        @25
+    UncategorizedCount i64         @32
+    UncategorizedCents i64         @40
+    UnreconciledCount  i64         @48
+    OpenInboxCount     i64         @56
+    AnomalyCount       i64         @64
+    Anomalies          list<bytes> @72
+    SchedulesDue       i64         @80
+    Locked             bool        @88
+    LockedThrough      text        @96
+    Certificate        bytes       @104
+    ClosedPeriods      list<bytes> @112
+    Blockers           list<text>  @120
+    Ready              bool        @128
+}
+
+struct CloseReadinessIn {
+    Sandbox text @0
+    Period  text @8
+}
+
+struct ConsolidatedIn {
+    Sandbox text @0
+    From    text @8
+    To      text @16
+}
+
+struct ConsolidatedReport {
+    Org                        text        @0
+    From                       text        @8
+    To                         text        @16
+    Entities                   list<bytes> @24
+    ExcludedEntities           list<bytes> @32
+    Eliminations               list<bytes> @40
+    TotalEliminatedAssets      i64         @48
+    TotalEliminatedLiabilities i64         @56
+    TotalEliminatedRevenue     i64         @64
+    TotalEliminatedExpense     i64         @72
+    ConsolidatedPnL            bytes       @80
+    ConsolidatedBalanceSheet   bytes       @88
+    ConsolidatedTrialBalance   bytes       @96
+    ControllingNetIncome       i64         @104
+    NoncontrollingNetIncome    i64         @112
+    ControllingEquity          i64         @120
+    NoncontrollingEquity       i64         @128
+    Balanced                   bool        @136
+    PackageHash                text        @144
+}
+
 struct Contribution {
     Ref               text        @0
     Revenue           bytes       @8
@@ -59,6 +129,64 @@ struct Contribution {
     Vouchers          list<bytes> @56
 }
 
+struct CreateScheduleRequest {
+    Sandbox       bool @0
+    ID            text @8
+    Name          text @16
+    Kind          text @24
+    DebitAccount  text @32
+    CreditAccount text @40
+    TotalCents    i64  @48
+    MonthlyCents  i64  @56
+    StartMonth    text @64
+    Months        i64  @72
+}
+
+struct DiligenceIn {
+    Sandbox text @0
+    From    text @8
+    To      text @16
+    Period  text @24
+}
+
+struct DiligencePackage {
+    Org               text        @0
+    From              text        @8
+    To                text        @16
+    GeneratedAt       text        @24
+    PackageHash       text        @32
+    TrialBalance      bytes       @40
+    PnL               bytes       @48
+    BalanceSheet      bytes       @56
+    Metrics           bytes       @64
+    AssetRegister     list<bytes> @72
+    LiabilityRegister list<bytes> @80
+    EquityRegister    list<bytes> @88
+    CloseStatus       bytes       @96
+    GLCount           i64         @104
+    GLHash            text        @112
+    CrossChecks       list<bytes> @120
+}
+
+struct EntitiesIn {
+    Sandbox text @0
+}
+
+struct EntitiesResponse {
+    Entities list<bytes> @0
+}
+
+struct Entity {
+    ID           text @0
+    Name         text @8
+    Role         text @16
+    OwnershipBps i64  @24
+    OwnershipPct text @32
+    Consolidate  bool @40
+    Source       text @48
+    CreatedAt    text @56
+}
+
 struct FinancialPackage {
     Org          text        @0
     From         text        @8
@@ -68,6 +196,40 @@ struct FinancialPackage {
     PnL          bytes       @40
     BalanceSheet bytes       @48
     GL           list<bytes> @56
+}
+
+struct GoogleDriveImportRequest {
+    Sandbox  bool @0
+    FolderID text @8
+    FileID   text @16
+    Kind     text @24
+    Query    text @32
+}
+
+struct GoogleDriveImportResponse {
+    FilesScanned     i64        @0
+    FilesImported    i64        @8
+    VouchersPosted   i64        @16
+    BankTxnsImported i64        @24
+    Errors           list<text> @32
+}
+
+struct ManualEntryRequest {
+    Sandbox     bool        @0
+    Entity      text        @8
+    EffectiveAt text        @16
+    SourceID    text        @24
+    Memo        text        @32
+    Lines       list<bytes> @40
+}
+
+struct ManualEntryResponse {
+    SourceKind  text @0
+    SourceID    text @8
+    EffectiveAt text @16
+    Posted      bool @24
+    TotalCents  i64  @32
+    LineCount   i64  @40
 }
 
 struct MetricsResponse {
@@ -104,10 +266,59 @@ struct QuestionsResponse {
     Questions list<bytes> @0
 }
 
+struct QuickBooksImportRequest {
+    Sandbox      bool        @0
+    Entity       text        @8
+    Format       text        @16
+    CSV          text        @24
+    Entries      list<bytes> @32
+    SourcePrefix text        @40
+}
+
+struct QuickBooksImportResponse {
+    Posted      i64        @0
+    Skipped     i64        @8
+    TotalDebit  i64        @16
+    TotalCredit i64        @24
+    Warnings    list<text> @32
+}
+
 struct Rule {
     Pattern  text @0
     Category text @8
     Priority i64  @16
+}
+
+struct RunSchedulesRequest {
+    Sandbox bool @0
+    Month   text @8
+}
+
+struct RunSchedulesResponse {
+    Month      text        @0
+    Posted     i64         @8
+    Skipped    i64         @16
+    TotalCents i64         @24
+    Entries    list<bytes> @32
+}
+
+struct Schedule {
+    ID            text @0
+    Name          text @8
+    Kind          text @16
+    DebitAccount  text @24
+    CreditAccount text @32
+    TotalCents    i64  @40
+    MonthlyCents  i64  @48
+    StartMonth    text @56
+    Months        i64  @64
+    PostedMonths  i64  @72
+    Active        bool @80
+    CreatedAt     text @88
+}
+
+struct ScheduleListResponse {
+    Schedules list<bytes> @0
 }
 
 struct TrialBalance {
@@ -119,6 +330,15 @@ struct TrialBalance {
     Balanced    bool        @40
 }
 
+struct UpsertEntityRequest {
+    Sandbox      bool @0
+    ID           text @8
+    Name         text @16
+    Role         text @24
+    OwnershipBps i64  @32
+    Source       text @40
+}
+
 struct VendorRow {
     Canonical       text       @0
     Aliases         list<text> @8
@@ -128,6 +348,7 @@ struct VendorRow {
 struct asOfIn {
     Sandbox text @0
     To      text @8
+    Entity  text @16
 }
 
 struct bankLimitIn {
@@ -151,6 +372,7 @@ struct exportIn {
 struct glIn {
     Sandbox text @0
     Limit   i64  @8
+    Entity  text @16
 }
 
 struct inboxOut {
@@ -159,12 +381,14 @@ struct inboxOut {
 
 struct ledgerIn {
     Sandbox text @0
+    Entity  text @8
 }
 
 struct periodIn {
     Sandbox text @0
     From    text @8
     To      text @16
+    Entity  text @24
 }
 
 struct rulesOut {
@@ -210,6 +434,20 @@ interface finance {
     # questions — the queue a human answers so an unexplained deposit is never guessed into
     # revenue.
     get_finance_bank_unreconciled(req: ledgerIn) returns (rep: unreconciledOut)
+    # Computes the live Agentic Month-End Close Readiness Checklist for a
+    # YYYY-MM period: Trial Balance proof, Balance Sheet equation proof, 5900 Uncategorized
+    # balance and count, unreconciled bank transactions, open inbox documents, ledger
+    # anomalies, due active schedules, and current period-lock status.
+    get_finance_close(req: CloseReadinessIn) returns (rep: CloseReadiness)
+    # Executes full ASC 810 multi-entity holding-company consolidation for
+    # the caller's org over an optional (from, to] window: reads standalone P&L and Balance
+    # Sheet for the parent and every >= 51%-owned subsidiary (explicitly excluding < 51%
+    # minority affiliates into excludedEntities), automatically eliminates matching
+    # intercompany receivables/payables and revenue/expense tagged with party prefix
+    # "intercompany:" or "ic:", attributes Noncontrolling Interest (NCI) for every < 100%
+    # controlled subsidiary, proves Assets == Liabilities + Equity and TotalDebit == TotalCredit,
+    # and emits a deterministic SHA-256 packageHash.
+    get_finance_consolidated(req: ConsolidatedIn) returns (rep: ConsolidatedReport)
     # Returns what one reference earned and cost in the caller's own books:
     # revenue, refunds, cloud cost and any other cost actually posted under it, summed in
     # whole cents from the vouchers already in the ledger, each component naming the
@@ -220,6 +458,16 @@ interface finance {
     # (posted before references were kept; `incomplete_references`) and when the reference
     # names more than one act, such as a usage row and a payment row (`ambiguous_ref`).
     get_finance_contribution(req: contributionIn) returns (rep: Contribution)
+    # Assembles a single atomic Republic Reg CF financial diligence bundle
+    # over the caller's own ledger: Trial Balance, accrual P&L, Balance Sheet, deterministic
+    # SaaS metrics, Asset/Liability/Equity registers, Month-End Close status & certificate,
+    # full GL audit-trail count and SHA-256 digest, a deterministic packageHash, and
+    # structured cross-checks tying ledger balances to /v1/captable, /v1/dataroom, and /v1/esign.
+    get_finance_diligence(req: DiligenceIn) returns (rep: DiligencePackage)
+    # Returns every legal entity registered in the caller's holding-company
+    # hierarchy, including ownership percentage in basis points, ASC 810 consolidation
+    # eligibility (parent or >= 51% ownership), and accounting source tags.
+    get_finance_entities(req: EntitiesIn) returns (rep: EntitiesResponse)
     # Returns the complete financial package for the caller's org over
     # (from, to]: the trial balance, the P&L, the balance sheet, and the GL detail behind
     # them — the four statements a tax preparer or an investor asks for, assembled from the
@@ -255,6 +503,9 @@ interface finance {
     # and it overrides a vendor's default category, so this is the list that decides how a
     # future bill classifies itself.
     get_finance_rules(req: ledgerIn) returns (rep: rulesOut)
+    # Returns all automated accrual, prepaid amortization, depreciation, and
+    # deferred-revenue schedules persisted for the caller's org.
+    get_finance_schedules(req: ledgerIn) returns (rep: ScheduleListResponse)
     # Returns the org's booked ledger as a single-line register, newest
     # first: one row per voucher, with its date, description, vendor, category, source and
     # amount in exact cents. It is the double-entry ledger projected to the register a human
@@ -286,6 +537,40 @@ interface finance {
     # transfers, and how many were already-processed no-ops. It is READ-ONLY against the
     # bank — it ingests, it never sends money.
     post_finance_bank_sync() returns (rep: BankTally)
+    # Executes the Agentic Month-End Close for a YYYY-MM period: optionally runs
+    # all due active schedules (`runSchedules: true`), verifies the Trial Balance and
+    # Balance Sheet accounting equation (always failing closed 409 if unbalanced, or 409
+    # `close_blocked` when `strict: true` and open blockers remain), locks the period in
+    # closed_period, ships the ledger, and returns the deterministic SHA-256 Close Certificate.
+    post_finance_close(req: ClosePeriodRequest) returns (rep: ClosePeriodResponse)
+    # Registers or updates a legal entity (parent holding company, subsidiary,
+    # or minority affiliate) in the caller's org registry for ASC 810 consolidation. Validates
+    # ownershipBps in 0..10000 and role in parent|subsidiary|affiliate, computes consolidation
+    # eligibility (role == "parent" || ownershipBps >= 5100), and ships the ledger durably.
+    post_finance_entities(req: UpsertEntityRequest) returns (rep: Entity)
+    # Posts a strictly balanced manual or AI/MCP double-entry journal voucher to
+    # the caller's own ledger. It enforces at least two legs, valid chart-of-accounts numbers,
+    # non-negative integer cents, exact Σdebit == Σcredit > 0 (zero round-off plug), and
+    # refuses 409 (`period_closed`) when effectiveAt falls on or before a locked closed
+    # period. Idempotent on ("manual", sourceId) and ships the ledger durably on write.
+    post_finance_entries(req: ManualEntryRequest) returns (rep: ManualEntryResponse)
+    # Fetches QuickBooks CSV exports, Google Sheets (exported as CSV), and
+    # Bank CSV/OFX statements from the caller's connected Google Drive via
+    # `/v1/provider/google/drive/files` and `/v1/provider/google/drive/files/:id?includeContent=true`
+    # and routes each file idempotently into the QuickBooks or Bank importer. Returns 403
+    # (`google_not_connected`) with a connect hint (`POST /v1/provider/google/user/connect`)
+    # when the caller has not connected Google Drive.
+    post_finance_import_gdrive(req: GoogleDriveImportRequest) returns (rep: GoogleDriveImportResponse)
+    # Imports QuickBooks Online financial exports into the caller's own
+    # double-entry ledger. Supports both QuickBooks CSV exports (General Ledger, Trial
+    # Balance, or Journal CSV with Date, Account, Split/Name, Memo/Description, Debit,
+    # Credit, or Amount columns) and structured JSON journal entries. QuickBooks account
+    # names are auto-mapped onto Hanzo's fixed GAAP chart of accounts (falling back to 5900
+    # UncategorizedExpense for unknown accounts and 1000 Bank for single-sided CSV offsets),
+    # balanced multi-line entries are grouped by Date+Reference, period locks are enforced
+    # (409 `period_closed`), postings are idempotent on ("qbo", sourceId), and writes ship
+    # durably.
+    post_finance_import_quickbooks(req: QuickBooksImportRequest) returns (rep: QuickBooksImportResponse)
     # Creates or updates one auto-categorization rule, keyed by its pattern —
     # writing a pattern that already exists REPLACES that row's category and priority. The
     # category is normalized to a real COA expense account, and anything unrecognized becomes
@@ -301,6 +586,15 @@ interface finance {
     # override is set, which is what stops the same receipt re-scanned into a new file hash
     # from double-booking. An unbalanced voucher is refused 400.
     post_finance_scan_book(req: BookRequest) returns (rep: BookResponse)
+    # Creates a recurring monthly prepaid amortization, depreciation, accrual,
+    # or deferred-revenue recognition schedule in the caller's own ledger. Running schedules
+    # for a month posts balanced double-entry vouchers idempotently under sourceKind "schedule".
+    post_finance_schedules(req: CreateScheduleRequest) returns (rep: Schedule)
+    # Evaluates every active schedule covering the requested YYYY-MM month and
+    # posts balanced monthly journal entries idempotently under sourceKind "schedule" and
+    # sourceId "<scheduleId>:<month>". Refuses 409 (`period_closed`) if the target month falls
+    # on or before a locked closed period.
+    post_finance_schedules_run(req: RunSchedulesRequest) returns (rep: RunSchedulesResponse)
     # Ingests the caller's OWN org from commerce into BOTH ledgers (live and sandbox)
     # and reports how many new vouchers posted to each. It is idempotent — money that has
     # already been booked posts nothing on a repeat — and it is read-only against commerce:
@@ -318,28 +612,55 @@ interface finance {
 }
 
 # ---------------------------------------------------------------------
-# 21 op(s) here. What follows is what this schema does not carry.
+# 33 op(s) here. What follows is what this schema does not carry.
 #
-# opaque (26) — crosses, arrives without its name:
+# opaque (53) — crosses, arrives without its name:
 #   AskResponse.Figures  books.Figure (list element)
 #   BalanceSheet.Assets  books.BalanceLine (list element)
 #   BalanceSheet.Equity  books.BalanceLine (list element)
 #   BalanceSheet.Liabilities  books.BalanceLine (list element)
 #   BookRequest.Voucher  books.Voucher
+#   ClosePeriodResponse.BalanceSheet  books.BalanceSheet
+#   ClosePeriodResponse.Certificate  books.CloseCertificate
+#   ClosePeriodResponse.PnL  books.PnL
+#   ClosePeriodResponse.TrialBalance  books.TrialBalance
+#   CloseReadiness.Anomalies  books.Question (list element)
+#   CloseReadiness.Certificate  books.CloseCertificate
+#   CloseReadiness.ClosedPeriods  books.CloseCertificate (list element)
+#   ConsolidatedReport.ConsolidatedBalanceSheet  books.BalanceSheet
+#   ConsolidatedReport.ConsolidatedPnL  books.PnL
+#   ConsolidatedReport.ConsolidatedTrialBalance  books.TrialBalance
+#   ConsolidatedReport.Eliminations  books.IntercompanyElimination (list element)
+#   ConsolidatedReport.Entities  books.ConsolidatedEntityReport (list element)
+#   ConsolidatedReport.ExcludedEntities  books.Entity (list element)
 #   Contribution.Attribution  books.Attribution
 #   Contribution.COGS  books.Component
 #   Contribution.OtherCosts  books.Component
 #   Contribution.Refunds  books.Component
 #   Contribution.Revenue  books.Component
 #   Contribution.Vouchers  books.VoucherRef (list element)
+#   DiligencePackage.AssetRegister  books.BalanceLine (list element)
+#   DiligencePackage.BalanceSheet  books.BalanceSheet
+#   DiligencePackage.CloseStatus  books.CloseStatusSummary
+#   DiligencePackage.CrossChecks  books.DiligenceCrossCheck (list element)
+#   DiligencePackage.EquityRegister  books.BalanceLine (list element)
+#   DiligencePackage.LiabilityRegister  books.BalanceLine (list element)
+#   DiligencePackage.Metrics  books.MetricsResponse
+#   DiligencePackage.PnL  books.PnL
+#   DiligencePackage.TrialBalance  books.TrialBalance
+#   EntitiesResponse.Entities  books.Entity (list element)
 #   FinancialPackage.BalanceSheet  books.BalanceSheet
 #   FinancialPackage.GL  books.GLRow (list element)
 #   FinancialPackage.PnL  books.PnL
 #   FinancialPackage.TrialBalance  books.TrialBalance
+#   ManualEntryRequest.Lines  books.ManualEntryLine (list element)
 #   MetricsResponse.Figures  books.Figure (list element)
 #   PnL.Expense  books.PnLLine (list element)
 #   PnL.Income  books.PnLLine (list element)
 #   QuestionsResponse.Questions  books.Question (list element)
+#   QuickBooksImportRequest.Entries  books.QuickBooksImportEntry (list element)
+#   RunSchedulesResponse.Entries  books.ScheduleRunEntry (list element)
+#   ScheduleListResponse.Schedules  books.Schedule (list element)
 #   TrialBalance.Rows  books.TrialBalanceRow (list element)
 #   inboxOut.Items  books.InboxItem (list element)
 #   rulesOut.Rules  books.Rule (list element)

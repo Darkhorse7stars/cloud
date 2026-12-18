@@ -79,7 +79,7 @@ type QuestionsResponse struct {
 //
 // Example: {"sandbox": "false"}
 func (o booksOps) listQuestions(ctx context.Context, in *ledgerIn) (*QuestionsResponse, error) {
-	st, err := o.ledger(ctx, in.Sandbox, "view books questions")
+	st, err := o.ledgerEntity(ctx, in.Sandbox, in.Entity, "view books questions")
 	if err != nil {
 		return nil, err
 	}

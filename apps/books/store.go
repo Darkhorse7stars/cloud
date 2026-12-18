@@ -134,7 +134,8 @@ CREATE TABLE IF NOT EXISTS gl_entry (
   against     TEXT NOT NULL DEFAULT '',
   source_kind TEXT NOT NULL,
   source_id   TEXT NOT NULL,
-  remarks     TEXT NOT NULL DEFAULT ''
+  remarks     TEXT NOT NULL DEFAULT '',
+  party       TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS gl_entry_account ON gl_entry(account);
 CREATE TABLE IF NOT EXISTS payment_ledger_entry (
@@ -289,11 +290,72 @@ CREATE TABLE IF NOT EXISTS scan_identity (
   scan_id     TEXT NOT NULL,
   booked_at   TEXT NOT NULL,
   PRIMARY KEY (vendor, total_cents, issued_at)
+);
+-- schedule stores automated recurring accrual, prepaid amortization, depreciation, and
+-- deferred-revenue recognition schedules (agentic.go). Running a schedule for a month
+-- posts a balanced voucher idempotently under source_kind='schedule', source_id=id+':'+month.
+CREATE TABLE IF NOT EXISTS schedule (
+  id             TEXT ` + d.Bytewise() + ` PRIMARY KEY,
+  name           TEXT NOT NULL,
+  kind           TEXT NOT NULL,
+  debit_account  TEXT NOT NULL REFERENCES account(number),
+  credit_account TEXT NOT NULL REFERENCES account(number),
+  total_cents    BIGINT NOT NULL,
+  monthly_cents  BIGINT NOT NULL,
+  start_month    TEXT NOT NULL ` + d.Bytewise() + `,
+  months         BIGINT NOT NULL,
+  posted_months  BIGINT NOT NULL DEFAULT 0,
+  active         BIGINT NOT NULL DEFAULT 1,
+  created_at     TEXT NOT NULL
+);
+-- closed_period locks an accounting month (YYYY-MM) once month-end close passes verification,
+-- persisting the SHA-256 close certificate over P&L, Balance Sheet, and Trial Balance so
+-- backdated manual or schedule postings on or before a locked period are refused (409).
+CREATE TABLE IF NOT EXISTS closed_period (
+  period              TEXT ` + d.Bytewise() + ` PRIMARY KEY,
+  closed_at           TEXT NOT NULL,
+  closed_by           TEXT NOT NULL DEFAULT '',
+  trial_balanced      BIGINT NOT NULL DEFAULT 0,
+  equation_balanced   BIGINT NOT NULL DEFAULT 0,
+  uncategorized_count BIGINT NOT NULL DEFAULT 0,
+  unreconciled_count  BIGINT NOT NULL DEFAULT 0,
+  open_inbox_count    BIGINT NOT NULL DEFAULT 0,
+  certificate_hash    TEXT NOT NULL
+);
+-- entity registers the legal entities in a multi-entity holding-company structure
+-- (consolidation.go) for ASC 810 consolidation. Stored in the org's root ledger DB;
+-- each entity's own isolated double-entry ledger lives under OrgNamespace(org, entityID).
+CREATE TABLE IF NOT EXISTS entity (
+  id            TEXT ` + d.Bytewise() + ` PRIMARY KEY,
+  name          TEXT NOT NULL,
+  role          TEXT NOT NULL,
+  ownership_bps BIGINT NOT NULL DEFAULT 10000,
+  consolidate   BIGINT NOT NULL DEFAULT 1,
+  source        TEXT NOT NULL DEFAULT '',
+  created_at    TEXT NOT NULL
 );`
 	if _, err := tx.ExecContext(ctx, ddl); err != nil {
 		return fmt.Errorf("books migrate: %w", err)
 	}
-	return s.migrateVoucherRef(ctx, tx)
+	if err := s.migrateVoucherRef(ctx, tx); err != nil {
+		return err
+	}
+	return s.migrateGLEntryParty(ctx, tx)
+}
+
+// migrateGLEntryParty adds the party column to gl_entry on pre-existing books databases
+// so intercompany counterparty tags ("intercompany:<slug>" / "ic:<slug>") persist on GL legs.
+func (s *store) migrateGLEntryParty(ctx context.Context, tx *sql.Tx) error {
+	has, err := s.d.HasColumn(ctx, tx, "gl_entry", "party")
+	if err != nil {
+		return fmt.Errorf("books migrate: %w", err)
+	}
+	if !has {
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE gl_entry ADD COLUMN party TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("books migrate: %w", err)
+		}
+	}
+	return nil
 }
 
 // migrateVoucherRef brings a voucher_ref made with its first, three-column shape (ref only)
@@ -386,15 +448,18 @@ func (s *store) post(ctx context.Context, v Voucher, allowance int64) (posted bo
 
 	against := counterAccounts(legs)
 	for _, l := range legs {
+		if err := dialect.Text(l.Party); err != nil {
+			return false, fmt.Errorf("books post gl_entry party: %w", err)
+		}
 		leg := s.fields.Row("gl_entry", v.SourceKind, v.SourceID, l.Account)
 		remarks := leg.Seal("remarks", v.Description)
 		if err := leg.Err(); err != nil {
 			return false, fmt.Errorf("books post gl_entry: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO gl_entry (voucher_id, posting_at, account, debit, credit, against, source_kind, source_id, remarks)
-			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-			vid, v.PostingAt, l.Account, l.Debit, l.Credit, against[l.Account], v.SourceKind, v.SourceID, remarks); err != nil {
+			`INSERT INTO gl_entry (voucher_id, posting_at, account, debit, credit, against, source_kind, source_id, remarks, party)
+			 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+			vid, v.PostingAt, l.Account, l.Debit, l.Credit, against[l.Account], v.SourceKind, v.SourceID, remarks, l.Party); err != nil {
 			return false, fmt.Errorf("books post gl_entry: %w", err)
 		}
 		// AR/AP legs also land in the Payment Ledger Entry subledger (party outstanding).
@@ -460,6 +525,9 @@ type GLRow struct {
 	SourceID string `json:"sourceId"`
 	// Remarks is the memo carried onto the entry, for a human reading the ledger.
 	Remarks string `json:"remarks,omitempty"`
+	// Party is the optional counterparty identifier carried on the GL leg (e.g.
+	// "intercompany:hanzo-ai" for ASC 810 intercompany elimination tracking).
+	Party string `json:"party,omitempty"`
 }
 
 // listGL returns the most recent GL Entry rows (newest first), capped at limit.
@@ -468,7 +536,7 @@ func (s *store) listGL(ctx context.Context, limit int) ([]GLRow, error) {
 		limit = 500
 	}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, posting_at, account, debit, credit, against, source_kind, source_id, remarks
+		`SELECT id, posting_at, account, debit, credit, against, source_kind, source_id, remarks, party
 		 FROM gl_entry ORDER BY id DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("books listGL: %w", err)
@@ -477,7 +545,7 @@ func (s *store) listGL(ctx context.Context, limit int) ([]GLRow, error) {
 	out := []GLRow{}
 	for rows.Next() {
 		var r GLRow
-		if err := rows.Scan(&r.ID, &r.PostingAt, &r.Account, &r.Debit, &r.Credit, &r.Against, &r.SourceKind, &r.SourceID, &r.Remarks); err != nil {
+		if err := rows.Scan(&r.ID, &r.PostingAt, &r.Account, &r.Debit, &r.Credit, &r.Against, &r.SourceKind, &r.SourceID, &r.Remarks, &r.Party); err != nil {
 			return nil, err
 		}
 		leg := s.fields.Row("gl_entry", r.SourceKind, r.SourceID, r.Account)

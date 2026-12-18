@@ -39,6 +39,15 @@
               "type": "string"
             },
             "example": "false"
+          },
+          {
+            "name": "entity",
+            "in": "query",
+            "required": false,
+            "description": "Entity optionally selects an isolated legal entity ledger under the org (e.g.\n\"hanzo-industries\" or \"hanzo-ai\"). Empty reads the org's default ledger.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -261,6 +270,15 @@
               "type": "string"
             },
             "example": "false"
+          },
+          {
+            "name": "entity",
+            "in": "query",
+            "required": false,
+            "description": "Entity optionally selects an isolated legal entity ledger under the org (e.g.\n\"hanzo-industries\" or \"hanzo-ai\"). Empty reads the org's default ledger.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -269,6 +287,173 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/finance.unreconciledOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/finance/close": {
+      "get": {
+        "operationId": "get_finance_close",
+        "summary": "Computes the live Agentic Month-End Close Readiness Checklist for a YYYY-MM period: Trial Balance proof, Balance Sheet equation proof, 5900 Uncategorized balance and count, unreconciled bank transactions, open inbox documents, ledger anomalies, due active schedules, and current period-lock status.",
+        "description": "Computes the live Agentic Month-End Close Readiness Checklist for a\nYYYY-MM period: Trial Balance proof, Balance Sheet equation proof, 5900 Uncategorized\nbalance and count, unreconciled bank transactions, open inbox documents, ledger\nanomalies, due active schedules, and current period-lock status.",
+        "tags": [
+          "finance"
+        ],
+        "parameters": [
+          {
+            "name": "sandbox",
+            "in": "query",
+            "required": false,
+            "description": "Sandbox reads the org's SANDBOX ledger when it is exactly \"true\".",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "description": "Period is the YYYY-MM accounting month to inspect. Defaults to the current UTC month.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "2026-03"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/finance.CloseReadiness"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      },
+      "post": {
+        "operationId": "post_finance_close",
+        "summary": "Executes the Agentic Month-End Close for a YYYY-MM period: optionally runs all due active schedules (`runSchedules: true`), verifies the Trial Balance and Balance Sheet accounting equation (always failing closed 409 if unbalanced, or 409 `close_blocked` when `strict: true` and open blockers remain), locks the period in closed_period, ships the ledger, and returns the deterministic SHA-256 Close Certificate.",
+        "description": "Executes the Agentic Month-End Close for a YYYY-MM period: optionally runs\nall due active schedules (`runSchedules: true`), verifies the Trial Balance and\nBalance Sheet accounting equation (always failing closed 409 if unbalanced, or 409\n`close_blocked` when `strict: true` and open blockers remain), locks the period in\nclosed_period, ships the ledger, and returns the deterministic SHA-256 Close Certificate.",
+        "tags": [
+          "finance"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "period": "2026-03",
+                "runSchedules": true,
+                "strict": true
+              },
+              "schema": {
+                "$ref": "#/components/schemas/finance.ClosePeriodRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/finance.ClosePeriodResponse"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/finance/consolidated": {
+      "get": {
+        "operationId": "get_finance_consolidated",
+        "summary": "Executes full ASC 810 multi-entity holding-company consolidation for the caller's org over an optional (from, to] window: reads standalone P\u0026L and Balance Sheet for the parent and every \u003e= 51%-owned subsidiary (explicitly excluding \u003c 51% minority affiliates into excludedEntities), automatically eliminates matching intercompany receivables/payables and revenue/expense tagged with party prefix \"intercompany:\" or \"ic:\", attributes Noncontrolling Interest (NCI) for every \u003c 100% controlled subsidiary, proves Assets == Liabilities + Equity and TotalDebit == TotalCredit, and emits a deterministic SHA-256 packageHash.",
+        "description": "Executes full ASC 810 multi-entity holding-company consolidation for\nthe caller's org over an optional (from, to] window: reads standalone P\u0026L and Balance\nSheet for the parent and every \u003e= 51%-owned subsidiary (explicitly excluding \u003c 51%\nminority affiliates into excludedEntities), automatically eliminates matching\nintercompany receivables/payables and revenue/expense tagged with party prefix\n\"intercompany:\" or \"ic:\", attributes Noncontrolling Interest (NCI) for every \u003c 100%\ncontrolled subsidiary, proves Assets == Liabilities + Equity and TotalDebit == TotalCredit,\nand emits a deterministic SHA-256 packageHash.",
+        "tags": [
+          "finance"
+        ],
+        "parameters": [
+          {
+            "name": "sandbox",
+            "in": "query",
+            "required": false,
+            "description": "Sandbox reads the org's SANDBOX entity registry and entity ledgers when it is\nexactly \"true\".",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "From is the optional RFC3339 exclusive start of the P\u0026L and Trial Balance window.\nEmpty means from the beginning of each entity's ledger.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "2026-01-01T00:00:00Z"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "To is the optional RFC3339 inclusive end of the reporting window and Balance Sheet\nsnapshot date. Empty means up to now.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "2026-12-31T23:59:59Z"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/finance.ConsolidatedReport"
                 }
               }
             },
@@ -324,6 +509,234 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/finance.Contribution"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/finance/diligence": {
+      "get": {
+        "operationId": "get_finance_diligence",
+        "summary": "Assembles a single atomic Republic Reg CF financial diligence bundle over the caller's own ledger: Trial Balance, accrual P\u0026L, Balance Sheet, deterministic SaaS metrics, Asset/Liability/Equity registers, Month-End Close status \u0026 certificate, full GL audit-trail count and SHA-256 digest, a deterministic packageHash, and structured cross-checks tying ledger balances to /v1/captable, /v1/dataroom, and /v1/esign.",
+        "description": "Assembles a single atomic Republic Reg CF financial diligence bundle\nover the caller's own ledger: Trial Balance, accrual P\u0026L, Balance Sheet, deterministic\nSaaS metrics, Asset/Liability/Equity registers, Month-End Close status \u0026 certificate,\nfull GL audit-trail count and SHA-256 digest, a deterministic packageHash, and\nstructured cross-checks tying ledger balances to /v1/captable, /v1/dataroom, and /v1/esign.",
+        "tags": [
+          "finance"
+        ],
+        "parameters": [
+          {
+            "name": "sandbox",
+            "in": "query",
+            "required": false,
+            "description": "Sandbox reads the org's SANDBOX ledger when it is exactly \"true\".",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "From is the optional RFC3339 exclusive start of the reporting window.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "2026-01-01T00:00:00Z"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "description": "To is the optional RFC3339 inclusive end of the reporting window and balance sheet date.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "2026-03-31T23:59:59Z"
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "description": "Period is the optional YYYY-MM month to compute close readiness for (inferred from\nTo, latest closed period, or current UTC month when absent).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/finance.DiligencePackage"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/finance/entities": {
+      "get": {
+        "operationId": "get_finance_entities",
+        "summary": "Returns every legal entity registered in the caller's holding-company hierarchy, including ownership percentage in basis points, ASC 810 consolidation eligibility (parent or \u003e= 51% ownership), and accounting source tags.",
+        "description": "Returns every legal entity registered in the caller's holding-company\nhierarchy, including ownership percentage in basis points, ASC 810 consolidation\neligibility (parent or \u003e= 51% ownership), and accounting source tags.",
+        "tags": [
+          "finance"
+        ],
+        "parameters": [
+          {
+            "name": "sandbox",
+            "in": "query",
+            "required": false,
+            "description": "Sandbox reads the org's SANDBOX entity registry when it is exactly \"true\".",
+            "schema": {
+              "type": "string"
+            },
+            "example": "false"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/finance.EntitiesResponse"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      },
+      "post": {
+        "operationId": "post_finance_entities",
+        "summary": "Registers or updates a legal entity (parent holding company, subsidiary, or minority affiliate) in the caller's org registry for ASC 810 consolidation.",
+        "description": "Registers or updates a legal entity (parent holding company, subsidiary,\nor minority affiliate) in the caller's org registry for ASC 810 consolidation. Validates\nownershipBps in 0..10000 and role in parent|subsidiary|affiliate, computes consolidation\neligibility (role == \"parent\" || ownershipBps \u003e= 5100), and ships the ledger durably.",
+        "tags": [
+          "finance"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "id": "hanzo-ai",
+                "name": "Hanzo AI, Inc.",
+                "ownershipBps": 5100,
+                "role": "subsidiary",
+                "source": "quickbooks:z@hanzo.ai"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/finance.UpsertEntityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/finance.Entity"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/finance/entries": {
+      "post": {
+        "operationId": "post_finance_entries",
+        "summary": "Posts a strictly balanced manual or AI/MCP double-entry journal voucher to the caller's own ledger.",
+        "description": "Posts a strictly balanced manual or AI/MCP double-entry journal voucher to\nthe caller's own ledger. It enforces at least two legs, valid chart-of-accounts numbers,\nnon-negative integer cents, exact Σdebit == Σcredit \u003e 0 (zero round-off plug), and\nrefuses 409 (`period_closed`) when effectiveAt falls on or before a locked closed\nperiod. Idempotent on (\"manual\", sourceId) and ships the ledger durably on write.",
+        "tags": [
+          "finance"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "effectiveAt": "2026-03-15T00:00:00Z",
+                "lines": [
+                  {
+                    "account": "1000",
+                    "debit": 25000000
+                  },
+                  {
+                    "account": "2500",
+                    "credit": 25000000
+                  }
+                ],
+                "memo": "SAFE financing proceeds",
+                "sourceId": "je-safe-001"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/finance.ManualEntryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/finance.ManualEntryResponse"
                 }
               }
             },
@@ -457,6 +870,15 @@
               "type": "integer"
             },
             "example": 100
+          },
+          {
+            "name": "entity",
+            "in": "query",
+            "required": false,
+            "description": "Entity optionally selects an isolated legal entity ledger under the org (e.g.\n\"hanzo-ai\"). Empty reads the org's default ledger.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -468,6 +890,119 @@
                     "$ref": "#/components/schemas/finance.GLRow"
                   },
                   "type": "array"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/finance/import/gdrive": {
+      "post": {
+        "operationId": "post_finance_import_gdrive",
+        "summary": "Fetches QuickBooks CSV exports, Google Sheets (exported as CSV), and Bank CSV/OFX statements from the caller's connected Google Drive via `/v1/provider/google/drive/files` and `/v1/provider/google/drive/files/:id?includeContent=true` and routes each file idempotently into the QuickBooks or Bank importer.",
+        "description": "Fetches QuickBooks CSV exports, Google Sheets (exported as CSV), and\nBank CSV/OFX statements from the caller's connected Google Drive via\n`/v1/provider/google/drive/files` and `/v1/provider/google/drive/files/:id?includeContent=true`\nand routes each file idempotently into the QuickBooks or Bank importer. Returns 403\n(`google_not_connected`) with a connect hint (`POST /v1/provider/google/user/connect`)\nwhen the caller has not connected Google Drive.",
+        "tags": [
+          "finance"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "folderId": "1AbCdEfGhIjKlMnOp",
+                "kind": "auto"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/finance.GoogleDriveImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/finance.GoogleDriveImportResponse"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/finance/import/quickbooks": {
+      "post": {
+        "operationId": "post_finance_import_quickbooks",
+        "summary": "Imports QuickBooks Online financial exports into the caller's own double-entry ledger.",
+        "description": "Imports QuickBooks Online financial exports into the caller's own\ndouble-entry ledger. Supports both QuickBooks CSV exports (General Ledger, Trial\nBalance, or Journal CSV with Date, Account, Split/Name, Memo/Description, Debit,\nCredit, or Amount columns) and structured JSON journal entries. QuickBooks account\nnames are auto-mapped onto Hanzo's fixed GAAP chart of accounts (falling back to 5900\nUncategorizedExpense for unknown accounts and 1000 Bank for single-sided CSV offsets),\nbalanced multi-line entries are grouped by Date+Reference, period locks are enforced\n(409 `period_closed`), postings are idempotent on (\"qbo\", sourceId), and writes ship\ndurably.",
+        "tags": [
+          "finance"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "entries": [
+                  {
+                    "effectiveAt": "2026-03-15",
+                    "id": "je-101",
+                    "lines": [
+                      {
+                        "accountName": "Software",
+                        "debit": 4900
+                      },
+                      {
+                        "accountName": "Checking",
+                        "credit": 4900
+                      }
+                    ],
+                    "memo": "GitHub annual plan"
+                  }
+                ],
+                "format": "json",
+                "sourcePrefix": "qbo-2026"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/finance.QuickBooksImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/finance.QuickBooksImportResponse"
                 }
               }
             },
@@ -506,6 +1041,15 @@
               "type": "string"
             },
             "example": "false"
+          },
+          {
+            "name": "entity",
+            "in": "query",
+            "required": false,
+            "description": "Entity optionally selects an isolated legal entity ledger under the org (e.g.\n\"hanzo-industries\" or \"hanzo-ai\"). Empty reads the org's default ledger.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -602,6 +1146,15 @@
               "type": "string"
             },
             "example": "2026-06-30T23:59:59Z"
+          },
+          {
+            "name": "entity",
+            "in": "query",
+            "required": false,
+            "description": "Entity optionally selects an isolated legal entity ledger under the org for\nstandalone entity statements (e.g. \"hanzo-ai\"). Empty reads the org's default ledger.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -667,6 +1220,15 @@
               "type": "string"
             },
             "example": "2026-03-31T23:59:59Z"
+          },
+          {
+            "name": "entity",
+            "in": "query",
+            "required": false,
+            "description": "Entity optionally selects an isolated legal entity ledger under the org for\nstandalone entity statements (e.g. \"hanzo-ai\"). Empty reads the org's default ledger.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -722,6 +1284,15 @@
               "type": "string"
             },
             "example": "2026-03-31T23:59:59Z"
+          },
+          {
+            "name": "entity",
+            "in": "query",
+            "required": false,
+            "description": "Entity optionally selects an isolated legal entity ledger under the org for a\nstandalone entity balance sheet (e.g. \"hanzo-ai\"). Empty reads the org's default ledger.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -768,6 +1339,15 @@
               "type": "string"
             },
             "example": "false"
+          },
+          {
+            "name": "entity",
+            "in": "query",
+            "required": false,
+            "description": "Entity optionally selects an isolated legal entity ledger under the org (e.g.\n\"hanzo-industries\" or \"hanzo-ai\"). Empty reads the org's default ledger.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -814,6 +1394,15 @@
               "type": "string"
             },
             "example": "false"
+          },
+          {
+            "name": "entity",
+            "in": "query",
+            "required": false,
+            "description": "Entity optionally selects an isolated legal entity ledger under the org (e.g.\n\"hanzo-industries\" or \"hanzo-ai\"). Empty reads the org's default ledger.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -962,6 +1551,159 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/finance.BookResponse"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/finance/schedules": {
+      "get": {
+        "operationId": "get_finance_schedules",
+        "summary": "Returns all automated accrual, prepaid amortization, depreciation, and deferred-revenue schedules persisted for the caller's org.",
+        "description": "Returns all automated accrual, prepaid amortization, depreciation, and\ndeferred-revenue schedules persisted for the caller's org.",
+        "tags": [
+          "finance"
+        ],
+        "parameters": [
+          {
+            "name": "sandbox",
+            "in": "query",
+            "required": false,
+            "description": "Sandbox reads the org's SANDBOX ledger when it is exactly \"true\"; anything else\nreads the live one.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "false"
+          },
+          {
+            "name": "entity",
+            "in": "query",
+            "required": false,
+            "description": "Entity optionally selects an isolated legal entity ledger under the org (e.g.\n\"hanzo-industries\" or \"hanzo-ai\"). Empty reads the org's default ledger.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/finance.ScheduleListResponse"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      },
+      "post": {
+        "operationId": "post_finance_schedules",
+        "summary": "Creates a recurring monthly prepaid amortization, depreciation, accrual, or deferred-revenue recognition schedule in the caller's own ledger.",
+        "description": "Creates a recurring monthly prepaid amortization, depreciation, accrual,\nor deferred-revenue recognition schedule in the caller's own ledger. Running schedules\nfor a month posts balanced double-entry vouchers idempotently under sourceKind \"schedule\".",
+        "tags": [
+          "finance"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "creditAccount": "1300",
+                "debitAccount": "5800",
+                "kind": "prepaid",
+                "months": 12,
+                "name": "Annual D\u0026O Insurance",
+                "startMonth": "2026-01",
+                "totalCents": 1200000
+              },
+              "schema": {
+                "$ref": "#/components/schemas/finance.CreateScheduleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/finance.Schedule"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/finance/schedules/run": {
+      "post": {
+        "operationId": "post_finance_schedules_run",
+        "summary": "Evaluates every active schedule covering the requested YYYY-MM month and posts balanced monthly journal entries idempotently under sourceKind \"schedule\" and sourceId \"\u003cscheduleId\u003e:\u003cmonth\u003e\".",
+        "description": "Evaluates every active schedule covering the requested YYYY-MM month and\nposts balanced monthly journal entries idempotently under sourceKind \"schedule\" and\nsourceId \"\u003cscheduleId\u003e:\u003cmonth\u003e\". Refuses 409 (`period_closed`) if the target month falls\non or before a locked closed period.",
+        "tags": [
+          "finance"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "month": "2026-03"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/finance.RunSchedulesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/finance.RunSchedulesResponse"
                 }
               }
             },
@@ -1146,6 +1888,15 @@
               "type": "string"
             },
             "example": "2026-03-31T23:59:59Z"
+          },
+          {
+            "name": "entity",
+            "in": "query",
+            "required": false,
+            "description": "Entity optionally selects an isolated legal entity ledger under the org for\nstandalone entity statements (e.g. \"hanzo-ai\"). Empty reads the org's default ledger.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1192,6 +1943,15 @@
               "type": "string"
             },
             "example": "false"
+          },
+          {
+            "name": "entity",
+            "in": "query",
+            "required": false,
+            "description": "Entity optionally selects an isolated legal entity ledger under the org (e.g.\n\"hanzo-industries\" or \"hanzo-ai\"). Empty reads the org's default ledger.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1367,6 +2127,9 @@
           },
           "debit": {
             "type": "integer"
+          },
+          "party": {
+            "type": "string"
           }
         }
       },
@@ -1746,6 +2509,216 @@
         },
         "type": "object"
       },
+      "finance.CloseCertificate": {
+        "properties": {
+          "certificateHash": {
+            "description": "CertificateHash is the deterministic SHA-256 hex digest over the period's Trial\nBalance, P\u0026L, and Balance Sheet.",
+            "type": "string"
+          },
+          "closedAt": {
+            "description": "ClosedAt is the RFC3339 UTC timestamp when the period was locked.",
+            "type": "string"
+          },
+          "closedBy": {
+            "description": "ClosedBy identifies the validated user or org actor who executed the close.",
+            "type": "string"
+          },
+          "equationBalanced": {
+            "description": "EquationBalanced proves Assets == Liabilities + Equity on the Balance Sheet at close.",
+            "type": "boolean"
+          },
+          "openInboxCount": {
+            "description": "OpenInboxCount is the count of unsorted or draft inbox documents at close.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "period": {
+            "description": "Period is the closed accounting month in YYYY-MM format.",
+            "type": "string"
+          },
+          "trialBalanced": {
+            "description": "TrialBalanced proves TotalDebit == TotalCredit on the Trial Balance at close.",
+            "type": "boolean"
+          },
+          "uncategorizedCount": {
+            "description": "UncategorizedCount is the count of unresolved 5900 uncategorized postings at close.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "unreconciledCount": {
+            "description": "UnreconciledCount is the count of unmatched bank inflows at close.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "finance.ClosePeriodRequest": {
+        "properties": {
+          "period": {
+            "description": "Period is the YYYY-MM accounting month to verify and lock.",
+            "type": "string"
+          },
+          "runSchedules": {
+            "description": "RunSchedules automatically runs all due active schedules for Period before checking\nclose invariants and locking the period.",
+            "type": "boolean"
+          },
+          "sandbox": {
+            "description": "Sandbox closes the period on the org's sandbox ledger when true.",
+            "type": "boolean"
+          },
+          "strict": {
+            "description": "Strict refuses the close (409 close_blocked) when any non-balance blocker remains\n(uncategorized 5900 balance, unreconciled bank txns, open inbox docs, unposted\nschedules, or anomalies). Balance invariants always fail closed regardless of strict.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "finance.ClosePeriodResponse": {
+        "properties": {
+          "balanceSheet": {
+            "$ref": "#/components/schemas/finance.BalanceSheet",
+            "description": "BalanceSheet is the verified Balance Sheet hashed into the certificate."
+          },
+          "blockers": {
+            "description": "Blockers lists any non-fatal warnings present when closed with strict=false.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "certificate": {
+            "$ref": "#/components/schemas/finance.CloseCertificate",
+            "description": "Certificate is the persisted SHA-256 close certificate locking the period."
+          },
+          "pnl": {
+            "$ref": "#/components/schemas/finance.PnL",
+            "description": "PnL is the verified accrual Profit \u0026 Loss hashed into the certificate."
+          },
+          "schedulesPosted": {
+            "description": "SchedulesPosted is the count of due schedule entries automatically posted when\nrunSchedules was requested.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "trialBalance": {
+            "$ref": "#/components/schemas/finance.TrialBalance",
+            "description": "TrialBalance is the verified Trial Balance hashed into the certificate."
+          }
+        },
+        "type": "object"
+      },
+      "finance.CloseReadiness": {
+        "properties": {
+          "anomalies": {
+            "description": "Anomalies lists the clarifying questions flagged over ledger entries up to period end.",
+            "items": {
+              "$ref": "#/components/schemas/finance.Question"
+            },
+            "type": "array"
+          },
+          "anomalyCount": {
+            "description": "AnomalyCount is the number of active ledger anomalies flagged by the detector.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "blockers": {
+            "description": "Blockers lists every unresolved close check preventing a clean strict close.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "certificate": {
+            "$ref": "#/components/schemas/finance.CloseCertificate",
+            "description": "Certificate holds the persisted SHA-256 close certificate if this exact period is closed."
+          },
+          "closedPeriods": {
+            "description": "ClosedPeriods lists all locked periods for the org, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/finance.CloseCertificate"
+            },
+            "type": "array"
+          },
+          "equationBalanced": {
+            "description": "EquationBalanced is true when Balance Sheet Assets == Liabilities + Equity.",
+            "type": "boolean"
+          },
+          "from": {
+            "description": "From is the exclusive RFC3339 start of the period window.",
+            "type": "string"
+          },
+          "locked": {
+            "description": "Locked is true when this period (or a subsequent period) has already been closed.",
+            "type": "boolean"
+          },
+          "lockedThrough": {
+            "description": "LockedThrough is the latest closed YYYY-MM period, empty when no period is closed.",
+            "type": "string"
+          },
+          "openInboxCount": {
+            "description": "OpenInboxCount is the number of unsorted or draft documents still in the inbox.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "period": {
+            "description": "Period is the YYYY-MM accounting month being evaluated.",
+            "type": "string"
+          },
+          "ready": {
+            "description": "Ready is true when the ledger balances and zero close blockers remain.",
+            "type": "boolean"
+          },
+          "schedulesDue": {
+            "description": "SchedulesDue is the number of active schedules covering this period that have not\nyet posted a voucher for this month.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "to": {
+            "description": "To is the inclusive RFC3339 end of the period window.",
+            "type": "string"
+          },
+          "trialBalanced": {
+            "description": "TrialBalanced is true when Trial Balance TotalDebit == TotalCredit.",
+            "type": "boolean"
+          },
+          "uncategorizedCents": {
+            "description": "UncategorizedCents is the net debit balance remaining in account 5900 as of period end.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "uncategorizedCount": {
+            "description": "UncategorizedCount is the number of unresolved 5900 uncategorized expense postings\n(zero once 5900 nets to zero).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "unreconciledCount": {
+            "description": "UnreconciledCount is the number of unmatched bank transactions up to period end.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "finance.CloseStatusSummary": {
+        "properties": {
+          "closedPeriods": {
+            "description": "ClosedPeriods lists all locked period certificates for this org, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/finance.CloseCertificate"
+            },
+            "type": "array"
+          },
+          "latestCertificate": {
+            "$ref": "#/components/schemas/finance.CloseCertificate",
+            "description": "LatestCertificate is the most recently locked period certificate, if any period is closed."
+          },
+          "readiness": {
+            "$ref": "#/components/schemas/finance.CloseReadiness",
+            "description": "Readiness is the live Agentic Close Readiness Checklist for the diligence target period."
+          }
+        },
+        "type": "object"
+      },
       "finance.Component": {
         "properties": {
           "cents": {
@@ -1759,6 +2732,141 @@
               "$ref": "#/components/schemas/finance.VoucherRef"
             },
             "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "finance.ConsolidatedEntityReport": {
+        "properties": {
+          "balanceSheet": {
+            "$ref": "#/components/schemas/finance.BalanceSheet",
+            "description": "BalanceSheet is the entity's standalone Balance Sheet as of To."
+          },
+          "controllingEquity": {
+            "description": "ControllingEquity is the parent holding company's share of this entity's standalone\ntotal equity in cents.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "controllingNetIncome": {
+            "description": "ControllingNetIncome is the parent holding company's share of this entity's standalone\nnet income in cents (ownershipBps / 10000, or 100% for the parent).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "entity": {
+            "$ref": "#/components/schemas/finance.Entity",
+            "description": "Entity is the legal entity's registration metadata (id, name, role, ownership, source)."
+          },
+          "noncontrollingEquity": {
+            "description": "NoncontrollingEquity is the minority/NCI shareholders' share of this entity's\nstandalone total equity in cents.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "noncontrollingNetIncome": {
+            "description": "NoncontrollingNetIncome is the minority/NCI shareholders' share of this entity's\nstandalone net income in cents (0 for the parent and 100%-owned subsidiaries).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pnl": {
+            "$ref": "#/components/schemas/finance.PnL",
+            "description": "PnL is the entity's standalone accrual Profit \u0026 Loss over (from, to]."
+          }
+        },
+        "type": "object"
+      },
+      "finance.ConsolidatedReport": {
+        "properties": {
+          "balanced": {
+            "description": "Balanced proves both ConsolidatedBalanceSheet.TotalAssets == TotalLiabilities + TotalEquity\nand ConsolidatedTrialBalance.TotalDebit == TotalCredit.",
+            "type": "boolean"
+          },
+          "consolidatedBalanceSheet": {
+            "$ref": "#/components/schemas/finance.BalanceSheet",
+            "description": "ConsolidatedBalanceSheet is the post-elimination consolidated Balance Sheet as of To."
+          },
+          "consolidatedPnL": {
+            "$ref": "#/components/schemas/finance.PnL",
+            "description": "ConsolidatedPnL is the post-elimination consolidated accrual Profit \u0026 Loss over (from, to]."
+          },
+          "consolidatedTrialBalance": {
+            "$ref": "#/components/schemas/finance.TrialBalance",
+            "description": "ConsolidatedTrialBalance is the post-elimination consolidated Trial Balance over [from, to]."
+          },
+          "controllingEquity": {
+            "description": "ControllingEquity is consolidated equity attributable to the parent holding company in\ncents; ControllingEquity + NoncontrollingEquity == ConsolidatedBalanceSheet.TotalEquity.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "controllingNetIncome": {
+            "description": "ControllingNetIncome is consolidated net income attributable to the parent holding\ncompany in cents; ControllingNetIncome + NoncontrollingNetIncome == ConsolidatedPnL.NetIncome.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "eliminations": {
+            "description": "Eliminations lists every matched intercompany receivable/payable and revenue/expense\npair eliminated between consolidated entities.",
+            "items": {
+              "$ref": "#/components/schemas/finance.IntercompanyElimination"
+            },
+            "type": "array"
+          },
+          "entities": {
+            "description": "Entities holds standalone statements and NCI attribution for the parent and every\nsubsidiary consolidated line-by-line (role == \"parent\" or ownershipBps \u003e= 5100).",
+            "items": {
+              "$ref": "#/components/schemas/finance.ConsolidatedEntityReport"
+            },
+            "type": "array"
+          },
+          "excludedEntities": {
+            "description": "ExcludedEntities lists minority affiliates (\u003c 51% ownership) explicitly excluded from\nline-by-line ASC 810 consolidation.",
+            "items": {
+              "$ref": "#/components/schemas/finance.Entity"
+            },
+            "type": "array"
+          },
+          "from": {
+            "description": "From is the exclusive RFC3339 start of the reporting window, absent for all time.",
+            "type": "string"
+          },
+          "noncontrollingEquity": {
+            "description": "NoncontrollingEquity is consolidated equity attributable to noncontrolling interests\n(NCI) in cents.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "noncontrollingNetIncome": {
+            "description": "NoncontrollingNetIncome is consolidated net income attributable to noncontrolling\ninterests (NCI) in cents.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "org": {
+            "description": "Org is the validated organisation slug whose corporate hierarchy was consolidated.",
+            "type": "string"
+          },
+          "packageHash": {
+            "description": "PackageHash is the deterministic SHA-256 hex digest over the consolidated statements,\neliminations, entity rollups, and NCI attributions.",
+            "type": "string"
+          },
+          "to": {
+            "description": "To is the inclusive RFC3339 end of the reporting window and balance sheet date.",
+            "type": "string"
+          },
+          "totalEliminatedAssets": {
+            "description": "TotalEliminatedAssets is the total intercompany asset/receivable cents eliminated.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "totalEliminatedExpense": {
+            "description": "TotalEliminatedExpense is the total intercompany expense cents eliminated over (from, to].",
+            "format": "int64",
+            "type": "integer"
+          },
+          "totalEliminatedLiabilities": {
+            "description": "TotalEliminatedLiabilities is the total intercompany liability/payable cents eliminated.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "totalEliminatedRevenue": {
+            "description": "TotalEliminatedRevenue is the total intercompany revenue cents eliminated over (from, to].",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -1800,6 +2908,222 @@
               "$ref": "#/components/schemas/finance.VoucherRef"
             },
             "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "finance.CreateScheduleRequest": {
+        "properties": {
+          "creditAccount": {
+            "description": "CreditAccount is the chart-of-accounts number credited on each monthly run.",
+            "type": "string"
+          },
+          "debitAccount": {
+            "description": "DebitAccount is the chart-of-accounts number debited on each monthly run.",
+            "type": "string"
+          },
+          "id": {
+            "description": "ID is an optional caller-chosen schedule identifier; generated automatically when empty.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Kind is one of \"prepaid\", \"depreciation\", \"accrual\", or \"deferred_revenue\".",
+            "type": "string"
+          },
+          "monthlyCents": {
+            "description": "MonthlyCents is the recurring monthly posting amount in cents. When omitted, derived\nas totalCents / months with any remainder settled in the final month.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "months": {
+            "description": "Months is the number of months the schedule runs (1 to 600).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Name is the human-readable label for the schedule.",
+            "type": "string"
+          },
+          "sandbox": {
+            "description": "Sandbox creates the schedule in the org's sandbox ledger when true.",
+            "type": "boolean"
+          },
+          "startMonth": {
+            "description": "StartMonth is the first YYYY-MM month covered by this schedule.",
+            "type": "string"
+          },
+          "totalCents": {
+            "description": "TotalCents is the total amount over the life of the schedule in cents. When omitted,\nderived as monthlyCents * months.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "finance.DiligenceCrossCheck": {
+        "properties": {
+          "domain": {
+            "description": "Domain names the sibling Hanzo Cloud subsystem (\"captable\", \"dataroom\", or \"esign\").",
+            "type": "string"
+          },
+          "endpoints": {
+            "description": "Endpoints lists the sibling Hanzo Cloud API endpoints that provide the matching evidence.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "guidance": {
+            "description": "Guidance explains how an AI bookkeeper, founder, or CPA verifies the tie-out.",
+            "type": "string"
+          },
+          "ledgerAccounts": {
+            "description": "LedgerAccounts lists the chart-of-accounts numbers tied out by this check.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ledgerAmountCents": {
+            "description": "LedgerAmountCents is the aggregated natural-sign balance across those ledger accounts in cents.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "description": "Title names the diligence tie-out check.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "finance.DiligencePackage": {
+        "properties": {
+          "assetRegister": {
+            "description": "AssetRegister lists every asset account line (including contra-asset 1510 accumulated depreciation).",
+            "items": {
+              "$ref": "#/components/schemas/finance.BalanceLine"
+            },
+            "type": "array"
+          },
+          "balanceSheet": {
+            "$ref": "#/components/schemas/finance.BalanceSheet",
+            "description": "BalanceSheet is the point-in-time Balance Sheet as of To with Assets == Liabilities + Equity."
+          },
+          "closeStatus": {
+            "$ref": "#/components/schemas/finance.CloseStatusSummary",
+            "description": "CloseStatus summarizes the org's locked close certificates and live close readiness checklist."
+          },
+          "crossChecks": {
+            "description": "CrossChecks provides structured reconciliation guidance and API endpoints tying\nthe ledger to /v1/captable, /v1/dataroom, and /v1/esign.",
+            "items": {
+              "$ref": "#/components/schemas/finance.DiligenceCrossCheck"
+            },
+            "type": "array"
+          },
+          "equityRegister": {
+            "description": "EquityRegister lists every equity line (including 3000 equity, 3100 APIC, and derived retained earnings).",
+            "items": {
+              "$ref": "#/components/schemas/finance.BalanceLine"
+            },
+            "type": "array"
+          },
+          "from": {
+            "description": "From is the exclusive RFC3339 start of the reporting window, absent for all time.",
+            "type": "string"
+          },
+          "generatedAt": {
+            "description": "GeneratedAt is the RFC3339 UTC timestamp when this package was assembled.",
+            "type": "string"
+          },
+          "glCount": {
+            "description": "GLCount is the total number of immutable GL Entry rows in the audit trail up to To.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "glHash": {
+            "description": "GLHash is the SHA-256 hex digest over every GL Entry row ordered by id ascending.",
+            "type": "string"
+          },
+          "liabilityRegister": {
+            "description": "LiabilityRegister lists every liability account line (including 2000 deferred revenue, 2400 notes, 2500 SAFEs).",
+            "items": {
+              "$ref": "#/components/schemas/finance.BalanceLine"
+            },
+            "type": "array"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/finance.MetricsResponse",
+            "description": "Metrics is the deterministic SaaS metrics snapshot (MRR, ARR, burn, runway, cash, deferred revenue)."
+          },
+          "org": {
+            "description": "Org is the validated organisation slug whose books were packaged.",
+            "type": "string"
+          },
+          "packageHash": {
+            "description": "PackageHash is the deterministic SHA-256 hex digest over the financial statements,\nmetrics, GL audit digest, and latest close certificate in this package.",
+            "type": "string"
+          },
+          "pnl": {
+            "$ref": "#/components/schemas/finance.PnL",
+            "description": "PnL is the accrual Profit \u0026 Loss statement over (from, to]."
+          },
+          "to": {
+            "description": "To is the inclusive RFC3339 end of the reporting window, absent for up to now.",
+            "type": "string"
+          },
+          "trialBalance": {
+            "$ref": "#/components/schemas/finance.TrialBalance",
+            "description": "TrialBalance is the complete Trial Balance with its TotalDebit == TotalCredit proof."
+          }
+        },
+        "type": "object"
+      },
+      "finance.EntitiesResponse": {
+        "properties": {
+          "entities": {
+            "description": "Entities lists every registered legal entity in the org's corporate hierarchy,\nordered parent first, then subsidiaries and affiliates by id.",
+            "items": {
+              "$ref": "#/components/schemas/finance.Entity"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "finance.Entity": {
+        "properties": {
+          "consolidate": {
+            "description": "Consolidate is true when this entity rolls up line-by-line under ASC 810\n(role == \"parent\" or ownershipBps \u003e= 5100).",
+            "type": "boolean"
+          },
+          "createdAt": {
+            "description": "CreatedAt is the RFC3339 UTC timestamp when the entity was first registered.",
+            "type": "string"
+          },
+          "id": {
+            "description": "ID is the unique lowercase slug identifying this legal entity and its isolated\ndouble-entry ledger namespace (e.g. \"hanzo-industries\", \"hanzo-ai\", \"yadota\", \"7-stars-dev\").",
+            "type": "string"
+          },
+          "name": {
+            "description": "Name is the legal entity display name (e.g. \"Hanzo Industries, Inc.\").",
+            "type": "string"
+          },
+          "ownershipBps": {
+            "description": "OwnershipBps is the parent holding company's ownership percentage in basis points\n(0 to 10000, where 5100 = 51.00% and 10000 = 100.00%).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "ownershipPct": {
+            "description": "OwnershipPct is the formatted ownership percentage (e.g. \"100.00%\" or \"51.00%\").",
+            "type": "string"
+          },
+          "role": {
+            "description": "Role classifies the entity as \"parent\", \"subsidiary\", or \"affiliate\".",
+            "type": "string"
+          },
+          "source": {
+            "description": "Source tags the accounting system or data source backing this entity's standalone\nledger (e.g. \"quickbooks:z@hanzo.ai\", \"bank-statements\", \"manual\").",
+            "type": "string"
           }
         },
         "type": "object"
@@ -1928,6 +3252,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "party": {
+            "description": "Party is the optional counterparty identifier carried on the GL leg (e.g.\n\"intercompany:hanzo-ai\" for ASC 810 intercompany elimination tracking).",
+            "type": "string"
+          },
           "postingAt": {
             "description": "PostingAt is the accounting date this entry belongs to — what the reports\nwindow on, which need not be when the row was written.",
             "type": "string"
@@ -1943,6 +3271,63 @@
           "sourceKind": {
             "description": "SourceKind is what caused the posting: a bank line, a scanned document, a\ncommerce sale. With sourceId it traces the entry back to the thing that\nproduced it.",
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "finance.GoogleDriveImportRequest": {
+        "properties": {
+          "fileId": {
+            "description": "FileID imports one specific Google Drive file by ID instead of listing a folder.",
+            "type": "string"
+          },
+          "folderId": {
+            "description": "FolderID restricts scanning to files directly inside the specified Google Drive folder ID.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Kind selects how fetched files are routed: \"auto\" (default, detects QuickBooks CSV vs\nBank CSV/OFX from headers and content), \"quickbooks\", or \"bank\".",
+            "type": "string"
+          },
+          "query": {
+            "description": "Query is an optional Google Drive search filter expression (e.g. \"name contains '2026'\").",
+            "type": "string"
+          },
+          "sandbox": {
+            "description": "Sandbox targets the org's sandbox ledger when true; false writes the live books.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "finance.GoogleDriveImportResponse": {
+        "properties": {
+          "bankTxnsImported": {
+            "description": "BankTxnsImported is the count of newly ingested (non-skipped) bank transactions from Bank files.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "errors": {
+            "description": "Errors lists per-file fetch, parse, or import errors that did not abort the whole scan.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "filesImported": {
+            "description": "FilesImported is the number of files successfully parsed and applied to the ledger.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "filesScanned": {
+            "description": "FilesScanned is the number of candidate financial files inspected in Google Drive.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "vouchersPosted": {
+            "description": "VouchersPosted is the total count of newly posted GL vouchers across QuickBooks and Bank files.",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -1984,6 +3369,40 @@
         },
         "type": "object"
       },
+      "finance.IntercompanyElimination": {
+        "properties": {
+          "amountCents": {
+            "description": "AmountCents is the exact positive integer cents eliminated equally from both sides.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "fromAccount": {
+            "description": "FromAccount is the chart-of-accounts number reduced on FromEntity (e.g. \"1200\" or \"4100\").",
+            "type": "string"
+          },
+          "fromEntity": {
+            "description": "FromEntity is the entity slug holding the eliminated asset (receivable) or revenue.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Kind classifies the elimination as \"balance_sheet\" (receivable vs payable) or\n\"income_statement\" (intercompany revenue vs expense).",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Reason describes the matched intercompany pair and chart-of-accounts lines eliminated.",
+            "type": "string"
+          },
+          "toAccount": {
+            "description": "ToAccount is the chart-of-accounts number reduced on ToEntity (e.g. \"2001\", \"2400\", or \"5800\").",
+            "type": "string"
+          },
+          "toEntity": {
+            "description": "ToEntity is the counterparty entity slug holding the matching liability (payable) or expense.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "finance.Leg": {
         "properties": {
           "account": {
@@ -1999,6 +3418,10 @@
             "description": "Debit is the leg's debit in exact cents. Set this or Credit, not both.",
             "format": "int64",
             "type": "integer"
+          },
+          "party": {
+            "description": "Party is an optional counterparty identifier carried onto the GL leg (e.g.\n\"intercompany:hanzo-ai\" or \"ic:hanzo-industries\" for ASC 810 eliminations).",
+            "type": "string"
           }
         },
         "type": "object"
@@ -2013,6 +3436,92 @@
           "description": {
             "description": "Description is the line as it appears on the document.",
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "finance.ManualEntryLine": {
+        "properties": {
+          "account": {
+            "description": "Account is the chart-of-accounts number this line posts to, e.g. \"1000\" or \"2500\".\nMust exist in the org's fixed chart of accounts.",
+            "type": "string"
+          },
+          "credit": {
+            "description": "Credit is the line's credit amount in exact non-negative integer cents. Set either\ncredit or debit on a line, never both.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "debit": {
+            "description": "Debit is the line's debit amount in exact non-negative integer cents. Set either\ndebit or credit on a line, never both.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "party": {
+            "description": "Party is an optional counterparty identifier for receivable/payable lines.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "finance.ManualEntryRequest": {
+        "properties": {
+          "effectiveAt": {
+            "description": "EffectiveAt is the accounting timestamp in RFC3339 (or YYYY-MM-DD, normalized to\nmidnight UTC). Defaults to the current UTC timestamp when omitted. Refused 409 if\nit falls on or before a locked closed period.",
+            "type": "string"
+          },
+          "entity": {
+            "description": "Entity optionally targets an isolated legal entity ledger under the org (e.g.\n\"hanzo-industries\", \"hanzo-ai\", \"yadota\", \"7-stars-dev\"). Empty writes the org's\ndefault ledger.",
+            "type": "string"
+          },
+          "lines": {
+            "description": "Lines are the debit and credit legs of the entry. Requires at least two lines,\nvalid chart-of-accounts numbers, non-negative integer cents, and Σdebit == Σcredit \u003e 0.",
+            "items": {
+              "$ref": "#/components/schemas/finance.ManualEntryLine"
+            },
+            "type": "array"
+          },
+          "memo": {
+            "description": "Memo is the human-readable journal description carried onto the voucher and every\nGL leg (sealed at rest).",
+            "type": "string"
+          },
+          "sandbox": {
+            "description": "Sandbox targets the org's sandbox ledger when true; false writes the live books.",
+            "type": "boolean"
+          },
+          "sourceId": {
+            "description": "SourceID is the caller-supplied idempotency key within the \"manual\" source\nnamespace. Re-posting the same sourceId is a safe idempotent no-op.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "finance.ManualEntryResponse": {
+        "properties": {
+          "effectiveAt": {
+            "description": "EffectiveAt is the normalized RFC3339 posting timestamp recorded on the ledger.",
+            "type": "string"
+          },
+          "lineCount": {
+            "description": "LineCount is the number of normalized GL legs in the entry.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "posted": {
+            "description": "Posted is true when this call wrote a new voucher, or false when an entry with\nthe same (\"manual\", sourceId) already existed (idempotent skip).",
+            "type": "boolean"
+          },
+          "sourceId": {
+            "description": "SourceID echoes the idempotency key of the journal entry.",
+            "type": "string"
+          },
+          "sourceKind": {
+            "description": "SourceKind is always \"manual\" for entries posted through this endpoint.",
+            "type": "string"
+          },
+          "totalCents": {
+            "description": "TotalCents is the balanced debit/credit total of the entry in exact integer cents.",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -2211,6 +3720,121 @@
         },
         "type": "object"
       },
+      "finance.QuickBooksImportEntry": {
+        "properties": {
+          "effectiveAt": {
+            "description": "EffectiveAt is the posting timestamp in RFC3339, YYYY-MM-DD, or MM/DD/YYYY format.\nDefaults to the current UTC timestamp when omitted.",
+            "type": "string"
+          },
+          "id": {
+            "description": "ID is the unique QuickBooks journal entry or transaction identifier used as the\nidempotency key under sourceKind \"qbo\" (prefixed by sourcePrefix when set).",
+            "type": "string"
+          },
+          "lines": {
+            "description": "Lines are the balanced debit and credit legs of the journal entry (Σdebit == Σcredit \u003e 0).",
+            "items": {
+              "$ref": "#/components/schemas/finance.QuickBooksImportLine"
+            },
+            "type": "array"
+          },
+          "memo": {
+            "description": "Memo is the human-readable journal description carried onto the voucher and GL legs.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "finance.QuickBooksImportLine": {
+        "properties": {
+          "account": {
+            "description": "Account is an optional chart-of-accounts number (e.g. \"1000\" or \"5300\"). When omitted,\nAccountName is auto-mapped onto the fixed Hanzo GAAP chart of accounts.",
+            "type": "string"
+          },
+          "accountName": {
+            "description": "AccountName is the QuickBooks account name (e.g. \"Checking\", \"Software \u0026 SaaS\", \"SAFE\")\nauto-mapped to a Hanzo GAAP account number when Account is omitted.",
+            "type": "string"
+          },
+          "credit": {
+            "description": "Credit is the line's credit amount in exact non-negative integer cents.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "debit": {
+            "description": "Debit is the line's debit amount in exact non-negative integer cents.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "party": {
+            "description": "Party is an optional counterparty identifier for receivable or payable lines.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "finance.QuickBooksImportRequest": {
+        "properties": {
+          "csv": {
+            "description": "CSV is the raw UTF-8 QuickBooks CSV export text when format is \"csv\".",
+            "type": "string"
+          },
+          "entity": {
+            "description": "Entity optionally targets an isolated legal entity ledger under the org (e.g.\n\"hanzo-industries\", \"hanzo-ai\", \"yadota\", \"7-stars-dev\"). Empty writes the org's\ndefault ledger.",
+            "type": "string"
+          },
+          "entries": {
+            "description": "Entries are the structured QuickBooks journal entries when format is \"json\".",
+            "items": {
+              "$ref": "#/components/schemas/finance.QuickBooksImportEntry"
+            },
+            "type": "array"
+          },
+          "format": {
+            "description": "Format selects the input payload format: \"csv\" for a QuickBooks Online General Ledger,\nTrial Balance, or Journal CSV export, or \"json\" for structured journal entries.",
+            "type": "string"
+          },
+          "sandbox": {
+            "description": "Sandbox targets the org's sandbox ledger when true; false writes the live books.",
+            "type": "boolean"
+          },
+          "sourcePrefix": {
+            "description": "SourcePrefix optionally prefixes every entry's idempotency key under sourceKind \"qbo\".",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "finance.QuickBooksImportResponse": {
+        "properties": {
+          "posted": {
+            "description": "Posted is the count of newly posted balanced journal vouchers written to the ledger.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "skipped": {
+            "description": "Skipped is the count of entries already present under (\"qbo\", sourceId) and skipped idempotently.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "totalCredit": {
+            "description": "TotalCredit is the sum of credits in exact integer cents across newly posted vouchers.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "totalDebit": {
+            "description": "TotalDebit is the sum of debits in exact integer cents across newly posted vouchers.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "warnings": {
+            "description": "Warnings lists non-fatal account fallback or single-sided offset notices emitted during mapping.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "finance.Rule": {
         "properties": {
           "category": {
@@ -2225,6 +3849,145 @@
             "description": "Priority breaks ties: when several patterns match, the highest wins.",
             "format": "int64",
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "finance.RunSchedulesRequest": {
+        "properties": {
+          "month": {
+            "description": "Month is the accounting period (YYYY-MM) to post due schedule entries for.",
+            "type": "string"
+          },
+          "sandbox": {
+            "description": "Sandbox runs schedules on the org's sandbox ledger when true.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "finance.RunSchedulesResponse": {
+        "properties": {
+          "entries": {
+            "description": "Entries lists each active schedule covering the month and whether it posted or skipped.",
+            "items": {
+              "$ref": "#/components/schemas/finance.ScheduleRunEntry"
+            },
+            "type": "array"
+          },
+          "month": {
+            "description": "Month is the YYYY-MM accounting month that was run.",
+            "type": "string"
+          },
+          "posted": {
+            "description": "Posted is the count of newly posted monthly schedule vouchers.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "skipped": {
+            "description": "Skipped is the count of covering schedules already posted for this month.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "totalCents": {
+            "description": "TotalCents is the sum of newly posted voucher amounts in cents.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "finance.Schedule": {
+        "properties": {
+          "active": {
+            "description": "Active is true while the schedule has remaining unposted months.",
+            "type": "boolean"
+          },
+          "createdAt": {
+            "description": "CreatedAt is the RFC3339 UTC timestamp when the schedule was created.",
+            "type": "string"
+          },
+          "creditAccount": {
+            "description": "CreditAccount is the chart-of-accounts number credited each month.",
+            "type": "string"
+          },
+          "debitAccount": {
+            "description": "DebitAccount is the chart-of-accounts number debited each month.",
+            "type": "string"
+          },
+          "id": {
+            "description": "ID is the unique identifier for this schedule, used to construct idempotent\nvoucher sourceIds (\"\u003cid\u003e:\u003cYYYY-MM\u003e\").",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Kind classifies the schedule: \"prepaid\", \"depreciation\", \"accrual\", or \"deferred_revenue\".",
+            "type": "string"
+          },
+          "monthlyCents": {
+            "description": "MonthlyCents is the standard monthly posting amount in cents (any integer-division\nremainder is absorbed cleanly in the final month so the sum equals totalCents exactly).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "months": {
+            "description": "Months is the total number of consecutive months the schedule runs for.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Name is the human-readable description of the schedule (e.g. \"Annual D\u0026O Insurance\").",
+            "type": "string"
+          },
+          "postedMonths": {
+            "description": "PostedMonths is the count of monthly vouchers already posted for this schedule.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "startMonth": {
+            "description": "StartMonth is the first accounting month covered by the schedule, in YYYY-MM format.",
+            "type": "string"
+          },
+          "totalCents": {
+            "description": "TotalCents is the total amount to amortize or accrue across the full schedule in cents.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "finance.ScheduleListResponse": {
+        "properties": {
+          "schedules": {
+            "description": "Schedules lists every amortization, depreciation, accrual, and deferred-revenue\nschedule persisted in the org's ledger, ordered by start month and id.",
+            "items": {
+              "$ref": "#/components/schemas/finance.Schedule"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "finance.ScheduleRunEntry": {
+        "properties": {
+          "amountCents": {
+            "description": "AmountCents is the exact cents posted (or already posted) for this month.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Name is the schedule's human-readable name.",
+            "type": "string"
+          },
+          "posted": {
+            "description": "Posted is true when this run created a new GL voucher, false when already posted.",
+            "type": "boolean"
+          },
+          "scheduleId": {
+            "description": "ScheduleID is the id of the schedule that was evaluated.",
+            "type": "string"
+          },
+          "sourceId": {
+            "description": "SourceID is the idempotent voucher key (\"\u003cscheduleId\u003e:\u003cYYYY-MM\u003e\") posted under sourceKind \"schedule\".",
+            "type": "string"
           }
         },
         "type": "object"
@@ -2345,6 +4108,36 @@
             "description": "VoucherID identifies the underlying double-entry voucher, so a caller can open\nthe full set of legs behind this single register line.",
             "format": "int64",
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "finance.UpsertEntityRequest": {
+        "properties": {
+          "id": {
+            "description": "ID is the unique lowercase slug for this legal entity (e.g. \"hanzo-industries\",\n\"hanzo-ai\", \"yadota\", \"7-stars-dev\"), matching ^[a-z0-9][a-z0-9_-]{0,63}$.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Name is the legal entity display name (e.g. \"Hanzo AI, Inc.\").",
+            "type": "string"
+          },
+          "ownershipBps": {
+            "description": "OwnershipBps is the parent's ownership stake in basis points (0..10000; 5100 = 51%,\n10000 = 100%). Defaults to 10000 when omitted (0) for role \"parent\".",
+            "format": "int64",
+            "type": "integer"
+          },
+          "role": {
+            "description": "Role classifies the entity as \"parent\", \"subsidiary\", or \"affiliate\".",
+            "type": "string"
+          },
+          "sandbox": {
+            "description": "Sandbox writes to the org's sandbox entity registry when true; false writes live.",
+            "type": "boolean"
+          },
+          "source": {
+            "description": "Source optionally tags the accounting data feed (e.g. \"quickbooks:z@hanzo.ai\",\n\"bank-statements\", \"manual\").",
+            "type": "string"
           }
         },
         "type": "object"
