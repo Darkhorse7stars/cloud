@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"hanzo.ai/cloud/sdk/geo"
@@ -38,15 +39,35 @@ const auditActionPrefix = "compliance."
 // a real provider when configured), the OPTIONAL signature-authenticated provider
 // webhook receiver (nil unless configured), and the shared audit recorder (nil-safe).
 type state struct {
-	store   *Store
-	idv     idv.Provider
-	webhook *idv.Webhook
+	storeMu   sync.Mutex
+	store     *Store
+	dataDir   string
+	masterKey []byte
+	idv       idv.Provider
+	webhook   *idv.Webhook
 	// webhookErr is a webhook that was NAMED and did not resolve. It is carried
 	// rather than returned from Mount because one route reads it and sixteen do
 	// not: a secret for the provider callback is no reason for /records, /audit
 	// or the accreditation decisions to answer 503.
 	webhookErr error
 	audit      *audit.Recorder
+}
+
+func (st *state) getStore() (*Store, error) {
+	st.storeMu.Lock()
+	defer st.storeMu.Unlock()
+	if st.store != nil {
+		return st.store, nil
+	}
+	if st.dataDir == "" {
+		return nil, errors.New("compliance: store not configured")
+	}
+	opened, err := openStore(st.dataDir, st.masterKey)
+	if err != nil {
+		return nil, err
+	}
+	st.store = opened
+	return opened, nil
 }
 
 // mounted is the process-wide handle so Shutdown can close the store (mirrors
@@ -62,7 +83,8 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	if app == nil {
 		return errors.New("compliance: nil app")
 	}
-	if cloud.DataDir() == "" {
+	dataDir := cloud.DataDir()
+	if dataDir == "" {
 		return fmt.Errorf("compliance.Use:  empty DataDir")
 	}
 	provider, err := idv.FromConfig(deps.Secret(), os.Getenv)
@@ -78,13 +100,16 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// names the unresolved ref rather than answering 503 "no instance running" for
 	// this whole surface — which, on a Lazy app, is a sentence about nothing.
 	webhook, webhookErr := idv.WebhookFromConfig(deps.Secret(), os.Getenv)
-	store, err := openStore(cloud.DataDir(), deps.MasterKey)
-	if err != nil {
-		return fmt.Errorf("compliance.Use:  open store: %w", err)
-	}
 	s := &cloud.Service[state]{
-		Base:  cloud.NewBase(deps, "compliance"),
-		State: state{store: store, idv: provider, webhook: webhook, webhookErr: webhookErr, audit: deps.Audit},
+		Base: cloud.NewBase(deps, "compliance"),
+		State: state{
+			dataDir:    dataDir,
+			masterKey:  append([]byte(nil), deps.MasterKey...),
+			idv:        provider,
+			webhook:    webhook,
+			webhookErr: webhookErr,
+			audit:      deps.Audit,
+		},
 	}
 	mounted = s
 	routes(app, s)
@@ -188,12 +213,18 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 
 // Shutdown closes the record store. Idempotent; safe if Mount never ran.
 func Shutdown() error {
-	if mounted == nil || mounted.State.store == nil {
+	if mounted == nil {
 		return nil
 	}
-	err := mounted.State.store.Close()
+	mounted.State.storeMu.Lock()
+	st := mounted.State.store
+	mounted.State.store = nil
+	mounted.State.storeMu.Unlock()
 	mounted = nil
-	return err
+	if st == nil {
+		return nil
+	}
+	return st.Close()
 }
 
 // ops binds the service to the typed compliance ops. A TypedHandler is
@@ -278,7 +309,11 @@ func (o ops) status(ctx context.Context, _ *cloud.Unit) (*statusView, error) {
 	if err != nil {
 		return nil, err
 	}
-	counts, err := o.s.State.store.StatusCounts(ctx, org)
+	st, err := o.s.State.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "status: %v", err)
+	}
+	counts, err := st.StatusCounts(ctx, org)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "status: %v", err)
 	}
@@ -366,7 +401,11 @@ func newSubject(s *cloud.Service[state], ctx context.Context, org string, kind S
 	id := mint.ID("sub")
 	now := time.Now().Unix()
 	sub := Subject{ID: id, Org: org, Kind: kind, Ref: ref, Email: email, Name: name, CreatedAt: now, UpdatedAt: now}
-	if err := s.State.store.CreateSubject(ctx, sub); err != nil {
+	st, err := s.State.getStore()
+	if err != nil {
+		return Subject{}, zip.Errorf(http.StatusInternalServerError, "create subject: %v", err)
+	}
+	if err := st.CreateSubject(ctx, sub); err != nil {
 		return Subject{}, zip.Errorf(http.StatusInternalServerError, "create subject: %v", err)
 	}
 	return sub, nil
@@ -386,7 +425,11 @@ func (o ops) listSubjects(ctx context.Context, in *listIn) (*subjectList, error)
 	if err != nil {
 		return nil, err
 	}
-	subs, err := o.s.State.store.ListSubjects(ctx, org, in.Limit)
+	st, err := o.s.State.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "list subjects: %v", err)
+	}
+	subs, err := st.ListSubjects(ctx, org, in.Limit)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "list subjects: %v", err)
 	}
@@ -415,7 +458,11 @@ func (o ops) getSubject(ctx context.Context, in *subjectRef) (*Subject, error) {
 	if err != nil {
 		return nil, err
 	}
-	sub, err := o.s.State.store.GetSubject(ctx, org, in.ID)
+	st, err := o.s.State.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "get subject: %v", err)
+	}
+	sub, err := st.GetSubject(ctx, org, in.ID)
 	if err == errNotFound {
 		return nil, zip.ErrNotFound("subject not found")
 	}
@@ -504,8 +551,12 @@ func (o ops) startVerification(ctx context.Context, in *verificationReq) (*check
 
 	// Resolve the subject: an existing one by id, or create one inline from the body.
 	var sub Subject
+	st, err := o.s.State.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "compliance store: %v", err)
+	}
 	if strings.TrimSpace(in.SubjectID) != "" {
-		sub, err = o.s.State.store.GetSubject(ctx, org, in.SubjectID)
+		sub, err = st.GetSubject(ctx, org, in.SubjectID)
 		if err == errNotFound {
 			return nil, zip.ErrNotFound("subject not found")
 		}
@@ -551,7 +602,7 @@ func (o ops) startVerification(ctx context.Context, in *verificationReq) (*check
 		Provider: o.s.State.idv.Name(), ProviderRef: sess.Ref, VerifyURL: sess.VerifyURL,
 		Status: initial, CreatedAt: now, UpdatedAt: now,
 	}
-	if err := o.s.State.store.CreateCheck(ctx, chk); err != nil {
+	if err := st.CreateCheck(ctx, chk); err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "create check: %v", err)
 	}
 	emitAudit(o.s, ctx, "compliance.verification.start", audit.Resource{Type: "compliance.check", ID: chk.ID},
@@ -577,7 +628,11 @@ func (o ops) listVerifications(ctx context.Context, in *listIn) (*checkList, err
 	if err != nil {
 		return nil, err
 	}
-	chks, err := o.s.State.store.ListChecks(ctx, org, in.Limit)
+	st, err := o.s.State.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "list checks: %v", err)
+	}
+	chks, err := st.ListChecks(ctx, org, in.Limit)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "list checks: %v", err)
 	}
@@ -604,7 +659,11 @@ func (o ops) getVerification(ctx context.Context, in *verificationRef) (*checkVi
 	if err != nil {
 		return nil, err
 	}
-	chk, err := o.s.State.store.GetCheck(ctx, org, in.ID)
+	st, err := o.s.State.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "get check: %v", err)
+	}
+	chk, err := st.GetCheck(ctx, org, in.ID)
 	if err == errNotFound {
 		return nil, zip.ErrNotFound("verification not found")
 	}
@@ -637,7 +696,11 @@ func reconcileCheck(s *cloud.Service[state], ctx context.Context, chk Check) (Ch
 		decidedBy = s.State.idv.Name() // provider-attributed: the terminal came from the provider API
 		decidedAt = now
 	}
-	if err := s.State.store.UpdateCheckStatus(ctx, chk.Org, chk.ID, res.Status, decidedBy, now, decidedAt); err != nil {
+	st, err := s.State.getStore()
+	if err != nil {
+		return chk, false, err
+	}
+	if err := st.UpdateCheckStatus(ctx, chk.Org, chk.ID, res.Status, decidedBy, now, decidedAt); err != nil {
 		return chk, false, err
 	}
 	chk.Status, chk.DecidedBy, chk.UpdatedAt, chk.DecidedAt = res.Status, decidedBy, now, decidedAt
@@ -655,7 +718,11 @@ func (o ops) refreshVerification(ctx context.Context, in *verificationRef) (*che
 	if err != nil {
 		return nil, err
 	}
-	chk, err := o.s.State.store.GetCheck(ctx, org, in.ID)
+	st, err := o.s.State.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "get check: %v", err)
+	}
+	chk, err := st.GetCheck(ctx, org, in.ID)
 	if err == errNotFound {
 		return nil, zip.ErrNotFound("verification not found")
 	}
@@ -713,7 +780,11 @@ func verificationWebhook(s *cloud.Service[state], c *zip.Ctx) error {
 	// The org is resolved FROM the matched record (the reference is globally unique),
 	// so the webhook can only ever touch the one tenant that owns it. An unknown
 	// reference is a benign 200 no-op — no retry-storm, no cross-tenant probe.
-	chk, err := s.State.store.GetCheckByProviderRef(c.Context(), ref)
+	st, err := s.State.getStore()
+	if err != nil {
+		return zip.Errorf(http.StatusInternalServerError, "get check: %v", err)
+	}
+	chk, err := st.GetCheckByProviderRef(c.Context(), ref)
 	if err == errNotFound {
 		return c.JSON(http.StatusOK, map[string]any{"ignored": "unknown reference"})
 	}
@@ -771,13 +842,17 @@ func (o ops) decideVerification(ctx context.Context, in *verificationDecision) (
 	if in.Status.Terminal() {
 		decidedAt = now
 	}
-	if err := o.s.State.store.UpdateCheckStatus(ctx, org, in.ID, in.Status, reviewer, now, decidedAt); err != nil {
+	st, err := o.s.State.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "update check: %v", err)
+	}
+	if err := st.UpdateCheckStatus(ctx, org, in.ID, in.Status, reviewer, now, decidedAt); err != nil {
 		if err == errNotFound {
 			return nil, zip.ErrNotFound("verification not found")
 		}
 		return nil, zip.Errorf(http.StatusInternalServerError, "update check: %v", err)
 	}
-	chk, err := o.s.State.store.GetCheck(ctx, org, in.ID)
+	chk, err := st.GetCheck(ctx, org, in.ID)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "get check: %v", err)
 	}
@@ -887,7 +962,11 @@ func (o ops) createAccreditation(ctx context.Context, in *accreditationReq) (*ac
 		return nil, zip.ErrBadRequest("on create, status may only be asserted; a provider_verified/reviewer_confirmed/rejected/expired state is set via the decision endpoint")
 	}
 	// The subject must exist within the org.
-	if _, err := o.s.State.store.GetSubject(ctx, org, in.SubjectID); err == errNotFound {
+	stStore, err := o.s.State.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "compliance store: %v", err)
+	}
+	if _, err := stStore.GetSubject(ctx, org, in.SubjectID); err == errNotFound {
 		return nil, zip.ErrNotFound("subject not found")
 	} else if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "get subject: %v", err)
@@ -899,7 +978,7 @@ func (o ops) createAccreditation(ctx context.Context, in *accreditationReq) (*ac
 		Status: st, EvidenceDocID: strings.TrimSpace(in.EvidenceDocID), Note: strings.TrimSpace(in.Note),
 		ExpiresAt: in.ExpiresAt, CreatedAt: now, UpdatedAt: now,
 	}
-	if err := o.s.State.store.CreateAccreditation(ctx, a); err != nil {
+	if err := stStore.CreateAccreditation(ctx, a); err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "create accreditation: %v", err)
 	}
 	emitAudit(o.s, ctx, "compliance.accreditation.create", audit.Resource{Type: "compliance.accreditation", ID: a.ID},
@@ -924,7 +1003,11 @@ func (o ops) listAccreditation(ctx context.Context, in *listIn) (*accList, error
 	if err != nil {
 		return nil, err
 	}
-	rows, err := o.s.State.store.ListAccreditation(ctx, org, in.Limit)
+	st, err := o.s.State.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "list accreditation: %v", err)
+	}
+	rows, err := st.ListAccreditation(ctx, org, in.Limit)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "list accreditation: %v", err)
 	}
@@ -950,7 +1033,11 @@ func (o ops) getAccreditation(ctx context.Context, in *accreditationRef) (*accVi
 	if err != nil {
 		return nil, err
 	}
-	a, err := o.s.State.store.GetAccreditation(ctx, org, in.ID)
+	st, err := o.s.State.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "get accreditation: %v", err)
+	}
+	a, err := st.GetAccreditation(ctx, org, in.ID)
 	if err == errNotFound {
 		return nil, zip.ErrNotFound("accreditation not found")
 	}
@@ -996,13 +1083,17 @@ func (o ops) decideAccreditation(ctx context.Context, in *accreditationDecision)
 		return nil, zip.ErrForbidden("a reviewer decision requires a signed-in reviewer")
 	}
 	now := time.Now().Unix()
-	if err := o.s.State.store.UpdateAccreditationDecision(ctx, org, in.ID, in.Status, reviewer, now); err != nil {
+	st, err := o.s.State.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "update accreditation: %v", err)
+	}
+	if err := st.UpdateAccreditationDecision(ctx, org, in.ID, in.Status, reviewer, now); err != nil {
 		if err == errNotFound {
 			return nil, zip.ErrNotFound("accreditation not found")
 		}
 		return nil, zip.Errorf(http.StatusInternalServerError, "update accreditation: %v", err)
 	}
-	a, err := o.s.State.store.GetAccreditation(ctx, org, in.ID)
+	a, err := st.GetAccreditation(ctx, org, in.ID)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "get accreditation: %v", err)
 	}
@@ -1034,11 +1125,15 @@ func (o ops) listRecords(ctx context.Context, in *listIn) (*recordList, error) {
 	if err != nil {
 		return nil, err
 	}
-	chks, err := o.s.State.store.ListChecks(ctx, org, in.Limit)
+	st, err := o.s.State.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "compliance store: %v", err)
+	}
+	chks, err := st.ListChecks(ctx, org, in.Limit)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "list checks: %v", err)
 	}
-	accs, err := o.s.State.store.ListAccreditation(ctx, org, in.Limit)
+	accs, err := st.ListAccreditation(ctx, org, in.Limit)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "list accreditation: %v", err)
 	}

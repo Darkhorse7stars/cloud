@@ -10,15 +10,27 @@ import (
 	"hanzo.ai/cloud/apps/base"
 	"hanzo.ai/cloud/apps/billing"
 	"hanzo.ai/cloud/apps/commerce"
+	"hanzo.ai/cloud/apps/compliance"
+	"hanzo.ai/cloud/apps/destination"
+	"hanzo.ai/cloud/apps/device"
 	"hanzo.ai/cloud/apps/dns"
+	"hanzo.ai/cloud/apps/entitlement"
 	"hanzo.ai/cloud/apps/event"
 	"hanzo.ai/cloud/apps/flags"
 	"hanzo.ai/cloud/apps/flow"
 	"hanzo.ai/cloud/apps/iam"
+	"hanzo.ai/cloud/apps/notify"
+	"hanzo.ai/cloud/apps/pref"
 	"hanzo.ai/cloud/apps/projects"
+	"hanzo.ai/cloud/apps/prompt"
+	"hanzo.ai/cloud/apps/registry"
+	"hanzo.ai/cloud/apps/reward"
 	"hanzo.ai/cloud/apps/settings"
 	"hanzo.ai/cloud/apps/skills"
 	"hanzo.ai/cloud/apps/task"
+	"hanzo.ai/cloud/apps/triage"
+	"hanzo.ai/cloud/apps/usage"
+	"hanzo.ai/cloud/apps/webhook"
 	"hanzo.ai/cloud/apps/workflow"
 	"hanzo.ai/cloud/manifest"
 	cloud "hanzo.ai/cloud/sdk"
@@ -139,6 +151,87 @@ var (
 			Price:    cloud.Free,
 			Use:      allowance.Use,
 			Shutdown: allowance.Shutdown,
+		},
+		// Tier-1 embedded lightweight capabilities (lazy store initialization on
+		// first real invocation for request-driven capabilities; in-process
+		// background consumers/feeders preserved for Eager capabilities). Setting
+		// CLOUD_<NAME>_ADDR or CLOUD_<NAME>_BIN opts any subsystem out to an
+		// external process.
+		"prompt": {
+			Name:     "prompt",
+			Price:    cloud.Free,
+			Use:      prompt.Use,
+			Shutdown: cloud.CtxShutdown(prompt.Shutdown),
+		},
+		"webhook": {
+			Name:     "webhook",
+			Price:    cloud.Free,
+			Use:      webhook.Use,
+			Shutdown: webhook.Shutdown,
+		},
+		"usage": {
+			Name:  "usage",
+			Price: cloud.Free,
+			Use:   usage.Use,
+		},
+		"destination": {
+			Name:     "destination",
+			Price:    cloud.Free,
+			Use:      destination.Use,
+			Shutdown: cloud.CtxShutdown(destination.Shutdown),
+		},
+		"pref": {
+			Name:     "pref",
+			Price:    cloud.Free,
+			Use:      pref.Use,
+			Shutdown: pref.Shutdown,
+		},
+		"devices": {
+			Name:     "devices",
+			Price:    cloud.Free,
+			Use:      device.Use,
+			Shutdown: device.Shutdown,
+		},
+		"notify": {
+			Name:       "notify",
+			Price:      cloud.Free,
+			Use:        notify.Use,
+			Shutdown:   cloud.CtxShutdown(notify.Shutdown),
+			OwnsHealth: true,
+			Prefixes:   manifest.PrefixesFor("notify"),
+		},
+		"entitlement": {
+			Name:     "entitlement",
+			Price:    cloud.Free,
+			Use:      entitlement.Use,
+			Shutdown: entitlement.Shutdown,
+		},
+		"registry": {
+			Name:  "registry",
+			Price: cloud.Free,
+			Use:   registry.Use,
+		},
+		"compliance": {
+			Name:       "compliance",
+			Price:      cloud.Metered,
+			Use:        compliance.Use,
+			Shutdown:   cloud.CtxShutdown(compliance.Shutdown),
+			OwnsHealth: true,
+		},
+		"reward": {
+			Name:       "reward",
+			Price:      cloud.Free,
+			Use:        reward.Use,
+			Shutdown:   reward.Shutdown,
+			OwnsHealth: true,
+			Prefixes:   manifest.PrefixesFor("reward"),
+		},
+		"triage": {
+			Name:     "triage",
+			Price:    cloud.Free,
+			Use:      triage.Use,
+			Shutdown: triage.Shutdown,
+			Prefixes: manifest.PrefixesFor("triage"),
 		},
 	}
 )

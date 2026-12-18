@@ -78,6 +78,7 @@ const (
 )
 
 var Apps = []App{
+	// Eager: owns the embedded NATS/JetStream bus (:4222) dialed directly by sibling subsystems.
 	{Name: "pubsub", Prefixes: []string{"/v1/pubsub"}, Eager: true},
 	// The second endpoint on pubsub's plane, and its own capability. A bucket holds
 	// values and answers reads; nothing about it publishes or subscribes, so
@@ -137,6 +138,7 @@ var Apps = []App{
 	// and a long poll are one address in two protocols. The public status
 	// document was the third, and it is cloud's own route at /v1/o11y/summary —
 	// apps/o11y/summary.go.
+	// Eager: telemetry receiver listeners (:4317/:4318/:4319) accepting spans, logs, and metrics at boot.
 	{Name: "o11y", Prefixes: []string{"/v1/o11y"}, Eager: true},
 	{Name: "authz", Prefixes: []string{"/v1/authz/check", "/v1/authz/health", "/v1/authz/policies", "/v1/authz/readyz"}},
 	// ONE ROOT. As "/v1" this row was the fleet's route of last resort: every path
@@ -266,7 +268,7 @@ var Apps = []App{
 	{Name: "project", Pkg: "projects", Prefixes: []string{"/v1/project"}, Eager: true, Embedded: true},
 	{Name: "dns", Prefixes: []string{"/v1/dns"}, Embedded: true},
 	{Name: "domain", Prefixes: []string{"/v1/domain"}},
-	{Name: "prompt", Prefixes: []string{"/v1/prompt"}},
+	{Name: "prompt", Prefixes: []string{"/v1/prompt"}, Embedded: true},
 	// The coding endpoint answers at /v1/agent/coding. A coding run IS an agent run:
 	// the engine is in this process because it needs the live session store the
 	// run streams into, the durable workflow engine and the in-memory mailbox a routed
@@ -324,7 +326,7 @@ var Apps = []App{
 	{Name: "content", Prefixes: []string{"/v1/content"}},
 	// Eager: it runs a JetStream consumer (webhooks-dispatch) that no request wakes. A lazy
 	// one is reaped when idle and its durable then lags for good (2,810 behind, 2026-11-13).
-	{Name: "webhook", Prefixes: []string{"/v1/webhook"}, Eager: true},
+	{Name: "webhook", Prefixes: []string{"/v1/webhook"}, Eager: true, Embedded: true},
 	{Name: "ml", Prefixes: []string{"/v1/ml/health", "/v1/ml/models"}},
 	// risk owns /v1/risk OUTRIGHT — the per-organisation model plane that decides
 	// AND learns. It shares no prefix with the row above: `ml` is model SERVING
@@ -380,7 +382,7 @@ var Apps = []App{
 	// grows in, so they are two rows claiming two disjoint roots, and zip refuses
 	// two owners for one prefix at compose time.
 	{Name: "dataset", Prefixes: []string{"/v1/dataset"}},
-	{Name: "usage", Prefixes: []string{"/v1/usage"}},
+	{Name: "usage", Prefixes: []string{"/v1/usage"}, Embedded: true},
 	// It sat inside usage's prefix and answered under usage's name. The two are
 	// two capabilities — leaderboard keeps the opt-in store, usage keeps none —
 	// so it took its own name rather than folding into that one. The backfill is
@@ -523,7 +525,7 @@ var Apps = []App{
 	// exactly once — two apps claiming one panics the host build.
 	// Eager for the same reason: the durable `destination` read 64,452 behind with its
 	// consumer reaped.
-	{Name: "destination", Prefixes: []string{"/v1/destination"}, Eager: true},
+	{Name: "destination", Prefixes: []string{"/v1/destination"}, Eager: true, Embedded: true},
 	// Hanzo Edge: provider-agnostic CDN & edge cache control plane (/v1/edge),
 	// configurable across edge providers via KMS; DNS stays on /v1/dns.
 	{Name: "edge", Prefixes: []string{"/v1/edge"}},
@@ -549,15 +551,15 @@ var Apps = []App{
 	// Turn because a sandbox reads its runtime here, over the plane, on every
 	// lease a coding run takes.
 	{Name: "settings", Prefixes: []string{"/v1/settings"}, Turn: true, Embedded: true},
-	{Name: "pref", Prefixes: []string{"/v1/pref"}},
+	{Name: "pref", Prefixes: []string{"/v1/pref"}, Embedded: true},
 	// Linked devices: /v1/devices is the one registry of every endpoint holding an
 	// Ed25519 key — a person's desktop, phone, tablet, browser extension and CLI,
 	// and the org's fleet nodes.
-	{Name: "devices", Pkg: "device", Prefixes: []string{"/v1/devices"}},
+	{Name: "devices", Pkg: "device", Prefixes: []string{"/v1/devices"}, Embedded: true},
 	// Eager because every emailed or texted sign-in code is sent through it, and IAM
 	// wakes it only while it boots: started on first use, the first send after a
 	// roll answered 503 "could not send code" until the child had cold-started.
-	{Name: "notify", Prefixes: []string{"/v1/notify"}, Eager: true},
+	{Name: "notify", Prefixes: []string{"/v1/notify"}, Eager: true, Embedded: true},
 	// Mail as its own capability: verify an address, send through the org's own SES or
 	// SendGrid account, read a message's delivery status. notify sends to whatever
 	// channel a code or an alert needs; this is the address a person's mail lives at.
@@ -566,7 +568,7 @@ var Apps = []App{
 	// plane, which the host never sees.
 	{Name: "transport", Prefixes: []string{"/v1/transport"}, Turn: true},
 	{Name: "gateway", Prefixes: []string{"/v1/gateway"}},
-	{Name: "entitlement", Prefixes: []string{"/v1/entitlement"}},
+	{Name: "entitlement", Prefixes: []string{"/v1/entitlement"}, Embedded: true},
 	// The three file addresses used to be roots of their own — /v1/upload,
 	// /v1/download, /v1/files — because that is the shape the LibreChat code
 	// interpreter's clients compose. They compose them off a CONFIGURABLE base,
@@ -685,7 +687,7 @@ var Apps = []App{
 	// (tasks-workflow) rather than spawning a siloed tasks-flow engine.
 	{Name: "flow", Prefixes: []string{"/v1/flows"}, Embedded: true},
 	{Name: "engine", Prefixes: []string{"/v1/engine"}},
-	{Name: "registry", Prefixes: []string{"/v1/registry"}},
+	{Name: "registry", Prefixes: []string{"/v1/registry"}, Embedded: true},
 	// The tool plane also serves the CALLER's own tools — its connectors, skills,
 	// agents, and the external MCP servers it enabled — which are rows and could
 	// never have been in a build-time catalogue. It used to be the fleet's single
@@ -703,7 +705,7 @@ var Apps = []App{
 	{Name: "referral", Prefixes: []string{"/v1/admin/referral/bonuses", "/v1/admin/referral/sweep", "/v1/referral"}},
 	{Name: "guide", Prefixes: []string{"/v1/guide"}},
 	{Name: "company", Prefixes: []string{"/v1/company"}},
-	{Name: "compliance", Prefixes: []string{"/v1/compliance"}},
+	{Name: "compliance", Prefixes: []string{"/v1/compliance"}, Embedded: true},
 	// A DIFFERENT NOUN from the row above, and the two must never be merged.
 	// compliance is the CUSTOMER's identity verification — KYC/KYB onboarding,
 	// accreditation records and the evidence trail behind them. trust is THIS
@@ -741,13 +743,13 @@ var Apps = []App{
 	// and the GitHub deliveries come due only while the child is up, and a lazy one
 	// states nothing to the rules until somebody asks. admin.hanzo.ai prices and
 	// decides the claims at /v1/admin/reward.
-	{Name: "reward", Prefixes: []string{"/v1/admin/reward", "/v1/reward"}, Eager: true},
+	{Name: "reward", Prefixes: []string{"/v1/admin/reward", "/v1/reward"}, Eager: true, Embedded: true},
 	// The loop from an error to its fix: faults counted past a threshold become one
 	// issue, an issue handed to a run becomes a pull request, a green pull request
 	// without a path that needs a person merges itself. Eager because it consumes the
 	// error stream: a lazy one counts nothing until somebody asks. Set at
 	// admin.hanzo.ai, /v1/admin/triage.
-	{Name: "triage", Prefixes: []string{"/v1/admin/triage"}, Eager: true},
+	{Name: "triage", Prefixes: []string{"/v1/admin/triage"}, Eager: true, Embedded: true},
 	// ai owns the /v1 REMAINDER: the OpenAI-compatible surface
 	// (/v1/chat/completions, /v1/models, /v1/embeddings, /v1/responses,
 	// /v1/audio/*, /v1/messages, …) is served by ai's own /v1/* catch-all

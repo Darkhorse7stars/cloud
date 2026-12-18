@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"hanzo.ai/cloud/sdk"
@@ -26,8 +27,27 @@ const maxDoc = 16 * 1024
 const maxKeys = 128
 
 type service struct {
-	store *Store
-	log   luxlog.Logger
+	storeMu sync.Mutex
+	store   *Store
+	dataDir string
+	log     luxlog.Logger
+}
+
+func (s *service) getStore() (*Store, error) {
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	if s.store != nil {
+		return s.store, nil
+	}
+	if s.dataDir == "" {
+		return nil, errors.New("pref: store not configured")
+	}
+	st, err := openStore(s.dataDir)
+	if err != nil {
+		return nil, err
+	}
+	s.store = st
+	return st, nil
 }
 
 var mounted *service
@@ -50,14 +70,11 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		return errors.New("pref: nil app")
 	}
 	log := luxlog.Default().New("subsystem", "pref")
-	if cloud.DataDir() == "" {
+	dataDir := cloud.DataDir()
+	if dataDir == "" {
 		return fmt.Errorf("pref.Use:  empty DataDir")
 	}
-	store, err := openStore(cloud.DataDir())
-	if err != nil {
-		return fmt.Errorf("pref.Use:  open prefs store: %w", err)
-	}
-	s := &service{store: store, log: log}
+	s := &service{dataDir: dataDir, log: log}
 	mounted = s
 
 	routes(app, s)
@@ -138,9 +155,13 @@ func Shutdown(_ context.Context) error {
 	if mounted == nil {
 		return nil
 	}
+	mounted.storeMu.Lock()
+	st := mounted.store
+	mounted.store = nil
+	mounted.storeMu.Unlock()
 	var err error
-	if mounted.store != nil {
-		err = mounted.store.Close()
+	if st != nil {
+		err = st.Close()
 	}
 	mounted = nil
 	return err
@@ -207,7 +228,11 @@ func (o prefsOps) getPrefs(ctx context.Context, _ *cloud.Unit) (*prefsView, erro
 	if !ok {
 		return nil, principal.RefusedFrom(ctx)
 	}
-	p, err := s.store.Get(ctx, subject)
+	st, err := s.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "get prefs: %v", err)
+	}
+	p, err := st.Get(ctx, subject)
 	if err == errNotFound {
 		// Never written any — an honest empty document. NOT a 404: "I have no
 		// preferences yet" is a successful answer, and the menu must render.
@@ -228,7 +253,11 @@ func (s *service) patchPrefs(c *zip.Ctx) error {
 	if err != nil {
 		return err
 	}
-	p, err := s.store.Merge(c.Context(), subject, patch, time.Now().Unix())
+	st, err := s.getStore()
+	if err != nil {
+		return zip.Errorf(http.StatusInternalServerError, "save prefs: %v", err)
+	}
+	p, err := st.Merge(c.Context(), subject, patch, time.Now().Unix())
 	if err != nil {
 		return zip.Errorf(http.StatusInternalServerError, "save prefs: %v", err)
 	}

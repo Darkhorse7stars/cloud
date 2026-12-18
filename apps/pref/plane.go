@@ -34,7 +34,11 @@ func (s *service) own(ctx context.Context, _ *client.PrefsIn) (*client.Prefs, er
 	if !ok {
 		return nil, zip.ErrForbidden("pref: the call names no person")
 	}
-	p, err := s.store.Get(ctx, subject)
+	st, err := s.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "pref: %v", err)
+	}
+	p, err := st.Get(ctx, subject)
 	switch {
 	case err == errNotFound:
 		return &client.Prefs{Doc: "{}"}, nil

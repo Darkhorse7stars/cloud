@@ -203,16 +203,26 @@ func TestTwoSendsUnderOneKeyAtOnceGoOutOnce(t *testing.T) {
 	}
 }
 
-// Shutdown closes the claims store Use opened, as tel's does.
+// Shutdown closes the claims store opened lazily on first keyed send.
 func TestShutdownClosesTheClaims(t *testing.T) {
-	keyedApp(t)
-	if opened == nil {
-		t.Fatal("Use opened no claims store")
+	app := keyedApp(t)
+	if opened != nil {
+		t.Fatal("Use eagerly opened claims store at boot; expected lazy open on first keyed send")
+	}
+	code, body := postKeyed(t, app, "/v1/notify/send?sync=true", "acme", "u_acme", "k-shutdown", receipt("paid"))
+	if code != http.StatusOK {
+		t.Fatalf("keyed send: %d %s", code, body)
+	}
+	openedMu.Lock()
+	st := opened
+	openedMu.Unlock()
+	if st == nil {
+		t.Fatal("keyed send opened no claims store")
 	}
 	if err := Shutdown(); err != nil {
 		t.Fatalf("Shutdown: %v", err)
 	}
-	if err := opened.db.Ping(); err == nil {
+	if err := st.db.Ping(); err == nil {
 		t.Fatal("the claims store is still open after Shutdown")
 	}
 }

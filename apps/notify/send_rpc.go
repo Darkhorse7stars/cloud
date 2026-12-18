@@ -117,7 +117,7 @@ func send(ctx context.Context, s *service, in *client.Send) (*client.Sent, error
 	}
 
 	facts := once.Facts("peer", org, channel, to, in.Subject, in.Body, in.Text)
-	return once.Do(ctx, s.keys, sending, org, key, facts,
+	return once.Do(ctx, s.getKeys(), sending, org, key, facts,
 		func(made string) (*client.Sent, error) {
 			var rec peerOnceRecord
 			if err := json.Unmarshal([]byte(made), &rec); err != nil {

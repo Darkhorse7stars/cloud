@@ -222,6 +222,14 @@ func TestPerAppIncrementalIdleCostAudit(t *testing.T) {
 		{name: "auto", maxDeltaG: 4},
 		{name: "workflow", maxDeltaG: 4},
 		{name: "project", maxDeltaG: 6},
+		{name: "prompt", maxDeltaG: 2},
+		{name: "usage", maxDeltaG: 2},
+		{name: "pref", maxDeltaG: 2},
+		{name: "devices", maxDeltaG: 2},
+		{name: "notify", maxDeltaG: 2},
+		{name: "entitlement", maxDeltaG: 2},
+		{name: "registry", maxDeltaG: 2},
+		{name: "compliance", maxDeltaG: 2},
 	}
 
 	embeddedMu.RLock()

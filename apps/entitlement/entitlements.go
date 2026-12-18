@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"hanzo.ai/cloud/sdk"
@@ -53,11 +54,30 @@ var orgRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$`)
 // (commerce not co-resident / disabled) — a non-super-admin enable then fails
 // closed (503), never open.
 type service struct {
+	storeMu  sync.Mutex
 	store    *Store
+	dataDir  string
 	commerce cloud.CommerceClient
 	log      luxlog.Logger
 	// trail records every beta grant (holds_rpc.go grant). Nil in a test.
 	trail *audit.Recorder
+}
+
+func (s *service) getStore() (*Store, error) {
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
+	if s.store != nil {
+		return s.store, nil
+	}
+	if s.dataDir == "" {
+		return nil, errors.New("entitlement: store not configured")
+	}
+	st, err := openStore(s.dataDir)
+	if err != nil {
+		return nil, err
+	}
+	s.store = st
+	return st, nil
 }
 
 var mounted *service
@@ -68,14 +88,11 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		return errors.New("entitlement: nil app")
 	}
 	log := luxlog.Default().New("subsystem", "entitlement")
-	if cloud.DataDir() == "" {
+	dataDir := cloud.DataDir()
+	if dataDir == "" {
 		return fmt.Errorf("entitlement.Use:  empty DataDir")
 	}
-	store, err := openStore(cloud.DataDir())
-	if err != nil {
-		return fmt.Errorf("entitlement.Use:  open store: %w", err)
-	}
-	s := &service{store: store, commerce: deps.Commerce, log: log, trail: deps.Audit}
+	s := &service{dataDir: dataDir, commerce: deps.Commerce, log: log, trail: deps.Audit}
 	mounted = s
 	routes(app, s)
 	exposeHolds()
@@ -121,9 +138,13 @@ func Shutdown(_ context.Context) error {
 	if mounted == nil {
 		return nil
 	}
+	mounted.storeMu.Lock()
+	st := mounted.store
+	mounted.store = nil
+	mounted.storeMu.Unlock()
 	var err error
-	if mounted.store != nil {
-		err = mounted.store.Close()
+	if st != nil {
+		err = st.Close()
 	}
 	mounted = nil
 	return err
@@ -200,7 +221,11 @@ func (o ops) get(ctx context.Context, in *orgRef) (*entitlementsView, error) {
 	if err != nil {
 		return nil, err
 	}
-	enabled, err := o.s.store.List(ctx, org)
+	st, err := o.s.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "entitlement store: %v", err)
+	}
+	enabled, err := st.List(ctx, org)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "list entitlements: %v", err)
 	}
@@ -316,7 +341,11 @@ func (o ops) post(ctx context.Context, in *mutateReq) (*entitlementsView, error)
 	// the parked org does not carry — resolveOrg hands back the request for exactly
 	// this. It is an attribution, never an authority: every gate above already ran.
 	actor := strings.TrimSpace(c.User())
-	enabled, err := s.store.Apply(ctx, org, add, remove, actor, time.Now().Unix())
+	st, err := s.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "entitlement store: %v", err)
+	}
+	enabled, err := st.Apply(ctx, org, add, remove, actor, time.Now().Unix())
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "apply entitlements: %v", err)
 	}

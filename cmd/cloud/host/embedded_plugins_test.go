@@ -124,6 +124,8 @@ func TestEmbeddedDNSAndSkillsMountInProcessWithZeroChildren(t *testing.T) {
 		"skills", "commerce", "dns",
 		"iam", "workflow", "task", "project", "billing",
 		"event", "auto", "flow", "base", "flag", "settings", "allowance",
+		"prompt", "webhook", "usage", "destination", "pref", "devices",
+		"notify", "entitlement", "registry", "compliance", "reward", "triage",
 	}
 	for _, want := range composed {
 		if !embeddedSet[want] {

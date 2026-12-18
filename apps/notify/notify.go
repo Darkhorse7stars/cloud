@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net/http"
 	"strings"
+	"sync"
 	"text/template"
 
 	"hanzo.ai/cloud/sdk"
@@ -45,10 +46,13 @@ type alternative interface {
 // contract without touching a real provider. keys holds Idempotency-Key claims
 // (once.go); nil when the store did not open, and then a keyed send is refused.
 type service struct {
-	log  luxlog.Logger
-	kms  secret.Store
-	send func(ctx context.Context, org, channel, provider string, to []string, subject, body string) (usedProvider string, err error)
-	keys *once.Keys
+	log       luxlog.Logger
+	kms       secret.Store
+	send      func(ctx context.Context, org, channel, provider string, to []string, subject, body string) (usedProvider string, err error)
+	keysMu    sync.Mutex
+	keys      *once.Keys
+	dataDir   string
+	masterKey []byte
 }
 
 // Mount registers the native /v1/notify/* send surface on app.
@@ -65,20 +69,15 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	if log != nil {
 		log = log.New("subsystem", "notify")
 	}
-	s := &service{log: log, kms: deps.KMS}
+	s := &service{
+		log:       log,
+		kms:       deps.KMS,
+		dataDir:   cloud.DataDir(),
+		masterKey: append([]byte(nil), deps.MasterKey...),
+	}
 	s.send = func(ctx context.Context, org, channel, provider string, to []string, subject, body string) (string, error) {
 		svc, _, err := s.sendReal(ctx, org, channel, provider, to, subject, body, "", nil)
 		return svc, err
-	}
-	// A store that does not open refuses keyed sends (503) and leaves every other
-	// send as it was: notify carries sign-in codes, so it mounts without the store
-	// rather than not at all.
-	if st, err := openStore(cloud.DataDir(), deps.MasterKey, log); err != nil {
-		if log != nil {
-			log.Error("notify: Idempotency-Key store not open; a keyed send is refused", "err", err)
-		}
-	} else {
-		s.keys, opened = st.keys, st
 	}
 	routes(app, s)
 	// Publish delivery on the internal plane so a sibling subsystem can send for

@@ -93,15 +93,19 @@ func grant(ctx context.Context, in *client.ProductIn) (*client.Held, error) {
 	if !slices.Contains(Beta, product) {
 		return nil, zip.ErrForbidden("grant: only a product in beta is granted this way")
 	}
-	if mounted == nil || mounted.store == nil {
+	if mounted == nil {
 		return nil, zip.Errorf(503, "grant: the entitlement store is not mounted")
+	}
+	st, err := mounted.getStore()
+	if err != nil {
+		return nil, zip.Errorf(503, "grant: %v", err)
 	}
 	// The module first, whether or not the org holds the product already: an org
 	// whose earlier install was lost gets it on its next application.
 	if err := install(ctx, who.Org, product); err != nil {
 		return nil, err
 	}
-	if on, err := mounted.store.Holds(ctx, who.Org, product); err != nil {
+	if on, err := st.Holds(ctx, who.Org, product); err != nil {
 		return nil, err
 	} else if on {
 		return &client.Held{On: true}, nil
@@ -130,7 +134,11 @@ func (s *service) give(ctx context.Context, org, product, reason string) error {
 			return fmt.Errorf("grant: audit: %w", err)
 		}
 	}
-	if err := s.store.Enable(ctx, org, product, who.User, time.Now().Unix()); err != nil {
+	st, err := s.getStore()
+	if err != nil {
+		return err
+	}
+	if err := st.Enable(ctx, org, product, who.User, time.Now().Unix()); err != nil {
 		return err
 	}
 	s.log.Info("beta granted", "org", org, "product", product, "by", who.User, "reason", reason)
@@ -149,7 +157,11 @@ func (s *service) give(ctx context.Context, org, product, reason string) error {
 // so nothing in it carries early access. A plan that cannot be read is an error, which
 // every reader refuses on.
 func (s *service) held(ctx context.Context, org, product string) (bool, error) {
-	on, err := s.store.Holds(ctx, org, product)
+	st, err := s.getStore()
+	if err != nil {
+		return false, err
+	}
+	on, err := st.Holds(ctx, org, product)
 	if err != nil || on || !slices.Contains(Beta, product) || authz.IsHeldOrg(org) || s.commerce == nil {
 		return on, err
 	}
@@ -183,7 +195,10 @@ func holds(ctx context.Context, in *client.ProductIn) (*client.Held, error) {
 	if product == "" {
 		return nil, zip.ErrBadRequest("holds: a product is required")
 	}
-	if mounted == nil || mounted.store == nil {
+	if mounted == nil {
+		return nil, zip.Errorf(503, "holds: the entitlement store is not mounted")
+	}
+	if _, err := mounted.getStore(); err != nil {
 		return nil, zip.Errorf(503, "holds: the entitlement store is not mounted")
 	}
 	on, err := mounted.held(ctx, org, product)

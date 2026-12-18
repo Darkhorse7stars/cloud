@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"hanzo.ai/cloud/sdk/text"
@@ -36,7 +37,26 @@ const (
 
 // state is prompts's own data; shared deps live in the embedded cloud.Base.
 type state struct {
-	store *Store
+	storeMu sync.Mutex
+	store   *Store
+	dataDir string
+}
+
+func (st *state) getStore() (*Store, error) {
+	st.storeMu.Lock()
+	defer st.storeMu.Unlock()
+	if st.store != nil {
+		return st.store, nil
+	}
+	if st.dataDir == "" {
+		return nil, errors.New("prompt: store not configured")
+	}
+	opened, err := openStore(st.dataDir)
+	if err != nil {
+		return nil, err
+	}
+	st.store = opened
+	return opened, nil
 }
 
 // mounted is the active service so Shutdown can release the store.
@@ -153,14 +173,11 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	if app == nil {
 		return errors.New("prompt: nil app")
 	}
-	if cloud.DataDir() == "" {
+	dataDir := cloud.DataDir()
+	if dataDir == "" {
 		return fmt.Errorf("prompt.Use:  empty DataDir")
 	}
-	store, err := openStore(cloud.DataDir())
-	if err != nil {
-		return fmt.Errorf("prompt.Use:  open store: %w", err)
-	}
-	s := &cloud.Service[state]{Base: cloud.NewBase(deps, "prompt"), State: state{store: store}}
+	s := &cloud.Service[state]{Base: cloud.NewBase(deps, "prompt"), State: state{dataDir: dataDir}}
 	mounted = s
 	routes(app, s)
 	s.Log.Info("prompts mounted", "brand", s.Brand)
@@ -292,11 +309,15 @@ func (o promptOps) create(ctx context.Context, in *promptReq) (*promptDetail, er
 		ID: id, Org: org, Name: name, Type: typ, Content: body.Prompt,
 		Labels: cleanList(body.Labels), Tags: cleanList(body.Tags), UpdatedAt: now,
 	}
-	saved, err := s.State.store.Upsert(ctx, p)
+	st, err := s.State.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "store: %v", err)
+	}
+	saved, err := st.Upsert(ctx, p)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "persist: %v", err)
 	}
-	vs, err := s.State.store.Versions(ctx, org, name)
+	vs, err := st.Versions(ctx, org, name)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "versions: %v", err)
 	}
@@ -313,13 +334,17 @@ func (o promptOps) list(ctx context.Context, _ *cloud.Unit) (*promptList, error)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.State.store.List(ctx, org)
+	st, err := s.State.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "store: %v", err)
+	}
+	rows, err := st.List(ctx, org)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "list: %v", err)
 	}
 	out := make([]promptMeta, 0, len(rows))
 	for _, p := range rows {
-		vs, err := s.State.store.Versions(ctx, org, p.Name)
+		vs, err := st.Versions(ctx, org, p.Name)
 		if err != nil {
 			return nil, zip.Errorf(http.StatusInternalServerError, "versions: %v", err)
 		}
@@ -340,15 +365,19 @@ func (o promptOps) get(ctx context.Context, in *promptRef) (*promptDetail, error
 	if err != nil {
 		return nil, err
 	}
+	st, err := s.State.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "store: %v", err)
+	}
 	name := strings.TrimSpace(in.Name)
-	p, err := s.State.store.Get(ctx, org, name)
+	p, err := st.Get(ctx, org, name)
 	if err == errNotFound {
 		return nil, zip.ErrNotFound("prompt not found")
 	}
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "get: %v", err)
 	}
-	vs, err := s.State.store.Versions(ctx, org, name)
+	vs, err := st.Versions(ctx, org, name)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "versions: %v", err)
 	}
@@ -366,7 +395,11 @@ func (o promptOps) del(ctx context.Context, in *promptRef) (*cloud.Unit, error) 
 	if err != nil {
 		return nil, err
 	}
-	deleted, err := o.s.State.store.Delete(ctx, org, strings.TrimSpace(in.Name))
+	st, err := o.s.State.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "store: %v", err)
+	}
+	deleted, err := st.Delete(ctx, org, strings.TrimSpace(in.Name))
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "delete: %v", err)
 	}
@@ -408,13 +441,17 @@ func (o promptOps) metrics(ctx context.Context, _ *cloud.Unit) (*metricList, err
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.State.store.List(ctx, org)
+	st, err := s.State.getStore()
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "store: %v", err)
+	}
+	rows, err := st.List(ctx, org)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "metrics: %v", err)
 	}
 	out := make([]metricRow, 0, len(rows))
 	for _, p := range rows {
-		n, err := s.State.store.CountVersions(ctx, org, p.Name)
+		n, err := st.CountVersions(ctx, org, p.Name)
 		if err != nil {
 			return nil, zip.Errorf(http.StatusInternalServerError, "versions: %v", err)
 		}
@@ -449,10 +486,16 @@ func cleanList(xs []string) []string {
 
 // Shutdown closes the prompts store. Idempotent.
 func Shutdown() error {
-	if mounted == nil || mounted.State.store == nil {
+	if mounted == nil {
 		return nil
 	}
-	err := mounted.State.store.Close()
+	mounted.State.storeMu.Lock()
+	st := mounted.State.store
+	mounted.State.store = nil
+	mounted.State.storeMu.Unlock()
 	mounted = nil
-	return err
+	if st == nil {
+		return nil
+	}
+	return st.Close()
 }

@@ -30,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"hanzo.ai/cloud/sdk/dialect"
@@ -81,15 +82,50 @@ func openStore(dir string, master []byte, log luxlog.Logger) (*store, error) {
 
 func (s *store) Close() error { return s.db.Close() }
 
-// opened is the claims store Use opened, for Shutdown to close.
-var opened *store
+// opened is the claims store opened lazily on first keyed send, for Shutdown to close.
+var (
+	openedMu sync.Mutex
+	opened   *store
+)
+
+// getKeys opens the Idempotency-Key claims store lazily on first keyed send so
+// booting the embedded notify capability opens zero SQL connections at idle.
+func (s *service) getKeys() *once.Keys {
+	s.keysMu.Lock()
+	defer s.keysMu.Unlock()
+	if s.keys != nil {
+		return s.keys
+	}
+	if s.dataDir == "" {
+		return nil
+	}
+	st, err := openStore(s.dataDir, s.masterKey, s.log)
+	if err != nil {
+		if s.log != nil {
+			s.log.Error("notify: Idempotency-Key store not open; a keyed send is refused", "err", err)
+		}
+		return nil
+	}
+	s.keys = st.keys
+	openedMu.Lock()
+	if opened != nil {
+		_ = opened.Close()
+	}
+	opened = st
+	openedMu.Unlock()
+	return s.keys
+}
 
 // Shutdown closes the claims store. A process that mounted none has nothing to close.
 func Shutdown() error {
-	if opened == nil {
+	openedMu.Lock()
+	st := opened
+	opened = nil
+	openedMu.Unlock()
+	if st == nil {
 		return nil
 	}
-	return opened.Close()
+	return st.Close()
 }
 
 // migrate creates the claims table. Idempotent (IF NOT EXISTS).
@@ -104,7 +140,11 @@ func migrate(db *sql.DB) error {
 
 // keyed sends at most once per (org, key). With no key it only sends.
 func (s *service) keyed(ctx context.Context, org, key, facts string, send func() *notifyDelivery) (*notifyDelivery, error) {
-	return once.Do(ctx, s.keys, sending, org, key, facts,
+	var keys *once.Keys
+	if key != "" {
+		keys = s.getKeys()
+	}
+	return once.Do(ctx, keys, sending, org, key, facts,
 		func(made string) (*notifyDelivery, error) {
 			var items []notifyOutcome
 			if err := json.Unmarshal([]byte(made), &items); err != nil {
