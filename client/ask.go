@@ -3,6 +3,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -132,6 +133,21 @@ func serveHere(a *zip.App, r *fasthttp.Request, resp *fasthttp.Response) error {
 	var rc fasthttp.RequestCtx
 	rc.Init(r, localAddr{}, nil)
 	a.Fiber().Handler()(&rc)
+	if rc.Response.IsBodyStream() {
+		// fasthttp.Response.CopyTo ignores body streams. Drain streamed responses
+		// (including SetBodyStreamWriter callbacks such as hanzoai/ai's sendWhole)
+		// before copying so callers receive the body and stream writers run their
+		// cleanup and billing settlement.
+		var buf bytes.Buffer
+		if err := rc.Response.BodyWriteTo(&buf); err != nil {
+			return err
+		}
+		rc.Response.CopyTo(resp)
+		resp.SetBody(buf.Bytes())
+		resp.Header.SetContentLength(buf.Len())
+		resp.Header.Del(fasthttp.HeaderTransferEncoding)
+		return nil
+	}
 	rc.Response.CopyTo(resp)
 	return nil
 }

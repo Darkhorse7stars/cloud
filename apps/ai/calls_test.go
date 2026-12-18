@@ -8,6 +8,7 @@ package ai
 // reads what that route was handed and what the tool answered.
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -404,5 +405,71 @@ func TestTheThreeAreToolsWithProse(t *testing.T) {
 		if !names[n] {
 			t.Errorf("%s is not on ai's MCP server: %v", n, names)
 		}
+	}
+}
+
+// TestChatReadsStreamedWholeCompletion reproduces #1372: /v1/chat/completions
+// emits a non-streaming Zen/Enso completion through SendStreamWriter (keepalive
+// spaces followed by the JSON completion), which ServeHere must drain instead
+// of dropping as an empty 200.
+func TestChatReadsStreamedWholeCompletion(t *testing.T) {
+	app := zip.New(zip.Config{AppName: "ai", Logger: luxlog.New("aicallstest"), DisableStartupMessage: true})
+	app.Use(cloud.Bridge())
+	mountCalls(app)
+	app.Raw(http.MethodPost, "/v1/chat/completions", func(c *zip.Ctx) error {
+		c.SetHeader("Content-Type", "application/json")
+		c.SetHeader("X-Hanzo-Served", "zen5")
+		c.Status(http.StatusOK)
+		return c.SendStreamWriter(func(w *bufio.Writer) {
+			_, _ = w.WriteString("   ")
+			_ = w.Flush()
+			_, _ = w.WriteString(completion)
+			_ = w.Flush()
+		})
+	})
+
+	text, isErr := tool(t, app, "aiChat", `{"model":"zen5","prompt":"hi"}`)
+	if isErr {
+		t.Fatalf("aiChat failed on SendStreamWriter whole completion: %s", text)
+	}
+	var out aiChat
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("aiChat answered %s: %v", text, err)
+	}
+	if out.Answer != "hello" || out.Model != "zen5" || out.Receipt.Served != "zen5" {
+		t.Fatalf("aiChat answered %+v, want hello from zen5", out)
+	}
+}
+
+// TestChatReadsContentPartsArray verifies message.content encoded as an array
+// of OpenAI text content parts is extracted instead of failing JSON decode.
+func TestChatReadsContentPartsArray(t *testing.T) {
+	partsBody := `{"id":"c2","object":"chat.completion","model":"zen5","choices":[{"index":0,"message":{"role":"assistant","content":[{"type":"text","text":"hello "},{"type":"text","text":"world"}]},"finish_reason":"stop"}]}`
+	app, _ := model(t, map[string]route{
+		"POST /v1/chat/completions": {status: 200, body: partsBody},
+	})
+	text, isErr := tool(t, app, "aiChat", `{"model":"zen5","prompt":"hi"}`)
+	if isErr {
+		t.Fatalf("aiChat refused content-parts array: %s", text)
+	}
+	var out aiChat
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatalf("aiChat answered %s: %v", text, err)
+	}
+	if out.Answer != "hello world" {
+		t.Fatalf("answer = %q, want %q", out.Answer, "hello world")
+	}
+}
+
+// TestChatSurfaces200ErrorEnvelopeAsBadGateway verifies a legacy HTTP 200 error
+// payload from /v1/chat/completions surfaces its refusal instead of a generic
+// non-completion bad_gateway.
+func TestChatSurfaces200ErrorEnvelopeAsBadGateway(t *testing.T) {
+	app, _ := model(t, map[string]route{
+		"POST /v1/chat/completions": {status: 200, body: `{"status":"error","msg":"Provider foo is not a model provider"}`},
+	})
+	text, isErr := tool(t, app, "aiChat", `{"model":"zen5","prompt":"hi"}`)
+	if !isErr || !strings.Contains(text, "Provider foo is not a model provider") {
+		t.Fatalf("expected sanitized error message, got isErr=%v %s", isErr, text)
 	}
 }

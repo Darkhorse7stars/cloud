@@ -13,9 +13,12 @@ package client_test
 // same reason.
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"net/http"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -175,5 +178,54 @@ func TestTheInMemoryRouterIsTheSERVEDOne(t *testing.T) {
 
 	if code := resp.StatusCode(); code != 404 {
 		t.Fatalf("an unregistered route answered %d, not 404", code)
+	}
+}
+
+func TestServeHereDrainsStreamWriterBody(t *testing.T) {
+	// Routes that emit a whole JSON response through SendStreamWriter (for
+	// example hanzoai/ai's heartbeat-paced sendWhole) attach a body stream to
+	// fasthttp.Response. ServeHere must drain it before CopyTo, otherwise the
+	// caller gets an empty 200 and the stream callback never runs.
+	t.Setenv("ZIP_RUNTIME_DIR", kit.Sockets(t))
+	app := zip.New(zip.Config{AppName: "streamprobe", DisableStartupMessage: true})
+	var ran atomic.Bool
+	app.Raw(http.MethodPost, "/v1/streamprobe/whole", func(c *zip.Ctx) error {
+		c.SetHeader("Content-Type", "application/json")
+		c.Status(http.StatusOK)
+		return c.SendStreamWriter(func(w *bufio.Writer) {
+			ran.Store(true)
+			_, _ = w.WriteString("   ")
+			_ = w.Flush()
+			_, _ = w.WriteString(`{"ok":true}`)
+			_ = w.Flush()
+		})
+	})
+
+	req := fasthttp.AcquireRequest()
+	defer fasthttp.ReleaseRequest(req)
+	req.Header.SetMethod(http.MethodPost)
+	req.SetRequestURI("/v1/streamprobe/whole")
+
+	resp, err := client.ServeHere(app, req)
+	if err != nil {
+		t.Fatalf("ServeHere stream route: %v", err)
+	}
+	defer fasthttp.ReleaseResponse(resp)
+
+	if !ran.Load() {
+		t.Fatal("SendStreamWriter callback never ran during ServeHere")
+	}
+	if code := resp.StatusCode(); code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", code)
+	}
+	raw, err := resp.BodyUncompressed()
+	if err != nil {
+		t.Fatalf("BodyUncompressed: %v", err)
+	}
+	var out struct {
+		OK bool `json:"ok"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || !out.OK {
+		t.Fatalf("streamed body = %q (err=%v), want JSON {\"ok\":true}", raw, err)
 	}
 }
