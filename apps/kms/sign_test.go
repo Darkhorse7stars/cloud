@@ -5,10 +5,17 @@ package kms_test
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -23,9 +30,10 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/kms/signer"
+	"lux.network/crypto/mldsa"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 	"zap-proto.io/zip/middleware"
-	luxlog "lux.network/log"
 )
 
 const signingGrants = `
@@ -479,5 +487,207 @@ func TestRemoteSigningPolicyAuthAndIsolationRejections(t *testing.T) {
 			}()
 		}
 		wg.Wait()
+	})
+}
+
+func TestImportKeySuperAdminOnlyNonExportableAndRoundtrip(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app, _, chain := newSigningApp(t)
+
+		// Mint an existing encrypted Tauri minisign keypair as if migrating from
+		// legacy TAURI_SIGNING_PRIVATE_KEY custody.
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatalf("ed25519.GenerateKey: %v", err)
+		}
+		origKeyID := [8]byte{0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE, 0x12, 0x34}
+		_, origTauriPub := signer.FormatMinisignPublicKey(origKeyID, pub)
+		passphrase := "migration-passphrase-2026"
+		_, tauriPrivB64, err := signer.FormatMinisignPrivateKey(origKeyID, priv, []byte(passphrase))
+		if err != nil {
+			t.Fatalf("FormatMinisignPrivateKey: %v", err)
+		}
+
+		importReq := map[string]any{
+			"key_id":          "desktop-tauri-updater",
+			"algorithm":       "tauri-minisign",
+			"private_key":     tauriPrivB64,
+			"passphrase":      passphrase,
+			"allowed_repos":   []string{"hanzoai/desktop"},
+			"allowed_callers": []string{"ci-release-bot"},
+		}
+
+		// 1. Non-SuperAdmin callers (org member, wildcard grant holder, org admin) MUST get 403.
+		if st, _ := doSignedReq(t, app, http.MethodPost, "/v1/kms/keys/import", "hanzo", "ci-release-bot", false, importReq); st != http.StatusForbidden {
+			t.Fatalf("non-super member import got %d, want 403", st)
+		}
+		if st, _ := doSignedReq(t, app, http.MethodPost, "/v1/kms/keys/import", "hanzo", "greedy-reader", false, importReq); st != http.StatusForbidden {
+			t.Fatalf("wildcard secret grant holder import got %d, want 403", st)
+		}
+		// Org admin (X-User-IsOrgAdmin=true, NOT SuperAdmin) MUST ALSO be refused with 403.
+		{
+			var buf bytes.Buffer
+			_ = json.NewEncoder(&buf).Encode(importReq)
+			req := httptest.NewRequest(http.MethodPost, "/v1/kms/keys/import", &buf)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-Org-Id", "hanzo")
+			req.Header.Set("X-User-Id", "org-admin-user")
+			req.Header.Set("X-User-IsOrgAdmin", "true")
+			resp, err := app.Fiber().Test(req)
+			if err != nil {
+				t.Fatalf("org-admin import req: %v", err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("org-admin (non-SuperAdmin) import got %d, want 403", resp.StatusCode)
+			}
+		}
+
+		// 2. SuperAdmin with wrong passphrase gets 400.
+		badPassReq := map[string]any{
+			"key_id":      "desktop-tauri-updater",
+			"algorithm":   "tauri-minisign",
+			"private_key": tauriPrivB64,
+			"passphrase":  "wrong-passphrase",
+		}
+		if st, _ := doSignedReq(t, app, http.MethodPost, "/v1/kms/keys/import", "hanzo", "root-super", true, badPassReq); st != http.StatusBadRequest {
+			t.Fatalf("wrong passphrase import got %d, want 400", st)
+		}
+
+		// 3. SuperAdmin import succeeds, returns ONLY KeyMetadata + public key, NEVER private bytes.
+		st, body := doSignedReq(t, app, http.MethodPost, "/v1/kms/keys/import", "hanzo", "root-super", true, importReq)
+		if st != http.StatusOK {
+			t.Fatalf("SuperAdmin import got %d: %s", st, body)
+		}
+		if bytes.Contains(body, []byte(tauriPrivB64)) || bytes.Contains(body, []byte(passphrase)) || bytes.Contains(body, []byte(base64.StdEncoding.EncodeToString(priv.Seed()))) {
+			t.Fatalf("import response leaked private material: %s", body)
+		}
+		var meta map[string]any
+		if err := json.Unmarshal(body, &meta); err != nil {
+			t.Fatalf("unmarshal import response: %v", err)
+		}
+		if meta["key_id"] != "desktop-tauri-updater" || meta["algorithm"] != "ed25519-minisign" {
+			t.Fatalf("unexpected metadata: %v", meta)
+		}
+		if meta["public_key"] != origTauriPub {
+			t.Fatalf("imported public_key mismatch: got %v want %s", meta["public_key"], origTauriPub)
+		}
+		if meta["non_exportable"] != true {
+			t.Fatalf("non_exportable = %v, want true", meta["non_exportable"])
+		}
+		if fp, _ := meta["fingerprint"].(string); len(fp) != 64 {
+			t.Fatalf("fingerprint = %q, want 64-hex", fp)
+		}
+		if meta["private_key"] != nil || meta["passphrase"] != nil {
+			t.Fatalf("response must not include private_key/passphrase fields: %v", meta)
+		}
+
+		// 4. Duplicate import without rotate=true returns 409 Conflict.
+		if st, _ := doSignedReq(t, app, http.MethodPost, "/v1/kms/keys/import", "hanzo", "root-super", true, importReq); st != http.StatusConflict {
+			t.Fatalf("duplicate import without rotate got %d, want 409", st)
+		}
+
+		// 5. Sign with imported key via POST /v1/kms/sign and verify offline against ORIGINAL Tauri pubkey.
+		bundle := []byte("hanzo-desktop-imported-key-update-bundle")
+		signBody := map[string]any{
+			"key_ref":            "desktop-tauri-updater",
+			"algorithm":          "ed25519-minisign",
+			"mode":               "digest",
+			"artifact_sha256":    sha256HexBytes(bundle),
+			"artifact_blake2b512": blake2bHexBytes(bundle),
+			"repo_id":            "hanzoai/desktop",
+			"commit_sha":         "0123456789abcdef0123456789abcdef01234567",
+			"provenance_digest":  sha256HexBytes([]byte("prov-imported")),
+			"release_version":    "v2.5.0",
+		}
+		st, signResp := doSignedReq(t, app, http.MethodPost, "/v1/kms/sign", "hanzo", "ci-release-bot", false, signBody)
+		if st != http.StatusOK {
+			t.Fatalf("sign with imported key got %d: %s", st, signResp)
+		}
+		var receipt map[string]any
+		if err := json.Unmarshal(signResp, &receipt); err != nil {
+			t.Fatalf("unmarshal receipt: %v", err)
+		}
+		sigStr, _ := receipt["signature"].(string)
+		if _, ok, err := signer.VerifyMinisignSignature(origTauriPub, sigStr, bundle, nil, nil); err != nil || !ok {
+			t.Fatalf("offline verification against original shipped Tauri pubkey failed: ok=%v err=%v", ok, err)
+		}
+
+		// 6. Secrets read/write/delete on signing-keys/* MUST STILL return 403 even for SuperAdmin & greedy-reader.
+		for _, caller := range []struct {
+			id    string
+			super bool
+		}{
+			{"root-super", true},
+			{"greedy-reader", false},
+		} {
+			if st, _ := doSignedReq(t, app, http.MethodGet, "/v1/kms/secrets/signing-keys/desktop-tauri-updater?env=signing", "hanzo", caller.id, caller.super, nil); st != http.StatusForbidden {
+				t.Fatalf("GET signing-keys secret as %s got %d, want 403", caller.id, st)
+			}
+			putBody := map[string]any{"name": "desktop-tauri-updater", "path": "/signing-keys", "env": "signing", "value": "overwrite"}
+			if st, _ := doSignedReq(t, app, http.MethodPost, "/v1/kms/secrets", "hanzo", caller.id, caller.super, putBody); st != http.StatusForbidden {
+				t.Fatalf("POST signing-keys secret as %s got %d, want 403", caller.id, st)
+			}
+			if st, _ := doSignedReq(t, app, http.MethodDelete, "/v1/kms/secrets/signing-keys/desktop-tauri-updater?env=signing", "hanzo", caller.id, caller.super, nil); st != http.StatusForbidden {
+				t.Fatalf("DELETE signing-keys secret as %s got %d, want 403", caller.id, st)
+			}
+		}
+
+		// 7. Rotate=true increments key_version to 2.
+		_, priv2, _ := ed25519.GenerateKey(rand.Reader)
+		_, tauriPriv2, _ := signer.FormatMinisignPrivateKey([8]byte{1, 2, 3, 4, 5, 6, 7, 8}, priv2, nil)
+		rotReq := map[string]any{
+			"key_id":      "desktop-tauri-updater",
+			"algorithm":   "ed25519-minisign",
+			"private_key": tauriPriv2,
+			"rotate":      true,
+		}
+		st, rotBody := doSignedReq(t, app, http.MethodPost, "/v1/kms/keys/import", "hanzo", "root-super", true, rotReq)
+		if st != http.StatusOK {
+			t.Fatalf("rotate import got %d: %s", st, rotBody)
+		}
+		var rotMeta map[string]any
+		_ = json.Unmarshal(rotBody, &rotMeta)
+		if rotMeta["key_version"] != float64(2) {
+			t.Fatalf("rotated key_version = %v, want 2", rotMeta["key_version"])
+		}
+
+		// 8. Also verify ed25519, ecdsa-p256, ecdsa-p384, and ml-dsa-65 imports over HTTP.
+		_, edPriv, _ := ed25519.GenerateKey(rand.Reader)
+		p256Priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		p256DER, _ := x509.MarshalPKCS8PrivateKey(p256Priv)
+		p384Priv, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+		p384DER, _ := x509.MarshalPKCS8PrivateKey(p384Priv)
+		pqPriv, _ := mldsa.GenerateKey(rand.Reader, mldsa.MLDSA65)
+		defer pqPriv.Zeroize()
+
+		extraImports := []map[string]any{
+			{"key_id": "imp-ed25519", "algorithm": "ed25519", "private_key": base64.StdEncoding.EncodeToString(edPriv.Seed())},
+			{"key_id": "imp-p256", "algorithm": "ecdsa-p256", "private_key": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: p256DER}))},
+			{"key_id": "imp-p384", "algorithm": "ecdsa-p384", "private_key": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: p384DER}))},
+			{"key_id": "imp-mldsa65", "algorithm": "ml-dsa-65", "private_key": base64.StdEncoding.EncodeToString(pqPriv.Bytes())},
+		}
+		for _, imp := range extraImports {
+			st, b := doSignedReq(t, app, http.MethodPost, "/v1/kms/keys/import", "hanzo", "root-super", true, imp)
+			if st != http.StatusOK {
+				t.Fatalf("import %s got %d: %s", imp["key_id"], st, b)
+			}
+		}
+
+		// 9. Audit chain recorded the import events.
+		entries, _, err := chain.Query(context.Background(), audit.Filter{Org: "hanzo", Limit: 50})
+		if err != nil {
+			t.Fatalf("audit.Query: %v", err)
+		}
+		foundImportAudit := false
+		for _, e := range entries {
+			if e.Action == "kms.write" && strings.Contains(e.Resource.ID, "/signing-keys/desktop-tauri-updater@signing") {
+				foundImportAudit = true
+				break
+			}
+		}
+		if !foundImportAudit {
+			t.Fatalf("expected tamper-evident audit entry for /signing-keys/desktop-tauri-updater@signing write")
+		}
 	})
 }

@@ -208,6 +208,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// Non-exportable remote signing surface (hanzo.ai/kms/signer). Private keys
 	// stay sealed inside KMS and are never returned over any endpoint.
 	g.Post("/sign", o.signArtifact)
+	g.Post("/keys/import", o.importKey)
 	g.Get("/keys/:keyRef/public", o.publicKey)
 	g.Post("/verify", o.verifySignature)
 

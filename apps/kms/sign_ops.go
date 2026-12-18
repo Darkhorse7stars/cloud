@@ -128,6 +128,8 @@ type kmsPublicKey struct {
 	CreatedAt time.Time `json:"created_at"`
 	// Disabled reports whether the key has been disabled from signing.
 	Disabled bool `json:"disabled,omitempty"`
+	// Fingerprint is the lowercase hex SHA-256 digest of the canonical public key.
+	Fingerprint string `json:"fingerprint,omitempty"`
 	// KeyID is the non-exportable signing key identifier.
 	KeyID string `json:"key_id"`
 	// KeyVersion is the active version number of this key.
@@ -142,6 +144,84 @@ type kmsPublicKey struct {
 	NonExportable bool `json:"non_exportable"`
 	// PublicKey is the public verification key material.
 	PublicKey string `json:"public_key"`
+}
+
+// kmsImportKeyIn is the SuperAdmin-only write-only key custody migration
+// request sent to POST /v1/kms/keys/import. Every field carries `url:"-"` so
+// private key material and passphrases can never be supplied via query strings.
+type kmsImportKeyIn struct {
+	// Algorithm names the signing scheme for the imported key (ed25519,
+	// ed25519-minisign, tauri-minisign, ecdsa-p256, ecdsa-p384, ml-dsa-65).
+	Algorithm string `json:"algorithm" url:"-"`
+	// AllowedCallers restricts signing to these authenticated caller subjects
+	// when non-empty.
+	AllowedCallers []string `json:"allowed_callers,omitempty" url:"-"`
+	// AllowedModes restricts signing to listed SignModes ("envelope", "digest")
+	// when non-empty.
+	AllowedModes []string `json:"allowed_modes,omitempty" url:"-"`
+	// AllowedRepos restricts signing to these repository IDs when non-empty.
+	AllowedRepos []string `json:"allowed_repos,omitempty" url:"-"`
+	// AllowedWorkflows restricts signing to these CI workflow references when
+	// non-empty (requires immutable workflow_sha on sign requests).
+	AllowedWorkflows []string `json:"allowed_workflows,omitempty" url:"-"`
+	// KeyID is the path-safe non-exportable signing key identifier within the
+	// caller's org (stored under `signing-keys/<key_id>`).
+	KeyID string `json:"key_id" url:"-"`
+	// MinisignKeyID optionally pins the 16-hex minisign key ID when importing a
+	// raw Ed25519 seed as ed25519-minisign. Ignored when importing a minisign
+	// secret key file, whose authenticated key ID is preserved verbatim.
+	MinisignKeyID string `json:"minisign_key_id,omitempty" url:"-"`
+	// Passphrase optionally decrypts an encrypted minisign private key in-memory
+	// before immediately re-sealing into KMS AES-256-GCM custody. Zeroized on
+	// return and never stored or echoed.
+	Passphrase string `json:"passphrase,omitempty" url:"-"`
+	// PrivateKey carries the private signing key material to seal into
+	// non-exportable custody (raw/base64/hex seed, encrypted or unencrypted
+	// minisign/Tauri secret key, PKCS#8/SEC1 PEM/DER, or ML-DSA-65 private key).
+	// Zeroized immediately after sealing and never returned or logged.
+	PrivateKey string `json:"private_key" url:"-"`
+	// RequireApproval requires a non-empty approval_id on every sign request.
+	RequireApproval bool `json:"require_approval,omitempty" url:"-"`
+	// Rotate permits replacing an existing key of the same algorithm by
+	// incrementing key_version (v -> v+1). When false, existing key_ids are
+	// refused with HTTP 409 Conflict.
+	Rotate bool `json:"rotate,omitempty" url:"-"`
+}
+
+// kmsKeyMetadata is the public-only receipt returned by
+// POST /v1/kms/keys/import. It NEVER contains private key bytes.
+type kmsKeyMetadata struct {
+	// Algorithm is the normalized signing algorithm bound to this key.
+	Algorithm string `json:"algorithm"`
+	// AllowedCallers lists caller subjects permitted to sign with this key.
+	AllowedCallers []string `json:"allowed_callers,omitempty"`
+	// AllowedModes lists signing modes permitted for this key.
+	AllowedModes []string `json:"allowed_modes,omitempty"`
+	// AllowedRepos lists repository IDs permitted to sign with this key.
+	AllowedRepos []string `json:"allowed_repos,omitempty"`
+	// AllowedWorkflows lists CI workflow references permitted to sign with this key.
+	AllowedWorkflows []string `json:"allowed_workflows,omitempty"`
+	// CreatedAt is the UTC timestamp when this key version was sealed.
+	CreatedAt time.Time `json:"created_at"`
+	// Disabled reports whether the key is disabled from signing.
+	Disabled bool `json:"disabled,omitempty"`
+	// Fingerprint is the lowercase hex SHA-256 digest of the canonical public key.
+	Fingerprint string `json:"fingerprint"`
+	// KeyID is the non-exportable signing key identifier.
+	KeyID string `json:"key_id"`
+	// KeyVersion is the active version number of this key.
+	KeyVersion uint32 `json:"key_version"`
+	// MinisignKeyID is the 16-hex minisign key identifier for ed25519-minisign keys.
+	MinisignKeyID string `json:"minisign_key_id,omitempty"`
+	// MinisignPublicKey is the 2-line minisign public key text for
+	// ed25519-minisign keys.
+	MinisignPublicKey string `json:"minisign_public_key,omitempty"`
+	// NonExportable is always true: private key material never leaves KMS.
+	NonExportable bool `json:"non_exportable"`
+	// PublicKey is the public verification key material.
+	PublicKey string `json:"public_key"`
+	// RequireApproval reports whether sign requests require an approval_id.
+	RequireApproval bool `json:"require_approval,omitempty"`
 }
 
 // kmsVerifyIn is the input to POST /v1/kms/verify. Verification touches ONLY
@@ -335,12 +415,111 @@ func (o ops) publicKey(ctx context.Context, in *kmsPublicKeyIn) (*kmsPublicKey, 
 		Algorithm:         string(info.Algorithm),
 		CreatedAt:         info.CreatedAt,
 		Disabled:          info.Disabled,
+		Fingerprint:       info.Fingerprint,
 		KeyID:             info.KeyID,
 		KeyVersion:        info.KeyVersion,
 		MinisignKeyID:     info.MinisignKeyID,
 		MinisignPublicKey: info.MinisignPublicKey,
 		NonExportable:     true,
 		PublicKey:         info.PublicKey,
+	}, nil
+}
+
+// importKey imports an existing private signing key into non-exportable KMS
+// custody (`signing-keys/*`) for seamless key custody migration.
+//
+// Strictly SuperAdmin-only (`owner == "admin"` IAM predicate via `cloud.Super`,
+// requiring an authenticated access token holder): customer org admins and
+// non-SuperAdmin members are refused with HTTP 403. Private material is
+// decrypted in-memory when encrypted (for example an encrypted Tauri minisign
+// key), sealed immediately under a per-key AES-256-GCM DEK with AAD binding,
+// and zeroized before returning.
+//
+// Write-only: the response returns ONLY public key metadata (`key_id`,
+// `key_version`, `algorithm`, `public_key`, `fingerprint`, `allowed_callers`)
+// and NEVER returns private key bytes. Any `/v1/kms/secrets` read, write, or
+// delete targeting `signing-keys/*` remains refused with HTTP 403.
+func (o ops) importKey(ctx context.Context, in *kmsImportKeyIn) (*kmsKeyMetadata, error) {
+	org, err := o.admit(ctx, cloud.Super)
+	if err != nil {
+		return nil, err
+	}
+	c, _ := cloud.Request(ctx)
+	var p principal.Principal
+	if c != nil {
+		p, _ = principal.Minted(c)
+	}
+	if !cloud.AuthorityIn(ctx).Super || p.Holder == "" {
+		return nil, zip.ErrForbidden("kms: importing signing keys requires a SuperAdmin access token")
+	}
+
+	keyID := strings.TrimSpace(in.KeyID)
+	if !signer.ValidKeyID(keyID) {
+		return nil, zip.ErrBadRequest("kms: key_id is required and must be a valid key identifier")
+	}
+	alg, err := signer.ParseAlgorithm(in.Algorithm)
+	if err != nil {
+		return nil, mapSignerErr(err)
+	}
+	if strings.TrimSpace(in.PrivateKey) == "" {
+		return nil, zip.ErrBadRequest("kms: private_key is required")
+	}
+
+	var allowedModes []signer.SignMode
+	for _, rawMode := range in.AllowedModes {
+		m, err := signer.ParseMode(rawMode, alg)
+		if err != nil {
+			return nil, mapSignerErr(err)
+		}
+		allowedModes = append(allowedModes, m)
+	}
+
+	auditRef := fmt.Sprintf("/%s/%s@%s", signer.NonExportableSubtree, keyID, signingEnv)
+	if err := o.record(ctx, c, p, org, Write, auditRef, verdictSuper); err != nil {
+		return nil, err
+	}
+
+	privBuf := []byte(in.PrivateKey)
+	passBuf := []byte(in.Passphrase)
+	meta, err := o.s.State.kms.ImportSigningKey(ctx, org, signer.ImportKeyRequest{
+		KeyID:         keyID,
+		Algorithm:     alg,
+		PrivateKey:    privBuf,
+		Passphrase:    passBuf,
+		MinisignKeyID: strings.TrimSpace(in.MinisignKeyID),
+		Policy: signer.KeyPolicy{
+			AllowedRepos:     in.AllowedRepos,
+			AllowedCallers:   in.AllowedCallers,
+			AllowedWorkflows: in.AllowedWorkflows,
+			AllowedModes:     allowedModes,
+			RequireApproval:  in.RequireApproval,
+		},
+		Rotate: in.Rotate,
+	})
+	if err != nil {
+		return nil, mapSignerErr(err)
+	}
+
+	modesOut := make([]string, 0, len(meta.Policy.AllowedModes))
+	for _, m := range meta.Policy.AllowedModes {
+		modesOut = append(modesOut, string(m))
+	}
+	return &kmsKeyMetadata{
+		Algorithm:         string(meta.Algorithm),
+		AllowedCallers:    meta.Policy.AllowedCallers,
+		AllowedModes:      modesOut,
+		AllowedRepos:      meta.Policy.AllowedRepos,
+		AllowedWorkflows:  meta.Policy.AllowedWorkflows,
+		CreatedAt:         meta.CreatedAt,
+		Disabled:          meta.Disabled,
+		Fingerprint:       meta.Fingerprint,
+		KeyID:             meta.KeyID,
+		KeyVersion:        meta.KeyVersion,
+		MinisignKeyID:     meta.MinisignKeyID,
+		MinisignPublicKey: meta.MinisignPublicKey,
+		NonExportable:     true,
+		PublicKey:         meta.PublicKey,
+		RequireApproval:   meta.Policy.RequireApproval,
 	}, nil
 }
 
@@ -394,11 +573,14 @@ func mapSignerErr(err error) error {
 	switch {
 	case errors.Is(err, signer.ErrKeyNotFound):
 		return zip.ErrNotFound("signing key not found")
+	case errors.Is(err, signer.ErrKeyExists):
+		return zip.Errorf(http.StatusConflict, "%s", err.Error())
 	case errors.Is(err, signer.ErrKeyNonExportable):
 		return zip.ErrForbidden("key is non-exportable; use POST /v1/kms/sign")
 	case errors.Is(err, signer.ErrPolicyDenied), errors.Is(err, signer.ErrKeyDisabled):
 		return zip.ErrForbidden(err.Error())
 	case errors.Is(err, signer.ErrInvalidRequest),
+		errors.Is(err, signer.ErrInvalidPassphrase),
 		errors.Is(err, signer.ErrUnsupportedAlgorithm),
 		errors.Is(err, signer.ErrAlgorithmMismatch):
 		return zip.ErrBadRequest(err.Error())

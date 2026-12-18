@@ -352,6 +352,17 @@ func (c *Client) CreateSigningKey(ctx context.Context, org string, spec signer.K
 	return os.backend.GenerateKey(ctx, spec)
 }
 
+// ImportSigningKey seals an existing private signing key into org's isolated
+// non-exportable KMS custody (`signing-keys/*`), zeroizing input key and
+// passphrase buffers immediately and returning ONLY public KeyMetadata.
+func (c *Client) ImportSigningKey(ctx context.Context, org string, req signer.ImportKeyRequest) (*signer.KeyMetadata, error) {
+	os, err := c.signerForOrg(org)
+	if err != nil {
+		return nil, err
+	}
+	return os.service.ImportKey(ctx, req)
+}
+
 // SetSigningKeyPolicy updates the signing policy for an org's non-exportable
 // signing key.
 func (c *Client) SetSigningKeyPolicy(ctx context.Context, org, keyID string, policy signer.KeyPolicy) error {
