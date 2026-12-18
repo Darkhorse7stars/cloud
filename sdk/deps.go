@@ -8,7 +8,7 @@ import (
 
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/ha"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/cloud/sdk/infer"

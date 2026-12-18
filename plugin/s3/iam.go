@@ -40,7 +40,7 @@ import (
 	"hanzo.ai/s3/s3/iam/integration"
 	"hanzo.ai/s3/s3/iam/policy"
 	"hanzo.ai/s3/s3/s3api"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // federation is the provider name a trust policy names. It is this deployment's

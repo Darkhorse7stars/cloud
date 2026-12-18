@@ -29,7 +29,7 @@ import (
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/cloud/sdk/principal"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 func rrKey(t *testing.T, fill byte) string {

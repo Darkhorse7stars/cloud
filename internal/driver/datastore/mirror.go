@@ -33,7 +33,7 @@ import (
 	datastore "github.com/hanzo-ds/go"
 	"hanzo.ai/cloud/internal/driver/pq"
 	"hanzo.ai/cloud/sdk/audit"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 const (

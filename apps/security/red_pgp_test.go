@@ -15,7 +15,7 @@ import (
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/secret"
 	"zap-proto.io/zip"

@@ -31,7 +31,7 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/principal"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // The names an order by invoice is stated under on the event plane, one per

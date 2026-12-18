@@ -18,7 +18,7 @@ import (
 	"testing"
 
 	"hanzo.ai/cloud/internal/sqltest"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 func b64key(t *testing.T, fill byte) string {

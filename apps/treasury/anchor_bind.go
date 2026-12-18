@@ -9,7 +9,7 @@ import (
 
 	"hanzo.ai/cloud/apps/wallet"
 	"hanzo.ai/cloud/sdk/principal"
-	"github.com/luxfi/geth/common"
+	"lux.network/geth/common"
 	"zap-proto.io/zip"
 )
 

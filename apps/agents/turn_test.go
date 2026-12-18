@@ -10,7 +10,7 @@ import (
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // turnSession plants a live session that is a turn's view of a run.

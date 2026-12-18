@@ -5,7 +5,7 @@ import (
 	"time"
 
 	cloud "hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 func TestBasePoolPeriodicIdleSweeperDrainsWithoutTraffic(t *testing.T) {

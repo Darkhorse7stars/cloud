@@ -14,7 +14,7 @@ import (
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk/plane"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 func mountEarly(t *testing.T, fc *fakeCommerce) *installs {

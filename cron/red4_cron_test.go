@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // M1: the nightly backup's Job failed; an operator triggers the schedule to run it

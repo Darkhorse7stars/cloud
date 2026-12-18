@@ -8,7 +8,7 @@ import (
 
 	"hanzo.ai/cloud/apps/event"
 	"hanzo.ai/commerce/infra"
-	psembed "github.com/hanzoai/pubsub/embed"
+	psembed "hanzo.ai/pubsub/embed"
 )
 
 // A FAULT PUBLISHED ON THE ERROR STREAM IS COUNTED AND FILED, over a real JetStream:

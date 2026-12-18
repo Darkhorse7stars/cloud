@@ -14,7 +14,7 @@ import (
 	gogit "github.com/go-git/go-git/v5"
 	"hanzo.ai/cloud/contract"
 	"hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // build_on_push_test.go proves the PURE core of the native CI/CD orchestrator: the

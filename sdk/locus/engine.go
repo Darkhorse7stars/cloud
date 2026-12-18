@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"hanzo.ai/orm/tenant"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/namespace"
 )

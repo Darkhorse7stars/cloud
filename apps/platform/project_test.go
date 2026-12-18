@@ -19,7 +19,7 @@ import (
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"

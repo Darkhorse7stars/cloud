@@ -32,7 +32,7 @@ import (
 
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk/secret"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	_ "hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk"

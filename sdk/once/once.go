@@ -14,7 +14,7 @@ import (
 
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/tenure"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

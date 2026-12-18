@@ -34,7 +34,7 @@ import (
 
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/commerce/agentic/ucp"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

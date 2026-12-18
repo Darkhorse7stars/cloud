@@ -14,7 +14,7 @@ import (
 	_ "hanzo.ai/cloud/sdk/kit/master"
 
 	"hanzo.ai/cloud/internal/sqltest"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 func mustJSON(v any) string {

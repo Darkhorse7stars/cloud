@@ -18,7 +18,7 @@ import (
 
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/coord/coordtest"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // testEdge builds a Edge the way these tests need it: a ZERO coalescing window,

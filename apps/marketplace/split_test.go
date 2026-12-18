@@ -56,8 +56,8 @@ import (
 	"hanzo.ai/cloud/sdk/kit"
 	"hanzo.ai/cloud/sdk/meter"
 	protocol "hanzo.ai/commerce/payment/x402"
-	"github.com/luxfi/geth/crypto"
-	luxlog "github.com/luxfi/log"
+	"lux.network/geth/crypto"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

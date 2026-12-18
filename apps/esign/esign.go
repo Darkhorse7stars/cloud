@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"hanzo.ai/cloud/goja"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/object"

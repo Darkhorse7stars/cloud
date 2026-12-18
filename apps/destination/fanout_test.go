@@ -12,7 +12,7 @@ import (
 	"hanzo.ai/cloud/apps/kms"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // fakeDest records the batch + resolved secret it was handed, so a fan-out test can

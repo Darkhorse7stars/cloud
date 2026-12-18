@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/client"
 	skillspeer "hanzo.ai/cloud/client/skills"

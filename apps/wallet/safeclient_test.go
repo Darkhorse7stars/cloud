@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"hanzo.ai/cloud/internal/sqltest"
-	"github.com/luxfi/geth/crypto"
+	"lux.network/geth/crypto"
 )
 
 // TestSafeCustody exercises the KindSafe backend end-to-end against a stub that

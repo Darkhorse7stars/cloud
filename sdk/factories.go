@@ -5,7 +5,7 @@ import (
 	"hanzo.ai/cloud/sdk/secret"
 
 	"hanzo.ai/cloud/sdk/tenure"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // kmsClientFactory constructs the embedded in-process KMS client from cloud

@@ -41,7 +41,7 @@ import (
 	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/cloud/sdk/tenure"
 	"hanzo.ai/namespace"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

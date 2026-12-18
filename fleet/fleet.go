@@ -21,7 +21,7 @@ import (
 
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/secret"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"

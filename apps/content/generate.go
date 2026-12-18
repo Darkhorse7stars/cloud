@@ -13,7 +13,7 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/infer"
 	"hanzo.ai/cloud/sdk/object"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // generate.go is the agentic content-creation client: given a brand brief + type, draft

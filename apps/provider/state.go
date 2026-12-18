@@ -13,7 +13,7 @@ import (
 
 	"hanzo.ai/cloud/apps/kms"
 	"hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // stateKeyEnv is the operator-injected HMAC key (base64, >=32 bytes) that signs

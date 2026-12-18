@@ -9,7 +9,7 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/namespace"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // reaperService wires the reaper's three collaborators: the app store, a fake IAM

@@ -31,7 +31,7 @@ import (
 	"sync"
 	"testing"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 func TestConcurrentOpen_PerOrgSQLiteHasNoExclusiveLock(t *testing.T) {

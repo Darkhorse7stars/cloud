@@ -50,7 +50,7 @@ import (
 	"syscall"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // serveReaderProxy runs the reader edge: a reverse proxy to cfg.WriterURL on the

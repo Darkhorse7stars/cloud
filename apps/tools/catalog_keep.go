@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // catalog_keep.go — the shelf keeps itself current.

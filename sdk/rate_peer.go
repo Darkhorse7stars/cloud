@@ -6,7 +6,7 @@ import (
 	"context"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // What one unit of metered work costs, asked of the process that owns the price.

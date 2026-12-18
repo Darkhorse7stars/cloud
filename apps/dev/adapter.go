@@ -16,7 +16,7 @@ import (
 
 	dev "github.com/hanzoai/dev/go"
 	"github.com/hanzoai/dev/go/frame"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/go/rpc"
 	"zap-proto.io/go/transport/quic"
 

@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"hanzo.ai/authz"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"

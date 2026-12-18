@@ -1,6 +1,6 @@
 package cloud
 
-import luxlog "github.com/luxfi/log"
+import luxlog "lux.network/log"
 
 // Go runs fn on a new goroutine with its panic CONTAINED.
 //

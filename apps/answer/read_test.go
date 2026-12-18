@@ -11,7 +11,7 @@ import (
 	"time"
 
 	crawlpkg "hanzo.ai/cloud/apps/crawl"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // fakeCrawl swaps the ONE crawl binding for the duration of a test and records

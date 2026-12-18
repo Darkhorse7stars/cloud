@@ -39,7 +39,7 @@ import (
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/kit"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"

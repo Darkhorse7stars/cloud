@@ -25,9 +25,9 @@ import (
 	"os"
 	"path/filepath"
 
-	kmsstore "github.com/luxfi/kms/pkg/store"
-	luxlog "github.com/luxfi/log"
-	zapdb "github.com/luxfi/zapdb"
+	kmsstore "lux.network/kms/pkg/store"
+	luxlog "lux.network/log"
+	zapdb "lux.network/zapdb"
 )
 
 // legacySecretPrefix mirrors the (unexported) prefix the legacy SecretStore wrote

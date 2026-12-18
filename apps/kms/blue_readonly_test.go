@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"hanzo.ai/cloud/internal/sqltest"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // TestReaderReadOnlyRoundTrip proves the reader HA path: a per-org file written by

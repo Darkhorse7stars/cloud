@@ -7,7 +7,7 @@ import (
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/principal"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // mountAgentPR points the package singleton at a throwaway per-org OrgStore so

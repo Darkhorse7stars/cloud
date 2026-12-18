@@ -29,7 +29,7 @@ import (
 	"hanzo.ai/tasks/pkg/sdk/temporal"
 	tasksworker "hanzo.ai/tasks/pkg/sdk/worker"
 	"hanzo.ai/tasks/pkg/sdk/workflow"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // ingest.go is a file's durable ingest: one workflow per version of a file on

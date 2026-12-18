@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"testing"
 
-	psembed "github.com/hanzoai/pubsub/embed"
+	psembed "hanzo.ai/pubsub/embed"
 	amqp091 "github.com/rabbitmq/amqp091-go"
 )
 

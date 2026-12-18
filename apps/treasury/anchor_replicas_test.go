@@ -16,10 +16,10 @@ import (
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/namespace"
-	"github.com/luxfi/geth/crypto"
-	"github.com/luxfi/geth/common"
-	"github.com/luxfi/geth/core/types"
-	luxlog "github.com/luxfi/log"
+	"lux.network/geth/crypto"
+	"lux.network/geth/common"
+	"lux.network/geth/core/types"
+	luxlog "lux.network/log"
 )
 
 // chain is the part of an EVM node an anchor talks to, and as strict about the one

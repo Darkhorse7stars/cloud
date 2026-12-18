@@ -9,7 +9,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
-	psembed "github.com/hanzoai/pubsub/embed"
+	psembed "hanzo.ai/pubsub/embed"
 
 	"hanzo.ai/cloud/finance"
 	"hanzo.ai/cloud/internal/driver/pubsub/stream"

@@ -15,8 +15,8 @@ import (
 	cloud "hanzo.ai/cloud/sdk"
 
 	"hanzo.ai/cloud/sdk/env"
-	luxlog "github.com/luxfi/log"
-	"github.com/luxfi/zap"
+	luxlog "lux.network/log"
+	"lux.network/zap"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )

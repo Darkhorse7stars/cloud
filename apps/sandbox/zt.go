@@ -42,7 +42,7 @@ import (
 	"sync"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"golang.org/x/oauth2"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/env"

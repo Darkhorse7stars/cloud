@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 func TestBackupSwitchHoldsAndOnlyTouchesBackups(t *testing.T) {

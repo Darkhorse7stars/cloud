@@ -19,7 +19,7 @@ import (
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/env"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // Edge purges the Cloudflare edge cache by cache-tag so a redeploy is instantly

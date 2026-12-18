@@ -26,7 +26,7 @@ import (
 	"hanzo.ai/cloud/sdk/env"
 
 	"github.com/google/uuid"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	fiber "zap-proto.io/fiber/v3"
 	"zap-proto.io/zip"
 

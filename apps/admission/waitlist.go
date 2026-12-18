@@ -31,7 +31,7 @@ import (
 	"hanzo.ai/cloud/apps/flags"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/principal"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/client"
 	flagsplane "hanzo.ai/cloud/client/flag"

@@ -18,7 +18,7 @@ import (
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/spec"
 	htrust "github.com/hanzoai/trust"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // prefix is the one address this subsystem answers at. Named once: the routes

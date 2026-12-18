@@ -12,7 +12,7 @@ import (
 	"math/big"
 	"sort"
 
-	"github.com/luxfi/crypto/secp256k1"
+	"lux.network/crypto/secp256k1"
 )
 
 var (

@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"hanzo.ai/account"
 	"hanzo.ai/authz"
 	"hanzo.ai/cloud/client"

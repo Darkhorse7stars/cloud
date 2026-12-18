@@ -36,7 +36,7 @@ import (
 	"time"
 
 	protocol "hanzo.ai/commerce/payment/x402"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/apps/wallet"
 	"hanzo.ai/cloud/finance"

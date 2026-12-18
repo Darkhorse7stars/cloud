@@ -21,7 +21,7 @@ import (
 
 	"zap-proto.io/zip"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // slugRE is the subdomain-label grammar. It is byte-identical to projects's

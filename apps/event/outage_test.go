@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // TestAStoreOutageLosesNoFact is the regression. The sink answered every failed insert

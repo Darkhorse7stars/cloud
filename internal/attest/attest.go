@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/luxfi/crypto/blake3"
+	"lux.network/crypto/blake3"
 )
 
 const (

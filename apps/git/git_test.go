@@ -24,7 +24,7 @@ import (
 	"github.com/go-git/go-git/v5/storage/memory"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"github.com/valyala/fasthttp"
 	"zap-proto.io/zip"
 )

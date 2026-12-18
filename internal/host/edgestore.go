@@ -3,7 +3,7 @@ package host
 import (
 	"sync"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/apps/gateway/edge"
 	"hanzo.ai/cloud/sdk"

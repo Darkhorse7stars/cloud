@@ -16,7 +16,7 @@ import (
 	_ "hanzo.ai/cloud/sdk/kit/master"
 	"hanzo.ai/cloud/sdk/locus"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

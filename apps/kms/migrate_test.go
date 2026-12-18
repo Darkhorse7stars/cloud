@@ -7,9 +7,9 @@ import (
 
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
-	kmsstore "github.com/luxfi/kms/pkg/store"
-	luxlog "github.com/luxfi/log"
-	zapdb "github.com/luxfi/zapdb"
+	kmsstore "lux.network/kms/pkg/store"
+	luxlog "lux.network/log"
+	zapdb "lux.network/zapdb"
 )
 
 // TestMigrateLegacyZapDB proves the one-time cutover: a SEALED secret in the legacy

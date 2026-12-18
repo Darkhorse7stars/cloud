@@ -11,7 +11,7 @@ import (
 
 	"hanzo.ai/cloud/apps/treasury/ledger/sqlstore"
 	"hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // The Hanzo L1 EVM anchor. The treasury's books live off-chain (Base/SQLite), so to

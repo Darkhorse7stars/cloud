@@ -22,7 +22,7 @@ import (
 	"hanzo.ai/iam/pkg/schema"
 	iamstore "hanzo.ai/iam/pkg/store"
 	"hanzo.ai/orm"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // DevBootstrapEnv opts an ephemeral local dev deployment (such as `hanzo up`)

@@ -51,7 +51,7 @@ import (
 	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/authz"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

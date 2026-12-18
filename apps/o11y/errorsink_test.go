@@ -14,7 +14,7 @@ import (
 
 	"hanzo.ai/cloud/apps/event"
 	"hanzo.ai/o11y/pkg/types/errortrackingtypes"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // The issue a fact is filed under is the fact's own grouping key, so the issue row

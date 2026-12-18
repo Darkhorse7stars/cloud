@@ -25,7 +25,7 @@ import (
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/forgetest"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"golang.org/x/oauth2"
 	"zap-proto.io/zip"
 )

@@ -27,7 +27,7 @@ import (
 	"strings"
 
 	"hanzo.ai/cloud/client"
-	"github.com/luxfi/geth/crypto"
+	"lux.network/geth/crypto"
 )
 
 // unbound names what the chain rail waits on, in every refusal that cites it.

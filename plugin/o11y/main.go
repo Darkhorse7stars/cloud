@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/apps/o11y"
 	_ "hanzo.ai/cloud/internal/driver"

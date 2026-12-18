@@ -17,7 +17,7 @@ import (
 	"time"
 
 	ds "github.com/hanzo-ds/go"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/principal"

@@ -8,7 +8,7 @@ import (
 
 	"hanzo.ai/cloud/apps/framework"
 	"hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // outage_test.go asks what every route answers when the store behind it cannot.

@@ -10,7 +10,7 @@ import (
 	// devmaster keys this test binary: cek opens nothing without a master.
 	_ "hanzo.ai/cloud/sdk/kit/master"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/locus"

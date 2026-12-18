@@ -21,8 +21,10 @@ var privatePrefixes = []string{
 	"github.com/hanzoai/" + "newsletter",
 	"github.com/hanzoai/" + "git",
 	"github.com/luxfi/" + "aml",
+	"lux.network/" + "aml",
 	"github.com/" + "lux-private/",
 	"github.com/luxfi/" + "private",
+	"lux.network/" + "private",
 }
 
 // TestTheBinaryLinksNothingPrivate proves from embedded Go build info that the

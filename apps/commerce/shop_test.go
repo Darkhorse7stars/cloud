@@ -17,7 +17,7 @@ import (
 	"hanzo.ai/commerce/models/lineitem"
 	"hanzo.ai/commerce/models/types/currency"
 	commerceorg "hanzo.ai/commerce/pkg/org"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

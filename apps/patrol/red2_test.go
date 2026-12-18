@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // red2_test.go — the camera ticket, the receiving centre's grant, and the feed

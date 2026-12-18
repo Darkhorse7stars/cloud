@@ -28,7 +28,7 @@ import (
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cek"
 	"hanzo.ai/namespace"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	fiber "zap-proto.io/fiber/v3"
 	"zap-proto.io/zip"
 )

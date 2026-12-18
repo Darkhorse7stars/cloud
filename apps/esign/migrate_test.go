@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 func quietLog() luxlog.Logger { return luxlog.NewNoOpLogger() }

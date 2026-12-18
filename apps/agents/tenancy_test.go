@@ -11,7 +11,7 @@ import (
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/text"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // TestOnlyTenancyResolvesAStore is the structural half of the isolation

@@ -3,7 +3,7 @@ package host
 import (
 	cloud "hanzo.ai/cloud/sdk"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/apps/sites"
 	"hanzo.ai/cloud/internal/markdown"

@@ -71,7 +71,7 @@ import (
 	"time"
 
 	kv "github.com/hanzokv/go/v9"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

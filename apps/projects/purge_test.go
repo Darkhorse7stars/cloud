@@ -22,7 +22,7 @@ import (
 	"hanzo.ai/cloud/apps/sites"
 	"hanzo.ai/cloud/apps/sites/cloudflare"
 	"hanzo.ai/cloud/internal/sqltest"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // TestPurge_StampsLastPurgeAt_DraftProject: a never-deployed project (LastPurgeAt

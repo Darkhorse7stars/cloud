@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk/principal"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"golang.org/x/sync/errgroup"
 )
 

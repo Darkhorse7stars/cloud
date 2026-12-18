@@ -12,11 +12,11 @@ import (
 
 	"hanzo.ai/cloud/sdk/env"
 
-	"github.com/luxfi/geth/crypto"
-	"github.com/luxfi/geth/common"
-	"github.com/luxfi/geth/core/types"
-	"github.com/luxfi/geth/ethclient"
-	luxlog "github.com/luxfi/log"
+	"lux.network/geth/crypto"
+	"lux.network/geth/common"
+	"lux.network/geth/core/types"
+	"lux.network/geth/ethclient"
+	luxlog "lux.network/log"
 )
 
 // genesis.go records the cap-table equity genesis on-chain. It mirrors the treasury

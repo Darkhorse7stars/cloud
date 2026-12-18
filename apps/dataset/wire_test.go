@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/sdk/spec"

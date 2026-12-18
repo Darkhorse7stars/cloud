@@ -11,7 +11,7 @@ import (
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk/plane"
 	iamserver "hanzo.ai/iam/server"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // The transport that carries a verification code to a person.

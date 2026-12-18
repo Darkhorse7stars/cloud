@@ -60,7 +60,7 @@ import (
 	"hanzo.ai/o11y/pkg/datastoremetrics"
 	"hanzo.ai/o11y/pkg/telemetrystore"
 	"hanzo.ai/o11y/pkg/zapmetricreceiver"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/internal/host"
 )

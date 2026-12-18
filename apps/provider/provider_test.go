@@ -22,7 +22,7 @@ import (
 	// test process has no KMS.
 	_ "hanzo.ai/cloud/sdk/kit/master"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

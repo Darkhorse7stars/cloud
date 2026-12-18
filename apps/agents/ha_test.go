@@ -6,7 +6,7 @@ import (
 
 	"hanzo.ai/cloud/internal/twopod"
 	"hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // replica is one pod's scheduler over its own volume and its own durability

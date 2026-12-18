@@ -12,7 +12,7 @@ import (
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/money"
-	"github.com/luxfi/geth/crypto"
+	"lux.network/geth/crypto"
 )
 
 // Where a seller stands, in one read, from the owners of each fact — and the one

@@ -27,7 +27,7 @@ import (
 	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/plane"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // auditApp is the OSS audit plugin that holds the deployment's tamper-evident

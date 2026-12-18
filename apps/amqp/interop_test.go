@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/amqp/protocol"
-	psembed "github.com/hanzoai/pubsub/embed"
+	"hanzo.ai/amqp/protocol"
+	psembed "hanzo.ai/pubsub/embed"
 	natsio "github.com/nats-io/nats.go"
 	amqp091 "github.com/rabbitmq/amqp091-go"
 )

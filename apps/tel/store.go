@@ -13,7 +13,7 @@ import (
 	"hanzo.ai/cloud/sdk/once"
 	"hanzo.ai/cloud/sdk/tenure"
 	"hanzo.ai/namespace"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // Store holds what this org bought and what it sent.

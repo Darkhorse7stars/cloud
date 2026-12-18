@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/cron"
 	"hanzo.ai/cloud/sdk"

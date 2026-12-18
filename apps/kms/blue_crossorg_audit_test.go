@@ -35,7 +35,7 @@ import (
 	"testing"
 
 	"hanzo.ai/cloud/internal/sqltest"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/apps/kms"
 	_ "hanzo.ai/cloud/internal/host"

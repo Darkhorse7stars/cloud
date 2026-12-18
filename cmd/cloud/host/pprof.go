@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // startPprof binds a diagnostic net/http/pprof listener strictly on a loopback

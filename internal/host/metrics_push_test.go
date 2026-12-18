@@ -25,8 +25,8 @@ import (
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/coord/coordtest"
 	"hanzo.ai/o11y/pkg/zapmetricreceiver"
-	luxlog "github.com/luxfi/log"
-	luxmetric "github.com/luxfi/metric"
+	luxlog "lux.network/log"
+	luxmetric "lux.network/metric"
 	"github.com/prometheus/client_golang/prometheus"
 )
 

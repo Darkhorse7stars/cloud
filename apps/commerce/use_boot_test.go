@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	cloud "hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/readiness"
 	commercemod "hanzo.ai/commerce"

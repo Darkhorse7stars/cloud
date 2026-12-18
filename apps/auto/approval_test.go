@@ -27,7 +27,7 @@ import (
 	"hanzo.ai/cloud/sdk/principal"
 	tasksclient "hanzo.ai/tasks/pkg/sdk/client"
 	tasksworker "hanzo.ai/tasks/pkg/sdk/worker"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

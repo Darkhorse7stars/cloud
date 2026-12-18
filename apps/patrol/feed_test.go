@@ -16,8 +16,8 @@ import (
 	"hanzo.ai/cloud/apps/framework"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/bus"
-	psembed "github.com/hanzoai/pubsub/embed"
-	luxlog "github.com/luxfi/log"
+	psembed "hanzo.ai/pubsub/embed"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

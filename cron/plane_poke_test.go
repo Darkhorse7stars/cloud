@@ -14,7 +14,7 @@ import (
 	gitpeer "hanzo.ai/cloud/client/git"
 	"hanzo.ai/cloud/internal/planetest"
 	"hanzo.ai/authz"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

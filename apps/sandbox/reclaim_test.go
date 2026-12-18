@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/internal/sqltest"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"

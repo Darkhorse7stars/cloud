@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk/fqdn"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 const (

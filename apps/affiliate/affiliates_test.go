@@ -18,7 +18,7 @@ import (
 	// test process has no KMS.
 	"hanzo.ai/cloud/internal/sqltest"
 	_ "hanzo.ai/cloud/sdk/kit/master"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

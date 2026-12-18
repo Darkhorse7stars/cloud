@@ -18,7 +18,7 @@ import (
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/commerce/infra"
-	psembed "github.com/hanzoai/pubsub/embed"
+	psembed "hanzo.ai/pubsub/embed"
 )
 
 // conversion_test.go holds the paid-acquisition path end to end: a click lands,

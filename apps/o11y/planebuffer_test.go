@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // rowRecorder counts WRITE CALLS — the number this whole design exists to

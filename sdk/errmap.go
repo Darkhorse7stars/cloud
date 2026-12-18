@@ -38,7 +38,7 @@ import (
 	"hanzo.ai/cloud/sdk/fault"
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/supply"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	fiber "zap-proto.io/fiber/v3"
 	"zap-proto.io/zip"
 )

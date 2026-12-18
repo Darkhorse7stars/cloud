@@ -19,7 +19,7 @@ import (
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/secret"
 	ntypes "github.com/hanzoai/notify/pkg/types"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

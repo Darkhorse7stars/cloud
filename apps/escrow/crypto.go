@@ -11,7 +11,7 @@ import (
 	"math/big"
 	"strings"
 
-	"github.com/luxfi/crypto/secp256k1"
+	"lux.network/crypto/secp256k1"
 	"golang.org/x/crypto/sha3"
 )
 

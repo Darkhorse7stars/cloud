@@ -9,7 +9,7 @@ import (
 	"errors"
 	"testing"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/apps/kms"
 	"hanzo.ai/cloud/sdk/network"

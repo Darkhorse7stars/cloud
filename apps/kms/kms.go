@@ -12,8 +12,8 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/secret"
 	"hanzo.ai/cloud/sdk/tenure"
-	kmsstore "github.com/luxfi/kms/pkg/store"
-	luxlog "github.com/luxfi/log"
+	kmsstore "lux.network/kms/pkg/store"
+	luxlog "lux.network/log"
 )
 
 // masterKeyLen is the AES-256 KEK size store.Seal/Open require (32 bytes).

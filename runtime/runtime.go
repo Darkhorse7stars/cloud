@@ -8,7 +8,7 @@ import (
 	"context"
 
 	"hanzo.ai/ha"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 
 	_ "hanzo.ai/cloud/internal/driver"

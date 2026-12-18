@@ -10,13 +10,13 @@ import (
 	"strconv"
 	"strings"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/internal/driver/pubsub"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/bus"
 	"hanzo.ai/cloud/sdk/env"
-	psembed "github.com/hanzoai/pubsub/embed"
+	psembed "hanzo.ai/pubsub/embed"
 )
 
 // Mount order is the row position in manifest/apps.go: this infrastructure data

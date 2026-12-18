@@ -25,7 +25,7 @@ import (
 
 	"hanzo.ai/cloud/sdk/bus"
 	"hanzo.ai/cloud/sdk/env"
-	"github.com/hanzoai/pubsub/server"
+	"hanzo.ai/pubsub/server"
 )
 
 const storeEnv = "CLOUD_PUBSUB_MAX_STORE"

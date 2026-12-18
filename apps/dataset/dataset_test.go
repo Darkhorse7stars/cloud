@@ -24,7 +24,7 @@ import (
 	"testing"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/coord"

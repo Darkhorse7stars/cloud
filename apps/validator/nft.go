@@ -18,11 +18,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/luxfi/geth/crypto"
-	ethereum "github.com/luxfi/geth"
-	"github.com/luxfi/geth/accounts/abi"
-	"github.com/luxfi/geth/common"
-	"github.com/luxfi/geth/ethclient"
+	"lux.network/geth/crypto"
+	ethereum "lux.network/geth"
+	"lux.network/geth/accounts/abi"
+	"lux.network/geth/common"
+	"lux.network/geth/ethclient"
 )
 
 // GenesisNFTContract is the ETH-mainnet ERC-721 whose Validator-tier tokens gate

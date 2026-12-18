@@ -34,9 +34,9 @@ import (
 
 	"hanzo.ai/cloud/sdk/env"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
-	"github.com/luxfi/metric"
+	"lux.network/metric"
 	"hanzo.ai/o11y/pkg/prober"
 
 	"hanzo.ai/cloud/sdk"

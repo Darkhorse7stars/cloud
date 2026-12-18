@@ -11,7 +11,7 @@ import (
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/mint"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 func mountTools(t *testing.T) {

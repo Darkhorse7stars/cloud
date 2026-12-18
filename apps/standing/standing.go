@@ -10,7 +10,7 @@ import (
 	"hanzo.ai/cloud/sdk/env"
 
 	"hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // Jurisdiction is the state the entity stands in. Same spelling company uses —

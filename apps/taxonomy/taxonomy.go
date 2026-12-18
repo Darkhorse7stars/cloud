@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	"hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // hanzo owns the PLATFORM catalogue — our own products, the rows every tenant

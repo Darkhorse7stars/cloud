@@ -36,7 +36,7 @@ import (
 	"hanzo.ai/cloud/secret"
 	"hanzo.ai/cloud/webui"
 	"hanzo.ai/cloud/webui/release"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

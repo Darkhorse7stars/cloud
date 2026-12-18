@@ -36,7 +36,7 @@ import (
 	"hanzo.ai/cloud/sdk/bus"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/commerce/infra"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/o11y/pkg/modules/sentry"
 	"hanzo.ai/o11y/pkg/types/errortrackingtypes"

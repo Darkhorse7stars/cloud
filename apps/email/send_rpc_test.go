@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"hanzo.ai/cloud/client"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 func TestPlaneSendIsTheOneCommercialSender(t *testing.T) {

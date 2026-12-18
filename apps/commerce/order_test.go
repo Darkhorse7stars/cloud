@@ -15,7 +15,7 @@ import (
 	commercebilling "hanzo.ai/commerce/api/billing"
 	commerceplan "hanzo.ai/commerce/models/plan"
 	"hanzo.ai/commerce/util/test/ae"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/client"

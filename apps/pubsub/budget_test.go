@@ -11,7 +11,7 @@ import (
 	natsio "github.com/nats-io/nats.go"
 
 	"hanzo.ai/cloud/sdk/bus"
-	"github.com/hanzoai/pubsub/server"
+	"hanzo.ai/pubsub/server"
 )
 
 const gib = int64(1) << 30

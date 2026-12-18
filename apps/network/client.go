@@ -49,7 +49,7 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/iam"
 	"hanzo.ai/cloud/sdk/text"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 	"golang.org/x/oauth2"
 )

@@ -8,8 +8,8 @@ import (
 
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk/dialect"
-	kmsstore "github.com/luxfi/kms/pkg/store"
-	luxlog "github.com/luxfi/log"
+	kmsstore "lux.network/kms/pkg/store"
+	luxlog "lux.network/log"
 )
 
 // A store you cannot enumerate cannot be audited, rotated, or migrated, and

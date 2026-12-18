@@ -58,7 +58,7 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/commerce/infra"
 	"github.com/hanzoai/pubsub-go/jetstream"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // warehouseReady, warehouseExec and warehouseQuery are the store gate, the statement

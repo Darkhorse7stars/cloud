@@ -9,7 +9,7 @@ import (
 	"hanzo.ai/cloud/apps/coding"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

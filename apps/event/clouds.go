@@ -27,7 +27,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // provider is one published list: its name, and how to load it.

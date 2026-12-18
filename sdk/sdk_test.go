@@ -38,7 +38,7 @@ var drivers = []string{
 	"github.com/hanzos3/",                // hanzo-s3
 	"github.com/nats-io/",                // the cross-pod bus
 	"github.com/hanzo-ds/",               // datastore (the OLAP mirror)
-	"github.com/luxfi/kms/pkg/zapclient", // remote KMS
+	"lux.network/kms/pkg/zapclient", // remote KMS
 }
 
 func refused(p string) (string, bool) {

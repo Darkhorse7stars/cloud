@@ -65,9 +65,9 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk/env"
-	luxlog "github.com/luxfi/log"
-	luxtrace "github.com/luxfi/trace"
-	"github.com/luxfi/zap"
+	luxlog "lux.network/log"
+	luxtrace "lux.network/trace"
+	"lux.network/zap"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/otlptranslator"
 	"go.opentelemetry.io/otel"

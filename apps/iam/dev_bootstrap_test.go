@@ -23,7 +23,7 @@ import (
 	cloudiam "hanzo.ai/cloud/sdk/iam"
 	iamstore "hanzo.ai/iam/pkg/store"
 	iamserver "hanzo.ai/iam/server"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

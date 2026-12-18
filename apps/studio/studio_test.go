@@ -28,7 +28,7 @@ import (
 
 	"hanzo.ai/orm/pgtest"
 	tasks "hanzo.ai/tasks/pkg/tasks"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/client"

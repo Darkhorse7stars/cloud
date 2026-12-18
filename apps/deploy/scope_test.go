@@ -12,7 +12,7 @@ import (
 	"time"
 
 	model "hanzo.ai/iam/pkg/model"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/namespace"

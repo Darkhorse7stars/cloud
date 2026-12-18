@@ -62,7 +62,7 @@ import (
 
 	"hanzo.ai/cloud/sdk/env"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/apps/event"
 	"hanzo.ai/o11y/pkg/types/llmobstypes"

@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk/dialect"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // w9as writes org's W-9 as a corporation under name.

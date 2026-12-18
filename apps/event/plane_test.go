@@ -21,7 +21,7 @@ import (
 	"hanzo.ai/cloud/sdk/bus"
 	"hanzo.ai/commerce/infra"
 	"github.com/hanzoai/pubsub-go/jetstream"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // factOf returns the single fact this batch published, failing when the count is not

@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // A site is reachable on TWO apexes — the site plane's own and the first-party

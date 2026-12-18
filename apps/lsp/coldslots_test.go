@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/forge"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 func TestColdPreparesAreBounded(t *testing.T) {

@@ -11,7 +11,7 @@ import (
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/env"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk"
 	tasksclient "hanzo.ai/tasks/pkg/sdk/client"

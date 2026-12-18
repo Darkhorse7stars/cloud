@@ -15,7 +15,7 @@ import (
 
 	"hanzo.ai/cloud/sdk/env"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"hanzo.ai/cloud/sdk"
 	tasksengine "hanzo.ai/tasks/pkg/tasks"
 	batchv1 "k8s.io/api/batch/v1"

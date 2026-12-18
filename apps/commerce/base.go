@@ -27,7 +27,7 @@ import (
 	"hanzo.ai/base/tools/filesystem"
 	cstore "hanzo.ai/commerce/store"
 	"hanzo.ai/namespace"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // The two databases of the module's Base, as stores of the data plane: the names are

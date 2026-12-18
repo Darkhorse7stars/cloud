@@ -37,7 +37,7 @@ import (
 	"hanzo.ai/cloud/sdk/tenure"
 	sqlitedrv "hanzo.ai/sqlite"
 	"hanzo.ai/vfs/replica"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

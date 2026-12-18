@@ -29,7 +29,7 @@ import (
 	commercesubscription "hanzo.ai/commerce/models/subscription"
 	commerceorg "hanzo.ai/commerce/pkg/org"
 	commercetypes "hanzo.ai/commerce/types"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/client"

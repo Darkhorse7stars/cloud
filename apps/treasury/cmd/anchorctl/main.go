@@ -15,11 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luxfi/geth/crypto"
-	ethereum "github.com/luxfi/geth"
-	"github.com/luxfi/geth/common"
-	"github.com/luxfi/geth/core/types"
-	"github.com/luxfi/geth/ethclient"
+	"lux.network/geth/crypto"
+	ethereum "lux.network/geth"
+	"lux.network/geth/common"
+	"lux.network/geth/core/types"
+	"lux.network/geth/ethclient"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/iam"
 )

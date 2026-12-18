@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // The environment as production actually sets it, read off the running pod: ONE

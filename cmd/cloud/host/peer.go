@@ -10,7 +10,7 @@ import (
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/edge"
 	"hanzo.ai/cloud/sdk/env"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"github.com/valyala/fasthttp"
 	"zap-proto.io/zip"
 )

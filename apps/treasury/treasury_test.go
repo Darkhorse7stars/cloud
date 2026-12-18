@@ -14,7 +14,7 @@ import (
 	"hanzo.ai/cloud/apps/treasury/ledger/sqlstore"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/namespace"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 
 	// devmaster keys this test binary: cek opens nothing without a master and a

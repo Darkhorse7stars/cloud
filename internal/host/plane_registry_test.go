@@ -18,7 +18,7 @@ import (
 	"sort"
 	"testing"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/apps/allowance"
 	"hanzo.ai/cloud/apps/base"

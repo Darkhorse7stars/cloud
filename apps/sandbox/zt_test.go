@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"golang.org/x/oauth2"
 	"hanzo.ai/account"
 	"hanzo.ai/cloud/internal/sqltest"

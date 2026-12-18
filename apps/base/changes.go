@@ -28,7 +28,7 @@ import (
 	"hanzo.ai/cloud/client/event"
 	"hanzo.ai/cloud/sdk/plane"
 	"hanzo.ai/base/core"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // The names a record write is stated under.

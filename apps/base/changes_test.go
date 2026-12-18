@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"hanzo.ai/base/core"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // sink is a bus that records what reached it.

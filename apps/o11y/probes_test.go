@@ -14,7 +14,7 @@ import (
 
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/o11y/pkg/prober"
-	"github.com/luxfi/metric"
+	"lux.network/metric"
 )
 
 // Every entry has to be a name plus an absolute http(s) address. prober.New rejects

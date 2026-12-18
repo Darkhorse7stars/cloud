@@ -6,7 +6,7 @@ import (
 
 	"hanzo.ai/cloud/apps/git/objects"
 	"hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // RunnerRoute is where optional actions-runner daemon operations mount.

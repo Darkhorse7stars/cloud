@@ -122,7 +122,7 @@ func mount(t *testing.T, app string, imports ...string) string {
 // that they ARRIVE.
 func TestSynopsisReadsASubsystemInAnotherModule(t *testing.T) {
 	dir := mount(t, "authz",
-		"github.com/luxfi/log",
+		"lux.network/log",
 		"hanzo.ai/authz/serve",
 		"hanzo.ai/cloud/sdk",
 		"hanzo.ai/cloud/openapi",
@@ -153,7 +153,7 @@ func TestSynopsisReadsAnAppBuiltFromTheOpenSourceModule(t *testing.T) {
 // say is — so "the first that resolves" would publish nothing here.
 func TestSynopsisTakesTheImportThatDocumentsItself(t *testing.T) {
 	dir := mount(t, "authz",
-		"github.com/luxfi/log",
+		"lux.network/log",
 		"hanzo.ai/cloud/sdk",
 		"hanzo.ai/authz/serve",
 	)

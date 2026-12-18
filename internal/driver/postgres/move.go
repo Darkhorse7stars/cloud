@@ -50,7 +50,7 @@ import (
 	"hanzo.ai/namespace"
 	ormpool "hanzo.ai/orm/pool"
 	"github.com/jackc/pgx/v5"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/locus"

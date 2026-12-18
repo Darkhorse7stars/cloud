@@ -13,7 +13,7 @@ import (
 
 	"hanzo.ai/cloud/apps/kms"
 	"hanzo.ai/cloud/internal/sqltest"
-	kmsstore "github.com/luxfi/kms/pkg/store"
+	kmsstore "lux.network/kms/pkg/store"
 	"zap-proto.io/zip"
 )
 

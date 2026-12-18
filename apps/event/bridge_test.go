@@ -27,7 +27,7 @@ import (
 
 	"github.com/google/uuid"
 	"hanzo.ai/commerce/infra"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 )

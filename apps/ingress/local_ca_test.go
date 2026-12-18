@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 func TestLocalCAPQTLSHandshakeAndSANs(t *testing.T) {

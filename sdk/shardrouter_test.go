@@ -29,7 +29,7 @@ import (
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/ha"
 	"hanzo.ai/namespace"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 func testLog() luxlog.Logger { return luxlog.New("shardtest") }

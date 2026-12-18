@@ -20,7 +20,7 @@ import (
 	"hanzo.ai/ai/address"
 	baseapp "hanzo.ai/base"
 	"hanzo.ai/base/core"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

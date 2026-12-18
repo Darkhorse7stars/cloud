@@ -15,7 +15,7 @@ import (
 	"hanzo.ai/cloud/sdk/locus"
 	commercedb "hanzo.ai/commerce/db"
 	"hanzo.ai/commerce/util/nscontext"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // TestCommerceSeamSharesOneBoundedPostgresPool proves that the commerce host seam

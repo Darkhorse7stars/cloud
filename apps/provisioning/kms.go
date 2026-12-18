@@ -6,7 +6,7 @@ import (
 
 	"hanzo.ai/cloud/sdk/secret"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // secrets wraps cloud's MPC-sealing client (clients/mpc) for

@@ -34,7 +34,7 @@ import (
 	"hanzo.ai/commerce/secrets"
 	tasksclient "hanzo.ai/tasks/pkg/sdk/client"
 	tasks "hanzo.ai/tasks/pkg/tasks"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

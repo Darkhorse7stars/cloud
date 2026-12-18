@@ -14,7 +14,7 @@ import (
 
 	"hanzo.ai/cloud/sdk/env"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // gitexec.go is the ONE client that shells out to the streaming `git` CLI for the

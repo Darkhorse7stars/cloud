@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"github.com/valyala/fasthttp"
 	"zap-proto.io/zip"
 )

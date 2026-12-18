@@ -10,7 +10,7 @@ import (
 
 	"hanzo.ai/cloud/datastore"
 	"hanzo.ai/cloud/sdk/env"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // The eval TELEMETRY store is the high-volume, append-only half of the storage

@@ -14,7 +14,7 @@ import (
 	"hanzo.ai/cek"
 	"hanzo.ai/namespace"
 	"hanzo.ai/orm"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // The conversation surface (hanzoai/agent) keeps each org's conversations, and one

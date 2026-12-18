@@ -19,7 +19,7 @@ import (
 	"hanzo.ai/cloud/sdk/principal"
 	"zap-proto.io/zip"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // prefix is THE path this capability answers under. HIP-0139 §3: every route a

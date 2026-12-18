@@ -19,7 +19,7 @@ import (
 
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/namespace"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // Placed answers the pools of the store (ns, subsystem), or nil when the store stays on

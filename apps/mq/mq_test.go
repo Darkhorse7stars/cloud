@@ -17,12 +17,12 @@ import (
 	"testing"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	natsio "github.com/nats-io/nats.go"
 	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/sdk"
-	psembed "github.com/hanzoai/pubsub/embed"
+	psembed "hanzo.ai/pubsub/embed"
 )
 
 var httpCfg = zip.TestConfig{Timeout: 45 * time.Second, FailOnTimeout: true}

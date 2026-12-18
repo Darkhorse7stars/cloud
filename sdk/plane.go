@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/sdk/mcp"
 	"hanzo.ai/cloud/sdk/plane"

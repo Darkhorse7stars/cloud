@@ -11,10 +11,10 @@ import (
 
 	"hanzo.ai/cloud/apps/treasury/ledger"
 	"hanzo.ai/cloud/apps/wallet"
-	"github.com/luxfi/geth/crypto"
-	"github.com/luxfi/geth/common"
-	"github.com/luxfi/geth/core/types"
-	"github.com/luxfi/geth/ethclient"
+	"lux.network/geth/crypto"
+	"lux.network/geth/common"
+	"lux.network/geth/core/types"
+	"lux.network/geth/ethclient"
 )
 
 // anchorGasLimit is a generous fixed limit for a single bytes32 store — the

@@ -24,7 +24,7 @@ import (
 	"hanzo.ai/cloud/sdk/coord/coordtest"
 	"hanzo.ai/cloud/sdk/kit"
 	"hanzo.ai/cloud/webui/release"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

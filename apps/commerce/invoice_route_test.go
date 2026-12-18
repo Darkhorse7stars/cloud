@@ -23,7 +23,7 @@ import (
 
 	commercebilling "hanzo.ai/commerce/api/billing"
 	commercesecrets "hanzo.ai/commerce/secrets"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/apps/account"

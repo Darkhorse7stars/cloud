@@ -21,7 +21,7 @@ import (
 	"hanzo.ai/commerce/util/nscontext"
 	"hanzo.ai/namespace"
 	sqlitedrv "hanzo.ai/sqlite"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/client"

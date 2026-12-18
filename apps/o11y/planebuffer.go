@@ -11,7 +11,7 @@ import (
 	"time"
 
 	dsdriver "hanzo.ai/cloud/internal/driver/datastore"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // rowBuffer coalesces rendered rows so the datastore takes a few INSERTs a

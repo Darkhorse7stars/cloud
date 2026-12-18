@@ -24,7 +24,7 @@ import (
 	"hanzo.ai/cloud/internal/twopod"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/namespace"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // redSweep is meterRuntime's body with an EXPLICIT clock, so a test can ask what

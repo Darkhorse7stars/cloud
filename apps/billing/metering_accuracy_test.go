@@ -28,7 +28,7 @@ import (
 	"hanzo.ai/commerce/models/organization"
 	"hanzo.ai/commerce/models/subscription"
 	"hanzo.ai/commerce/util/test/ae"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

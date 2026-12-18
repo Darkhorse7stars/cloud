@@ -23,7 +23,7 @@ import (
 	"strings"
 	"testing"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"hanzo.ai/cloud/client"
 	"zap-proto.io/zip"
 )

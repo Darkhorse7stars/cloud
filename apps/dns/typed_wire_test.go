@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk/spec"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	fiber "zap-proto.io/fiber/v3"
 	"zap-proto.io/zip"
 )

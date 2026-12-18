@@ -28,7 +28,7 @@ import (
 	"hanzo.ai/cloud/sdk/tenure"
 	"hanzo.ai/namespace"
 	sqlitedrv "hanzo.ai/sqlite"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // Durability answers a question namespace does not ask, and keeping the two

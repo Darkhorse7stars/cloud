@@ -40,7 +40,7 @@ import (
 
 	baseapp "hanzo.ai/base"
 	"hanzo.ai/namespace"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/goja"
 	"hanzo.ai/cloud/sdk/locus"

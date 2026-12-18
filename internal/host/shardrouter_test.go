@@ -32,7 +32,7 @@ import (
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/ha"
 	"hanzo.ai/namespace"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"github.com/valyala/fasthttp"
 	"zap-proto.io/zip"
 )

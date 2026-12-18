@@ -32,7 +32,7 @@ import (
 	commerceorg "hanzo.ai/commerce/pkg/org"
 	commercetypes "hanzo.ai/commerce/types"
 	commercensctx "hanzo.ai/commerce/util/nscontext"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/internal/funds"
 )

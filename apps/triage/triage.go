@@ -21,7 +21,7 @@ import (
 	"hanzo.ai/commerce/infra"
 	nats "github.com/hanzoai/pubsub-go"
 	"github.com/hanzoai/pubsub-go/jetstream"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

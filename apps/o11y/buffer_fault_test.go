@@ -17,7 +17,7 @@ import (
 
 	dsdriver "hanzo.ai/cloud/internal/driver/datastore"
 	"hanzo.ai/o11y/pkg/zapmetricreceiver"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 func TestRowBufferIdleZeroWakeupsAndBreakerSuppression(t *testing.T) {

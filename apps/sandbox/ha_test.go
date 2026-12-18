@@ -27,7 +27,7 @@ import (
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/namespace"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // replica builds the sandbox service one pod runs: its own volume's stores, and a

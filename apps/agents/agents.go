@@ -23,7 +23,7 @@ import (
 	"hanzo.ai/cloud/sdk/geo"
 	"hanzo.ai/cloud/sdk/text"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/account"
 	"hanzo.ai/cloud/apps/tools"

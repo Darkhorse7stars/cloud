@@ -1,7 +1,7 @@
 package zapface
 
 import (
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	zaprpc "zap-proto.io/go/rpc"
 
 	fiber "zap-proto.io/fiber/v3"

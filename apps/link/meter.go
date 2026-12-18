@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk/meter"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // meterProvider is the commerce provider/service label a routed metered debit

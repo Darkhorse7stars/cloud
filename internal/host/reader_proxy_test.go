@@ -13,7 +13,7 @@ import (
 	"time"
 
 	cloud "hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // TestRetryTransport_AbsorbsDialGapThenSucceeds proves the core zero-downtime

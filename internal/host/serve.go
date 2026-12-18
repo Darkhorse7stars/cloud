@@ -30,7 +30,7 @@ import (
 	"hanzo.ai/cloud/writerpin"
 	"hanzo.ai/cloud/zapface"
 	"hanzo.ai/cek"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

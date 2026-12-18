@@ -20,7 +20,7 @@ import (
 
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 

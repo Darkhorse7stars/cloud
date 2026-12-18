@@ -11,7 +11,7 @@ import (
 
 	"hanzo.ai/cloud/manifest"
 	commerceresources "hanzo.ai/commerce/api/resources"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

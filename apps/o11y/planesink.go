@@ -74,7 +74,7 @@ import (
 	"hanzo.ai/o11y/pkg/types/llmobstypes"
 	zaplogreceiver "hanzo.ai/o11y/pkg/zaplogreceiver"
 	zapreceiver "hanzo.ai/o11y/pkg/zapreceiver"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 

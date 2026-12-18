@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // rotted is a search-results page that RENDERED PERFECTLY and that our parser

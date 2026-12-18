@@ -16,7 +16,7 @@ import (
 
 	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/env"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // OIDC discovery is how this binary learns who signs its tokens: the issuer a token

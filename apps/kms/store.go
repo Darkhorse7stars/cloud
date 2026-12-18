@@ -50,7 +50,7 @@ import (
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/namespace"
-	kmsstore "github.com/luxfi/kms/pkg/store"
+	kmsstore "lux.network/kms/pkg/store"
 )
 
 // storeOpTimeout bounds one statement's wait for its org file's SOLE connection.

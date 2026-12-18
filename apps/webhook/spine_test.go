@@ -25,8 +25,8 @@ import (
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/commerce/events"
 	"hanzo.ai/commerce/infra"
-	psembed "github.com/hanzoai/pubsub/embed"
-	luxlog "github.com/luxfi/log"
+	psembed "hanzo.ai/pubsub/embed"
+	luxlog "lux.network/log"
 )
 
 // TestOneStreamBindsEventSubjects is the regression that names the defect: JetStream

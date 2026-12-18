@@ -61,7 +61,7 @@ import (
 
 	commercebilling "hanzo.ai/commerce/api/billing"
 	commercecurrency "hanzo.ai/commerce/models/types/currency"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/apps/crm"
 	"hanzo.ai/cloud/client"

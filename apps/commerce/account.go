@@ -40,7 +40,7 @@ import (
 	"hanzo.ai/cloud/sdk/bus"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/principal"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // switchTTL is how long one read of the switches is used before it is read again.

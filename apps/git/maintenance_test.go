@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/internal/sqltest"
 )

@@ -39,7 +39,7 @@ import (
 
 	"hanzo.ai/cloud/sdk/env"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/apps/blueprint"
 	"hanzo.ai/cloud/sdk"

@@ -16,11 +16,11 @@ import (
 	"fmt"
 
 	"hanzo.ai/cloud/sdk/secret"
-	"github.com/luxfi/crypto/bls"
-	"github.com/luxfi/crypto/bls/signer/localsigner"
-	"github.com/luxfi/crypto/mldsa"
-	"github.com/luxfi/ids"
-	"github.com/luxfi/node/staking"
+	"lux.network/crypto/bls"
+	"lux.network/crypto/bls/signer/localsigner"
+	"lux.network/crypto/mldsa"
+	"lux.network/ids"
+	"lux.network/node/staking"
 )
 
 // PEM block types for the ML-DSA-65 strict-PQ identity. These MUST match

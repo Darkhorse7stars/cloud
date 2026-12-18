@@ -10,7 +10,7 @@ import (
 
 	"hanzo.ai/cloud/internal/planetest"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/apps/team/token"
 	"hanzo.ai/cloud/internal/sqltest"

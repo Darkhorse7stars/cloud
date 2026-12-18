@@ -36,7 +36,7 @@ import (
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/namespace"
 	"github.com/jackc/pgx/v5"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // freezeBound is how long phase 2 may hold the store still. It copies what was

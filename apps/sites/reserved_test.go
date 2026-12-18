@@ -4,7 +4,7 @@ import (
 	"sync"
 	"testing"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // unseed returns the policy to its pre-publication state so a test can observe what

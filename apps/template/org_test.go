@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 
 	// The SQLite driver the host would register: a test host opens a real file.

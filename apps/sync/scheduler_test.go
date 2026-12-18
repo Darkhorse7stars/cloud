@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/internal/sqltest"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // scheduler_test.go proves the freshness driver: env-gating (fail-safe disable), the

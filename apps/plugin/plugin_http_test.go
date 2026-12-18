@@ -24,7 +24,7 @@ import (
 	"hanzo.ai/cloud/sdk"
 	auditstore "hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/ha"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	fiber "zap-proto.io/fiber/v3"
 	"zap-proto.io/zip"
 )

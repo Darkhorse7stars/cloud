@@ -54,7 +54,7 @@ import (
 	"hanzo.ai/cloud/sdk/bus"
 	"hanzo.ai/commerce/events"
 	"hanzo.ai/commerce/infra"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 const (

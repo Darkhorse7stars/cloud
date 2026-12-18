@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"github.com/vulcand/oxy/v2/forward"
 	"github.com/vulcand/oxy/v2/roundrobin"
 )

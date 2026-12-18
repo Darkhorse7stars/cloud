@@ -33,7 +33,7 @@ import (
 	"strings"
 	"testing"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/openapi"
 	"hanzo.ai/cloud/sdk/spec"

@@ -8,7 +8,7 @@ import (
 	"hanzo.ai/cloud/apps/event"
 	"hanzo.ai/commerce/infra"
 	"github.com/hanzoai/pubsub-go/jetstream"
-	psembed "github.com/hanzoai/pubsub/embed"
+	psembed "hanzo.ai/pubsub/embed"
 )
 
 // A pull that reaches the bus after the durable is gone is answered "no

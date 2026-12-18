@@ -18,8 +18,8 @@ import (
 	"hanzo.ai/cloud/sdk/bus"
 	"hanzo.ai/commerce/infra"
 	"github.com/hanzoai/pubsub-go/jetstream"
-	psembed "github.com/hanzoai/pubsub/embed"
-	"github.com/hanzoai/pubsub/server"
+	psembed "hanzo.ai/pubsub/embed"
+	"hanzo.ai/pubsub/server"
 )
 
 // planeOn starts an embedded server on an ephemeral port and returns its URL and a client

@@ -15,7 +15,7 @@ import (
 	"context"
 	"strings"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	crawlpkg "hanzo.ai/cloud/apps/crawl"
 )

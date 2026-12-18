@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"os"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	_ "hanzo.ai/cloud/internal/driver"
 	_ "hanzo.ai/cloud/internal/host"

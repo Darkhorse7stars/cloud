@@ -11,7 +11,7 @@ import (
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/infer"
 	"hanzo.ai/cloud/sdk/secret"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // zipdoc lifts the doc comment off each typed op and its In/Out fields into

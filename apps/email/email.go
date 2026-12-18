@@ -9,7 +9,7 @@ import (
 
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/secret"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // Use registers the /v1/email capability on app.

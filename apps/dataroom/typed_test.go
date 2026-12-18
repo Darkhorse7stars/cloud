@@ -24,7 +24,7 @@ import (
 	"hanzo.ai/cloud/goja"
 	"hanzo.ai/cloud/sdk"
 	_ "hanzo.ai/cloud/sdk/kit/master"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

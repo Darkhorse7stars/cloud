@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"hanzo.ai/cloud/sdk/secret"
-	"github.com/luxfi/geth/crypto"
+	"lux.network/geth/crypto"
 )
 
 // Kind selects a wallet's custody backend. One interface, four backends.

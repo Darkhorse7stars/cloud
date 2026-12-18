@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luxfi/crypto/secp256k1"
-	luxlog "github.com/luxfi/log"
+	"lux.network/crypto/secp256k1"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

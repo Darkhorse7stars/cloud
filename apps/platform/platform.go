@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"net/http"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
 	"regexp"
 	"strings"

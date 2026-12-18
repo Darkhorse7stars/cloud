@@ -39,7 +39,7 @@ import (
 	tasksworkflow "hanzo.ai/tasks/pkg/sdk/workflow"
 	tasksengine "hanzo.ai/tasks/pkg/tasks"
 	taskstore "hanzo.ai/tasks/pkg/tasks/store"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 const (

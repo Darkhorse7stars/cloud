@@ -7,7 +7,7 @@ import (
 
 	"hanzo.ai/cloud/apps/framework"
 	"hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // dispatch_test.go is the half of an act that runs after it has landed. The

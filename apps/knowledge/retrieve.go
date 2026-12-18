@@ -8,7 +8,7 @@ import (
 	"hanzo.ai/cloud/apps/framework"
 	lexical "hanzo.ai/cloud/apps/index"
 	"hanzo.ai/cloud/apps/search/rank"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // retrieve.go answers /v1/knowledge/search from BOTH of knowledge's legs: the

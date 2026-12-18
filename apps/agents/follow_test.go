@@ -21,7 +21,7 @@ import (
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/infer"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // following is a turn over a real store, with a coding run planted beside it.

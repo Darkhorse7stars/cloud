@@ -18,7 +18,7 @@ import (
 
 	"hanzo.ai/cloud/k8s"
 
-	"github.com/luxfi/log"
+	"lux.network/log"
 	"hanzo.ai/cloud/sdk"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"

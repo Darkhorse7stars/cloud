@@ -41,7 +41,7 @@ import (
 	gitforge "hanzo.ai/cloud/apps/git"
 	"hanzo.ai/cloud/apps/git/objects"
 	"hanzo.ai/cloud/sdk"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"github.com/valyala/fasthttp"
 	"zap-proto.io/zip"
 )

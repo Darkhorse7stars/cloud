@@ -10,7 +10,7 @@ import (
 	"hanzo.ai/doctype"
 	engine "hanzo.ai/framework"
 	"hanzo.ai/namespace"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // The DocType engine keeps an org's documents the same on SQLite and on hanzo-sql: a doctype

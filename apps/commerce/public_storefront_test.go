@@ -25,7 +25,7 @@ import (
 	"hanzo.ai/commerce/models/types/currency"
 	"hanzo.ai/commerce/models/vehicle"
 	"hanzo.ai/commerce/util/permission"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

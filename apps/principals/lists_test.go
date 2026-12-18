@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // The first screening is answered from the lists it started loading, not from the moment

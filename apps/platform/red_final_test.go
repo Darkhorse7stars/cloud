@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk"

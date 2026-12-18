@@ -25,7 +25,7 @@ import (
 	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/sdk/kit"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // benchApp brings a subsystem up on its canonical socket.

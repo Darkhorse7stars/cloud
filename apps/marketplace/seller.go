@@ -33,7 +33,7 @@ import (
 	"hanzo.ai/cloud/money"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
-	"github.com/luxfi/geth/crypto"
+	"lux.network/geth/crypto"
 	"zap-proto.io/zip"
 )
 

@@ -12,7 +12,7 @@ import (
 	cloud "hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/infer"
 	"hanzo.ai/account"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // A METERING OUTAGE REFUSES THE BILLABLE CALL, AND NO SWITCH SERVES IT FREE.

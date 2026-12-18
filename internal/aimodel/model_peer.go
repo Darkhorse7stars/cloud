@@ -10,7 +10,7 @@ import (
 
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/client/settings"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // Which model a Hanzo surface runs on, asked at request time rather than compiled.

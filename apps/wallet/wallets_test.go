@@ -18,8 +18,8 @@ import (
 
 	"hanzo.ai/cloud/apps/kms"
 	"hanzo.ai/cloud/sdk"
-	"github.com/luxfi/geth/crypto"
-	luxlog "github.com/luxfi/log"
+	"lux.network/geth/crypto"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 
 	// devmaster keys this test binary: cek opens nothing without a master and a

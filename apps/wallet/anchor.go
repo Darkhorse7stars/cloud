@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk"
-	"github.com/luxfi/geth/crypto"
+	"lux.network/geth/crypto"
 )
 
 // secp256k1N is the curve order; secp256k1HalfN is N/2, the EIP-2 low-S ceiling.

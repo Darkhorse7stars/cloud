@@ -21,7 +21,7 @@ import (
 
 	"hanzo.ai/commerce/billing/depositledger"
 	"hanzo.ai/commerce/models/cryptopaymentintent"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"

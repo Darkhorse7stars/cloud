@@ -15,7 +15,7 @@ import (
 	"hanzo.ai/cloud/internal/vec"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/account"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

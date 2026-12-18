@@ -10,7 +10,7 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/fault"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // A FAILED RUN IS A FAULT, AND A SUCCESSFUL ONE OR ONE THIS PROCESS DID NOT HOLD IS

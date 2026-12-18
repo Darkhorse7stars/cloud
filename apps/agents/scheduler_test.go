@@ -14,7 +14,7 @@ import (
 	"hanzo.ai/cloud/sdk/infer"
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/account"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // countingAI records how many completions ran and can be told to fail, so

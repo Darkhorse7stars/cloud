@@ -50,7 +50,7 @@ import (
 	"unicode"
 
 	"hanzo.ai/namespace"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"gopkg.in/yaml.v3"
 )
 

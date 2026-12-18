@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/datastore"
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // apmread.go serves the tenant-isolated APM and trace-detail reads over
