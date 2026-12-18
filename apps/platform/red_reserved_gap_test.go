@@ -64,7 +64,7 @@ func TestReservedCoversTheLegacyTenantFamily(t *testing.T) {
 func TestOwnsRefusesTheLegacyTenantFamily(t *testing.T) {
 	for _, org := range legacyTenantOrgs {
 		ns := "tenant-" + org
-		if owns(ns, ns) {
+		if owns(ns, ns, nil) {
 			t.Errorf("CROSS-ORG READ: an org named %q owns namespace %q — the live fence of org %q", ns, ns, org)
 		}
 	}
@@ -134,8 +134,8 @@ func TestOrdinaryOrgStillResolves(t *testing.T) {
 // One predicate, asked in one place and not the other, is two policies.
 func TestBothBoardsAskReserved(t *testing.T) {
 	all := []string{"hanzo", "hanzo-testnet", "hanzo-devnet", "acme"}
-	if got := scopeNamespaces(all, orgAdmin("hanzo")); len(got) != 0 {
+	if got := scopeNamespaces(all, nil, orgAdmin("hanzo")); len(got) != 0 {
 		t.Errorf("ASYMMETRY: the fleet board handed the org admin of reserved org %q the platform namespaces %v, while cd.go owns(\"hanzo\",\"hanzo\")=%v refuses the same caller",
-			"hanzo", got, owns("hanzo", "hanzo"))
+			"hanzo", got, owns("hanzo", "hanzo", nil))
 	}
 }

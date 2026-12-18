@@ -300,6 +300,7 @@ var reservedNames = map[string]bool{
 	// it is most needed. Named here, it is wrong only by omission and never by
 	// outage. See the follow-up note on reserved().
 	"adnexus": true, "bootnode": true, "pars-mainnet": true, "pars": true,
+	"zerocopy-app": true, "microvm-canary": true,
 	// brands, and the reserved SuperAdmin org. osage is a brand before it is
 	// an IAM org or a namespace: IAM founds an org for a signup from its
 	// username, so the brand's name is held here rather than left to whoever
@@ -386,6 +387,21 @@ func owner(ns string) string {
 		return org
 	}
 	return ns
+}
+
+// ownerOn is owner for a namespace read off the cluster, where stamp holds each
+// namespace's hanzo.ai/org label. A bare <org> namespace is that org's only when
+// it carries the label cloud stamps on a namespace it creates, naming the same
+// org. The name alone grants nothing: a platform namespace reservedNames has not
+// caught up with carries no stamp, so an org that registered its name reads
+// nothing there. An org's fence admits no cluster-scoped kind, so no org writes
+// a Namespace label for itself.
+func ownerOn(ns string, stamp map[string]string) string {
+	o := owner(ns)
+	if o != "" && o == ns && stamp[ns] != ns {
+		return ""
+	}
+	return o
 }
 
 // declarePath is the ONE place a declaration's path is spelled.

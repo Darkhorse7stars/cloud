@@ -58,7 +58,7 @@ func exposeFleet(s *cloud.Service[fleetState]) {
 			if s.State.dyn == nil {
 				return nil, zip.Errorf(503, "platform fleet: kubernetes client not configured: %s", s.State.initErr)
 			}
-			views, err := fleetViews(s, ctx, p, scopeNamespaces(discoverNamespaces(s, ctx), p))
+			views, err := fleetViews(s, ctx, p, scopeNamespaces(discoverNamespaces(s, ctx), namespaceStamps(s, ctx), p))
 			if err != nil {
 				return nil, err
 			}

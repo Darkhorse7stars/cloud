@@ -145,10 +145,11 @@ func cdApps(s *cloud.Service[fleetState], ctx context.Context, p fleetPrincipal)
 		return nil, zip.Errorf(http.StatusBadGateway, "platform cd: could not read the delivery plane")
 	}
 
+	stamp := namespaceStamps(s, ctx)
 	out := make([]CDApp, 0, len(list.Items))
 	for i := range list.Items {
 		a := observeCDApp(&list.Items[i])
-		if !p.Super && !owns(a.Namespace, p.org) {
+		if !p.Super && !owns(a.Namespace, p.org, stamp) {
 			continue
 		}
 		out = append(out, a)
@@ -271,9 +272,9 @@ func observeCDApp(cr *unstructured.Unstructured) CDApp {
 // Sanitize is INJECTIVE, so canonicalising both sides is not merely symmetric,
 // it is collision-free: two distinct orgs never share a slug, therefore never
 // share a namespace, therefore never read each other.
-func owns(ns, org string) bool {
+func owns(ns, org string, stamp map[string]string) bool {
 	slug := namespace.Sanitize(org)
-	return slug != "" && owner(ns) == slug
+	return slug != "" && ownerOn(ns, stamp) == slug
 }
 
 // nested reads a string at a path, or "" if any segment is absent or not a

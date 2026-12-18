@@ -141,7 +141,11 @@ func discoverNamespaces(s *cloud.Service[fleetState], ctx context.Context) []str
 	// degrades to today's behavior instead of blanking the board.
 	firstParty := scanOrder()
 	known := make(map[string]bool, len(list.Items))
+	stamp := make(map[string]string, len(list.Items))
 	for i := range list.Items {
+		if org := list.Items[i].GetLabels()[orgAnnotation]; org != "" {
+			stamp[list.Items[i].GetName()] = org
+		}
 		if _, _, ok := cluster.Class(list.Items[i].GetName()); ok {
 			known[list.Items[i].GetName()] = true
 		}
@@ -155,10 +159,24 @@ func discoverNamespaces(s *cloud.Service[fleetState], ctx context.Context) []str
 
 	if cache != nil {
 		cache.mu.Lock()
-		cache.ns, cache.at = out, time.Now()
+		cache.ns, cache.stamp, cache.at = out, stamp, time.Now()
 		cache.mu.Unlock()
 	}
 	return append([]string(nil), out...)
+}
+
+// namespaceStamps is each namespace's hanzo.ai/org stamp from the same listing
+// discoverNamespaces reads, or nil when the cluster could not be listed: no
+// stamp, so no bare namespace is any org's (ownerOn).
+func namespaceStamps(s *cloud.Service[fleetState], ctx context.Context) map[string]string {
+	discoverNamespaces(s, ctx)
+	cache := s.State.scan
+	if cache == nil {
+		return nil
+	}
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	return cache.stamp
 }
 
 // appNameRE constrains the :app path segment to a DNS-1123 label (every Service
@@ -191,7 +209,11 @@ type fleetState struct {
 type nsCache struct {
 	mu sync.Mutex
 	ns []string
-	at time.Time
+	// stamp is each listed namespace's hanzo.ai/org label, the org cloud
+	// stamped on a namespace it created (ensureNamespaceExists). It is replaced
+	// whole on every refresh and never written in place.
+	stamp map[string]string
+	at    time.Time
 }
 
 // buildFleet resolves the in-process k8s dynamic client (fail-closed: when no
@@ -327,7 +349,7 @@ func (p fleetPrincipal) mayObserve() bool { return cloud.Admin.Admits(p.Authorit
 //
 // It is applied AT THE SCAN, before any CR is read, so a confined caller never even
 // lists another org's apps — the boundary is not a filter over rows already fetched.
-func scopeNamespaces(all []string, p fleetPrincipal) []string {
+func scopeNamespaces(all []string, stamp map[string]string, p fleetPrincipal) []string {
 	if p.Super {
 		return all
 	}
@@ -358,7 +380,7 @@ func scopeNamespaces(all []string, p fleetPrincipal) []string {
 		// A SuperAdmin returned above, so nothing narrows for them; and a legacy
 		// `tenant-<org>` namespace still resolves to its own org, so no tenant
 		// loses its own board.
-		if owner(ns) == slug {
+		if ownerOn(ns, stamp) == slug {
 			out = append(out, ns)
 		}
 	}
@@ -368,7 +390,7 @@ func scopeNamespaces(all []string, p fleetPrincipal) []string {
 // scopedNamespaces is scopeNamespaces over an HTTP request: discover the scanned
 // set, then confine it to what this caller may observe.
 func scopedNamespaces(s *cloud.Service[fleetState], ctx context.Context, c *zip.Ctx) []string {
-	return scopeNamespaces(discoverNamespaces(s, ctx), requestPrincipal(c))
+	return scopeNamespaces(discoverNamespaces(s, ctx), namespaceStamps(s, ctx), requestPrincipal(c))
 }
 
 // targetNamespaces narrows the caller's authorized namespaces (scopedNamespaces)

@@ -42,7 +42,7 @@ func TestFleetCarriesCDApplications(t *testing.T) {
 	withStatus(gone.Object, "Synced", "Missing")
 	customer := cdAppObj("acme-shop", "acme", "acme")
 	withStatus(customer.Object, "Synced", "Healthy")
-	s := fakeCDService(healthy, behind, gone, customer)
+	s := fakeCDService(stamped("acme", "acme"), healthy, behind, gone, customer)
 
 	super := fleetPrincipal{Authority: cloud.Authority{Validated: true, Super: true}}
 	views, err := fleetViews(s, context.Background(), super, nil)

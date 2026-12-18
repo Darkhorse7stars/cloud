@@ -60,6 +60,7 @@ func fakeCDService(objs ...runtime.Object) *cloud.Service[fleetState] {
 	scheme := runtime.NewScheme()
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, map[schema.GroupVersionResource]string{
 		k8s.CDApplications: "ApplicationList",
+		k8s.Namespaces:     "NamespaceList",
 	}, objs...)
 	return &cloud.Service[fleetState]{
 		Log:   luxlog.New("test"),
@@ -82,14 +83,15 @@ func TestFenceReadAsymmetry_SanitizeVsRaw(t *testing.T) {
 		t.Fatalf("precondition: %q must not be its own slug", victimRaw)
 	}
 	victimNS := victimSlug // an org is its name: the directory IS the slug
+	stamp := map[string]string{victimNS: victimNS}
 
 	// The victim must reach its own rows...
-	if !owns(victimNS, victimRaw) {
+	if !owns(victimNS, victimRaw, stamp) {
 		t.Fatalf("the victim %q cannot read its OWN namespace %q — the read confinement disagrees with the write path",
 			victimRaw, victimNS)
 	}
 	// ...and the offline-computable slug must NOT be a key anyone else can hold.
-	if owns(victimNS, victimSlug) {
+	if owns(victimNS, victimSlug, stamp) {
 		t.Fatalf("ORG FENCE BREACH: an org whose raw name is the literal %q reaches %q's namespace %q",
 			victimSlug, victimRaw, victimNS)
 	}
@@ -101,7 +103,7 @@ func TestFenceReadAsymmetry_CrossTenantCDRead(t *testing.T) {
 	victimSlug := namespace.Sanitize(victimRaw)
 	victimApp := victimSlug + "-billing" // the Application name the generator mints
 
-	s := fakeCDService(cdAppObj(victimApp, victimSlug, victimSlug))
+	s := fakeCDService(stamped(victimSlug, victimSlug), cdAppObj(victimApp, victimSlug, victimSlug))
 
 	// The attacker is an org-admin of an org it legitimately controls, named the
 	// victim's sanitized slug (a clean, registrable DNS label).
@@ -120,7 +122,7 @@ func TestFenceReadAsymmetry_CrossTenantCDRead(t *testing.T) {
 func TestFenceReadAsymmetry_VictimCannotReadOwnRows(t *testing.T) {
 	victimRaw := "Acme"
 	victimNS := namespace.Sanitize(victimRaw)
-	s := fakeCDService(cdAppObj(victimNS+"-billing", victimNS, victimNS))
+	s := fakeCDService(stamped(victimNS, victimNS), cdAppObj(victimNS+"-billing", victimNS, victimNS))
 
 	got, err := cdApps(s, context.Background(), orgAdmin(victimRaw))
 	if err != nil {
@@ -135,7 +137,7 @@ func TestFenceReadAsymmetry_VictimCannotReadOwnRows(t *testing.T) {
 // A control: a clean-slug org is confined correctly, so the bug was specifically
 // the Sanitize/raw disagreement and not the confinement's shape.
 func TestFenceRead_CleanOrgIsConfined(t *testing.T) {
-	s := fakeCDService(cdAppObj("acme-web", "acme", "acme"))
+	s := fakeCDService(stamped("acme", "acme"), cdAppObj("acme-web", "acme", "acme"))
 	got, err := cdApps(s, context.Background(), orgAdmin("globex"))
 	if err != nil {
 		t.Fatalf("cdApps: %v", err)
@@ -168,7 +170,7 @@ func TestCDConfinementHoldsForEveryShapeOfOrgName(t *testing.T) {
 			if ns == "" {
 				t.Fatalf("precondition: %q must resolve to a name", raw)
 			}
-			s := fakeCDService(cdAppObj(ns+"-billing", ns, ns))
+			s := fakeCDService(stamped(ns, ns), cdAppObj(ns+"-billing", ns, ns))
 
 			own, err := cdApps(s, context.Background(), orgAdmin(raw))
 			if err != nil {
@@ -197,7 +199,7 @@ func TestCDConfinementHoldsForEveryShapeOfOrgName(t *testing.T) {
 
 // An unvalidated or org-less caller reads nothing, at every shape.
 func TestCDConfinementRefusesACallerWithNoOrg(t *testing.T) {
-	s := fakeCDService(cdAppObj("acme-web", "acme", "acme"))
+	s := fakeCDService(stamped("acme", "acme"), cdAppObj("acme-web", "acme", "acme"))
 	for _, p := range []fleetPrincipal{
 		{Validated: true, OrgAdmin: true, org: ""},
 		{Validated: true, OrgAdmin: true, org: "  "},
@@ -254,19 +256,19 @@ func TestFleetScopeCanonicalisesBothSides(t *testing.T) {
 	ns := "tenant-" + slug
 	all := []string{ns, "tenant-globex", "hanzo", "hanzo-testnet"}
 
-	own := scopeNamespaces(all, orgAdmin(raw))
+	own := scopeNamespaces(all, nil, orgAdmin(raw))
 	if len(own) != 1 || own[0] != ns {
 		t.Fatalf("org %q was scoped to %v, want [%s] — it cannot see its own namespace", raw, own, ns)
 	}
 	// The offline-computable slug must not be a key anyone else can hold.
-	if got := scopeNamespaces(all, orgAdmin(slug)); len(got) != 0 {
+	if got := scopeNamespaces(all, nil, orgAdmin(slug)); len(got) != 0 {
 		t.Fatalf("FLEET FENCE BREACH: an org whose raw name is the literal slug %q was scoped to %v", slug, got)
 	}
-	if got := scopeNamespaces(all, orgAdmin("")); len(got) != 0 {
+	if got := scopeNamespaces(all, nil, orgAdmin("")); len(got) != 0 {
 		t.Fatalf("a caller with no org was scoped to %v", got)
 	}
 	// And a clean org still reaches its own, unchanged.
-	if got := scopeNamespaces(all, orgAdmin("globex")); len(got) != 1 || got[0] != "tenant-globex" {
+	if got := scopeNamespaces(all, nil, orgAdmin("globex")); len(got) != 1 || got[0] != "tenant-globex" {
 		t.Fatalf("a clean org was scoped to %v", got)
 	}
 }
