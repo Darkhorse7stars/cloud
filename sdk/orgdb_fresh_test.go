@@ -113,3 +113,35 @@ func TestNoListerAsksOnlyTheDisk(t *testing.T) {
 		t.Fatal("Has answered from an object store it cannot list")
 	}
 }
+
+// hungLister is an object store that answers no listing until its caller stops
+// waiting.
+type hungLister struct{}
+
+func (hungLister) List(ctx context.Context, _ string) ([]string, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// Holds waits on the object store no longer than its caller's context: an
+// answer that does not come in time is an error, never a no.
+func TestHoldsWaitsNoLongerThanItsCaller(t *testing.T) {
+	members := tenure.NewMembership("pod-0", tenure.StaticSource(tenure.Member{ID: "pod-0", Addr: "pod-0"}), time.Minute)
+	if err := members.Start(context.Background()); err != nil {
+		t.Fatalf("membership: %v", err)
+	}
+	dur := tenure.NewDurability(&recordingStore{objects: map[string]versioned{}}, members, nil,
+		tenure.WithSeal(sqlitedrv.Checkpoint), tenure.WithReader(OrgReader), tenure.WithLister(hungLister{}))
+	stores := NewOrgStore(Base{DataDir: t.TempDir(), Durable: dur}, "widget", openRows)
+	t.Cleanup(func() { _ = stores.CloseAll() })
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	held, err := stores.Holds(ctx, principal.MustOrgNamespace("nobody", ""))
+	if err == nil || held {
+		t.Fatalf("Holds with the object store hung: held=%v err=%v, want an error", held, err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("Holds took %v; its caller gave it 100ms", took)
+	}
+}

@@ -41,6 +41,8 @@ type VentureSetupState struct {
 	Members []string `json:"members,omitempty"`
 	// RevokedMembers lists the subjects whose seat on this venture was revoked; a revoked subject holds no seat whatever role the record gives it.
 	RevokedMembers []string `json:"revokedMembers,omitempty"`
+	// RevokedBy names, for each revocation a sponsor or owner made, the subject who made it. A revocation it does not name was made by the studio's admin, or before revokers were recorded, and only the admin clears it.
+	RevokedBy map[string]string `json:"revokedBy,omitempty"`
 }
 
 // VentureRecord is one venture in a studio organization's portfolio, combining
@@ -289,18 +291,9 @@ func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRe
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide venture store: %v", err)
 	}
-	// A venture whose old store has not moved yet keeps the playbook it enrolled
-	// there; one enrolled here now would be newer and win the move.
-	if rec.VentureOrg == "" {
-		if _, hasCustom, err := ventureStore.GetCurriculum(ctx); err == nil && !hasCustom {
-			if err := ventureStore.SetCurriculum(ctx, rawPlaybook, now); err != nil {
-				return nil, zip.Errorf(http.StatusInternalServerError, "guide enroll playbook: %v", err)
-			}
-		}
-	}
-
 	// The record is written as it stands when the write begins: a venture another
-	// create made meanwhile is resumed, under the caller's seat on it.
+	// create made meanwhile is resumed, under the caller's seat on it, and only a
+	// caller the write admits enrolls a playbook.
 	resumed := false
 	rec, err = studioStore.WriteVenture(ctx, slug, func(v *VentureRecord, ok bool) error {
 		resumed = ok
@@ -333,7 +326,14 @@ func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRe
 			v.UpdatedAt = now
 		}
 		v.Setup.OrgProvisioned = true
+		// A venture whose old store has not moved yet keeps the playbook it
+		// enrolled there; one enrolled here now would be newer and win the move.
 		if v.VentureOrg == "" {
+			if _, hasCustom, err := ventureStore.GetCurriculum(ctx); err == nil && !hasCustom {
+				if err := ventureStore.SetCurriculum(ctx, rawPlaybook, now); err != nil {
+					return zip.Errorf(http.StatusInternalServerError, "guide enroll playbook: %v", err)
+				}
+			}
 			v.Setup.PlaybookEnrolled = true
 		}
 		if v.PlaybookVersion == "" {
@@ -475,7 +475,8 @@ func (o ops) updateVentureLifecycle(ctx context.Context, in *ventureLifecycleIn)
 
 // applyLifecycle applies lifecycle action, with in's telemetry, to v as stored.
 // Seats change only through assign_member and revoke_member, by a lead (leads);
-// a revoked sponsor or owner is restored by the studio's admin alone.
+// a lead clears only a revocation a lead made of a subject that is neither
+// sponsor nor owner (restorable), and the studio's admin clears any.
 func applyLifecycle(ctx context.Context, v *VentureRecord, action string, in *ventureLifecycleIn) error {
 	switch action {
 	case "pause":
@@ -510,11 +511,12 @@ func applyLifecycle(ctx context.Context, v *VentureRecord, action string, in *ve
 		if !leads(ctx, *v) {
 			return errNotLead()
 		}
-		if _, all, _ := seat(ctx, *v); !all && (m == v.Sponsor || m == v.Owner) && slices.Contains(v.Setup.RevokedMembers, m) {
-			return zip.ErrForbidden("only the studio's admin restores a revoked sponsor or owner")
+		if _, all, _ := seat(ctx, *v); !all && !restorable(*v, m) {
+			return zip.ErrForbidden("only the studio's admin restores a seat the admin revoked, or a revoked sponsor or owner")
 		}
 		v.Setup.Members = mergeEvidence(v.Setup.Members, []string{m})
 		v.Setup.RevokedMembers = removeMember(v.Setup.RevokedMembers, m)
+		delete(v.Setup.RevokedBy, m)
 		v.Members = v.Setup.Members
 	case "revoke_member":
 		m := strings.TrimSpace(in.Member)
@@ -523,6 +525,16 @@ func applyLifecycle(ctx context.Context, v *VentureRecord, action string, in *ve
 		}
 		if !leads(ctx, *v) {
 			return errNotLead()
+		}
+		// The admin's revocation replaces a lead's; a lead's never replaces the admin's.
+		switch sub, all, _ := seat(ctx, *v); {
+		case all:
+			delete(v.Setup.RevokedBy, m)
+		case !slices.Contains(v.Setup.RevokedMembers, m):
+			if v.Setup.RevokedBy == nil {
+				v.Setup.RevokedBy = map[string]string{}
+			}
+			v.Setup.RevokedBy[m] = sub
 		}
 		v.Setup.Members = removeMember(v.Setup.Members, m)
 		v.Setup.RevokedMembers = mergeEvidence(v.Setup.RevokedMembers, []string{m})
@@ -553,6 +565,16 @@ func applyLifecycle(ctx context.Context, v *VentureRecord, action string, in *ve
 	}
 	v.UpdatedAt = time.Now().Unix()
 	return nil
+}
+
+// restorable reports whether a lead may clear m's revocation on v: m holds none,
+// or one a lead made (RevokedBy names it) and m is neither sponsor nor owner.
+func restorable(v VentureRecord, m string) bool {
+	if !slices.Contains(v.Setup.RevokedMembers, m) {
+		return true
+	}
+	_, byLead := v.Setup.RevokedBy[m]
+	return byLead && m != v.Sponsor && m != v.Owner
 }
 
 // ventureWriteErr is an error from WriteVenture as a response: a refusal the
@@ -623,8 +645,9 @@ func (o ops) portfolio(ctx context.Context, _ *cloud.Unit) (*portfolioView, erro
 // layout names its old org store in rec.VentureOrg; moveVenture moves it here on
 // first open and only then is the record marked moved. A store left in place is
 // logged for an operator, its record keeps naming it, and the venture is served
-// from its own store meanwhile. until is when the request stops waiting on IAM
-// for the move: iamBudget from its start, shared by every venture it opens.
+// from its own store meanwhile. until is when the request stops waiting on the
+// move's questions to IAM and the object store: iamBudget from its start, shared
+// by every venture it opens.
 func (o ops) ventureStore(ctx context.Context, studio *Store, studioOrg string, rec *VentureRecord, until time.Time) (*Store, error) {
 	ns, err := principal.OrgNamespace(studioOrg, rec.Slug)
 	if err != nil {
@@ -657,22 +680,22 @@ func (o ops) ventureStore(ctx context.Context, studio *Store, studioOrg string, 
 // why when the record names a store other than <studio>--<slug>, when another
 // studio's venture names the same store (the name splits both ways), when IAM
 // holds an org by that name, whose own guide the store is, or when either
-// question cannot be answered (IAM gets until); the next open asks again.
+// question cannot be answered by until; the next open asks again.
 func (o ops) moveVenture(ctx context.Context, studioOrg string, rec *VentureRecord, st *Store, until time.Time) (string, error) {
 	from := rec.VentureOrg
 	if from != studioOrg+kube.Delimiter+rec.Slug {
 		return "the record names a store other than <studio>--<slug>", nil
 	}
-	other, err := o.ventureNaming(ctx, studioOrg, from)
+	ask, cancel := context.WithDeadline(ctx, until)
+	defer cancel()
+	other, err := o.ventureNaming(ask, studioOrg, from)
 	if err != nil {
 		return "could not read whether another studio's venture names the same store: " + err.Error(), nil
 	}
 	if other != "" {
 		return "studio " + other + "'s venture names the same store", nil
 	}
-	ask, cancel := context.WithDeadline(ctx, until)
 	held, err := orgHeld(ask, from)
-	cancel()
 	if err != nil {
 		return "IAM could not say whether an org by that name exists: " + err.Error(), nil
 	}
@@ -706,7 +729,7 @@ func (o ops) ventureNaming(ctx context.Context, studioOrg, store string) (string
 		if err != nil {
 			continue
 		}
-		held, err := o.s.State.stores.Holds(ns)
+		held, err := o.s.State.stores.Holds(ctx, ns)
 		if err != nil {
 			return "", err
 		}
@@ -727,8 +750,9 @@ func (o ops) ventureNaming(ctx context.Context, studioOrg, store string) (string
 	}
 }
 
-// iamBudget bounds how long one request waits on IAM's answers for orgHeld, for
-// all the ventures it opens together.
+// iamBudget bounds how long one request waits on the move's questions, IAM's
+// (orgHeld) and the object store's (ventureNaming), for all the ventures it
+// opens together.
 const iamBudget = time.Second
 
 // orgHeld reports whether IAM holds a live org named exactly name. It asks as
@@ -922,7 +946,8 @@ func errNotLead() error {
 // transaction that is the only one writing slug's record until it ends: no write
 // lands between the read change sees and the save, so a write never puts back a
 // seat list, or any field, another write changed meanwhile. An error from change
-// is returned as it is and nothing is saved. change must not touch the store.
+// is returned as it is and nothing is saved. change must not use this store,
+// whose one writer its transaction already is.
 func (s *Store) WriteVenture(ctx context.Context, slug string, change func(v *VentureRecord, ok bool) error) (VentureRecord, error) {
 	tx, err := dialect.Of(s.db).Serialize(ctx, s.db, "guide_ventures/"+slug)
 	if err != nil {

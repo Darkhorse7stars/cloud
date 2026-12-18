@@ -2,6 +2,7 @@ package guide
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -759,5 +760,81 @@ func TestARequestWaitsOnIAMOnceForAllItsVentures(t *testing.T) {
 		if took := time.Since(start); took > 3*iamBudget {
 			t.Errorf("%s took %v while IAM hung over 6 legacy ventures, budget %v", path, took, iamBudget)
 		}
+	}
+}
+
+// A lead clears a revocation a lead made; one the studio's admin made only the
+// admin clears, and a lead's revocation never replaces the admin's.
+func TestOnlyTheAdminClearsItsOwnRevocation(t *testing.T) {
+	app := newApp(t)
+	create(t, app, "/v1/guide/ventures", map[string]any{"slug": "v", "sponsor": "acme/lead", "owner": "acme/own", "members": []string{"acme/m", "acme/n"}})
+	create(t, app, "/v1/guide/ventures/v/lifecycle", map[string]any{"action": "revoke_member", "member": "acme/m"})
+	if r := as(t, app, "acme/lead", http.MethodPost, "/v1/guide/ventures/v/lifecycle", `{"action":"revoke_member","member":"acme/m"}`); r.Code != http.StatusOK {
+		t.Fatalf("sponsor revokes again: %d (%s)", r.Code, r.Body)
+	}
+	for _, lead := range []string{"acme/lead", "acme/own"} {
+		if r := as(t, app, lead, http.MethodPost, "/v1/guide/ventures/v/lifecycle", `{"action":"assign_member","member":"acme/m"}`); r.Code != http.StatusForbidden {
+			t.Errorf("%s restores a member the admin revoked: %d, want 403", lead, r.Code)
+		}
+	}
+	if r := as(t, app, "acme/m", http.MethodGet, "/v1/guide/ventures/v", ""); r.Code != http.StatusForbidden {
+		t.Errorf("member the admin revoked reads: %d, want 403", r.Code)
+	}
+	if r := as(t, app, "acme/lead", http.MethodPost, "/v1/guide/ventures/v/lifecycle", `{"action":"revoke_member","member":"acme/n"}`); r.Code != http.StatusOK {
+		t.Fatalf("sponsor revokes acme/n: %d (%s)", r.Code, r.Body)
+	}
+	if r := as(t, app, "acme/own", http.MethodPost, "/v1/guide/ventures/v/lifecycle", `{"action":"assign_member","member":"acme/n"}`); r.Code != http.StatusOK {
+		t.Errorf("owner restores a member the sponsor revoked: %d, want 200", r.Code)
+	}
+	create(t, app, "/v1/guide/ventures/v/lifecycle", map[string]any{"action": "assign_member", "member": "acme/m"})
+	for _, m := range []string{"acme/m", "acme/n"} {
+		if r := as(t, app, m, http.MethodGet, "/v1/guide/ventures/v", ""); r.Code != http.StatusOK {
+			t.Errorf("restored %s reads: %d, want 200", m, r.Code)
+		}
+	}
+}
+
+// Of creates of one slug made at once, one makes the venture and enrolls its
+// playbook; a create refused a seat on it enrolls none.
+func TestOnlyTheAdmittedCreateEnrollsItsPlaybook(t *testing.T) {
+	app := newApp(t)
+	base, ok := brandBlueprint("venture")
+	if !ok {
+		t.Fatal("no venture playbook")
+	}
+	var wg sync.WaitGroup
+	for i := range 12 {
+		u := fmt.Sprintf("acme/u%d", i)
+		bp := base
+		bp.Version = "race-" + u
+		doc, err := json.Marshal(bp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := json.Marshal(map[string]any{"slug": "race", "sponsor": u, "playbook": string(doc)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wg.Go(func() { as(t, app, u, http.MethodPost, "/v1/guide/ventures", string(body)) })
+	}
+	wg.Wait()
+	acme, err := storeFor(mounted.State.stores, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _, err := acme.GetVenture(t.Context(), "race")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _, err := ventureStoreAt(t, "acme", "race").GetCurriculum(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Version != v.PlaybookVersion || v.PlaybookVersion != "race-"+v.Sponsor {
+		t.Fatalf("venture store enrolled %q; the record's sponsor is %s, its playbook %q", got.Version, v.Sponsor, v.PlaybookVersion)
 	}
 }
