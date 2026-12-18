@@ -37,6 +37,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -56,6 +57,7 @@ import (
 	"hanzo.ai/commerce/billing/depositwatch"
 	"hanzo.ai/iam/pkg/model"
 	iamstore "hanzo.ai/iam/pkg/store"
+	iamserver "hanzo.ai/iam/server"
 	"hanzo.ai/orm"
 )
 
@@ -128,8 +130,22 @@ func mountLifecycleIAM(t *testing.T) *zip.App {
 	return app
 }
 
+// gateOutbox records what IAM was asked to deliver, so the gate can read the code a first-seen
+// wallet must present with its address.
+type gateOutbox struct{ bodies []string }
+
+func (o *gateOutbox) Send(_ context.Context, m iamserver.Message) error {
+	o.bodies = append(o.bodies, m.Body)
+	return nil
+}
+
+var gateCode = regexp.MustCompile(`\d{6}`)
+
 func TestFullCommercialLifecycleReleaseGate(t *testing.T) {
 	ctx := context.Background()
+	sent := &gateOutbox{}
+	iamserver.BindSender(sent)
+	t.Cleanup(func() { iamserver.BindSender(nil) })
 
 	// Stand up real IAM + real Commerce (with deposit watcher + finance ledger) + real Billing HTTP app.
 	iamApp := mountLifecycleIAM(t)
@@ -223,7 +239,27 @@ func TestFullCommercialLifecycleReleaseGate(t *testing.T) {
 	pkceSum := sha256.Sum256([]byte(pkceVerifier))
 	pkceChallenge := base64.RawURLEncoding.EncodeToString(pkceSum[:])
 
-	loginWithAddr := func(addr string) (accessToken, orgSlug, userName string) {
+	// proven mails a code to address through IAM's own code endpoint and answers it: a wallet that
+	// signs in for the first time proves an address in the same request.
+	proven := func(address string) string {
+		t.Helper()
+		form := url.Values{"dest": {address}, "type": {"email"}, "applicationId": {"admin/hanzo-pay"}}
+		if st, raw := iamCall(http.MethodPost, "/v1/iam/verification-codes", form.Encode(), "application/x-www-form-urlencoded"); st != http.StatusOK {
+			t.Fatalf("send a code to %s (%d): %s", address, st, raw)
+		}
+		if len(sent.bodies) == 0 {
+			t.Fatal("no code was delivered")
+		}
+		digits := gateCode.FindString(sent.bodies[len(sent.bodies)-1])
+		if digits == "" {
+			t.Fatalf("no code in %q", sent.bodies[len(sent.bodies)-1])
+		}
+		return digits
+	}
+
+	// loginWithAddr signs the wallet in. A wallet IAM has not seen proves an address with it, which
+	// is what makes the account; one it has seen signs in on the proof of the wallet alone.
+	loginWithAddr := func(addr, email string) (accessToken, orgSlug, userName string) {
 		t.Helper()
 		st, rawNonce := iamCall(http.MethodGet,
 			"/v1/iam/web3/nonce?chain=evm&address="+url.QueryEscape(addr)+"&client_id=hanzo-pay-gate",
@@ -265,14 +301,18 @@ func TestFullCommercialLifecycleReleaseGate(t *testing.T) {
 		sigBytes[64] += 27
 		sig := "0x" + hex.EncodeToString(sigBytes)
 
-		vBody, _ := json.Marshal(map[string]any{
+		verify := map[string]any{
 			"chain": "evm", "scheme": "secp256k1-eip191", "address": addr,
 			"message": msg, "signature": sig,
 			"response_type": "code", "client_id": "hanzo-pay-gate",
 			"redirect_uri":          "https://pay.hanzo.ai/callback",
 			"code_challenge":        pkceChallenge,
 			"code_challenge_method": "S256",
-		})
+		}
+		if email != "" {
+			verify["email"], verify["code"] = email, proven(email)
+		}
+		vBody, _ := json.Marshal(verify)
 		st, rawVerify := iamCall(http.MethodPost, "/v1/iam/web3/verify", string(vBody), "application/json")
 		if st != http.StatusOK {
 			t.Fatalf("verify failed (%d): %s", st, rawVerify)
@@ -320,8 +360,8 @@ func TestFullCommercialLifecycleReleaseGate(t *testing.T) {
 		return tr.AccessToken, orgSlug, userName
 	}
 
-	token1, walletOrg, walletUser := loginWithAddr(checksumAddr)
-	token2, walletOrg2, walletUser2 := loginWithAddr(lowerAddr)
+	token1, walletOrg, walletUser := loginWithAddr(checksumAddr, "payer@example.com")
+	token2, walletOrg2, walletUser2 := loginWithAddr(lowerAddr, "")
 	if walletOrg == "" || !strings.HasPrefix(walletOrg, "wallet-evm-") || walletOrg != walletOrg2 || walletUser != walletUser2 {
 		t.Fatalf("Stage 1 FAILED: repeat wallet login did not resolve to identical org/user: (%s/%s) vs (%s/%s)",
 			walletOrg, walletUser, walletOrg2, walletUser2)
