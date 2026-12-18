@@ -441,6 +441,30 @@ func init() {
 			"dependentsOut.uri":         "URI is the evidence asked about.",
 		},
 	})
+	zip.Describe("hanzo.ai/cloud/apps/research GET /v1/research/expected-runs", zip.Doc{
+		Description: "Returns registered expected runs reconciled against the\norg's canonical runs, reporting which expected runs are complete, missing,\npartial, inconsistent, unknown, mismatched, or untagged.",
+		Fields: map[string]string{
+			"ExpectedRun.benchmark":      "Benchmark is the benchmark task id this planned run measures (distinct from study).",
+			"ExpectedRun.candidate":      "Candidate is the candidate_id (sha256:<hex>) this planned run evaluates.",
+			"ExpectedRun.detail":         "Detail explains any mismatch or missing state when Status is not complete.",
+			"ExpectedRun.planned_at":     "PlannedAt is when the expectation was registered, RFC3339 UTC.",
+			"ExpectedRun.planned_by":     "PlannedBy is the validated identity that registered this expectation.",
+			"ExpectedRun.project":        "Project is the server-stamped project within the org.",
+			"ExpectedRun.revision":       "Revision is original, corrected, or retracted. Retracting withdraws the expectation.",
+			"ExpectedRun.run_id":         "RunID is the stable run id that execution is expected to file under.",
+			"ExpectedRun.status":         "Status is the derived reconciliation status on read: complete, missing,\npartial, inconsistent, unknown, mismatched, or untagged.",
+			"ExpectedRun.study":          "Study is the study id this planned run belongs to (distinct from benchmark).",
+			"expectedRunsIn.candidate":   "Candidate narrows to expected runs for one candidate_id (sha256:<hex>).",
+			"expectedRunsIn.project":     "Project narrows to one project within the org. Empty reads all projects.",
+			"expectedRunsIn.run_id":      "RunID narrows to one expected run id.",
+			"expectedRunsIn.study":       "Study narrows to expected runs belonging to one study id.",
+			"expectedRunsOut.complete":   "Complete is how many expected runs have a matching, complete canonical run.",
+			"expectedRunsOut.data":       "Data are the canonical expected runs with derived reconciliation status.",
+			"expectedRunsOut.missing":    "Missing is how many expected runs have no canonical run recorded yet (or were retracted).",
+			"expectedRunsOut.total":      "Total is the count of matching expected runs.",
+			"expectedRunsOut.unresolved": "Unresolved is how many expected runs are missing, partial, inconsistent, unknown, mismatched, or untagged.",
+		},
+	})
 	zip.Describe("hanzo.ai/cloud/apps/research GET /v1/research/experiments", zip.Doc{
 		Description: "Returns the caller org's CANONICAL experiments — the deterministic\ndeduped view over the versioned history. With no ?project= it reads the org's\nwhole set across projects (the ops board's cross-project view, since a project is\na sub-scope of the one tenant); ?project= narrows to one, ?kind= to one\ndiscriminator, and ?tag= to one label.",
 		Fields: map[string]string{
@@ -1460,6 +1484,26 @@ func init() {
 			"sysmlIn.project":     "Project is the SysML project the elements belong to, without `@` or `#`,\nwhich delimit an element's uri. Required.",
 		},
 		Example: json.RawMessage(`{"project":"ltv","commit":"c0ffee","elements":[{"@id":"e1","@type":"RequirementUsage","declaredName":"payload"},{"@id":"e2","@type":"PartUsage","declaredName":"diesel"},{"@id":"r1","@type":"SatisfyRequirementUsage","source":[{"@id":"e2"}],"target":[{"@id":"e1"}]}]}`),
+	})
+	zip.Describe("hanzo.ai/cloud/apps/research POST /v1/research/expected-runs", zip.Doc{
+		Description: "RegisterExpectedRuns pre-registers the runs expected to evaluate a candidate\nbefore execution begins. The promotion gate reconciles every registered\nexpected run inside the promotion transaction and fails closed whenever any\nexpected run is missing, retracted, incomplete, untagged, or mismatched.",
+		Fields: map[string]string{
+			"ExpectedRun.benchmark":          "Benchmark is the benchmark task id this planned run measures (distinct from study).",
+			"ExpectedRun.candidate":          "Candidate is the candidate_id (sha256:<hex>) this planned run evaluates.",
+			"ExpectedRun.detail":             "Detail explains any mismatch or missing state when Status is not complete.",
+			"ExpectedRun.planned_at":         "PlannedAt is when the expectation was registered, RFC3339 UTC.",
+			"ExpectedRun.planned_by":         "PlannedBy is the validated identity that registered this expectation.",
+			"ExpectedRun.project":            "Project is the server-stamped project within the org.",
+			"ExpectedRun.revision":           "Revision is original, corrected, or retracted. Retracting withdraws the expectation.",
+			"ExpectedRun.run_id":             "RunID is the stable run id that execution is expected to file under.",
+			"ExpectedRun.status":             "Status is the derived reconciliation status on read: complete, missing,\npartial, inconsistent, unknown, mismatched, or untagged.",
+			"ExpectedRun.study":              "Study is the study id this planned run belongs to (distinct from benchmark).",
+			"expectedRunBatch.expected_runs": "ExpectedRuns are the runs planned for a candidate before execution starts.\nEach requires run_id, study, benchmark (distinct from study), and candidate.",
+			"recordBatch.canonical":          "Canonical is how many distinct records of this kind the store now holds\n— the deduped view, retractions withdrawn.",
+			"recordBatch.project":            "Project is the project the batch was filed under — the SERVER's value,\nnever the body's.",
+			"recordBatch.recorded":           "Recorded is how many NEW versions this call appended. Zero on a\nbyte-identical re-send, which is what makes a backfill replayable.",
+		},
+		Example: json.RawMessage(`{"expected_runs":[{"run_id":"run-cand-1","study":"study-1","benchmark":"held-out","candidate":"sha256:0000000000000000000000000000000000000000000000000000000000000000"}]}`),
 	})
 	zip.Describe("hanzo.ai/cloud/apps/research POST /v1/research/experiments", zip.Doc{
 		Description: "Appends one batch of experiment and attempt versions to the\ncaller org's evidence store, idempotently by content, then rolls it up to the\nanalytics plane best-effort. The project is the SERVER's value and visibility is\nforced private — an upload grants no training or publication right, which is a\nseparate call. A run carrying a BYO endpoint is SSRF-checked before the store is\ntouched. The answer carries BOTH the canonical (deduped) and retained (full\nhistory) counts, so a caller sees the versioned truth rather than a dedup that\nreads as loss.",

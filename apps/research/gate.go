@@ -54,6 +54,17 @@ func gate(ctx context.Context, tx orm.DB, cur candidateRecord, approver []string
 		return nil, err
 	}
 	runs := canonical(runRecs)
+	// Reconcile any expected runs pre-registered for this candidate before execution.
+	// Missing, retracted, incomplete, untagged, or mismatched expected runs fail the
+	// promotion gate closed rather than being silently ignored.
+	expectedRuns, missingIssues, err := reconcileExpectedInTx(ctx, tx, cur, runs)
+	if err != nil {
+		return nil, err
+	}
+	if len(missingIssues) > 0 {
+		return nil, refusal("missing_expected_run",
+			"promotion blocked: "+strconv.Itoa(len(missingIssues))+" expected run(s) failed reconciliation ("+missingIssues[0].Detail+")").(*zip.HTTPError).With(map[string]any{"reconciliation": missingIssues})
+	}
 	versions := map[string][]runRecord{} // every version of each run, by stable id
 	for _, r := range runRecs {
 		versions[r.stable()] = append(versions[r.stable()], r)
@@ -61,6 +72,21 @@ func gate(ctx context.Context, tx orm.DB, cur candidateRecord, approver []string
 	var studyRecs []studyRecord
 	if _, err := tx.Query(kindStudy).GetAll(ctx, &studyRecs); err != nil {
 		return nil, err
+	}
+	// Verify every registered expected run belongs to a canonical study with an
+	// ImprovementPolicy so expected runs cannot be routed to an ungated study.
+	studiesByID := map[string]studyRecord{}
+	for _, s := range canonical(studyRecs) {
+		if s.Project == cur.Project {
+			studiesByID[s.ID] = s
+		}
+	}
+	for _, exp := range expectedRuns {
+		s, ok := studiesByID[exp.Study]
+		if !ok || s.Improvement == nil {
+			return nil, refusal("missing_expected_run",
+				"expected run "+strconv.Quote(exp.RunID)+" names study "+strconv.Quote(exp.Study)+" which has no canonical ImprovementPolicy")
+		}
 	}
 	var actionRecs []actionRecord
 	if _, err := tx.Query(kindAction).GetAll(ctx, &actionRecs); err != nil {

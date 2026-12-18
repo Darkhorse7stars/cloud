@@ -61,7 +61,8 @@ struct runRequest {
     RunName       text  @16
     Limit         i64   @24
     Judge         bytes @32
-    Authorization text  @40
+    Ref           bytes @40
+    Authorization text  @48
 }
 
 struct runSummary {
@@ -102,9 +103,13 @@ struct scoreConfigView {
 }
 
 struct scoreFilter {
-    Name    text @0
-    RunName text @8
-    TraceID text @16
+    Name        text @0
+    RunName     text @8
+    TraceID     text @16
+    RunID       text @24
+    StudyID     text @32
+    BenchmarkID text @40
+    CandidateID text @48
 }
 
 struct scoreList {
@@ -121,24 +126,30 @@ struct scoreReq {
     Value       list<f64> @48
     StringValue text      @56
     Comment     text      @64
+    Ref         bytes     @72
 }
 
 struct scoreView {
-    ID          text @0
-    Name        text @8
-    TraceID     text @16
-    RunName     text @24
-    DataType    text @32
-    Value       f64  @40
-    StringValue text @48
-    Comment     text @56
-    Timestamp   text @64
+    ID          text  @0
+    Name        text  @8
+    TraceID     text  @16
+    RunName     text  @24
+    DataType    text  @32
+    Value       f64   @40
+    StringValue text  @48
+    Comment     text  @56
+    Ref         bytes @64
+    Timestamp   text  @72
 }
 
 struct traceFilter {
-    SessionID text @0
-    RunName   text @8
-    Dataset   text @16
+    SessionID   text @0
+    RunName     text @8
+    Dataset     text @16
+    RunID       text @24
+    StudyID     text @32
+    BenchmarkID text @40
+    CandidateID text @48
 }
 
 interface eval {
@@ -262,7 +273,7 @@ interface eval {
 #   post_eval_datasets_by_name_items  itemView.Input  interface {}  (any)
 #   post_eval_datasets_by_name_items  itemView.Metadata  map[string]interface {}  (map)
 #
-# opaque (13) — crosses, arrives without its name:
+# opaque (16) — crosses, arrives without its name:
 #   Board.ByModel  eval.ModelStat (list element)
 #   Board.Latency  eval.LatencyStat
 #   Board.Other  eval.ModelStat
@@ -272,7 +283,10 @@ interface eval {
 #   Board.Totals  eval.BoardTotals
 #   evaluatorList.Data  eval.evaluatorView (list element)
 #   runRequest.Judge  eval.judgeSpec
+#   runRequest.Ref  eval.RunRef
 #   runSummary.Results  eval.itemResult (list element)
 #   runs.Data  eval.runRecord (list element)
 #   scoreConfigList.Data  eval.scoreConfigView (list element)
 #   scoreList.Data  eval.scoreView (list element)
+#   scoreReq.Ref  eval.RunRef
+#   scoreView.Ref  eval.RunRef

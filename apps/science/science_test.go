@@ -1,0 +1,300 @@
+package science
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"hanzo.ai/cloud/internal/sqltest"
+	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/spec"
+	luxlog "lux.network/log"
+	"zap-proto.io/zip"
+)
+
+func mountScience(t *testing.T) *zip.App {
+	t.Helper()
+	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
+	app := zip.New(zip.Config{Logger: luxlog.New("test")})
+	app.Use(cloud.Bridge())
+	if err := Use(app, cloud.Deps{}); err != nil {
+		t.Fatalf("science.Use: %v", err)
+	}
+	t.Cleanup(func() { _ = Shutdown() })
+	return app
+}
+
+func do(t *testing.T, app *zip.App, method, path, org, project string, body any) (int, map[string]any) {
+	t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		r = bytes.NewReader(b)
+	}
+	req := httptest.NewRequest(method, path, r)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if org != "" {
+		req.Header.Set("X-Org-Id", org)
+		req.Header.Set("X-User-Id", "u-"+org)
+	}
+	if project != "" {
+		req.Header.Set("X-Project-Id", project)
+	}
+	resp, err := app.Test(req, zip.TestConfig{Timeout: 30 * time.Second})
+	if err != nil {
+		t.Fatalf("Test %s %s: %v", method, path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, _ := io.ReadAll(resp.Body)
+	var m map[string]any
+	_ = json.Unmarshal(raw, &m)
+	return resp.StatusCode, m
+}
+
+func TestScienceTopologyAndDefaultPrograms(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app := mountScience(t)
+
+		// Health and topology work without org credentials.
+		code, h := do(t, app, http.MethodGet, "/v1/science/health", "", "", nil)
+		if code != http.StatusOK || h["ok"] != true || h["subsystem"] != "science" {
+			t.Fatalf("health: %d %v", code, h)
+		}
+
+		code, topo := do(t, app, http.MethodGet, "/v1/science/topology", "", "", nil)
+		if code != http.StatusOK {
+			t.Fatalf("topology: %d %v", code, topo)
+		}
+		if topo["duplicateEvidenceStore"] != false {
+			t.Fatalf("expected duplicateEvidenceStore=false, got %v", topo["duplicateEvidenceStore"])
+		}
+		opsList := topo["operations"].([]any)
+		if len(opsList) != 9 {
+			t.Fatalf("expected 9 composable operations, got %d", len(opsList))
+		}
+		surfs := topo["surfaces"].([]any)
+		if len(surfs) != 8 {
+			t.Fatalf("expected 8 composed Hanzo API surfaces, got %d", len(surfs))
+		}
+
+		// Unauthenticated program read fails closed (401).
+		if code, _ := do(t, app, http.MethodGet, "/v1/science/programs", "", "", nil); code != http.StatusUnauthorized {
+			t.Fatalf("unauthenticated programs = %d, want 401", code)
+		}
+
+		// Authenticated caller receives all 8 canonical Hanzo Science programs.
+		code, pl := do(t, app, http.MethodGet, "/v1/science/programs", "acme", "", nil)
+		if code != http.StatusOK || pl["total"].(float64) != 8 {
+			t.Fatalf("default programs: %d %v", code, pl)
+		}
+
+		// Register custom budget/policy on Zen program.
+		code, saved := do(t, app, http.MethodPost, "/v1/science/programs", "acme", "", map[string]any{
+			"id":               "zen",
+			"name":             "Zen 5 Research Program",
+			"owner":            "zach@hanzo.ai",
+			"charter":          "Next-gen reasoning and coding models",
+			"computeBudgetUsd": 500000,
+			"computeSpentUsd":  12500,
+		})
+		if code != http.StatusCreated || saved["owner"] != "zach@hanzo.ai" || saved["builtIn"] != false {
+			t.Fatalf("put program: %d %v", code, saved)
+		}
+
+		// Tenant isolation: globex still sees built-in Zen, never acme's custom override.
+		code, other := do(t, app, http.MethodGet, "/v1/science/programs/zen", "globex", "", nil)
+		if code != http.StatusOK || other["builtIn"] != true || other["owner"] != "zen-research" {
+			t.Fatalf("globex program leaked acme override: %d %v", code, other)
+		}
+	})
+}
+
+func TestScienceEpistemicModesAndConfirmatoryGuards(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app := mountScience(t)
+
+		// 1. Create an exploratory study.
+		code, expStudy := do(t, app, http.MethodPost, "/v1/science/studies", "acme", "", map[string]any{
+			"id":        "exp-routing-probe",
+			"programId": "enso",
+			"title":     "Exploratory router temperature sweep",
+			"question":  "Does lower temperature help routing stability?",
+			"mode":      "exploratory",
+		})
+		if code != http.StatusCreated || expStudy["mode"] != "exploratory" {
+			t.Fatalf("create exploratory study: %d %v", code, expStudy)
+		}
+
+		// 2. Exploratory study CANNOT silently become confirmatory (409 epistemic_mode_locked).
+		code, locked := do(t, app, http.MethodPost, "/v1/science/studies", "acme", "", map[string]any{
+			"id":        "exp-routing-probe",
+			"programId": "enso",
+			"title":     "Exploratory router temperature sweep",
+			"question":  "Does lower temperature help routing stability?",
+			"mode":      "confirmatory",
+		})
+		if code != http.StatusConflict || locked["code"] != "epistemic_mode_locked" {
+			t.Fatalf("mutating exploratory->confirmatory: got %d %v, want 409 epistemic_mode_locked", code, locked)
+		}
+
+		// 3. Confirmatory publish on an exploratory study is REFUSED (409 exploratory_cannot_confirm).
+		code, refused := do(t, app, http.MethodPost, "/v1/science/operations", "acme", "", map[string]any{
+			"kind":              "publish",
+			"surface":           "/v1/research",
+			"confirmatoryClaim": true,
+			"runRef": map[string]any{
+				"runId":       "run-exp-1",
+				"studyId":     "exp-routing-probe",
+				"benchmarkId": "gpqa_diamond",
+			},
+		})
+		if code != http.StatusConflict || refused["code"] != "exploratory_cannot_confirm" {
+			t.Fatalf("confirmatory publish on exploratory study: got %d %v, want 409 exploratory_cannot_confirm", code, refused)
+		}
+
+		// 4. Register a NEW pre-registered confirmatory study linked via parentStudyId.
+		// Conflating study id and benchmark id in expectedRuns is rejected (422).
+		code, bad := do(t, app, http.MethodPost, "/v1/science/studies", "acme", "", map[string]any{
+			"id":            "conf-routing-v2",
+			"programId":     "enso",
+			"title":         "Confirmatory router evaluation",
+			"question":      "Router v2 beats baseline on GPQA-Diamond and LiveCodeBench without latency regression",
+			"mode":          "confirmatory",
+			"parentStudyId": "exp-routing-probe",
+			"expectedRuns": []map[string]any{
+				{"runId": "run-conf-1", "benchmarkId": "conf-routing-v2"},
+			},
+		})
+		if code != http.StatusUnprocessableEntity {
+			t.Fatalf("conflated study/benchmark in planned run: got %d %v, want 422", code, bad)
+		}
+
+		candID := "sha256:" + strings.Repeat("b", 64)
+		code, confStudy := do(t, app, http.MethodPost, "/v1/science/studies", "acme", "", map[string]any{
+			"id":            "conf-routing-v2",
+			"programId":     "enso",
+			"title":         "Confirmatory router evaluation",
+			"question":      "Router v2 beats baseline on GPQA-Diamond and LiveCodeBench without latency regression",
+			"mode":          "confirmatory",
+			"parentStudyId": "exp-routing-probe",
+			"expectedRuns": []map[string]any{
+				{"runId": "run-conf-gpqa", "benchmarkId": "gpqa_diamond", "candidateId": candID},
+				{"runId": "run-conf-lcb", "benchmarkId": "livecodebench", "candidateId": candID},
+			},
+		})
+		if code != http.StatusCreated || confStudy["preregistrationHash"] == "" {
+			t.Fatalf("create confirmatory study: %d %v", code, confStudy)
+		}
+
+		// 5. Record a FAILED attempt and a PARTIAL attempt on run-conf-gpqa — both MUST be preserved!
+		for _, op := range []map[string]any{
+			{
+				"kind": "design", "surface": "/v1/research", "status": "complete",
+				"upstreamRef": "/v1/research/studies?id=conf-routing-v2",
+				"runRef":      map[string]any{"runId": "run-conf-gpqa", "studyId": "conf-routing-v2", "benchmarkId": "gpqa_diamond", "candidateId": candID},
+			},
+			{
+				"kind": "execute", "surface": "/v1/benchmark", "status": "failed",
+				"summary": "GPU OOM on batch 4",
+				"runRef":  map[string]any{"runId": "run-conf-gpqa", "studyId": "conf-routing-v2", "benchmarkId": "gpqa_diamond", "candidateId": candID},
+			},
+			{
+				"kind": "execute", "surface": "/v1/eval", "status": "partial",
+				"summary": "timed out at 120/198 items",
+				"runRef":  map[string]any{"runId": "run-conf-gpqa", "studyId": "conf-routing-v2", "benchmarkId": "gpqa_diamond", "candidateId": candID, "itemId": "q120", "traceId": "tr-120"},
+			},
+		} {
+			code, out := do(t, app, http.MethodPost, "/v1/science/operations", "acme", "", op)
+			if code != http.StatusCreated {
+				t.Fatalf("record op %v: %d %v", op["kind"], code, out)
+			}
+		}
+
+		// 6. Confirmatory publish MUST fail closed while run-conf-gpqa is partial and run-conf-lcb is missing!
+		code, inc := do(t, app, http.MethodPost, "/v1/science/operations", "acme", "", map[string]any{
+			"kind":              "publish",
+			"surface":           "/v1/research",
+			"confirmatoryClaim": true,
+			"runRef":            map[string]any{"runId": "run-conf-gpqa", "studyId": "conf-routing-v2", "benchmarkId": "gpqa_diamond", "candidateId": candID},
+		})
+		if code != http.StatusConflict || inc["code"] != "incomplete_study_evidence" {
+			t.Fatalf("publish before expected runs complete: got %d %v, want 409 incomplete_study_evidence", code, inc)
+		}
+
+		// 7. Complete all stages across run-conf-gpqa and run-conf-lcb.
+		for _, op := range []map[string]any{
+			{"kind": "observe", "surface": "/v1/o11y", "status": "complete", "runRef": map[string]any{"runId": "run-conf-gpqa", "studyId": "conf-routing-v2", "benchmarkId": "gpqa_diamond", "candidateId": candID, "traceId": "tr-198"}},
+			{"kind": "score", "surface": "/v1/eval", "status": "complete", "runRef": map[string]any{"runId": "run-conf-gpqa", "studyId": "conf-routing-v2", "benchmarkId": "gpqa_diamond", "candidateId": candID, "itemId": "q198", "traceId": "tr-198"}},
+			{"kind": "aggregate", "surface": "/v1/analytics", "status": "complete", "runRef": map[string]any{"runId": "run-conf-gpqa", "studyId": "conf-routing-v2", "benchmarkId": "gpqa_diamond", "candidateId": candID}},
+			{"kind": "compare", "surface": "/v1/benchmark", "status": "complete", "runRef": map[string]any{"runId": "run-conf-gpqa", "studyId": "conf-routing-v2", "benchmarkId": "gpqa_diamond", "candidateId": candID}},
+			{"kind": "infer", "surface": "/v1/experiment", "status": "complete", "runRef": map[string]any{"runId": "run-conf-gpqa", "studyId": "conf-routing-v2", "benchmarkId": "gpqa_diamond", "candidateId": candID}},
+			{"kind": "execute", "surface": "/v1/benchmark", "status": "complete", "runRef": map[string]any{"runId": "run-conf-lcb", "studyId": "conf-routing-v2", "benchmarkId": "livecodebench", "candidateId": candID}},
+		} {
+			code, out := do(t, app, http.MethodPost, "/v1/science/operations", "acme", "", op)
+			if code != http.StatusCreated {
+				t.Fatalf("record completion op %v: %d %v", op["kind"], code, out)
+			}
+		}
+
+		// 8. Reconcile study: readyForConfirmatory=true, AND failedOrPartial==2 preserved visibly!
+		code, rec := do(t, app, http.MethodGet, "/v1/science/studies/conf-routing-v2/reconcile", "acme", "", nil)
+		if code != http.StatusOK || rec["readyForConfirmatory"] != true || rec["complete"].(float64) != 2 || rec["failedOrPartial"].(float64) != 2 {
+			t.Fatalf("reconcile study: %d %v", code, rec)
+		}
+
+		// 9. Confirmatory review + publish now succeed!
+		for _, kind := range []string{"review", "publish"} {
+			code, out := do(t, app, http.MethodPost, "/v1/science/operations", "acme", "", map[string]any{
+				"kind":              kind,
+				"surface":           "/v1/research",
+				"confirmatoryClaim": true,
+				"runRef":            map[string]any{"runId": "run-conf-gpqa", "studyId": "conf-routing-v2", "benchmarkId": "gpqa_diamond", "candidateId": candID},
+			})
+			if code != http.StatusCreated {
+				t.Fatalf("confirmatory %s: %d %v", kind, code, out)
+			}
+		}
+
+		// 10. Run lineage spans all 9 composable stages while preserving failed & partial history.
+		code, lin := do(t, app, http.MethodGet, "/v1/science/runs/run-conf-gpqa", "acme", "", nil)
+		if code != http.StatusOK {
+			t.Fatalf("run lineage: %d %v", code, lin)
+		}
+		if lin["hasFailedOrPartial"] != true {
+			t.Fatalf("expected hasFailedOrPartial=true to preserve failure history: %v", lin)
+		}
+		if len(lin["stagesCovered"].([]any)) != 9 {
+			t.Fatalf("expected all 9 stages covered, got %v", lin["stagesCovered"])
+		}
+		if len(lin["studyIds"].([]any)) != 1 || len(lin["benchmarkIds"].([]any)) != 1 || len(lin["traceIds"].([]any)) != 2 {
+			t.Fatalf("unexpected lineage identities: %v", lin)
+		}
+	})
+}
+
+func TestEveryScienceRouteIsTypedAndDescribed(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app := mountScience(t)
+		doc, err := spec.Of(app, spec.Info{Title: "science", Version: "v1"})
+		if err != nil {
+			t.Fatalf("spec.Of: %v", err)
+		}
+		if doc.Components == nil || len(doc.Components.Schemas) == 0 {
+			t.Fatal("science publishes no schemas")
+		}
+		bare, err := spec.Bare(doc)
+		if err != nil {
+			t.Fatalf("spec.Bare: %v", err)
+		}
+		if len(bare) > 0 {
+			t.Errorf("%d bare schema fields: %s", len(bare), strings.Join(bare, ", "))
+		}
+	})
+}

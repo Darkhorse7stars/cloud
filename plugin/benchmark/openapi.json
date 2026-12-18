@@ -905,6 +905,31 @@
         },
         "type": "object"
       },
+      "benchmark.RunDispatch": {
+        "properties": {
+          "harness": {
+            "description": "Harness names the runner repository handling the execution.",
+            "type": "string"
+          },
+          "job_id": {
+            "description": "JobID is the Factory or runner job identifier assigned to this dispatch.",
+            "type": "string"
+          },
+          "run_id": {
+            "description": "RunID is the shared execution identifier echoed back by the runner.",
+            "type": "string"
+          },
+          "status": {
+            "description": "Status is the initial execution state returned by the runner (e.g. queued, running).",
+            "type": "string"
+          },
+          "target": {
+            "description": "Target names the Factory endpoint or queue that accepted the dispatch.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "benchmark.RunPoint": {
         "properties": {
           "at": {
@@ -1085,6 +1110,10 @@
             "description": "Benchmark is the catalog id this answer is about.",
             "type": "string"
           },
+          "dispatch": {
+            "$ref": "#/components/schemas/benchmark.RunDispatch",
+            "description": "Dispatch holds the Factory runner acknowledgement when this request\ndispatched an execution. Absent when served from held attempts or when no\nexecutor is configured."
+          },
           "harness": {
             "description": "Harness is the harness that measures this benchmark for the arena, by\nrepository. Empty when none does, and then a measurement arrives only as a\npublished run's items imported through POST /v1/benchmark/attempts.",
             "type": "string"
@@ -1094,7 +1123,7 @@
             "description": "Latest is the model's latest run on this benchmark — its run id, when it\nwas recorded, its accuracy and how many items it covered — read from the\nattempts the store already holds. Null when the store holds none."
           },
           "note": {
-            "description": "Note says in a sentence what the answer means: a held measurement served\nrather than spent again, or nothing queued and why.",
+            "description": "Note says in a sentence what the answer means: a held measurement served\nrather than spent again, a dispatched Factory job, or nothing queued and why.",
             "type": "string"
           }
         },
@@ -1316,8 +1345,24 @@
             },
             "type": "array"
           },
+          "candidate_id": {
+            "description": "CandidateID optionally binds a dispatched benchmark run to a candidate digest.",
+            "type": "string"
+          },
+          "force": {
+            "description": "Force dispatches a fresh run to the configured executor even when a held\nmeasurement already exists. Ignored when no executor is configured.",
+            "type": "boolean"
+          },
           "model": {
             "description": "Model is the model to ask about, by the id its attempts are stored under.\nRequired.",
+            "type": "string"
+          },
+          "run_id": {
+            "description": "RunID optionally names the shared execution identifier to pass to the\nexecutor when dispatching a benchmark run.",
+            "type": "string"
+          },
+          "study_id": {
+            "description": "StudyID optionally binds a dispatched benchmark run to a study identifier\n(distinct from benchmark).",
             "type": "string"
           }
         },

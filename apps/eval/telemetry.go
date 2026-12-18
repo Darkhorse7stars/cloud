@@ -63,6 +63,43 @@ import (
 //     trace to a key without the store ever holding a secret.
 //   - StartTime/EndTime — the model-under-test call window; EndTime-StartTime is
 //     the trace latency the view surfaces (LatencyMs).
+// RunRef is the shared typed execution reference linking an eval trace or score
+// across the unified Hanzo Science planes (research, benchmark, eval, experiment,
+// o11y). RunID is the shared execution id; StudyID (inquiry) and BenchmarkID
+// (task) remain strictly distinct identities.
+type RunRef struct {
+	// RunID is the shared execution identifier linking every stage of a run.
+	RunID string `json:"runId,omitempty"`
+	// StudyID is the research or science study identifier this execution serves.
+	StudyID string `json:"studyId,omitempty"`
+	// BenchmarkID is the benchmark task identifier being evaluated.
+	BenchmarkID string `json:"benchmarkId,omitempty"`
+	// CandidateID is the evolution candidate digest evaluated by this run.
+	CandidateID string `json:"candidateId,omitempty"`
+	// ItemID is the dataset or benchmark item identifier.
+	ItemID string `json:"itemId,omitempty"`
+	// TraceID is the model-call trace identifier for this item execution.
+	TraceID string `json:"traceId,omitempty"`
+}
+
+func (r RunRef) normalize(runName, itemID, traceID string) RunRef {
+	if r.RunID == "" {
+		r.RunID = runName
+	}
+	if r.ItemID == "" {
+		r.ItemID = itemID
+	}
+	if r.TraceID == "" {
+		r.TraceID = traceID
+	}
+	return r
+}
+
+func (r RunRef) empty() bool {
+	return r.RunID == "" && r.StudyID == "" && r.BenchmarkID == "" &&
+		r.CandidateID == "" && r.ItemID == "" && r.TraceID == ""
+}
+
 type Trace struct {
 	ID         string
 	Org        string
@@ -76,6 +113,7 @@ type Trace struct {
 	Model      string
 	Input      string
 	Output     string
+	Ref        RunRef
 	StartTime  time.Time
 	EndTime    time.Time
 	Timestamp  time.Time
@@ -96,29 +134,39 @@ type ScoreEvent struct {
 	Value       float64
 	StringValue string
 	Comment     string
+	Ref         RunRef
 	Timestamp   time.Time
 }
 
 // ScoreFilter bounds a scores read. Org is MANDATORY (the caller passes the
 // authoritative org); the others narrow within the org. Limit is always applied.
 type ScoreFilter struct {
-	Org     string
-	Name    string
-	RunName string
-	TraceID string
-	Limit   int
+	Org         string
+	Name        string
+	RunName     string
+	TraceID     string
+	RunID       string
+	StudyID     string
+	BenchmarkID string
+	CandidateID string
+	Limit       int
 }
 
 // TraceFilter bounds a traces read. Org is MANDATORY; ProjectID/SessionID/RunName/
-// Dataset narrow WITHIN the org. ProjectID is the caller's server-minted project
-// (principal.Project), so a project-scoped caller sees only its project's traces.
+// Dataset and RunRef dimensions narrow WITHIN the org. ProjectID is the caller's
+// server-minted project (principal.Project), so a project-scoped caller sees only
+// its project's traces.
 type TraceFilter struct {
-	Org       string
-	ProjectID string
-	SessionID string
-	RunName   string
-	Dataset   string
-	Limit     int
+	Org         string
+	ProjectID   string
+	SessionID   string
+	RunName     string
+	Dataset     string
+	RunID       string
+	StudyID     string
+	BenchmarkID string
+	CandidateID string
+	Limit       int
 }
 
 // Telemetry is the append-only event store for eval traces + scores. Every
@@ -247,19 +295,28 @@ ORDER BY (org, name, run_name, ts, id)`, t.table("eval_scores")),
 		}
 	}
 	// Additive migrations: CREATE TABLE IF NOT EXISTS is a no-op on a table made
-	// before these columns, so each attribution column also needs an idempotent
-	// ADD COLUMN IF NOT EXISTS. Kept in lockstep with the DDL and the INSERT.
+	// before these columns, so each attribution and RunRef column also needs an
+	// idempotent ADD COLUMN IF NOT EXISTS. Kept in lockstep with the DDL and INSERT.
 	et := t.table("eval_traces")
+	es := t.table("eval_scores")
 	migrations := []string{
 		"ALTER TABLE " + et + " ADD COLUMN IF NOT EXISTS project LowCardinality(String)",
 		"ALTER TABLE " + et + " ADD COLUMN IF NOT EXISTS session_id String",
 		"ALTER TABLE " + et + " ADD COLUMN IF NOT EXISTS api_key_hash String",
+		"ALTER TABLE " + et + " ADD COLUMN IF NOT EXISTS run_id String",
+		"ALTER TABLE " + et + " ADD COLUMN IF NOT EXISTS study_id String",
+		"ALTER TABLE " + et + " ADD COLUMN IF NOT EXISTS benchmark_id LowCardinality(String)",
+		"ALTER TABLE " + et + " ADD COLUMN IF NOT EXISTS candidate_id String",
 		"ALTER TABLE " + et + " ADD COLUMN IF NOT EXISTS start_time DateTime64(3, 'UTC')",
 		"ALTER TABLE " + et + " ADD COLUMN IF NOT EXISTS end_time DateTime64(3, 'UTC')",
+		"ALTER TABLE " + es + " ADD COLUMN IF NOT EXISTS run_id String",
+		"ALTER TABLE " + es + " ADD COLUMN IF NOT EXISTS study_id String",
+		"ALTER TABLE " + es + " ADD COLUMN IF NOT EXISTS benchmark_id LowCardinality(String)",
+		"ALTER TABLE " + es + " ADD COLUMN IF NOT EXISTS candidate_id String",
 	}
 	for _, ddl := range migrations {
 		if err := datastore.Exec(ctx, ddl); err != nil {
-			return fmt.Errorf("evals telemetry: migrate eval_traces: %w", err)
+			return fmt.Errorf("evals telemetry: migrate eval tables: %w", err)
 		}
 	}
 	return nil
@@ -272,14 +329,16 @@ func (t *dsTelemetry) RecordTrace(ctx context.Context, tr Trace) error {
 	if tr.Timestamp.IsZero() {
 		tr.Timestamp = time.Now().UTC()
 	}
+	tr.Ref = tr.Ref.normalize(tr.RunName, tr.ItemID, tr.ID)
 	if err := t.ready(ctx); err != nil {
 		return err
 	}
 	return datastore.Exec(ctx, "INSERT INTO "+t.table("eval_traces")+
-		` (id, org, project, name, dataset, item_id, run_name, session_id, api_key_hash, model, input, output, start_time, end_time, ts)`+
-		` VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		` (id, org, project, name, dataset, item_id, run_name, session_id, api_key_hash, model, input, output, run_id, study_id, benchmark_id, candidate_id, start_time, end_time, ts)`+
+		` VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		tr.ID, tr.Org, tr.ProjectID, tr.Name, tr.Dataset, tr.ItemID, tr.RunName,
 		tr.SessionID, tr.APIKeyHash, tr.Model, tr.Input, tr.Output,
+		tr.Ref.RunID, tr.Ref.StudyID, tr.Ref.BenchmarkID, tr.Ref.CandidateID,
 		tr.StartTime.UTC(), tr.EndTime.UTC(), tr.Timestamp.UTC())
 }
 
@@ -293,14 +352,17 @@ func (t *dsTelemetry) RecordScore(ctx context.Context, sc ScoreEvent) error {
 	if sc.Timestamp.IsZero() {
 		sc.Timestamp = time.Now().UTC()
 	}
+	sc.Ref = sc.Ref.normalize(sc.RunName, sc.ItemID, sc.TraceID)
 	if err := t.ready(ctx); err != nil {
 		return err
 	}
 	return datastore.Exec(ctx, "INSERT INTO "+t.table("eval_scores")+
-		` (id, org, name, trace_id, run_name, dataset, item_id, data_type, value, string_value, comment, ts)`+
-		` VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		` (id, org, name, trace_id, run_name, dataset, item_id, data_type, value, string_value, comment, run_id, study_id, benchmark_id, candidate_id, ts)`+
+		` VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		sc.ID, sc.Org, sc.Name, sc.TraceID, sc.RunName, sc.Dataset,
-		sc.ItemID, sc.DataType, sc.Value, sc.StringValue, sc.Comment, sc.Timestamp.UTC())
+		sc.ItemID, sc.DataType, sc.Value, sc.StringValue, sc.Comment,
+		sc.Ref.RunID, sc.Ref.StudyID, sc.Ref.BenchmarkID, sc.Ref.CandidateID,
+		sc.Timestamp.UTC())
 }
 
 func (t *dsTelemetry) ListScores(ctx context.Context, f ScoreFilter) ([]ScoreEvent, error) {
@@ -312,7 +374,7 @@ func (t *dsTelemetry) ListScores(ctx context.Context, f ScoreFilter) ([]ScoreEve
 	}
 	// Org bound as a positional parameter (?) — never interpolated. Optional
 	// narrowers are likewise bound. A LIMIT is always applied.
-	q := "SELECT id, org, name, trace_id, run_name, dataset, item_id, data_type, value, string_value, comment, ts FROM " +
+	q := "SELECT id, org, name, trace_id, run_name, dataset, item_id, data_type, value, string_value, comment, run_id, study_id, benchmark_id, candidate_id, ts FROM " +
 		t.table("eval_scores") + " WHERE org = ?"
 	args := []any{f.Org}
 	if f.Name != "" {
@@ -327,6 +389,22 @@ func (t *dsTelemetry) ListScores(ctx context.Context, f ScoreFilter) ([]ScoreEve
 		q += " AND trace_id = ?"
 		args = append(args, f.TraceID)
 	}
+	if f.RunID != "" {
+		q += " AND run_id = ?"
+		args = append(args, f.RunID)
+	}
+	if f.StudyID != "" {
+		q += " AND study_id = ?"
+		args = append(args, f.StudyID)
+	}
+	if f.BenchmarkID != "" {
+		q += " AND benchmark_id = ?"
+		args = append(args, f.BenchmarkID)
+	}
+	if f.CandidateID != "" {
+		q += " AND candidate_id = ?"
+		args = append(args, f.CandidateID)
+	}
 	q += " ORDER BY ts DESC LIMIT ?"
 	args = append(args, uint64(boundedLimit(f.Limit)))
 
@@ -336,18 +414,30 @@ func (t *dsTelemetry) ListScores(ctx context.Context, f ScoreFilter) ([]ScoreEve
 	}
 	out := make([]ScoreEvent, 0, len(rows))
 	for _, r := range rows {
+		traceID := asString(r["trace_id"])
+		runName := asString(r["run_name"])
+		itemID := asString(r["item_id"])
+		ref := RunRef{
+			RunID:       asString(r["run_id"]),
+			StudyID:     asString(r["study_id"]),
+			BenchmarkID: asString(r["benchmark_id"]),
+			CandidateID: asString(r["candidate_id"]),
+			ItemID:      itemID,
+			TraceID:     traceID,
+		}.normalize(runName, itemID, traceID)
 		out = append(out, ScoreEvent{
 			ID:          asString(r["id"]),
 			Org:         asString(r["org"]),
 			Name:        asString(r["name"]),
-			TraceID:     asString(r["trace_id"]),
-			RunName:     asString(r["run_name"]),
+			TraceID:     traceID,
+			RunName:     runName,
 			Dataset:     asString(r["dataset"]),
-			ItemID:      asString(r["item_id"]),
+			ItemID:      itemID,
 			DataType:    asString(r["data_type"]),
 			Value:       asFloat(r["value"]),
 			StringValue: asString(r["string_value"]),
 			Comment:     asString(r["comment"]),
+			Ref:         ref,
 			Timestamp:   asTime(r["ts"]),
 		})
 	}
@@ -361,7 +451,7 @@ func (t *dsTelemetry) ListTraces(ctx context.Context, f TraceFilter) ([]Trace, e
 	if err := t.ready(ctx); err != nil {
 		return nil, err
 	}
-	q := "SELECT id, org, project, name, dataset, item_id, run_name, session_id, api_key_hash, model, input, output, start_time, end_time, ts FROM " +
+	q := "SELECT id, org, project, name, dataset, item_id, run_name, session_id, api_key_hash, model, input, output, run_id, study_id, benchmark_id, candidate_id, start_time, end_time, ts FROM " +
 		t.table("eval_traces") + " WHERE org = ?"
 	args := []any{f.Org}
 	if f.ProjectID != "" {
@@ -380,6 +470,22 @@ func (t *dsTelemetry) ListTraces(ctx context.Context, f TraceFilter) ([]Trace, e
 		q += " AND dataset = ?"
 		args = append(args, f.Dataset)
 	}
+	if f.RunID != "" {
+		q += " AND run_id = ?"
+		args = append(args, f.RunID)
+	}
+	if f.StudyID != "" {
+		q += " AND study_id = ?"
+		args = append(args, f.StudyID)
+	}
+	if f.BenchmarkID != "" {
+		q += " AND benchmark_id = ?"
+		args = append(args, f.BenchmarkID)
+	}
+	if f.CandidateID != "" {
+		q += " AND candidate_id = ?"
+		args = append(args, f.CandidateID)
+	}
 	q += " ORDER BY ts DESC LIMIT ?"
 	args = append(args, uint64(boundedLimit(f.Limit)))
 
@@ -389,19 +495,31 @@ func (t *dsTelemetry) ListTraces(ctx context.Context, f TraceFilter) ([]Trace, e
 	}
 	out := make([]Trace, 0, len(rows))
 	for _, r := range rows {
+		id := asString(r["id"])
+		runName := asString(r["run_name"])
+		itemID := asString(r["item_id"])
+		ref := RunRef{
+			RunID:       asString(r["run_id"]),
+			StudyID:     asString(r["study_id"]),
+			BenchmarkID: asString(r["benchmark_id"]),
+			CandidateID: asString(r["candidate_id"]),
+			ItemID:      itemID,
+			TraceID:     id,
+		}.normalize(runName, itemID, id)
 		out = append(out, Trace{
-			ID:         asString(r["id"]),
+			ID:         id,
 			Org:        asString(r["org"]),
 			ProjectID:  asString(r["project"]),
 			Name:       asString(r["name"]),
 			Dataset:    asString(r["dataset"]),
-			ItemID:     asString(r["item_id"]),
-			RunName:    asString(r["run_name"]),
+			ItemID:     itemID,
+			RunName:    runName,
 			SessionID:  asString(r["session_id"]),
 			APIKeyHash: asString(r["api_key_hash"]),
 			Model:      asString(r["model"]),
 			Input:      asString(r["input"]),
 			Output:     asString(r["output"]),
+			Ref:        ref,
 			StartTime:  asTime(r["start_time"]),
 			EndTime:    asTime(r["end_time"]),
 			Timestamp:  asTime(r["ts"]),
@@ -434,6 +552,7 @@ func (m *memTelemetry) RecordTrace(_ context.Context, tr Trace) error {
 	if tr.Timestamp.IsZero() {
 		tr.Timestamp = time.Now().UTC()
 	}
+	tr.Ref = tr.Ref.normalize(tr.RunName, tr.ItemID, tr.ID)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.traces = append(m.traces, tr)
@@ -450,6 +569,7 @@ func (m *memTelemetry) RecordScore(_ context.Context, sc ScoreEvent) error {
 	if sc.Timestamp.IsZero() {
 		sc.Timestamp = time.Now().UTC()
 	}
+	sc.Ref = sc.Ref.normalize(sc.RunName, sc.ItemID, sc.TraceID)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.scores = append(m.scores, sc)
@@ -474,6 +594,18 @@ func (m *memTelemetry) ListScores(_ context.Context, f ScoreFilter) ([]ScoreEven
 			continue
 		}
 		if f.TraceID != "" && sc.TraceID != f.TraceID {
+			continue
+		}
+		if f.RunID != "" && sc.Ref.RunID != f.RunID {
+			continue
+		}
+		if f.StudyID != "" && sc.Ref.StudyID != f.StudyID {
+			continue
+		}
+		if f.BenchmarkID != "" && sc.Ref.BenchmarkID != f.BenchmarkID {
+			continue
+		}
+		if f.CandidateID != "" && sc.Ref.CandidateID != f.CandidateID {
 			continue
 		}
 		out = append(out, sc)
@@ -503,6 +635,18 @@ func (m *memTelemetry) ListTraces(_ context.Context, f TraceFilter) ([]Trace, er
 			continue
 		}
 		if f.Dataset != "" && tr.Dataset != f.Dataset {
+			continue
+		}
+		if f.RunID != "" && tr.Ref.RunID != f.RunID {
+			continue
+		}
+		if f.StudyID != "" && tr.Ref.StudyID != f.StudyID {
+			continue
+		}
+		if f.BenchmarkID != "" && tr.Ref.BenchmarkID != f.BenchmarkID {
+			continue
+		}
+		if f.CandidateID != "" && tr.Ref.CandidateID != f.CandidateID {
 			continue
 		}
 		out = append(out, tr)

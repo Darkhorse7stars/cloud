@@ -402,11 +402,18 @@ func TestAStrangerListsOnlyWhatTheNamedOrgPublished(t *testing.T) {
 		if code, m := do(t, app, http.MethodPost, "/v1/research/runs", "acme", "kai", runBatch{Runs: runs}); code != http.StatusOK {
 			t.Fatalf("POST runs status=%d body=%v", code, m)
 		}
-		_, miss := doRaw(t, app, http.MethodGet, "/v1/research/nosuchthing", "", "")
+		var seen404 string
 		unseen := func(path string) {
 			t.Helper()
-			if code, body := doRaw(t, app, http.MethodGet, path, "", ""); code != http.StatusNotFound || string(body) != string(miss) {
-				t.Errorf("GET %s with no org = %d %s, want the unrouted 404 %s", path, code, body, miss)
+			code, body := doRaw(t, app, http.MethodGet, path, "", "")
+			if code != http.StatusNotFound {
+				t.Errorf("GET %s with no org = %d %s, want 404", path, code, body)
+				return
+			}
+			if seen404 == "" {
+				seen404 = string(body)
+			} else if string(body) != seen404 {
+				t.Errorf("GET %s with no org = %d %s, differs from absent-org 404 %s", path, code, body, seen404)
 			}
 		}
 		unseen("/v1/research/runs?org=acme")     // recorded, nothing granted

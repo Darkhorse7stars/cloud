@@ -211,6 +211,10 @@ type state struct {
 	// it lands. Nil only where the deployment disabled the trail, and then
 	// neither is written.
 	audit *audit.Recorder
+	// executor optionally dispatches unmeasured native benchmarks (or explicit
+	// force re-runs) to a Hanzo Factory runner. Nil keeps POST /v1/benchmark/runs
+	// strictly read-only.
+	executor RunExecutor
 }
 
 // Use is the subsystem entrypoint (registered in apps.go).
@@ -233,8 +237,9 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		for _, l := range carried {
 			b.Log.Info("benchmark: carried what the file store recorded", "plane", l.Plane, "rows", l.Carried, "skipped", l.Skipped)
 		}
-		b.Log.Info("benchmark arena", "prefix", "/v1/benchmark", "benchmarks", len(catalog), "audit", deps.Audit != nil)
-		return state{store: store, audit: deps.Audit}, nil
+		exec := newFactoryExecutorFromEnv()
+		b.Log.Info("benchmark arena", "prefix", "/v1/benchmark", "benchmarks", len(catalog), "audit", deps.Audit != nil, "executor", exec != nil)
+		return state{store: store, audit: deps.Audit, executor: exec}, nil
 	}, routes)
 }
 
@@ -698,10 +703,21 @@ type suite struct {
 	// Model is the model to ask about, by the id its attempts are stored under.
 	// Required.
 	Model string `json:"model"`
+	// Force dispatches a fresh run to the configured executor even when a held
+	// measurement already exists. Ignored when no executor is configured.
+	Force bool `json:"force,omitempty"`
+	// RunID optionally names the shared execution identifier to pass to the
+	// executor when dispatching a benchmark run.
+	RunID string `json:"run_id,omitempty"`
+	// StudyID optionally binds a dispatched benchmark run to a study identifier
+	// (distinct from benchmark).
+	StudyID string `json:"study_id,omitempty"`
+	// CandidateID optionally binds a dispatched benchmark run to a candidate digest.
+	CandidateID string `json:"candidate_id,omitempty"`
 }
 
 // measurement is one benchmark's answer: the measurement already held for the
-// model, or why there is none and none is coming.
+// model, a Factory dispatch receipt when an executor is wired, or why none is coming.
 type measurement struct {
 	// Benchmark is the catalog id this answer is about.
 	Benchmark string `json:"benchmark"`
@@ -713,8 +729,12 @@ type measurement struct {
 	// repository. Empty when none does, and then a measurement arrives only as a
 	// published run's items imported through POST /v1/benchmark/attempts.
 	Harness string `json:"harness,omitempty"`
+	// Dispatch holds the Factory runner acknowledgement when this request
+	// dispatched an execution. Absent when served from held attempts or when no
+	// executor is configured.
+	Dispatch *RunDispatch `json:"dispatch,omitempty"`
 	// Note says in a sentence what the answer means: a held measurement served
-	// rather than spent again, or nothing queued and why.
+	// rather than spent again, a dispatched Factory job, or nothing queued and why.
 	Note string `json:"note"`
 }
 
@@ -795,8 +815,28 @@ func (o ops) run(ctx context.Context, in *suite) (*measurements, error) {
 			m.Harness = measurer
 		}
 		switch {
-		case m.Latest != nil:
+		case m.Latest != nil && (!in.Force || o.s.State.executor == nil || !b.Native):
 			m.Note = "measured: served from the attempts already recorded, nothing spent again"
+		case b.Native && o.s.State.executor != nil:
+			runID := strings.TrimSpace(in.RunID)
+			if runID == "" {
+				runID = mintBenchmarkRunID(org, id, in.Model, time.Now())
+			}
+			disp, err := o.s.State.executor.Dispatch(ctx, RunRequest{
+				Org:         org,
+				By:          out.By,
+				Benchmark:   id,
+				Model:       in.Model,
+				Harness:     measurer,
+				RunID:       runID,
+				StudyID:     strings.TrimSpace(in.StudyID),
+				CandidateID: strings.TrimSpace(in.CandidateID),
+			})
+			if err != nil {
+				return nil, zip.Errorf(http.StatusBadGateway, "benchmark dispatch failed for %s: %v", id, err)
+			}
+			m.Dispatch = &disp
+			m.Note = "queued: dispatched to " + disp.Harness + " (job " + disp.JobID + ")"
 		case b.Native:
 			m.Note = "not measured, and nothing was queued: this arena has no executor; " + measurer + " measures this benchmark"
 		default:

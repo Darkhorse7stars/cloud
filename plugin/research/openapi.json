@@ -1764,6 +1764,130 @@
         "x-tool": true
       }
     },
+    "/v1/research/expected-runs": {
+      "get": {
+        "operationId": "get_research_expected-runs",
+        "summary": "Returns registered expected runs reconciled against the org's canonical runs, reporting which expected runs are complete, missing, partial, inconsistent, unknown, mismatched, or untagged.",
+        "description": "Returns registered expected runs reconciled against the\norg's canonical runs, reporting which expected runs are complete, missing,\npartial, inconsistent, unknown, mismatched, or untagged.",
+        "tags": [
+          "research"
+        ],
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "description": "Project narrows to one project within the org. Empty reads all projects.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "candidate",
+            "in": "query",
+            "required": false,
+            "description": "Candidate narrows to expected runs for one candidate_id (sha256:\u003chex\u003e).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "study",
+            "in": "query",
+            "required": false,
+            "description": "Study narrows to expected runs belonging to one study id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "query",
+            "required": false,
+            "description": "RunID narrows to one expected run id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/research.expectedRunsOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      },
+      "post": {
+        "operationId": "post_research_expected-runs",
+        "summary": "RegisterExpectedRuns pre-registers the runs expected to evaluate a candidate before execution begins.",
+        "description": "RegisterExpectedRuns pre-registers the runs expected to evaluate a candidate\nbefore execution begins. The promotion gate reconciles every registered\nexpected run inside the promotion transaction and fails closed whenever any\nexpected run is missing, retracted, incomplete, untagged, or mismatched.",
+        "tags": [
+          "research"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "expected_runs": [
+                  {
+                    "benchmark": "held-out",
+                    "candidate": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                    "run_id": "run-cand-1",
+                    "study": "study-1"
+                  }
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/research.expectedRunBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/research.recordBatch"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
     "/v1/research/experiments": {
       "get": {
         "operationId": "get_research_experiments",
@@ -3727,6 +3851,51 @@
             "description": "TransferRate is the fraction of improvements on source tasks that transfer\nwithout regression to out-of-distribution target tasks.",
             "format": "double",
             "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "research.ExpectedRun": {
+        "properties": {
+          "benchmark": {
+            "description": "Benchmark is the benchmark task id this planned run measures (distinct from study).",
+            "type": "string"
+          },
+          "candidate": {
+            "description": "Candidate is the candidate_id (sha256:\u003chex\u003e) this planned run evaluates.",
+            "type": "string"
+          },
+          "detail": {
+            "description": "Detail explains any mismatch or missing state when Status is not complete.",
+            "type": "string"
+          },
+          "planned_at": {
+            "description": "PlannedAt is when the expectation was registered, RFC3339 UTC.",
+            "type": "string"
+          },
+          "planned_by": {
+            "description": "PlannedBy is the validated identity that registered this expectation.",
+            "type": "string"
+          },
+          "project": {
+            "description": "Project is the server-stamped project within the org.",
+            "type": "string"
+          },
+          "revision": {
+            "description": "Revision is original, corrected, or retracted. Retracting withdraws the expectation.",
+            "type": "string"
+          },
+          "run_id": {
+            "description": "RunID is the stable run id that execution is expected to file under.",
+            "type": "string"
+          },
+          "status": {
+            "description": "Status is the derived reconciliation status on read: complete, missing,\npartial, inconsistent, unknown, mismatched, or untagged.",
+            "type": "string"
+          },
+          "study": {
+            "description": "Study is the study id this planned run belongs to (distinct from benchmark).",
+            "type": "string"
           }
         },
         "type": "object"
@@ -5703,6 +5872,50 @@
           },
           "total": {
             "description": "Total is len(data).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "research.expectedRunBatch": {
+        "properties": {
+          "expected_runs": {
+            "description": "ExpectedRuns are the runs planned for a candidate before execution starts.\nEach requires run_id, study, benchmark (distinct from study), and candidate.",
+            "items": {
+              "$ref": "#/components/schemas/research.ExpectedRun"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "research.expectedRunsOut": {
+        "properties": {
+          "complete": {
+            "description": "Complete is how many expected runs have a matching, complete canonical run.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "data": {
+            "description": "Data are the canonical expected runs with derived reconciliation status.",
+            "items": {
+              "$ref": "#/components/schemas/research.ExpectedRun"
+            },
+            "type": "array"
+          },
+          "missing": {
+            "description": "Missing is how many expected runs have no canonical run recorded yet (or were retracted).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Total is the count of matching expected runs.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "unresolved": {
+            "description": "Unresolved is how many expected runs are missing, partial, inconsistent, unknown, mismatched, or untagged.",
             "format": "int64",
             "type": "integer"
           }

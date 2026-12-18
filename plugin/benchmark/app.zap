@@ -138,8 +138,12 @@ struct putClaimsOut {
 }
 
 struct suite {
-    Benchmarks list<text> @0
-    Model      text       @8
+    Benchmarks  list<text> @0
+    Model       text       @8
+    Force       bool       @16
+    RunID       text       @24
+    StudyID     text       @32
+    CandidateID text       @40
 }
 
 interface benchmark {

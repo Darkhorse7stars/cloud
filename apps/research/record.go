@@ -822,6 +822,9 @@ func (o ops) postRuns(ctx context.Context, in *runBatch) (*recordBatch, error) {
 		if r.ID == "" || r.Benchmark == "" {
 			return nil, zip.Errorf(http.StatusUnprocessableEntity, "run needs an id and a benchmark")
 		}
+		if err := validateRunIdentitySeparation(r.Benchmark, r.Study); err != nil {
+			return nil, err
+		}
 		if r.Candidate != "" && !isArtifact(r.Candidate) {
 			return nil, zip.Errorf(http.StatusUnprocessableEntity, "run candidate is the candidate_id it evaluated, sha256:<64 lowercase hex>")
 		}

@@ -432,6 +432,8 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	g.Get("/benchmarks", o.listBenchmarks)  // list definitions (?id= ?project=)
 	g.Post("/runs", o.postRuns)             // record executions (completion derived)
 	g.Get("/runs", o.listRuns)              // list runs (?id= ?benchmark= ?system= ?study= ?completion= ?since= ?until= ?org=)
+	g.Post("/expected-runs", o.postExpectedRuns) // pre-register planned candidate runs before execution
+	g.Get("/expected-runs", o.listExpectedRuns)  // list expected runs reconciled against canonical runs
 	g.Post("/studies", o.postStudies)       // record the questions runs answer
 	g.Get("/studies", o.listStudies)        // list studies (?id= ?project=)
 	g.Post("/papers", o.postPapers)         // record writing that cites runs

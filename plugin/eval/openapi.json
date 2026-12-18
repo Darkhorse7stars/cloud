@@ -681,6 +681,42 @@
             }
           },
           {
+            "name": "runId",
+            "in": "query",
+            "required": false,
+            "description": "RunID narrows to scores linked to one shared execution run id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "studyId",
+            "in": "query",
+            "required": false,
+            "description": "StudyID narrows to scores linked to one study id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "benchmarkId",
+            "in": "query",
+            "required": false,
+            "description": "BenchmarkID narrows to scores linked to one benchmark id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "candidateId",
+            "in": "query",
+            "required": false,
+            "description": "CandidateID narrows to scores linked to one evolution candidate id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -791,6 +827,42 @@
             "in": "query",
             "required": false,
             "description": "Dataset narrows to the calls made against one dataset.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runId",
+            "in": "query",
+            "required": false,
+            "description": "RunID narrows to traces linked to one shared execution run id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "studyId",
+            "in": "query",
+            "required": false,
+            "description": "StudyID narrows to traces linked to one study id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "benchmarkId",
+            "in": "query",
+            "required": false,
+            "description": "BenchmarkID narrows to traces linked to one benchmark id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "candidateId",
+            "in": "query",
+            "required": false,
+            "description": "CandidateID narrows to traces linked to one evolution candidate id.",
             "schema": {
               "type": "string"
             }
@@ -1084,6 +1156,35 @@
             "description": "prompt plus completion",
             "format": "int64",
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "eval.RunRef": {
+        "properties": {
+          "benchmarkId": {
+            "description": "BenchmarkID is the benchmark task identifier being evaluated.",
+            "type": "string"
+          },
+          "candidateId": {
+            "description": "CandidateID is the evolution candidate digest evaluated by this run.",
+            "type": "string"
+          },
+          "itemId": {
+            "description": "ItemID is the dataset or benchmark item identifier.",
+            "type": "string"
+          },
+          "runId": {
+            "description": "RunID is the shared execution identifier linking every stage of a run.",
+            "type": "string"
+          },
+          "studyId": {
+            "description": "StudyID is the research or science study identifier this execution serves.",
+            "type": "string"
+          },
+          "traceId": {
+            "description": "TraceID is the model-call trace identifier for this item execution.",
+            "type": "string"
           }
         },
         "type": "object"
@@ -1398,6 +1499,10 @@
           "runName": {
             "description": "RunName labels the run and is generated from the clock when omitted. It\nmust match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$.",
             "type": "string"
+          },
+          "runRef": {
+            "$ref": "#/components/schemas/eval.RunRef",
+            "description": "Ref optionally binds every trace and score emitted by this run to a shared\ntyped execution reference (run_id, study_id, benchmark_id, candidate_id)."
           }
         },
         "required": [
@@ -1582,6 +1687,10 @@
             "description": "RunName attaches the score to one run.",
             "type": "string"
           },
+          "runRef": {
+            "$ref": "#/components/schemas/eval.RunRef",
+            "description": "Ref optionally attaches the shared typed execution reference (run_id, study_id,\nbenchmark_id, candidate_id, item_id, trace_id) to this score event."
+          },
           "stringValue": {
             "description": "StringValue is the label of a CATEGORICAL score, which must be one the\nrubric allows.",
             "type": "string"
@@ -1622,6 +1731,10 @@
           "runName": {
             "description": "RunName is the run this score was recorded under, when it came from one.",
             "type": "string"
+          },
+          "runRef": {
+            "$ref": "#/components/schemas/eval.RunRef",
+            "description": "Ref is the shared typed execution reference linking this score across science planes."
           },
           "stringValue": {
             "description": "StringValue is the label of a CATEGORICAL score.",
@@ -1704,6 +1817,10 @@
           "runName": {
             "description": "RunName is the run the call belongs to.",
             "type": "string"
+          },
+          "runRef": {
+            "$ref": "#/components/schemas/eval.RunRef",
+            "description": "Ref is the shared typed execution reference linking this trace across science planes."
           },
           "sessionId": {
             "description": "SessionID groups the calls of one run.",

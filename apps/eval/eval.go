@@ -365,6 +365,8 @@ type scoreView struct {
 	StringValue string `json:"stringValue,omitempty"`
 	// Comment is the grader's reasoning, truncated at 2000 characters.
 	Comment string `json:"comment,omitempty"`
+	// Ref is the shared typed execution reference linking this score across science planes.
+	Ref *RunRef `json:"runRef,omitempty"`
 	// Timestamp is when the score was recorded.
 	Timestamp string `json:"timestamp"`
 }
@@ -397,6 +399,8 @@ type traceView struct {
 	Input any `json:"input,omitempty"`
 	// Output is what it answered.
 	Output string `json:"output,omitempty"`
+	// Ref is the shared typed execution reference linking this trace across science planes.
+	Ref *RunRef `json:"runRef,omitempty"`
 	// LatencyMs is EndTime-StartTime in milliseconds, nil when the trace carries
 	// no timing (so the console renders "—", never a fabricated 0).
 	LatencyMs *float64 `json:"latencyMs,omitempty"`
@@ -853,6 +857,9 @@ type scoreReq struct {
 	StringValue string `json:"stringValue"`
 	// Comment is the grader's reasoning, truncated at 2000 characters.
 	Comment string `json:"comment"`
+	// Ref optionally attaches the shared typed execution reference (run_id, study_id,
+	// benchmark_id, candidate_id, item_id, trace_id) to this score event.
+	Ref *RunRef `json:"runRef,omitempty"`
 }
 
 // createScore files one score event for the caller's org and answers 201 with it.
@@ -919,12 +926,25 @@ func (s *service) validateScore(ctx context.Context, org, name string, body scor
 		return ScoreEvent{}, zip.ErrBadRequest("dataType must be NUMERIC, CATEGORICAL, or BOOLEAN")
 	}
 
+	var ref RunRef
+	if body.Ref != nil {
+		ref = RunRef{
+			RunID:       strings.TrimSpace(body.Ref.RunID),
+			StudyID:     strings.TrimSpace(body.Ref.StudyID),
+			BenchmarkID: strings.TrimSpace(body.Ref.BenchmarkID),
+			CandidateID: strings.TrimSpace(body.Ref.CandidateID),
+			ItemID:      strings.TrimSpace(body.Ref.ItemID),
+			TraceID:     strings.TrimSpace(body.Ref.TraceID),
+		}
+	}
 	ev := ScoreEvent{
 		Org: org, Name: name, DataType: dt,
 		TraceID: strings.TrimSpace(body.TraceID), RunName: strings.TrimSpace(body.RunName),
 		Dataset: strings.TrimSpace(body.Dataset), ItemID: strings.TrimSpace(body.ItemID),
 		Comment: text.Cut(body.Comment, maxComment),
+		Ref:     ref,
 	}
+	ev.Ref = ev.Ref.normalize(ev.RunName, ev.ItemID, ev.TraceID)
 	ev.ID = mint.ID("score")
 
 	switch dt {
@@ -972,6 +992,14 @@ type scoreFilter struct {
 	RunName string `json:"runName"`
 	// TraceID narrows to the scores on one model call.
 	TraceID string `json:"traceId"`
+	// RunID narrows to scores linked to one shared execution run id.
+	RunID string `json:"runId"`
+	// StudyID narrows to scores linked to one study id.
+	StudyID string `json:"studyId"`
+	// BenchmarkID narrows to scores linked to one benchmark id.
+	BenchmarkID string `json:"benchmarkId"`
+	// CandidateID narrows to scores linked to one evolution candidate id.
+	CandidateID string `json:"candidateId"`
 	page
 }
 
@@ -983,6 +1011,14 @@ type traceFilter struct {
 	RunName string `json:"runName"`
 	// Dataset narrows to the calls made against one dataset.
 	Dataset string `json:"datasetName"`
+	// RunID narrows to traces linked to one shared execution run id.
+	RunID string `json:"runId"`
+	// StudyID narrows to traces linked to one study id.
+	StudyID string `json:"studyId"`
+	// BenchmarkID narrows to traces linked to one benchmark id.
+	BenchmarkID string `json:"benchmarkId"`
+	// CandidateID narrows to traces linked to one evolution candidate id.
+	CandidateID string `json:"candidateId"`
 	page
 }
 
@@ -1003,11 +1039,15 @@ func (s *service) listScores(ctx context.Context, in *scoreFilter) (*scoreList, 
 		return nil, zip.Errorf(http.StatusServiceUnavailable, "evals telemetry (datastore) not configured")
 	}
 	scores, err := s.tel.ListScores(ctx, ScoreFilter{
-		Org:     org, // authoritative — never a client header
-		Name:    strings.TrimSpace(in.Name),
-		RunName: strings.TrimSpace(in.RunName),
-		TraceID: strings.TrimSpace(in.TraceID),
-		Limit:   in.rows(),
+		Org:         org, // authoritative — never a client header
+		Name:        strings.TrimSpace(in.Name),
+		RunName:     strings.TrimSpace(in.RunName),
+		TraceID:     strings.TrimSpace(in.TraceID),
+		RunID:       strings.TrimSpace(in.RunID),
+		StudyID:     strings.TrimSpace(in.StudyID),
+		BenchmarkID: strings.TrimSpace(in.BenchmarkID),
+		CandidateID: strings.TrimSpace(in.CandidateID),
+		Limit:       in.rows(),
 	})
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "list scores: %v", err)
@@ -1036,12 +1076,16 @@ func (s *service) listTraces(ctx context.Context, in *traceFilter) (*traceList, 
 		return nil, zip.Errorf(http.StatusServiceUnavailable, "evals telemetry (datastore) not configured")
 	}
 	traces, err := s.tel.ListTraces(ctx, TraceFilter{
-		Org:       org,        // authoritative
-		ProjectID: scope(ctx), // server-minted; "" for the default project (whole org)
-		SessionID: strings.TrimSpace(in.SessionID),
-		RunName:   strings.TrimSpace(in.RunName),
-		Dataset:   strings.TrimSpace(in.Dataset),
-		Limit:     in.rows(),
+		Org:         org,        // authoritative
+		ProjectID:   scope(ctx), // server-minted; "" for the default project (whole org)
+		SessionID:   strings.TrimSpace(in.SessionID),
+		RunName:     strings.TrimSpace(in.RunName),
+		Dataset:     strings.TrimSpace(in.Dataset),
+		RunID:       strings.TrimSpace(in.RunID),
+		StudyID:     strings.TrimSpace(in.StudyID),
+		BenchmarkID: strings.TrimSpace(in.BenchmarkID),
+		CandidateID: strings.TrimSpace(in.CandidateID),
+		Limit:       in.rows(),
 	})
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "list traces: %v", err)
@@ -1086,6 +1130,9 @@ type runRequest struct {
 	// itself against a default correctness criterion under the score name
 	// "llm-judge".
 	Judge *judgeSpec `json:"judge"`
+	// Ref optionally binds every trace and score emitted by this run to a shared
+	// typed execution reference (run_id, study_id, benchmark_id, candidate_id).
+	Ref *RunRef `json:"runRef,omitempty"`
 	// Authorization is the caller's own bearer, which drives the model gateway: a
 	// run happens AS YOU, never anonymously or under a service identity, and a
 	// request without one is 401 — a missing credential, not a malformed request.
@@ -1261,7 +1308,19 @@ func (s *service) runHandler(ctx context.Context, in *runRequest) (*runSummary, 
 	// Attribution threaded into every item trace: the caller's server-minted
 	// project narrows within the validated org; the credential is stored only as a
 	// non-reversible ref, never in plaintext.
-	attr := runAttribution{projectID: scope(ctx), apiKeyHash: hashCredential(authz)}
+	var baseRef RunRef
+	if in.Ref != nil {
+		baseRef = RunRef{
+			RunID:       strings.TrimSpace(in.Ref.RunID),
+			StudyID:     strings.TrimSpace(in.Ref.StudyID),
+			BenchmarkID: strings.TrimSpace(in.Ref.BenchmarkID),
+			CandidateID: strings.TrimSpace(in.Ref.CandidateID),
+		}
+	}
+	if baseRef.RunID == "" {
+		baseRef.RunID = runName
+	}
+	attr := runAttribution{projectID: scope(ctx), apiKeyHash: hashCredential(authz), ref: baseRef}
 
 	summary := runSummary{Dataset: in.Dataset, Model: in.Model, JudgeModel: judge.Model, RunName: runName, Items: len(items)}
 	var sum float64
@@ -1301,6 +1360,7 @@ func (s *service) runHandler(ctx context.Context, in *runRequest) (*runSummary, 
 type runAttribution struct {
 	projectID  string
 	apiKeyHash string
+	ref        RunRef
 }
 
 // runItem is the single per-item client, run synchronously via the pluggable
@@ -1323,12 +1383,18 @@ func (s *service) runItem(ctx context.Context, org, authz, runName, model string
 
 	traceID := genUUID()
 	res.TraceID = traceID
+	itemRef := attr.ref
+	itemRef.ItemID = it.ID
+	itemRef.TraceID = traceID
+	if itemRef.RunID == "" {
+		itemRef.RunID = runName
+	}
 	if s.tel != nil {
 		if err := s.tel.RecordTrace(ctx, Trace{
 			ID: traceID, Org: org, ProjectID: attr.projectID, Name: "eval:" + runName,
 			Dataset: it.Dataset, ItemID: it.ID, RunName: runName,
 			SessionID: runName, APIKeyHash: attr.apiKeyHash, Model: model,
-			Input: it.Input, Output: output, StartTime: start, EndTime: end,
+			Input: it.Input, Output: output, Ref: itemRef, StartTime: start, EndTime: end,
 			Timestamp: start,
 		}); err != nil {
 			res.Error = "trace: " + err.Error()
@@ -1346,7 +1412,7 @@ func (s *service) runItem(ctx context.Context, org, authz, runName, model string
 		if err := s.tel.RecordScore(ctx, ScoreEvent{
 			ID: mint.ID("score"), Org: org, Name: judge.Name, TraceID: traceID, RunName: runName,
 			Dataset: it.Dataset, ItemID: it.ID, DataType: "NUMERIC", Value: score,
-			Comment: text.Cut(reasoning, maxComment), Timestamp: time.Now().UTC(),
+			Comment: text.Cut(reasoning, maxComment), Ref: itemRef, Timestamp: time.Now().UTC(),
 		}); err != nil {
 			res.Error = "score: " + err.Error()
 			return res
@@ -1415,11 +1481,16 @@ func toScoreConfigView(c ScoreConfig) scoreConfigView {
 }
 
 func toScoreView(sc ScoreEvent) scoreView {
-	return scoreView{
+	v := scoreView{
 		ID: sc.ID, Name: sc.Name, TraceID: sc.TraceID, RunName: sc.RunName, DataType: sc.DataType,
 		Value: sc.Value, StringValue: sc.StringValue, Comment: sc.Comment,
 		Timestamp: sc.Timestamp.UTC().Format(time.RFC3339),
 	}
+	if !sc.Ref.empty() {
+		ref := sc.Ref
+		v.Ref = &ref
+	}
+	return v
 }
 
 func toTraceView(tr Trace) traceView {
@@ -1429,6 +1500,10 @@ func toTraceView(tr Trace) traceView {
 		Model: tr.Model, Input: decodeAny(tr.Input), Output: tr.Output,
 		APIKeyHash: tr.APIKeyHash,
 		Timestamp:  tr.Timestamp.UTC().Format(time.RFC3339),
+	}
+	if !tr.Ref.empty() {
+		ref := tr.Ref
+		v.Ref = &ref
 	}
 	if !tr.StartTime.IsZero() {
 		v.StartTime = tr.StartTime.UTC().Format(time.RFC3339)

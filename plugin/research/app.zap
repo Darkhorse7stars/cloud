@@ -134,7 +134,7 @@ struct IngestRequest {
     Attempts    list<bytes> @8
 }
 
-struct Or_github_com_hanzoai_cloud_apps_research_runsOut_github_com_hanzoai_cloud_apps_research_runsSummary_ {
+struct Or_hanzo_ai_cloud_apps_research_runsOut_hanzo_ai_cloud_apps_research_runsSummary_ {
     A bytes @0
     B bytes @8
 }
@@ -379,6 +379,25 @@ struct evidenceIn {
 struct evidenceOut {
     Data  list<bytes> @0
     Total i64         @8
+}
+
+struct expectedRunBatch {
+    ExpectedRuns list<bytes> @0
+}
+
+struct expectedRunsIn {
+    Project   text @0
+    Candidate text @8
+    Study     text @16
+    RunID     text @24
+}
+
+struct expectedRunsOut {
+    Data       list<bytes> @0
+    Total      i64         @8
+    Complete   i64         @16
+    Missing    i64         @24
+    Unresolved i64         @32
 }
 
 struct experimentVersionsOut {
@@ -633,6 +652,10 @@ interface research {
     # decision names a uri without a version unless its DDT record gives one, so it
     # is never stale by hash; its evaluations are.
     get_research_evidence_dependents(req: dependentsIn) returns (rep: dependentsOut)
+    # Returns registered expected runs reconciled against the
+    # org's canonical runs, reporting which expected runs are complete, missing,
+    # partial, inconsistent, unknown, mismatched, or untagged.
+    get_research_expected_runs(req: expectedRunsIn) returns (rep: expectedRunsOut)
     # Returns the caller org's CANONICAL experiments — the deterministic
     # deduped view over the versioned history. With no ?project= it reads the org's
     # whole set across projects (the ops board's cross-project view, since a project is
@@ -697,7 +720,7 @@ interface research {
     # enso.* benchmark's runs without notes, and no run of the base models those
     # families and Kai are built from; its `key` is derived over what it serves. The
     # org's own read is the full record.
-    get_research_runs(req: runsIn) returns (rep: Or_github_com_hanzoai_cloud_apps_research_runsOut_github_com_hanzoai_cloud_apps_research_runsSummary_)
+    get_research_runs(req: runsIn) returns (rep: Or_hanzo_ai_cloud_apps_research_runsOut_hanzo_ai_cloud_apps_research_runsSummary_)
     # Returns the HIP-1400 component conformance manifest for
     # the research, evolution, evidence, and XP plane.
     get_research_standard() returns (rep: StandardManifest)
@@ -843,6 +866,11 @@ interface research {
     # changed publishes, together, one research.reconsider. The answer is the
     # records filed, without content.
     post_research_evidence_sysml(req: sysmlIn) returns (rep: evidenceOut)
+    # RegisterExpectedRuns pre-registers the runs expected to evaluate a candidate
+    # before execution begins. The promotion gate reconciles every registered
+    # expected run inside the promotion transaction and fails closed whenever any
+    # expected run is missing, retracted, incomplete, untagged, or mismatched.
+    post_research_expected_runs(req: expectedRunBatch) returns (rep: recordBatch)
     # Appends one batch of experiment and attempt versions to the
     # caller org's evidence store, idempotently by content, then rolls it up to the
     # analytics plane best-effort. The project is the SERVER's value and visibility is
@@ -892,12 +920,12 @@ interface research {
 }
 
 # ---------------------------------------------------------------------
-# 50 op(s) here. What follows is what this schema does not carry.
+# 52 op(s) here. What follows is what this schema does not carry.
 #
 # blocked (1) — the op is absent; the field has no wire form:
 #   get_research_xp  xpOut.Balances  []research.XPBalance  (no wire form)
 #
-# opaque (52) — crosses, arrives without its name:
+# opaque (54) — crosses, arrives without its name:
 #   Comparison.A  research.Run
 #   Comparison.B  research.Run
 #   Comparison.Config  research.Difference (list element)
@@ -916,8 +944,8 @@ interface research {
 #   HypothesisRecord.Budget  research.HypothesisBudget
 #   IngestRequest.Attempts  research.Attempt (list element)
 #   IngestRequest.Experiments  research.Experiment (list element)
-#   Or_github_com_hanzoai_cloud_apps_research_runsOut_github_com_hanzoai_cloud_apps_research_runsSummary_.A  research.runsOut
-#   Or_github_com_hanzoai_cloud_apps_research_runsOut_github_com_hanzoai_cloud_apps_research_runsSummary_.B  research.runsSummary
+#   Or_hanzo_ai_cloud_apps_research_runsOut_hanzo_ai_cloud_apps_research_runsSummary_.A  research.runsOut
+#   Or_hanzo_ai_cloud_apps_research_runsOut_hanzo_ai_cloud_apps_research_runsSummary_.B  research.runsSummary
 #   ResearchClaim.Contributors  research.AttributionShare (list element)
 #   ResearchClaim.CounterEvidence  research.CounterEvidence
 #   ResearchClaim.Replications  research.ClaimReplication (list element)
@@ -937,6 +965,8 @@ interface research {
 #   dependentsOut.Evaluations  research.Dependent (list element)
 #   evaluationsOut.Data  research.Evaluation (list element)
 #   evidenceOut.Data  research.Evidence (list element)
+#   expectedRunBatch.ExpectedRuns  research.ExpectedRun (list element)
+#   expectedRunsOut.Data  research.ExpectedRun (list element)
 #   experimentVersionsOut.Versions  research.ExperimentVersion (list element)
 #   experimentsOut.Data  research.Experiment (list element)
 #   hypothesesOut.Data  research.HypothesisRecord (list element)
@@ -950,3 +980,7 @@ interface research {
 #   runBatch.Runs  research.Run (list element)
 #   studiesOut.Data  research.Study (list element)
 #   studyBatch.Studies  research.Study (list element)
+#
+# renamed (2) — spelled differently here than on every other surface:
+#   get_research_expected-runs  ->  get_research_expected_runs
+#   post_research_expected-runs  ->  post_research_expected_runs
