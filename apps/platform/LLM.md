@@ -124,45 +124,38 @@ Two things this cost that are worth knowing before the next conversion:
   read identity straight off the `*zip.Ctx` and broke the moment they read it off a
   context — 403 to a genuine admin, in tests only.
 
-## A forge runner's registration never reaches its job
+## A forge runner is its org's, and its job cannot read the credential
 
-A forge runner registers with its owner's token (`forge.Client.RunnerToken`, `POST
-/orgs/{owner}/actions/runners/registration-token`), never the site's: the runner takes only that
-owner's jobs. The token is a credential for the owner's whole pool, so the pod splits in two: the init container `register` reads the token from the Job's Secret,
-registers an ephemeral runner and writes `.runner` to an emptyDir at `/data`; the runner container
-runs `git-runner daemon --once` from that file (`daemonScript`, with the 10-minute idle exit) and
-carries no registration in its environment, which a job's steps can read. The daemon declares
-before it asks for work; a declare that never left the pod ends it, and the script runs it again
-as register is run (below), matching only the line the daemon ends on (`fail to invoke Declare`):
-git-runner's own warning of a declare it tries again names the same failure, and a daemon that
-declared, ran and died is not run again. Once every runner image is 9.1.2 the script's retry can
-go. git-runner itself sends such a declare again from hanzoai/git-runner#1
-on (typed: `*net.DNSError`, a dial `*net.OpError`); the runner image carries it once hanzoai/ci
-`runner/Dockerfile` `GIT_RUNNER_REV` names that merge (`runner/VERSION` 9.1.2) and universe's
-`RUNNER_IMAGE` pins that image. The queue asks each
-owner's token once a pass. GitHub runners are unchanged: a just-in-time configuration is single-use.
+A forge runner holds no registration token and no ServiceAccount token. It is the org's: `launch`
+reads the runner credential the org's owner sealed in KMS at `orgs/<org>/forge/runner/credential`
+(`runnerCredential`, acting for that org), and starts no pod, makes no Job and no Secret when the org
+has none (`errNoRunnerCredential`). There is no platform pool to fall back to.
 
-Each Job's registration Secret is its own: named for the Job with a random part
-(`registrationName`), created after it with the Job as owner, so the garbage collector deletes it
-with the Job and a former Job's Secret of the same runner name is never read or touched. Both
-containers run in `/data` (`workingDir`), whatever the image's WORKDIR. The register container's
-resources go through the LimitRange as a runner's do (`registerShape`: its min raises both, its max
-holds the limits, its ratio raises the requests). The register step (`registerScript`) sends a
-register again only when it never left the pod (`unsent`): zip's transport failure, `zip: call
-<op> at <host>: `, on `lookup ` (DNS), `error when dialing ` or `dial tcp` — six tries, 2 to 10 s
-apart. Any answer the forge gave, and a reply that never came after the request was sent (`error
-when reading response headers: read tcp ...`), fails at once: the forge may have registered it. The
-register container gets the daemon's `RUNNER_FETCH_TIMEOUT`, so a slow answer is waited for rather
-than given up on. The script prints the token nowhere. A 401 on
-the token ask is `forge.ErrCredentialRejected` and drops the cached forge credential, as a 401 on
-the queue read does; the pass stops there. The forge answers the
-owner's latest active token; it has no call that retires one, so the token is not rotated per
-runner. The token is asked by platform (queue pass, forge webhook), never from the pod: a refusal
-is one Error line naming the route and status, and no Job is made.
+The pod is two containers (`broker.go`). The broker, a native sidecar (an init container that restarts
+always) running `git-runner broker`, is the only one that mounts the credential, read-only, from a
+Secret of the Job's own (named for the Job with a random part, `registrationName`, created after it
+with the Job as owner, so the garbage collector deletes it with the Job). The runner container, where a
+job's steps run, mounts nothing and carries no credential: it reaches the broker on the pod's loopback
+(`HANZO_RUNNER_BROKER`), which forwards each call of the runner protocol, forces the one registration
+to be ephemeral and for this job, and passes on nothing else. The registered name is the Job's name and
+a random suffix (`runnerName`), so a name read off the queue is not one a stranger can ask the forge for
+first. The broker's requests and limits go through the LimitRange as a runner's do (`brokerShape`: its
+min raises both, its max holds the limits, its ratio raises the requests). The Job carries
+`hanzo.ai/billed-org` and `hanzo.ai/job`, and its pod `hanzo.ai/org`.
 
-Next step, not built: cloud registers the runner itself and hands the pod only the single-use
-`.runner` credential, and the forge gains a route that resets an owner's token. Until then the
-owner token reaches the register init container's environment and is never rotated.
+A launch starts only for an org and namespace pair the forge holds (`runnerPaired`). The pairs are
+`CLOUD_FORGE_RUNNER_PAIRS`, `<iam org>:<namespace>` separated by commas, read from the file universe
+keeps (`charts/app/files/hanzo/forge-runner-pairs`), a subset of the forge's own `[iam] ORGS` pairs. Any
+other pair, and an empty list, is refused with `cloud.ErrRunnerRefused` before a pod, a Secret or a KMS
+read, and logged once per pair (`firstRefusal`). The platform op answers it 422; `cloud.OnWorkflowJob`
+restores the error from the 422, and the forge webhook answers 200 `ignored`, since nothing starts the
+job later and a delivery sent again is refused again. A repository or owner named `.` or `..` is no
+coordinate (`safeSegment`).
+
+The forge's queue is not drained here: listing every job waiting across the forge is a SuperAdmin's
+call and no service is one. A forge job starts its runner when its delivery arrives; one a full cluster
+defers (429, the webhook's 202) stays queued until the forge sends the delivery again. GitHub runners are
+unchanged: a just-in-time configuration is single-use, and the queue loop redelivers and reconciles them.
 
 ## A queued GitHub job is counted against the runners that will take it
 
@@ -233,8 +226,8 @@ admits, even where `CLOUD_REPLICAS`/`CLOUD_PEERS` under-declare the writers. Ano
 refuses with `errElsewhere` (an `errTooManyRunners`) and marks the org waiting; the holder asks
 the lease again (`Hold`) right before it creates the Job, so a process that stalled since it read
 the cluster creates nothing after a takeover. The job stays
-queued, and the holder's queue loop starts it — a forge job within a tick, a GitHub job at the next
-reconcile (5 minutes). A launch whose context ends after its Job is made deletes the Job on a
+queued, and starts once room frees: a GitHub job by the holder's queue loop at the next reconcile
+(5 minutes), a forge job by its delivery sent again. A launch whose context ends after its Job is made deletes the Job on a
 context of its own (`cleanupTimeout`).
 
 - **Size** (`size`). A workload is a pool, `<provider>/<owner>/<labels, sorted>` per architecture:
@@ -300,20 +293,15 @@ context of its own (`cleanupTimeout`).
   architecture, `contends`, KV set `platform:rivals`; a wait ends only by age, since a runner of
   the provider admitted says nothing of its other jobs and holds the quota itself while it runs, and
   each admission marks the wait again on any architecture, so a burst served one job at a time
-  never outlives its one refusal; a full pass, and a pass whose forge runners took the room before GitHub's queue was asked, stop
+  never outlives its one refusal; a full pass stops
   the waits' age and mark them again, `ledger.renew`, so a wait outlives the lease moving; full
   passes renew the orgs' waits the same way; with no other provider the forge takes what the quota
-  and the nodes hold. Two gaps stand: the forge's queue is asked before GitHub's, as on main, so
-  while the forge's oldest pool is amd64 it takes van's room first and GitHub's amd64 jobs wait
-  behind it (asking GitHub first while a GitHub wait lives, or halving the waited architecture's
-  node room, would close it); and where a lane's node room is less than the forge's half (van),
-  the forge fills it without reaching its half, GitHub is not asked, and its wait, renewed each
-  such pass, stays alive for as long as that lasts), or when one org's runners with this one would hold more than half of any
+  and the nodes hold), or when one org's runners with this one would hold more than half of any
   quota's pods, requests or limits, or of the memory the nodes have for microVMs (`vmRoom`), or
   when deploy runners with this one would hold more than half of any quota. Fairness between orgs
   is a contention rule, not a cap: the org half applies only while another org holds a runner or
   waits for room on nodes of this runner's architecture (`demand`: a launch in flight, a refusal
-  not served since, a forge job held behind its lane or pool), and only to an org that holds a runner, so
+  not served since), and only to an org that holds a runner, so
   an org alone takes what the quota and the nodes hold and an org's first runner is never refused
   by its share (`quota.half` likewise never refuses a group's first: forge, deploy, org). A wait
   is per architecture: one refused only for its nodes' room (`errLane`) or by a replica without
@@ -332,25 +320,9 @@ context of its own (`cleanupTimeout`).
   org's share and is no org's demand. An apiserver "exceeded quota" is the same refusal; so is no node of the job's
   architecture (`errNoNode`). A workload whose peak is at or above the most memory every node of its
   kind gives one runner beside its other pods (`van: no room above its largest peak: 21248Mi needed,
-  18899Mi at most`) is `errOutgrown`: no runner finishing admits it, so it holds no lane, its job
-  stays queued, and the queue says why once an hour per job with what an operator can change. All
-  three are `cloud.ErrRunnerCapacity`, which the job op answers 429. A forge job whose runner Job is
-  made and not finished is not asked again while it registers, so its own runner holds no lane. The
-  queue holds back the refused pool (`workload`: owner and labels, whose jobs are sized alike) for a
-  room, quota or forge-half refusal, so a heavy job at the head of a lane holds back only its own
-  pool and a smaller job behind it still takes the room — for `patience` (3) passes in a row; from
-  then the job holds its lane as long as it is refused, so the room it needs gathers as the lane's
-  runners finish, and at `starved` (20) passes it is warned of once an hour; the refused (arch,
-  accelerator) lane for a refusal no size changes (`errNoNode`, `errElsewhere`); and only the refused share in that lane —
-  that org's jobs, or the deploy runners' — for an org-half or deploy-half refusal (`errShare`), so
-  another org's job in the lane still takes the room and the org's job in another lane is still
-  asked. A pass reads the cluster once for its launches and again only after a Job is made
-  (`readView`, `state.made`): a refusal changes nothing; a pod a build or deploy places within the
-  pass can strand a runner placed on that read, which `reapStranded` deletes to place again. After
-  a lane hold gathers room, the forge may hand the runner an older job of the same owner its labels
-  cover (its pool's, or a job asking no labels), so the held job's count restarts: the wait is
-  bounded by the forge's oldest-first order, not starved. It logs
-  why once per refusal, each node's reason and each quota's with what was asked and what is free
+  18899Mi at most`) is `errOutgrown`: no runner finishing admits it, so its job stays queued and the
+  refusal says what an operator can change. All three are `cloud.ErrRunnerCapacity`, which the job op
+  answers 429. A refusal says why, each node's reason and each quota's with what was asked and what is free
   (`van: no room for memory: 14Gi asked, 5885Mi free`), and asks providers for `view.room`
   runners: how many of the least size (1.5 cores, `floorMem`) the nodes and the quotas' pods,
   requests and limits all hold. A pass with room for none reads no queue and logs `runner queue: no
@@ -375,9 +347,6 @@ context of its own (`cleanupTimeout`).
   Job is made by `launch` under admission, and a Job whose pod does not exist yet is charged to the
   quota, so no delivery makes a Job whose pod the quota would refuse
   (`TestGitHubDeliveriesMakeNoJobPastTheQuota`).
-- **Forge queue order** (`fairOrder`). One pool at a time: each pool's oldest job, then each one's
-  next. The forge decides which of a pool's jobs a runner takes, so the order shares runners between
-  pools, not repositories.
 
 Knobs are platform switches on admin.hanzo.ai's board (`flagsplane`); a value out of range is its seed.
 

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/coord/coordtest"
@@ -405,18 +404,16 @@ func TestARollingUpdateAdmitsOnOneProcess(t *testing.T) {
 	}
 }
 
-// A forge runner's two containers run in the state directory the register
-// container writes .runner to, whatever the image's WORKDIR; and the register
-// container's shape meets the LimitRange's maxLimitRequestRatio as the runner's
-// does, or the pod is refused while GitHub's start.
-func TestTheRegisterContainerMeetsTheNamespace(t *testing.T) {
+// A forge runner's broker meets the LimitRange's maxLimitRequestRatio as the
+// runner's container does, or the pod is refused while GitHub's start.
+func TestTheBrokerMeetsTheNamespace(t *testing.T) {
 	lr := liveLimits()
 	limits, _, _ := unstructured.NestedSlice(lr.Object, "spec", "limits")
 	limits[0].(map[string]any)["maxLimitRequestRatio"] = map[string]any{"cpu": "4", "memory": "2"}
 	_ = unstructured.SetNestedSlice(lr.Object, limits, "spec", "limits")
 	t.Setenv(runnerRuntimeEnv, "")
 	s := clusterService(t, nil, append(lanNodes(), liveQuota(), lr, kataClass())...)
-	name, err := launch(s, context.Background(), cloud.JobEvent{Provider: "forge", Org: "hanzo", Repo: "hanzoai/cli", ID: 9, Token: "reg",
+	name, err := launch(s, context.Background(), cloud.JobEvent{Provider: "forge", Org: "hanzo", Repo: "hanzoai/cli", ID: 9,
 		URL: "https://git.hanzo.ai", Labels: []string{"linux-amd64"}})
 	if err != nil {
 		t.Fatal(err)
@@ -430,9 +427,6 @@ func TestTheRegisterContainerMeetsTheNamespace(t *testing.T) {
 		cs, _, _ := unstructured.NestedSlice(spec, key)
 		for _, c := range cs {
 			m := c.(map[string]any)
-			if m["workingDir"] != runnerState {
-				t.Errorf("%s %v runs in %v, want %s", key, m["name"], m["workingDir"], runnerState)
-			}
 			l, _, _ := unstructured.NestedMap(m, "resources", "limits")
 			r, _, _ := unstructured.NestedMap(m, "resources", "requests")
 			lim, req := read(l, 0), read(r, 0)
@@ -702,29 +696,5 @@ func TestARivalWaitsOnlyForRoomAndEndsOnlyByAge(t *testing.T) {
 		if !s.State.rivals.waiting(time.Now())[waiter{"github", "amd64"}] {
 			t.Fatalf("GitHub's amd64 runner admitted ended GitHub's wait on amd64: %v", s.State.rivals.waiting(time.Now()))
 		}
-	}
-}
-
-// A pass whose forge runners take the room before GitHub's queue is asked
-// offered GitHub's waits none: they keep their age and are marked again in the
-// KV for the next lease holder, as a full pass's are.
-func TestAForgeThatTakesTheRoomKeepsGitHubWaiting(t *testing.T) {
-	t.Setenv("GITHUB_APP_ID", "")
-	t.Setenv("GITHUB_APP_PRIVATE_KEY", "")
-	s := quotaService(t, runnerQuota(map[string]any{"pods": "1"}))
-	s.Coord = coord.NewMemory().Pod("cloud-0")
-	ctx := context.Background()
-	t.Cleanup(func() { s.Coord.Close(ctx) })
-	fc := queueForge(t, [][3]string{{"hanzoai", "cli", "linux-amd64"}})
-	dial := forgeDial
-	forgeDial = func(context.Context) (*forge.Client, error) { return fc, nil }
-	t.Cleanup(func() { forgeDial = dial })
-	s.State.rivals.wait("github", "arm64", time.Now()) // heard from no KV: GitHub waits for dgx
-	drain(s, ctx, false)
-	if _, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(ctx, "runner-factory-cli-10", metav1.GetOptions{}); err != nil {
-		t.Fatalf("the forge's amd64 job, the one pod the quota holds, got no runner: %v", err)
-	}
-	if marked := s.Coord.Marked(ctx, rivalMarks, demandWindow); marked["arm64/github"].IsZero() {
-		t.Fatalf("after the forge took the room GitHub's wait is not marked for the next holder: %v", marked)
 	}
 }

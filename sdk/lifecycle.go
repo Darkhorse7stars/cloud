@@ -179,9 +179,15 @@ func OnServiceRelease(ctx context.Context, ev ServiceReleaseEvent) error {
 // errors.Is rather than reading a message.
 var ErrRunnerCapacity = errors.New("no runner slot is free; the job stays queued")
 
+// ErrRunnerRefused is a runner launch refused for good: the job's namespace is paired with no org whose
+// runner the forge accepts. Unlike [ErrRunnerCapacity] nothing starts it later, so a receiver answers the
+// delivery as handled. platform's refusal wraps it, and [OnWorkflowJob] restores it from the plane's 422.
+var ErrRunnerRefused = errors.New("no runner is started for this job")
+
 // JobEvent is one workflow job a provider queued, with what a runner needs to
-// register for it. Provider is forge or github; Token is the forge's registration
-// token or GitHub's just-in-time configuration; URL is the forge, when it is one.
+// register for it. Provider is forge or github; Token is GitHub's just-in-time
+// configuration, and a forge job carries none (its runner is its org's); URL is
+// the forge, when it is one.
 // Try is 0 for the runner a delivery starts, and n for the nth the queue loop
 // starts for the same job after the earlier ones were taken by other jobs.
 type JobEvent struct {
@@ -306,10 +312,13 @@ func OnWorkflowJob(ctx context.Context, ev JobEvent) (string, error) {
 	}
 	job, err := f(ctx, ev)
 	if err != nil {
-		// The platform op answers 429 for exactly one refusal, a full cluster.
+		// The platform op answers 429 for a full cluster and 422 for a pair the forge does not hold.
 		var he *zip.HTTPError
 		if errors.As(err, &he) && he.Status == http.StatusTooManyRequests {
 			return "", fmt.Errorf("%w: %v", ErrRunnerCapacity, err)
+		}
+		if errors.As(err, &he) && he.Status == http.StatusUnprocessableEntity {
+			return "", fmt.Errorf("%w: %v", ErrRunnerRefused, err)
 		}
 		return "", err
 	}

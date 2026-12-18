@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,13 +25,14 @@ import (
 // The forge and GitHub each say when a job is queued, and that one delivery
 // becomes one Job here: a runner that registers for that job, takes it, and
 // exits. Capacity is therefore the cluster's, not a fixed pool's, and an idle
-// fleet costs nothing. A delivery that starts no runner is picked up by the
-// queue loop (queue.go).
+// fleet costs nothing. A GitHub delivery that starts no runner is picked up by
+// the queue loop (queue.go).
 //
-// Platform holds the cluster and nothing about either provider. What a runner
-// needs to register is minted by the receiver that verified the delivery — the
-// forge's registration token by integrations, GitHub's just-in-time
-// configuration likewise — and arrives here as a value in the event.
+// Platform holds the cluster and nothing about either provider. GitHub's
+// just-in-time configuration is minted by the receiver that verified the
+// delivery and arrives here as a value in the event. A forge runner is its
+// org's: it registers with the runner credential held for the org the job bills
+// to (broker.go), and no event carries one.
 
 const (
 	// runnerImageEnv names the runner image: act_runner and GitHub's runner on
@@ -88,6 +90,11 @@ const (
 // onto the object alphabet — mapping rather than refusing, because the name is an
 // ADDRESS this code chooses, and the job id that follows keeps it unique.
 var safeLabel = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// safeSegment is a name that is one segment of a path: a label that is neither `.` nor `..`. An org
+// is a segment of the path its runner credential is read from, and a repository of the Job's, so a
+// name that climbs out of its segment is refused where it is read.
+func safeSegment(s string) bool { return safeLabel.MatchString(s) && s != "." && s != ".." }
 
 // runnerNode is the architecture a job's labels name, linux-amd64 or
 // linux-arm64. A job that names none runs on either node. macOS and Windows
@@ -161,9 +168,14 @@ func exposeJob() {
 			})
 			if err != nil {
 				// A full cluster, or one with no node of the job's architecture, is
-				// 429; the queue loop starts the job once a node has room for it.
+				// 429; a GitHub job is started by the queue loop once a node has room for
+				// it, a forge job by its delivery sent again.
 				if errors.Is(err, cloud.ErrRunnerCapacity) {
 					return nil, zip.Errorf(429, "platform job: %v", err)
+				}
+				// A job the forge pairs no runner for is not started now or later: 422.
+				if errors.Is(err, cloud.ErrRunnerRefused) {
+					return nil, zip.Errorf(422, "platform job: %v", err)
 				}
 				return nil, err
 			}
@@ -185,138 +197,15 @@ func runnerRuntimeClass(ctx context.Context, k *k8sClient) (string, error) {
 // The registration is a credential: whoever holds it can register a runner and
 // take the owner's jobs. So it rides a Secret named for the Job and owned by it —
 // garbage-collected with the Job — and the pod reads it by reference. Nothing in
-// the Job object carries it, so `get job` shows no credential.
+// the Job object carries it, so `get job` shows no credential. A forge runner's
+// is the org's runner credential, which only the pod's broker mounts (broker.go).
 func registration(name, secret string) map[string]any {
 	return map[string]any{"name": name, "valueFrom": map[string]any{
 		"secretKeyRef": map[string]any{"name": secret, "key": "token"},
 	}}
 }
 
-// runnerState is where a forge runner's state file (.runner) lives between its
-// two containers: the image's working directory, an emptyDir only the pod holds.
-// The state file is the runner's own credential, good for the one task an
-// ephemeral runner takes, not the registration.
-const runnerState = "/data"
-
-// unsent is a shell case pattern matching what git-runner prints when its call
-// of op failed before it left the pod: msg, when given, then zip's transport
-// failure, "zip: call <op> at <host>: ", on a name that did not resolve
-// ("lookup") or a connection that was never made ("error when dialing", "dial
-// tcp"). An answer the forge gave, or one that never came after the request was
-// sent ("error when reading response headers: read tcp ...: i/o timeout"), does
-// not match: the forge may have acted on that request, so it is not sent again.
-func unsent(msg, op string) string {
-	at := `*"zip: call ` + op + ` at "*": `
-	if msg != "" {
-		at = `*"` + msg + `"` + at
-	}
-	return at + `lookup "* | ` + at + `error when dialing "* | ` + at + `dial tcp"*`
-}
-
-// registerScript registers a forge runner for one job, as an ephemeral runner,
-// and leaves its state file in runnerState. It runs at the pod's first moment,
-// when a microVM's network may not answer yet, and the pod is never restarted:
-// so a register that never left the pod (unsent) is sent again, six times in
-// all, 2, 4, 6, 8 and 10 s apart. Anything else fails at once. What register
-// prints is printed as it is; the script prints the token nowhere.
-var registerScript = `try=1
-while :; do
-  if out=$(git-runner register --no-interactive --ephemeral --instance "$GIT_RUNNER_URL" --token "$GIT_RUNNER_TOKEN" --name "$RUNNER_NAME" --labels "$RUNNER_LABELS" 2>&1); then
-    printf '%s\n' "$out"
-    exit 0
-  fi
-  printf '%s\n' "$out" >&2
-  case $out in
-  ` + unsent("", "post_runner_register") + `) ;;
-  *) exit 1 ;;
-  esac
-  [ "$try" -lt 6 ] || exit 1
-  printf 'register: the forge was not reached (try %d of 6); again in %ds\n' "$try" $((2 * try)) >&2
-  sleep $((2 * try))
-  try=$((try + 1))
-done`
-
-// daemonScript runs a registered forge runner for its one job. The daemon first
-// declares the runner to the forge, and a declare that never left the pod
-// (unsent) ends it before it asks for work: the daemon is run again, as register
-// is, six times in all, 2, 4, 6, 8 and 10 s apart. What it prints passes through
-// a reader that notes the line the daemon ends on, "fail to invoke Declare" with
-// such a failure; a line git-runner prints as it tries a declare again itself
-// is not that, so a daemon that declared, ran and then died is not run again. A
-// job runs as the daemon's children, so ten minutes with none is a runner with
-// nothing left to do — the job went to another runner, or its task ended and the
-// forge dropped the ephemeral registration — and it exits rather than poll until
-// the deadline.
-var daemonScript = `dir=$(mktemp -d) && mkfifo "$dir/out" || exit 1
-trap 'rm -rf "$dir"' EXIT
-try=1
-while :; do
-  rm -f "$dir/unsent"
-  ( while IFS= read -r line || [ -n "$line" ]; do
-      printf '%s\n' "$line"
-      case $line in
-      ` + unsent("fail to invoke Declare", "post_runner_declare") + `) : > "$dir/unsent" ;;
-      esac
-    done < "$dir/out" ) &
-  reader=$!
-  git-runner daemon --once > "$dir/out" 2>&1 &
-  daemon=$!
-  ( idle=0
-    while kill -0 "$daemon" 2>/dev/null; do
-      sleep 30
-      if pgrep -P "$daemon" >/dev/null 2>&1; then idle=0; else idle=$((idle + 30)); fi
-      [ "$idle" -lt 600 ] || kill "$daemon"
-    done
-  ) >/dev/null 2>&1 &
-  wait "$daemon"
-  rc=$?
-  [ "$rc" -ne 0 ] || exit 0
-  n=0
-  while kill -0 "$reader" 2>/dev/null && [ "$n" -lt 5 ]; do sleep 1; n=$((n + 1)); done
-  [ -e "$dir/unsent" ] && [ "$try" -lt 6 ] || exit "$rc"
-  printf 'daemon: the forge was not reached to declare (try %d of 6); again in %ds\n' "$try" $((2 * try)) >&2
-  sleep $((2 * try))
-  try=$((try + 1))
-done`
-
-// registerContainer is a forge runner's init container: the only place its
-// registration token, in Secret secret, reaches. The token registers runners for
-// every job of its owner, and a job's steps run as the daemon's children under
-// the daemon's user. So the token is read here, the runner registered, and this
-// container exits before the job's container starts, which runs the daemon from
-// the state file alone.
-func registerContainer(image, name, secret, url, labels string) map[string]any {
-	return map[string]any{
-		"name":    "register",
-		"image":   image,
-		"command": []any{"/bin/sh", "-c", registerScript},
-		"env": []any{
-			map[string]any{"name": "GIT_RUNNER_URL", "value": url},
-			registration("GIT_RUNNER_TOKEN", secret),
-			map[string]any{"name": "RUNNER_NAME", "value": name},
-			map[string]any{"name": "RUNNER_LABELS", "value": labels},
-			map[string]any{"name": "GIT_TERMINAL_PROMPT", "value": "0"},
-			// A register the forge answered late is not sent again (unsent), so it
-			// waits as long as the daemon's calls do.
-			map[string]any{"name": "RUNNER_FETCH_TIMEOUT", "value": runnerFetchTimeout},
-		},
-		"workingDir":      runnerState,
-		"volumeMounts":    []any{map[string]any{"name": "state", "mountPath": runnerState}},
-		"securityContext": hardenedContainerSecurityContext(runnerUID, runnerGID),
-	}
-}
-
-// registerShape is the register container's requests and limits under the
-// namespace's LimitRange: its min raises both and its max holds the limits, and
-// a maxLimitRequestRatio raises the requests, as it does a runner's (size), so
-// the pod is admitted wherever a GitHub runner's is.
-func registerShape(b bounds) shape {
-	lim := amount{1000, 256 * mi, 64 * mi}.max(b.min).min(b.max)
-	req := amount{100, 64 * mi, 16 * mi}.max(b.min).max(b.least(lim)).min(lim)
-	return shape{req: req, lim: lim}
-}
-
-// runnerSecret writes the registration beside its Job, as Secret name. It is
+// runnerSecret writes the credential beside its Job, as Secret name. It is
 // created after the Job, because the owner reference needs the Job's uid; a pod
 // that starts first waits in CreateContainerConfigError and the kubelet retries
 // once it exists. The name is the Job's own (registrationName), so a former
@@ -350,6 +239,15 @@ func registrationName(name string) string { return strings.ReplaceAll(mintid.ID(
 
 // launch creates the Job for one queued workflow job and answers its name.
 func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (string, error) {
+	if forgeProvider(ev.Provider) {
+		owner, _, _ := strings.Cut(ev.Repo, "/")
+		if err := runnerPaired(ev.Org, owner); err != nil {
+			if firstRefusal(ev.Org, owner) {
+				s.Log.Warn("forge runner refused: no pair", "org", ev.Org, "namespace", owner, "err", err)
+			}
+			return "", err
+		}
+	}
 	k := s.State.k8s
 	if err := k.ready(); err != nil {
 		return "", err
@@ -367,7 +265,7 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 		return "", err
 	}
 	owner, repo, ok := strings.Cut(ev.Repo, "/")
-	if !ok || !safeLabel.MatchString(owner) || !safeLabel.MatchString(repo) || ev.ID <= 0 || ev.Try < 0 {
+	if !ok || !safeSegment(owner) || !safeSegment(repo) || ev.ID <= 0 || ev.Try < 0 {
 		return "", fmt.Errorf("runner: malformed job coordinate")
 	}
 	for _, l := range ev.Labels {
@@ -375,24 +273,38 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 			return "", fmt.Errorf("runner: malformed label")
 		}
 	}
-	if strings.TrimSpace(ev.Token) == "" {
+	if !forgeProvider(ev.Provider) && strings.TrimSpace(ev.Token) == "" {
 		return "", fmt.Errorf("runner: no registration for the job")
 	}
 	name := cloud.RunnerName(ev.Provider, repo, ev.ID, ev.Try)
 	secret := registrationName(name)
 	var env []any
-	var register map[string]any // a forge runner's init container
+	credential := ev.Token // a GitHub runner's one-use configuration, or a forge runner's runner credential held for its org
+	registered := name     // what the runner calls itself to the forge
 	switch ev.Provider {
 	case "factory", "forge":
 		if len(ev.Labels) == 0 || !strings.HasPrefix(ev.URL, "https://") {
 			return "", fmt.Errorf("runner: a forge job needs labels and the forge's URL")
 		}
+		// A runner is the org's, started with the runner credential its owner holds for the org, and with none there is
+		// no runner: no platform pool takes the job in its place.
+		var err error
+		if credential, err = s.State.runnerCredential(ctx, ev.Org); err != nil {
+			return "", fmt.Errorf("runner: %w", err)
+		}
+		if registered, err = runnerName(name); err != nil {
+			return "", err
+		}
 		labels := make([]string, len(ev.Labels))
 		for i, l := range ev.Labels {
 			labels[i] = l + ":host"
 		}
-		register = registerContainer(image, name, secret, ev.URL, strings.Join(labels, ","))
+		// The names are the ones the runner image's scripts/run.sh reads (git-runner), and the
+		// forge organization the runner is registered for is the owner of the repository.
 		env = []any{
+			map[string]any{"name": "GIT_INSTANCE_URL", "value": ev.URL},
+			map[string]any{"name": "GIT_RUNNER_LABELS", "value": strings.Join(labels, ",")},
+			map[string]any{"name": "GIT_RUNNER_OWNER", "value": owner},
 			map[string]any{"name": "GIT_TERMINAL_PROMPT", "value": "0"},
 			// A forge that answers a poll after the runner stopped waiting has already assigned
 			// the task the runner then never hears of. These stop the runner giving up early
@@ -409,7 +321,11 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 	default:
 		return "", fmt.Errorf("runner: unknown provider %q", ev.Provider)
 	}
-	env = append(env, map[string]any{"name": "RUNNER_NAME", "value": name})
+	nameVar := "RUNNER_NAME" // a GitHub runner's own
+	if forgeProvider(ev.Provider) {
+		nameVar = "GIT_RUNNER_NAME"
+	}
+	env = append(env, map[string]any{"name": nameVar, "value": registered})
 	runtimeClass, err := runnerRuntimeClass(ctx, k)
 	if err != nil {
 		return "", err
@@ -417,7 +333,8 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 	// One delivery becomes one runner, and a runner's memory is its node's, so a
 	// runner starts only where the namespace's quota and a node's room hold it
 	// (capacity.go), and one launch at a time decides that (admitting). A refused
-	// job stays queued, and the queue loop starts it once room frees.
+	// job stays queued, and starts once room frees: GitHub's by the queue loop, the
+	// forge's by its delivery sent again.
 	nd := need{arch: arch, accel: runnerAccel(ev.Labels)}
 	priority := runnerPriority(ev.Org, ev.Labels)
 	work := workload(ev.Provider, ev.Repo, ev.Labels)
@@ -447,6 +364,12 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 				"hanzo.ai/managed-by": "platform",
 				"hanzo.ai/runner":     ev.Provider,
 			},
+			// What the job bills to: the org, and the owner and job on the forge that asked
+			// for it. A runner has no other owner and no unbilled pool exists.
+			"annotations": map[string]any{
+				"hanzo.ai/billed-org": ev.Org,
+				"hanzo.ai/job":        ev.Provider + "/" + ev.Repo + "/" + strconv.FormatInt(ev.ID, 10),
+			},
 		},
 		"spec": map[string]any{
 			// No retry. GitHub's just-in-time registration is single-use, so a
@@ -465,7 +388,7 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 				// The workload, org and arch are what the usage sampler records the
 				// runner's peak under (usage.go).
 				"metadata": map[string]any{
-					"labels":      map[string]any{"hanzo.ai/runner": ev.Provider},
+					"labels":      map[string]any{"hanzo.ai/runner": ev.Provider, "hanzo.ai/org": ev.Org},
 					"annotations": annotations,
 				},
 				"spec": map[string]any{
@@ -488,12 +411,11 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 		},
 	}}
 	pod := podSpec(job.Object)
-	if register != nil {
-		pod["initContainers"] = []any{register}
-		pod["volumes"] = []any{map[string]any{"name": "state", "emptyDir": map[string]any{"sizeLimit": "64Mi"}}}
-		container["command"] = []any{"/usr/bin/tini", "--", "/bin/sh", "-c", daemonScript}
-		container["workingDir"] = runnerState
-		container["volumeMounts"] = []any{map[string]any{"name": "state", "mountPath": runnerState}}
+	var broker map[string]any // a forge runner's credential container
+	if forgeProvider(ev.Provider) {
+		if broker, err = addRunnerBroker(pod, image, secret, ev); err != nil {
+			return "", err
+		}
 	}
 	selector := map[string]any{microVMNodeLabelFor(runtimeClass): "true"}
 	if arch != "" {
@@ -518,8 +440,8 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 		// namespace and the node allow; the memory request is the limit, the
 		// microVM's whole size (capacity.go size).
 		container["resources"] = pick.shape.resources()
-		if register != nil {
-			register["resources"] = registerShape(v.bounds).resources()
+		if broker != nil {
+			broker["resources"] = brokerShape(v.bounds).resources()
 		}
 		pin(pod, pick.node)
 		k8s.AvoidPressure(pod)
@@ -532,7 +454,6 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 			return fmt.Errorf("runner: %w", err)
 		}
 		created, err := k.dyn.Resource(jobsGVR).Namespace(ns).Create(ctx, job, metav1.CreateOptions{})
-		s.State.made.Add(1) // even refused: an apiserver's answer may follow a Job it made
 		if err != nil {
 			// A quota on Jobs themselves (count/jobs.batch) refuses here, and is
 			// capacity like any other: the job waits its turn.
@@ -541,8 +462,8 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 			}
 			return err
 		}
-		if err := runnerSecret(ctx, k, ns, secret, created, ev.Token); err != nil {
-			// A Job without its registration would start a runner that cannot
+		if err := runnerSecret(ctx, k, ns, secret, created, credential); err != nil {
+			// A Job without its credential would start a runner that cannot
 			// register; it goes, and with it the name a later launch needs. ctx
 			// may be what ended (the lease lost, the caller gone), so the delete
 			// runs on its own; a Job it cannot delete is reaped (stranded).

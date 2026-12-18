@@ -200,24 +200,23 @@ func forgeWebhook(s *cloud.Service[state], c *zip.Ctx) error {
 		s.Log.Error("forge webhook: no forge credential", "err", err)
 		return zip.Errorf(http.StatusServiceUnavailable, "forge credential unavailable")
 	}
-	token, err := fc.Machine().RunnerToken(c.Context(), owner)
-	if err != nil {
-		s.Log.Error("forge webhook: registration token", "err", err)
-		return zip.Errorf(http.StatusBadGateway, "the forge refused a runner registration; redeliver")
-	}
 	name, err := cloud.OnWorkflowJob(c.Context(), cloud.JobEvent{
 		Org: org, Provider: "forge", Repo: owner + "/" + ev.Repository.Name, ID: ev.Job.ID,
-		Labels: ev.Job.Labels, URL: "https://" + fc.Host(), Token: token,
+		Labels: ev.Job.Labels, URL: "https://" + fc.Host(),
 	})
 	if errors.Is(err, cloud.ErrRunnerCapacity) {
-		// A full cluster defers the job; it does not fail the delivery. The forge
-		// never redelivers, and nothing needs it to: the job stays queued there
-		// and platform's queue loop starts it once a slot frees.
+		// A full cluster defers the job; it does not fail the delivery. The job
+		// stays queued on the forge, and a delivery sent again starts it once a
+		// slot frees: platform's queue loop does not sweep the forge's queue.
 		s.Log.Info("forge job left queued: no runner slot free", "org", org, "repo", ev.Repository.Name, "job", ev.Job.ID)
 		return c.JSON(http.StatusAccepted, map[string]any{
 			"queued": true, "reason": cloud.ErrRunnerCapacity.Error(),
 			"org": org, "repo": ev.Repository.Name, "job": ev.Job.ID,
 		})
+	}
+	if errors.Is(err, cloud.ErrRunnerRefused) {
+		// Nothing starts this job later, and a delivery sent again is refused again: the launch logged why.
+		return c.JSON(http.StatusOK, map[string]any{"ignored": "no runner is paired for the namespace", "org": org, "repo": ev.Repository.Name, "job": ev.Job.ID})
 	}
 	if err != nil {
 		s.Log.Error("forge webhook: runner not launched", "org", org, "repo", ev.Repository.Name, "job", ev.Job.ID, "err", err)

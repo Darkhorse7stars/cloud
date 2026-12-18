@@ -32,16 +32,11 @@ func (refKMS) Sign(context.Context, string, []byte) ([]byte, error) {
 }
 
 // deliverQueued sends one signed, queued job for a mapped namespace to a receiver
-// whose forge mints a registration token and whose launcher answers launch.
+// whose launcher answers launch. The forge holds no registration token: a runner
+// authenticates to it with its owner's IAM credential.
 func deliverQueued(t *testing.T, launch func(context.Context, cloud.JobEvent) (string, error)) (int, map[string]any) {
 	t.Helper()
-	srv := forgetest.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodPost && r.URL.Path == forge.API+"/orgs/hanzoai/actions/runners/registration-token" {
-			_, _ = w.Write([]byte(`{"token":"reg"}`))
-			return
-		}
-		http.NotFound(w, r)
-	}))
+	srv := forgetest.Serve(t, http.NotFoundHandler())
 	t.Cleanup(srv.Close)
 	t.Setenv("CLOUD_FACTORY_HOST", srv.URL)
 	forge.Invalidate()
@@ -72,6 +67,17 @@ func TestForgeWebhookDefersAJobWhenNoRunnerSlotIsFree(t *testing.T) {
 	}
 	if body["queued"] != true || body["reason"] == "" || body["reason"] == nil {
 		t.Fatalf("body %v, want queued:true and a reason", body)
+	}
+}
+
+// A job the forge pairs no runner for is answered 200 and ignored: nothing starts it later, and an
+// answer of 500 would have the forge sent it again for ever.
+func TestForgeWebhookIgnoresAJobNoRunnerIsPairedFor(t *testing.T) {
+	code, body := deliverQueued(t, func(context.Context, cloud.JobEvent) (string, error) {
+		return "", fmt.Errorf("platform job: %w", cloud.ErrRunnerRefused)
+	})
+	if code != http.StatusOK || body["ignored"] == nil || body["runner"] != nil {
+		t.Fatalf("a refused pair = %d %v, want 200 ignored with no runner", code, body)
 	}
 }
 

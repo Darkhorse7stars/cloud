@@ -126,7 +126,7 @@ var errNoNode = fmt.Errorf("runner: no node in this cluster can run the job: %w"
 var errOutgrown = fmt.Errorf("runner: no node can size the job's runner above its largest peak: %w", cloud.ErrRunnerCapacity)
 
 // Each refusal for room is errTooManyRunners, and says what held it back, which
-// decides what else waits with it (queued) and where its org waits (waitsOn):
+// decides where its org waits (waitsOn):
 var (
 	// errLane is room only the nodes of the job's architecture can give: each
 	// refused it for its own room or condition, and no quota did.
@@ -1310,9 +1310,8 @@ func (v view) placement(nd need, priority string, p policy, runs map[string][]ru
 // share refuses a runner of org's job, by provider, at this priority, placed on
 // a node of arch and charging c, that would hold more than its share, saying
 // why; nil when it would not. Every share counts the runner being admitted. The
-// forge's half is errTooManyRunners, which holds back the forge jobs of its pool
-// with it (queued); an org's half and the deploy runners' are errShare, which
-// hold back only the jobs of that share.
+// forge's half is errTooManyRunners; an org's half and the deploy runners' are
+// errShare, which wait on their own share.
 //
 // The forge's half is a rule for contention between providers, not a cap: while
 // a runner of another provider holds a quota, or waits for room on nodes of arch
@@ -1873,7 +1872,7 @@ func admitting(s *cloud.Service[state], ctx context.Context, admit func(context.
 // when no node is of its architecture. work names the workload whose history
 // sizes it (workload).
 func admitRunner(s *cloud.Service[state], ctx context.Context, ns string, ev cloud.JobEvent, nd need, priority, work string) (choice, view, error) {
-	v, err := readView(s, ctx, ns)
+	v, err := s.State.k8s.readCluster(ctx, ns)
 	if err != nil {
 		return choice{}, v, fmt.Errorf("runner: read cluster capacity: %w", err)
 	}
@@ -1903,40 +1902,6 @@ func admitRunner(s *cloud.Service[state], ctx context.Context, ns string, ev clo
 		return choice{}, v, err
 	}
 	return c, v, nil
-}
-
-// passView is the cluster a queue pass last read for a launch, and how many
-// runner Jobs this process had made then (state.made).
-type passView struct {
-	v    view
-	made int64
-	read bool
-}
-
-type passKey struct{}
-
-// withPass is ctx carrying a queue pass's view, which its launches share.
-func withPass(ctx context.Context) context.Context {
-	return context.WithValue(ctx, passKey{}, &passView{})
-}
-
-// readView reads the cluster for one launch. A launch of a queue pass (withPass)
-// takes the pass's last read while this process has made no runner Job since, so
-// a pass lists every pod in the cluster once, and again after each Job it makes,
-// not once for each pool it asks: a refusal changes nothing. Room freed within
-// the pass is seen by the next; a pod another controller places within it is
-// the race a read per launch has too, over the pass's seconds (reapStranded).
-func readView(s *cloud.Service[state], ctx context.Context, ns string) (view, error) {
-	made := s.State.made.Load()
-	pv, _ := ctx.Value(passKey{}).(*passView)
-	if pv != nil && pv.read && pv.made == made {
-		return pv.v, nil
-	}
-	v, err := s.State.k8s.readCluster(ctx, ns)
-	if err == nil && pv != nil {
-		*pv = passView{v: v, made: made, read: true}
-	}
-	return v, err
 }
 
 // grant is one thing a runner launch, the queue loop or the usage sampler does

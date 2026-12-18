@@ -6,19 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"hanzo.ai/cloud/k8s"
 
-	"lux.network/log"
 	"hanzo.ai/cloud/sdk"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -28,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	clienttesting "k8s.io/client-go/testing"
+	"lux.network/log"
 )
 
 func jobService(t *testing.T) *cloud.Service[state] {
@@ -50,13 +46,27 @@ func clusterService(t *testing.T, classes []string, objs ...runtime.Object) *clo
 	t.Helper()
 	t.Setenv(runnerImageEnv, "oci.hanzo.ai/hanzoai/git-runner:4")
 	t.Setenv(runnerNamespaceEnv, "hanzo")
+	t.Setenv(runnerPairsEnv, estatePairs)
 	for _, c := range classes {
 		objs = append(objs, &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": "node.k8s.io/v1", "kind": "RuntimeClass",
 			"metadata": map[string]any{"name": c}, "handler": c,
 		}})
 	}
-	return &cloud.Service[state]{Log: log.New("test"), Brand: "hanzo", State: state{k8s: fakeK8sRaw(objs...), store: newTestStore(t)}}
+	return &cloud.Service[state]{Log: log.New("test"), Brand: "hanzo", State: state{k8s: fakeK8sRaw(objs...), store: newTestStore(t), credential: sealed}}
+}
+
+// estatePairs is what universe declares for cloud (charts/app/files/hanzo/forge-runner-pairs): the
+// namespaces the forge pairs with the IAM org `hanzo`.
+const estatePairs = "hanzo:hanzoai,hanzo:charts,hanzo:hanzo-apps,hanzo:hanzo-community,hanzo:hanzo-dart,hanzo:hanzo-docs,hanzo:hanzo-inc,hanzo:hanzozt"
+
+// sealed is KMS with one org's runner credential in it, and every other org's missing: an org that
+// nobody minted one for has none.
+func sealed(_ context.Context, ref string) ([]byte, error) {
+	if ref == runnerCredentialRef("hanzo") {
+		return []byte("hanzo-runner-credential"), nil
+	}
+	return nil, errors.New("not found")
 }
 
 // testNode is a Ready node with this much allocatable CPU and memory, 400Gi of
@@ -272,16 +282,14 @@ func TestRunnerRuntimeKVMOptInAndFailClosed(t *testing.T) {
 }
 
 // A forge job becomes one Job in this namespace: the runner image, the guest
-// runtime, the forge's URL and registration, and the labels the job asked for
-// as host-executor labels. The registration reaches only the init container that
-// registers the runner; the container the job runs in starts the daemon from the
-// state file the two share and carries no registration, because a job's steps
-// can read their daemon's environment.
+// runtime, the forge's URL, and the labels the job asked for as host-executor
+// labels. The runner holds no registration: it authenticates to the forge as its
+// org's IAM credential, through its broker.
 func TestLaunchRendersAForgeRunner(t *testing.T) {
 	s := jobService(t)
 	name, err := launch(s, context.Background(), cloud.JobEvent{
 		Org: "hanzo", Provider: "forge", Repo: "hanzoai/gui", ID: 42,
-		Labels: []string{"hanzo-build-linux-amd64"}, URL: "https://git.hanzo.ai", Token: "reg-token",
+		Labels: []string{"hanzo-build-linux-amd64"}, URL: "https://git.hanzo.ai",
 	})
 	if err != nil {
 		t.Fatalf("launch: %v", err)
@@ -301,64 +309,31 @@ func TestLaunchRendersAForgeRunner(t *testing.T) {
 	if c["image"] != "oci.hanzo.ai/hanzoai/git-runner:4" {
 		t.Fatalf("image %v", c["image"])
 	}
-	read := func(c map[string]any) (map[string]string, map[string]any) {
-		env, refs := map[string]string{}, map[string]any{}
-		for _, e := range c["env"].([]any) {
-			m := e.(map[string]any)
-			if v, ok := m["value"].(string); ok {
-				env[m["name"].(string)] = v
-			}
-			if from, ok := m["valueFrom"].(map[string]any); ok {
-				refs[m["name"].(string)] = from["secretKeyRef"]
-			}
+	env := map[string]string{}
+	for _, e := range c["env"].([]any) {
+		m := e.(map[string]any)
+		if v, ok := m["value"].(string); ok {
+			env[m["name"].(string)] = v
 		}
-		return env, refs
+		if m["name"] == "GIT_RUNNER_TOKEN" {
+			t.Fatal("a forge runner carries no registration token: it holds its org's credential through its broker")
+		}
 	}
-	env, refs := read(c)
-	if len(refs) != 0 || env["GIT_RUNNER_TOKEN"] != "" || env["GIT_RUNNER_URL"] != "" {
-		t.Fatalf("the job's container carries %v and %v: no registration may reach it", refs, env)
+	if env["GIT_INSTANCE_URL"] != "https://git.hanzo.ai" {
+		t.Fatalf("runner env %v", env)
 	}
-	inits, _ := spec["initContainers"].([]any)
-	if len(inits) != 1 {
-		t.Fatalf("init containers %v, want the one that registers", inits)
+	if env["GIT_RUNNER_LABELS"] != "hanzo-build-linux-amd64:host" {
+		t.Fatalf("labels %q", env["GIT_RUNNER_LABELS"])
 	}
-	reg := inits[0].(map[string]any)
-	if reg["image"] != c["image"] || !slices.Equal(reg["command"].([]any), []any{"/bin/sh", "-c", registerScript}) {
-		t.Fatalf("register container %v", reg)
+	if env["GIT_RUNNER_OWNER"] != "hanzoai" {
+		t.Fatalf("a forge runner is registered for the owner of the repository, got %q", env["GIT_RUNNER_OWNER"])
 	}
-	regEnv, regRefs := read(reg)
-	if regEnv["GIT_RUNNER_URL"] != "https://git.hanzo.ai" || regEnv["RUNNER_LABELS"] != "hanzo-build-linux-amd64:host" || regEnv["RUNNER_NAME"] != name {
-		t.Fatalf("registration env %v", regEnv)
-	}
-	ref, _ := regRefs["GIT_RUNNER_TOKEN"].(map[string]any)
-	if !slices.Equal(c["command"].([]any), []any{"/usr/bin/tini", "--", "/bin/sh", "-c", daemonScript}) || strings.Contains(daemonScript, "TOKEN") {
-		t.Fatalf("the job's container runs %v, want the daemon from its state file", c["command"])
-	}
-	mounts := func(c map[string]any) any { return c["volumeMounts"].([]any)[0].(map[string]any)["mountPath"] }
-	vols, _ := spec["volumes"].([]any)
-	if len(vols) != 1 || vols[0].(map[string]any)["emptyDir"] == nil || mounts(reg) != runnerState || mounts(c) != runnerState {
-		t.Fatalf("volumes %v: the state file goes from the init container to the runner through one emptyDir at %s", vols, runnerState)
-	}
-	// The registration is read from a Secret of the Job's own, named for it and
-	// owned by it; the Job itself carries no credential anywhere.
-	secretName, _ := ref["name"].(string)
-	if !strings.HasPrefix(secretName, name+"-") || len(secretName) <= len(name)+1 || ref["key"] != "token" {
-		t.Fatalf("GIT_RUNNER_TOKEN must be a secretKeyRef to %s-<random>/token, got %v", name, ref)
+	if env["GIT_RUNNER_NAME"] == "" || env["RUNNER_NAME"] != "" || env["GIT_RUNNER_URL"] != "" || env["RUNNER_LABELS"] != "" {
+		t.Fatalf("a forge runner is told its name, address and labels as scripts/run.sh reads them, and by no other name: %v", env)
 	}
 	raw, _ := json.Marshal(job.Object)
-	if strings.Contains(string(raw), "reg-token") {
-		t.Fatal("the Job object carries the registration in the clear")
-	}
-	secret, err := s.State.k8s.dyn.Resource(secretsGVR).Namespace("hanzo").Get(context.Background(), secretName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("registration secret not created: %v", err)
-	}
-	if secret.Object["stringData"].(map[string]any)["token"] != "reg-token" {
-		t.Fatalf("secret holds %v", secret.Object["stringData"])
-	}
-	owners := secret.GetOwnerReferences()
-	if len(owners) != 1 || owners[0].Kind != "Job" || owners[0].Name != name || owners[0].UID != job.GetUID() {
-		t.Fatalf("the secret must be owned by its Job, so it goes when the Job does: %+v", owners)
+	if strings.Contains(string(raw), "hanzo-runner-credential") {
+		t.Fatal("the Job object carries the credential in the clear")
 	}
 	if env["RUNNER_FETCH_TIMEOUT"] != runnerFetchTimeout || env["RUNNER_FETCH_INTERVAL"] != runnerFetchInterval || env["RUNNER_FETCH_INTERVAL_MAX"] != runnerFetchIntervalMax {
 		t.Fatalf("a forge runner polls with %q/%q/%q, want %s/%s/%s", env["RUNNER_FETCH_TIMEOUT"], env["RUNNER_FETCH_INTERVAL"], env["RUNNER_FETCH_INTERVAL_MAX"], runnerFetchTimeout, runnerFetchInterval, runnerFetchIntervalMax)
@@ -391,6 +366,195 @@ func TestLaunchRendersAForgeRunner(t *testing.T) {
 	}
 	if req["memory"] != lim["memory"] || lim["memory"] != "16Gi" {
 		t.Fatalf("memory request %v, limit %v: want both the baseline, 16Gi", req["memory"], lim["memory"])
+	}
+}
+
+// A FORGE RUNNER IS THE ORG'S, AND ITS JOB CANNOT READ THE CREDENTIAL. The org the job bills to has
+// minted a credential for its runners; it is mounted in the pod's broker, a container of its own, and in
+// no other. The runner container that runs the steps holds none and reaches the broker over the pod's
+// loopback. No ServiceAccount is the runner's identity, and the cluster's own API token stays unmounted.
+func TestAForgeRunnerHoldsNoCredentialItsJobCanRead(t *testing.T) {
+	s := jobService(t)
+	name, err := launch(s, context.Background(), cloud.JobEvent{
+		Org: "hanzo", Provider: "forge", Repo: "hanzoai/gui", ID: 43,
+		Labels: []string{"hanzo-build-linux-amd64"}, URL: "https://git.hanzo.ai",
+	})
+	if err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	job, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("job not created: %v", err)
+	}
+	spec := job.Object["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+	if spec["serviceAccountName"] != nil || spec["automountServiceAccountToken"] != false {
+		t.Fatalf("the pod runs as %v with the cluster token mounted=%v: it is no ServiceAccount's", spec["serviceAccountName"], spec["automountServiceAccountToken"])
+	}
+	if _, ok := spec["volumes"].([]any); !ok {
+		t.Fatalf("no volume holds the credential: %v", spec["volumes"])
+	}
+	for _, v := range spec["volumes"].([]any) {
+		if v.(map[string]any)["projected"] != nil {
+			t.Fatalf("a projected ServiceAccount token is in the pod: %v", v)
+		}
+	}
+
+	// the broker is a native sidecar that alone mounts the credential
+	inits := spec["initContainers"].([]any)
+	if len(inits) != 1 {
+		t.Fatalf("init containers %v", inits)
+	}
+	broker := inits[0].(map[string]any)
+	if broker["name"] != "broker" || broker["restartPolicy"] != "Always" {
+		t.Fatalf("the broker is %v: want a native sidecar", broker["name"])
+	}
+	if cmd := broker["command"].([]any); cmd[len(cmd)-1] != "broker" {
+		t.Fatalf("the broker runs %v", cmd)
+	}
+	var mounted bool
+	for _, m := range broker["volumeMounts"].([]any) {
+		m := m.(map[string]any)
+		mounted = m["name"] == "iam-credential" && m["mountPath"] == runnerCredentialDir && m["readOnly"] == true
+	}
+	if !mounted {
+		t.Fatalf("the broker does not mount the credential read only: %v", broker["volumeMounts"])
+	}
+	benv := map[string]string{}
+	for _, e := range broker["env"].([]any) {
+		m := e.(map[string]any)
+		benv[m["name"].(string)] = m["value"].(string)
+	}
+	if benv["HANZO_RUNNER_JOB"] != "43" || benv["GIT_INSTANCE_URL"] != "https://git.hanzo.ai" || benv["HANZO_IAM_ISSUER"] != iamOrigin() || benv["HANZO_IAM_ASSERTION"] != runnerCredentialDir+"/token" {
+		t.Fatalf("the broker is told %v", benv)
+	}
+
+	// the runner container, where the steps run, has no mount of the credential and no credential in its environment
+	runners := spec["containers"].([]any)
+	if len(runners) != 1 || runners[0].(map[string]any)["name"] != "runner" {
+		t.Fatalf("containers %v", runners)
+	}
+	c := runners[0].(map[string]any)
+	if c["volumeMounts"] != nil {
+		t.Fatalf("the runner mounts %v: only the broker holds the credential", c["volumeMounts"])
+	}
+	env := map[string]string{}
+	for _, e := range c["env"].([]any) {
+		m := e.(map[string]any)
+		if m["valueFrom"] != nil {
+			t.Fatalf("the runner reads %v from a Secret", m["name"])
+		}
+		env[m["name"].(string)], _ = m["value"].(string)
+	}
+	if env["HANZO_RUNNER_BROKER"] != brokerAddr || env["GIT_RUNNER_EPHEMERAL"] != "true" {
+		t.Fatalf("the runner is told %v", env)
+	}
+	for k, v := range env {
+		if strings.Contains(k, "SECRET") || strings.Contains(k, "ASSERTION") || strings.Contains(k, "SA_TOKEN") || strings.HasPrefix(v, "ey") || strings.Contains(v, "hanzo-runner-credential") {
+			t.Fatalf("the runner's environment carries %s=%q", k, v)
+		}
+	}
+
+	// the credential is a Secret of its own, owned by the Job, that holds the org's credential
+	sec, err := s.State.k8s.dyn.Resource(secretsGVR).Namespace("hanzo").Get(context.Background(), registrationSecret(t, s, name), metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("no credential Secret: %v", err)
+	}
+	if got, _, _ := unstructured.NestedString(sec.Object, "stringData", "token"); got != "hanzo-runner-credential" {
+		t.Fatalf("the Secret holds %q", got)
+	}
+	if owners := sec.GetOwnerReferences(); len(owners) != 1 || owners[0].Kind != "Job" || owners[0].Name != name || owners[0].UID != job.GetUID() {
+		t.Fatalf("the Secret must be owned by its Job, so it goes when the Job does: %+v", owners)
+	}
+	if sec.GetName() == name || !strings.HasPrefix(sec.GetName(), name+"-") {
+		t.Fatalf("the Secret is named %q: want the Job's name and a random part", sec.GetName())
+	}
+
+	// what it bills to is on the Job and its pods
+	if ann := job.GetAnnotations(); ann["hanzo.ai/billed-org"] != "hanzo" || ann["hanzo.ai/job"] != "forge/hanzoai/gui/43" {
+		t.Fatalf("annotations %v", ann)
+	}
+	if l := job.Object["spec"].(map[string]any)["template"].(map[string]any)["metadata"].(map[string]any)["labels"].(map[string]any); l["hanzo.ai/org"] != "hanzo" {
+		t.Fatalf("pod labels %v", l)
+	}
+}
+
+// A FORGE RUNNER NEEDS ITS ORG'S OWN CREDENTIAL, and with none there is no runner: no platform pool takes
+// the job, and no Job or Secret is made. The name it registers under is no function of the job.
+func TestAForgeRunnerOfAnOrgWithNoCredentialIsNotStarted(t *testing.T) {
+	s := jobService(t)
+	t.Setenv(runnerPairsEnv, estatePairs+",acme:acme")
+	ev := cloud.JobEvent{Org: "acme", Provider: "forge", Repo: "acme/app", ID: 50, Labels: []string{"linux-amd64"}, URL: "https://git.hanzo.ai"}
+	if _, err := launch(s, context.Background(), ev); !errors.Is(err, errNoRunnerCredential) {
+		t.Fatalf("launch for an org with no credential: %v", err)
+	}
+	jobs, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").List(context.Background(), metav1.ListOptions{})
+	if err != nil || len(jobs.Items) != 0 {
+		t.Fatalf("a Job was made for it: %v %v", jobs, err)
+	}
+	for _, org := range []string{"", "a/b", "hanzo/../acme", "..", "."} {
+		ev.Org = org
+		if _, err := launch(s, context.Background(), ev); err == nil {
+			t.Fatalf("launch for org %q started a runner", org)
+		}
+	}
+	if jobs, err = s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").List(context.Background(), metav1.ListOptions{}); err != nil || len(jobs.Items) != 0 {
+		t.Fatalf("a Job was made for an org that is no org: %v %v", jobs, err)
+	}
+
+	// a repository or owner that is a path's own climb is not a coordinate
+	ev.Org = "hanzo"
+	for _, repo := range []string{"hanzoai/..", "../gui", "./gui", "hanzoai/."} {
+		ev.Repo = repo
+		if _, err := launch(s, context.Background(), ev); err == nil || errors.Is(err, errNoRunnerCredential) {
+			t.Fatalf("launch for repository %q: %v", repo, err)
+		}
+	}
+
+	// two runners for the same job register under names no one could have guessed from it
+	ev = cloud.JobEvent{Org: "hanzo", Provider: "forge", Repo: "hanzoai/gui", ID: 51, Labels: []string{"linux-amd64"}, URL: "https://git.hanzo.ai"}
+	seen := map[string]bool{}
+	for try := range 2 {
+		ev.Try = try
+		name, err := launch(s, context.Background(), ev)
+		if err != nil {
+			t.Fatalf("launch: %v", err)
+		}
+		job, _ := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(context.Background(), name, metav1.GetOptions{})
+		for _, e := range podSpec(job.Object)["containers"].([]any)[0].(map[string]any)["env"].([]any) {
+			if m := e.(map[string]any); m["name"] == "GIT_RUNNER_NAME" {
+				reg := m["value"].(string)
+				if !strings.HasPrefix(reg, name+"-") || len(reg) < len(name)+25 || seen[reg] {
+					t.Fatalf("the runner registers as %q", reg)
+				}
+				seen[reg] = true
+			}
+		}
+	}
+}
+
+// A GITHUB RUNNER HAS NO FORGE IDENTITY: it is registered by GitHub's own one-use
+// configuration and is handed nothing of IAM's.
+func TestAGitHubRunnerHoldsNoIAMIdentity(t *testing.T) {
+	s := jobService(t)
+	name, err := launch(s, context.Background(), cloud.JobEvent{
+		Org: "hanzo", Provider: "github", Repo: "hanzoai/gui", ID: 44,
+		Labels: []string{"linux"}, Token: "jit-config",
+	})
+	if err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	job, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("job not created: %v", err)
+	}
+	spec := job.Object["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+	if spec["serviceAccountName"] != nil || spec["volumes"] != nil {
+		t.Fatalf("a GitHub runner runs as %v with volumes %v", spec["serviceAccountName"], spec["volumes"])
+	}
+	for _, e := range spec["containers"].([]any)[0].(map[string]any)["env"].([]any) {
+		if n := e.(map[string]any)["name"].(string); strings.HasPrefix(n, "HANZO_") {
+			t.Fatalf("a GitHub runner is told %s", n)
+		}
 	}
 }
 
@@ -676,7 +840,6 @@ func TestLaunchRefusesWhatItCannotName(t *testing.T) {
 		"no slash in repo":  func(e *cloud.JobEvent) { e.Repo = "gui" },
 		"shell in repo":     func(e *cloud.JobEvent) { e.Repo = "hanzoai/gui;rm" },
 		"space in label":    func(e *cloud.JobEvent) { e.Labels = []string{"a b"} },
-		"no token":          func(e *cloud.JobEvent) { e.Token = "" },
 		"no labels (forge)": func(e *cloud.JobEvent) { e.Labels = nil },
 		"plain http forge":  func(e *cloud.JobEvent) { e.URL = "http://git" },
 		"unknown provider":  func(e *cloud.JobEvent) { e.Provider = "gitlab" },
@@ -694,6 +857,15 @@ func TestLaunchRefusesWhatItCannotName(t *testing.T) {
 		if a.GetVerb() == "list" {
 			t.Errorf("a refused launch read the cluster: %s %s", a.GetVerb(), a.GetResource().Resource)
 		}
+	}
+}
+
+// A GitHub runner is its just-in-time registration, so a job with none is refused.
+func TestLaunchRefusesAGitHubRunnerWithoutItsRegistration(t *testing.T) {
+	s := jobService(t)
+	ev := cloud.JobEvent{Org: "hanzo", Provider: "github", Repo: "hanzo-inc/app", ID: 1, Labels: []string{"ok"}}
+	if _, err := launch(s, context.Background(), ev); err == nil {
+		t.Fatal("a GitHub runner with no registration was launched")
 	}
 }
 
@@ -739,7 +911,7 @@ func TestTheForgeCannotHoldTheWholeQuota(t *testing.T) {
 	s := liveService(t)
 	ctx := context.Background()
 	s.State.rivals.wait("github", "", time.Now())
-	forge := cloud.JobEvent{Provider: "forge", Org: "hanzo", Repo: "hanzo/cloud", URL: "https://git.hanzo.ai", Token: "tok"}
+	forge := cloud.JobEvent{Provider: "forge", Org: "hanzo", Repo: "hanzoai/cloud", URL: "https://git.hanzo.ai"}
 	for i, labels := range [][]string{{"linux-amd64"}, {"linux-arm64"}, {"ubuntu-latest"}} {
 		forge.ID, forge.Labels = int64(100+i), labels
 		if _, err := launch(s, ctx, forge); err != nil {
@@ -1256,9 +1428,9 @@ func forbid(s *cloud.Service[state], verb, resource string) {
 	})
 }
 
-// A runner reads its registration from a Secret of its own Job's, never one a
-// former Job of the name left for the garbage collector: that one is not read,
-// replaced or deleted, and the new Secret holds the new token.
+// A runner's credential is a Secret of its own Job's, never one a former Job of
+// the name left for the garbage collector: that one is not read, replaced or
+// deleted, and the new Secret holds the org's credential.
 func TestARunnerReadsOnlyItsOwnSecret(t *testing.T) {
 	s := liveService(t)
 	ctx := context.Background()
@@ -1271,7 +1443,7 @@ func TestARunnerReadsOnlyItsOwnSecret(t *testing.T) {
 	forbid(s, "update", "secrets")
 	forbid(s, "delete", "secrets")
 	if _, err := launch(s, ctx, cloud.JobEvent{Org: "hanzo", Provider: "forge", Repo: "hanzo-inc/cloud", ID: 50,
-		Labels: []string{"linux-amd64"}, URL: "https://git.hanzo.ai", Token: "NEW"}); err != nil {
+		Labels: []string{"linux-amd64"}, URL: "https://git.hanzo.ai"}); err != nil {
 		t.Fatalf("launch beside a former runner's secret: %v", err)
 	}
 	own := registrationSecret(t, s, name)
@@ -1282,8 +1454,8 @@ func TestARunnerReadsOnlyItsOwnSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tok, _, _ := unstructured.NestedString(sec.Object, "stringData", "token"); tok != "NEW" {
-		t.Fatalf("the runner's secret holds %q, want the new token", tok)
+	if tok, _, _ := unstructured.NestedString(sec.Object, "stringData", "token"); tok != "hanzo-runner-credential" {
+		t.Fatalf("the runner's secret holds %q, want the org's credential", tok)
 	}
 	if refs := sec.GetOwnerReferences(); len(refs) != 1 || refs[0].Name != name || refs[0].UID == "" {
 		t.Fatalf("the secret's owners %v, want its Job", refs)
@@ -1294,7 +1466,8 @@ func TestARunnerReadsOnlyItsOwnSecret(t *testing.T) {
 	}
 }
 
-// registrationSecret is the Secret runner Job name reads its registration from.
+// registrationSecret is the Secret runner Job name reads its credential from: the
+// one a container's environment names, or the one the pod mounts.
 func registrationSecret(t *testing.T, s *cloud.Service[state], name string) string {
 	t.Helper()
 	job, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(context.Background(), name, metav1.GetOptions{})
@@ -1302,6 +1475,12 @@ func registrationSecret(t *testing.T, s *cloud.Service[state], name string) stri
 		t.Fatal(err)
 	}
 	spec, _, _ := unstructured.NestedMap(job.Object, "spec", "template", "spec")
+	vols, _, _ := unstructured.NestedSlice(spec, "volumes")
+	for _, v := range vols {
+		if ref, ok, _ := unstructured.NestedString(v.(map[string]any), "secret", "secretName"); ok {
+			return ref
+		}
+	}
 	for _, key := range []string{"initContainers", "containers"} {
 		cs, _, _ := unstructured.NestedSlice(spec, key)
 		for _, c := range cs {
@@ -1505,109 +1684,52 @@ func bind(t *testing.T, s *cloud.Service[state], name, node string) {
 	}
 }
 
-// stepRun runs script under /bin/sh with a git-runner that gives answers in
-// turn, each "<exit code> <what it prints>", and a sleep that only notes its
-// argument; it answers the script's error and output, how many times git-runner
-// ran, and the sleeps of the backoff (the daemon's idle watcher's 30 s and its
-// 1 s wait for the reader left out).
-func stepRun(t *testing.T, script string, answers ...string) (error, string, int, string) {
-	t.Helper()
-	dir := t.TempDir()
-	count, slept := filepath.Join(dir, "count"), filepath.Join(dir, "slept")
-	var cases strings.Builder
-	for i, a := range answers {
-		code, out, _ := strings.Cut(a, " ")
-		fmt.Fprintf(&cases, "%d) echo '%s' >&2; exit %s ;;\n", i+1, out, code)
+// A RUNNER STARTS ONLY FOR A PAIR THE FORGE HOLDS. The forge accepts an org's runner for the namespaces
+// it pairs with that org and refuses the rest, so a pod started for another namespace, or for the brand
+// orgs' own (luxfi, zooai, adnexus are not paired with their IAM orgs), would wait on a refusal. The
+// launch is refused first: no Job, no Secret, no read of the org's credential, and a reason logged once.
+func TestARunnerStartsOnlyForAPairTheForgeHolds(t *testing.T) {
+	s := jobService(t)
+	ctx := context.Background()
+	for i, owner := range []string{"hanzoai", "charts", "hanzo-apps", "hanzo-community", "hanzo-dart", "hanzo-docs", "hanzo-inc", "hanzozt"} {
+		ev := cloud.JobEvent{Org: "hanzo", Provider: "forge", Repo: owner + "/app", ID: int64(300 + i), Labels: []string{"ubuntu-latest"}, URL: "https://git.hanzo.ai"}
+		if _, err := launch(s, ctx, ev); err != nil {
+			t.Fatalf("the paired namespace %s was refused: %v", owner, err)
+		}
 	}
-	runner := "#!/bin/sh\nn=$(cat \"" + count + "\" 2>/dev/null || echo 0)\nn=$((n+1)); echo \"$n\" > \"" + count + "\"\ncase $n in\n" + cases.String() + "*) echo 'no answer left' >&2; exit 9 ;;\nesac\n"
-	sleep := "#!/bin/sh\ncase $1 in 1|30) ;; *) echo \"$1\" >> \"" + slept + "\" ;; esac\n"
-	for name, body := range map[string]string{"git-runner": runner, "sleep": sleep} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+	jobs := func() int {
+		l, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").List(ctx, metav1.ListOptions{})
+		if err != nil {
 			t.Fatal(err)
 		}
+		return len(l.Items)
 	}
-	cmd := exec.Command("/bin/sh", "-c", script)
-	cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin", "GIT_RUNNER_URL=https://factory.hanzo.ai", "GIT_RUNNER_TOKEN=reg-SECRET",
-		"RUNNER_NAME=runner-factory-cli-1", "RUNNER_LABELS=linux-amd64:host"}
-	cmd.WaitDelay = time.Second // the daemon's idle watcher may outlive it
-	out, err := cmd.CombinedOutput()
-	n, _ := os.ReadFile(count)
-	calls, _ := strconv.Atoi(strings.TrimSpace(string(n)))
-	waits, _ := os.ReadFile(slept)
-	return err, string(out), calls, strings.Join(strings.Fields(string(waits)), " ")
-}
-
-// The register step sends a register again only when it never left the pod —
-// a name that did not resolve, a connection never made — six tries, 2 to 10 s
-// apart, and stops at the first answer the forge gave, and at a reply that did
-// not come after the request was sent, which the forge may have acted on. It
-// prints the token nowhere.
-func TestTheRegisterStepRetriesOnlyANetworkFailure(t *testing.T) {
-	blip := "1 zip: call post_runner_register at factory.hanzo.ai: lookup factory.hanzo.ai on 10.43.0.10:53: no such host"
-	err, out, calls, waits := stepRun(t, registerScript, blip, blip, blip, blip, blip, blip, blip)
-	if err == nil || calls != 6 || waits != "2 4 6 8 10" {
-		t.Fatalf("a forge never reached: err %v after %d calls, waits %q; want a failure after 6, waiting 2 4 6 8 10", err, calls, waits)
-	}
-	for _, sent := range []string{
-		"1 zip: call post_runner_register: runner registration token is invalid",
-		"1 runner registration token is invalid",
-		"1 zip: call post_runner_register at factory.hanzo.ai: error when reading response headers: read tcp 10.42.0.17:41234->104.21.3.9:443: i/o timeout",
-		"1 zip: call post_runner_register at factory.hanzo.ai: error when reading response headers: read tcp 10.42.0.17:41234->104.21.3.9:443: read: connection reset by peer",
+	made := jobs()
+	reads := 0
+	s.State.credential = func(ctx context.Context, ref string) ([]byte, error) { reads++; return sealed(ctx, ref) }
+	for _, c := range []struct{ org, owner string }{
+		{"lux", "luxfi"}, {"zoo", "zooai"}, {"adnexus", "adnexus"}, // the brand orgs' own are not paired
+		{"hanzo", "luxfi"}, {"hanzo", "acme"}, {"acme", "hanzoai"}, // a namespace of another org, one that is nobody's, an org that is not the pair's
+		{"hanzo", ""}, {"", "hanzoai"}, {"hanzo", "hanzoai-evil"},
 	} {
-		if err, _, calls, waits := stepRun(t, registerScript, sent); err == nil || calls != 1 || waits != "" {
-			t.Fatalf("%q: err %v after %d calls, waits %q; want a failure at once", sent, err, calls, waits)
+		ev := cloud.JobEvent{Org: c.org, Provider: "forge", Repo: c.owner + "/app", ID: 400, Labels: []string{"linux-amd64"}, URL: "https://git.hanzo.ai"}
+		if _, err := launch(s, ctx, ev); !errors.Is(err, cloud.ErrRunnerRefused) {
+			t.Fatalf("%s:%s launched or failed some other way: %v", c.org, c.owner, err)
 		}
 	}
-	for _, unsent := range []string{
-		"1 zip: call post_runner_register at factory.hanzo.ai: lookup factory.hanzo.ai: i/o timeout",
-		"1 zip: call post_runner_register at factory.hanzo.ai: error when dialing 104.21.3.9:443: dial tcp4 104.21.3.9:443: connect: no route to host",
-		"1 zip: call post_runner_register at factory.hanzo.ai: error when dialing 104.21.3.9:443: dial tcp4 104.21.3.9:443: connect: connection refused",
-		"1 zip: call post_runner_register at factory.hanzo.ai: error when dialing 104.21.3.9:443: dialing to the given TCP address timed out",
-	} {
-		if err, _, calls, waits := stepRun(t, registerScript, unsent, "0 registered"); err != nil || calls != 2 || waits != "2" {
-			t.Fatalf("%q then a register: err %v after %d calls, waits %q; want success on the second", unsent, err, calls, waits)
-		}
+	if jobs() != made || reads != 0 {
+		t.Fatalf("a refused job made Jobs (%d, was %d) or read a credential (%d)", jobs(), made, reads)
 	}
-	if strings.Contains(out, "reg-SECRET") {
-		t.Fatalf("the register step printed the token:\n%s", out)
-	}
-}
 
-// A daemon that declared and ran is not run again, however its declare got
-// there: git-runner's own warning of a declare it tries again names the same
-// failure, and a daemon then killed mid-job ends the step with its own status.
-func TestADaemonThatDeclaredIsNotRunAgain(t *testing.T) {
-	retry := `time="2026-12-17T01:00:00Z" level=warning msg="declare: the forge was not reached (try 1 of 6); again in 2s" error="zip: call post_runner_declare at factory.hanzo.ai: lookup factory.hanzo.ai: i/o timeout"`
-	ran := "137 " + retry + "\nlevel=info msg=\"runner: runner-factory-cli-1, with version: v9.1.2, with labels: [linux-amd64], declare successfully\"\nlevel=info msg=\"task 42 ran\""
-	err, out, calls, waits := stepRun(t, daemonScript, ran, "0 declare successfully")
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 137 || calls != 1 || waits != "" {
-		t.Fatalf("a daemon that declared after one retry, ran a task and was killed: err %v after %d calls, waits %q; want its status 137 at once\n%s", err, calls, waits, out)
+	// no pairs named, no runner
+	t.Setenv(runnerPairsEnv, "")
+	ev := cloud.JobEvent{Org: "hanzo", Provider: "forge", Repo: "hanzoai/gui", ID: 500, Labels: []string{"linux-amd64"}, URL: "https://git.hanzo.ai"}
+	if _, err := launch(s, ctx, ev); !errors.Is(err, cloud.ErrRunnerRefused) {
+		t.Fatalf("with no pairs a runner started: %v", err)
 	}
-}
 
-// The daemon is run again only when its declare never left the pod, as the
-// register is; a declare the forge refused, or any later call's failure, ends
-// the step with the daemon's own status. What the daemon prints is printed.
-func TestTheDaemonDeclaresAgainOnlyWhenItNeverLeft(t *testing.T) {
-	blip := `1 level=error msg="fail to invoke Declare" error="zip: call post_runner_declare at factory.hanzo.ai: lookup factory.hanzo.ai: i/o timeout"`
-	err, out, calls, waits := stepRun(t, daemonScript, blip, "0 runner: runner-factory-cli-1, declare successfully")
-	if err != nil || calls != 2 || waits != "2" || !strings.Contains(out, "declare successfully") || !strings.Contains(out, "fail to invoke Declare") {
-		t.Fatalf("a declare blip then a run: err %v after %d calls, waits %q; want success on the second\n%s", err, calls, waits, out)
-	}
-	err, _, calls, waits = stepRun(t, daemonScript, blip, blip, blip, blip, blip, blip, blip)
-	if err == nil || calls != 6 || waits != "2 4 6 8 10" {
-		t.Fatalf("a forge never reached: err %v after %d calls, waits %q; want a failure after 6, waiting 2 4 6 8 10", err, calls, waits)
-	}
-	for _, other := range []string{
-		`1 level=error msg="fail to invoke Declare" error="unregistered runner"`,
-		`1 level=error msg="fail to invoke Declare" error="zip: call post_runner_declare at factory.hanzo.ai: error when reading response headers: read tcp 10.42.0.17:41234->104.21.3.9:443: i/o timeout"`,
-		`1 level=error msg="failed to fetch task" error="zip: call post_runner_task at factory.hanzo.ai: lookup factory.hanzo.ai: i/o timeout"`,
-	} {
-		err, _, calls, waits := stepRun(t, daemonScript, other, "0 ran")
-		var exit *exec.ExitError
-		if !errors.As(err, &exit) || exit.ExitCode() != 1 || calls != 1 || waits != "" {
-			t.Fatalf("%q: err %v after %d calls, waits %q; want the daemon's status 1 at once", other, err, calls, waits)
-		}
+	// the reason is logged once for a pair, and the plane answers it 422 so a receiver can tell it from a full cluster
+	if !firstRefusal("lux", "luxfi-once") || firstRefusal("lux", "luxfi-once") {
+		t.Fatal("a refusal is logged once for a pair")
 	}
 }

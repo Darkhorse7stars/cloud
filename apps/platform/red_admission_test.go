@@ -9,10 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	dynamicfake "k8s.io/client-go/dynamic/fake"
 
 	"hanzo.ai/cloud/sdk"
 )
@@ -71,103 +69,6 @@ func TestRedRivalOnAnotherArchHalvesTheForge(t *testing.T) {
 				t.Fatalf("control: forge alone should take dgx: %v", err)
 			}
 		})
-	}
-}
-
-// RED-3: the oldest job, heavy, never starts while younger light jobs of its
-// lane keep taking the room it needs; on main the lane hold let room gather.
-func TestRedHeavyJobStarvesBehindYoungerLights(t *testing.T) {
-	t.Setenv(runnerRuntimeEnv, "")
-	s := clusterService(t, nil, measuredLAN()...)
-	ctx := context.Background()
-	labels := []string{"linux-amd64"}
-	for _, w := range []struct {
-		org, repo string
-		peak      int64
-	}{{"hanzo", "hanzo-inc/engine", 18 * gi}, {"hanzo", "hanzoai/cli", 2119 * mi}} {
-		if err := s.State.store.recordRun(ctx, record{org: w.org, workload: workload("forge", w.repo, labels), arch: "amd64", pod: w.repo,
-			cpu: 1000, cpuPeak: 2000, mem: w.peak, samples: 40}, recent(0)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := launch(s, ctx, cloud.JobEvent{Org: "hanzo", Provider: "forge", Repo: "hanzoai/cli", ID: 1,
-		Labels: labels, URL: "https://git.hanzo.ai", Token: "reg"}); err != nil {
-		t.Fatalf("light on van: %v", err)
-	}
-	queue := [][3]string{{"hanzo-inc", "engine", "linux-amd64"}}
-	for i := 0; i < 8; i++ {
-		queue = append(queue, [3]string{"hanzoai", "cli", "linux-amd64"})
-	}
-	fc := queueForge(t, queue)
-	names := func() []string {
-		list, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").List(ctx, metav1.ListOptions{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out []string
-		for i := range list.Items {
-			out = append(out, list.Items[i].GetName())
-		}
-		return out
-	}
-	running := names()
-	for pass := 1; pass <= 5; pass++ {
-		before := names()
-		queued(s, ctx, fc)
-		after := names()
-		if slices.Contains(after, "runner-factory-engine-10") {
-			t.Logf("engine started on pass %d", pass)
-			return
-		}
-		var fresh []string
-		for _, n := range after {
-			if !slices.Contains(before, n) {
-				fresh = append(fresh, n)
-			}
-		}
-		t.Logf("pass %d: started %v; engine (oldest) waits", pass, fresh)
-		// The light that ran longest finishes; the one started this pass runs on.
-		for _, n := range running {
-			if err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Delete(ctx, n, metav1.DeleteOptions{}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		running = fresh
-	}
-	t.Errorf("RED-3: the oldest job (engine, heavy) never started in 5 passes while younger light jobs of its lane took van each time")
-}
-
-// RED-4: one pass with the forge at its half asks — and reads the whole cluster
-// for — every forge pool in the queue.
-func TestRedPassReadsTheClusterPerPool(t *testing.T) {
-	t.Setenv(runnerRuntimeEnv, "")
-	s := clusterService(t, nil, redLAN(20)...)
-	ctx := context.Background()
-	if _, err := launch(s, ctx, cloud.JobEvent{Org: "hanzo", Provider: "github", Repo: "hanzoai/cloud", ID: 9, Labels: []string{"linux-amd64"}, Token: "jit"}); err == nil {
-		t.Fatal("github amd64 should wait for van")
-	}
-	if _, err := launch(s, ctx, cloud.JobEvent{Org: "hanzo", Provider: "forge", Repo: "hanzoai/cloud", ID: 1,
-		Labels: []string{"linux-arm64"}, URL: "https://git.hanzo.ai", Token: "reg"}); err != nil {
-		t.Fatalf("forge 1: %v", err)
-	}
-	var queue [][3]string
-	for i := 0; i < 12; i++ {
-		queue = append(queue, [3]string{"hanzoai", "cli", "linux-arm64-p" + redItoa(i)})
-	}
-	fc := queueForge(t, queue)
-	dyn := s.State.k8s.dyn.(*dynamicfake.FakeDynamicClient)
-	dyn.ClearActions()
-	n := queued(s, ctx, fc)
-	lists := 0
-	for _, a := range dyn.Actions() {
-		if a.GetVerb() == "list" && a.GetResource().Resource == "pods" && a.GetNamespace() == "" {
-			lists++
-		}
-	}
-	t.Logf("12 pools, started %d, cluster-wide pod lists this pass: %d", n, lists)
-	// A read lists pods and their metrics: one read for the pass, one after each Job made.
-	if want := 2 * (1 + n); lists > want {
-		t.Errorf("12 pools listed every pod %d times, want at most %d: one read a pass and one after each launch", lists, want)
 	}
 }
 
