@@ -297,7 +297,7 @@ func TestOneHealthTeammateAssignedVenturesAndDisposableSeatRevocation(t *testing
 		// Teammate lists ventures: sees only vet-scheduling, not equine-imaging.
 		seatHeaders := map[string]string{
 			"X-Org-Id":  studioOrg,
-			"X-User-Id": disposableSeat,
+			"X-User-Id": "one-health/" + disposableSeat,
 		}
 		listResp := reqRaw(t, app, http.MethodGet, "/v1/guide/ventures", seatHeaders, nil)
 		if listResp.Code != http.StatusOK {

@@ -19,7 +19,16 @@ import (
 // for me" agent is exercised separately (agent_test.go) with injected fakes.
 func newApp(t *testing.T) *zip.App {
 	t.Helper()
+	return newAppWith(t)
+}
+
+// newAppWith is newApp with mw run before the bridge, as a boundary would.
+func newAppWith(t *testing.T, mw ...zip.Handler) *zip.App {
+	t.Helper()
 	app := zip.New(zip.Config{Logger: luxlog.New("test")})
+	for _, h := range mw {
+		app.Use(h)
+	}
 	compose(app)
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	deps := cloud.Deps{MasterKey: testMaster}
@@ -39,9 +48,10 @@ type httpResult struct {
 	Body []byte
 }
 
-// req issues one request. org != "" sets the gateway identity headers (X-Org-Id +
-// a validated X-User-Id) exactly as SanitizeIdentity would; org == "" sends NO
-// identity — the anonymous-forge path the 403 tests need.
+// req issues one request. org != "" sets the gateway identity headers exactly as
+// SanitizeIdentity would for that org's admin (X-Org-Id, a validated X-User-Id,
+// X-User-IsOrgAdmin); org == "" sends NO identity — the anonymous-forge path the
+// 403 tests need. A test acting as a plain member sets its headers through reqRaw.
 func req(t *testing.T, app *zip.App, method, path, org string, body any) httpResult {
 	t.Helper()
 	var r io.Reader
@@ -56,6 +66,7 @@ func req(t *testing.T, app *zip.App, method, path, org string, body any) httpRes
 	if org != "" {
 		rq.Header.Set("X-Org-Id", org)
 		rq.Header.Set("X-User-Id", "u-"+org)
+		rq.Header.Set("X-User-IsOrgAdmin", "true")
 	}
 	resp, err := app.Test(rq, zip.TestConfig{Timeout: 0})
 	if err != nil {

@@ -346,10 +346,10 @@ type copiedStep struct {
 }
 
 // copyFrom writes from's progress, action ledger and curriculum into s in one
-// transaction. from's row replaces any s holds for the same step or curriculum
-// (s gained those only while the move waited), and an action s already holds is
-// not added twice, so a repeated copy changes nothing. A note is opened under
-// from's key and sealed under s's.
+// transaction. A step or curriculum s already holds is replaced only by a newer
+// one (updated_at), so what was written to s while the move waited stands, and
+// an action s already holds is not added twice; a repeated copy changes nothing.
+// A note is opened under from's key and sealed under s's.
 func (s *Store) copyFrom(ctx context.Context, from *Store) (copied, error) {
 	var c copied
 	rows, err := from.db.QueryContext(ctx, `SELECT step_id, state, source, note, updated_at FROM guide_progress`)
@@ -394,7 +394,8 @@ func (s *Store) copyFrom(ctx context.Context, from *Store) (copied, error) {
 		}
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO guide_progress (step_id, state, source, note, updated_at) VALUES ($1,$2,$3,$4,$5)
-			 ON CONFLICT(step_id) DO UPDATE SET state=excluded.state, source=excluded.source, note=excluded.note, updated_at=excluded.updated_at`,
+			 ON CONFLICT(step_id) DO UPDATE SET state=excluded.state, source=excluded.source, note=excluded.note, updated_at=excluded.updated_at
+			 WHERE excluded.updated_at > guide_progress.updated_at`,
 			r.id, r.state, r.source, resealed, r.at); err != nil {
 			return c, fmt.Errorf("copy progress %s: %w", r.id, err)
 		}
@@ -414,7 +415,8 @@ func (s *Store) copyFrom(ctx context.Context, from *Store) (copied, error) {
 	if c.custom {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO guide_curriculum (id, doc, updated_at) VALUES (1,$1,$2)
-			 ON CONFLICT(id) DO UPDATE SET doc=excluded.doc, updated_at=excluded.updated_at`,
+			 ON CONFLICT(id) DO UPDATE SET doc=excluded.doc, updated_at=excluded.updated_at
+			 WHERE excluded.updated_at > guide_curriculum.updated_at`,
 			c.doc, c.docAt); err != nil {
 			return c, fmt.Errorf("copy curriculum: %w", err)
 		}
@@ -425,10 +427,11 @@ func (s *Store) copyFrom(ctx context.Context, from *Store) (copied, error) {
 	return c, nil
 }
 
-// forget deletes from s exactly the rows c copied out of it, in one
-// transaction. A progress row or curriculum written since differs from the copy
-// (a note is sealed afresh on every write) and stays; an action is append-only,
-// so its id is the row.
+// forget deletes from s exactly the rows c read out of it, in one transaction:
+// each was copied, or is older than the row the new store holds. A progress row
+// or curriculum written since differs from what was read (a note is sealed
+// afresh on every write) and stays; an action is append-only, so its id is the
+// row.
 func (s *Store) forget(ctx context.Context, c copied) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

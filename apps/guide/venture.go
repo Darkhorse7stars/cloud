@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,9 +37,9 @@ type VentureSetupState struct {
 	BudgetAllocated bool `json:"budgetAllocated"`
 	// TeamSeeded is true once the venture's team roster has been enrolled.
 	TeamSeeded bool `json:"teamSeeded"`
-	// Members lists the teammate subjects explicitly assigned access to this venture.
+	// Members lists the subjects seated on this venture. A subject is a person as the identity boundary attests them: an IAM `sub` for a person's token, `<owner>/<name>` for an API key, matched exactly.
 	Members []string `json:"members,omitempty"`
-	// RevokedMembers lists teammate subjects whose seat access to this venture has been revoked.
+	// RevokedMembers lists the subjects whose seat on this venture was revoked; a revoked subject holds no seat whatever role the record gives it.
 	RevokedMembers []string `json:"revokedMembers,omitempty"`
 }
 
@@ -58,9 +59,9 @@ type VentureRecord struct {
 	Title string `json:"title"`
 	// Thesis is the falsifiable venture hypothesis being tested before entity formation.
 	Thesis string `json:"thesis"`
-	// Sponsor is the studio partner or executive sponsoring the venture.
+	// Sponsor is the subject of the studio partner sponsoring the venture; it holds a seat and manages seats.
 	Sponsor string `json:"sponsor,omitempty"`
-	// Owner is the venture lead (person or lead agent handle) accountable for executing the playbook.
+	// Owner is the subject of the venture lead accountable for executing the playbook; it holds a seat and manages seats.
 	Owner string `json:"owner,omitempty"`
 	// Stage is the venture's position in the studio funnel: intake, discovery, validation, formation, or scaling.
 	Stage string `json:"stage"`
@@ -108,9 +109,9 @@ type createVentureIn struct {
 	Title string `json:"title"`
 	// Thesis is the falsifiable venture hypothesis to test before entity formation.
 	Thesis string `json:"thesis,omitempty"`
-	// Sponsor names the studio partner or executive sponsoring the venture.
+	// Sponsor is the subject of the studio partner sponsoring the venture. Set at creation only; a resume never changes it.
 	Sponsor string `json:"sponsor,omitempty"`
-	// Owner names the venture lead (person or lead agent handle) driving the venture.
+	// Owner is the subject of the venture lead driving the venture. Set at creation only; a resume never changes it.
 	Owner string `json:"owner,omitempty"`
 	// InitialBudgetMicroUSD is the initial budget allocated to the venture in integer micro-USD.
 	InitialBudgetMicroUSD int64 `json:"initialBudgetMicroUSD,omitempty"`
@@ -124,7 +125,7 @@ type createVentureIn struct {
 	Imported bool `json:"imported,omitempty"`
 	// TeamSeeded marks whether the venture's initial agent roster has been seeded.
 	TeamSeeded bool `json:"teamSeeded,omitempty"`
-	// Members optionally assigns initial teammate subjects access to this venture.
+	// Members optionally seats initial subjects on this venture. Set at creation only; seats change afterwards through assign_member and revoke_member.
 	Members []string `json:"members,omitempty"`
 }
 
@@ -186,7 +187,7 @@ type ventureLifecycleOut struct {
 type portfolioView struct {
 	// StudioOrg is the studio organization whose portfolio is summarized.
 	StudioOrg string `json:"studioOrg"`
-	// TotalVentures is the total number of ventures registered in the studio portfolio.
+	// TotalVentures is how many ventures in the studio portfolio the caller holds a seat on.
 	TotalVentures int `json:"totalVentures"`
 	// ActiveVentures is how many ventures are currently in active execution.
 	ActiveVentures int `json:"activeVentures"`
@@ -213,7 +214,8 @@ type portfolioView struct {
 // enrolls its isolated venture organization in a versioned Guide playbook
 // (defaulting to venture). Repeated or interrupted calls with the same slug
 // resume idempotently without duplicating the venture, its team checkpoint, or
-// its initial budget.
+// its initial budget; resuming takes a seat on the venture, else 403, and never
+// changes its sponsor, owner or seats.
 func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRecord, error) {
 	studioOrg, err := principal.Acting(ctx)
 	if err != nil {
@@ -235,6 +237,9 @@ func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRe
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide get venture: %v", err)
 	}
+	if exists && !seatedOn(ctx, existing) {
+		return nil, errUnseated()
+	}
 
 	bp, rawPlaybook, err := resolvePlaybookChoice(in.Playbook)
 	if err != nil {
@@ -252,12 +257,6 @@ func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRe
 		if th := strings.TrimSpace(in.Thesis); th != "" {
 			rec.Thesis = th
 		}
-		if sp := strings.TrimSpace(in.Sponsor); sp != "" {
-			rec.Sponsor = sp
-		}
-		if ow := strings.TrimSpace(in.Owner); ow != "" {
-			rec.Owner = ow
-		}
 		if stg := strings.TrimSpace(in.Stage); stg != "" {
 			rec.Stage = normalizeVentureStage(stg)
 		}
@@ -267,10 +266,6 @@ func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRe
 		}
 		if in.TeamSeeded {
 			rec.Setup.TeamSeeded = true
-		}
-		if len(in.Members) > 0 {
-			rec.Setup.Members = mergeEvidence(rec.Setup.Members, in.Members)
-			rec.Members = rec.Setup.Members
 		}
 		rec.Evidence = mergeEvidence(rec.Evidence, in.Evidence)
 		if len(rec.Evidence) > 0 {
@@ -320,12 +315,16 @@ func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRe
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide venture store: %v", err)
 	}
 	rec.Setup.OrgProvisioned = true
-	if _, hasCustom, err := ventureStore.GetCurriculum(ctx); err == nil && !hasCustom {
-		if err := ventureStore.SetCurriculum(ctx, rawPlaybook, now); err != nil {
-			return nil, zip.Errorf(http.StatusInternalServerError, "guide enroll playbook: %v", err)
+	// A venture whose old store has not moved yet keeps the playbook it enrolled
+	// there; one enrolled here now would be newer and win the move.
+	if rec.VentureOrg == "" {
+		if _, hasCustom, err := ventureStore.GetCurriculum(ctx); err == nil && !hasCustom {
+			if err := ventureStore.SetCurriculum(ctx, rawPlaybook, now); err != nil {
+				return nil, zip.Errorf(http.StatusInternalServerError, "guide enroll playbook: %v", err)
+			}
 		}
+		rec.Setup.PlaybookEnrolled = true
 	}
-	rec.Setup.PlaybookEnrolled = true
 	if rec.PlaybookVersion == "" {
 		rec.PlaybookVersion = bp.Version
 	}
@@ -357,7 +356,7 @@ func (o ops) listVentures(ctx context.Context, _ *cloud.Unit) (*ventureList, err
 	}
 	visible := make([]VentureRecord, 0, len(rows))
 	for i := range rows {
-		if !callerCanAccessVenture(ctx, studioOrg, rows, rows[i]) {
+		if !seatedOn(ctx, rows[i]) {
 			continue
 		}
 		if st, err := o.ventureStore(ctx, studioStore, studioOrg, &rows[i]); err == nil {
@@ -386,9 +385,8 @@ func (o ops) getVenture(ctx context.Context, in *ventureRef) (*VentureRecord, er
 	if !ok {
 		return nil, zip.ErrNotFound("venture not found")
 	}
-	allRows, _ := studioStore.ListVentures(ctx)
-	if !callerCanAccessVenture(ctx, studioOrg, allRows, rec) {
-		return nil, zip.ErrForbidden("caller is not assigned to this venture")
+	if !seatedOn(ctx, rec) {
+		return nil, errUnseated()
 	}
 	st, err := o.ventureStore(ctx, studioStore, studioOrg, &rec)
 	if err != nil {
@@ -401,9 +399,10 @@ func (o ops) getVenture(ctx context.Context, in *ventureRef) (*VentureRecord, er
 }
 
 // UpdateVentureLifecycle executes a portfolio lifecycle operation on a venture
-// (pause, resume, advance, form, export, sync, offboard, assign_member, or
-// revoke_member) and updates its operational telemetry (spend, pending
-// decisions, failed runs, latest evidence, or company formation ID).
+// the caller holds a seat on (pause, resume, advance, form, export, sync,
+// offboard, assign_member, or revoke_member) and updates its operational
+// telemetry (spend, pending decisions, failed runs, latest evidence, or company
+// formation ID). A caller without a seat gets 403.
 func (o ops) updateVentureLifecycle(ctx context.Context, in *ventureLifecycleIn) (*ventureLifecycleOut, error) {
 	studioOrg, err := principal.Acting(ctx)
 	if err != nil {
@@ -420,6 +419,9 @@ func (o ops) updateVentureLifecycle(ctx context.Context, in *ventureLifecycleIn)
 	}
 	if !ok {
 		return nil, zip.ErrNotFound("venture not found")
+	}
+	if !seatedOn(ctx, rec) {
+		return nil, errUnseated()
 	}
 	st, err := o.ventureStore(ctx, studioStore, studioOrg, &rec)
 	if err != nil {
@@ -458,6 +460,9 @@ func (o ops) updateVentureLifecycle(ctx context.Context, in *ventureLifecycleIn)
 		if m == "" {
 			return nil, zip.ErrBadRequest("member is required when action is assign_member")
 		}
+		if !leads(ctx, rec) {
+			return nil, errNotLead()
+		}
 		rec.Setup.Members = mergeEvidence(rec.Setup.Members, []string{m})
 		rec.Setup.RevokedMembers = removeMember(rec.Setup.RevokedMembers, m)
 		rec.Members = rec.Setup.Members
@@ -465,6 +470,9 @@ func (o ops) updateVentureLifecycle(ctx context.Context, in *ventureLifecycleIn)
 		m := strings.TrimSpace(in.Member)
 		if m == "" {
 			return nil, zip.ErrBadRequest("member is required when action is revoke_member")
+		}
+		if !leads(ctx, rec) {
+			return nil, errNotLead()
 		}
 		rec.Setup.Members = removeMember(rec.Setup.Members, m)
 		rec.Setup.RevokedMembers = mergeEvidence(rec.Setup.RevokedMembers, []string{m})
@@ -511,7 +519,7 @@ func (o ops) updateVentureLifecycle(ctx context.Context, in *ventureLifecycleIn)
 
 // Portfolio returns the studio's portfolio operations rollup: stage, status,
 // checklist progress, decisions waiting on people, latest evidence, failed runs,
-// and spend for every venture operated by the studio organization.
+// and spend for every venture in the studio the caller holds a seat on.
 func (o ops) portfolio(ctx context.Context, _ *cloud.Unit) (*portfolioView, error) {
 	studioOrg, err := principal.Acting(ctx)
 	if err != nil {
@@ -525,10 +533,16 @@ func (o ops) portfolio(ctx context.Context, _ *cloud.Unit) (*portfolioView, erro
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide list ventures: %v", err)
 	}
+	visible := make([]VentureRecord, 0, len(rows))
+	for _, v := range rows {
+		if seatedOn(ctx, v) {
+			visible = append(visible, v)
+		}
+	}
 	out := &portfolioView{
 		StudioOrg:     studioOrg,
-		TotalVentures: len(rows),
-		Ventures:      rows,
+		TotalVentures: len(visible),
+		Ventures:      visible,
 	}
 	for i := range out.Ventures {
 		if st, err := o.ventureStore(ctx, studioStore, studioOrg, &out.Ventures[i]); err == nil {
@@ -592,8 +606,8 @@ func (o ops) ventureStore(ctx context.Context, studio *Store, studioOrg string, 
 // moveVenture moves the org store rec names into st. It moves nothing and says
 // why when the record names a store other than <studio>--<slug>, when another
 // studio's venture names the same store (the name splits both ways), when IAM
-// holds an org by that name, whose own guide the store is, or when IAM cannot
-// say; the next open asks again.
+// holds an org by that name, whose own guide the store is, or when either
+// question cannot be answered (IAM gets iamBudget); the next open asks again.
 func (o ops) moveVenture(ctx context.Context, studioOrg string, rec *VentureRecord, st *Store) (string, error) {
 	from := rec.VentureOrg
 	if from != studioOrg+kube.Delimiter+rec.Slug {
@@ -601,12 +615,14 @@ func (o ops) moveVenture(ctx context.Context, studioOrg string, rec *VentureReco
 	}
 	other, err := o.ventureNaming(ctx, studioOrg, from)
 	if err != nil {
-		return "", err
+		return "could not read whether another studio's venture names the same store: " + err.Error(), nil
 	}
 	if other != "" {
 		return "studio " + other + "'s venture names the same store", nil
 	}
-	held, err := orgHeld(ctx, from)
+	ask, cancel := context.WithTimeout(ctx, iamBudget)
+	held, err := orgHeld(ask, from)
+	cancel()
 	if err != nil {
 		return "IAM could not say whether an org by that name exists: " + err.Error(), nil
 	}
@@ -622,7 +638,8 @@ func (o ops) moveVenture(ctx context.Context, studioOrg string, rec *VentureReco
 
 // ventureNaming is a studio other than studioOrg whose venture's record names
 // store, splitting it as <other>--<slug> at another delimiter; "" when none
-// does. Only a studio whose guide store already exists is read.
+// does. Only a studio whose guide store already exists is read, and a store
+// whose existence cannot be told is an error, never a no.
 func (o ops) ventureNaming(ctx context.Context, studioOrg, store string) (string, error) {
 	for i := 0; ; {
 		j := strings.Index(store[i:], kube.Delimiter)
@@ -636,7 +653,14 @@ func (o ops) ventureNaming(ctx context.Context, studioOrg, store string) (string
 			continue
 		}
 		ns, err := principal.OrgNamespace(other, "")
-		if err != nil || !o.s.State.stores.Has(ns) {
+		if err != nil {
+			continue
+		}
+		held, err := o.s.State.stores.Holds(ns)
+		if err != nil {
+			return "", err
+		}
+		if !held {
 			continue
 		}
 		st, err := o.s.State.stores.For(ns)
@@ -652,6 +676,9 @@ func (o ops) ventureNaming(ctx context.Context, studioOrg, store string) (string
 		}
 	}
 }
+
+// iamBudget bounds how long a venture read waits on IAM's answer for orgHeld.
+const iamBudget = time.Second
 
 // orgHeld reports whether IAM holds a live org named exactly name. It asks as
 // the platform, the one caller IAM answers it for. A variable so a test can
@@ -775,61 +802,68 @@ func removeMember(existing []string, target string) []string {
 	}
 	out := make([]string, 0, len(existing))
 	for _, m := range existing {
-		if !sameMemberSubject(m, target) {
+		if m != target {
 			out = append(out, m)
 		}
 	}
 	return out
 }
 
-func sameMemberSubject(a, b string) bool {
-	a = strings.TrimPrefix(strings.TrimSpace(a), "person:")
-	b = strings.TrimPrefix(strings.TrimSpace(b), "person:")
-	if a == "" || b == "" {
+// seatedOn reports whether the caller holds a seat on v.
+//
+// The studio's admin (cloud.Admin: its org admin, or platform sudo) holds every
+// seat, and so does a call with no person behind it, the org's own work. A
+// person holds a seat by their subject (principal.SubjectFrom), matched exactly
+// against v's sponsor, owner and members; a person whose credential names no
+// stable subject holds none. A revoked subject holds none whatever role v gives
+// it. Seats are per venture: one that names no sponsor, owner or member is open
+// to every member of its studio, and seating people on one venture closes no
+// other.
+func seatedOn(ctx context.Context, v VentureRecord) bool {
+	sub, all, ok := seat(ctx, v)
+	if !ok {
 		return false
 	}
-	if strings.EqualFold(a, b) {
+	if all {
 		return true
 	}
-	if _, ua, ok := strings.Cut(a, "/"); ok && !strings.Contains(b, "/") && strings.EqualFold(ua, b) {
+	if v.Sponsor == "" && v.Owner == "" && len(v.Setup.Members) == 0 {
 		return true
 	}
-	if _, ub, ok := strings.Cut(b, "/"); ok && !strings.Contains(a, "/") && strings.EqualFold(a, ub) {
-		return true
-	}
-	return false
+	return sub == v.Sponsor || sub == v.Owner || slices.Contains(v.Setup.Members, sub)
 }
 
-func callerCanAccessVenture(ctx context.Context, studioOrg string, allVentures []VentureRecord, v VentureRecord) bool {
-	sub, _ := principal.SubjectFrom(ctx)
-	sub = strings.TrimSpace(sub)
-	if sub == "" || sub == studioOrg || sub == "org:"+studioOrg || sub == "u-"+studioOrg {
-		return true
+// leads reports whether the caller may assign and revoke seats on v: the
+// studio's admin, the org's own work, or v's unrevoked sponsor or owner.
+func leads(ctx context.Context, v VentureRecord) bool {
+	sub, all, ok := seat(ctx, v)
+	return ok && (all || sub == v.Sponsor || sub == v.Owner)
+}
+
+// seat is the caller as seatedOn and leads read them: all when they hold every
+// seat, else their subject; ok false when they hold none on v (no stable
+// subject, or revoked).
+func seat(ctx context.Context, v VentureRecord) (sub string, all, ok bool) {
+	if cloud.Admin.Admits(cloud.AuthorityIn(ctx)) {
+		return "", true, true
 	}
-	if sameMemberSubject(sub, v.Sponsor) || sameMemberSubject(sub, v.Owner) {
-		return true
+	sub, ok = principal.SubjectFrom(ctx)
+	if !ok {
+		return "", false, false
 	}
-	for _, rev := range v.Setup.RevokedMembers {
-		if sameMemberSubject(sub, rev) {
-			return false
-		}
+	if sub == "" {
+		return "", true, true
 	}
-	for _, m := range v.Setup.Members {
-		if sameMemberSubject(sub, m) {
-			return true
-		}
+	if slices.Contains(v.Setup.RevokedMembers, sub) {
+		return "", false, false
 	}
-	if len(v.Setup.Members) > 0 {
-		return false
-	}
-	// If any venture in the studio has seat-scoped members or revocations, a
-	// non-sponsor/non-owner person can access only ventures they are assigned to.
-	for _, other := range allVentures {
-		if len(other.Setup.Members) > 0 || len(other.Setup.RevokedMembers) > 0 {
-			return false
-		}
-	}
-	return true
+	return sub, false, true
+}
+
+func errUnseated() error { return zip.ErrForbidden("caller holds no seat on this venture") }
+
+func errNotLead() error {
+	return zip.ErrForbidden("only the studio's admin or the venture's sponsor or owner assigns and revokes seats")
 }
 
 // SaveVenture upserts a venture record in the studio organization's guide database.

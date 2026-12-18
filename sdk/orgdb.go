@@ -788,23 +788,29 @@ func (c *OrgStore[T]) reclaim() {
 // answer is a no, said in the log: the caller's no is "not found", never a file
 // minted for a name nobody has shown exists.
 func (c *OrgStore[T]) Has(ns namespace.Namespace) bool {
-	if c.here(ns) {
-		return true
-	}
-	if c.dur == nil {
-		return false
-	}
-	key, err := namespace.Key(ns, c.subsystem)
-	if err != nil {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), hasReach)
-	defer cancel()
-	held, err := c.dur.Holds(ctx, key)
+	held, err := c.Holds(ns)
 	if err != nil && c.log != nil {
 		c.log.Warn("org store: the object store could not say whether a store exists", "subsystem", c.subsystem, "namespace", ns, "err", err)
 	}
 	return held
+}
+
+// Holds is Has for a caller whose no must be certain: a store that cannot be
+// shown to exist or not is an error rather than a no.
+func (c *OrgStore[T]) Holds(ns namespace.Namespace) (bool, error) {
+	if c.here(ns) {
+		return true, nil
+	}
+	if c.dur == nil {
+		return false, nil
+	}
+	key, err := namespace.Key(ns, c.subsystem)
+	if err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), hasReach)
+	defer cancel()
+	return c.dur.Holds(ctx, key)
 }
 
 // DisableReclaim disables idle eviction for subsystems whose raw *sql.DB
