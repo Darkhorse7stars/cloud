@@ -146,6 +146,38 @@ func TestDeletePinsTheExactObject(t *testing.T) {
 	}
 }
 
+// TestSnapshotPreconditionPinsUIDAndResourceVersion: an in-place patch preserves
+// the UID while bumping resourceVersion, so snapshot deletes must pin both and
+// refuse to proceed when either is absent.
+func TestSnapshotPreconditionPinsUIDAndResourceVersion(t *testing.T) {
+	obj := podObj("hanzo-sandboxes", "m-deadbeef", map[string]any{labSandbox: "m_deadbeef"})
+	obj.SetResourceVersion("42")
+	opts, ok := snapshotPrecondition(obj)
+	if !ok {
+		t.Fatal("snapshotPrecondition refused object with both UID and ResourceVersion")
+	}
+	if opts.Preconditions == nil || opts.Preconditions.UID == nil || opts.Preconditions.ResourceVersion == nil {
+		t.Fatalf("expected both UID and ResourceVersion preconditions, got %+v", opts.Preconditions)
+	}
+	if got := *opts.Preconditions.UID; got != types.UID("uid-m-deadbeef") {
+		t.Errorf("precondition UID = %q, want uid-m-deadbeef", got)
+	}
+	if got := *opts.Preconditions.ResourceVersion; got != "42" {
+		t.Errorf("precondition ResourceVersion = %q, want 42", got)
+	}
+
+	noRV := obj.DeepCopy()
+	noRV.SetResourceVersion("")
+	if _, ok := snapshotPrecondition(noRV); ok {
+		t.Error("snapshotPrecondition accepted object with empty ResourceVersion")
+	}
+	noUID := obj.DeepCopy()
+	noUID.SetUID("")
+	if _, ok := snapshotPrecondition(noUID); ok {
+		t.Error("snapshotPrecondition accepted object with empty UID")
+	}
+}
+
 // memStore opens a real per-test store — the same openStore the service uses, so the
 // count above is measured against the actual schema and not a stand-in.
 func memStore(t *testing.T) *Store {
