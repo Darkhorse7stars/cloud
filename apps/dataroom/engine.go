@@ -1040,8 +1040,9 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 // firstRead reports whether this session has not yet been served a byte of the
 // document: no ok view.file row of the link's document has been written since the
 // session opened. A session is the span from its authenticate, so the same visitor
-// coming back is a new read.
-func firstRead(ctx context.Context, tx *sql.Tx, viewID, linkID, documentID, email string) (bool, error) {
+// coming back is a new read. Viewing and downloading are different reads of the same
+// document, so each leaves its own first row: detail is "view" or "download".
+func firstRead(ctx context.Context, tx *sql.Tx, viewID, linkID, documentID, email, detail string) (bool, error) {
 	var opened int64
 	if err := tx.QueryRowContext(ctx, `SELECT viewed_at FROM view WHERE id = $1`, viewID).Scan(&opened); err != nil {
 		return false, err
@@ -1052,8 +1053,8 @@ func firstRead(ctx context.Context, tx *sql.Tx, viewID, linkID, documentID, emai
 	var n int
 	err := tx.QueryRowContext(ctx, `
 SELECT COUNT(*) FROM audit
- WHERE action = 'view.file' AND outcome = 'ok' AND link_id = $1 AND subject = $2 AND actor = $3 AND created_at >= $4`,
-		linkID, documentID, email, opened).Scan(&n)
+ WHERE action = 'view.file' AND outcome = 'ok' AND link_id = $1 AND subject = $2 AND actor = $3 AND detail = $4 AND created_at >= $5`,
+		linkID, documentID, email, detail, opened).Scan(&n)
 	return n == 0, err
 }
 
@@ -1128,15 +1129,15 @@ func handleViewFile(ctx context.Context, tx *sql.Tx, linkID, documentID string, 
 	// whatever range it asked for, so a viewer that fetches a PDF in ranges leaves
 	// one row for the document, not one per chunk, and a visitor who starts past
 	// byte 0 leaves the same row as one who starts at it.
-	first, err := firstRead(ctx, tx, viewID, linkID, documentID, email)
+	detail := "view"
+	if download {
+		detail = "download"
+	}
+	first, err := firstRead(ctx, tx, viewID, linkID, documentID, email, detail)
 	if err != nil {
 		return nil, err
 	}
 	if first {
-		detail := "view"
-		if download {
-			detail = "download"
-		}
 		if err := record(ctx, tx, visitorEvent("view.file", email, linkID, documentID, detail)); err != nil {
 			return nil, err
 		}

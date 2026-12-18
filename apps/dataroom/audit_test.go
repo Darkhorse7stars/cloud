@@ -387,3 +387,40 @@ func TestAReadIsRecordedAtItsFirstByteWhateverTheRange(t *testing.T) {
 		t.Fatalf("a second session's read left %d rows in all, want 2", n)
 	}
 }
+
+// Saving a copy is a different act from looking at one. A session that viewed the file and
+// then downloaded it leaves a row for each, because the trail answers "who took a copy",
+// and a repeat of either is the same read.
+func TestAViewThenADownloadLeavesARowForEach(t *testing.T) {
+	app, _ := mountFlowApp(t)
+	const org = "acme"
+	r := newRoom(t, app, org, "Deck")
+	linkID := newLink(t, app, org, r.id, map[string]any{"emailProtected": false, "allowDownload": true})
+	file := "/v1/dataroom/view/" + linkID + "/document/" + r.docs[0] + "/file"
+	reads := func() []string {
+		var details []string
+		for _, e := range trailOf(t, func(q string) (int, map[string]any) {
+			return jsonReq(t, app, http.MethodGet, "/v1/dataroom/audit"+q, org, nil)
+		}) {
+			if e["action"] == "view.file" && e["outcome"] == "ok" {
+				details = append(details, fmt.Sprint(e["detail"]))
+			}
+		}
+		return details
+	}
+	get := func(url string) {
+		t.Helper()
+		if code, _, _ := getWith(t, app, url, "", nil); code != 200 && code != 206 {
+			t.Fatalf("GET %q: %d", url, code)
+		}
+	}
+
+	session := enter(t, app, linkID, map[string]any{"email": "ceo@investor.example"})
+	get(file + "?viewId=" + session)
+	get(file + "?viewId=" + session + "&download=1")
+	get(file + "?viewId=" + session + "&download=1")
+	get(file + "?viewId=" + session)
+	if got := strings.Join(reads(), ","); got != "view,download" {
+		t.Fatalf("a view then a download left %q, want one row each: view,download", got)
+	}
+}
