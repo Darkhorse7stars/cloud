@@ -78,7 +78,7 @@ const (
 )
 
 var Apps = []App{
-	// Eager: owns the embedded NATS/JetStream bus (:4222) dialed directly by sibling subsystems.
+	// Eager: owns persistent embedded NATS + JetStream TCP listener (:4222).
 	{Name: "pubsub", Prefixes: []string{"/v1/pubsub"}, Eager: true},
 	// The second endpoint on pubsub's plane, and its own capability. A bucket holds
 	// values and answers reads; nothing about it publishes or subscribes, so
@@ -99,8 +99,7 @@ var Apps = []App{
 	// Turn because allowance and ai read their ceilings here, over the plane, on
 	// every completion a turn makes.
 	{Name: "flag", Pkg: "flags", Prefixes: []string{"/v1/flag"}, Turn: true, Embedded: true},
-	// Eager for kafka's reason: kms is the master key and secret broker every
-	// other subsystem pulls data-plane keys and credentials from during boot.
+	// Eager: core secret and master-key broker required at boot by sibling listeners and auth paths.
 	{Name: "kms", Prefixes: []string{"/v1/kms"}, Eager: true},
 	// One store, three signals, one root: the logs and traces endpoints fold under
 	// /v1/metrics (HIP-1241), so the capability's routes are all under its own
@@ -138,7 +137,7 @@ var Apps = []App{
 	// and a long poll are one address in two protocols. The public status
 	// document was the third, and it is cloud's own route at /v1/o11y/summary —
 	// apps/o11y/summary.go.
-	// Eager: telemetry receiver listeners (:4317/:4318/:4319) accepting spans, logs, and metrics at boot.
+	// Eager: owns persistent OTLP/ZAP ingest listeners (:4317-:4319) and event-sentinel consumer.
 	{Name: "o11y", Prefixes: []string{"/v1/o11y"}, Eager: true},
 	{Name: "authz", Prefixes: []string{"/v1/authz/check", "/v1/authz/health", "/v1/authz/policies", "/v1/authz/readyz"}},
 	// ONE ROOT. As "/v1" this row was the fleet's route of last resort: every path
@@ -203,9 +202,7 @@ var Apps = []App{
 	// route it has ever served is under /v1/s3, s3 is a word HIP-0139 §2.5 admits
 	// and the one every client already speaks, and a package called one thing
 	// while its whole surface says another is the pair §7.3 closes by rename.
-	// Eager for kafka's reason: s3 owns a listener (S3_ADMIN_ENDPOINT) that the
-	// ingress dials straight, so no request through the host ever wakes it — a
-	// lazy store was dark after every host restart until something asked /v1/s3.
+	// Eager: owns persistent S3_ADMIN_ENDPOINT object-store listener dialed directly by ingress.
 	{Name: "s3", Prefixes: []string{"/v1/s3/buckets", "/v1/s3/health", "/v1/s3/lab-nodes", "/v1/s3/lab-backups"}, Eager: true},
 	// space is where work lives: drives, folders and the files in them. It is the
 	// PRODUCT over the same backend s3 is the raw plane for — one bucket per
@@ -256,16 +253,10 @@ var Apps = []App{
 	// app and absent from this line, the route existed and answered nowhere:
 	// every delegated build in the estate was refused 404 for two days while
 	// the served document went on advertising the door.
-	// Eager because platform reconciles on its own clock: it starts the runners
-	// queued jobs are missing and redelivers refused deliveries. A lazy plugin
-	// stops after fifteen idle minutes, and a loop that only runs while somebody
-	// is asking is a loop that stops exactly when the queue is stuck.
+	// Eager: runs continuous cluster build reconciler, runner queue, and compute meter loops.
 	{Name: "platform", Prefixes: []string{"/v1/platform", "/v1/build"}, Eager: true},
-	// Eager because the host's own site edge and console resolve through it, on
-	// its socket, for every request that names a site. Lazy, it was stopped every
-	// fifteen minutes while answering several times a second, and each stop left
-	// the edge refusing for the seconds its restart took.
-	{Name: "project", Pkg: "projects", Prefixes: []string{"/v1/project"}, Eager: true, Embedded: true},
+	// Lazy (Embedded in-process): plane activity accounting keeps external site-edge and console instances warm without eager pinning.
+	{Name: "project", Pkg: "projects", Prefixes: []string{"/v1/project"}, Embedded: true},
 	{Name: "dns", Prefixes: []string{"/v1/dns"}, Embedded: true},
 	{Name: "domain", Prefixes: []string{"/v1/domain"}},
 	{Name: "prompt", Prefixes: []string{"/v1/prompt"}, Embedded: true},
@@ -281,16 +272,7 @@ var Apps = []App{
 	// (hz.MountAt), and the round answers at a sub-path because POST /v1/agent is
 	// already the typed create. One name, one root (HIP-1210).
 	//
-	// Turn because every chat turn and every coding run executes here.
-	//
-	// Eager for auto's reason, one layer in: it owns a clock. A coding run the model API
-	// refused waits, parked, for the time its refusal names, and the timer that wakes it
-	// and the bus subscription that hears credits added live in this process
-	// (apps/coding park.go). Turn pins the process only where the deployment pins the turn
-	// path; a lazy child is stopped after IdleAfter and takes the timer with it, so a run
-	// parked for a night went on only if somebody happened to open the app before then.
-	// Grace covers what a drain asks of it: each run in flight keeps its work (keepWait, two
-	// minutes) and parks before the process goes.
+	// Eager+Turn: owns parked coding-run wake timers and credit-added bus listener (apps/coding/park.go), plus turn execution.
 	{Name: "agent", Pkg: "agents", Prefixes: []string{"/v1/agent"}, Turn: true, Eager: true, Grace: 150 * time.Second},
 	// A codebase's environment: its install script, its start command and the
 	// secrets it exports, applied by a sandbox coding run after its clone and
@@ -324,8 +306,7 @@ var Apps = []App{
 	{Name: "help", Prefixes: []string{"/v1/help"}},
 	{Name: "patrol", Prefixes: []string{"/v1/patrol"}},
 	{Name: "content", Prefixes: []string{"/v1/content"}},
-	// Eager: it runs a JetStream consumer (webhooks-dispatch) that no request wakes. A lazy
-	// one is reaped when idle and its durable then lags for good (2,810 behind, 2026-11-13).
+	// Eager: runs persistent webhooks-dispatch JetStream consumer with no HTTP wake trigger.
 	{Name: "webhook", Prefixes: []string{"/v1/webhook"}, Eager: true, Embedded: true},
 	{Name: "ml", Prefixes: []string{"/v1/ml/health", "/v1/ml/models"}},
 	// risk owns /v1/risk OUTRIGHT — the per-organisation model plane that decides
@@ -452,8 +433,8 @@ var Apps = []App{
 	// daemon that executes it are one subsystem and one store; separate roots,
 	// because a poll loop must not sit behind a gate designed for a session.
 	{Name: "git", Prefixes: []string{"/v1/git", "/v1/runner", "/v1/admin/git"}},
-	// sync owns the reconcile scheduler, so it starts with the host.
-	{Name: "sync", Prefixes: []string{"/v1/sync"}, Eager: true},
+	// Lazy: periodic reconcile scheduler is disabled by default (CLOUD_SYNC_RECONCILE_INTERVAL); webhook and manual triggers wake on demand.
+	{Name: "sync", Prefixes: []string{"/v1/sync"}},
 	{Name: "compute", Prefixes: []string{"/v1/compute"}},
 	{Name: "captable", Prefixes: []string{"/v1/captable"}},
 	{Name: "code", Prefixes: []string{"/v1/code"}},
@@ -523,8 +504,7 @@ var Apps = []App{
 	// handler and the project store it reads (apps/projects/tags.go); it is under
 	// that app's prefix, so this row does not name it. A prefix must be claimed
 	// exactly once — two apps claiming one panics the host build.
-	// Eager for the same reason: the durable `destination` read 64,452 behind with its
-	// consumer reaped.
+	// Eager: runs persistent destination JetStream consumer on the event plane with no HTTP wake trigger.
 	{Name: "destination", Prefixes: []string{"/v1/destination"}, Eager: true, Embedded: true},
 	// Hanzo Edge: provider-agnostic CDN & edge cache control plane (/v1/edge),
 	// configurable across edge providers via KMS; DNS stays on /v1/dns.
@@ -556,9 +536,7 @@ var Apps = []App{
 	// Ed25519 key — a person's desktop, phone, tablet, browser extension and CLI,
 	// and the org's fleet nodes.
 	{Name: "devices", Pkg: "device", Prefixes: []string{"/v1/devices"}, Embedded: true},
-	// Eager because every emailed or texted sign-in code is sent through it, and IAM
-	// wakes it only while it boots: started on first use, the first send after a
-	// roll answered 503 "could not send code" until the child had cold-started.
+	// Eager: core auth OTP and sign-in code delivery path called by IAM at boot and login.
 	{Name: "notify", Prefixes: []string{"/v1/notify"}, Eager: true, Embedded: true},
 	// Mail as its own capability: verify an address, send through the org's own SES or
 	// SendGrid account, read a message's delivery status. notify sends to whatever
@@ -663,10 +641,7 @@ var Apps = []App{
 	// same-origin — the edge serves the bundle at that host's root and hands
 	// /v1/workflow here, so one origin survives the split.
 	//
-	// Turn because the platform's cron runs here: a schedule fires only while
-	// this child is up, so a lazy one misses every night nobody asked for it.
-	// /v1/admin/backup is the operator's hold on the scheduled backups, which are
-	// schedules of this engine.
+	// Turn (Embedded in-process): runs platform cron schedules and /v1/admin/backup durable tasks.
 	{Name: "workflow", Prefixes: []string{"/v1/workflow", "/v1/admin/backup"}, Turn: true, Embedded: true},
 	{Name: "tel", Prefixes: []string{"/v1/tel"}},
 	// The address was already the word: the product is Hanzo Auto, the app has
@@ -677,11 +652,8 @@ var Apps = []App{
 	// still "automations", because both key rows already written (apps/auto/store.go,
 	// apps/auto/auto.go Mount).
 	//
-	// Eager for kafka's reason, one layer in: it owns a clock. Its schedules fire
-	// from the durable engine inside its own process, and a lazy child stopped
-	// after IdleAfter takes that engine down with it, so an automation due at
-	// 08:00 ran only if somebody happened to open the page before then.
-	{Name: "auto", Prefixes: []string{"/v1/auto"}, Eager: true, Embedded: true},
+	// Lazy (Embedded in-process): shares the embedded durable tasks engine (tasks-workflow); active jobs pin external runs until completion.
+	{Name: "auto", Prefixes: []string{"/v1/auto"}, Embedded: true},
 	// Hanzo Flow: canonical top-level /v1/flows plane, embedded in-process so
 	// flow, auto, and workflow share the ONE embedded hanzoai/tasks engine
 	// (tasks-workflow) rather than spawning a siloed tasks-flow engine.
@@ -700,6 +672,7 @@ var Apps = []App{
 	// app opens and no other does, so each folded under the plane rather than
 	// splitting off an app that would share a store. The last fold vacates the
 	// /v1/mcp root entirely: that address is the host's agent MCP server.
+	// Turn: resolves org skills and external MCP servers before every coding run harness starts.
 	{Name: "tool", Pkg: "tools", Prefixes: []string{"/v1/tool"}, Turn: true},
 	{Name: "marketplace", Prefixes: []string{"/v1/marketplace"}},
 	{Name: "referral", Prefixes: []string{"/v1/admin/referral/bonuses", "/v1/admin/referral/sweep", "/v1/referral"}},
@@ -732,24 +705,12 @@ var Apps = []App{
 	// workflow produced. Every product files its artifacts here, over the plane or
 	// through /v1/library, so there is one asset store and it is this one.
 	{Name: "library", Prefixes: []string{"/v1/library"}},
-	// Hanzo Studio's workflow backend: every creation is a run of a graph of steps,
-	// scheduled by flow/core on this process's durable engine. Eager for auto's
-	// reason: a lazy child stopped after IdleAfter would stop every run mid-step
-	// until someone opened the page, and the render lane's workers claim from it.
-	{Name: "studio", Prefixes: []string{"/v1/studio"}, Eager: true},
-	// The rewards rules engine (hanzoai/reward), mounted. SINGULAR, like referral:
-	// the capability is the program, not a list of rewards. Eager because the
-	// feeders run here: the milestone sweeps, the daily re-check of a pending post
-	// and the GitHub deliveries come due only while the child is up, and a lazy one
-	// states nothing to the rules until somebody asks. admin.hanzo.ai prices and
-	// decides the claims at /v1/admin/reward.
+	// Lazy: HTTP-initiated studio workflows pin the process via active durable job tracking until completion.
+	{Name: "studio", Prefixes: []string{"/v1/studio"}},
+	// Eager: owns background reward feeder workers (usage, milestone, and post sweep loops in apps/reward/reward.go).
 	{Name: "reward", Prefixes: []string{"/v1/admin/reward", "/v1/reward"}, Eager: true, Embedded: true},
-	// The loop from an error to its fix: faults counted past a threshold become one
-	// issue, an issue handed to a run becomes a pull request, a green pull request
-	// without a path that needs a person merges itself. Eager because it consumes the
-	// error stream: a lazy one counts nothing until somebody asks. Set at
-	// admin.hanzo.ai, /v1/admin/triage.
-	{Name: "triage", Prefixes: []string{"/v1/admin/triage"}, Eager: true, Embedded: true},
+	// Lazy: admin-only fault triage loop; durable JetStream stream retains unacked events until activated on demand.
+	{Name: "triage", Prefixes: []string{"/v1/admin/triage"}, Embedded: true},
 	// ai owns the /v1 REMAINDER: the OpenAI-compatible surface
 	// (/v1/chat/completions, /v1/models, /v1/embeddings, /v1/responses,
 	// /v1/audio/*, /v1/messages, …) is served by ai's own /v1/* catch-all
@@ -767,6 +728,7 @@ var Apps = []App{
 	// Turn because every completion lands here, a turn's included.
 	// ai answers "/v1", and the operator's view of it at "/v1/admin/ai" (HIP-0139 §3),
 	// which outranks admin's "/v1/admin".
+	// Vital+Turn: owns the /v1 inference remainder and gates host /readyz readiness.
 	{Name: "ai", Prefixes: []string{"/v1", "/v1/admin/ai"}, Vital: true, Turn: true},
 	// zen serves only CO-RESIDENT: its mount is a Claim middleware on ai's router
 	// (apps/zen), routing zen-SKU requests and Next()ing the rest. It therefore

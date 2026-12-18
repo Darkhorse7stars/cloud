@@ -48,6 +48,7 @@ var reviewed = map[string]string{
 	"AccountFromPrincipal":         "request: resolves the payer from the validated principal.",
 	"DenyEnvelope":                 "inert: renders a refusal another layer already made.",
 	"inflight.Count":               "inert: counts the handlers running so the drain waits for them; reads neither the request nor the operation.",
+	"streamActivityPin":            "request: inspects Upgrade/Accept headers to pin active streams on the host runtime; reads no operation address.",
 
 	// ── address, and that is what they are for ───────────────────────────────
 	"markdown.Negotiation":               "request: content negotiation by prefix. A door serves no markdown.",

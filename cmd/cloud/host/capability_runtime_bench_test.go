@@ -118,7 +118,7 @@ func TestCapabilityRuntimeLifecycleAndPSSAudit(t *testing.T) {
 			t.Errorf("isolated capability %q must remain Embedded=false", iso)
 		}
 	}
-	for _, bg := range []string{"reward", "triage", "webhook", "destination", "notify", "auto", "project"} {
+	for _, bg := range []string{"reward", "webhook", "destination", "notify"} {
 		a, ok := manifest.Named(bg)
 		if !ok {
 			t.Fatalf("missing manifest row %q", bg)
@@ -127,7 +127,7 @@ func TestCapabilityRuntimeLifecycleAndPSSAudit(t *testing.T) {
 			t.Errorf("background-worker embedded capability %q must preserve Eager=true and Embedded=true (got Eager=%v Embedded=%v)", bg, a.Eager, a.Embedded)
 		}
 	}
-	for _, lazy := range []string{"prompt", "usage", "pref", "devices", "entitlement", "registry", "compliance"} {
+	for _, lazy := range []string{"prompt", "usage", "pref", "devices", "entitlement", "registry", "compliance", "auto", "project", "triage"} {
 		a, ok := manifest.Named(lazy)
 		if !ok {
 			t.Fatalf("missing manifest row %q", lazy)

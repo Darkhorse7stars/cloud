@@ -60,8 +60,9 @@ func Bind() {
 // a run at its own directory has to be able to say the previous answer is stale.
 func Unbind() {
 	boundMu.Lock()
-	defer boundMu.Unlock()
 	bound = ""
+	boundMu.Unlock()
+	closeHostActivityConn()
 }
 
 // ErrNoPeer reports that an app is NOT PART OF THIS DEPLOYMENT: its socket is
@@ -300,10 +301,23 @@ func Call[In, Out any](ctx context.Context, app, op string, in *In) (*Out, error
 	// and the same op runs; where it runs is not the caller's to know, which is
 	// what keeps "co-resident" from becoming a second spelling of every call.
 	if a := zip.Serving(app); a != nil {
+		end := BeginActivity(ctx, app, ActivityPlane)
+		defer end()
 		return zip.Here[In, Out](ctx, a, op, in)
 	}
 	if err := Reach(ctx, app); err != nil {
 		return nil, err
+	}
+	// Pin activity (+1) across the direct plane call so the host updates the
+	// target plugin's activity timestamp and never evicts it mid-call. If the
+	// host reports the target was evicted between Reach and pin, re-Reach once
+	// while pinned so the wake is linearizable.
+	end, needsWake := beginActivity(ctx, app, ActivityPlane)
+	defer end()
+	if needsWake {
+		if err := Reach(ctx, app); err != nil {
+			return nil, err
+		}
 	}
 	c, err := Peer(app)
 	if err != nil {

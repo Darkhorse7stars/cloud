@@ -117,7 +117,7 @@ func TestZeroIdleHostAudit(t *testing.T) {
 
 	const (
 		idleWindow                 = 500 * time.Millisecond
-		maxIdleGoroutineDelta      = 160
+		maxIdleGoroutineDelta      = 220 // 27 embedded plugins (~6.4 goroutines/app)
 		maxIdleGoroutineDrift      = 4
 		maxIdleAllocBytesPerSec    = 4 * 1024 * 1024 // 4 MiB/s ceiling under -race
 		maxIdleCPUMillicores       = 100.0           // Wave 4 <=100m idle CPU budget even under -race

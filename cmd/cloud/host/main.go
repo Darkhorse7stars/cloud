@@ -203,46 +203,22 @@ func run(addr, zapAddr string) (runErr error) {
 	// simply missing — GET /mcp answered 200 text/html for as long as that lasted.
 	app := zip.New(endpointConfig())
 
-	// A lazy child that has served once stays resident forever unless something
-	// stops it, so the pod's process count follows the CATALOG rather than the
-	// traffic — and this surface's catalog is a hundred subsystems under one
-	// memory cap. The sweep gives that back: an app nobody has called for
-	// manifest.Idle() is stopped, and the next request through its prefix starts
-	// it again by the path that already exists.
-	//
-	// The stop function is bound HERE and deferred, not called through a
-	// deferred call of Reap itself — that form evaluates at defer-run time
-	// and would start the sweep during shutdown, which is the mistake serveWake
-	// records one file over.
-	//
-	// The second argument is an LRU CEILING on resident subsystems, and it is what
-	// keeps this pod inside the memory it was PROMISED rather than the memory it is
-	// permitted. Those are different numbers and only one of them decides whether
-	// the pod survives a busy node.
-	//
-	// Measured in production, 2026-08-15: 125 processes, 11,115 MB — the whole
-	// 123-app manifest resident at once, against requests 6Gi / limits 11Gi. The
-	// kubelet's own words when it killed it: "was using 11406568Ki, request is
-	// 6Gi, has larger consumption of memory." Under node pressure a pod is
-	// reclaimed on how far it has run past its REQUEST, so the 11Gi limit was never
-	// the line that mattered — and at replicas:1 with Recreate, each reclaim is a
-	// full API outage. There were three.
-	//
-	// 48 x ~89 MB (the measured mean) + the host is ~4.7 GB, comfortably under the
-	// 6Gi request, which takes this pod out of the first rank of eviction
-	// candidates. Hot subsystems stay warm because the bound is least-recently-
-	// used; a cold one pays a start on its next request, single-flighted through
-	// the same path a first request already takes.
-	//
-	// The idle bound still runs first and still does most of the work: this only
-	// decides what happens when more than 48 are genuinely in use. It is not read
-	// from the cgroup, because the cgroup carries the LIMIT and the number worth
-	// sizing against is the REQUEST, which a process cannot see.
-	// The ceiling itself is in endpointConfig, enforced at every start; this only puts
-	// the AGE bound on a ticker. One reaper: there were two on this app, both a
-	// minute apart with the same number written twice, and a second sweep buys
-	// nothing a single one does not already do.
-	stopReaping := app.Reap(time.Minute)
+	// Native in-process embedded subsystems (e.g. Commerce): initialized ONCE in
+	// this single /cloud process, serving all organizations with zero child OS
+	// processes unless explicitly overridden via CLOUD_<NAME>_ADDR/BIN.
+	embeddedSet, embeddedPlugins := activeEmbedded(manifest.Apps)
+
+	// Unified capability runtime controller: accounts for activity across HTTP,
+	// internal ZAP plane calls, streams, wire connections, and durable tasks;
+	// enforces single-flight cold start, adaptive retention tiers (2m/5m/15m/60m),
+	// memory-pressure reclamation, and graceful in-flight draining before stop.
+	rt := newPluginRuntime(app, manifest.Apps, embeddedSet, runtimeOptions{
+		Warm:   manifest.Warm(),
+		Logger: app.Logger(),
+	})
+	unregisterActivity := rt.InstallHook()
+	defer unregisterActivity()
+	stopReaping := rt.StartReaper(30 * time.Second)
 	defer stopReaping()
 
 	// THE POD'S WRITER LEASE, and this is the only process that may take it.
@@ -334,7 +310,7 @@ func run(addr, zapAddr string) (runErr error) {
 			app.Logger().Info("draining: NotReady, still serving", "grace", wait)
 			time.Sleep(wait)
 		}
-		shutdown(app, shutdownGrace)
+		shutdownWithRuntime(app, rt, shutdownGrace)
 	})
 	returnReason := "run_return"
 	defer func() { halt(returnReason, runErr) }()
@@ -429,11 +405,6 @@ func run(addr, zapAddr string) (runErr error) {
 	// reading, further down.
 	ix := index(app, composed)
 
-	// Native in-process embedded subsystems (e.g. Commerce, #1219): initialized
-	// ONCE in this single /cloud process, serving all organizations with zero
-	// child OS processes unless explicitly overridden via CLOUD_<NAME>_ADDR/BIN.
-	embeddedSet, embeddedPlugins := activeEmbedded(manifest.Apps)
-
 	// THE PUBLISHED-SITE EDGE, AHEAD OF PLUGIN & EMBEDDED MOUNTS: zip visits an
 	// included App (and every spawned plugin prefix) with the middleware stack as
 	// it stood at the inclusion site. Mounting sites BEFORE the plugin loop and
@@ -444,19 +415,27 @@ func run(addr, zapAddr string) (runErr error) {
 	// Continue() immediately and public storefront paths flow through to commerce.
 	mountSites(app)
 
+	// Unified capability activity accounting and single-flight wake for
+	// runtime-evicted plugins, installed ahead of every plugin mount so zip
+	// visits all mounted prefixes with this middleware in place.
+	app.Use(zip.H(rt.Middleware()))
+
 	// WHAT STARTS WITH THE HOST depends on the deployment, on purpose: the turn
 	// path is pinned where the reservation is production's and started on first
 	// use below it (manifest.TurnPinned). Said once, here, so a first turn that
 	// waits on a cold start on a laptop reads as the trade it is.
 	//
-	// The loop REGISTERS and starts nothing (mount). The pinned children start in
-	// boot, once the port is bound, so the listener never waits on a child.
+	// The loop REGISTERS and starts nothing (mountManaged). The pinned children
+	// start in boot, once the port is bound, so the listener never waits on a
+	// child. IdleAfter is set to 0 inside zip so pluginRuntime is the single
+	// authoritative eviction controller across HTTP, plane, stream, wire, and
+	// durable-job activity.
 	app.Logger().Info("turn path", "pinned", manifest.TurnPinned(), "ceiling", manifest.Warm(), "embedded", len(embeddedPlugins))
 	for _, a := range manifest.Apps {
 		if embeddedSet[a.Name] {
 			continue
 		}
-		if err := mount(app, a, a.Pinned()); err != nil {
+		if err := mountManaged(app, a); err != nil {
 			return err
 		}
 	}
@@ -488,7 +467,7 @@ func run(addr, zapAddr string) (runErr error) {
 	// same reason, and by claiming the address rather than leaving it to the app
 	// that holds the /v1 remainder — which answered it with a schema of its own
 	// registry, one field wide, about the wrong thing.
-	at := locateWithEmbedded(app, embeddedSet)
+	at := locateWithRuntime(app, embeddedSet, rt)
 	graphqlWith(app, composed, at)
 
 	// THE AGENT MCP SERVER, at POST /v1/mcp — composed by ASKING, at the moment of
@@ -513,7 +492,7 @@ func run(addr, zapAddr string) (runErr error) {
 	// them immediately. Without it every internal call to a lazy app dials a
 	// socket that no request has ever caused to exist (wake.go). It closes with
 	// the app, so there is nothing here to defer and nothing to forget to.
-	serveWakeWithEmbedded(app, mcp, embeddedSet)
+	serveWakeWithRuntime(app, mcp, embeddedSet, rt)
 
 	// Mount native in-process embedded plugins ONCE after edge middleware, host
 	// routes, and /host/start, and BEFORE object/sites/agent/console catch-alls
@@ -586,7 +565,7 @@ func run(addr, zapAddr string) (runErr error) {
 	// loops, because a connection starts an app from the finished plugin table, and
 	// before anything listens, so a client that dials early waits for its app
 	// rather than finding the port closed (wire.go).
-	serveWire(app)
+	serveWireWithRuntime(app, rt)
 
 	// SIGTERM must reach the children. zip drains its shutdown hooks LIFO, and
 	// every Load registered one that stops its process, so this is what keeps a
@@ -610,7 +589,7 @@ func run(addr, zapAddr string) (runErr error) {
 	// the host and run returns why.
 	booted := make(chan error, 1)
 	go func() {
-		err := bootWithEmbedded(hostCtx, app, addr, manifest.Apps, consoleSrc, embeddedSet)
+		err := bootWithRuntime(hostCtx, app, addr, manifest.Apps, consoleSrc, embeddedSet, rt)
 		if err == nil {
 			// Building the router and composing the embedded subsystems allocated
 			// several times what they keep, once. Return those pages now so the
@@ -681,6 +660,10 @@ func boot(ctx context.Context, app *zip.App, addr string, apps []manifest.App, c
 }
 
 func bootWithEmbedded(ctx context.Context, app *zip.App, addr string, apps []manifest.App, console *release.Source, embedded map[string]bool) error {
+	return bootWithRuntime(ctx, app, addr, apps, console, embedded, nil)
+}
+
+func bootWithRuntime(ctx context.Context, app *zip.App, addr string, apps []manifest.App, console *release.Source, embedded map[string]bool, rt *pluginRuntime) error {
 	if err := waitBound(ctx, addr); err != nil {
 		return err
 	}
@@ -698,14 +681,14 @@ func bootWithEmbedded(ctx context.Context, app *zip.App, addr string, apps []man
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := startAll(app, vital); err != nil {
+	if err := startAllWithRuntime(ctx, app, vital, rt); err != nil {
 		return err
 	}
 	app.Logger().Info("vital children started", "apps", len(vital), "took", time.Since(start).Round(time.Millisecond))
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := startAll(app, rest); err != nil {
+	if err := startAllWithRuntime(ctx, app, rest, rt); err != nil {
 		return err
 	}
 	app.Logger().Info("pinned children started", "apps", len(vital)+len(rest), "took", time.Since(start).Round(time.Millisecond))
@@ -715,12 +698,20 @@ func bootWithEmbedded(ctx context.Context, app *zip.App, addr string, apps []man
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if _, err := app.Start(projectApp); err != nil {
-		// Degrade the console non-fatally: webui answers 503 until project comes
-		// up on demand, while the API and every healthy sibling keep serving.
-		app.Logger().Error("console: project would not start — serving the API without it",
-			"app", projectApp, "err", err)
-		return nil
+	if !embedded[projectApp] {
+		var perr error
+		if rt != nil {
+			_, perr = rt.EnsureRunning(ctx, projectApp)
+		} else {
+			_, perr = app.Start(projectApp)
+		}
+		if perr != nil {
+			// Degrade the console non-fatally: webui answers 503 until project comes
+			// up on demand, while the API and every healthy sibling keep serving.
+			app.Logger().Error("console: project would not start — serving the API without it",
+				"app", projectApp, "err", perr)
+			return nil
+		}
 	}
 	if err := console.Prime(ctx); err != nil && ctx.Err() == nil {
 		app.Logger().Error("console: no release in use — serving the API without it", "err", err)
@@ -730,11 +721,21 @@ func bootWithEmbedded(ctx context.Context, app *zip.App, addr string, apps []man
 
 // startAll starts apps in parallel and waits for every one.
 func startAll(app *zip.App, apps []manifest.App) error {
+	return startAllWithRuntime(context.Background(), app, apps, nil)
+}
+
+func startAllWithRuntime(ctx context.Context, app *zip.App, apps []manifest.App, rt *pluginRuntime) error {
 	errs := make([]error, len(apps))
 	var wg sync.WaitGroup
 	for i, a := range apps {
 		wg.Go(func() {
-			if _, err := app.Start(a.Name); err != nil {
+			var err error
+			if rt != nil {
+				_, err = rt.EnsureRunning(ctx, a.Name)
+			} else {
+				_, err = app.Start(a.Name)
+			}
+			if err != nil {
 				errs[i] = err
 				app.Logger().Error("subsystem ABSENT: it would not start, and the host is serving without it",
 					"name", a.Name, "prefixes", a.Prefixes, "err", err)
@@ -808,8 +809,15 @@ const shutdownGrace = 5 * time.Second
 // for: zip kills one only once its 20s are spent. grace plus that stays inside
 // the pod's 45s termination grace.
 func shutdown(app *zip.App, grace time.Duration) {
+	shutdownWithRuntime(app, nil, grace)
+}
+
+func shutdownWithRuntime(app *zip.App, rt *pluginRuntime, grace time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), grace)
 	defer cancel()
+	if rt != nil {
+		_ = rt.Drain(ctx)
+	}
 	drained, done := inflight.Drain(ctx)
 	defer done()
 	start := time.Now()
@@ -838,6 +846,10 @@ func shutdown(app *zip.App, grace time.Duration) {
 // does not run that subsystem") while the seven prefixes outside that list answer
 // 200 text/html. Among them is iam's /login/oauth: an OAuth client would receive
 // the console shell instead of a redirect.
+func mountManaged(app *zip.App, a manifest.App) error {
+	return mount(app, a, true)
+}
+
 func mount(app *zip.App, a manifest.App, pinned bool) error {
 	// A co-resident app routes no prefix of its own: it is middleware on another
 	// app's router and decides per request whether to serve or Next. There is
@@ -902,6 +914,10 @@ func locate(app *zip.App) client.At {
 }
 
 func locateWithEmbedded(app *zip.App, embedded map[string]bool) client.At {
+	return locateWithRuntime(app, embedded, nil)
+}
+
+func locateWithRuntime(app *zip.App, embedded map[string]bool, rt *pluginRuntime) client.At {
 	remote := map[string]string{}
 	for _, a := range manifest.Apps {
 		if addr := a.Plugin().Addr; addr != "" {
@@ -918,7 +934,11 @@ func locateWithEmbedded(app *zip.App, embedded map[string]bool) client.At {
 			}
 			return zip.SocketPath(name), manifest.FrameworkMCPPath, nil
 		}
-		addr, err = app.Start(name)
+		if rt != nil {
+			addr, err = rt.EnsureRunning(context.Background(), name)
+		} else {
+			addr, err = app.Start(name)
+		}
 		return addr, manifest.FrameworkMCPPath, err
 	}
 }
@@ -937,7 +957,11 @@ func inside(app *zip.App) client.At {
 }
 
 func insideWithEmbedded(app *zip.App, embedded map[string]bool) client.At {
-	edge := locateWithEmbedded(app, embedded)
+	return insideWithRuntime(app, embedded, nil)
+}
+
+func insideWithRuntime(app *zip.App, embedded map[string]bool, rt *pluginRuntime) client.At {
+	edge := locateWithRuntime(app, embedded, rt)
 	remote := map[string]bool{}
 	for _, a := range manifest.Apps {
 		if a.Plugin().Addr != "" {
@@ -954,7 +978,11 @@ func insideWithEmbedded(app *zip.App, embedded map[string]bool) client.At {
 			}
 			return zip.SocketPath(name), manifest.MCPPath, nil
 		}
-		if _, err := app.Start(name); err != nil {
+		if rt != nil {
+			if _, err := rt.EnsureRunning(context.Background(), name); err != nil {
+				return "", "", err
+			}
+		} else if _, err := app.Start(name); err != nil {
 			return "", "", err
 		}
 		return zip.SocketPath(name), manifest.MCPPath, nil

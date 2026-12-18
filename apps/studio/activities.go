@@ -11,11 +11,13 @@ import (
 	"fmt"
 	"strings"
 
+	"hanzo.ai/cloud/sdk/plane"
 	"hanzo.ai/orm/tenant"
 )
 
 // load reads the plan a run executes.
 func (s *state) load(ctx context.Context, j Job) (Plan, error) {
+	defer plane.TrackJob(ctx, "studio")()
 	ctx = scoped(ctx, j.Org)
 	r, ok, err := s.runRow(ctx, j.Run)
 	if err != nil {
@@ -53,6 +55,7 @@ func (s *state) load(ctx context.Context, j Job) (Plan, error) {
 // earlier attempt of this run, or before this process died — answers what it
 // recorded and is not run again.
 func (s *state) part(ctx context.Context, p Part) (result, error) {
+	defer plane.TrackJob(ctx, "studio")()
 	ctx = scoped(ctx, p.Org)
 	r, ok, err := s.runRow(ctx, p.Run)
 	if err != nil {
@@ -149,6 +152,7 @@ func (s *state) bumpAttempt(ctx context.Context, run, step string) {
 
 // step settles one step from its parts' results, or records why it failed.
 func (s *state) step(ctx context.Context, st Settle) error {
+	defer plane.TrackJob(ctx, "studio")()
 	ctx = scoped(ctx, st.Org)
 	key := tenant.And(tenant.Eq("run", st.Run), tenant.Eq("id", st.Step))
 	if st.Fault != "" {
@@ -200,6 +204,7 @@ func (s *state) step(ctx context.Context, st Settle) error {
 // close ends a run: its status, why it failed, and what it cost, summed from its
 // parts. The reservation it held is released by the run no longer being open.
 func (s *state) close(ctx context.Context, c Close) error {
+	defer plane.TrackJob(ctx, "studio")()
 	ctx = scoped(ctx, c.Org)
 	r, ok, err := s.runRow(ctx, c.Run)
 	if err != nil {

@@ -70,10 +70,14 @@ import (
 // inferred — and it does not return until the socket ACCEPTS, so "listening" in the
 // log is a fact rather than an intention.
 func serveWake(app *zip.App, mcp *client.MCP) {
-	serveWakeWithEmbedded(app, mcp, nil)
+	serveWakeWithRuntime(app, mcp, nil, nil)
 }
 
 func serveWakeWithEmbedded(app *zip.App, mcp *client.MCP, embedded map[string]bool) {
+	serveWakeWithRuntime(app, mcp, embedded, nil)
+}
+
+func serveWakeWithRuntime(app *zip.App, mcp *client.MCP, embedded map[string]bool, rt *pluginRuntime) {
 	host := zip.New(zip.Config{AppName: "plane", Logger: app.Logger()})
 
 	// The surface's agent MCP server, at its OWN address (manifest.MCPPath) on this
@@ -88,10 +92,12 @@ func serveWakeWithEmbedded(app *zip.App, mcp *client.MCP, embedded map[string]bo
 	// is deleted by the identity boundary and every org-scoped tool refuses it. Sent
 	// into the subsystem's plane endpoint it is read as what it is — see cloud.UseMCP.
 	// The edge's own mount is untouched and still forwards to the edge.
-	mcp.Serve(host, manifest.MCPPath, insideWithEmbedded(app, embedded))
+	if mcp != nil {
+		mcp.Serve(host, manifest.MCPPath, insideWithRuntime(app, embedded, rt))
+	}
 
 	host.Post("/host/start",
-		func(_ context.Context, in *plane.StartIn) (*plane.Started, error) {
+		func(ctx context.Context, in *plane.StartIn) (*plane.Started, error) {
 			// Native in-process embedded plugins live directly inside this /cloud
 			// process: never spawn, unload, or reload a child PID for them. Fail
 			// closed if the embedded subsystem degraded at boot or its plane socket
@@ -110,7 +116,15 @@ func serveWakeWithEmbedded(app *zip.App, mcp *client.MCP, embedded map[string]bo
 			// reads nobody's books and returns nobody's data. The boundary is the
 			// socket — 0700 in the surface's own run dir, reachable only by the
 			// children this host spawned.
-			addr, err := app.Start(in.App)
+			var (
+				addr string
+				err  error
+			)
+			if rt != nil {
+				addr, err = rt.EnsureRunning(ctx, in.App)
+			} else {
+				addr, err = app.Start(in.App)
+			}
 			// An app THIS host unloaded to heal it (below) and could not reload stays
 			// disabled, and zip answers every later Start with "unloaded — Reload
 			// brings it back" — forever, because nothing else reloads it. That is how
@@ -177,6 +191,21 @@ func serveWakeWithEmbedded(app *zip.App, mcp *client.MCP, embedded map[string]bo
 		},
 		zip.WithOperationID(plane.HostStart),
 		zip.WithSummary("Start one lazily-composed app"))
+
+	// Unified cross-process activity accounting endpoint: direct plane calls,
+	// active child streams, and durable jobs report begin (+1) and end (-1)
+	// here so eviction never interrupts active work and adaptive retention
+	// tracks all execution paths.
+	host.Post("/host/activity",
+		func(_ context.Context, in *plane.ActivityIn) (*plane.ActivityAck, error) {
+			if rt == nil || in == nil {
+				return &plane.ActivityAck{}, nil
+			}
+			ack := rt.RecordActivity(*in)
+			return &ack, nil
+		},
+		zip.WithOperationID(plane.HostActivity),
+		zip.WithSummary("Record active work for a capability plugin"))
 
 	// done is CLOSED when Listen returns, rather than carrying the error itself: the
 	// wait below has to observe the same event, and a one-value channel would let

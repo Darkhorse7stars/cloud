@@ -58,6 +58,15 @@ func TestMain(m *testing.M) {
 		func(context.Context, *struct{}) (*plane.Started, error) {
 			return &plane.Started{Addr: name}, nil
 		}, zip.WithOperationID("wake_alive"))
+	cloud.Plane().Post("/slow",
+		func(ctx context.Context, _ *struct{}) (*plane.Started, error) {
+			select {
+			case <-time.After(250 * time.Millisecond):
+				return &plane.Started{Addr: name}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}, zip.WithOperationID("wake_slow"))
 
 	stop, err := cloud.ServePlane(name, nil)
 	if err != nil {

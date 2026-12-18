@@ -264,32 +264,14 @@ func (a App) Plugin() zip.Plugin { return a.resolve() }
 // resolve is the ladder: an operator's address, an operator's path, the binary on
 // disk beside the host, a published release, and finally the on-disk path again so
 // the failure names the file a developer expected to have built.
-// IdleAfter is how long a lazy subsystem may go unused before its process is
-// stopped, to be started again by the next request that needs it.
-//
-// Every subsystem here is its own process, and until now none of them ever
-// stopped: resident memory tracked the SIZE OF THE CATALOG rather than the
-// traffic. Measured on the fleet — 24 children, ~150MiB of live heap each,
-// ~4.4GiB, while the three that do little sat at 12-20MiB. That is what caps
-// how many subsystems this host can carry, and it is why one of them being
-// evicted for node memory took the whole API down.
-//
-// Fifteen minutes is chosen to be longer than any human's think-time between
-// two calls to the same surface, so an interactive session never pays a cold
-// start twice. A subsystem that must NEVER pay one — identity, config, anything
-// every other call goes through — declares Eager or Turn instead, which pins it
-// and therefore makes it never a candidate.
-//
-// The clock counts what the HOST routes and nothing else. A call over the
-// internal plane dials the child's socket directly, so an app reached only that
-// way is stopped on this schedule however busy it is — which is a reason for
-// that app to declare Turn, never a reason to lengthen this.
-const idleAfter = 15 * time.Minute
-
-// Idle is how long a lazy subsystem may go unused before its process is
-// stopped (idleAfter). The host reads it to keep an app that serves a Wire
-// connection, which zip does not route and so cannot see, from going idle.
-func Idle() time.Duration { return idleAfter }
+// Idle returns the base idle retention window for a newly activated one-off
+// lazy subsystem (IdleOneOff = 2m). The host capability runtime promotes active
+// subsystems across adaptive retention tiers (2m -> 5m -> 15m -> 60m) based on
+// unified activity accounting across HTTP, internal ZAP plane calls, streams,
+// wire connections, and durable tasks, pinning any subsystem with active work
+// until completion and reclaiming inactive plugins immediately under memory
+// pressure. See [ClassifyRetention] and [EvictionScore].
+func Idle() time.Duration { return IdleOneOff }
 
 // Warm is how many plugin processes this host may hold at once. Age bounds the
 // steady state; this bounds the BURST, which age cannot reach — IdleAfter only
@@ -513,7 +495,7 @@ func (a App) idleAfter() time.Duration {
 	if a.Pinned() {
 		return 0
 	}
-	return idleAfter
+	return IdleOneOff
 }
 
 func found(path string) bool { _, err := os.Stat(path); return err == nil }

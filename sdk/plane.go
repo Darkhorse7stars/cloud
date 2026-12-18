@@ -12,6 +12,7 @@ import (
 
 	luxlog "lux.network/log"
 
+	"hanzo.ai/cloud/sdk/inflight"
 	"hanzo.ai/cloud/sdk/mcp"
 	"hanzo.ai/cloud/sdk/plane"
 	"hanzo.ai/cloud/sdk/principal"
@@ -190,12 +191,25 @@ var planeMode os.FileMode
 // op is declared, for a process that serves a Shared plugin.
 func SetPlaneMode(m os.FileMode) { planeMode = m }
 
+// TrackStream pins app against idle and memory-pressure eviction for the
+// lifetime of an active SSE, WebSocket, or ZAP stream.
+func TrackStream(ctx context.Context, app string) func() {
+	return plane.TrackStream(ctx, app)
+}
+
+// TrackJob pins app against idle and memory-pressure eviction while a durable
+// task or scheduled job executes.
+func TrackJob(ctx context.Context, app string) func() {
+	return plane.TrackJob(ctx, app)
+}
+
 func Plane() *zip.App {
 	planeApp.Lock()
 	defer planeApp.Unlock()
 	if planeApp.app == nil {
 		BindRuntimeDir()
 		planeApp.app = zip.New(zip.Config{AppName: "plane", SocketMode: planeMode})
+		planeApp.app.Use(zip.H(inflight.Count))
 		planeApp.app.Use(planeIdentityMiddleware())
 	}
 	return planeApp.app

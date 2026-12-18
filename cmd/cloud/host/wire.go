@@ -15,6 +15,7 @@ import (
 	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/manifest"
+	"hanzo.ai/cloud/sdk/plane"
 )
 
 // wire.go — the THIRD entry point to a lazy app: a TCP port that speaks a
@@ -45,6 +46,20 @@ import (
 // skipped: the host and every other app still serve, and the app's clients get
 // connection refused, which says what happened.
 func serveWire(app *zip.App) {
+	serveWireWithRuntime(app, nil)
+}
+
+func serveWireWithRuntime(app *zip.App, rt *pluginRuntime) {
+	startFn := app.Start
+	var pinFn func(name string) func()
+	if rt != nil {
+		startFn = func(name string) (string, error) {
+			return rt.EnsureRunning(context.Background(), name)
+		}
+		pinFn = func(name string) func() {
+			return rt.Pin(name, plane.ActivityWire)
+		}
+	}
 	for _, a := range manifest.Apps {
 		if a.Wire == 0 || a.Coresident {
 			continue
@@ -56,10 +71,11 @@ func serveWire(app *zip.App) {
 				"app", a.Name, "port", port, "err", err)
 			continue
 		}
-		d := newDoor(a.Name, ln, app.Start, app.Logger())
+		d := newDoor(a.Name, ln, startFn, app.Logger())
+		d.pin = pinFn
 		app.OnShutdown(d.close)
 		go d.accept()
-		go d.keep(manifest.Idle() / 4)
+		go d.keep(manifest.WireKeepaliveInterval())
 		app.Logger().Info("wire port listening", "app", a.Name, "port", port)
 	}
 }
@@ -71,9 +87,13 @@ type door struct {
 	stop chan struct{}
 	log  luxlog.Logger
 
-	// start is zip's App.Start: it brings the app up if it is down, marks it
-	// used if it is running, and answers the socket it serves on.
+	// start brings the app up if it is down, marks it used if it is running,
+	// and answers the socket it serves on.
 	start func(name string) (string, error)
+
+	// pin holds an active wire-connection refcount independently of timers so
+	// eviction never terminates an open TCP connection under any idle tier.
+	pin func(name string) func()
 
 	// last is when a request through this door last touched the app, so a busy
 	// connection costs one plugin lookup a second rather than one per request.
@@ -110,6 +130,11 @@ func (d *door) relay(c net.Conn) {
 		return
 	}
 	defer d.untrack(c)
+
+	if d.pin != nil {
+		release := d.pin(d.name)
+		defer release()
+	}
 
 	sock, err := d.start(d.name)
 	if err != nil {

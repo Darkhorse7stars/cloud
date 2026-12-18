@@ -229,6 +229,13 @@ func listenAll(plugins []cloud.Plugin, enable []string) error {
 	// for running handlers and not for the streams clients hold open.
 	app.Use(zip.H(inflight.Count))
 
+	// When running as a host-managed child plugin, pin streaming requests
+	// (SSE/WebSocket/ZAP streams) on the host runtime for the full handler
+	// lifetime so idle or memory-pressure eviction never interrupts active work.
+	if plane.UnderRouter() && len(plugins) == 1 && plugins[0].Name != "" {
+		app.Use(zip.H(streamActivityPin(plugins[0].Name)))
+	}
+
 	// The object store's own signed links (sdk/object): answered here when this
 	// process is the one on the public port, passed on otherwise.
 	app.Use(object.Middleware())
@@ -669,6 +676,26 @@ func listenAll(plugins []cloud.Plugin, enable []string) error {
 // childBudget is how long the named process has, from SIGTERM, to drain, close its stores
 // and exit: its app's grace less what zip needs to kill it after.
 func childBudget(app string) time.Duration { return manifest.GraceOf(app) - killMargin }
+
+func streamActivityPin(appName string) zip.Handler {
+	return func(c *zip.Ctx) error {
+		if isStreamingRequest(c) {
+			defer plane.TrackStream(c.Context(), appName)()
+		}
+		return c.Next()
+	}
+}
+
+func isStreamingRequest(c *zip.Ctx) bool {
+	if c == nil {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(c.Header("Upgrade")), "websocket") ||
+		strings.Contains(strings.ToLower(c.Header("Connection")), "upgrade") {
+		return true
+	}
+	return strings.Contains(strings.ToLower(c.Header("Accept")), "text/event-stream")
+}
 
 // killMargin is what a process leaves of its grace unspent, so it has exited before zip kills it.
 const killMargin = 5 * time.Second
