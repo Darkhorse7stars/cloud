@@ -194,6 +194,15 @@ CREATE INDEX IF NOT EXISTS ix_pulls_repo ON pulls(org, project, repo, state);
 			return fmt.Errorf("%s column: %w", c.name, err)
 		}
 	}
+	// retry_at: when a faulted journal note is next due (journal.go). A table from
+	// before the column gains it here; its notes are due at once, as they were.
+	if has, err := d.HasColumn(ctx, tx, "journal", "retry_at"); err != nil {
+		return fmt.Errorf("retry_at column: %w", err)
+	} else if !has {
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE journal ADD COLUMN retry_at BIGINT NOT NULL DEFAULT 0`); err != nil {
+			return fmt.Errorf("retry_at column: %w", err)
+		}
+	}
 	// inbound_conflicts held what the copy-style GitHub importer recorded when an
 	// upstream push diverged; the importer is gone (a repository on GitHub is
 	// linked, link.go), and so is its table.

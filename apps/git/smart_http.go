@@ -553,8 +553,8 @@ func fireBranchBuild(s *cloud.Service[state], ctx context.Context, org, project,
 	// Deliver the row now rather than waiting for the sweep. Detached, because
 	// the push is already answered by what happens here and nothing this does can
 	// change that; the sweep is what makes it eventual, this is what makes it
-	// fast.
-	s.State.arriving.Go(func() { drain(s, ctx, org) })
+	// fast. It runs on the process's life, as the sweep does, so Shutdown ends it.
+	s.State.arriving.Go(func() { drain(s, s.State.life, org) })
 }
 
 // serveFromStore answers a fetch of a repository kept in the store: the pack is

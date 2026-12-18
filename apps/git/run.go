@@ -866,6 +866,11 @@ func (o ops) declarePool(ctx context.Context, in *poolDeclare) (*poolDeclared, e
 	if err != nil {
 		return nil, internalErr(err)
 	}
+	// The pool is declared and its secret minted; the notes waiting on capacity are
+	// woken after, and a wake that fails leaves them to their own retry.
+	if err := st.Wake(ctx, t.org); err != nil {
+		o.s.Log.Warn("git: wake journal", "org", t.org, "err", err)
+	}
 	return &poolDeclared{Pool: poolView{Name: p.Name, Labels: p.Labels, CreatedAt: p.CreatedAt}, Secret: secret}, nil
 }
 

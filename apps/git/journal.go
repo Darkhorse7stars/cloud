@@ -13,12 +13,13 @@ import (
 	"sync"
 	"time"
 
+	"gopkg.in/yaml.v3"
 	"hanzo.ai/cloud/contract"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/plane"
+	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/namespace"
-	"gopkg.in/yaml.v3"
 )
 
 // journal.go makes CI work durable BEFORE a push is answered.
@@ -39,9 +40,17 @@ import (
 //
 // Delivery is retried until it is acknowledged. An entry that names labels no
 // declared pool carries stays pending with the reason on the row — visible, and
-// delivered the moment somebody declares the pool. That is the acceptance rule
-// stated as code: capacity is declared state, and work waits for a declaration
-// rather than falling back to whatever daemon happens to be up.
+// delivered on the sweep after somebody declares the pool (Wake). That is the
+// acceptance rule stated as code: capacity is declared state, and work waits for
+// a declaration rather than falling back to whatever daemon happens to be up.
+//
+// Each failed attempt pushes the next one out, doubling from one sweep to an
+// hour (retryAfter). A fault that will not clear on its own — a commit the
+// repository no longer has — is then tried hourly, not every sweep. Delivering a
+// linked repository's entry first brings its copy up to date from its host, a
+// fetch of many packs for a large repository, so one delivery has a budget of its
+// own (deliverBudget), one org takes at most that much of one sweep (the rest
+// waits for the next), and the org's owner is re-checked before each entry.
 
 const journalDDL = `
 CREATE TABLE IF NOT EXISTS journal (
@@ -55,7 +64,8 @@ CREATE TABLE IF NOT EXISTS journal (
   created_at BIGINT NOT NULL,
   taken_at   BIGINT NOT NULL DEFAULT 0,
   attempts   BIGINT NOT NULL DEFAULT 0,
-  fault      TEXT NOT NULL DEFAULT ''
+  fault      TEXT NOT NULL DEFAULT '',
+  retry_at   BIGINT NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ix_journal_open ON journal(taken_at, created_at);
 `
@@ -73,6 +83,8 @@ type Note struct {
 	TakenAt   int64
 	Attempts  int64
 	Fault     string
+	// RetryAt is when the note is next offered for delivery, 0 for now.
+	RetryAt int64
 }
 
 // fact is a note's identity: what happened, never when it was noticed. Two
@@ -98,11 +110,16 @@ func (s *Store) Owe(ctx context.Context, e Note) error {
 	return nil
 }
 
-// Owed lists the notes still to deliver, oldest first.
+// Owed lists the notes still to deliver and due now, oldest first.
 func (s *Store) Owed(ctx context.Context, limit int) ([]Note, error) {
+	return s.owedAt(ctx, limit, time.Now().Unix())
+}
+
+// owedAt is Owed as of the unix time now: a note whose retry is later is not listed.
+func (s *Store) owedAt(ctx context.Context, limit int, now int64) ([]Note, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id,org,project,repo,ref,commit_sha,pusher,created_at,taken_at,attempts,fault
-		 FROM journal WHERE taken_at=0 ORDER BY created_at LIMIT $1`, limit)
+		`SELECT id,org,project,repo,ref,commit_sha,pusher,created_at,taken_at,attempts,fault,retry_at
+		 FROM journal WHERE taken_at=0 AND retry_at<=$1 ORDER BY created_at LIMIT $2`, now, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list owed: %w", err)
 	}
@@ -111,7 +128,7 @@ func (s *Store) Owed(ctx context.Context, limit int) ([]Note, error) {
 	for rows.Next() {
 		var e Note
 		if err := rows.Scan(&e.ID, &e.Org, &e.Project, &e.Repo, &e.Ref, &e.Commit,
-			&e.Pusher, &e.CreatedAt, &e.TakenAt, &e.Attempts, &e.Fault); err != nil {
+			&e.Pusher, &e.CreatedAt, &e.TakenAt, &e.Attempts, &e.Fault, &e.RetryAt); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -126,13 +143,43 @@ func (s *Store) Took(ctx context.Context, id string) error {
 	return err
 }
 
-// Faulted records why a note is still owed, and that another attempt was made.
-func (s *Store) Faulted(ctx context.Context, id, why string) error {
+// retryCeiling is the longest a faulted note waits between attempts.
+const retryCeiling = time.Hour
+
+// retryAfter is how long a note waits after its nth failed attempt, n counted from
+// 1: one sweep after the first, doubling, and never more than retryCeiling.
+func retryAfter(n int64) time.Duration {
+	d := sweepEvery
+	for ; n > 1 && d < retryCeiling; n-- {
+		d *= 2
+	}
+	return min(d, retryCeiling)
+}
+
+// noPoolFault is how a fault names capacity nobody has declared; Wake reads it back.
+const noPoolFault = "no pool declares it"
+
+// Wake makes the notes org owes for want of a pool due now. Capacity being declared
+// is what they have been waiting on, so the declaration ends their wait; a note
+// faulted for another reason keeps its own.
+func (s *Store) Wake(ctx context.Context, org string) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE journal SET retry_at=0 WHERE taken_at=0 AND org=$1 AND fault LIKE $2`, org, "%"+noPoolFault)
+	return err
+}
+
+// Faulted records why note e is still owed, that another attempt was made, and when
+// the next one is due (retryAfter).
+func (s *Store) Faulted(ctx context.Context, e Note, why string) error {
+	// The reason is whatever the failure said, a workflow's own words included; it
+	// is made text the store takes so the attempt is recorded whatever it said.
+	why = strings.ToValidUTF8(strings.ReplaceAll(why, "\x00", ""), "\uFFFD")
 	if err := dialect.Text(why); err != nil {
 		return fmt.Errorf("record fault: %w", err)
 	}
+	next := time.Now().Add(retryAfter(e.Attempts + 1)).Unix()
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE journal SET attempts=attempts+1, fault=$1 WHERE id=$2`, why, id)
+		`UPDATE journal SET attempts=attempts+1, fault=$1, retry_at=$2 WHERE id=$3`, why, next, e.ID)
 	return err
 }
 
@@ -300,7 +347,7 @@ func assign(doc []byte, pools []Pool) ([]Job, error) {
 		want := labels(d.Jobs[name].RunsOn)
 		p, ok := carries(pools, want)
 		if !ok {
-			return nil, fmt.Errorf("job %q asks for %s and no pool declares it",
+			return nil, fmt.Errorf("job %q asks for %s and "+noPoolFault,
 				name, strings.Join(want, "+"))
 		}
 		out = append(out, Job{Name: name, Pool: p.Name})
@@ -364,21 +411,43 @@ func holds(have, want []string) bool {
 // rather than held in memory at once.
 const drainLimit = 128
 
+// deliverBudget bounds one delivery. A linked repository is brought up to date from
+// its host before its workflows are read, which for a large repository is a fetch of
+// many packs; this is the time that takes, not the time between sweeps. It is also
+// the most of one sweep that one org takes: what is left is due on the next.
+const deliverBudget = 10 * time.Minute
+
+// recordBudget bounds the write that records a delivery's outcome. It is taken on a
+// context of its own, so an attempt that ran out of time still leaves its fault on
+// the row rather than being repeated as if it had never been made.
+const recordBudget = 10 * time.Second
+
 // drain delivers what one org owes. Every entry is independent: one that cannot
 // be delivered records its reason and the pass moves on.
 func drain(s *cloud.Service[state], ctx context.Context, org string) {
-	st, err := storeFor(s, org)
+	ns, err := principal.OrgNamespace(org, "")
 	if err != nil {
 		s.Log.Warn("git: drain store", "org", org, "err", err)
 		return
 	}
-	drainStore(s, ctx, org, st)
+	st, err := s.State.stores.For(ns)
+	if err != nil {
+		s.Log.Warn("git: drain store", "org", org, "err", err)
+		return
+	}
+	drainStore(s, ctx, org, st, func() bool { return s.State.stores.Owned(ns) })
 }
 
 // drainStore delivers what one org's journal owes, through a handle the caller
-// already holds, and reports whether the journal was empty to begin with.
-func drainStore(s *cloud.Service[state], ctx context.Context, org string, st *Store) (empty bool) {
-	owed, err := st.Owed(ctx, drainLimit)
+// already holds, while owned answers that this replica is the org's writer, and
+// reports whether the journal was empty to begin with. A delivery runs under ctx
+// (the process's life: ending it ends the delivery) for at most deliverBudget; the
+// write recording its outcome does not depend on ctx, so an attempt that ran out
+// of time is still on the row.
+func drainStore(s *cloud.Service[state], ctx context.Context, org string, st *Store, owned func() bool) (empty bool) {
+	lctx, lcancel := context.WithTimeout(ctx, recordBudget)
+	owed, err := st.Owed(lctx, drainLimit)
+	lcancel()
 	if err != nil {
 		s.Log.Warn("git: drain read", "org", org, "err", err)
 		return false
@@ -386,20 +455,73 @@ func drainStore(s *cloud.Service[state], ctx context.Context, org string, st *St
 	if len(owed) == 0 {
 		return true
 	}
+	began := time.Now()
 	for _, e := range owed {
-		if err := deliver(s, ctx, st, e); err != nil {
-			if ferr := st.Faulted(ctx, e.ID, err.Error()); ferr != nil {
+		if ctx.Err() != nil || time.Since(began) > deliverBudget || !owned() {
+			return false
+		}
+		dctx, cancel := context.WithTimeout(ctx, deliverBudget)
+		err := deliverOwned(dctx, cancel, owned, func(ctx context.Context) error { return deliver(s, ctx, st, e) })
+		if err != nil && (ctx.Err() != nil || errors.Is(err, errNotOwner)) {
+			// The process is ending, or the org is another replica's now: neither is
+			// a fault of the note's, and a replica that lost the org writes nothing.
+			return false
+		}
+		rctx, done := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)
+		if err != nil {
+			if ferr := st.Faulted(rctx, e, err.Error()); ferr != nil {
 				s.Log.Warn("git: drain record fault", "org", org, "entry", e.ID, "err", ferr)
 			}
 			s.Log.Warn("git: run not opened", "org", org, "repo", e.Repo,
-				"commit", shortSHA(e.Commit), "err", err)
-			continue
-		}
-		if err := st.Took(ctx, e.ID); err != nil {
+				"commit", shortSHA(e.Commit), "attempts", e.Attempts+1, "err", err)
+		} else if err := st.Took(rctx, e.ID); err != nil {
 			s.Log.Warn("git: drain acknowledge", "org", org, "entry", e.ID, "err", err)
 		}
+		done()
 	}
 	return false
+}
+
+// ownedEvery is how often a delivery in flight asks whether this replica still owns
+// the org. On hanzo-sql the answer renews the lease, which otherwise lapses during a
+// delivery longer than its term; a no ends the delivery, so a peer that took the org
+// is not delivering the same note beside it.
+var ownedEvery = 10 * time.Second
+
+// errNotOwner is why a delivery ended when the org became another replica's.
+var errNotOwner = errors.New("git: the org is owned by another replica")
+
+// deliverOwned runs fn under a child of ctx while owned keeps answering yes, asking
+// every ownedEvery, and ends it when the answer is no, answering errNotOwner. The
+// caller's cancel releases the parent when fn returns.
+func deliverOwned(ctx context.Context, cancel context.CancelFunc, owned func() bool, fn func(context.Context) error) error {
+	defer cancel()
+	octx, end := context.WithCancelCause(ctx)
+	defer end(nil)
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		t := time.NewTicker(ownedEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-octx.Done():
+				return
+			case <-t.C:
+				if !owned() {
+					end(errNotOwner)
+					return
+				}
+			}
+		}
+	}()
+	err := fn(octx)
+	if err != nil && errors.Is(context.Cause(octx), errNotOwner) {
+		return errNotOwner
+	}
+	return err
 }
 
 // sweepEvery is how often every org's journal is re-read. A push kicks its own
@@ -419,7 +541,7 @@ var dispatcher struct {
 func dispatch(s *cloud.Service[state]) {
 	dispatcher.once.Do(func() {
 		dispatcher.stop = make(chan struct{})
-		go func() {
+		s.State.vault.sweeping.Go(func() {
 			t := time.NewTicker(sweepEvery)
 			defer t.Stop()
 			for {
@@ -427,17 +549,19 @@ func dispatch(s *cloud.Service[state]) {
 				select {
 				case <-dispatcher.stop:
 					return
+				case <-s.State.life.Done():
+					return
 				case <-t.C:
 				}
 			}
-		}()
+		})
 	})
 }
 
-// sweep drains every org that has a git store on this host.
+// sweep drains every org that has a git store on this host. It runs for as long as
+// the deliveries it makes take (at most deliverBudget an org); the ticker waits.
 func sweep(s *cloud.Service[state]) {
-	ctx, cancel := context.WithTimeout(context.Background(), sweepEvery)
-	defer cancel()
+	ctx := s.State.life
 	err := s.State.stores.Sweep(ctx, func(ns namespace.Namespace, st *Store, err error) {
 		// The org's elected writer drains its journal; a peer holding a hydrated copy
 		// would deliver the same entries twice.
@@ -445,7 +569,7 @@ func sweep(s *cloud.Service[state]) {
 			return
 		}
 		since := time.Now()
-		if drainStore(s, ctx, ns.ID(), st) {
+		if drainStore(s, ctx, ns.ID(), st, func() bool { return s.State.stores.Owned(ns) }) {
 			s.State.stores.Settle(ns, since)
 		}
 	})

@@ -1,11 +1,14 @@
 package git
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"zap-proto.io/zip"
 
@@ -110,7 +113,9 @@ func TestPushSucceedsWhenNoCapacityIsDeclared(t *testing.T) {
 
 		drain(s, t.Context(), "acme")
 
-		owed, err := store.Owed(t.Context(), 10)
+		// The failed attempt pushed the note's next offer out (retryAfter); it is read
+		// as of that time, still owed.
+		owed, err := store.owedAt(t.Context(), 10, time.Now().Add(retryCeiling).Unix())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -269,4 +274,86 @@ func workflowFor(labels ...string) string {
 func pushWorkflow(t *testing.T, app *zip.App, org, repo, body string) string {
 	t.Helper()
 	return gitPush(t, app, org, repo, map[string]string{".hanzo/workflows/ci.yml": body})
+}
+
+// TestFaultedNoteWaitsBeforeItIsOfferedAgain: a delivery that failed is not offered to
+// the next sweep; it is due retryAfter its attempt count later, and a note that was
+// never faulted is due at once.
+func TestFaultedNoteWaitsBeforeItIsOfferedAgain(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app := mountApp(t)
+		commit := pushWorkflow(t, app, "acme", "widgets", workflowFor("linux/amd64"))
+		s := mounted.Load()
+		store, err := storeFor(s, "acme")
+		if err != nil {
+			t.Fatal(err)
+		}
+		owed, err := store.Owed(t.Context(), 10)
+		if err != nil || len(owed) != 1 {
+			t.Fatalf("owed = %d, %v; want the push's note, due now", len(owed), err)
+		}
+		e := owed[0]
+		if e.RetryAt != 0 {
+			t.Fatalf("a fresh note is due at %d, want 0 (now)", e.RetryAt)
+		}
+		before := time.Now().Unix()
+		if err := store.Faulted(t.Context(), e, "no pool declares it"); err != nil {
+			t.Fatal(err)
+		}
+		now, err := store.Owed(t.Context(), 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(now) != 0 {
+			t.Fatalf("a note faulted this second is offered again at once: %+v", now)
+		}
+		later, err := store.owedAt(t.Context(), 10, before+int64(retryAfter(1)/time.Second)+1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(later) != 1 || later[0].Commit != commit || later[0].Attempts != 1 {
+			t.Fatalf("after its wait the note is not offered: %+v", later)
+		}
+		if later[0].RetryAt < before+int64(retryAfter(1)/time.Second) {
+			t.Fatalf("retry_at = %d, want at least %d", later[0].RetryAt, before+int64(retryAfter(1)/time.Second))
+		}
+	})
+}
+
+// TestRetryAfterDoublesToTheCeiling pins the wait: one sweep after the first failure,
+// doubling, and an hour at most however many attempts were made.
+func TestRetryAfterDoublesToTheCeiling(t *testing.T) {
+	for _, c := range []struct {
+		n    int64
+		want time.Duration
+	}{
+		{1, sweepEvery}, {2, 2 * sweepEvery}, {3, 4 * sweepEvery},
+		{8, retryCeiling}, {110020, retryCeiling},
+	} {
+		if got := retryAfter(c.n); got != c.want {
+			t.Errorf("retryAfter(%d) = %s, want %s", c.n, got, c.want)
+		}
+	}
+}
+
+// TestADeliveryEndsWhenTheOrgIsLost: a delivery in flight ends when this replica
+// stops owning the org, and what it answers is errNotOwner, which drainStore
+// records on no row: the note is the new owner's to deliver.
+func TestADeliveryEndsWhenTheOrgIsLost(t *testing.T) {
+	was := ownedEvery
+	ownedEvery = 5 * time.Millisecond
+	t.Cleanup(func() { ownedEvery = was })
+	var asked int
+	owned := func() bool { asked++; return asked < 3 }
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	err := deliverOwned(ctx, cancel, owned, func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	if !errors.Is(err, errNotOwner) {
+		t.Fatalf("a delivery whose org was lost answered %v, want errNotOwner", err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("the delivery's context was left open after it returned")
+	}
 }
