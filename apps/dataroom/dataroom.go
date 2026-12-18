@@ -3,6 +3,7 @@ package dataroom
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -609,6 +610,7 @@ func streamFile(s *cloud.Service[state], c *zip.Ctx, resp *goja.Response) error 
 	}
 	c.SetHeader("X-Content-Type-Options", "nosniff")
 	c.SetHeader("Accept-Ranges", "bytes")
+	var etag string // the validator of the bytes about to be served
 	kind := magic.Type(data)
 	if kind == "" {
 		kind = "application/octet-stream"
@@ -622,14 +624,19 @@ func streamFile(s *cloud.Service[state], c *zip.Ctx, resp *goja.Response) error 
 			c.SetHeader("Content-Type", "application/json")
 			return c.Bytes(http.StatusForbidden, []byte(`{"error":"this link is watermarked, and this file cannot carry a watermark"}`))
 		}
-		marked, err := stampedCopyOf(data, f.Watermark)
+		marked, err := stampedCopyOf(c.Context(), data, f.Watermark)
 		if err != nil {
 			s.Log.Error("dataroom watermark failed", "key", f.FileKey, "err", err)
 			return zip.Errorf(http.StatusBadGateway, "the document could not be watermarked")
 		}
-		data = marked // a ranged read slices the stamped copy, never the stored bytes
+		data, etag = marked.pdf, marked.etag // a ranged read slices the stamped copy, never the stored bytes
 	}
-	from, to, ranged, satisfiable := byteRange(c.Header("Range"), c.Header("If-Range"), len(data))
+	if etag == "" {
+		sum := sha256.Sum256(data)
+		etag = `"` + hex.EncodeToString(sum[:16]) + `"`
+	}
+	c.SetHeader("ETag", etag)
+	from, to, ranged, satisfiable := byteRange(c.Header("Range"), c.Header("If-Range"), etag, len(data))
 	if !satisfiable {
 		c.SetHeader("Content-Range", "bytes */"+strconv.Itoa(len(data)))
 		c.SetHeader("Content-Type", "application/json")
@@ -649,14 +656,21 @@ func streamFile(s *cloud.Service[state], c *zip.Ctx, resp *goja.Response) error 
 // byteRange reads a Range header over a body of size bytes and answers the slice
 // [from, to) to send, whether the request was ranged, and whether it can be
 // satisfied. Only a single `bytes=` range is honoured; anything else — no header,
-// another unit, several ranges, a malformed spec, or an If-Range condition this
-// stream has no validator to test — is ignored and the whole body is sent, which
-// RFC 9110 lets a server do. A range that starts at or past the end is the one
-// refusal: 416.
-func byteRange(header, ifRange string, size int) (from, to int, ranged, satisfiable bool) {
+// another unit, several ranges, or a malformed spec — is ignored and the whole body is
+// sent, which RFC 9110 lets a server do. A range that starts at or past the end is the
+// one refusal: 416.
+//
+// If-Range makes the range conditional on the body being the one the client already
+// holds: it must be the strong validator etag, byte for byte. Anything else, a changed
+// tag, a weak one, or a date, which this stream has no Last-Modified to match, means the
+// client's copy is not this one, so the whole body is sent.
+func byteRange(header, ifRange, etag string, size int) (from, to int, ranged, satisfiable bool) {
 	whole := func() (int, int, bool, bool) { return 0, size, false, true }
 	spec, ok := strings.CutPrefix(strings.TrimSpace(header), "bytes=")
-	if !ok || ifRange != "" || strings.Contains(spec, ",") {
+	if !ok || strings.Contains(spec, ",") {
+		return whole()
+	}
+	if ifRange = strings.TrimSpace(ifRange); ifRange != "" && (etag == "" || ifRange != etag) {
 		return whole()
 	}
 	lo, hi, ok := strings.Cut(spec, "-")

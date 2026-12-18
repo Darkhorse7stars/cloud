@@ -233,6 +233,7 @@ func TestAPDFViewerCanReadARoomFromALink(t *testing.T) {
 
 // TestByteRangesAreRead pins the Range reader on its own, edge by edge.
 func TestByteRangesAreRead(t *testing.T) {
+	const tag = `"abc"`
 	for _, tc := range []struct {
 		header, ifRange     string
 		size, from, to      int
@@ -247,10 +248,14 @@ func TestByteRangesAreRead(t *testing.T) {
 		{"bytes=-5", "", 0, 0, 0, true, false},
 		{"bytes=2-1", "", 100, 0, 100, false, true},
 		{"bytes=1-2,5-6", "", 100, 0, 100, false, true},
-		{"bytes=0-9", "W/\"x\"", 100, 0, 100, false, true},
 		{" bytes=3-4 ", "", 100, 3, 5, true, true},
+		// If-Range: the range holds only for the copy the client already has.
+		{"bytes=0-9", tag, 100, 0, 10, true, true},
+		{"bytes=0-9", `"other"`, 100, 0, 100, false, true},
+		{"bytes=0-9", "W/" + tag, 100, 0, 100, false, true},
+		{"bytes=0-9", "Wed, 21 Oct 2015 07:28:00 GMT", 100, 0, 100, false, true},
 	} {
-		from, to, ranged, ok := byteRange(tc.header, tc.ifRange, tc.size)
+		from, to, ranged, ok := byteRange(tc.header, tc.ifRange, tag, tc.size)
 		if from != tc.from || to != tc.to || ranged != tc.ranged || ok != tc.satisfiable {
 			t.Errorf("byteRange(%q, %q, %d) = [%d,%d) ranged=%v ok=%v, want [%d,%d) ranged=%v ok=%v",
 				tc.header, tc.ifRange, tc.size, from, to, ranged, ok, tc.from, tc.to, tc.ranged, tc.satisfiable)
