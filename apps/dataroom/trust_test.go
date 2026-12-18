@@ -700,6 +700,35 @@ func TestAHeldNameIsNoOneElsesAddress(t *testing.T) {
 	})
 }
 
+// A held name is held in whatever case, and with whatever space, it is asked for in: the
+// address a visitor types is lower-cased and trimmed, so a claim for "HANZO" or " Hanzo " is
+// a claim on hanzo, and is refused as one.
+func TestAHeldNameIsHeldInAnyCase(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app, _ := mountTrust(t)
+		for _, slug := range []string{"HANZO", " Hanzo ", "Hanzo-ID", "LUX", "\tzoo\n", "Admin"} {
+			code, body := hit(t, app, admin("acme"), http.MethodPut, "/v1/dataroom/trust", map[string]any{
+				"name": "Acme", "slug": slug, "publish": true,
+			})
+			if code != http.StatusBadRequest {
+				t.Errorf("acme published at the held name %q: %d %s, want 400", slug, code, body)
+			}
+		}
+		for _, held := range []string{"hanzo", "HANZO", "hanzo-id", "lux", "zoo", "admin"} {
+			if code, _ := hit(t, app, caller{}, http.MethodGet, "/v1/dataroom/trust/center/"+held, nil); code != http.StatusNotFound {
+				t.Errorf("a refused claim answers at %q: %d, want 404", held, code)
+			}
+		}
+		// The org that bears the name publishes at it however it writes the name.
+		code, body := hit(t, app, admin("hanzo"), http.MethodPut, "/v1/dataroom/trust", map[string]any{
+			"name": "Hanzo", "slug": " HANZO ", "publish": true,
+		})
+		if code != http.StatusOK {
+			t.Errorf("hanzo publishing at its own name in capitals: %d %s, want 200", code, body)
+		}
+	})
+}
+
 // TestWhatAnAnonymousCallerStatesIsCapped: an anonymous caller's address, party and
 // reason are stored verbatim in the tenant's store and in its audit trail, so each is
 // bounded where it enters. A megabyte of "address" used to be kept, in full, as the
