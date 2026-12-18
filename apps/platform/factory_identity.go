@@ -255,19 +255,14 @@ func held() (string, forge.Authority) {
 	return door.image, door.forge
 }
 
-// readerAccount is the ServiceAccount in the build namespace an estate build of
-// org runs as: org's own reader, `<org>-reader`. IAM maps it to org
-// (IAM_WORKLOADS) and mints for the application `<org>-<account>`, which declares
-// buildScope and is seated on the forge only in org's own namespaces
-// (forge.Namespaces). One org's build reads nothing another org holds.
-func readerAccount(org string) string { return org + "-reader" }
-
-// pusherAccount is the ServiceAccount in the build namespace a build pushing to
-// the forge OCI registry runs as: `<org>-pusher`, where org owns the target
-// registry namespace (orgRegistryNamespaces). IAM maps it to org (IAM_WORKLOADS)
-// and mints for `<org>-<account>`, which declares write:package (and, for estate
-// builds that also run factory-identity, read:repository read:package) and is
-// seated on the forge only in org's own namespaces.
+// pusherAccount is the single per-org ServiceAccount in the build namespace
+// that estate and OCI-push builds run as: `<org>-pusher`. IAM maps it to org
+// (IAM_WORKLOADS) and mints for `<org>-<account>`, which declares
+// `read:repository read:package write:package` and is seated on the forge only
+// in org's own namespaces. Each init container narrows its token strictly via
+// RFC 8707 `scope` (`buildScope` = read-only for `factory-identity`,
+// `pushScope` = package-write for `oci-push-identity`), eliminating separate
+// `*-reader` ServiceAccounts and IAM applications.
 func pusherAccount(org string) string { return org + "-pusher" }
 
 // addOCIPushIdentity wires native short-lived Hanzo IAM OCI push auth onto pod
@@ -311,13 +306,15 @@ func pushTokenCommand(registry string) []any {
 	return []any{"/cloud", "secret", "token", "--out", registryConfigFile, "--scope", pushScope, "--resource", f.Audience, "--docker-config", registry}
 }
 
-// A build may read source and packages using its org's own native Hanzo IAM
-// identity (readerAccount). Only the factory-identity init container receives the
-// projected assertion; the solve receives the short-lived native IAM bearer on
-// tmpfs. Neither the control-plane credential nor a Secrets API write is needed.
+// A build may read source and packages using its org's single native Hanzo IAM
+// workload identity (pusherAccount), strictly narrowed to buildScope
+// (`read:repository read:package`) at token mint. Only the factory-identity
+// init container receives the projected assertion; the solve receives the
+// short-lived read-only IAM bearer on tmpfs. Neither the control-plane
+// credential nor a Secrets API write is needed.
 func addFactoryIdentity(pod map[string]any, org string) {
 	image, _ := held()
-	pod["serviceAccountName"] = readerAccount(org)
+	pod["serviceAccountName"] = pusherAccount(org)
 	pod["automountServiceAccountToken"] = false
 	pod["imagePullSecrets"] = []any{map[string]any{"name": "ghcr-secret"}}
 	pod["volumes"] = append(pod["volumes"].([]any),

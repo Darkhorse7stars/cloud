@@ -57,8 +57,8 @@ func TestNativeFactoryBuildUsesNativeIAMAndKeepsAssertionOutOfSolve(t *testing.T
 	k := fakeK8s()
 	job := k.buildJobSpec(estate, "test", "bld_test", "hanzo", "git", "push-hanzoai", "", []any{"buildctl-daemonless.sh"}, defaultArch, solveSecrets(estate, "https://factory.hanzo.ai/hanzoai/git.git#main", false))
 	pod := podSpec(job.Object)
-	if pod["serviceAccountName"] != "hanzo-reader" {
-		t.Fatalf("serviceAccountName = %v, want hanzo's own reader", pod["serviceAccountName"])
+	if pod["serviceAccountName"] != "hanzo-pusher" {
+		t.Fatalf("serviceAccountName = %v, want hanzo's single workload identity (hanzo-pusher)", pod["serviceAccountName"])
 	}
 	if pod["automountServiceAccountToken"] != false {
 		t.Fatal("automountServiceAccountToken must be false")
@@ -107,15 +107,16 @@ func TestNativeFactoryBuildUsesNativeIAMAndKeepsAssertionOutOfSolve(t *testing.T
 }
 
 // EACH ORG'S BUILD READS AS THAT ORG. An estate build runs as its own org's
-// reader, which IAM maps to that org alone, so a lux build's token is lux's and
-// reads only what the forge seats lux's reader in.
+// single workload identity (`<org>-pusher`), which IAM maps to that org alone
+// and narrows to read-only buildScope at token mint, so a lux build's token is
+// lux's and reads only what the forge seats lux in.
 func TestAnEstateBuildReadsAsItsOwnOrg(t *testing.T) {
 	holdAudience(t, "https://factory.hanzo.ai")
 	k := fakeK8s()
 	for _, org := range []string{"hanzo", "lux", "zoo", "adnexus"} {
 		job := k.buildJobSpec(estate, "test", "bld_sa_"+org, org, "git", "push-hanzoai", "", []any{"buildctl-daemonless.sh"}, defaultArch, []solveSecret{forgeRead})
-		if got := podSpec(job.Object)["serviceAccountName"]; got != org+"-reader" {
-			t.Errorf("%s build runs as %v, want %s-reader", org, got, org)
+		if got := podSpec(job.Object)["serviceAccountName"]; got != org+"-pusher" {
+			t.Errorf("%s build runs as %v, want %s-pusher", org, got, org)
 		}
 	}
 }

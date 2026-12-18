@@ -660,7 +660,9 @@ func TestArtifactPublish_ReadsBackEveryObjectItWrote(t *testing.T) {
 		{"corrupt", "binaries.json", "read-back: binaries.json holds other bytes"},
 	} {
 		s := newObjectStore(t)
+		s.mu.Lock()
 		s.faults[c.object] = c.fault
+		s.mu.Unlock()
 		o, err := publishArtifacts(t, buildArtifacts(t, src, "plugins", "sh pack.sh", "dist/*"), s)
 		if err == nil || !strings.Contains(string(o), c.want) {
 			t.Errorf("%s %s: err=%v, want a failure saying %q\n%s", c.fault, c.object, err, c.want, o)
