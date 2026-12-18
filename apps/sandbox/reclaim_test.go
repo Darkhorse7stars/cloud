@@ -12,15 +12,22 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
+	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk"
 	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/internal/sqltest"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
 )
@@ -38,9 +45,11 @@ func svc(r *runtime) *cloud.Service[state] {
 // last leased.
 func disk(name, leased string) *unstructured.Unstructured {
 	m := map[string]any{
-		"name":      name,
-		"namespace": "hanzo-sandboxes",
-		"labels":    map[string]any{labOrg: "acme", labProject: "site"},
+		"name":            name,
+		"namespace":       "hanzo-sandboxes",
+		"uid":             "uid-" + name,
+		"resourceVersion": "1",
+		"labels":          map[string]any{labOrg: "acme", labProject: "site"},
 	}
 	if leased != "" {
 		m["annotations"] = map[string]any{annLeased: leased}
@@ -161,6 +170,177 @@ func TestReclaimIgnoresUnlabelledClaims(t *testing.T) {
 		if _, alive := disks(t, r)["m-acme-site-a1"]; !alive {
 			t.Fatal("reclaimed a claim carrying no sandbox-project label — the sweep " +
 				"reached outside its own objects")
+		}
+	})
+}
+
+// beforeDeleteDyn wraps a dynamic.Interface to run beforeDelete right before a
+// PVC Delete reaches the underlying client (outside Fake.Invokes' mutex), letting
+// tests drive real concurrent ensureVolume calls between reclaim's List and Delete.
+type beforeDeleteDyn struct {
+	dynamic.Interface
+	beforeDelete func(ctx context.Context, name string)
+}
+
+func (b *beforeDeleteDyn) Resource(gvr schema.GroupVersionResource) dynamic.NamespaceableResourceInterface {
+	ri := b.Interface.Resource(gvr)
+	if gvr != k8s.Volumes {
+		return ri
+	}
+	return &beforeDeleteNSRes{NamespaceableResourceInterface: ri, beforeDelete: b.beforeDelete}
+}
+
+type beforeDeleteNSRes struct {
+	dynamic.NamespaceableResourceInterface
+	beforeDelete func(ctx context.Context, name string)
+}
+
+func (b *beforeDeleteNSRes) Namespace(ns string) dynamic.ResourceInterface {
+	return &beforeDeleteRes{ResourceInterface: b.NamespaceableResourceInterface.Namespace(ns), beforeDelete: b.beforeDelete}
+}
+
+type beforeDeleteRes struct {
+	dynamic.ResourceInterface
+	beforeDelete func(ctx context.Context, name string)
+}
+
+func (b *beforeDeleteRes) Delete(ctx context.Context, name string, opts metav1.DeleteOptions, subresources ...string) error {
+	if b.beforeDelete != nil {
+		b.beforeDelete(ctx, name)
+	}
+	return b.ResourceInterface.Delete(ctx, name, opts, subresources...)
+}
+
+// A CLAIM REFRESHED IN PLACE BETWEEN SNAPSHOT AND DELETE MUST SURVIVE.
+//
+// ensureVolume updates annLeased via a merge patch, which keeps the same UID while
+// advancing resourceVersion. A UID-only delete precondition lets a stale reclaim
+// snapshot delete the freshly leased claim right out from under the new sandbox.
+// Pinning both UID and ResourceVersion forces the apiserver to reject the stale
+// delete with 409 Conflict.
+func TestReclaimRefreshedBetweenSnapshotAndDeleteIsRefused(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		ctx := context.Background()
+		const claimName = "m-acme-site-a1"
+		d := disk(claimName, day(diskCold+48*time.Hour))
+		d.SetResourceVersion("10")
+		r := fakeRuntime(d)
+		fake := r.dyn.(*dynamicfake.FakeDynamicClient)
+
+		// Mirror real k8s apiserver behavior: a patch advances resourceVersion in place
+		// while preserving the object's UID.
+		fake.PrependReactor("patch", "persistentvolumeclaims",
+			func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+				pa := action.(k8stesting.PatchAction)
+				obj, err := fake.Tracker().Get(pa.GetResource(), pa.GetNamespace(), pa.GetName())
+				if err != nil {
+					return true, nil, err
+				}
+				u := obj.(*unstructured.Unstructured).DeepCopy()
+				rv, _ := strconv.Atoi(u.GetResourceVersion())
+				u.SetResourceVersion(strconv.Itoa(rv + 1))
+				anns := u.GetAnnotations()
+				if anns == nil {
+					anns = map[string]string{}
+				}
+				anns[annLeased] = day(0)
+				u.SetAnnotations(anns)
+				if err := fake.Tracker().Update(pa.GetResource(), u, pa.GetNamespace()); err != nil {
+					return true, nil, err
+				}
+				return true, u, nil
+			})
+
+		var (
+			refreshed        bool
+			deleteOpts       metav1.DeleteOptions
+			rejectedConflict bool
+		)
+		// Enforce Kubernetes DeleteOptions.Preconditions on the apiserver side.
+		fake.PrependReactor("delete", "persistentvolumeclaims",
+			func(action k8stesting.Action) (bool, k8sruntime.Object, error) {
+				da := action.(k8stesting.DeleteAction)
+				deleteOpts = da.GetDeleteOptions()
+				obj, err := fake.Tracker().Get(da.GetResource(), da.GetNamespace(), da.GetName())
+				if err != nil {
+					return true, nil, err
+				}
+				live := obj.(*unstructured.Unstructured)
+				p := deleteOpts.Preconditions
+				if p != nil && p.UID != nil && *p.UID != live.GetUID() {
+					rejectedConflict = true
+					return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "persistentvolumeclaims"}, claimName, errors.New("uid mismatch"))
+				}
+				if p != nil && p.ResourceVersion != nil && *p.ResourceVersion != live.GetResourceVersion() {
+					rejectedConflict = true
+					return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "persistentvolumeclaims"}, claimName, errors.New("resourceVersion mismatch"))
+				}
+				// No matching precondition rejected it — fall through and delete (the bug).
+				return false, nil, nil
+			})
+
+		// Simulate a new lease calling ensureVolume in the exact window between
+		// reclaim's List snapshot and its Delete call.
+		r.dyn = &beforeDeleteDyn{
+			Interface: fake,
+			beforeDelete: func(ctx context.Context, name string) {
+				if name != claimName || refreshed {
+					return
+				}
+				refreshed = true
+				if err := r.ensureVolume(ctx, Sandbox{Org: "acme", Project: "site", Volume: claimName}); err != nil {
+					t.Fatalf("concurrent ensureVolume: %v", err)
+				}
+			},
+		}
+
+		reclaim(ctx, svc(r))
+
+		if deleteOpts.Preconditions == nil || deleteOpts.Preconditions.UID == nil || deleteOpts.Preconditions.ResourceVersion == nil {
+			t.Fatalf("reclaim delete must carry both UID and ResourceVersion preconditions, got %+v", deleteOpts.Preconditions)
+		}
+		if got := *deleteOpts.Preconditions.UID; got != types.UID("uid-"+claimName) {
+			t.Errorf("delete precondition UID = %q, want uid-%s", got, claimName)
+		}
+		if got := *deleteOpts.Preconditions.ResourceVersion; got != "10" {
+			t.Errorf("delete precondition ResourceVersion = %q, want 10", got)
+		}
+		if !rejectedConflict {
+			t.Fatal("stale delete was not rejected by UID+ResourceVersion precondition")
+		}
+		got := disks(t, r)[claimName]
+		if got == nil {
+			t.Fatal("DISK DELETED after an in-place lease refresh between snapshot and delete")
+		}
+		if got.GetResourceVersion() != "11" {
+			t.Errorf("surviving claim resourceVersion = %q, want 11", got.GetResourceVersion())
+		}
+		if got.GetAnnotations()[annLeased] != day(0) {
+			t.Errorf("surviving claim annLeased = %q, want %q", got.GetAnnotations()[annLeased], day(0))
+		}
+	})
+}
+
+// A CLAIM MISSING UID OR RESOURCEVERSION IS SKIPPED RATHER THAN DELETED WITHOUT
+// A PRECONDITION.
+func TestReclaimSkipsDiskWithoutPreconditionIdentity(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		for _, tc := range []struct {
+			name   string
+			mutate func(*unstructured.Unstructured)
+		}{
+			{"missing resourceVersion", func(u *unstructured.Unstructured) { u.SetResourceVersion("") }},
+			{"missing uid", func(u *unstructured.Unstructured) { u.SetUID("") }},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				d := disk("m-acme-site-a1", day(diskCold+48*time.Hour))
+				tc.mutate(d)
+				r := fakeRuntime(d)
+				reclaim(context.Background(), svc(r))
+				if _, alive := disks(t, r)["m-acme-site-a1"]; !alive {
+					t.Fatalf("reclaimed disk despite %s", tc.name)
+				}
+			})
 		}
 	})
 }

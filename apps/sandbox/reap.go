@@ -38,6 +38,7 @@ import (
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/account"
 	"hanzo.ai/namespace"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -568,7 +569,16 @@ func reclaim(ctx context.Context, s *cloud.Service[state]) {
 		if !rt.bound.holds(d) {
 			continue
 		}
-		if err := vols.Delete(ctx, d.GetName(), precondition(d)); err != nil {
+		opts, ok := snapshotPrecondition(d)
+		if !ok {
+			s.Log.Warn("reap: skip reclaim disk without uid/resourceVersion", "disk", d.GetName())
+			continue
+		}
+		if err := vols.Delete(ctx, d.GetName(), opts); err != nil {
+			if apierrors.IsConflict(err) {
+				s.Log.Info("reap: cold project disk changed since snapshot; keeping", "disk", d.GetName(), "resourceVersion", d.GetResourceVersion())
+				continue
+			}
 			s.Log.Warn("reap: reclaim disk", "disk", d.GetName(), "err", err)
 			continue
 		}

@@ -126,3 +126,22 @@ func precondition(obj *unstructured.Unstructured) metav1.DeleteOptions {
 	uid := obj.GetUID()
 	return metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}
 }
+
+// snapshotPrecondition pins a delete to both the exact object (UID) AND the exact
+// revision (ResourceVersion) that was inspected in a list snapshot. A UID alone
+// prevents name reuse after delete/recreate, but an in-place patch — such as
+// ensureVolume refreshing annLeased on a cold claim — preserves the UID while
+// advancing resourceVersion. Requiring both makes the apiserver refuse a stale
+// delete with 409 Conflict instead of removing a claim that was just leased.
+// Returns ok=false when either field is absent so callers fail safe.
+func snapshotPrecondition(obj *unstructured.Unstructured) (metav1.DeleteOptions, bool) {
+	if obj == nil {
+		return metav1.DeleteOptions{}, false
+	}
+	uid := obj.GetUID()
+	rv := obj.GetResourceVersion()
+	if uid == "" || rv == "" {
+		return metav1.DeleteOptions{}, false
+	}
+	return metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid, ResourceVersion: &rv}}, true
+}
