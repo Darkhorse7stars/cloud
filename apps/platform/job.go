@@ -30,7 +30,7 @@ import (
 //
 // Platform holds the cluster and nothing about either provider. GitHub's
 // just-in-time configuration is minted by the receiver that verified the
-// delivery and arrives here as a value in the event. A forge runner is its
+// delivery and arrives here as a value in the event. A Factory runner is its
 // org's: it registers with the runner credential held for the org the job bills
 // to (broker.go), and no event carries one.
 
@@ -169,11 +169,11 @@ func exposeJob() {
 			if err != nil {
 				// A full cluster, or one with no node of the job's architecture, is
 				// 429; a GitHub job is started by the queue loop once a node has room for
-				// it, a forge job by its delivery sent again.
+				// it, a Factory job by its delivery sent again.
 				if errors.Is(err, cloud.ErrRunnerCapacity) {
 					return nil, zip.Errorf(429, "platform job: %v", err)
 				}
-				// A job the forge pairs no runner for is not started now or later: 422.
+				// A job the Factory pairs no runner for is not started now or later: 422.
 				if errors.Is(err, cloud.ErrRunnerRefused) {
 					return nil, zip.Errorf(422, "platform job: %v", err)
 				}
@@ -197,7 +197,7 @@ func runnerRuntimeClass(ctx context.Context, k *k8sClient) (string, error) {
 // The registration is a credential: whoever holds it can register a runner and
 // take the owner's jobs. So it rides a Secret named for the Job and owned by it —
 // garbage-collected with the Job — and the pod reads it by reference. Nothing in
-// the Job object carries it, so `get job` shows no credential. A forge runner's
+// the Job object carries it, so `get job` shows no credential. A Factory runner's
 // is the org's runner credential, which only the pod's broker mounts (broker.go).
 func registration(name, secret string) map[string]any {
 	return map[string]any{"name": name, "valueFrom": map[string]any{
@@ -300,7 +300,7 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 			labels[i] = l + ":host"
 		}
 		// The names are the ones the runner image's scripts/run.sh reads (git-runner), and the
-		// forge organization the runner is registered for is the owner of the repository.
+		// Factory organization the runner is registered for is the owner of the repository.
 		env = []any{
 			map[string]any{"name": "GIT_INSTANCE_URL", "value": ev.URL},
 			map[string]any{"name": "GIT_RUNNER_LABELS", "value": strings.Join(labels, ",")},
@@ -334,7 +334,7 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 	// runner starts only where the namespace's quota and a node's room hold it
 	// (capacity.go), and one launch at a time decides that (admitting). A refused
 	// job stays queued, and starts once room frees: GitHub's by the queue loop, the
-	// forge's by its delivery sent again.
+	// Factory's by its delivery sent again.
 	nd := need{arch: arch, accel: runnerAccel(ev.Labels)}
 	priority := runnerPriority(ev.Org, ev.Labels)
 	work := workload(ev.Provider, ev.Repo, ev.Labels)
@@ -364,7 +364,7 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 				"hanzo.ai/managed-by": "platform",
 				"hanzo.ai/runner":     ev.Provider,
 			},
-			// What the job bills to: the org, and the owner and job on the forge that asked
+			// What the job bills to: the org, and the owner and job on the Factory that asked
 			// for it. A runner has no other owner and no unbilled pool exists.
 			"annotations": map[string]any{
 				"hanzo.ai/billed-org": ev.Org,

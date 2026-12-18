@@ -124,9 +124,9 @@ Two things this cost that are worth knowing before the next conversion:
   read identity straight off the `*zip.Ctx` and broke the moment they read it off a
   context — 403 to a genuine admin, in tests only.
 
-## A forge runner is its org's, and its job cannot read the credential
+## A Factory runner is its org's, and its job cannot read the credential
 
-A forge runner holds no registration token and no ServiceAccount token. It is the org's: `launch`
+A Factory runner holds no registration token and no ServiceAccount token. It is the org's: `launch`
 reads the runner credential the org's owner sealed in KMS at `orgs/<org>/forge/runner/credential`
 (`runnerCredential`, acting for that org), and starts no pod, makes no Job and no Secret when the org
 has none (`errNoRunnerCredential`). There is no platform pool to fall back to.
@@ -138,23 +138,23 @@ with the Job as owner, so the garbage collector deletes it with the Job). The ru
 job's steps run, mounts nothing and carries no credential: it reaches the broker on the pod's loopback
 (`HANZO_RUNNER_BROKER`), which forwards each call of the runner protocol, forces the one registration
 to be ephemeral and for this job, and passes on nothing else. The registered name is the Job's name and
-a random suffix (`runnerName`), so a name read off the queue is not one a stranger can ask the forge for
+a random suffix (`runnerName`), so a name read off the queue is not one a stranger can ask the Factory for
 first. The broker's requests and limits go through the LimitRange as a runner's do (`brokerShape`: its
 min raises both, its max holds the limits, its ratio raises the requests). The Job carries
 `hanzo.ai/billed-org` and `hanzo.ai/job`, and its pod `hanzo.ai/org`.
 
-A launch starts only for an org and namespace pair the forge holds (`runnerPaired`). The pairs are
+A launch starts only for an org and namespace pair the Factory holds (`runnerPaired`). The pairs are
 `CLOUD_FORGE_RUNNER_PAIRS`, `<iam org>:<namespace>` separated by commas, read from the file universe
-keeps (`charts/app/files/hanzo/forge-runner-pairs`), a subset of the forge's own `[iam] ORGS` pairs. Any
+keeps (`charts/app/files/hanzo/forge-runner-pairs`), a subset of the Factory's own `[iam] ORGS` pairs. Any
 other pair, and an empty list, is refused with `cloud.ErrRunnerRefused` before a pod, a Secret or a KMS
 read, and logged once per pair (`firstRefusal`). The platform op answers it 422; `cloud.OnWorkflowJob`
-restores the error from the 422, and the forge webhook answers 200 `ignored`, since nothing starts the
+restores the error from the 422, and the Factory webhook answers 200 `ignored`, since nothing starts the
 job later and a delivery sent again is refused again. A repository or owner named `.` or `..` is no
 coordinate (`safeSegment`).
 
-The forge's queue is not drained here: listing every job waiting across the forge is a SuperAdmin's
-call and no service is one. A forge job starts its runner when its delivery arrives; one a full cluster
-defers (429, the webhook's 202) stays queued until the forge sends the delivery again. GitHub runners are
+The Factory's queue is not drained here: listing every job waiting across the Factory is a SuperAdmin's
+call and no service is one. A Factory job starts its runner when its delivery arrives; one a full cluster
+defers (429, the webhook's 202) stays queued until the Factory sends the delivery again. GitHub runners are
 unchanged: a just-in-time configuration is single-use, and the queue loop redelivers and reconciles them.
 
 ## A queued GitHub job is counted against the runners that will take it
@@ -227,7 +227,7 @@ refuses with `errElsewhere` (an `errTooManyRunners`) and marks the org waiting; 
 the lease again (`Hold`) right before it creates the Job, so a process that stalled since it read
 the cluster creates nothing after a takeover. The job stays
 queued, and starts once room frees: a GitHub job by the holder's queue loop at the next reconcile
-(5 minutes), a forge job by its delivery sent again. A launch whose context ends after its Job is made deletes the Job on a
+(5 minutes), a Factory job by its delivery sent again. A launch whose context ends after its Job is made deletes the Job on a
 context of its own (`cleanupTimeout`).
 
 - **Size** (`size`). A workload is a pool, `<provider>/<owner>/<labels, sorted>` per architecture:

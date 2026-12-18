@@ -404,7 +404,7 @@ func TestARollingUpdateAdmitsOnOneProcess(t *testing.T) {
 	}
 }
 
-// A forge runner's broker meets the LimitRange's maxLimitRequestRatio as the
+// A Factory runner's broker meets the LimitRange's maxLimitRequestRatio as the
 // runner's container does, or the pod is refused while GitHub's start.
 func TestTheBrokerMeetsTheNamespace(t *testing.T) {
 	lr := liveLimits()

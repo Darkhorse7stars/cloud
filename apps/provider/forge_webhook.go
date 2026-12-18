@@ -206,8 +206,8 @@ func forgeWebhook(s *cloud.Service[state], c *zip.Ctx) error {
 	})
 	if errors.Is(err, cloud.ErrRunnerCapacity) {
 		// A full cluster defers the job; it does not fail the delivery. The job
-		// stays queued on the forge, and a delivery sent again starts it once a
-		// slot frees: platform's queue loop does not sweep the forge's queue.
+		// stays queued on the Factory, and a delivery sent again starts it once a
+		// slot frees: platform's queue loop does not sweep the Factory's queue.
 		s.Log.Info("forge job left queued: no runner slot free", "org", org, "repo", ev.Repository.Name, "job", ev.Job.ID)
 		return c.JSON(http.StatusAccepted, map[string]any{
 			"queued": true, "reason": cloud.ErrRunnerCapacity.Error(),

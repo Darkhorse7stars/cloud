@@ -33,7 +33,7 @@ A scope is read one way (`sdk/repo_scope.go` `reachOf`): the identity scopes (`o
 
 ## Runners
 
-This client asks for no runner registration token. A forge runner is its org's: platform starts it with the credential the org's owner sealed in KMS, held by the pod's broker alone (`apps/platform/broker.go`), and only for an org and namespace pair the forge holds. `Client.Queued` reads the site's queue and needs a site administrator; platform does not call it.
+This client asks for no runner registration token. A Factory runner is its org's: platform starts it with the credential the org's owner sealed in KMS, held by the pod's broker alone (`apps/platform/broker.go`), and only for an org and namespace pair the Factory holds. `Client.Queued` reads the site's queue and needs a site administrator; platform does not call it.
 
 ## Follow-up: the person's own token instead of Sudo
 

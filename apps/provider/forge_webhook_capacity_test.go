@@ -32,7 +32,7 @@ func (refKMS) Sign(context.Context, string, []byte) ([]byte, error) {
 }
 
 // deliverQueued sends one signed, queued job for a mapped namespace to a receiver
-// whose launcher answers launch. The forge holds no registration token: a runner
+// whose launcher answers launch. The Factory holds no registration token: a runner
 // authenticates to it with its owner's IAM credential.
 func deliverQueued(t *testing.T, launch func(context.Context, cloud.JobEvent) (string, error)) (int, map[string]any) {
 	t.Helper()
@@ -70,8 +70,8 @@ func TestForgeWebhookDefersAJobWhenNoRunnerSlotIsFree(t *testing.T) {
 	}
 }
 
-// A job the forge pairs no runner for is answered 200 and ignored: nothing starts it later, and an
-// answer of 500 would have the forge sent it again for ever.
+// A job the Factory pairs no runner for is answered 200 and ignored: nothing starts it later, and an
+// answer of 500 would have the Factory sent it again for ever.
 func TestForgeWebhookIgnoresAJobNoRunnerIsPairedFor(t *testing.T) {
 	code, body := deliverQueued(t, func(context.Context, cloud.JobEvent) (string, error) {
 		return "", fmt.Errorf("platform job: %w", cloud.ErrRunnerRefused)

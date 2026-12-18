@@ -1310,7 +1310,7 @@ func (v view) placement(nd need, priority string, p policy, runs map[string][]ru
 // share refuses a runner of org's job, by provider, at this priority, placed on
 // a node of arch and charging c, that would hold more than its share, saying
 // why; nil when it would not. Every share counts the runner being admitted. The
-// forge's half is errTooManyRunners; an org's half and the deploy runners' are
+// Factory's half is errTooManyRunners; an org's half and the deploy runners' are
 // errShare, which wait on their own share.
 //
 // The forge's half is a rule for contention between providers, not a cap: while

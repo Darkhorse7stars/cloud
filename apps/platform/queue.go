@@ -106,10 +106,10 @@ func runQueue(s *cloud.Service[state], ctx context.Context) {
 // runner stranded on a node that takes no pod (view.stranded) is deleted first,
 // so its job is placed again.
 //
-// The forge's queue is not drained here. Listing every job waiting across the forge is
-// a SuperAdmin's call and no service is one: a job of the forge starts its runner when
+// The Factory's queue is not drained here. Listing every job waiting across the Factory is
+// a SuperAdmin's call and no service is one: a job of the Factory starts its runner when
 // its delivery arrives, as the org it bills to, with that org's credential, and a delivery
-// that starts none stays queued until the forge sends it again. A sweep of every owner's
+// that starts none stays queued until the Factory sends it again. A sweep of every owner's
 // queue with one platform identity does not exist.
 func drain(s *cloud.Service[state], ctx context.Context, github bool) bool {
 	k := s.State.k8s

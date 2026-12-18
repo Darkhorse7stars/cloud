@@ -25,14 +25,14 @@ const brokerAddr = "http://127.0.0.1:8099"
 // so no runner starts for its jobs. There is no platform runner to fall back to.
 var errNoRunnerCredential = errors.New("the org has no runner credential")
 
-// runnerPairsEnv lists the forge namespaces whose runners the forge accepts, as `<iam org>:<namespace>`
-// pairs separated by commas: the pairs of the forge's own [iam] ORGS that cloud bills for. It is read from
+// runnerPairsEnv lists the Factory namespaces whose runners the Factory accepts, as `<iam org>:<namespace>`
+// pairs separated by commas: the pairs of the Factory's own [iam] ORGS that cloud bills for. It is read from
 // the file universe keeps (charts/app/files/hanzo/forge-runner-pairs), which scripts/ci/pairs.py holds to
-// a subset of the forge's pairs, so a namespace cloud starts runners for is one the forge answers.
+// a subset of the Factory's pairs, so a namespace cloud starts runners for is one the Factory answers.
 const runnerPairsEnv = "CLOUD_FORGE_RUNNER_PAIRS"
 
-// runnerPaired is nil when the forge pairs the IAM org the job bills to with the namespace the job's
-// repository is in. A runner of a pair the forge does not hold is refused there (its credential is for an
+// runnerPaired is nil when the Factory pairs the IAM org the job bills to with the namespace the job's
+// repository is in. A runner of a pair the Factory does not hold is refused there (its credential is for an
 // org, and the namespace belongs to another), so a pod started for it would only wait and fail: the
 // launch is refused instead and no Job is made. With no pairs named no runner starts.
 func runnerPaired(org, owner string) error {
@@ -82,7 +82,7 @@ func (s *state) runnerCredential(ctx context.Context, org string) (string, error
 	return credential, nil
 }
 
-// addRunnerBroker gives a forge runner pod the runner credential held for the org its job bills to, and
+// addRunnerBroker gives a Factory runner pod the runner credential held for the org its job bills to, and
 // keeps it away from the job.
 //
 // A step of a job runs as the runner, in the runner's container, and reads whatever that
@@ -155,7 +155,7 @@ func listOf(v any) []any {
 
 // runnerName is what the runner registers as: the Job's name and a random suffix. The Job's name
 // is a function of the job and so is known to whoever can read the queue; a name a stranger can
-// guess is a name they can ask the forge for first, so the registered one is not a function of
+// guess is a name they can ask the Factory for first, so the registered one is not a function of
 // anything.
 func runnerName(job string) (string, error) {
 	var b [12]byte

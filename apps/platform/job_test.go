@@ -57,7 +57,7 @@ func clusterService(t *testing.T, classes []string, objs ...runtime.Object) *clo
 }
 
 // estatePairs is what universe declares for cloud (charts/app/files/hanzo/forge-runner-pairs): the
-// namespaces the forge pairs with the IAM org `hanzo`.
+// namespaces the Factory pairs with the IAM org `hanzo`.
 const estatePairs = "hanzo:hanzoai,hanzo:charts,hanzo:hanzo-apps,hanzo:hanzo-community,hanzo:hanzo-dart,hanzo:hanzo-docs,hanzo:hanzo-inc,hanzo:hanzozt"
 
 // sealed is KMS with one org's runner credential in it, and every other org's missing: an org that
@@ -282,8 +282,8 @@ func TestRunnerRuntimeKVMOptInAndFailClosed(t *testing.T) {
 }
 
 // A forge job becomes one Job in this namespace: the runner image, the guest
-// runtime, the forge's URL, and the labels the job asked for as host-executor
-// labels. The runner holds no registration: it authenticates to the forge as its
+// runtime, the Factory's URL, and the labels the job asked for as host-executor
+// labels. The runner holds no registration: it authenticates to the Factory as its
 // org's IAM credential, through its broker.
 func TestLaunchRendersAForgeRunner(t *testing.T) {
 	s := jobService(t)
@@ -369,7 +369,7 @@ func TestLaunchRendersAForgeRunner(t *testing.T) {
 	}
 }
 
-// A FORGE RUNNER IS THE ORG'S, AND ITS JOB CANNOT READ THE CREDENTIAL. The org the job bills to has
+// A FACTORY RUNNER IS THE ORG'S, AND ITS JOB CANNOT READ THE CREDENTIAL. The org the job bills to has
 // minted a credential for its runners; it is mounted in the pod's broker, a container of its own, and in
 // no other. The runner container that runs the steps holds none and reaches the broker over the pod's
 // loopback. No ServiceAccount is the runner's identity, and the cluster's own API token stays unmounted.
@@ -478,7 +478,7 @@ func TestAForgeRunnerHoldsNoCredentialItsJobCanRead(t *testing.T) {
 	}
 }
 
-// A FORGE RUNNER NEEDS ITS ORG'S OWN CREDENTIAL, and with none there is no runner: no platform pool takes
+// A FACTORY RUNNER NEEDS ITS ORG'S OWN CREDENTIAL, and with none there is no runner: no platform pool takes
 // the job, and no Job or Secret is made. The name it registers under is no function of the job.
 func TestAForgeRunnerOfAnOrgWithNoCredentialIsNotStarted(t *testing.T) {
 	s := jobService(t)
@@ -532,7 +532,7 @@ func TestAForgeRunnerOfAnOrgWithNoCredentialIsNotStarted(t *testing.T) {
 	}
 }
 
-// A GITHUB RUNNER HAS NO FORGE IDENTITY: it is registered by GitHub's own one-use
+// A GITHUB RUNNER HAS NO FACTORY IDENTITY: it is registered by GitHub's own one-use
 // configuration and is handed nothing of IAM's.
 func TestAGitHubRunnerHoldsNoIAMIdentity(t *testing.T) {
 	s := jobService(t)
@@ -1684,7 +1684,7 @@ func bind(t *testing.T, s *cloud.Service[state], name, node string) {
 	}
 }
 
-// A RUNNER STARTS ONLY FOR A PAIR THE FORGE HOLDS. The forge accepts an org's runner for the namespaces
+// A RUNNER STARTS ONLY FOR A PAIR THE FACTORY HOLDS. The Factory accepts an org's runner for the namespaces
 // it pairs with that org and refuses the rest, so a pod started for another namespace, or for the brand
 // orgs' own (luxfi, zooai, adnexus are not paired with their IAM orgs), would wait on a refusal. The
 // launch is refused first: no Job, no Secret, no read of the org's credential, and a reason logged once.

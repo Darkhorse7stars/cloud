@@ -121,7 +121,7 @@ type Runner struct {
 const runnerPage = 50
 
 // Runners lists every runner registered on the forge. The fleet's runners
-// authenticate to the forge's runner protocol as IAM service accounts, so the
+// authenticate to the Factory's runner protocol as IAM service accounts, so the
 // listing is the site administrator's and answers on the machine client.
 func (c *Client) Runners(ctx context.Context) ([]Runner, error) {
 	var out []Runner
