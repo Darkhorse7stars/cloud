@@ -705,27 +705,57 @@ func matchesRevokedKey(got userKey, owner, name string, now time.Time) bool {
 	return got.Owner == owner && got.Name == name && statusOf(got, now) == statusRevoked
 }
 
+// isRevokeRouteUnsupported reports whether IAM answered that the field-scoped
+// POST /v1/iam/keys/:owner/:name/revoke endpoint is not yet mounted (rolling
+// upgrade against an older IAM binary), as opposed to a key-not-found refusal.
+func isRevokeRouteUnsupported(err error) bool {
+	var r refusal
+	if !errors.As(err, &r) {
+		return false
+	}
+	if r.status == http.StatusMethodNotAllowed {
+		return true
+	}
+	return r.status == http.StatusNotFound && strings.Contains(r.Error(), "Cannot POST")
+}
+
 // putRevokeWithRetry retries transient IAM 5xx / transport / unverified-2xx
 // failures on key revocation while preserving authoritative state:
-//   - Every 2xx PUT reply is validated against exact (owner, name) and status=Revoked.
+//   - Uses IAM's atomic field-scoped POST /v1/iam/keys/:owner/:name/revoke
+//     endpoint so concurrent policy edits between read and revoke are never
+//     overwritten and the first authoritative revoker/revokeTime is preserved.
+//     Falls back to a fresh-row PUT only if an older IAM binary does not mount
+//     the /revoke route (405 / "Cannot POST").
+//   - Every 2xx reply is validated against exact (owner, name) and status=Revoked.
 //   - Before each retry, cloud re-reads the authoritative row from IAM (enforcing
 //     exact owner+name and caller visibility): if already revoked, it returns the
-//     authoritative row (preserving revoker/revokeTime); if still active, it builds
-//     the retry payload from the fresh row so concurrent policy edits are never
-//     overwritten by a stale snapshot.
+//     authoritative row (preserving revoker/revokeTime).
 //   - After the final ambiguous failure, one final authoritative readback runs
 //     before returning a sanitized retryable 503 stating revocation is unconfirmed.
 func (o ops) putRevokeWithRetry(t keyTeam, k userKey, now time.Time) (userKey, error) {
 	reqCtx := t.c.Context()
 	current := k
 	haveFresh := true
+	useLegacyPut := false
 	var lastErr error
 
 	for attempt := 0; ; attempt++ {
 		if haveFresh {
-			row := maps.Clone(current.row)
-			row["state"], row["revoker"] = keyRevoked, t.cr.holder()
-			got, err := o.s.State.iam.putKey(reqCtx, k.Owner, k.Name, row)
+			var (
+				got userKey
+				err error
+			)
+			if !useLegacyPut {
+				got, err = o.s.State.iam.revokeKey(reqCtx, k.Owner, k.Name, t.cr.holder())
+				if isRevokeRouteUnsupported(err) {
+					useLegacyPut = true
+				}
+			}
+			if useLegacyPut {
+				row := maps.Clone(current.row)
+				row["state"], row["revoker"] = keyRevoked, t.cr.holder()
+				got, err = o.s.State.iam.putKey(reqCtx, k.Owner, k.Name, row)
+			}
 			if err == nil {
 				if matchesRevokedKey(got, k.Owner, k.Name, now) {
 					return got, nil
@@ -735,11 +765,19 @@ func (o ops) putRevokeWithRetry(t keyTeam, k userKey, now time.Time) (userKey, e
 			lastErr = err
 
 			// A 409 Conflict can mean an earlier attempt committed before its
-			// response was lost, or a concurrent revoke succeeded. Verify the
-			// exact key identity in IAM; succeed only when revoked.
+			// response was lost, a concurrent revoke succeeded, or a legacy PUT
+			// collided with a concurrent edit. Verify the exact key identity in
+			// IAM; succeed if already revoked, or re-read and retry on legacy PUT.
 			if errors.Is(err, iam.ErrConflict) {
-				if fresh, found, rerr := o.recheckKey(t, k.Owner, k.Name); rerr == nil && found && matchesRevokedKey(fresh, k.Owner, k.Name, now) {
-					return fresh, nil
+				if fresh, found, rerr := o.recheckKey(t, k.Owner, k.Name); rerr == nil && found {
+					if matchesRevokedKey(fresh, k.Owner, k.Name, now) {
+						return fresh, nil
+					}
+					if useLegacyPut && attempt < len(revokeBackoffs) {
+						current = fresh
+						haveFresh = true
+						continue
+					}
 				}
 				return userKey{}, err
 			}
