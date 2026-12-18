@@ -40,7 +40,7 @@ import (
 
 // Config env keys — the config client.
 const (
-	envMPCZAPAddr     = "CLOUD_WALLETS_MPC_ZAP_ADDR"       // comma-sep native PQ ZAP endpoints (zap+pq://host:9801); preferred ahead of HTTP
+	envMPCZAPAddr     = "CLOUD_WALLETS_MPC_ZAP_ADDR"       // comma-sep native ZT / PQ ZAP endpoints (mpc, zt://mpc, zap+pq://mpc.zt, or zap+pq://host:9801); preferred ahead of HTTP
 	envMPCAddr        = "CLOUD_WALLETS_MPC_ADDR"           // comma-sep ring node endpoints (zap+pq://:9801 or http://:9800); unset ⇒ mpc/treasury/safe fail closed
 	envMPCKeyRef      = "CLOUD_WALLETS_MPC_API_KEY_REF"    // KMS ref of the ring's MPC_INTERNAL_API_KEY bearer token; NEVER a plaintext value
 	envDefaultCustody = "CLOUD_WALLETS_DEFAULT_CUSTODY"    // default wallet custody; default "kms"

@@ -1,0 +1,233 @@
+// Copyright 2026 Hanzo AI Inc. All Rights Reserved.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+
+// Package zt provides the single shared Hanzo Zero Trust (hanzozt) fabric
+// dialer for Hanzo Cloud. Every internal service dial — BYO cluster apiservers
+// (*.zt), MPC threshold custody (mpc / zt://mpc / zap+pq://mpc.zt), and
+// subsequent internal platform services — reuses one lazily opened,
+// IAM-authenticated zt.Context per process.
+package zt
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"net"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-openapi/runtime"
+	"github.com/go-openapi/strfmt"
+	"github.com/hanzozt/edge-api/rest_util"
+	apis "github.com/hanzozt/sdk-golang/edge-apis"
+	sdkzt "github.com/hanzozt/sdk-golang/zt"
+	"golang.org/x/oauth2"
+
+	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/iam"
+)
+
+// Suffix marks a hostname as a Hanzo Zero Trust fabric service name rather
+// than a public or cluster DNS name (e.g. "mpc.zt", "k3s.acme.zt").
+const Suffix = ".zt"
+
+// IsHost reports whether host addresses the Hanzo Zero Trust namespace.
+func IsHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	return len(h) > len(Suffix) && strings.HasSuffix(h, Suffix)
+}
+
+// ServiceName extracts the logical hanzozt service name from an endpoint or
+// host:
+//   - "zt://mpc" or "zt://mpc.zt" -> "mpc", true
+//   - "zap+pq+zt://mpc" or "zap+zt://mpc" -> "mpc", true
+//   - "zap+pq://mpc.zt" or "https://k3s.acme.zt:6443" -> "mpc" / "k3s.acme", true
+//   - "mpc.zt" or "mpc.zt:9801" -> "mpc", true
+//
+// Bare names without a scheme or ".zt" suffix return ("", false); callers that
+// accept bare logical names (such as CLOUD_WALLETS_MPC_ZAP_ADDR=mpc) should
+// check ParseLogicalService explicitly.
+func ServiceName(endpoint string) (string, bool) {
+	s := strings.TrimSpace(endpoint)
+	if s == "" {
+		return "", false
+	}
+	lower := strings.ToLower(s)
+	explicitZT := false
+	switch {
+	case strings.HasPrefix(lower, "zt://"):
+		s = s[len("zt://"):]
+		explicitZT = true
+	case strings.HasPrefix(lower, "zap+pq+zt://"):
+		s = s[len("zap+pq+zt://"):]
+		explicitZT = true
+	case strings.HasPrefix(lower, "zap+zt://"):
+		s = s[len("zap+zt://"):]
+		explicitZT = true
+	default:
+		if idx := strings.Index(s, "://"); idx >= 0 {
+			s = s[idx+3:]
+		}
+	}
+	if i := strings.IndexByte(s, '/'); i >= 0 {
+		s = s[:i]
+	}
+	if host, _, err := net.SplitHostPort(s); err == nil {
+		s = host
+	}
+	s = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), "."))
+	if s == "" {
+		return "", false
+	}
+	if strings.HasSuffix(s, Suffix) {
+		name := strings.TrimSuffix(s, Suffix)
+		if name == "" {
+			return "", false
+		}
+		return name, true
+	}
+	if explicitZT {
+		return s, true
+	}
+	return "", false
+}
+
+// ParseLogicalService parses a bare logical service label (e.g. "mpc", "enso",
+// "sql-ha") with no scheme, port, slash, or dot.
+func ParseLogicalService(raw string) (string, bool) {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" || len(s) > 63 {
+		return "", false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isLower := c >= 'a' && c <= 'z'
+		isDigit := c >= '0' && c <= '9'
+		isDash := c == '-' && i > 0 && i < len(s)-1
+		if !isLower && !isDigit && !isDash {
+			return "", false
+		}
+	}
+	return s, true
+}
+
+// fabric holds the cloud's process-wide hanzozt fabric context once opened.
+var fabric struct {
+	sync.Mutex
+	ztx sdkzt.Context
+}
+
+// Context returns the cloud's fabric context, opening it lazily on first use.
+// A failed open is not cached so a transient controller outage recovers on the
+// next dial.
+func Context() (sdkzt.Context, error) {
+	fabric.Lock()
+	defer fabric.Unlock()
+	if fabric.ztx != nil {
+		return fabric.ztx, nil
+	}
+	src := iam.Machine()
+	if src == nil {
+		return nil, fmt.Errorf("dialing a %s service requires the cloud's own IAM identity (IAM_CLIENT_ID, IAM_CLIENT_SECRET)", Suffix)
+	}
+	roots, err := x509.SystemCertPool()
+	if err != nil {
+		return nil, fmt.Errorf("read the system roots: %w", err)
+	}
+	ztx, err := Open(cloud.ZTBase(), src, roots)
+	if err != nil {
+		return nil, err
+	}
+	fabric.ztx = ztx
+	return ztx, nil
+}
+
+// Open builds a fabric context on the controller at base that logs in by
+// ext-jwt with tokens from src. roots verify the controller; the CAs it
+// publishes at /.well-known/est/cacerts join them to verify its edge routers.
+func Open(base string, src oauth2.TokenSource, roots *x509.CertPool) (sdkzt.Context, error) {
+	cas, err := rest_util.GetControllerWellKnownCasWithTlsConfig(base, &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12})
+	if err != nil {
+		return nil, fmt.Errorf("read the fabric CAs from %s: %w", base, err)
+	}
+	pool := roots.Clone()
+	for _, ca := range cas {
+		pool.AddCert(ca)
+	}
+	cred := &bearer{src: src}
+	cred.CaPool = pool
+	ztx, err := sdkzt.NewContext(&sdkzt.Config{ZtAPI: base + "/edge/client/v1", Credentials: cred})
+	if err != nil {
+		return nil, fmt.Errorf("open the fabric context: %w", err)
+	}
+	ctrl := ztx.(*sdkzt.ContextImpl).CtrlClt
+	// POST /authenticate?method=ext-jwt is the one way in, so the SDK never
+	// takes the OIDC flow it would pick when the controller offers one.
+	ctrl.SetUseOidc(false)
+	// Building the context started a background read of the controller's
+	// version, and every login rewrites the TLS config that read dials with.
+	// Waiting for the read here orders the two.
+	ctrl.API.ControllerSupportsOidc()
+	return ztx, nil
+}
+
+// bearer is the ext-jwt credential with its token read from src at every
+// login, never fixed when the context opened.
+type bearer struct {
+	apis.JwtCredentials
+	src oauth2.TokenSource
+}
+
+// AuthenticateRequest writes a login's headers with a current IAM token.
+func (b *bearer) AuthenticateRequest(r runtime.ClientRequest, reg strfmt.Registry) error {
+	t, err := b.src.Token()
+	if err != nil {
+		return fmt.Errorf("mint the IAM token: %w", err)
+	}
+	if err := b.BaseCredentials.AuthenticateRequest(r, reg); err != nil {
+		return err
+	}
+	return r.SetHeaderParam("Authorization", "Bearer "+t.AccessToken)
+}
+
+// DialContext dials a logical hanzozt service name (e.g. "mpc", "k3s.acme")
+// over the fabric, honoring ctx deadlines via DialOptions.ConnectTimeout.
+func DialContext(ctx context.Context, service string) (net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	name := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(service)), Suffix)
+	if name == "" {
+		return nil, fmt.Errorf("zt: empty service name")
+	}
+	ztx, err := Context()
+	if err != nil {
+		return nil, err
+	}
+	var opts *sdkzt.DialOptions
+	if deadline, ok := ctx.Deadline(); ok {
+		timeout := time.Until(deadline)
+		if timeout <= 0 {
+			return nil, context.DeadlineExceeded
+		}
+		opts = &sdkzt.DialOptions{ConnectTimeout: timeout}
+	}
+	if opts != nil {
+		return ztx.DialWithOptions(name, opts)
+	}
+	return ztx.Dial(name)
+}
+
+// DialAddr dials a "<service>.zt[:port]" address over the fabric using a
+// net.Dialer.DialContext-compatible signature.
+func DialAddr(ctx context.Context, _ string, addr string) (net.Conn, error) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	return DialContext(ctx, host)
+}

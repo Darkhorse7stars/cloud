@@ -53,6 +53,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk"
+	cloudzt "hanzo.ai/cloud/sdk/zt"
 	"lux.network/zap"
 	"lux.network/zap/handshake"
 )
@@ -101,9 +102,10 @@ type mpcClient struct {
 	nodeID string
 
 	pqMu      sync.Mutex
-	pqIdent   *handshake.Identity // lazily generated ML-DSA-65 client identity for ZAP-PQ-v1 fallback
-	pqPeerPin *handshake.Identity // optional pinned responder identity (ZAP-PQ-v1 tests/strict pinning)
-	pqTLS     *tls.Config         // optional explicit Pure-PQ TLS 1.3 mTLS config (tests/override)
+	pqIdent   *handshake.Identity                                    // lazily generated ML-DSA-65 client identity for ZAP-PQ-v1 fallback
+	pqPeerPin *handshake.Identity                                    // optional pinned responder identity (ZAP-PQ-v1 tests/strict pinning)
+	pqTLS     *tls.Config                                            // optional explicit Pure-PQ TLS 1.3 mTLS config (tests/override)
+	ztDial    func(ctx context.Context, service string) (net.Conn, error) // optional override for hanzozt DialContext in tests
 	reqSeq    atomic.Uint32
 }
 
@@ -120,17 +122,20 @@ func newMPCClient(nodes []string, key []byte) *mpcClient {
 	}
 }
 
-// orderMPCNodes sorts endpoints so native `zap+pq://` nodes are preferred ahead
-// of plain `zap://` and `http(s)://` fallback, preserving relative order inside
+// orderMPCNodes sorts endpoints so native Hanzo Zero Trust (`zt://mpc`,
+// `zap+pq://mpc.zt`, bare `mpc`) comes first, followed by direct `zap+pq://`,
+// plain `zap://`, and `http(s)://` fallback, preserving relative order inside
 // each transport tier.
 func orderMPCNodes(nodes []string) []string {
-	var pqZAP, plainZAP, httpNodes []string
+	var ztZAP, pqZAP, plainZAP, httpNodes []string
 	for _, raw := range nodes {
 		n := strings.TrimSpace(raw)
 		if n == "" {
 			continue
 		}
 		switch {
+		case isZTZAPEndpoint(n):
+			ztZAP = append(ztZAP, n)
 		case isPQZAPEndpoint(n):
 			pqZAP = append(pqZAP, n)
 		case isPlainZAPEndpoint(n):
@@ -139,14 +144,36 @@ func orderMPCNodes(nodes []string) []string {
 			httpNodes = append(httpNodes, n)
 		}
 	}
-	out := make([]string, 0, len(pqZAP)+len(plainZAP)+len(httpNodes))
+	out := make([]string, 0, len(ztZAP)+len(pqZAP)+len(plainZAP)+len(httpNodes))
+	out = append(out, ztZAP...)
 	out = append(out, pqZAP...)
 	out = append(out, plainZAP...)
 	out = append(out, httpNodes...)
 	return out
 }
 
+// ztMPCServiceName resolves a Hanzo Zero Trust logical service name from an MPC
+// endpoint: "zt://mpc", "zap+pq+zt://mpc", "zap+pq://mpc.zt", "mpc.zt", or a
+// bare logical service label like "mpc".
+func ztMPCServiceName(ep string) (string, bool) {
+	if svc, ok := cloudzt.ServiceName(ep); ok {
+		return svc, true
+	}
+	if svc, ok := cloudzt.ParseLogicalService(ep); ok {
+		return svc, true
+	}
+	return "", false
+}
+
+func isZTZAPEndpoint(ep string) bool {
+	_, ok := ztMPCServiceName(ep)
+	return ok
+}
+
 func isPQZAPEndpoint(ep string) bool {
+	if isZTZAPEndpoint(ep) {
+		return true
+	}
 	lower := strings.ToLower(strings.TrimSpace(ep))
 	return strings.HasPrefix(lower, "zap+pq://") || strings.HasPrefix(lower, "zap+tls://")
 }
@@ -558,18 +585,48 @@ func (m *mpcClient) status(ctx context.Context) (map[string]any, error) {
 // (MLKEM1024/X25519MLKEM768 + ML-DSA-65 client certificate) matching live
 // mpc-node :9801. Only when no TLS config is present does it fall back to
 // ZAP-PQ-v1 AEAD (WrapPQ).
-func (m *mpcClient) callZAP(ctx context.Context, endpoint string, opcode uint16, jsonPayload []byte, out any) error {
-	addr := zapDialAddr(endpoint)
-	dialHost, _, _ := net.SplitHostPort(addr)
-	var dialer net.Dialer
-	if deadline, ok := ctx.Deadline(); ok {
-		dialer.Deadline = deadline
-	} else {
-		dialer.Timeout = 10 * time.Second
+func (m *mpcClient) dialZT(ctx context.Context, service string) (net.Conn, error) {
+	if m.ztDial != nil {
+		return m.ztDial(ctx, service)
 	}
-	rawConn, err := dialer.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return fmt.Errorf("mpc zap dial %s: %w", addr, err)
+	return cloudzt.DialContext(ctx, service)
+}
+
+func (m *mpcClient) callZAP(ctx context.Context, endpoint string, opcode uint16, jsonPayload []byte, out any) error {
+	var (
+		rawConn  net.Conn
+		err      error
+		addr     string
+		dialHost string
+	)
+	if svc, ok := ztMPCServiceName(endpoint); ok {
+		addr = "zt://" + svc
+		dialHost = svc + cloudzt.Suffix
+		dialCtx := ctx
+		var cancel context.CancelFunc
+		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+			dialCtx, cancel = context.WithTimeout(ctx, 15*time.Second)
+		}
+		rawConn, err = m.dialZT(dialCtx, svc)
+		if cancel != nil {
+			cancel()
+		}
+		if err != nil {
+			return fmt.Errorf("mpc zt dial %s: %w", svc, err)
+		}
+	} else {
+		addr = zapDialAddr(endpoint)
+		dialHost, _, _ = net.SplitHostPort(addr)
+		var dialer net.Dialer
+		if deadline, ok := ctx.Deadline(); ok {
+			dialer.Deadline = deadline
+		} else {
+			dialer.Timeout = 10 * time.Second
+		}
+		rawConn, err = dialer.DialContext(ctx, "tcp", addr)
+		if err != nil {
+			return fmt.Errorf("mpc zap dial %s: %w", addr, err)
+		}
 	}
 	conn := rawConn
 	if deadline, ok := ctx.Deadline(); ok {
@@ -757,10 +814,10 @@ func loadMPCZAPClientTLS(dialHost string) (*tls.Config, error) {
 }
 
 // resolveMPCZAPServerName selects the TLS SNI/verification hostname. Cross-
-// namespace cluster services (e.g. mpc-api-svc.hanzo-mpc.svc.cluster.local)
-// sharing the internal hanzo-pq-zap.internal ML-DSA-65 mesh cert verify against
-// hanzo-pq-zap.internal when our mesh cert carries that CN and dialHost is not
-// covered by *.hanzo.svc*.
+// namespace cluster services (e.g. mpc-api-svc.hanzo-mpc.svc.cluster.local) and
+// Hanzo Zero Trust logical services (e.g. mpc.zt / mpc) sharing the internal
+// hanzo-pq-zap.internal ML-DSA-65 mesh cert verify against hanzo-pq-zap.internal
+// when our mesh cert carries that CN and dialHost is not covered by *.hanzo.svc*.
 func resolveMPCZAPServerName(dialHost string, cert tls.Certificate) string {
 	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(dialHost), "."))
 	if h == "" {
@@ -769,7 +826,8 @@ func resolveMPCZAPServerName(dialHost string, cert tls.Certificate) string {
 	isCrossNamespaceSvc := (strings.HasSuffix(h, ".svc.cluster.local") || strings.HasSuffix(h, ".svc")) &&
 		!strings.HasSuffix(h, ".hanzo.svc.cluster.local") &&
 		!strings.HasSuffix(h, ".hanzo.svc")
-	if isCrossNamespaceSvc && len(cert.Certificate) > 0 {
+	isMeshLogical := cloudzt.IsHost(h) || !strings.Contains(h, ".")
+	if (isCrossNamespaceSvc || isMeshLogical) && len(cert.Certificate) > 0 {
 		if leaf, err := x509.ParseCertificate(cert.Certificate[0]); err == nil && leaf.Subject.CommonName == meshInternalSNI {
 			return meshInternalSNI
 		}
