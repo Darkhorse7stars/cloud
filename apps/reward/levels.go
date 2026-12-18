@@ -16,7 +16,11 @@ import (
 
 // exposeLevels publishes the ask on the internal plane. routes calls it.
 func (s *state) exposeLevels() {
-	cloud.Plane().Post("/reward/levels", s.levels,
+	exposePlane()
+}
+
+func (s *state) exposeLevelsOn(p *zip.App) {
+	p.Post("/reward/levels", s.levels,
 		zip.WithOperationID(client.RewardLevels),
 		zip.WithSummary("Answer the level table of the rewards program"))
 }
@@ -30,7 +34,11 @@ func (s *state) levels(ctx context.Context, _ *cloud.Unit) (*client.RewardLevelT
 	if !platform(ctx) {
 		return nil, zip.ErrForbidden("reward: only the platform reads the level table")
 	}
-	p, err := s.eng.Program(ctx, program)
+	cur, err := s.active()
+	if err != nil {
+		return nil, err
+	}
+	p, err := cur.eng.Program(ctx, program)
 	if err != nil {
 		return nil, refusal(err)
 	}

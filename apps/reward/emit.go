@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"hanzo.ai/authz"
@@ -70,12 +73,57 @@ func platform(ctx context.Context) bool {
 // errNotPlatform is the refusal for a plane op asked by anyone else.
 var errNotPlatform = zip.ErrForbidden("reward: only the platform states events")
 
+// planeState holds the live mounted state served by internal plane ops.
+var planeState atomic.Pointer[state]
+
+// planeReg serializes registration of reward's internal plane ops so concurrent
+// or retried embedded mounts never race in zip.registerTyped or duplicate ops
+// on the shared cloud.Plane() app.
+var planeReg struct {
+	sync.Mutex
+	app *zip.App
+}
+
+// active returns the currently mounted reward state for a plane op, falling
+// back to the receiver when a test invokes the handler method directly.
+func (s *state) active() (*state, error) {
+	if cur := planeState.Load(); cur != nil {
+		return cur, nil
+	}
+	if s != nil && s.eng != nil {
+		return s, nil
+	}
+	return nil, zip.Errorf(http.StatusServiceUnavailable, "reward: not ready")
+}
+
+// exposePlane publishes all reward internal plane ops once per cloud.Plane()
+// instance. Called synchronously at the start of Use before any store I/O so
+// plane registration finishes before ServePlanes freezes cloud.Plane(), and
+// skips registration if the plane is already frozen on a late/degraded retry.
+func exposePlane() {
+	planeReg.Lock()
+	defer planeReg.Unlock()
+	p := cloud.Plane()
+	if planeReg.app == p || p.Frozen() {
+		return
+	}
+	var s state
+	s.exposeGitHubOn(p)
+	s.exposeProfilesOn(p)
+	s.exposeLevelsOn(p)
+	planeReg.app = p
+}
+
 // exposeGitHub publishes the GitHub delivery on the internal plane. Use calls it.
 func (s *state) exposeGitHub() {
-	cloud.Plane().Post("/reward/github", s.github,
+	exposePlane()
+}
+
+func (s *state) exposeGitHubOn(p *zip.App) {
+	p.Post("/reward/github", s.github,
 		zip.WithOperationID(client.RewardGitHub),
 		zip.WithSummary("Tell the rewards program one verified GitHub delivery"))
-	cloud.Plane().Post("/reward/event", s.event,
+	p.Post("/reward/event", s.event,
 		zip.WithOperationID(client.RewardEvent),
 		zip.WithSummary("State one event to the rewards program's rules engine"))
 }
@@ -88,6 +136,10 @@ func (s *state) exposeGitHub() {
 func (s *state) event(ctx context.Context, in *client.RewardEventIn) (*client.RewardEventOut, error) {
 	if !platform(ctx) {
 		return nil, errNotPlatform
+	}
+	cur, err := s.active()
+	if err != nil {
+		return nil, err
 	}
 	if in == nil {
 		return nil, zip.ErrBadRequest("event: an event is required")
@@ -104,7 +156,7 @@ func (s *state) event(ctx context.Context, in *client.RewardEventIn) (*client.Re
 		}
 		ev.Evidence = &e
 	}
-	out, err := s.emit(ctx, ev)
+	out, err := cur.emit(ctx, ev)
 	if err != nil {
 		if refuse.Is(err) {
 			return nil, zip.ErrBadRequest(err.Error())
@@ -124,10 +176,14 @@ func (s *state) github(ctx context.Context, in *client.GitHubDelivery) (*client.
 	if !platform(ctx) {
 		return nil, errNotPlatform
 	}
+	cur, err := s.active()
+	if err != nil {
+		return nil, err
+	}
 	if in == nil || in.Event == "" || len(in.Body) == 0 {
 		return nil, zip.ErrBadRequest("github: event and body are required")
 	}
-	n, why, err := s.delivery(ctx, in.Event, in.Delivery, in.Body)
+	n, why, err := cur.delivery(ctx, in.Event, in.Delivery, in.Body)
 	if err != nil {
 		if errors.Is(err, errUnreadable) {
 			return nil, zip.ErrBadRequest("github: " + err.Error())

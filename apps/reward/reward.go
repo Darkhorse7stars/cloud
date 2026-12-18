@@ -32,6 +32,10 @@ var mounted struct {
 // Use mounts the module on app, opens its store, registers this app's own
 // operations and starts the feeders.
 func Use(app cloud.Router, deps cloud.Deps) error {
+	// Register internal plane ops synchronously before any store I/O so
+	// concurrent/retried embedded mounts never race in zip.registerTyped or
+	// attempt to mutate a frozen cloud.Plane().
+	exposePlane()
 	b := cloud.NewBase(deps, "reward")
 	db, closeDB, err := openStore(b.DataDir)
 	if err != nil {
@@ -52,8 +56,13 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	s.routes(app)
 	stop := s.start()
 	mounted.Lock()
+	prevStop := mounted.stop
 	mounted.stop, mounted.state = func() { stop(); _ = closeDB() }, s
+	planeState.Store(s)
 	mounted.Unlock()
+	if prevStop != nil {
+		prevStop()
+	}
 	b.Log.Info("reward mounted", "prefix", "/v1/reward", "admin", "/v1/admin/reward")
 	return nil
 }
@@ -61,10 +70,13 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 // Shutdown stops the feeders and closes the store. Idempotent.
 func Shutdown(context.Context) error {
 	mounted.Lock()
-	defer mounted.Unlock()
-	if mounted.stop != nil {
-		mounted.stop()
-		mounted.stop = nil
+	stop := mounted.stop
+	mounted.stop = nil
+	mounted.state = nil
+	planeState.Store(nil)
+	mounted.Unlock()
+	if stop != nil {
+		stop()
 	}
 	return nil
 }
