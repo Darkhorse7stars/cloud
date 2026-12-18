@@ -636,7 +636,7 @@ func init() {
 			"createVentureIn.teamSeeded":            "TeamSeeded marks whether the venture's initial agent roster has been seeded.",
 			"createVentureIn.thesis":                "Thesis is the falsifiable venture hypothesis to test before entity formation.",
 			"createVentureIn.title":                 "Title is the human-readable name of the venture.",
-			"createVentureIn.ventureOrg":            "VentureOrg optionally names the explicit venture organization slug; when omitted it defaults to \"<studioOrg>--<slug>\".",
+			"createVentureIn.ventureOrg":            "VentureOrg is derived as \"<studioOrg>--<slug>\" and names no other org: any other value is refused with 403.",
 			"progressView.done":                     "Done counts steps that are FINISHED — done and skipped alike, since a step\nthe org deliberately passed over is not still owed. It therefore rises when\nsomebody skips, which is the intended reading of a checklist.",
 			"progressView.next":                     "Next is the id of the step to do next: the first available, unfinished step\nin authoring order. Empty when the journey is complete, and also empty when\nevery remaining step is blocked by a dependency.",
 			"progressView.percent":                  "Percent is done/total as a whole number 0-100, rounded, so a caller renders\na bar without recomputing it. Total zero reads as 0.",

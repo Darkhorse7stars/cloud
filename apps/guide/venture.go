@@ -13,6 +13,7 @@ import (
 
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/dialect"
+	"hanzo.ai/cloud/sdk/kube"
 	"hanzo.ai/cloud/sdk/principal"
 	"zap-proto.io/zip"
 )
@@ -98,7 +99,7 @@ type VentureRecord struct {
 type createVentureIn struct {
 	// Slug is the venture's unique handle inside the studio portfolio (e.g. "vet-clinic-scheduling").
 	Slug string `json:"slug"`
-	// VentureOrg optionally names the explicit venture organization slug; when omitted it defaults to "<studioOrg>--<slug>".
+	// VentureOrg is derived as "<studioOrg>--<slug>" and names no other org: any other value is refused with 403.
 	VentureOrg string `json:"ventureOrg,omitempty"`
 	// Title is the human-readable name of the venture.
 	Title string `json:"title"`
@@ -229,9 +230,19 @@ func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRe
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide studio store: %v", err)
 	}
 
+	ventureOrg, ok := ventureOrgOf(studioOrg, slug)
+	if !ok {
+		return nil, zip.ErrForbidden("an organization whose name holds \"" + kube.Delimiter + "\" opens no ventures: its ventures would read as another studio's")
+	}
+	if v := strings.TrimSpace(in.VentureOrg); v != "" && v != ventureOrg {
+		return nil, zip.ErrForbidden("ventureOrg is " + ventureOrg + ", derived from the studio and slug: leave it empty")
+	}
 	existing, exists, err := studioStore.GetVenture(ctx, slug)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide get venture: %v", err)
+	}
+	if exists && existing.VentureOrg != ventureOrg {
+		return nil, errForeignVenture()
 	}
 
 	bp, rawPlaybook, err := resolvePlaybookChoice(in.Playbook)
@@ -280,12 +291,8 @@ func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRe
 		if title == "" {
 			title = slug
 		}
-		ventureOrg := strings.TrimSpace(in.VentureOrg)
-		if ventureOrg == "" {
-			ventureOrg = studioOrg + "--" + slug
-		}
 		if _, err := principal.OrgNamespace(ventureOrg, ""); err != nil {
-			return nil, zip.ErrBadRequest("invalid ventureOrg: " + err.Error())
+			return nil, zip.ErrBadRequest("invalid venture store: " + err.Error())
 		}
 		ev := mergeEvidence(nil, in.Evidence)
 		latest := ""
@@ -321,7 +328,7 @@ func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRe
 	}
 
 	// Provision the isolated venture store and enroll the playbook if not already enrolled.
-	ventureStore, err := storeFor(o.s.State.stores, rec.VentureOrg)
+	ventureStore, err := storeFor(o.s.State.stores, ventureOrg)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide venture store: %v", err)
 	}
@@ -339,7 +346,7 @@ func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRe
 	if err := studioStore.SaveVenture(ctx, rec); err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide save venture: %v", err)
 	}
-	if err := o.hydrateVenture(ctx, &rec); err != nil {
+	if err := o.hydrateVenture(ctx, ventureOrg, &rec); err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide hydrate venture: %v", err)
 	}
 	return &rec, nil
@@ -366,7 +373,9 @@ func (o ops) listVentures(ctx context.Context, _ *cloud.Unit) (*ventureList, err
 		if !callerCanAccessVenture(ctx, studioOrg, rows, rows[i]) {
 			continue
 		}
-		_ = o.hydrateVenture(ctx, &rows[i])
+		if org, err := ventureStoreOf(studioOrg, rows[i]); err == nil {
+			_ = o.hydrateVenture(ctx, org, &rows[i])
+		}
 		visible = append(visible, rows[i])
 	}
 	return &ventureList{Ventures: visible}, nil
@@ -394,7 +403,11 @@ func (o ops) getVenture(ctx context.Context, in *ventureRef) (*VentureRecord, er
 	if !callerCanAccessVenture(ctx, studioOrg, allRows, rec) {
 		return nil, zip.ErrForbidden("caller is not assigned to this venture")
 	}
-	if err := o.hydrateVenture(ctx, &rec); err != nil {
+	org, err := ventureStoreOf(studioOrg, rec)
+	if err != nil {
+		return nil, err
+	}
+	if err := o.hydrateVenture(ctx, org, &rec); err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide hydrate venture: %v", err)
 	}
 	return &rec, nil
@@ -420,6 +433,10 @@ func (o ops) updateVentureLifecycle(ctx context.Context, in *ventureLifecycleIn)
 	}
 	if !ok {
 		return nil, zip.ErrNotFound("venture not found")
+	}
+	org, err := ventureStoreOf(studioOrg, rec)
+	if err != nil {
+		return nil, err
 	}
 
 	action := strings.ToLower(strings.TrimSpace(in.Action))
@@ -466,7 +483,7 @@ func (o ops) updateVentureLifecycle(ctx context.Context, in *ventureLifecycleIn)
 		rec.Setup.RevokedMembers = mergeEvidence(rec.Setup.RevokedMembers, []string{m})
 		rec.Members = rec.Setup.Members
 	case "export":
-		b, err := o.exportVenture(ctx, rec)
+		b, err := o.exportVenture(ctx, org)
 		if err != nil {
 			return nil, zip.Errorf(http.StatusInternalServerError, "guide export venture: %v", err)
 		}
@@ -499,7 +516,7 @@ func (o ops) updateVentureLifecycle(ctx context.Context, in *ventureLifecycleIn)
 	if err := studioStore.SaveVenture(ctx, rec); err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide save venture: %v", err)
 	}
-	if err := o.hydrateVenture(ctx, &rec); err != nil {
+	if err := o.hydrateVenture(ctx, org, &rec); err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide hydrate venture: %v", err)
 	}
 	return &ventureLifecycleOut{Venture: rec, Export: bundle}, nil
@@ -527,7 +544,9 @@ func (o ops) portfolio(ctx context.Context, _ *cloud.Unit) (*portfolioView, erro
 		Ventures:      rows,
 	}
 	for i := range out.Ventures {
-		_ = o.hydrateVenture(ctx, &out.Ventures[i])
+		if org, err := ventureStoreOf(studioOrg, out.Ventures[i]); err == nil {
+			_ = o.hydrateVenture(ctx, org, &out.Ventures[i])
+		}
 		v := out.Ventures[i]
 		switch v.Status {
 		case "active":
@@ -547,8 +566,39 @@ func (o ops) portfolio(ctx context.Context, _ *cloud.Unit) (*portfolioView, erro
 	return out, nil
 }
 
-func (o ops) hydrateVenture(ctx context.Context, rec *VentureRecord) error {
-	vStore, cur, custom, rows, err := snapshotFor(o.s, ctx, rec.VentureOrg)
+// ventureOrgOf is the store a studio's venture keeps its checklist, documents
+// and actions in: <studio>--<slug>, kube.Delimiter between the two. ok is false
+// for a studio that holds the delimiter, as for kube.ML: <a>--<b> + <c> would
+// read as studio a's venture b--c. IAM refuses a new org whose name holds it
+// (hanzoai/iam#95), so no new org's own store is a venture's; an org that
+// already holds it and is named exactly <studio>--<slug> still is.
+func ventureOrgOf(studio, slug string) (string, bool) {
+	if studio == "" || strings.Contains(studio, kube.Delimiter) {
+		return "", false
+	}
+	return studio + kube.Delimiter + slug, true
+}
+
+// ventureStoreOf is the store rec, a venture in studio's portfolio, reads: the
+// one derived for studio and rec.Slug, and never one the record names otherwise.
+// A record that names another org is refused, since the studio holds no standing
+// in that org's store.
+func ventureStoreOf(studio string, rec VentureRecord) (string, error) {
+	org, ok := ventureOrgOf(studio, rec.Slug)
+	if !ok || rec.VentureOrg != org {
+		return "", errForeignVenture()
+	}
+	return org, nil
+}
+
+func errForeignVenture() error {
+	return zip.ErrForbidden("this venture names a store other than <studio>--<slug>, which its studio holds no standing in")
+}
+
+// hydrateVenture reads rec's progress and templates out of org, the store
+// ventureStoreOf derived for it.
+func (o ops) hydrateVenture(ctx context.Context, org string, rec *VentureRecord) error {
+	vStore, cur, custom, rows, err := snapshotFor(o.s, ctx, org)
 	if err != nil {
 		return err
 	}
@@ -567,8 +617,9 @@ func (o ops) hydrateVenture(ctx context.Context, rec *VentureRecord) error {
 	return nil
 }
 
-func (o ops) exportVenture(ctx context.Context, rec VentureRecord) (*ventureExportBundle, error) {
-	vStore, cur, custom, rows, err := snapshotFor(o.s, ctx, rec.VentureOrg)
+// exportVenture snapshots org, the store ventureStoreOf derived for a venture.
+func (o ops) exportVenture(ctx context.Context, org string) (*ventureExportBundle, error) {
+	vStore, cur, custom, rows, err := snapshotFor(o.s, ctx, org)
 	if err != nil {
 		return nil, err
 	}
@@ -578,7 +629,7 @@ func (o ops) exportVenture(ctx context.Context, rec VentureRecord) (*ventureExpo
 		return nil, err
 	}
 	return &ventureExportBundle{
-		VentureOrg:      rec.VentureOrg,
+		VentureOrg:      org,
 		PlaybookVersion: ov.Version,
 		Steps:           ov.Steps,
 		Actions:         acts,

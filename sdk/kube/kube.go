@@ -12,9 +12,12 @@
 // letters, digits and inner hyphens, so a single hyphen cannot separate it from
 // a project: org acme's project foo and org acme-foo's default were both
 // ml-acme-foo. `--` separates them, and an org that holds it gets no derived ML
-// namespace. An org slug never starts or ends with a hyphen and holds no `--`,
-// so the FIRST `--` after the family prefix is always the delimiter, and the
-// project after it reads back exactly, whatever it contains.
+// namespace. An org slug never starts or ends with a hyphen, and IAM refuses a
+// NEW org whose name holds `--` (hanzoai/iam#95), so for every org that derives
+// an ML namespace the FIRST `--` after the family prefix is the delimiter and the
+// project after it reads back exactly, whatever it contains. An org that already
+// holds `--` derives none, but a namespace made for it before the delimiter,
+// ml-<a>--<b>, still reads back as org a's project b.
 package kube
 
 import (
@@ -27,7 +30,8 @@ const (
 	tenant = "tenant-"
 	ml     = "ml-"
 
-	// Delimiter separates an org from its project in an ML namespace.
+	// Delimiter separates an org from what the platform derives inside it: a
+	// project in an ML namespace, a venture in apps/guide's store.
 	Delimiter = "--"
 )
 
