@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -149,6 +150,11 @@ func (f *fakeIAM) serveKeys(mux *http.ServeMux, ok func(http.ResponseWriter, any
 			_, _ = w.Write([]byte(`{"status":"error","msg":"a revoked key is final"}`))
 			return
 		}
+		if wantTS, curTS := str(in["updatedTime"]), str(k.row["updatedTime"]); wantTS != "" && curTS != "" && wantTS != curTS {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"status":"error","msg":"key was modified concurrently; re-read and retry"}`))
+			return
+		}
 		if strings.HasPrefix(str(in["scope"]), "publish") != strings.HasPrefix(str(k.row["scope"]), "publish") {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"status":"error","msg":"a key's class is fixed"}`))
@@ -157,11 +163,42 @@ func (f *fakeIAM) serveKeys(mux *http.ServeMux, ok func(http.ResponseWriter, any
 		for _, field := range []string{"displayName", "user", "expireTime", "state", "scope"} {
 			k.row[field] = in[field]
 		}
+		k.row["updatedTime"] = time.Now().UTC().Format(time.RFC3339Nano)
 		f.edited = append(f.edited, ref)
 		if k.row["state"] == keyRevoked {
 			k.row["revoker"], k.row["revokeTime"] = in["revoker"], "2026-02-01T00:00:00Z"
 			f.revoked = append(f.revoked, ref)
 		}
+		resource(w, masked(k.row))
+	})
+
+	mux.HandleFunc("POST /v1/iam/keys/{owner}/{name}/revoke", func(w http.ResponseWriter, r *http.Request) {
+		f.capture(r)
+		if fail(w, r) {
+			return
+		}
+		ref := r.PathValue("owner") + "/" + r.PathValue("name")
+		var in struct {
+			Revoker string `json:"revoker"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		k, held := f.keys[ref]
+		if !held {
+			missing(w, "key not found")
+			return
+		}
+		if k.row["state"] == keyRevoked {
+			resource(w, masked(k.row))
+			return
+		}
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		k.row["state"] = keyRevoked
+		k.row["revoker"] = in.Revoker
+		k.row["revokeTime"] = now
+		k.row["updatedTime"] = now
+		f.revoked = append(f.revoked, ref)
 		resource(w, masked(k.row))
 	})
 }
@@ -843,6 +880,13 @@ func TestKeys_RevokingAnotherPersonsKeyNeedsTheAuditTrail(t *testing.T) {
 //     and preserves unconfirmed/retryable 503 when readback is also unavailable.
 //   - Preserves concurrent policy edits and authoritative revoker on retries.
 //   - Enforces exact (owner, name) identity and visibility (cross-tenant same name).
+func isRevokeWrite(r *http.Request) bool {
+	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") && strings.HasSuffix(r.URL.Path, "/revoke") {
+		return true
+	}
+	return r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/")
+}
+
 func TestKeys_RevokeQualification_SanitizedAndVerified(t *testing.T) {
 	prev := revokeBackoffs
 	revokeBackoffs = []time.Duration{time.Millisecond, time.Millisecond}
@@ -855,7 +899,7 @@ func TestKeys_RevokeQualification_SanitizedAndVerified(t *testing.T) {
 		proxy := httputil.NewSingleHostReverseProxy(u)
 		var putCalls atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+			if isRevokeWrite(r) {
 				if putCalls.Add(1) == 1 {
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(http.StatusInternalServerError)
@@ -874,7 +918,7 @@ func TestKeys_RevokeQualification_SanitizedAndVerified(t *testing.T) {
 			t.Fatalf("expected retry to succeed, got %d (%s)", code, body)
 		}
 		if putCalls.Load() != 2 {
-			t.Fatalf("expected 2 PUT attempts, got %d", putCalls.Load())
+			t.Fatalf("expected 2 revoke attempts, got %d", putCalls.Load())
 		}
 		if f.works(k.Key) {
 			t.Fatal("revoked key still works")
@@ -892,7 +936,7 @@ func TestKeys_RevokeQualification_SanitizedAndVerified(t *testing.T) {
 			tenantCanary = "foreign-tenant-canary-xyz"
 		)
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+			if isRevokeWrite(r) {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusInternalServerError)
 				_, _ = w.Write([]byte(`{"code":"internal","detail":"` + sqlCanary + `","error":"` + secretCanary + `","message":"` + tenantCanary + `"}`))
@@ -926,7 +970,7 @@ func TestKeys_RevokeQualification_SanitizedAndVerified(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects 2xx active, empty, or wrong-owner PUT responses", func(t *testing.T) {
+	t.Run("rejects 2xx active, empty, or wrong-owner revoke responses", func(t *testing.T) {
 		for _, tc := range []struct {
 			name string
 			body func(id string) string
@@ -943,7 +987,7 @@ func TestKeys_RevokeQualification_SanitizedAndVerified(t *testing.T) {
 				proxy := httputil.NewSingleHostReverseProxy(u)
 				var keyID string
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+					if isRevokeWrite(r) {
 						w.Header().Set("Content-Type", "application/json")
 						w.WriteHeader(http.StatusOK)
 						_, _ = w.Write([]byte(tc.body(keyID)))
@@ -971,7 +1015,7 @@ func TestKeys_RevokeQualification_SanitizedAndVerified(t *testing.T) {
 		proxy := httputil.NewSingleHostReverseProxy(u)
 		var putCalls atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+			if isRevokeWrite(r) {
 				if putCalls.Add(1) == 1 {
 					// Commit to IAM, then drop response with 500.
 					rec := httptest.NewRecorder()
@@ -1007,7 +1051,7 @@ func TestKeys_RevokeQualification_SanitizedAndVerified(t *testing.T) {
 		proxy := httputil.NewSingleHostReverseProxy(u)
 		var failReads atomic.Bool
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+			if isRevokeWrite(r) {
 				failReads.Store(true)
 				w.WriteHeader(http.StatusInternalServerError)
 				return
@@ -1036,7 +1080,7 @@ func TestKeys_RevokeQualification_SanitizedAndVerified(t *testing.T) {
 		var putCalls atomic.Int32
 		var keyID string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+			if isRevokeWrite(r) {
 				if putCalls.Add(1) == 1 {
 					// Simulate a concurrent policy edit landing in IAM before the retry.
 					f.mu.Lock()
@@ -1074,7 +1118,7 @@ func TestKeys_RevokeQualification_SanitizedAndVerified(t *testing.T) {
 		var putCalls atomic.Int32
 		var keyID string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+			if isRevokeWrite(r) {
 				if putCalls.Add(1) == 1 {
 					f.mu.Lock()
 					if fk := f.keys["acme/"+keyID]; fk != nil {
@@ -1113,7 +1157,7 @@ func TestKeys_RevokeQualification_SanitizedAndVerified(t *testing.T) {
 		var keyID string
 		var injectForeign atomic.Bool
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+			if isRevokeWrite(r) {
 				injectForeign.Store(true)
 				w.WriteHeader(http.StatusInternalServerError)
 				return
@@ -1135,6 +1179,224 @@ func TestKeys_RevokeQualification_SanitizedAndVerified(t *testing.T) {
 		code, body := call(t, app, http.MethodDelete, "/v1/account/keys/"+k.ID, "alice", "acme", "")
 		if code != http.StatusServiceUnavailable {
 			t.Fatalf("foreign tenant's revoked row must never confirm acme's revoke, got %d (%s)", code, body)
+		}
+	})
+}
+
+// TestKeys_RevokeConcurrency_Barriers exercises true barrier-controlled races
+// between cloud's initial read and IAM's write:
+//   - First revoke attempt paused after read while a policy edit commits.
+//   - Retry attempt paused after read while an independent revoke commits.
+//   - Ordinary edit paused after read while a revoke commits (cannot reactivate).
+//   - Rolling upgrade fallback when an older IAM returns 405 for /revoke.
+func TestKeys_RevokeConcurrency_Barriers(t *testing.T) {
+	prev := revokeBackoffs
+	revokeBackoffs = []time.Duration{time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { revokeBackoffs = prev })
+
+	t.Run("first revoke paused after read preserves concurrent policy edit", func(t *testing.T) {
+		f := newFakeIAM()
+		upstream := f.server(t)
+		u, _ := url.Parse(upstream.URL)
+		proxy := httputil.NewSingleHostReverseProxy(u)
+
+		paused := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/revoke") {
+				once.Do(func() {
+					close(paused)
+					<-release
+				})
+			}
+			proxy.ServeHTTP(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		app := mountApp(t, srv.URL, "hanzo-console", "s3cr3t")
+		k := created(t)(call(t, app, http.MethodPost, "/v1/account/keys", "alice", "acme", `{"name":"before-race"}`))
+
+		var (
+			revCode int
+			revBody []byte
+			wg      sync.WaitGroup
+		)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			revCode, revBody = call(t, app, http.MethodDelete, "/v1/account/keys/"+k.ID, "alice", "acme", "")
+		}()
+
+		<-paused
+		// While revoke is paused AFTER its initial keyTeamOf read and BEFORE
+		// IAM writes, commit a real policy edit through cloud's PATCH route.
+		editCode, editBody := call(t, app, http.MethodPatch, "/v1/account/keys/"+k.ID, "alice", "acme", `{"name":"after-race","limit":["read:*"]}`)
+		if editCode != http.StatusOK {
+			close(release)
+			t.Fatalf("concurrent PATCH failed: %d (%s)", editCode, editBody)
+		}
+		close(release)
+		wg.Wait()
+
+		if revCode != http.StatusOK {
+			t.Fatalf("atomic revoke failed: %d (%s)", revCode, revBody)
+		}
+		var got apiKey
+		mustJSON(t, revBody, &got)
+		if got.Status != statusRevoked || got.Name != "after-race" || len(got.Limit) != 1 || got.Limit[0] != "read:*" {
+			t.Fatalf("atomic revoke lost concurrent policy edit: %+v", got)
+		}
+		if f.works(k.Key) {
+			t.Fatal("revoked credential still usable in IAM")
+		}
+	})
+
+	t.Run("retry paused after read preserves first authoritative revoker", func(t *testing.T) {
+		f := newFakeIAM()
+		upstream := f.server(t)
+		u, _ := url.Parse(upstream.URL)
+		proxy := httputil.NewSingleHostReverseProxy(u)
+
+		paused := make(chan struct{})
+		release := make(chan struct{})
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/revoke") {
+				switch calls.Add(1) {
+				case 1:
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				case 2:
+					close(paused)
+					<-release
+				}
+			}
+			proxy.ServeHTTP(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		app := mountApp(t, srv.URL, "hanzo-console", "s3cr3t")
+		k := created(t)(call(t, app, http.MethodPost, "/v1/account/keys", "alice", "acme", `{"name":"ci"}`))
+
+		var (
+			revCode int
+			revBody []byte
+			wg      sync.WaitGroup
+		)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			revCode, revBody = call(t, app, http.MethodDelete, "/v1/account/keys/"+k.ID, "alice", "acme", "")
+		}()
+
+		<-paused
+		// Independent admin revoke commits directly in IAM between retry read and retry write.
+		f.mu.Lock()
+		fk := f.keys["acme/"+k.ID]
+		fk.row["state"] = keyRevoked
+		fk.row["revoker"] = "acme/secops"
+		fk.row["revokeTime"] = "2026-12-18T00:00:01Z"
+		f.mu.Unlock()
+		close(release)
+		wg.Wait()
+
+		if revCode != http.StatusOK {
+			t.Fatalf("retry revoke failed: %d (%s)", revCode, revBody)
+		}
+		var got apiKey
+		mustJSON(t, revBody, &got)
+		if got.Status != statusRevoked || got.Revoker != "acme/secops" || got.Revoked != "2026-12-18T00:00:01Z" {
+			t.Fatalf("retry overwrote first authoritative revoker/time: %+v", got)
+		}
+		if f.works(k.Key) {
+			t.Fatal("revoked credential still usable in IAM")
+		}
+	})
+
+	t.Run("ordinary edit paused before PUT cannot reactivate revoked key", func(t *testing.T) {
+		f := newFakeIAM()
+		upstream := f.server(t)
+		u, _ := url.Parse(upstream.URL)
+		proxy := httputil.NewSingleHostReverseProxy(u)
+
+		paused := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/iam/keys/") {
+				once.Do(func() {
+					close(paused)
+					<-release
+				})
+			}
+			proxy.ServeHTTP(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		app := mountApp(t, srv.URL, "hanzo-console", "s3cr3t")
+		k := created(t)(call(t, app, http.MethodPost, "/v1/account/keys", "alice", "acme", `{"name":"orig"}`))
+
+		var (
+			editCode int
+			editBody []byte
+			wg       sync.WaitGroup
+		)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			editCode, editBody = call(t, app, http.MethodPatch, "/v1/account/keys/"+k.ID, "alice", "acme", `{"name":"stale-rename"}`)
+		}()
+
+		<-paused
+		revCode, revBody := call(t, app, http.MethodDelete, "/v1/account/keys/"+k.ID, "alice", "acme", "")
+		if revCode != http.StatusOK {
+			close(release)
+			t.Fatalf("revoke while edit paused failed: %d (%s)", revCode, revBody)
+		}
+		close(release)
+		wg.Wait()
+
+		if editCode != http.StatusConflict {
+			t.Fatalf("stale edit after revoke must be 409 Conflict, got %d (%s)", editCode, editBody)
+		}
+		if f.works(k.Key) {
+			t.Fatal("stale edit reactivated a revoked credential")
+		}
+		listCode, listBody := call(t, app, http.MethodGet, "/v1/account/keys", "alice", "acme", "")
+		if listCode != http.StatusOK {
+			t.Fatalf("list keys: %d (%s)", listCode, listBody)
+		}
+		var list apiKeyList
+		mustJSON(t, listBody, &list)
+		if len(list.Keys) != 1 || list.Keys[0].Status != statusRevoked || list.Keys[0].Name != "orig" {
+			t.Fatalf("revoked row mutated after rejected edit: %+v", list.Keys)
+		}
+	})
+
+	t.Run("falls back to conditional PUT when older IAM returns 405 on /revoke", func(t *testing.T) {
+		f := newFakeIAM()
+		upstream := f.server(t)
+		u, _ := url.Parse(upstream.URL)
+		proxy := httputil.NewSingleHostReverseProxy(u)
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/revoke") {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			proxy.ServeHTTP(w, r)
+		}))
+		t.Cleanup(srv.Close)
+
+		app := mountApp(t, srv.URL, "hanzo-console", "s3cr3t")
+		k := created(t)(call(t, app, http.MethodPost, "/v1/account/keys", "alice", "acme", `{"name":"compat"}`))
+		code, body := call(t, app, http.MethodDelete, "/v1/account/keys/"+k.ID, "alice", "acme", "")
+		if code != http.StatusOK {
+			t.Fatalf("405 fallback revoke failed: %d (%s)", code, body)
+		}
+		if f.works(k.Key) {
+			t.Fatal("key still usable after 405 fallback revoke")
 		}
 	})
 }

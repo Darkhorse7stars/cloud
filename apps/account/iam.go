@@ -317,6 +317,27 @@ func (c *iamClient) putKey(ctx context.Context, owner, name string, row map[stri
 	return k, nil
 }
 
+// revokeKey atomically revokes one key via IAM's field-scoped revoke endpoint
+// (POST /v1/iam/keys/:owner/:name/revoke) without resending or overwriting
+// editable policy fields.
+func (c *iamClient) revokeKey(ctx context.Context, owner, name, revoker string) (userKey, error) {
+	payload, err := json.Marshal(struct {
+		Revoker string `json:"revoker,omitempty"`
+	}{Revoker: revoker})
+	if err != nil {
+		return userKey{}, err
+	}
+	env, err := c.do(ctx, http.MethodPost, keyPath(owner, name)+"/revoke", nil, payload)
+	if err != nil {
+		return userKey{}, err
+	}
+	var k userKey
+	if err := json.Unmarshal(env.Data, &k); err != nil {
+		return userKey{}, fmt.Errorf("iam key: decode: %w", err)
+	}
+	return k, nil
+}
+
 func keyPath(owner, name string) string {
 	return "/v1/iam/keys/" + url.PathEscape(owner) + "/" + url.PathEscape(name)
 }
