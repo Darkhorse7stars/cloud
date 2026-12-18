@@ -310,14 +310,16 @@ func init() {
 			"BenchmarkSubmitIn.binary_sha256":              "BinarySHA256 is the lowercase hex SHA-256 digest of the Hanzo executable that produced the result.",
 			"BenchmarkSubmitIn.binary_version":             "BinaryVersion is the executable version (e.g. \"hanzod/0.6.7\" or \"hanzo/8.5.1529\").",
 			"BenchmarkSubmitIn.challenge_id":               "ChallengeID is the single-use challenge id minted by POST /v1/leaderboard/benchmarks/challenge.",
-			"BenchmarkSubmitIn.device_id":                  "DeviceID is the caller's linked device id (`dev_...` or `src_...`), verified against IAM ownership.",
+			"BenchmarkSubmitIn.device_id":                  "DeviceID is the caller's linked device id (`dev_...` or `src_...`), verified against IAM ownership over native ZAP.",
 			"BenchmarkSubmitIn.gpu_vendor":                 "Hardware telemetry (what kernel engineers need — zero LAN IPs, hostnames, or file paths).",
 			"BenchmarkSubmitIn.hardware_attestation_quote": "HardwareAttestationQuote optionally carries a future NVIDIA CC / Lux Attest quote for TEE tiering.",
 			"BenchmarkSubmitIn.model":                      "Performance telemetry.",
 			"BenchmarkSubmitIn.nonce":                      "Nonce echoes the challenge nonce.",
 			"BenchmarkSubmitIn.output_sample":              "OutputSample optionally carries the generated useful work output for inline digest verification (never stored publicly).",
 			"BenchmarkSubmitIn.output_sha256":              "OutputSHA256 is the lowercase hex SHA-256 digest of the useful work output bytes.",
-			"BenchmarkSubmitIn.signature":                  "Signature is the device's Ed25519 signature (unpadded base64url) over the canonical benchmark message.",
+			"BenchmarkSubmitIn.pq_public_key":              "PQPublicKey carries the device's ML-DSA-65 or ML-DSA-87 public key (unpadded base64url)\nwhen SigAlg is \"ml-dsa-65\" or \"ml-dsa-87\".",
+			"BenchmarkSubmitIn.sig_alg":                    "SigAlg selects the signature algorithm: \"ml-dsa-65\" or \"ml-dsa-87\" (PQ-native preferred),\nor \"ed25519\" for currently linked Ed25519 devices. Legacy P-256/ECDSA/RSA are rejected.",
+			"BenchmarkSubmitIn.signature":                  "Signature is the device's signature (unpadded base64url) over the canonical benchmark message.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/leaderboard POST /v1/leaderboard/benchmarks/challenge", zip.Doc{

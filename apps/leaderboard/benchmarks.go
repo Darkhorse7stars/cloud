@@ -39,6 +39,7 @@ import (
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/spec"
+	"lux.network/crypto/mldsa"
 	"zap-proto.io/zip"
 )
 
@@ -66,6 +67,13 @@ const (
 	TrustTierTEEAttested  = "tee_attested"
 	TrustTierSignedBinary = "signed_binary"
 	TrustTierSelfReported = "self_reported"
+
+	// Allowed signature algorithms: PQ-native ML-DSA-65 / ML-DSA-87 preferred,
+	// Ed25519 supported for existing linked devices. Legacy NIST P-256 / ECDSA
+	// and RSA are explicitly refused.
+	SigAlgMLDSA65 = "ml-dsa-65"
+	SigAlgMLDSA87 = "ml-dsa-87"
+	SigAlgEd25519 = "ed25519"
 )
 
 // openBenchRoutes declares the public read-only benchmark leaderboard endpoints so
@@ -521,9 +529,15 @@ type BenchmarkSubmitIn struct {
 	ChallengeID string `json:"challenge_id"`
 	// Nonce echoes the challenge nonce.
 	Nonce string `json:"nonce"`
-	// DeviceID is the caller's linked device id (`dev_...` or `src_...`), verified against IAM ownership.
+	// DeviceID is the caller's linked device id (`dev_...` or `src_...`), verified against IAM ownership over native ZAP.
 	DeviceID string `json:"device_id"`
-	// Signature is the device's Ed25519 signature (unpadded base64url) over the canonical benchmark message.
+	// SigAlg selects the signature algorithm: "ml-dsa-65" or "ml-dsa-87" (PQ-native preferred),
+	// or "ed25519" for currently linked Ed25519 devices. Legacy P-256/ECDSA/RSA are rejected.
+	SigAlg string `json:"sig_alg,omitempty"`
+	// PQPublicKey carries the device's ML-DSA-65 or ML-DSA-87 public key (unpadded base64url)
+	// when SigAlg is "ml-dsa-65" or "ml-dsa-87".
+	PQPublicKey string `json:"pq_public_key,omitempty"`
+	// Signature is the device's signature (unpadded base64url) over the canonical benchmark message.
 	Signature string `json:"signature"`
 	// BinarySHA256 is the lowercase hex SHA-256 digest of the Hanzo executable that produced the result.
 	BinarySHA256 string `json:"binary_sha256"`
@@ -592,6 +606,8 @@ type BenchmarkEntry struct {
 	VRAMPeakMB       int64   `json:"vram_peak_mb,omitempty"`
 	BinaryVersion    string  `json:"binary_version"`
 	BinaryShortSHA   string  `json:"binary_short_sha,omitempty"`
+	SigAlg           string  `json:"sig_alg"`
+	PQSigned         bool    `json:"pq_signed"`
 	TrustTier        string  `json:"trust_tier"`
 	Verified         bool    `json:"verified"`
 	ShareURL         string  `json:"share_url"`
@@ -610,6 +626,8 @@ type PoAIReceipt struct {
 	ResearchAllocationPct int    `json:"research_allocation_pct"`
 	ResearchMicroUSD      int64  `json:"research_micro_usd"`
 	ContributorMicroUSD   int64  `json:"contributor_micro_usd"`
+	SigAlg                string `json:"sig_alg"`
+	PQSigned              bool   `json:"pq_signed"`
 	LedgerHash            string `json:"ledger_hash"`
 	CreatedAt             int64  `json:"created_at"`
 }
@@ -780,26 +798,67 @@ func (o boardOps) submitBenchmark(ctx context.Context, in *BenchmarkSubmitIn) (*
 			in.DecodeTokPerSec, in.TotalTokens, serverElapsedSec, minExpectedSec))
 	}
 
-	// 4. Ed25519 Device Signature & Official Release SHA-256 Verification -> Server-Computed Trust Tier.
+	// 4. PQ-Native ML-DSA-65 / ML-DSA-87 (preferred) or Ed25519 Signature & Official Release SHA-256 Verification.
+	// Legacy NIST P-256 / ECDSA / secp256k1 / RSA algorithms are explicitly rejected.
+	sigAlg := strings.ToLower(strings.TrimSpace(in.SigAlg))
+	if sigAlg == "" {
+		if strings.TrimSpace(in.PQPublicKey) != "" {
+			sigAlg = SigAlgMLDSA65
+		} else {
+			sigAlg = SigAlgEd25519
+		}
+	}
+	switch sigAlg {
+	case SigAlgMLDSA65, SigAlgMLDSA87, SigAlgEd25519:
+	default:
+		return nil, zip.ErrBadRequest("sig_alg must be ml-dsa-65, ml-dsa-87, or ed25519 (legacy P-256/ECDSA/RSA are not accepted)")
+	}
+
 	sigValid := false
+	pqSigned := false
 	sigStr := strings.TrimSpace(in.Signature)
 	if sigStr != "" {
-		if pubKeyB64 == "" {
-			return nil, zip.ErrForbidden("linked device has no registered Ed25519 public key")
-		}
-		pubBytes, err := base64.RawURLEncoding.DecodeString(pubKeyB64)
-		if err != nil || len(pubBytes) != ed25519.PublicKeySize {
-			return nil, zip.ErrForbidden("registered device public key is invalid")
-		}
-		sigBytes, err := base64.RawURLEncoding.DecodeString(sigStr)
-		if err != nil || len(sigBytes) != ed25519.SignatureSize {
-			return nil, zip.ErrForbidden("invalid Ed25519 signature encoding")
-		}
 		msg := benchmarkSigningMessage(challengeID, nonce, deviceID, workID, binarySHA, outputSHA, in.TotalTokens, in.DecodeTokPerSec, in.TTFTMs)
-		if !ed25519.Verify(ed25519.PublicKey(pubBytes), msg, sigBytes) {
-			return nil, zip.ErrForbidden("Ed25519 device signature verification failed")
+		sigBytes, err := base64.RawURLEncoding.DecodeString(sigStr)
+		if err != nil || len(sigBytes) == 0 {
+			return nil, zip.ErrForbidden("invalid signature encoding")
 		}
-		sigValid = true
+		switch sigAlg {
+		case SigAlgMLDSA65, SigAlgMLDSA87:
+			mode := mldsa.MLDSA65
+			if sigAlg == SigAlgMLDSA87 {
+				mode = mldsa.MLDSA87
+			}
+			pqPubStr := strings.TrimSpace(in.PQPublicKey)
+			if pqPubStr == "" {
+				pqPubStr = pubKeyB64
+			}
+			pqPubBytes, err := base64.RawURLEncoding.DecodeString(pqPubStr)
+			if err != nil {
+				return nil, zip.ErrForbidden("invalid ML-DSA public key encoding")
+			}
+			pk, err := mldsa.PublicKeyFromBytes(pqPubBytes, mode)
+			if err != nil {
+				return nil, zip.ErrForbidden("invalid ML-DSA public key")
+			}
+			if !pk.VerifySignature(msg, sigBytes) {
+				return nil, zip.ErrForbidden("ML-DSA post-quantum signature verification failed")
+			}
+			sigValid = true
+			pqSigned = true
+		case SigAlgEd25519:
+			if pubKeyB64 == "" {
+				return nil, zip.ErrForbidden("linked device has no registered Ed25519 public key")
+			}
+			pubBytes, err := base64.RawURLEncoding.DecodeString(pubKeyB64)
+			if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+				return nil, zip.ErrForbidden("registered device public key is invalid")
+			}
+			if len(sigBytes) != ed25519.SignatureSize || !ed25519.Verify(ed25519.PublicKey(pubBytes), msg, sigBytes) {
+				return nil, zip.ErrForbidden("Ed25519 device signature verification failed")
+			}
+			sigValid = true
+		}
 	}
 
 	officialBinary := isOfficialReleaseSHA(binarySHA)
@@ -899,19 +958,19 @@ func (o boardOps) submitBenchmark(ctx context.Context, in *BenchmarkSubmitIn) (*
 			gpu_vendor, gpu_name, gpu_arch, gpu_count, vram_mb, driver_version, runtime_backend,
 			cpu_arch, ram_gb, os, model, quant, engine_version, context_len,
 			prefill_tok_per_sec, decode_tok_per_sec, ttft_ms, total_tokens, vram_peak_mb,
-			binary_version, binary_sha256, output_sha256, trust_tier, verified, created_at
+			binary_version, binary_sha256, output_sha256, sig_alg, pq_signed, trust_tier, verified, created_at
 		) VALUES (
 			$1,$2,$3,$4,$5,$6,$7,$8,
 			$9,$10,$11,$12,$13,$14,$15,
 			$16,$17,$18,$19,$20,$21,$22,
 			$23,$24,$25,$26,$27,
-			$28,$29,$30,$31,$32,$33
+			$28,$29,$30,$31,$32,$33,$34,$35
 		)`,
 		subID, challengeID, workID, workKind, org, userID, deviceID, displayName,
 		gpuVendor, gpuName, gpuArch, int64(gpuCount), vramMB, driverVersion, runtimeBackend,
 		cpuArch, int64(in.RAMGB), osName, model, quant, engineVersion, int64(in.ContextLen),
 		in.PrefillTokPerSec, in.DecodeTokPerSec, in.TTFTMs, in.TotalTokens, in.VRAMPeakMB,
-		binVersion, binarySHA, outputSHA, trustTier, bit(verified), createdAt,
+		binVersion, binarySHA, outputSHA, sigAlg, bit(pqSigned), trustTier, bit(verified), createdAt,
 	); err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "store benchmark submission: %v", err)
 	}
@@ -935,11 +994,11 @@ func (o boardOps) submitBenchmark(ctx context.Context, in *BenchmarkSubmitIn) (*
 		`INSERT INTO poai_receipts (
 			receipt_id, submission_id, work_id, work_kind, org, user_id, device_id,
 			total_tokens, gross_micro_usd, research_allocation_pct, research_micro_usd,
-			contributor_micro_usd, ledger_hash, created_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+			contributor_micro_usd, sig_alg, pq_signed, ledger_hash, created_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 		receiptID, subID, workID, workKind, org, userID, deviceID,
 		in.TotalTokens, grossMicroUSD, int64(alloc.ResearchAllocationPct), researchMicroUSD,
-		contributorMicroUSD, ledgerHash, createdAt,
+		contributorMicroUSD, sigAlg, bit(pqSigned), ledgerHash, createdAt,
 	); err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "store poai receipt: %v", err)
 	}
@@ -980,6 +1039,8 @@ func (o boardOps) submitBenchmark(ctx context.Context, in *BenchmarkSubmitIn) (*
 		VRAMPeakMB:       in.VRAMPeakMB,
 		BinaryVersion:    binVersion,
 		BinaryShortSHA:   shortSHA,
+		SigAlg:           sigAlg,
+		PQSigned:         pqSigned,
 		TrustTier:        trustTier,
 		Verified:         verified,
 		ShareURL:         shareURL,
@@ -996,6 +1057,8 @@ func (o boardOps) submitBenchmark(ctx context.Context, in *BenchmarkSubmitIn) (*
 		ResearchAllocationPct: alloc.ResearchAllocationPct,
 		ResearchMicroUSD:      researchMicroUSD,
 		ContributorMicroUSD:   contributorMicroUSD,
+		SigAlg:                sigAlg,
+		PQSigned:              pqSigned,
 		LedgerHash:            ledgerHash,
 		CreatedAt:             createdAt,
 	}
@@ -1085,7 +1148,7 @@ func (o boardOps) listBenchmarks(ctx context.Context, in *BenchmarkListQuery) (*
 	             gpu_vendor, gpu_name, gpu_arch, gpu_count, vram_mb, driver_version, runtime_backend,
 	             cpu_arch, ram_gb, os, model, quant, engine_version, context_len,
 	             prefill_tok_per_sec, decode_tok_per_sec, ttft_ms, total_tokens, vram_peak_mb,
-	             binary_version, binary_sha256, trust_tier, verified, created_at
+	             binary_version, binary_sha256, sig_alg, pq_signed, trust_tier, verified, created_at
 	      FROM benchmark_submissions
 	      WHERE ` + strings.Join(clauses, " AND ") +
 		fmt.Sprintf(` ORDER BY verified DESC, decode_tok_per_sec DESC, created_at DESC LIMIT $%d`, len(args))
@@ -1102,16 +1165,17 @@ func (o boardOps) listBenchmarks(ctx context.Context, in *BenchmarkListQuery) (*
 	for rows.Next() {
 		var e BenchmarkEntry
 		var binSHA string
-		var verInt int
+		var pqInt, verInt int
 		if err := rows.Scan(
 			&e.ID, &e.WorkID, &e.WorkKind, &e.DeviceID, &e.DisplayName,
 			&e.GPUVendor, &e.GPUName, &e.GPUArch, &e.GPUCount, &e.VRAMMB, &e.DriverVersion, &e.RuntimeBackend,
 			&e.CPUArch, &e.RAMGB, &e.OS, &e.Model, &e.Quant, &e.EngineVersion, &e.ContextLen,
 			&e.PrefillTokPerSec, &e.DecodeTokPerSec, &e.TTFTMs, &e.TotalTokens, &e.VRAMPeakMB,
-			&e.BinaryVersion, &binSHA, &e.TrustTier, &verInt, &e.CreatedAt,
+			&e.BinaryVersion, &binSHA, &e.SigAlg, &pqInt, &e.TrustTier, &verInt, &e.CreatedAt,
 		); err != nil {
 			return nil, zip.Errorf(http.StatusInternalServerError, "scan benchmark: %v", err)
 		}
+		e.PQSigned = pqInt != 0
 		e.Verified = verInt != 0
 		e.VRAMGB = e.VRAMMB / 1024
 		if len(binSHA) >= 12 {
@@ -1158,19 +1222,19 @@ func (o boardOps) getBenchmark(ctx context.Context, in *BenchmarkIDIn) (*Benchma
 	id := strings.TrimSpace(in.ID)
 	var e BenchmarkEntry
 	var binSHA string
-	var verInt int
+	var pqInt, verInt int
 	err := o.s.State.store.db.QueryRowContext(ctx,
 		`SELECT id, work_id, work_kind, device_id, display_name,
 		        gpu_vendor, gpu_name, gpu_arch, gpu_count, vram_mb, driver_version, runtime_backend,
 		        cpu_arch, ram_gb, os, model, quant, engine_version, context_len,
 		        prefill_tok_per_sec, decode_tok_per_sec, ttft_ms, total_tokens, vram_peak_mb,
-		        binary_version, binary_sha256, trust_tier, verified, created_at
+		        binary_version, binary_sha256, sig_alg, pq_signed, trust_tier, verified, created_at
 		 FROM benchmark_submissions WHERE id=$1`, id).Scan(
 		&e.ID, &e.WorkID, &e.WorkKind, &e.DeviceID, &e.DisplayName,
 		&e.GPUVendor, &e.GPUName, &e.GPUArch, &e.GPUCount, &e.VRAMMB, &e.DriverVersion, &e.RuntimeBackend,
 		&e.CPUArch, &e.RAMGB, &e.OS, &e.Model, &e.Quant, &e.EngineVersion, &e.ContextLen,
 		&e.PrefillTokPerSec, &e.DecodeTokPerSec, &e.TTFTMs, &e.TotalTokens, &e.VRAMPeakMB,
-		&e.BinaryVersion, &binSHA, &e.TrustTier, &verInt, &e.CreatedAt,
+		&e.BinaryVersion, &binSHA, &e.SigAlg, &pqInt, &e.TrustTier, &verInt, &e.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, zip.ErrNotFound("benchmark result not found")
@@ -1178,6 +1242,7 @@ func (o boardOps) getBenchmark(ctx context.Context, in *BenchmarkIDIn) (*Benchma
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "get benchmark: %v", err)
 	}
+	e.PQSigned = pqInt != 0
 	e.Verified = verInt != 0
 	e.VRAMGB = e.VRAMMB / 1024
 	if len(binSHA) >= 12 {
@@ -1187,15 +1252,17 @@ func (o boardOps) getBenchmark(ctx context.Context, in *BenchmarkIDIn) (*Benchma
 	e.Rank = o.s.State.store.rankOfSubmission(ctx, e.DecodeTokPerSec, e.Verified)
 
 	var r PoAIReceipt
+	var rPQ int
 	err = o.s.State.store.db.QueryRowContext(ctx,
 		`SELECT receipt_id, submission_id, work_id, work_kind, device_id,
 		        total_tokens, gross_micro_usd, research_allocation_pct, research_micro_usd,
-		        contributor_micro_usd, ledger_hash, created_at
+		        contributor_micro_usd, sig_alg, pq_signed, ledger_hash, created_at
 		 FROM poai_receipts WHERE submission_id=$1`, id).Scan(
 		&r.ReceiptID, &r.SubmissionID, &r.WorkID, &r.WorkKind, &r.DeviceID,
 		&r.TotalTokens, &r.GrossMicroUSD, &r.ResearchAllocationPct, &r.ResearchMicroUSD,
-		&r.ContributorMicroUSD, &r.LedgerHash, &r.CreatedAt,
+		&r.ContributorMicroUSD, &r.SigAlg, &rPQ, &r.LedgerHash, &r.CreatedAt,
 	)
+	r.PQSigned = rPQ != 0
 	out := &BenchmarkCardOut{Entry: e}
 	if err == nil {
 		out.Receipt = &r
@@ -1332,7 +1399,7 @@ func (o boardOps) listPayouts(ctx context.Context, _ *cloud.Unit) (*PayoutsOut, 
 	rows, err := o.s.State.store.db.QueryContext(ctx,
 		`SELECT receipt_id, submission_id, work_id, work_kind, device_id,
 		        total_tokens, gross_micro_usd, research_allocation_pct, research_micro_usd,
-		        contributor_micro_usd, ledger_hash, created_at
+		        contributor_micro_usd, sig_alg, pq_signed, ledger_hash, created_at
 		 FROM poai_receipts WHERE org=$1 AND user_id=$2
 		 ORDER BY created_at DESC LIMIT 100`, org, userID)
 	if err != nil {
@@ -1343,13 +1410,15 @@ func (o boardOps) listPayouts(ctx context.Context, _ *cloud.Unit) (*PayoutsOut, 
 	out := &PayoutsOut{Receipts: []PoAIReceipt{}}
 	for rows.Next() {
 		var r PoAIReceipt
+		var rPQ int
 		if err := rows.Scan(
 			&r.ReceiptID, &r.SubmissionID, &r.WorkID, &r.WorkKind, &r.DeviceID,
 			&r.TotalTokens, &r.GrossMicroUSD, &r.ResearchAllocationPct, &r.ResearchMicroUSD,
-			&r.ContributorMicroUSD, &r.LedgerHash, &r.CreatedAt,
+			&r.ContributorMicroUSD, &r.SigAlg, &rPQ, &r.LedgerHash, &r.CreatedAt,
 		); err != nil {
 			return nil, zip.Errorf(http.StatusInternalServerError, "scan payout: %v", err)
 		}
+		r.PQSigned = rPQ != 0
 		out.Receipts = append(out.Receipts, r)
 		out.TotalGrossMicroUSD += r.GrossMicroUSD
 		out.TotalContributorMicroUSD += r.ContributorMicroUSD

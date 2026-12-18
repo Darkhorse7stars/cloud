@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+
+	"lux.network/crypto/mldsa"
 )
 
 const testOfficialBinarySHA = "d8b9d12d4499b73ecc3fc646c62735520385fa27f2de2ba0acdd4bc1f743aeac" // hanzod-linux-arm64/v0.6.6
@@ -350,5 +352,94 @@ func TestResearchAllocationUserAndDAOConfig(t *testing.T) {
 	_ = json.Unmarshal(body, &a)
 	if a.ResearchAllocationPct != 35 || a.ContributorPct != 65 || a.DAODefaultPct != 25 || a.Source != "user_override" {
 		t.Fatalf("expected user override 35%%, got %+v", a)
+	}
+}
+
+func TestPQMLDSABenchmarkVerificationAndRejectP256(t *testing.T) {
+	app := mountApp(t)
+	now := time.Unix(1_800_100_000, 0)
+	prevNow := nowFn
+	nowFn = func() time.Time { return now }
+	t.Cleanup(func() { nowFn = prevNow })
+
+	_, edPubB64 := makeDeviceKeypair(t)
+	headers := principalHeaders("acme", "pq-miner")
+	deviceID := "dev_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	installFakeDeviceOwner(t, map[string]struct{ org, subject, pubKey string }{
+		deviceID: {org: "acme", subject: headers["X-User-Id"], pubKey: edPubB64},
+	})
+
+	sample := "ML-DSA-65 post-quantum verified useful work payload for Blackwell sm_121 tensor kernel evaluation."
+	sum := sha256.Sum256([]byte(sample))
+	outSHA := hex.EncodeToString(sum[:])
+
+	for _, tc := range []struct {
+		alg  string
+		mode mldsa.Mode
+	}{
+		{alg: SigAlgMLDSA65, mode: mldsa.MLDSA65},
+		{alg: SigAlgMLDSA87, mode: mldsa.MLDSA87},
+	} {
+		priv, err := mldsa.GenerateKey(rand.Reader, tc.mode)
+		if err != nil {
+			t.Fatalf("mldsa %s keygen: %v", tc.alg, err)
+		}
+		pub := priv.Public().(*mldsa.PublicKey)
+		pubB64 := base64.RawURLEncoding.EncodeToString(pub.Bytes())
+
+		code, body := doJSON(t, app, "POST", "/v1/leaderboard/benchmarks/challenge", headers, map[string]any{"work_kind": "eval"})
+		if code != 200 {
+			t.Fatalf("challenge want 200, got %d: %s", code, body)
+		}
+		var ch BenchmarkChallengeOut
+		_ = json.Unmarshal(body, &ch)
+
+		now = now.Add(3 * time.Second)
+		msg := benchmarkSigningMessage(ch.ChallengeID, ch.Nonce, deviceID, ch.WorkID, testOfficialBinarySHA, outSHA, 256, 120.0, 28.0)
+		sigBytes, err := priv.Sign(rand.Reader, msg, nil)
+		if err != nil {
+			t.Fatalf("mldsa %s sign: %v", tc.alg, err)
+		}
+		sigB64 := base64.RawURLEncoding.EncodeToString(sigBytes)
+
+		code, body = doJSON(t, app, "POST", "/v1/leaderboard/benchmarks", headers, BenchmarkSubmitIn{
+			ChallengeID: ch.ChallengeID, Nonce: ch.Nonce, DeviceID: deviceID,
+			SigAlg: tc.alg, PQPublicKey: pubB64, Signature: sigB64,
+			BinarySHA256: testOfficialBinarySHA, BinaryVersion: "hanzod/0.6.8",
+			OutputSHA256: outSHA, OutputSample: sample,
+			GPUVendor: "nvidia", GPUName: "NVIDIA IGX Thor", GPUArch: "sm_121",
+			RuntimeBackend: "cuda", CPUArch: "arm64", OS: "linux",
+			Model: "zen7-coder", Quant: "nvfp4", EngineVersion: "hanzo-engine/1.7.112",
+			DecodeTokPerSec: 120.0, PrefillTokPerSec: 2100.0, TTFTMs: 28.0, TotalTokens: 256,
+		})
+		if code != 200 {
+			t.Fatalf("PQ %s submit want 200, got %d: %s", tc.alg, code, body)
+		}
+		var out BenchmarkSubmitOut
+		_ = json.Unmarshal(body, &out)
+		if !out.Submission.Verified || !out.Submission.PQSigned || out.Submission.SigAlg != tc.alg || !out.Receipt.PQSigned || out.Receipt.SigAlg != tc.alg {
+			t.Fatalf("expected verified PQ receipt for %s, got sub=%+v rcpt=%+v", tc.alg, out.Submission, out.Receipt)
+		}
+	}
+
+	// Legacy P-256 / ECDSA must be rejected with 400.
+	code, body := doJSON(t, app, "POST", "/v1/leaderboard/benchmarks/challenge", headers, map[string]any{"work_kind": "inference"})
+	if code != 200 {
+		t.Fatalf("challenge want 200, got %d", code)
+	}
+	var ch BenchmarkChallengeOut
+	_ = json.Unmarshal(body, &ch)
+	now = now.Add(4 * time.Second)
+	for _, bannedAlg := range []string{"p-256", "ecdsa", "secp256k1", "rsa"} {
+		code, _ := doJSON(t, app, "POST", "/v1/leaderboard/benchmarks", headers, BenchmarkSubmitIn{
+			ChallengeID: ch.ChallengeID, Nonce: ch.Nonce, DeviceID: deviceID,
+			SigAlg: bannedAlg, Signature: "AAAA",
+			BinarySHA256: testOfficialBinarySHA, OutputSHA256: outSHA,
+			GPUVendor: "nvidia", GPUName: "GB10", GPUArch: "sm_121", RuntimeBackend: "cuda",
+			DecodeTokPerSec: 80.0, TTFTMs: 25.0, TotalTokens: 128,
+		})
+		if code != 400 {
+			t.Fatalf("banned sig_alg %q want 400, got %d", bannedAlg, code)
+		}
 	}
 }

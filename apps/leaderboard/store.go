@@ -200,6 +200,8 @@ CREATE TABLE IF NOT EXISTS benchmark_submissions (
   binary_version      TEXT NOT NULL DEFAULT '',
   binary_sha256       TEXT NOT NULL DEFAULT '',
   output_sha256       TEXT NOT NULL DEFAULT '',
+  sig_alg             TEXT NOT NULL DEFAULT 'ed25519',
+  pq_signed           BIGINT NOT NULL DEFAULT 0,
   trust_tier          TEXT NOT NULL DEFAULT 'self_reported',
   verified            BIGINT NOT NULL DEFAULT 0,
   created_at          BIGINT NOT NULL
@@ -219,6 +221,8 @@ CREATE TABLE IF NOT EXISTS poai_receipts (
   research_allocation_pct BIGINT NOT NULL,
   research_micro_usd      BIGINT NOT NULL,
   contributor_micro_usd   BIGINT NOT NULL,
+  sig_alg                 TEXT NOT NULL DEFAULT 'ed25519',
+  pq_signed               BIGINT NOT NULL DEFAULT 0,
   ledger_hash             TEXT NOT NULL,
   created_at              BIGINT NOT NULL
 );
