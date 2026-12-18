@@ -9,6 +9,13 @@ import (
 )
 
 func init() {
+	zip.Describe("hanzo.ai/cloud/apps/cloudflare DELETE /v1/cloudflare/ai-gateway/:id", zip.Doc{
+		Description: "Deletes a Cloudflare AI Gateway from the org's Cloudflare\naccount. Requires org admin.",
+		Fields: map[string]string{
+			"aiGatewayRef.id": "ID is the Cloudflare AI Gateway slug.",
+		},
+		Example: json.RawMessage(`{"id":"prod-llm"}`),
+	})
 	zip.Describe("hanzo.ai/cloud/apps/cloudflare DELETE /v1/cloudflare/ai-search/instances/:instance", zip.Doc{
 		Description: "Deletes an AI Search instance from the org's own namespace,\nand its index with it. Requires org admin.",
 		Fields: map[string]string{
@@ -74,6 +81,21 @@ func init() {
 			"routeRef.zone":  "Zone is the 32-hex Cloudflare zone id.",
 		},
 		Example: json.RawMessage(`{"zone":"0123456789abcdef0123456789abcdef","route":"fedcba9876543210fedcba9876543210"}`),
+	})
+	zip.Describe("hanzo.ai/cloud/apps/cloudflare GET /v1/cloudflare/ai-gateway", zip.Doc{
+		Description: "Lists the Cloudflare AI Gateways on the org's Cloudflare\naccount. Any org member may read.",
+		Fields: map[string]string{
+			"aiGatewaysIn.page":     "Page is the 1-based page of AI Gateways to return.",
+			"aiGatewaysIn.per_page": "PerPage is how many AI Gateways one page holds.",
+			"aiGatewaysIn.search":   "Search filters gateways whose id contains this substring.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/cloudflare GET /v1/cloudflare/ai-gateway/:id", zip.Doc{
+		Description: "Reads one Cloudflare AI Gateway on the org's Cloudflare account.\nAny org member may read.",
+		Fields: map[string]string{
+			"aiGatewayRef.id": "ID is the Cloudflare AI Gateway slug.",
+		},
+		Example: json.RawMessage(`{"id":"prod-llm"}`),
 	})
 	zip.Describe("hanzo.ai/cloud/apps/cloudflare GET /v1/cloudflare/ai-search/instances", zip.Doc{
 		Description: "Lists the AI Search instances in the org's own namespace on\nits Cloudflare account. Instances in any other namespace, `default` included, are\nnot this org's and are never listed. Any org member may read.",
@@ -190,6 +212,20 @@ func init() {
 			"analyticsIn.zone":       "Zone is the 32-hex Cloudflare zone id.",
 		},
 		Example: json.RawMessage(`{"zone":"0123456789abcdef0123456789abcdef","since":"-1440","until":"0"}`),
+	})
+	zip.Describe("hanzo.ai/cloud/apps/cloudflare POST /v1/cloudflare/ai-gateway", zip.Doc{
+		Description: "Creates a Cloudflare AI Gateway on the org's Cloudflare\naccount and relays Cloudflare's gateway record. Requires org admin.",
+		Fields: map[string]string{
+			"AIGatewayCreate.authentication":             "Authentication requires a valid cf-aig-authorization token on gateway requests.",
+			"AIGatewayCreate.cache_invalidate_on_update": "CacheInvalidateOnUpdate invalidates cached responses when gateway settings change.",
+			"AIGatewayCreate.cache_ttl":                  "CacheTTL is the default response cache lifetime in seconds (0 disables caching).",
+			"AIGatewayCreate.collect_logs":               "CollectLogs controls whether request and response logs are collected by the gateway.",
+			"AIGatewayCreate.id":                         "ID is the gateway slug: 1 to 64 letters, digits, hyphens, or underscores.",
+			"AIGatewayCreate.rate_limiting_interval":     "RateLimitingInterval is the rate-limit window duration in seconds.",
+			"AIGatewayCreate.rate_limiting_limit":        "RateLimitingLimit is the maximum requests allowed per rate-limit interval.",
+			"AIGatewayCreate.rate_limiting_technique":    "RateLimitingTechnique selects the rate-limiting algorithm (\"fixed\" or \"sliding\").",
+		},
+		Example: json.RawMessage(`{"id":"prod-llm","cache_invalidate_on_update":true,"cache_ttl":300,"collect_logs":true}`),
 	})
 	zip.Describe("hanzo.ai/cloud/apps/cloudflare POST /v1/cloudflare/ai-search/instances", zip.Doc{
 		Description: "Creates an AI Search instance in the org's own namespace on\nits Cloudflare account and relays Cloudflare's record of it. The namespace is\nderived from the org and is not a parameter: a body naming another namespace,\n`default` included, is refused with 400 before anything reaches Cloudflare. Every\nother field is forwarded as written. Create the namespace first (POST\n/v1/cloudflare/ai-search/namespace). Requires org admin.",

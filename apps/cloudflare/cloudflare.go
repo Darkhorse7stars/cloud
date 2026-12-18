@@ -212,6 +212,12 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	g.Get("/ai-search/instances/:instance", o.aiSearchInstanceGet)
 	g.Put("/ai-search/instances/:instance", o.aiSearchInstanceUpdate)
 	g.Delete("/ai-search/instances/:instance", o.aiSearchInstanceDelete)
+
+	// AI Gateway — account-scoped LLM routing, caching, and rate-limiting gateways.
+	g.Get("/ai-gateway", o.aiGatewayList)
+	g.Post("/ai-gateway", o.aiGatewayCreate)
+	g.Get("/ai-gateway/:id", o.aiGatewayGet)
+	g.Delete("/ai-gateway/:id", o.aiGatewayDelete)
 }
 
 // The four routes above cannot be typed ops — each carries a wire fact the

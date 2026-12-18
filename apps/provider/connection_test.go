@@ -332,7 +332,7 @@ func TestConnectorPlanesDisjoint(t *testing.T) {
 	}
 	want := map[string][]string{
 		"fake":   {"oauth", "apikey", "device"},
-		"openai": {"oauth", "device"},
+		"openai": {"oauth", "apikey", "device"},
 		// anthropic is the one provider serving BOTH planes under one id: "oauth"
 		// is the Claude Pro/Max subscription bundle (Adopt), "token" is the setup
 		// token / API key (Verify). One connector id, three credential flavours.

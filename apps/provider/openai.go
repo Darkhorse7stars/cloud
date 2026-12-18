@@ -45,13 +45,19 @@ func init() {
 	register(&Provider{
 		ID:          openaiProvider,
 		Name:        "OpenAI",
-		Description: "ChatGPT/Codex account via device code or CLI sign-in.",
+		Description: "ChatGPT/Codex account via device code, CLI sign-in, or OpenAI API key.",
 		Category:    "AI",
 		Scope:       userScope,
 		Secrets:     []string{accessSecret, refreshSecret},
 		Device:      &Device{Start: openaiStart, Poll: openaiPoll},
 		Adopt:       openaiAdopt,
-		Refresh:     openaiRefresh,
+		Verify: keyVerify(keySpec{
+			provider: openaiProvider,
+			origin:   constOrigin("OPENAI_API_BASE", "https://api.openai.com"),
+			path:     "/v1/models", place: bearer, minLen: 16, prefix: "sk-",
+			secret: accessSecret,
+		}),
+		Refresh: openaiRefresh,
 	})
 }
 

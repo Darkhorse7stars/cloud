@@ -363,3 +363,82 @@ func TestOpenAITransportFailure(t *testing.T) {
 		t.Fatalf("raw transport error leaked into logs:\n%s", logs.String())
 	}
 }
+
+func TestOpenAIAPIKeyVerify(t *testing.T) {
+	const apiKey = "sk-proj-SECRET-OPENAI-KEY-1234567890"
+	var gotAuth, gotPath string
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		gotAuth = r.Header.Get("Authorization")
+		gotPath = r.URL.Path
+		if r.Header.Get("Authorization") != "Bearer "+apiKey {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"message":"invalid_api_key"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"gpt-4o"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("OPENAI_API_BASE", srv.URL)
+
+	kc := newKMS(t)
+	app := newApp(t, kc)
+
+	// Offline prefix reject: non-sk- key must not touch the network.
+	res := as(t, app, http.MethodPost, credPath("openai"), "acme", userUUID,
+		map[string]any{"token": "not-an-openai-key-1234567890"})
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("bad prefix want 400, got %d (%s)", res.Code, res.Body)
+	}
+	if calls != 0 {
+		t.Fatalf("offline prefix reject reached upstream (%d calls)", calls)
+	}
+
+	// Upstream 401 fails closed, seals nothing, and never echoes the secret.
+	badKey := "sk-proj-WRONG-KEY-9876543210"
+	res = as(t, app, http.MethodPost, credPath("openai"), "acme", userUUID,
+		map[string]any{"token": badKey})
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("rejected key want 400, got %d (%s)", res.Code, res.Body)
+	}
+	if bytes.Contains(res.Body, []byte(badKey)) {
+		t.Fatalf("rejected key leaked into response: %s", res.Body)
+	}
+	if _, err := userHas(t, kc, "acme", userUUID, "openai", "default", accessSecret); err == nil {
+		t.Fatal("rejected key must not be sealed into KMS")
+	}
+
+	// Valid sk- key verifies live against /v1/models and seals under access_token.
+	res = asOK(t, app, http.MethodPost, credPath("openai"), "acme", userUUID,
+		map[string]any{"token": apiKey})
+	cr := decode[credResp](t, res)
+	if !cr.Connected || cr.Connection == nil || cr.Connection.ID != "openai:default" || cr.Connection.ExpiresAt != "" {
+		t.Fatalf("apikey connect response: %+v", cr)
+	}
+	if gotPath != "/v1/models" || gotAuth != "Bearer "+apiKey {
+		t.Fatalf("upstream wire: path=%q auth=%q", gotPath, gotAuth)
+	}
+	if bytes.Contains(res.Body, []byte(apiKey)) {
+		t.Fatalf("api key leaked into connect response: %s", res.Body)
+	}
+	if v, err := userHas(t, kc, "acme", userUUID, "openai", "default", accessSecret); err != nil || string(v) != apiKey {
+		t.Fatalf("custody mismatch: got %q err=%v", v, err)
+	}
+
+	// Reading /token returns the static API key without attempting a refresh.
+	tokRes := asOK(t, app, http.MethodGet, tokenPath("openai:default"), "acme", userUUID, nil)
+	var tokOut struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(tokRes.Body, &tokOut); err != nil || tokOut.Token != apiKey {
+		t.Fatalf("token read: err=%v body=%s", err, tokRes.Body)
+	}
+
+	// Force-refreshing a static API key returns 400 ("refresh not supported").
+	refRes := as(t, app, http.MethodPost, refreshPath("openai:default"), "acme", userUUID, nil)
+	if refRes.Code != http.StatusBadRequest {
+		t.Fatalf("refresh on static api key want 400, got %d (%s)", refRes.Code, refRes.Body)
+	}
+}

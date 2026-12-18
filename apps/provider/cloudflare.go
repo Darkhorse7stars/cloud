@@ -50,11 +50,12 @@ const (
 // The set grows with the /v1/cloudflare asset plane, one capability at a time — a
 // scope is added ONLY when its endpoint is actually callable, never speculatively.
 // DNS+Pages+Zone-Read back /v1/dns and /v1/cloudflare/{pages,zones}; Workers
-// Scripts/Routes back /v1/cloudflare/workers; and R2/KV/D1/Workers-AI/Analytics back
-// their now-wired /v1/cloudflare surfaces. The verify step cannot read a token's
-// actual scopes, so a token missing one of these still connects — the specific
-// endpoint simply returns Cloudflare's own 403 (the two-token/scope gap), never a
-// fabricated success.
+// Scripts/Routes back /v1/cloudflare/workers; R2/KV/D1/Workers-AI/Analytics back
+// their /v1/cloudflare surfaces; and AI Gateway Read/Edit back
+// /v1/cloudflare/ai-gateway. The verify step cannot read a token's actual scopes,
+// so a token missing one of these still connects — the specific endpoint simply
+// returns Cloudflare's own 403 (the two-token/scope gap), never a fabricated
+// success.
 var cloudflareScopes = []string{
 	"Zone:DNS:Edit", "Zone:Read", "Zone:Analytics:Read",
 	// Cache Purge backs the edge in front of every published site: a deploy
@@ -66,6 +67,7 @@ var cloudflareScopes = []string{
 	"Account:Workers Scripts:Edit", "Zone:Workers Routes:Edit",
 	"Account:Workers R2 Storage:Edit", "Account:Workers KV Storage:Edit",
 	"Account:D1:Edit", "Account:Workers AI:Read",
+	"Account:AI Gateway:Edit", "Account:AI Gateway:Read",
 }
 
 // cfHTTPClient is the shared client for Cloudflare verify/discovery calls. A tight

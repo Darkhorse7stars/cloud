@@ -317,11 +317,15 @@ func TestDatacenter(t *testing.T) {
 	}
 }
 
-// catalogIDs is the ecommerce+AI-startup connector set this file guards.
+// catalogIDs is the ecommerce+AI-startup user-plane connector set this file guards.
 var catalogIDs = []string{
 	"stripe", "paypal", "square", "shopify",
 	"gemini", "groq", "mistral", "cohere", "together", "replicate",
-	"huggingface", "openrouter", "xai", "fireworks", "deepseek", "pinecone",
+	"xai", "fireworks", "deepseek", "pinecone",
+	"perplexity", "cerebras", "sambanova", "nvidia-nim", "moonshot",
+	"minimax", "zhipu", "dashscope", "baseten", "modal", "runpod",
+	"lambda", "nebius", "siliconflow", "hyperbolic", "novita",
+	"fal", "elevenlabs", "voyage", "jina",
 	"sendgrid", "resend", "postmark", "mailchimp", "klaviyo", "twilio",
 	"hubspot", "notion", "linear", "airtable",
 }
