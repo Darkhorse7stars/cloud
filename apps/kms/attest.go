@@ -163,8 +163,10 @@ func (a *attest) place(uid, pid int, pod string) (identity, error) {
 
 // fromPod derives the standing a pod OTHER than this one carries from where it
 // was scheduled. A tenant namespace is `tenant-<org>` and reads that org's
-// material. Any other namespace has none: the custodian is identified by its
-// pod, never by the namespace it happens to share with other workloads.
+// material. Any other namespace has none, an org's ML namespace (kube.ML)
+// included: it runs model servers, so this reads tenant- alone and never
+// kube.Owner. The custodian is identified by its pod, never by the namespace it
+// happens to share with other workloads.
 func fromPod(namespace, account string) (identity, error) {
 	if org, ok := strings.CutPrefix(namespace, tenantPrefix); ok && org != "" {
 		return identity{Org: org, Account: account}, nil

@@ -58,7 +58,7 @@ func servePredictor(t *testing.T, status int) *cloud.Service[state] {
 	}}
 	return &cloud.Service[state]{
 		Base:  cloud.NewBase(cloud.Deps{}, "ml"),
-		State: state{hc: &http.Client{}, dyn: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), isvc)},
+		State: state{hc: &http.Client{}, dyn: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds(), isvc)},
 	}
 }
 
@@ -153,7 +153,7 @@ func TestAnUnreachableDataPlaneEndsTheSpan(t *testing.T) {
 		"metadata":   map[string]any{"name": "m1", "namespace": "ml-acme"},
 		"status":     map[string]any{"address": map[string]any{"url": "http://127.0.0.1:1"}},
 	}}
-	s.State.dyn = dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), isvc)
+	s.State.dyn = dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds(), isvc)
 
 	if resp := infer(t, s); resp.StatusCode != http.StatusBadGateway {
 		t.Fatalf("predict = %d; want 502", resp.StatusCode)

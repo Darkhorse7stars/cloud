@@ -11,6 +11,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"hanzo.ai/cloud/sdk/env"
@@ -118,6 +119,8 @@ type state struct {
 	// surface). dynForOrg federates ML serving onto the org's registered cluster
 	// via it; a nil/empty registry => serving stays on the home in-cluster client.
 	fleet *fleet.Registry
+	// holders is bind's view of who holds each ML namespace (cachedHolder).
+	holders nsHolders
 }
 
 // Mount wires the /v1/ml/* surface onto app per HIP-0106. The
@@ -494,8 +497,9 @@ type mlScope struct {
 
 // tenantNS validates a gateway org slug + project sub-scope and derives its
 // namespaces. Empty org is rejected unless admin (literal "admin" bucket). The
-// org is lowercased and validated against orgRE with NO lossy sanitize, and the
-// project against projectRE the same way.
+// org must already match orgRE and the project projectRE: a name in any other
+// spelling is refused, never lowercased or trimmed onto the namespace of the
+// name it folds to.
 //
 // THE DERIVATION IS kube.ML, AND IT IS INJECTIVE. The default project keeps
 // ml-<org>, byte-identical to before; another project is ml-<org>--<project>.
@@ -503,7 +507,7 @@ type mlScope struct {
 // acme-foo's default project BOTH spelled ml-acme-foo — one namespace, two
 // tenants, each reading and writing the other's models.
 func tenantNS(rawOrg, rawProject string, isAdmin bool) (sc mlScope, err error) {
-	org := strings.ToLower(strings.TrimSpace(rawOrg))
+	org := rawOrg
 	switch {
 	case org == "" && isAdmin:
 		org = "admin" // literal admin bucket
@@ -517,7 +521,7 @@ func tenantNS(rawOrg, rawProject string, isAdmin bool) (sc mlScope, err error) {
 	}
 	sc = mlScope{org: org, project: principal.DefaultProject, legacy: nsPrefix + org}
 	if !principal.IsDefaultProject(rawProject) {
-		sc.project = strings.ToLower(strings.TrimSpace(rawProject))
+		sc.project = rawProject
 		if !projectRE.MatchString(sc.project) {
 			return mlScope{}, zip.ErrForbidden("invalid project identifier")
 		}
@@ -548,7 +552,8 @@ var errHeld = zip.Errorf(http.StatusConflict,
 	"this scope's ML namespace is held by another scope from before ML namespaces were injective; an operator must migrate it")
 
 // bind resolves the namespace a scope uses, reading who holds each candidate off
-// the namespace's own labels (ensureNamespace stamps them on create).
+// the namespace's own labels (ensureNamespace stamps them on create), through
+// cachedHolder rather than one read per request.
 //
 // KEEPING LIVE NAMESPACES WORKING IS THE LEGACY BRANCH. A namespace created
 // under the old ml-<org>-<project> name keeps serving the scope its labels name,
@@ -562,8 +567,16 @@ func bind(s *cloud.Service[state], ctx context.Context, sc mlScope) (string, err
 	var h held
 	if sc.legacy != "" {
 		var err error
-		if h, err = holder(s, ctx, sc.legacy); err != nil {
+		if h, err = cachedHolder(s, ctx, sc.legacy); err != nil {
 			return "", err
+		}
+		// A legacy name this scope does not derive itself can pass to the org
+		// it spells (a migration deletes it, that org recreates it), so it is
+		// served only once the cluster confirms the holder.
+		if h == want && sc.legacy != sc.ns {
+			if h, err = holder(s, ctx, sc.legacy); err != nil {
+				return "", err
+			}
 		}
 		if h == want {
 			return sc.legacy, nil
@@ -574,7 +587,7 @@ func bind(s *cloud.Service[state], ctx context.Context, sc mlScope) (string, err
 	}
 	if sc.ns != sc.legacy {
 		var err error
-		if h, err = holder(s, ctx, sc.ns); err != nil {
+		if h, err = cachedHolder(s, ctx, sc.ns); err != nil {
 			return "", err
 		}
 	}
@@ -584,7 +597,47 @@ func bind(s *cloud.Service[state], ctx context.Context, sc mlScope) (string, err
 	return sc.ns, nil
 }
 
-// holder reads which scope namespace ns was created for.
+// nsListTTL bounds how stale bind's view of the ML namespaces may be.
+const nsListTTL = 30 * time.Second
+
+// nsHolders is every ML namespace's holder from one List, shared by all callers
+// and re-read once nsListTTL has passed.
+type nsHolders struct {
+	mu sync.Mutex
+	at time.Time
+	m  map[string]held
+}
+
+// cachedHolder is holder answered from nsHolders, so a request on a name its
+// scope derives reads no namespace of its own off the API server. A namespace
+// made since the last List reads as absent, which grants nothing: a derived
+// name is the asking scope's own because the map is injective, bind confirms a
+// legacy name live before serving it, and ensureNamespace reads the holder live
+// again before it writes.
+// The lock spans the List, so concurrent callers wait for one List rather than
+// each sending their own.
+func cachedHolder(s *cloud.Service[state], ctx context.Context, ns string) (held, error) {
+	c := &s.State.holders
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m == nil || time.Since(c.at) >= nsListTTL {
+		list, err := s.State.dyn.Resource(k8s.Namespaces).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			s.Log.Error("k8s op failed", "op", "list", "resource", "namespaces", "err", err)
+			return held{}, zip.Errorf(http.StatusBadGateway, "ml: could not read tenant namespaces: %v", err)
+		}
+		m := make(map[string]held)
+		for i := range list.Items {
+			if strings.HasPrefix(list.Items[i].GetName(), nsPrefix) {
+				m[list.Items[i].GetName()] = holderOf(&list.Items[i])
+			}
+		}
+		c.m, c.at = m, time.Now()
+	}
+	return c.m[ns], nil
+}
+
+// holder reads which scope namespace ns was created for, live.
 func holder(s *cloud.Service[state], ctx context.Context, ns string) (held, error) {
 	obj, err := s.State.dyn.Resource(k8s.Namespaces).Get(ctx, ns, metav1.GetOptions{})
 	switch {
@@ -678,6 +731,14 @@ func k8sErr(s *cloud.Service[state], k resourceKind, op string, err error) error
 // cloud-ml ServiceAccount its ML cluster role).
 const mlTokenFileEnv = "HANZO_ML_TOKEN_FILE"
 
+// clientQPS and clientBurst rate-limit the one client every tenant's ML calls
+// share. client-go's defaults (5 and 10) would queue every tenant behind any one
+// busy tenant.
+const (
+	clientQPS   = 50
+	clientBurst = 100
+)
+
 // newDynamic builds the dynamic client. In-cluster it authenticates as the
 // dedicated cloud-ml identity when HANZO_ML_TOKEN_FILE points at a mounted
 // cloud-ml token, otherwise as the pod's own in-cluster SA. Falls back to
@@ -703,6 +764,7 @@ func newDynamic() (dynamic.Interface, error) {
 		cfg.BearerTokenFile = tokenFile
 	}
 	cfg.UserAgent = "hanzo-cloud-ml"
+	cfg.QPS, cfg.Burst = clientQPS, clientBurst
 	return dynamic.NewForConfig(cfg)
 }
 

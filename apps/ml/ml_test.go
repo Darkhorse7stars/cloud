@@ -27,14 +27,15 @@ func TestTenantNS(t *testing.T) {
 	}{
 		// Default project (empty or literal "default") keeps the per-org namespace.
 		{"plain org", "acme", "", false, "ml-acme", "ml-acme", "acme", "default", false},
-		{"uppercase is lowered", "ACME", "", false, "ml-acme", "ml-acme", "acme", "default", false},
-		{"whitespace trimmed", "  acme  ", "", false, "ml-acme", "ml-acme", "acme", "default", false},
+		{"uppercase org refused, never lowered onto acme", "ACME", "", false, "", "", "", "", true},
+		{"padded org refused, never trimmed onto acme", "  acme  ", "", false, "", "", "", "", true},
 		{"hyphenated org", "acme-corp", "", false, "ml-acme-corp", "ml-acme-corp", "acme-corp", "default", false},
 		{"literal default project", "acme", "default", false, "ml-acme", "ml-acme", "acme", "default", false},
 		{"empty + admin -> admin bucket", "", "", true, "ml-admin", "ml-admin", "admin", "default", false},
 		// A non-default project is delimited by "--"; the legacy name is what it was.
 		{"non-default project", "acme", "research", false, "ml-acme--research", "ml-acme-research", "acme", "research", false},
-		{"project lowered + trimmed", "acme", "  Research  ", false, "ml-acme--research", "ml-acme-research", "acme", "research", false},
+		{"uppercase project refused, never lowered", "acme", "Research", false, "", "", "", "", true},
+		{"padded project refused, never trimmed", "acme", "  research  ", false, "", "", "", "", true},
 		{"admin bucket + project", "", "ops", true, "ml-admin--ops", "ml-admin-ops", "admin", "ops", false},
 		// An org holding the delimiter derives no namespace; only a legacy one it holds can serve it.
 		{"delimiter org", "acme--foo", "", false, "", "ml-acme--foo", "acme--foo", "default", false},

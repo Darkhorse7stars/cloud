@@ -184,3 +184,78 @@ func TestEnsureNamespaceRefusesAHeldNamespace(t *testing.T) {
 		t.Fatalf("created namespace is held by %+v, want acme/bar", got)
 	}
 }
+
+// bind reads who holds a derived namespace from one List shared by every tenant,
+// not one read per request, and confirms a legacy name live: three rounds over
+// two derived scopes and one legacy scope list the namespaces once and get only
+// the legacy name, once per request on it.
+func TestBindListsNamespacesOncePerTTL(t *testing.T) {
+	dyn := clusterOf(
+		mlNamespace("ml-acme", scopeLabels("acme", "")), isvc("ml-acme", "a"),
+		mlNamespace("ml-globex", scopeLabels("globex", "")), isvc("ml-globex", "g"),
+		mlNamespace("ml-acme-foo", scopeLabels("acme", "foo")), isvc("ml-acme-foo", "f"),
+	)
+	app := servedApp(t, dyn)
+	for range 3 {
+		for _, sc := range [][2]string{{"acme", ""}, {"globex", ""}, {"acme", "foo"}} {
+			if code, _ := listAs(t, app, sc[0], sc[1]); code != http.StatusOK {
+				t.Fatalf("%v listed %d", sc, code)
+			}
+		}
+	}
+	var lists, gets int
+	for _, a := range dyn.Actions() {
+		if a.GetResource().Resource != "namespaces" {
+			continue
+		}
+		switch a.GetVerb() {
+		case "list":
+			lists++
+		case "get":
+			gets++
+		}
+	}
+	if lists != 1 || gets != 3 {
+		t.Fatalf("nine requests read namespaces with %d lists and %d gets, want 1 list and 3 gets (the legacy scope's)", lists, gets)
+	}
+}
+
+// A legacy name the scope does not derive is confirmed live before bind serves
+// it: once ml-acme-foo leaves acme/foo and acme-foo recreates it as its default,
+// acme/foo lists nothing and cannot delete acme-foo's model, inside nsListTTL.
+func TestBindConfirmsALegacyHolderLive(t *testing.T) {
+	dyn := clusterOf(mlNamespace("ml-acme-foo", scopeLabels("acme", "foo")), isvc("ml-acme-foo", "mine"))
+	app := servedApp(t, dyn)
+	code, got := listAs(t, app, "acme", "foo")
+	soleModel(t, "acme/foo before the move", code, got, "mine")
+
+	ctx := t.Context()
+	if err := dyn.Resource(k8s.Namespaces).Delete(ctx, "ml-acme-foo", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dyn.Resource(k8s.Namespaces).Create(ctx, mlNamespace("ml-acme-foo", scopeLabels("acme-foo", "")), metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dyn.Resource(isvcGVR).Namespace("ml-acme-foo").Create(ctx, isvc("ml-acme-foo", "theirs"), metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code, got = listAs(t, app, "acme", "foo"); code != http.StatusOK || len(got) != 0 {
+		t.Fatalf("acme/foo lists %d %v after the move, want 200 []", code, got)
+	}
+	r := httptest.NewRequest(http.MethodDelete, "/v1/ml/models/theirs", nil)
+	r.Header.Set("X-Org-Id", "acme")
+	r.Header.Set("X-User-Id", "u_acme")
+	r.Header.Set("X-Project-Id", "foo")
+	resp, err := app.Test(r, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("acme/foo DELETE acme-foo's model = %d, want 404", resp.StatusCode)
+	}
+	if _, err := dyn.Resource(isvcGVR).Namespace("ml-acme-foo").Get(ctx, "theirs", metav1.GetOptions{}); err != nil {
+		t.Fatalf("acme-foo's model is gone: %v", err)
+	}
+}

@@ -160,6 +160,12 @@ func TestFromPodReadsTenancyOffTheNamespace(t *testing.T) {
 	forbidden(t, err, "a pod in the deployment's namespace that is not this pod")
 	_, err = fromPod("tenant-", "x")
 	forbidden(t, err, "an empty tenant is not a tenant, and not the custodian either")
+	// An ML namespace is derived for an org (kube.ML) but runs model servers,
+	// not the org's own code: a pod there reads none of the org's material.
+	_, err = fromPod("ml-acme", "default")
+	forbidden(t, err, "a model server in the org's ML namespace")
+	_, err = fromPod("ml-acme--foo", "default")
+	forbidden(t, err, "a model server in an org project's ML namespace")
 }
 
 // The license signing seed lives under the brand org, and a pod in tenant-hanzo

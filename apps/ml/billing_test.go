@@ -58,7 +58,7 @@ func newBilledMLService(t *testing.T, commerceURL string) *cloud.Service[state] 
 		Base: cloud.NewBase(deps, "ml"),
 		State: state{
 			hc:   &http.Client{},
-			dyn:  dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
+			dyn:  dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds()),
 			bill: cloud.NewMeter(deps, "compute"),
 		},
 	}

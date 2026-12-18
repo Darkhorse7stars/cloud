@@ -253,7 +253,7 @@ func req(t *testing.T, app *zip.App, method, path, org, user string) (int, []byt
 func TestTypedReadsRefuseAnUnvalidatedPrincipal(t *testing.T) {
 	// A REACHABLE cluster, so a 403 here is the identity gate refusing and not the
 	// fail-closed 503 standing in front of it.
-	app := wireApp(t, dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()))
+	app := wireApp(t, dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds()))
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/v1/ml/models"},
 		{http.MethodGet, "/v1/ml/models/m1"},
