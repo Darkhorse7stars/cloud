@@ -1,6 +1,7 @@
 package openapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -102,32 +103,47 @@ func refs(op *spec.Operation, need map[string]bool) error {
 	if err != nil {
 		return err
 	}
-	var tree any
-	if err := json.Unmarshal(raw, &tree); err != nil {
-		return err
-	}
-	walk(tree, need)
-	return nil
+	return scan(raw, need)
 }
 
-// walk adds every component name a decoded JSON tree references.
-func walk(n any, need map[string]bool) {
-	switch v := n.(type) {
-	case map[string]any:
-		for k, e := range v {
-			if k == "$ref" {
-				if s, isString := e.(string); isString {
-					if name, ours := strings.CutPrefix(s, refPrefix); ours {
-						need[name] = true
-					}
-				}
-				continue
-			}
-			walk(e, need)
+// refKey is a "$ref" member of a compact JSON object, up to its string value.
+// encoding/json writes no space and escapes every quote inside a string, so these
+// bytes occur only where a $ref key is followed by a string value, never in
+// prose that merely mentions one.
+var refKey = []byte(`"$ref":"`)
+
+// scan adds every component name the compact JSON in raw references.
+//
+// It reads the bytes rather than decoding them into a tree of maps: the answer is
+// a set of names, and building the whole document again to find them made the
+// public projection allocate several times the size of what it kept.
+func scan(raw []byte, need map[string]bool) error {
+	for {
+		i := bytes.Index(raw, refKey)
+		if i < 0 {
+			return nil
 		}
-	case []any:
-		for _, e := range v {
-			walk(e, need)
+		raw = raw[i+len(refKey):]
+		end := 0
+		for end < len(raw) && raw[end] != '"' {
+			if raw[end] == '\\' {
+				end++
+			}
+			end++
+		}
+		if end >= len(raw) {
+			return fmt.Errorf("unterminated $ref in %d bytes of JSON", len(raw))
+		}
+		lit := raw[:end]
+		raw = raw[end+1:]
+		ref := string(lit)
+		if bytes.IndexByte(lit, '\\') >= 0 {
+			if err := json.Unmarshal(append(append([]byte{'"'}, lit...), '"'), &ref); err != nil {
+				return err
+			}
+		}
+		if name, ours := strings.CutPrefix(ref, refPrefix); ours {
+			need[name] = true
 		}
 	}
 }
@@ -164,11 +180,9 @@ func closure(schemas map[string]any, need map[string]bool) (map[string]any, erro
 		if err != nil {
 			return nil, fmt.Errorf("component %q: %w", name, err)
 		}
-		var tree any
-		if err := json.Unmarshal(raw, &tree); err != nil {
+		if err := scan(raw, more); err != nil {
 			return nil, fmt.Errorf("component %q: %w", name, err)
 		}
-		walk(tree, more)
 		for next := range more {
 			queue = append(queue, next)
 		}
