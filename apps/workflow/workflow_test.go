@@ -184,3 +184,47 @@ func TestMountFailSoftWhenEngineNil(t *testing.T) {
 		t.Fatalf("engine-nil surface want 503, got %d", resp.StatusCode)
 	}
 }
+
+// TestFlatOrgScopedWorkflowSurface proves callers can address flat org-scoped
+// /v1/workflow/{workflows,schedules,activities,task-queues,workers} directly
+// with zero /namespaces/{ns} requirement, strictly isolated by validated org.
+func TestFlatOrgScopedWorkflowSurface(t *testing.T) {
+	mux := httpMux(testEngine(t))
+
+	// Unauthenticated and org-less callers are refused 403.
+	if code, body := req(t, mux, http.MethodGet, "/v1/workflow/schedules", "", nil); code != http.StatusForbidden {
+		t.Fatalf("unauthenticated GET /v1/workflow/schedules = %d (%s), want 403", code, body)
+	}
+
+	// Flat read endpoints answer 200 without any prior namespace registration.
+	for _, path := range []string{
+		"/v1/workflow/workflows",
+		"/v1/workflow/schedules",
+		"/v1/workflow/activities",
+		"/v1/workflow/task-queues",
+		"/v1/workflow/workers",
+	} {
+		if code, body := req(t, mux, http.MethodGet, path, "acme", nil); code != http.StatusOK {
+			t.Fatalf("GET %s (acme) = %d (%s), want 200", path, code, body)
+		}
+	}
+
+	// Create a schedule under acme on the flat path and prove org isolation.
+	sched := map[string]any{
+		"scheduleId": "flat-cron-1",
+		"spec":       map[string]any{"cronString": []string{"*/5 * * * *"}},
+		"action": map[string]any{
+			"workflowType": map[string]any{"name": "DemoWorkflow"},
+			"taskQueue":    "flow-runs",
+		},
+	}
+	if code, body := req(t, mux, http.MethodPost, "/v1/workflow/schedules", "acme", sched); code != http.StatusOK {
+		t.Fatalf("POST /v1/workflow/schedules (acme) = %d (%s), want 200", code, body)
+	}
+	if code, body := req(t, mux, http.MethodGet, "/v1/workflow/schedules", "acme", nil); code != http.StatusOK || !strings.Contains(body, "flat-cron-1") {
+		t.Fatalf("GET /v1/workflow/schedules (acme) = %d (%s), want flat-cron-1", code, body)
+	}
+	if code, body := req(t, mux, http.MethodGet, "/v1/workflow/schedules", "other", nil); code != http.StatusOK || strings.Contains(body, "flat-cron-1") {
+		t.Fatalf("tenant isolation breach: GET /v1/workflow/schedules (other) = %d (%s)", code, body)
+	}
+}

@@ -9,7 +9,7 @@
     "method": "POST",
     "url": "https://api.hanzo.ai/v1/mcp"
   },
-  "skill_count": 7,
+  "skill_count": 8,
   "skills": [
     {
       "description": "Read dataroom analytics: Rolls up every share link pointing at one data room: session and page-view totals for the room, plus the per-page breakdown for each link beneath it., Reports how one share link was actually read: total viewing sessions, total page views, and per page the",
@@ -20,8 +20,16 @@
       "url": "/.well-known/agent-skills/dataroom_analytics/SKILL.md"
     },
     {
+      "description": "Read dataroom audit: Reads the caller org's audit trail, newest first: every action the owner took (rooms, documents, share links, Drive links and syncs, trust-centre decisions) and everything done through a share link — each session opened, each page read, each document opened o",
+      "digest": "sha256:80368d5f2c144276cb86bf04c915463fa348a9beab8b123e09a0eba29be86cca",
+      "name": "dataroom_audit",
+      "service": "dataroom",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/dataroom_audit/SKILL.md"
+    },
+    {
       "description": "Read dataroom datarooms: Returns every data room in the caller org's own store, newest first, with its short public id, name, description and timestamps., Reads one of the caller org's data rooms together with every document in it, each carrying its membership id and order index.",
-      "digest": "sha256:aed9e5c6a899501060ce812c6dd603536142b7a618ac048100025afa7b4c3136",
+      "digest": "sha256:5e49857ae8dc0c5b625be1392f1813ae4f1db346b357a7e9cdf08e92f41aedb8",
       "name": "dataroom_datarooms",
       "service": "dataroom",
       "type": "skill-md",

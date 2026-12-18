@@ -13,6 +13,7 @@ import (
 	"hanzo.ai/cloud/apps/dns"
 	"hanzo.ai/cloud/apps/event"
 	"hanzo.ai/cloud/apps/flags"
+	"hanzo.ai/cloud/apps/flow"
 	"hanzo.ai/cloud/apps/iam"
 	"hanzo.ai/cloud/apps/projects"
 	"hanzo.ai/cloud/apps/settings"
@@ -104,6 +105,13 @@ var (
 			Price:    cloud.Metered,
 			Use:      auto.Use,
 			Shutdown: auto.Shutdown,
+		},
+		"flow": {
+			Name:     "flow",
+			Price:    cloud.Metered,
+			Use:      flow.Use,
+			Shutdown: flow.Shutdown,
+			Prefixes: manifest.PrefixesFor("flow"),
 		},
 		"base": {
 			Name:       "base",

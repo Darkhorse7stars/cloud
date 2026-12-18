@@ -104,6 +104,8 @@ CREATE TABLE IF NOT EXISTS flow_workflows (
   description TEXT NOT NULL DEFAULT '',
   data        TEXT NOT NULL,
   locked      INTEGER NOT NULL DEFAULT 0,
+  enabled     INTEGER NOT NULL DEFAULT 0,
+  schedule    TEXT NOT NULL DEFAULT '',
   created_at  BIGINT NOT NULL,
   updated_at  BIGINT NOT NULL
 );
@@ -138,6 +140,21 @@ CREATE INDEX IF NOT EXISTS ix_flow_workflows_org
 			if !hasCol {
 				if _, err := tx.ExecContext(ctx, `ALTER TABLE `+tbl+` ADD COLUMN principal_user TEXT NOT NULL DEFAULT ''`); err != nil {
 					return fmt.Errorf("flow migrate add %s.principal_user: %w", tbl, err)
+				}
+			}
+		}
+		// Ensure enabled and schedule exist on pre-existing flow_workflows tables.
+		for _, col := range []struct{ name, ddl string }{
+			{"enabled", `ALTER TABLE flow_workflows ADD COLUMN enabled INTEGER NOT NULL DEFAULT 0`},
+			{"schedule", `ALTER TABLE flow_workflows ADD COLUMN schedule TEXT NOT NULL DEFAULT ''`},
+		} {
+			hasCol, herr := d.HasColumn(ctx, tx, "flow_workflows", col.name)
+			if herr != nil {
+				return fmt.Errorf("flow migrate check flow_workflows.%s: %w", col.name, herr)
+			}
+			if !hasCol {
+				if _, err := tx.ExecContext(ctx, col.ddl); err != nil {
+					return fmt.Errorf("flow migrate add flow_workflows.%s: %w", col.name, err)
 				}
 			}
 		}
@@ -374,17 +391,19 @@ FROM flow_runs WHERE org=$1 AND workflow_id=$2`
 
 // ── workflows ───────────────────────────────────────────────────────────────
 
-const workflowColumns = `id,name,description,data,locked,created_at,updated_at`
+const workflowColumns = `id,name,description,data,locked,enabled,schedule,created_at,updated_at`
 
 func scanWorkflow(row interface{ Scan(...any) error }) (flowWorkflow, error) {
 	var w flowWorkflow
 	var data string
 	var locked int
-	if err := row.Scan(&w.ID, &w.Name, &w.Description, &data, &locked, &w.CreatedAt, &w.UpdatedAt); err != nil {
+	var enabled int
+	if err := row.Scan(&w.ID, &w.Name, &w.Description, &data, &locked, &enabled, &w.Schedule, &w.CreatedAt, &w.UpdatedAt); err != nil {
 		return w, err
 	}
 	w.Data = json.RawMessage(data)
 	w.Locked = locked != 0
+	w.Enabled = enabled != 0
 	return w, nil
 }
 
@@ -397,12 +416,12 @@ func boolInt(b bool) int {
 
 // PutWorkflow inserts a new workflow into org.
 func (s *flowStore) PutWorkflow(ctx context.Context, org string, w flowWorkflow) error {
-	if err := dialect.Text(org, w.ID, w.Name, w.Description, string(w.Data)); err != nil {
+	if err := dialect.Text(org, w.ID, w.Name, w.Description, string(w.Data), w.Schedule); err != nil {
 		return err
 	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO flow_workflows (id,org,name,description,data,locked,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-		w.ID, org, w.Name, w.Description, string(w.Data), boolInt(w.Locked), w.CreatedAt, w.UpdatedAt)
+		`INSERT INTO flow_workflows (id,org,name,description,data,locked,enabled,schedule,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+		w.ID, org, w.Name, w.Description, string(w.Data), boolInt(w.Locked), boolInt(w.Enabled), w.Schedule, w.CreatedAt, w.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("insert flow workflow: %w", err)
 	}
@@ -448,16 +467,48 @@ func (s *flowStore) ListWorkflows(ctx context.Context, org string, page, size in
 
 // UpdateWorkflow writes a workflow's mutable fields back.
 func (s *flowStore) UpdateWorkflow(ctx context.Context, org string, w flowWorkflow) error {
-	if err := dialect.Text(org, w.ID, w.Name, w.Description, string(w.Data)); err != nil {
+	if err := dialect.Text(org, w.ID, w.Name, w.Description, string(w.Data), w.Schedule); err != nil {
 		return err
 	}
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE flow_workflows SET name=$3, description=$4, data=$5, locked=$6, updated_at=$7 WHERE org=$1 AND id=$2`,
-		org, w.ID, w.Name, w.Description, string(w.Data), boolInt(w.Locked), w.UpdatedAt)
+		`UPDATE flow_workflows SET name=$3, description=$4, data=$5, locked=$6, enabled=$7, schedule=$8, updated_at=$9 WHERE org=$1 AND id=$2`,
+		org, w.ID, w.Name, w.Description, string(w.Data), boolInt(w.Locked), boolInt(w.Enabled), w.Schedule, w.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("update flow workflow: %w", err)
 	}
 	return nil
+}
+
+type enabledFlowRecord struct {
+	Org  string
+	Flow flowWorkflow
+}
+
+// ListEnabledFlows reads every enabled flow stored in this org database so
+// startup reconciliation can re-arm durable schedules on the shared tasks engine.
+func (s *flowStore) ListEnabledFlows(ctx context.Context) ([]enabledFlowRecord, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT org,`+workflowColumns+` FROM flow_workflows WHERE enabled=1 ORDER BY created_at DESC, id`)
+	if err != nil {
+		return nil, fmt.Errorf("list enabled flows: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []enabledFlowRecord
+	for rows.Next() {
+		var org string
+		var w flowWorkflow
+		var data string
+		var locked int
+		var enabled int
+		if err := rows.Scan(&org, &w.ID, &w.Name, &w.Description, &data, &locked, &enabled, &w.Schedule, &w.CreatedAt, &w.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("scan enabled flow: %w", err)
+		}
+		w.Data = json.RawMessage(data)
+		w.Locked = locked != 0
+		w.Enabled = enabled != 0
+		out = append(out, enabledFlowRecord{Org: org, Flow: w})
+	}
+	return out, rows.Err()
 }
 
 // DeleteWorkflow removes a workflow and every run and idempotency claim it
@@ -526,8 +577,10 @@ var (
 	mountedStores *cloud.OrgStore[*flowStore]
 )
 
-// Shutdown closes all open per-org flow ledger stores. Idempotent.
-func Shutdown(_ context.Context) error {
+// Shutdown stops the durable flow scheduler worker and closes all open per-org
+// flow ledger stores. Idempotent.
+func Shutdown(ctx context.Context) error {
+	stopFlowScheduler(ctx)
 	mountedMu.Lock()
 	stores := mountedStores
 	mountedStores = nil

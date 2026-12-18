@@ -160,6 +160,10 @@
    "get_auto_flows",
    "get_auto_flows_by_id",
    "get_auto_flows_by_id_versions",
+   "get_auto_home",
+   "get_auto_inbox",
+   "get_auto_inbox_by_id",
+   "get_auto_inbox_tasks_by_taskid",
    "get_auto_jobs",
    "get_auto_jobs_by_id",
    "get_auto_provider",
@@ -177,6 +181,11 @@
    "post_auto_flows_by_id_enable",
    "post_auto_flows_by_id_run",
    "post_auto_flows_by_id_versions",
+   "post_auto_inbox",
+   "post_auto_inbox_by_id_approve",
+   "post_auto_inbox_by_id_consume",
+   "post_auto_inbox_by_id_deny",
+   "post_auto_inbox_by_id_read",
    "post_auto_provider_by_id_run"
   ]
  },
@@ -220,6 +229,7 @@
    "get_billing_credit-balance_breakdown",
    "get_billing_credits",
    "get_billing_crypto_deposit_by_id",
+   "get_billing_crypto_deposits",
    "get_billing_crypto_gateway",
    "get_billing_crypto_gateway_by_id",
    "get_billing_crypto_options",
@@ -303,6 +313,7 @@
    "get_captable_company",
    "get_captable_convertibles",
    "get_captable_investments",
+   "get_captable_ledger",
    "get_captable_options",
    "get_captable_plans",
    "get_captable_rounds",
@@ -333,7 +344,20 @@
  },
  "ci": {
   "ops": [
-   "get_ci_runs"
+   "get_ci_dependencies",
+   "get_ci_events",
+   "get_ci_ledger",
+   "get_ci_provenance",
+   "get_ci_releases",
+   "get_ci_runners",
+   "get_ci_runs",
+   "get_ci_runs_by_id",
+   "get_ci_runs_by_id_artifacts",
+   "get_ci_runs_by_id_jobs",
+   "get_ci_runs_by_id_logs",
+   "post_ci_attestations",
+   "post_ci_dependencies",
+   "post_ci_events_run-completed"
   ]
  },
  "cloudflare": {
@@ -559,8 +583,10 @@
   "ops": [
    "get_dataroom_analytics_dataroom_by_dataroomid",
    "get_dataroom_analytics_link_by_linkid",
+   "get_dataroom_audit",
    "get_dataroom_datarooms",
    "get_dataroom_datarooms_by_id",
+   "get_dataroom_datarooms_by_id_drive",
    "get_dataroom_documents",
    "get_dataroom_documents_by_id",
    "get_dataroom_health",
@@ -570,7 +596,10 @@
    "patch_dataroom_trust_artifacts_by_id",
    "post_dataroom_datarooms",
    "post_dataroom_datarooms_by_id_documents",
+   "post_dataroom_datarooms_by_id_drive_link",
+   "post_dataroom_datarooms_by_id_drive_sync",
    "post_dataroom_links",
+   "post_dataroom_links_by_linkid_archive",
    "post_dataroom_trust_artifacts",
    "post_dataroom_trust_center_by_slug_requests",
    "post_dataroom_trust_requests_by_id_grant",
@@ -642,6 +671,19 @@
    "post_domain_transfer"
   ]
  },
+ "edge": {
+  "ops": [
+   "get_edge_providers",
+   "get_edge_zones",
+   "get_edge_zones_by_zone",
+   "get_edge_zones_by_zone_analytics",
+   "get_edge_zones_by_zone_cache-rules",
+   "get_edge_zones_by_zone_tiered-cache",
+   "patch_edge_zones_by_zone_tiered-cache",
+   "post_edge_zones_by_zone_purge",
+   "put_edge_zones_by_zone_cache-rules"
+  ]
+ },
  "email": {
   "ops": [
    "get_email",
@@ -679,6 +721,7 @@
  },
  "esign": {
   "ops": [
+   "delete_esign_documents_by_id_fields_by_fieldid",
    "get_esign_documents",
    "get_esign_documents_by_id",
    "get_esign_documents_by_id_audit",
@@ -687,7 +730,8 @@
    "post_esign_documents",
    "post_esign_documents_by_id_fields",
    "post_esign_documents_by_id_recipients",
-   "post_esign_documents_by_id_send"
+   "post_esign_documents_by_id_send",
+   "post_esign_documents_by_id_void"
   ]
  },
  "eval": {
@@ -789,14 +833,17 @@
  },
  "flow": {
   "ops": [
-   "delete_flow_workflows_by_workflow",
-   "get_flow_runs",
-   "get_flow_status",
-   "get_flow_workflows",
-   "get_flow_workflows_by_workflow",
-   "patch_flow_workflows_by_workflow",
-   "post_flow_runs",
-   "post_flow_workflows"
+   "delete_flows_by_flow",
+   "get_flows",
+   "get_flows_by_flow",
+   "get_flows_runs",
+   "get_flows_status",
+   "patch_flows_by_flow",
+   "post_flows",
+   "post_flows_by_flow_disable",
+   "post_flows_by_flow_enable",
+   "post_flows_by_flow_run",
+   "post_flows_runs"
   ]
  },
  "form": {
@@ -1466,6 +1513,7 @@
    "get_o11y_health",
    "get_o11y_hosts_attribute_keys",
    "get_o11y_hosts_attribute_values",
+   "get_o11y_incidents",
    "get_o11y_infra_monitoring_checks",
    "get_o11y_infra_onboarding_k8s_status",
    "get_o11y_jobs_attribute_keys",

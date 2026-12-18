@@ -27,6 +27,7 @@ Bearer JWT issued by Lux IAM (OIDC issuer `https://lux.id`). Send it as `Authori
 | `id` | path | yes | string | ID is the invoice id. |
 | `link` | path | yes | string |  |
 | `brand` | query | no | string | Brand is the brand that bills (hanzo, lux, zoo, pars), whose mark and address a rendered invoice carries. The edge sets it from the caller's issuer; empty is Lux. |
+| `clientRef` | query | no | string | ClientRef narrows the listing to invoices raised under this caller reference within the org. Appended last for ZAP wire. |
 | `cursor` | query | no | string |  |
 | `limit` | query | no | integer |  |
 | `status` | query | no | string |  |
@@ -38,7 +39,7 @@ Bearer JWT issued by Lux IAM (OIDC issuer `https://lux.id`). Send it as `Authori
 - `/v1/billing/invoices` → `billing.Invoices` object with fields: `count`, `cursor`, `invoices`.
 - `/v1/billing/invoices/hosted/{link}` → JSON object.
 - `/v1/billing/invoices/hosted/{link}/pdf` → JSON object.
-- `/v1/billing/invoices/{id}` → `billing.Invoice` object with fields: `amountDueCents`, `amountPaidCents`, `createdAt`, `currency`, `customerEmail`, `id`, `lines`, `number`, `paymentRef`, `quote`, `status`, `subtotalCents`.
+- `/v1/billing/invoices/{id}` → `billing.Invoice` object with fields: `amountDueCents`, `amountPaidCents`, `clientRef`, `createdAt`, `currency`, `customerEmail`, `id`, `lines`, `number`, `paymentRef`, `quote`, `status`.
 - `/v1/billing/invoices/{id}/pdf` → JSON object.
 
 ## Example

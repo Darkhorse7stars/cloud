@@ -201,7 +201,7 @@ func InstallDurableIngest(ctx context.Context, deps Deps, app string) {
 	// it — and the one that should is the app that serves the Tasks product. Every
 	// process trying meant seven of eight logging "address already in use" for a
 	// listener they had no business exposing.
-	if app != "tasks" && app != "cloud" {
+	if app != "tasks" && app != "workflow" && app != "cloud" {
 		return
 	}
 	if deps.Discovery == "" {

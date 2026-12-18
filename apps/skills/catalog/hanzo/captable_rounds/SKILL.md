@@ -1,7 +1,7 @@
 ---
 name: captable_rounds
 version: "8.0.0"
-description: "Read captable rounds: Returns the caller org's fundraising rounds, newest first., Returns one of the caller org's fundraising rounds together with every investment written into it, oldest first.."
+description: "Read captable rounds: Returns the caller org's fundraising rounds, newest first., Returns one of the caller org's fundraising rounds together with every investment written into it, oldest first, and — for a priced round — what the company's SAFEs and notes would convert into at i"
 ---
 
 # Hanzo · CAPTABLE · rounds
@@ -15,7 +15,7 @@ Bearer JWT issued by Hanzo IAM (OIDC issuer `https://hanzo.ai`). Send it as `Aut
 ## Endpoints
 
 - `GET https://api.hanzo.ai/v1/captable/rounds` — Returns the caller org's fundraising rounds, newest first.
-- `GET https://api.hanzo.ai/v1/captable/rounds/{id}` — Returns one of the caller org's fundraising rounds together with every investment written into it, oldest first.
+- `GET https://api.hanzo.ai/v1/captable/rounds/{id}` — Returns one of the caller org's fundraising rounds together with every investment written into it, oldest first, and — for a priced round — what the company's SAFEs and notes would convert into at its price.
 
 ## Parameters
 
@@ -26,7 +26,7 @@ Bearer JWT issued by Hanzo IAM (OIDC issuer `https://hanzo.ai`). Send it as `Aut
 ## Response
 
 - `/v1/captable/rounds` → `captable.captableRounds` object with fields: `data`.
-- `/v1/captable/rounds/{id}` → `captable.captableRoundDetail` object with fields: `investments`, `round`.
+- `/v1/captable/rounds/{id}` → `captable.captableRoundDetail` object with fields: `conversions`, `investments`, `round`.
 
 ## Example
 

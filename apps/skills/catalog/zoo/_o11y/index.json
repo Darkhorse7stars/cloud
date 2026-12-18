@@ -9,7 +9,7 @@
     "method": "POST",
     "url": "https://api.zoo.ngo/v1/mcp"
   },
-  "skill_count": 71,
+  "skill_count": 72,
   "skills": [
     {
       "description": "Read o11y alerts: Returns the org's current alerts., Reports whether the alert path's heartbeat is still arriving: the dead-man's switch for paging., Replay the alert records this process took.",
@@ -194,6 +194,14 @@
       "service": "o11y",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/o11y_hosts/SKILL.md"
+    },
+    {
+      "description": "Read o11y incidents: Returns active and recently resolved aggregated observability incidents grouped by unique failure fingerprint and correlated by dependency..",
+      "digest": "sha256:42cfa047e2ed532de8a8b06e129c7e4bff8382261185d8c7c7fe2158937a5c36",
+      "name": "o11y_incidents",
+      "service": "o11y",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/o11y_incidents/SKILL.md"
     },
     {
       "description": "Read o11y infra monitoring: Reports whether the metrics and attributes an infra-monitoring section needs are being received — for each collector receiver or processor involved, what is present and what is missing, with a user-facing message and a docs link per missing piece..",

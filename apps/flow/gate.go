@@ -2,6 +2,7 @@ package flow
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -441,7 +442,11 @@ func (o ops) runGatedOrDurable(ctx context.Context, in *flowRun) (*flowResult, e
 		}
 	}
 
-	id, raw, err := o.owned(ctx, execIn.Workflow)
+	targetID := cmp.Or(strings.TrimSpace(execIn.Flow), strings.TrimSpace(execIn.Workflow))
+	execIn.Flow = targetID
+	execIn.Workflow = targetID
+
+	id, raw, err := o.owned(ctx, targetID)
 	if err != nil {
 		return nil, err
 	}

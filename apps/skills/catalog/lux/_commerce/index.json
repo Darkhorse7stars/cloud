@@ -260,8 +260,8 @@
       "url": "/.well-known/agent-skills/commerce_stocklocation/SKILL.md"
     },
     {
-      "description": "Read commerce store: List your org's storefronts as a page, Whether a store is entitled to trade, and why, List the storefront's product collections.",
-      "digest": "sha256:8d92a4a575fc9cfffdb2968e8bcadaa8a5602ba8e835282593402dc37de42ac1",
+      "description": "Read commerce store: List your org's storefronts as a page, Whether a store is entitled to trade, and why, Fetch the caller's storefront cart with its line items, shipping, payment collection, and totals..",
+      "digest": "sha256:82b30fd0de8846464fb27b7f9b0f02ad16303bb1a01f0e48d4926a5df82c20c0",
       "name": "commerce_store",
       "service": "commerce",
       "type": "skill-md",

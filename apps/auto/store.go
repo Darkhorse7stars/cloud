@@ -1042,6 +1042,28 @@ func (s *Store) ActiveOrgs(ctx context.Context) ([]string, error) {
 	return out, rows.Err()
 }
 
+// EnabledFlows returns every ENABLED flow across all orgs so resumeWorkers can
+// idempotently re-register every enabled scheduled flow's durable schedule in
+// the active embedded hanzoai/tasks engine across restarts and engine migrations.
+func (s *Store) EnabledFlows(ctx context.Context) ([]Flow, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+flowCols+` FROM automations_flows WHERE status=$1 ORDER BY org, id`,
+		FlowEnabled)
+	if err != nil {
+		return nil, fmt.Errorf("enabled flows: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Flow
+	for rows.Next() {
+		f, err := scanFlow(rows)
+		if err != nil {
+			return nil, fmt.Errorf("enabled flows: %w", err)
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
 // SetFlowOwner records who a flow's agent step runs as.
 func (s *Store) SetFlowOwner(ctx context.Context, org, id string, p Person) error {
 	if err := dialect.Text(p.Sub, p.Email); err != nil {

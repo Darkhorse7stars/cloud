@@ -278,8 +278,25 @@ func httpMux(srv *tasks.Embedded) http.Handler {
 	mux.Handle("/v1/workflow/cluster/health", rebased(srv.ClusterHandler()))
 	mux.Handle("/v1/workflow/mcp", gate(rebased(srv.MCPHandler())))
 	mux.Handle("/v1/workflow/events", gate(rebased(srv.EventsHandler())))
-	mux.Handle(subtree, gate(rebased(srv.HTTPHandler())))
+	mux.Handle(subtree, gate(rebasedForOrg(srv, srv.HTTPHandler())))
 	return mux
+}
+
+// flatOrgResources are the org-scoped engine resources callers may address
+// directly under /v1/workflow/<resource> without a /namespaces/{ns} prefix.
+// Each maps onto the caller's own org shard's internal "default" namespace.
+var flatOrgResources = map[string]bool{
+	"workflows":         true,
+	"schedules":         true,
+	"activities":        true,
+	"task-queues":       true,
+	"workers":           true,
+	"batches":           true,
+	"deployments":       true,
+	"identities":        true,
+	"search-attributes": true,
+	"metadata":          true,
+	"archival":          true,
 }
 
 // rebased hands h the request at the engine's own address, /v1/tasks, which is
@@ -290,6 +307,38 @@ func rebased(h http.Handler) http.Handler {
 		r2.URL.Path = "/v1/tasks" + strings.TrimPrefix(r.URL.Path, "/v1/workflow")
 		if r.URL.RawPath != "" {
 			r2.URL.RawPath = "/v1/tasks" + strings.TrimPrefix(r.URL.RawPath, "/v1/workflow")
+		}
+		h.ServeHTTP(w, r2)
+	})
+}
+
+// rebasedForOrg rebases /v1/workflow/* onto /v1/tasks/* and also lets flat
+// org-scoped paths (/v1/workflow/{workflows,schedules,activities,task-queues,
+// workers,...}) target the validated org's internal "default" namespace without
+// requiring callers to spell /namespaces/{ns}.
+func rebasedForOrg(srv *tasks.Embedded, h http.Handler) http.Handler {
+	var ensured sync.Map // org -> struct{}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tail := strings.TrimPrefix(r.URL.Path, "/v1/workflow")
+		first, _, _ := strings.Cut(strings.TrimPrefix(tail, "/"), "/")
+		prefix := "/v1/tasks"
+		if flatOrgResources[first] {
+			if org := tasksauth.OrgID(r.Context()); org != "" {
+				if _, ok := ensured.Load(org); !ok {
+					err := srv.View(tasks.Org(org)).RegisterNamespace(tasks.Namespace{
+						NamespaceInfo: tasks.NamespaceInfo{Name: "default"},
+					})
+					if err == nil || strings.Contains(strings.ToLower(err.Error()), "exist") {
+						ensured.Store(org, struct{}{})
+					}
+				}
+			}
+			prefix = "/v1/tasks/namespaces/default"
+		}
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = prefix + tail
+		if r.URL.RawPath != "" {
+			r2.URL.RawPath = prefix + strings.TrimPrefix(r.URL.RawPath, "/v1/workflow")
 		}
 		h.ServeHTTP(w, r2)
 	})

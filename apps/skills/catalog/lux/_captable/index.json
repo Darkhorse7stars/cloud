@@ -9,7 +9,7 @@
     "method": "POST",
     "url": "https://api.lux.network/v1/mcp"
   },
-  "skill_count": 11,
+  "skill_count": 12,
   "skills": [
     {
       "description": "Read captable classes: Returns the caller org's share classes, in creation order..",
@@ -44,6 +44,14 @@
       "url": "/.well-known/agent-skills/captable_investments/SKILL.md"
     },
     {
+      "description": "Read captable ledger: Returns the caller org's ledger: the chronological, append-only record of what happened to its securities, oldest first..",
+      "digest": "sha256:fc7295cfcde5d78446c818cf49bc613ba70987b4ee89c3c12ab36a177ba5393d",
+      "name": "captable_ledger",
+      "service": "captable",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/captable_ledger/SKILL.md"
+    },
+    {
       "description": "Read captable options: Returns the caller org's option grants, newest first..",
       "digest": "sha256:efe5d4b5f226634ea497fb8c78bf20a6c8e6b3c358ef49b4c5ad509970717120",
       "name": "captable_options",
@@ -60,8 +68,8 @@
       "url": "/.well-known/agent-skills/captable_plans/SKILL.md"
     },
     {
-      "description": "Read captable rounds: Returns the caller org's fundraising rounds, newest first., Returns one of the caller org's fundraising rounds together with every investment written into it, oldest first..",
-      "digest": "sha256:f40a154b8b0840a12820512eac91c7d09693983f81008040b507253afcc1fdd1",
+      "description": "Read captable rounds: Returns the caller org's fundraising rounds, newest first., Returns one of the caller org's fundraising rounds together with every investment written into it, oldest first, and — for a priced round — what the company's SAFEs and notes would convert into at i",
+      "digest": "sha256:f67b25fd603ebb645108c5485327d65ee59676af1dd7ecbd8960fa73b3242d5d",
       "name": "captable_rounds",
       "service": "captable",
       "type": "skill-md",

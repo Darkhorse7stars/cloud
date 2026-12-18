@@ -26,7 +26,7 @@ Bearer JWT issued by Lux IAM (OIDC issuer `https://lux.id`). Send it as `Authori
 ## Response
 
 - `/v1/project` → JSON array of `project.projectsProject`.
-- `/v1/project/{slug}` → `project.projectsProject` object with fields: `analytics`, `bucket`, `cacheControl`, `createdAt`, `currentDeploymentId`, `description`, `dropLocal`, `forkedFrom`, `framework`, `hidden`, `hiddenReason`, `id`.
+- `/v1/project/{slug}` → `project.projectsProject` object with fields: `analytics`, `bucket`, `cacheControl`, `createdAt`, `currentDeploymentId`, `description`, `dropLocal`, `edgePurged`, `forkedFrom`, `framework`, `hidden`, `hiddenReason`.
 
 ## Example
 

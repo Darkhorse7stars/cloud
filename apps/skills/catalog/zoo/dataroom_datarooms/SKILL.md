@@ -16,6 +16,7 @@ Bearer JWT issued by Zoo IAM (OIDC issuer `https://zoolabs.id`). Send it as `Aut
 
 - `GET https://api.zoo.ngo/v1/dataroom/datarooms` — Returns every data room in the caller org's own store, newest first, with its short public id, name, description and timestamps.
 - `GET https://api.zoo.ngo/v1/dataroom/datarooms/{id}` — Reads one of the caller org's data rooms together with every document in it, each carrying its membership id and order index.
+- `GET https://api.zoo.ngo/v1/dataroom/datarooms/{id}/drive` — Returns the Google Drive link metadata, Shared Drive URL, and sync status for one data room.
 
 ## Parameters
 
@@ -27,6 +28,7 @@ Bearer JWT issued by Zoo IAM (OIDC issuer `https://zoolabs.id`). Send it as `Aut
 
 - `/v1/dataroom/datarooms` → `dataroom.dataroomRooms` object with fields: `datarooms`.
 - `/v1/dataroom/datarooms/{id}` → `dataroom.dataroomRoomDetailOne` object with fields: `dataroom`.
+- `/v1/dataroom/datarooms/{id}/drive` → `dataroom.dataroomDriveStatusOut` object with fields: `dataroomId`, `driveId`, `folderId`, `isSharedDrive`, `lastSyncedAt`, `linked`, `syncMode`, `syncedDocs`, `totalDocs`, `webViewLink`.
 
 ## Example
 

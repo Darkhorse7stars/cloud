@@ -2662,13 +2662,17 @@
  ],
  "esign": [
   {
+   "id": "delete_esign_documents_by_id_fields_by_fieldid",
+   "doc": "Takes a field off a draft.\n\nIt removes one field from a document that has not been sent, so a layout can be\ncorrected without starting over, and answers the field's id with removed true. It\nis refused with 409 once the document is out for signature — the layout was fixed\nwhen it was sent, and signers are filling these fields — and with 404 for a field\nthe document does not have or a document the caller's org does not. The removal is\nrecorded on the audit trail.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
+  },
+  {
    "id": "get_esign_documents",
    "doc": "Returns your org's documents, newest first.\n\nEach carries its status, recipients and field layout. The listing is capped at\n200 and there is no paging, so treat it as the recent window rather than a\ncomplete export. It reads the caller's own tenant store, so no other org's\ndocuments can appear in it.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
    "read": true
   },
   {
    "id": "get_esign_documents_by_id",
-   "doc": "Returns one document with its recipients and field layout.\n\nIt answers the document, its recipients with each one's read and signing status,\nand every field with its type, page and position — the view a sender's UI\nrenders, and where the field ids come from. The id is resolved in the caller's\nOWN tenant store, so another org's document id is a 404 rather than a refusal\nthat would confirm it exists.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
+   "doc": "Returns one document with its recipients and field layout.\n\nIt answers the document, its recipients with each one's read and signing status,\nand every field with its type, page and position — the view a sender's UI\nrenders, and where the field ids come from. While the document is PENDING each\nSIGNER and APPROVER also carries their signing link (signingPath, signingUrl, the\nsame two addresses send answers), so a page that reloads can show them again\nwithout re-sending, and so without mailing anyone twice. In every other status,\nand on the listing, there are none. A support session reads the document without\nthem. Reading records nothing on the audit trail. The id is resolved in the caller's\nOWN tenant store, so another org's document id is a 404 rather than a refusal\nthat would confirm it exists.\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403.",
    "read": true
   },
   {
@@ -2698,7 +2702,7 @@
   },
   {
    "id": "post_esign_documents",
-   "doc": "Uploads a PDF and opens a draft ready for recipients and fields.\n\nIt answers 201 with the document in DRAFT — the state where recipients and\nfields may still be added, and the only state they may. The bytes go to object\nstorage rather than into the tenant database, and the original is kept under its\nown key so it survives sealing untouched: a completed document can always be\ncompared against what was uploaded. Creation is recorded on the audit trail.\n\nThis is the sender's surface: a validated principal is required, and the document\nlands in that principal's OWN org. Isolation is physical rather than a filter —\neach tenant has its own store — so another org's document id is simply not\nthere. A body over 32 MiB is refused with 413.\n\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
+   "doc": "Uploads a PDF and opens a draft ready for recipients and fields.\n\nIt answers 201 with the document in DRAFT — the state where recipients and\nfields may still be added, and the only state they may. The bytes go to object\nstorage rather than into the tenant database, and the original is kept under its\nown key so it survives sealing untouched: a completed document can always be\ncompared against what was uploaded. Creation is recorded on the audit trail.\n\nThis is the sender's surface: a validated principal is required, and the document\nlands in that principal's OWN org. Isolation is physical rather than a filter —\neach tenant has its own store — so another org's document id is simply not\nthere. A body over 32 MiB is refused with 413, and an upload that is not a\nreadable PDF with 400 — nothing is stored for either.\n\n\nOnly a SuperAdmin or an admin of the org may call it; a member who is neither is\nrefused 403."
   },
   {
    "id": "post_esign_documents_by_id_fields",
@@ -3066,40 +3070,52 @@
  ],
  "flow": [
   {
-   "id": "delete_flow_workflows_by_workflow",
-   "doc": "Deletes one of the caller's workflows and its runs. Ownership\nis verified first; a foreign id answers 404 and deletes nothing."
+   "id": "delete_flows_by_flow",
+   "doc": "Deletes one of the caller's flows, disarms any durable schedule,\nand removes its run records. Ownership is verified first; a foreign id\nanswers 404 and deletes nothing."
   },
   {
-   "id": "get_flow_runs",
-   "doc": "Reads one workflow's recorded runs: every component build with its\nresult, keyed by component. Ownership is verified first — run records never\ncross the org boundary.",
+   "id": "get_flows",
+   "doc": "Lists the caller's flows, newest first, paged. The store is the org's\nown — the page can only ever hold the caller's flows.",
    "read": true
   },
   {
-   "id": "get_flow_status",
-   "doc": "Reports whether the flow service is reachable and which version it\nruns. It is the product's own /health and /v1/version composed — an honest\nlens for \"is the workflow plane up\", never a fabricated ok.",
+   "id": "get_flows_by_flow",
+   "doc": "Reads one of the caller's flows — the full record, graph included. A\nflow outside the caller's org answers 404, indistinguishable from one that\ndoes not exist.",
    "read": true
   },
   {
-   "id": "get_flow_workflows",
-   "doc": "Lists the caller's workflows, paged. The list is scoped\nserver-side to the org's project — the page can only ever hold the caller's\nown workflows.",
+   "id": "get_flows_runs",
+   "doc": "Reads one flow's recorded runs: the durable stage, scheduled, and\nidempotent runs from the org's store, then the recent traces held in memory.\nOwnership is verified first — run records never cross the org boundary.",
    "read": true
   },
   {
-   "id": "get_flow_workflows_by_workflow",
-   "doc": "Reads one of the caller's workflows — the full record, graph\nincluded. A workflow outside the caller's org answers 404, indistinguishable\nfrom one that does not exist.",
+   "id": "get_flows_status",
+   "doc": "Names the engine and reports whether the caller's org store and shared\ndurable scheduler are open. Durable is measured by opening the store, never assumed.",
    "read": true
   },
   {
-   "id": "patch_flow_workflows_by_workflow",
-   "doc": "Patches one of the caller's workflows: name, description,\ngraph, or the locked flag — only the stated fields move. Ownership is\nverified before the patch reaches the product."
+   "id": "patch_flows_by_flow",
+   "doc": "Patches one of the caller's flows: name, description, graph,\nlocked, enabled, or schedule — only the stated fields move. A locked flow\nrefuses every edit but unlocking. Any change moves updated_at, so an\napproval granted on the previous version no longer binds. Updating enabled,\nschedule, or a trigger node synchronizes the durable hanzoai/tasks schedule."
   },
   {
-   "id": "post_flow_runs",
-   "doc": "Executes one of the caller's workflows synchronously: the graph runs in\nthe flow service and the response carries the run's session and outputs. A\ngraph whose components fail reports the product's own error. Runs are\nbounded by the product's five-minute sync ceiling."
+   "id": "post_flows",
+   "doc": "Creates a flow in the caller's org. The org comes from the\nvalidated principal — there is no field by which a caller could place a flow\nin another org. A graph, when given, must be a hanzo.flow/v1 document. If\nenabled (or carrying an enabled cron/schedule trigger node), its durable\nhanzoai/tasks schedule is armed immediately."
   },
   {
-   "id": "post_flow_workflows",
-   "doc": "Creates a workflow in the caller's org. The org's project id\nis pinned server-side from the validated principal — there is no field by\nwhich a caller could place a workflow in another org."
+   "id": "post_flows_by_flow_disable",
+   "doc": "Disables one of the caller's flows and disarms any durable\nhanzoai/tasks schedule registered for it."
+  },
+  {
+   "id": "post_flows_by_flow_enable",
+   "doc": "Enables one of the caller's flows and arms a durable hanzoai/tasks\nschedule inside the caller's org shard whenever the flow carries a cron or\nschedule trigger."
+  },
+  {
+   "id": "post_flows_by_flow_run",
+   "doc": "Executes the flow addressed by the URL path synchronously and\nreturns its trace. Supports the same durable idempotency, stage uniqueness,\nand approval gates as POST /v1/flows/runs."
+  },
+  {
+   "id": "post_flows_runs",
+   "doc": "Executes one of the caller's flows synchronously: the graph runs here,\nin Go, and the response carries the run's session, every step's status and\nthe outputs. A step that fails reports its own error. Runs are bounded by a\nfive-minute ceiling."
   }
  ],
  "form": [

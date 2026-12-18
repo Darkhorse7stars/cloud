@@ -19,7 +19,7 @@ Bearer JWT issued by Hanzo IAM (OIDC issuer `https://hanzo.ai`). Send it as `Aut
 
 ## Response
 
-- `/v1/ai/limits` → `aiLimits` object with fields: `actions`, `classes`, `day`, `entitlements`, `limited`, `paused`, `pays`, `period_end`, `period_start`, `plan`, `session`, `state`.
+- `/v1/ai/limits` → `aiLimits` object with fields: `actions`, `classes`, `day`, `entitlements`, `limited`, `paused`, `pays`, `period_end`, `period_start`, `plan`, `reset`, `session`.
 - `/v1/ai/limits/rate` → `aiRate` object with fields: `default`, `org`, `own`, `rpm`.
 
 ## Example

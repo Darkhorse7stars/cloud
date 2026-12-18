@@ -66,7 +66,7 @@ func TestUnifiedDAGMarketingSocialEmailInboxSteps(t *testing.T) {
 	}
 
 	wfID := createUnifiedWorkflow(t, app, "a", "hanzo", "hdr.a.sig", "hanzo-mkt-smoke", graph)
-	st, body := doWithAuth(t, app, http.MethodPost, "/v1/flow/runs", "a", "hanzo", "hdr.a.sig", `{"workflow":"`+wfID+`"}`)
+	st, body := doWithAuth(t, app, http.MethodPost, "/v1/flows/runs", "a", "hanzo", "hdr.a.sig", `{"workflow":"`+wfID+`"}`)
 	if st != http.StatusOK {
 		t.Fatalf("marketing DAG run = %d body=%s", st, body)
 	}
@@ -94,7 +94,7 @@ func TestUnifiedDAGMarketingSocialEmailInboxSteps(t *testing.T) {
 			"edges":  []any{},
 		}
 		badID := createUnifiedWorkflow(t, app, "a", "hanzo", "hdr.a.sig", "bad-priv", badGraph)
-		bst, _ := doWithAuth(t, app, http.MethodPost, "/v1/flow/runs", "a", "hanzo", "hdr.a.sig", `{"workflow":"`+badID+`"}`)
+		bst, _ := doWithAuth(t, app, http.MethodPost, "/v1/flows/runs", "a", "hanzo", "hdr.a.sig", `{"workflow":"`+badID+`"}`)
 		if bst != http.StatusBadRequest {
 			t.Errorf("forbidden path %s returned %d, want 400", forbidden, bst)
 		}

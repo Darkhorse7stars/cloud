@@ -29,7 +29,7 @@
     },
     {
       "description": "Read billing balance: Answers the spendable prepaid balance of the wallet this caller bills from — the same wallet the AI prepaid gate reads before admitting a paid request, the edge meter debits, and a top-up or admin grant credits..",
-      "digest": "sha256:91c9b345426637d24912f9115e14cb749df0335ef08efd3011edd9d7e3cfbc7f",
+      "digest": "sha256:d8b9d8723bd8c199efdf402cdb0538f8e5b7303cf350c2dfe92686fdf2ca4d74",
       "name": "billing_balance",
       "service": "billing",
       "type": "skill-md",
@@ -68,8 +68,8 @@
       "url": "/.well-known/agent-skills/billing_credits/SKILL.md"
     },
     {
-      "description": "Read billing crypto: Reads one of the caller's own deposit intents back — pending, confirming, or succeeded., Answers the terms to sign a USDC top-up against, for an agent or a person paying from a wallet: the treasury to pay, the networks and USDC contracts, the EIP-712 domain a",
-      "digest": "sha256:b43985c3b38c2cefde4f8b7b4f0b1ee0042e8e97f1f4e6e947e2d4123f3117c9",
+      "description": "Read billing crypto: Reads one of the caller's own deposit intents back — pending, confirming, or succeeded., Lists the caller's recent crypto deposit intents, newest first., Answers the terms to sign a USDC top-up against, for an agent or a person paying from a wallet: the treas",
+      "digest": "sha256:403ab83752e2cf7b431c115c90bb8a0fe6f30a8c7a106796973a6c12f4c2afa6",
       "name": "billing_crypto",
       "service": "billing",
       "type": "skill-md",
@@ -85,7 +85,7 @@
     },
     {
       "description": "Read billing invoices: Lists the caller's invoices, newest first, with the count beside them., Is the order invoice a link shows, read on the brand of the host it is asked on: a link read on another brand's host is a miss., Is the order invoice a link shows, as a PDF to print or ",
-      "digest": "sha256:4ab5bee74d46672738975871b617fa4899a4acc639db510100f98abeb83becb5",
+      "digest": "sha256:898679a369dba6093fc2eac62e9197cfaff01008744090dfa8d74ab4f8dd3e84",
       "name": "billing_invoices",
       "service": "billing",
       "type": "skill-md",

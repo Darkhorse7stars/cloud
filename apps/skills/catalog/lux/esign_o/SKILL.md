@@ -1,7 +1,7 @@
 ---
 name: esign_o
 version: "8.0.0"
-description: "Read esign o: Opens a document you were asked to sign, using your signing link.."
+description: "Read esign o: Opens a document you were asked to sign, using your signing link., Returns the sealed PDF to a signer, once the document is complete.."
 ---
 
 # Lux · ESIGN · o
@@ -15,6 +15,7 @@ Bearer JWT issued by Lux IAM (OIDC issuer `https://lux.id`). Send it as `Authori
 ## Endpoints
 
 - `GET https://api.lux.network/v1/esign/o/{org}/sign/{token}` — Opens a document you were asked to sign, using your signing link.
+- `GET https://api.lux.network/v1/esign/o/{org}/sign/{token}/download` — Returns the sealed PDF to a signer, once the document is complete.
 
 ## Parameters
 
@@ -26,6 +27,7 @@ Bearer JWT issued by Lux IAM (OIDC issuer `https://lux.id`). Send it as `Authori
 ## Response
 
 - `/v1/esign/o/{org}/sign/{token}` → `esign.esignSession` object with fields: `document`, `fields`, `pdfBase64`, `recipient`.
+- `/v1/esign/o/{org}/sign/{token}/download` → `esign.esignPDF` object with fields: `filename`, `id`, `pdfBase64`, `sealed`, `status`.
 
 ## Example
 

@@ -37,7 +37,7 @@
     },
     {
       "description": "Read leaderboard bounty: Returns the ranked bug hunters and bounty contributors, and the recent bug and bounty awards..",
-      "digest": "sha256:af6f9eb8e18d546161851875d284b8b68a7df9182eb013113f1df4138b081eaa",
+      "digest": "sha256:334cf72785ea9165acb4c079775fd53367c4cd870221a3df624a8c08ed58a670",
       "name": "leaderboard_bounty",
       "service": "leaderboard",
       "type": "skill-md",

@@ -26,7 +26,7 @@ Bearer JWT issued by Zoo IAM (OIDC issuer `https://zoolabs.id`). Send it as `Aut
 ## Response
 
 - `/v1/project` → JSON array of `project.projectsProject`.
-- `/v1/project/{slug}` → `project.projectsProject` object with fields: `analytics`, `bucket`, `cacheControl`, `createdAt`, `currentDeploymentId`, `description`, `dropLocal`, `forkedFrom`, `framework`, `hidden`, `hiddenReason`, `id`.
+- `/v1/project/{slug}` → `project.projectsProject` object with fields: `analytics`, `bucket`, `cacheControl`, `createdAt`, `currentDeploymentId`, `description`, `dropLocal`, `edgePurged`, `forkedFrom`, `framework`, `hidden`, `hiddenReason`.
 
 ## Example
 

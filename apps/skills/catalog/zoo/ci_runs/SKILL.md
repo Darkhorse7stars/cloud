@@ -1,7 +1,7 @@
 ---
 name: ci_runs
 version: "8.0.0"
-description: "Read ci runs: Lists recent builds: the repo, the branch, the commit and how each run ended, newest first.."
+description: "Read ci runs: Lists recent builds across the caller's authorized namespaces, newest first, with optional org, repo, ref, sha, status, conclusion, and limit filters., Returns detailed metadata, timing, verdict, and matrix jobs for one CI run., Returns Forge run artifacts plus comm"
 ---
 
 # Zoo · CI · runs
@@ -14,11 +14,33 @@ Bearer JWT issued by Zoo IAM (OIDC issuer `https://zoolabs.id`). Send it as `Aut
 
 ## Endpoints
 
-- `GET https://api.zoo.ngo/v1/ci/runs` — Lists recent builds: the repo, the branch, the commit and how each run ended, newest first.
+- `GET https://api.zoo.ngo/v1/ci/runs` — Lists recent builds across the caller's authorized namespaces, newest first, with optional org, repo, ref, sha, status, conclusion, and limit filters.
+- `GET https://api.zoo.ngo/v1/ci/runs/{id}` — Returns detailed metadata, timing, verdict, and matrix jobs for one CI run.
+- `GET https://api.zoo.ngo/v1/ci/runs/{id}/artifacts` — Returns Forge run artifacts plus commit-linked OCI digest, SBOM, and provenance metadata for one CI run.
+- `GET https://api.zoo.ngo/v1/ci/runs/{id}/jobs` — Returns the matrix jobs and per-step execution results for one CI run.
+- `GET https://api.zoo.ngo/v1/ci/runs/{id}/logs` — Returns bounded build/job logs and extracted failure lines for one CI run.
+
+## Parameters
+
+| Name | In | Required | Type | Description |
+|---|---|---|---|---|
+| `id` | path | yes | string | ID is the numeric Forge workflow run identifier from the :id path segment. |
+| `conclusion` | query | no | string | Conclusion filters completed runs by conclusion (success, failure, cancelled, skipped). |
+| `job` | query | no | string | Job narrows logs to one job by its numeric ID or workflow job name. Empty returns logs for failed jobs (or all jobs up to the per-request bound when none failed). |
+| `limit` | query | no | integer | Limit caps the number of returned runs (0 keeps the default window, max 200). |
+| `org` | query | no | string | Org filters runs to a single forge organization within the caller's scope. |
+| `ref` | query | no | string | Ref filters runs to a branch or tag ref name. |
+| `repo` | query | no | string | Repo filters runs to a repository ("owner/name" or "name" when Org is set). |
+| `sha` | query | no | string | SHA filters runs to a commit SHA (full SHA or prefix). |
+| `status` | query | no | string | Status filters runs by lifecycle status (queued, waiting, in_progress, completed). |
 
 ## Response
 
 - `/v1/ci/runs` → `ci.Executions` object with fields: `fetchedAt`, `orgs`, `repos`, `runs`, `sourceErr`, `stale`.
+- `/v1/ci/runs/{id}` → `ci.RunDetail` object with fields: `actor`, `attempt`, `conclusion`, `durationMs`, `endedAt`, `event`, `id`, `jobs`, `jobsCount`, `number`, `org`, `ref`.
+- `/v1/ci/runs/{id}/artifacts` → `ci.RunArtifacts` object with fields: `artifacts`, `org`, `repo`, `runId`, `sha`, `total`.
+- `/v1/ci/runs/{id}/jobs` → `ci.RunJobs` object with fields: `jobs`, `org`, `repo`, `runId`, `total`, `verdict`.
+- `/v1/ci/runs/{id}/logs` → `ci.RunLogs` object with fields: `jobs`, `more`, `org`, `repo`, `runId`.
 
 ## Example
 

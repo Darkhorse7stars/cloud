@@ -680,7 +680,10 @@ var Apps = []App{
 	// after IdleAfter takes that engine down with it, so an automation due at
 	// 08:00 ran only if somebody happened to open the page before then.
 	{Name: "auto", Prefixes: []string{"/v1/auto"}, Eager: true, Embedded: true},
-	{Name: "flow", Prefixes: []string{"/v1/flow"}},
+	// Hanzo Flow: canonical top-level /v1/flows plane, embedded in-process so
+	// flow, auto, and workflow share the ONE embedded hanzoai/tasks engine
+	// (tasks-workflow) rather than spawning a siloed tasks-flow engine.
+	{Name: "flow", Prefixes: []string{"/v1/flows"}, Embedded: true},
 	{Name: "engine", Prefixes: []string{"/v1/engine"}},
 	{Name: "registry", Prefixes: []string{"/v1/registry"}},
 	// The tool plane also serves the CALLER's own tools — its connectors, skills,

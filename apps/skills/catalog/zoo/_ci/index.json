@@ -9,11 +9,59 @@
     "method": "POST",
     "url": "https://api.zoo.ngo/v1/mcp"
   },
-  "skill_count": 1,
+  "skill_count": 7,
   "skills": [
     {
-      "description": "Read ci runs: Lists recent builds: the repo, the branch, the commit and how each run ended, newest first..",
-      "digest": "sha256:e378aa873231107ddae0fede3e9e01b9af5922a6255c991d8aa993ed262e61f9",
+      "description": "Read ci dependencies: Lists declared CI dependencies for the caller's organization, optionally narrowed to a single upstream repository..",
+      "digest": "sha256:9b31a3d74135f97f0748b18bcaec9e6e1aaaabfced5c214aaebe6df209309df4",
+      "name": "ci_dependencies",
+      "service": "ci",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/ci_dependencies/SKILL.md"
+    },
+    {
+      "description": "Read ci events: Returns persisted durable ci.run.completed events and their delivery receipts for the caller's organization..",
+      "digest": "sha256:7c86ba01651cccf55382b5deda3143ed0c2271445f4421c7d7546461345fee72",
+      "name": "ci_events",
+      "service": "ci",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/ci_events/SKILL.md"
+    },
+    {
+      "description": "Read ci ledger: Evaluates where one commit stands across all six Genesis states (source_merged, manual_qualification, native_ci_qualified, release_authorization, deployed, live_acceptance_verified) from authoritative Forge, CI run, and attestation evidence..",
+      "digest": "sha256:397d8b021287077d0156e7c07b4db7b33b89df07e825887ed71340531ae8e69d",
+      "name": "ci_ledger",
+      "service": "ci",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/ci_ledger/SKILL.md"
+    },
+    {
+      "description": "Read ci provenance: Resolves an immutable image digest to the source commit recorded by refs/tags/smoked/sha256-<hex> on the Forge, the latest CI runs that qualified that commit, and any verified deployments of that digest..",
+      "digest": "sha256:576d63a91ec560dd4b05e85079cc3e090e0b461820f7af316d292d7d7dfc640d",
+      "name": "ci_provenance",
+      "service": "ci",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/ci_provenance/SKILL.md"
+    },
+    {
+      "description": "Read ci releases: Returns deployment and rollback state linked to CI builds by delegating to apps/deploy over the canonical ZAP peer plane..",
+      "digest": "sha256:44abdd822475cc1353437484cd02acd52a207699e3d56402ca59dbd862983410",
+      "name": "ci_releases",
+      "service": "ci",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/ci_releases/SKILL.md"
+    },
+    {
+      "description": "Read ci runners: Returns live runner inventory, labels, online/busy status, and capacity directly from the Forge..",
+      "digest": "sha256:e7910a70695f3d2424c68a25081338517ca2475d2726bcdc738638bb1247fbee",
+      "name": "ci_runners",
+      "service": "ci",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/ci_runners/SKILL.md"
+    },
+    {
+      "description": "Read ci runs: Lists recent builds across the caller's authorized namespaces, newest first, with optional org, repo, ref, sha, status, conclusion, and limit filters., Returns detailed metadata, timing, verdict, and matrix jobs for one CI run., Returns Forge run artifacts plus comm",
+      "digest": "sha256:c4c65b5203747326458bf48f39044b002d9c81b3bc873ee1c89505f86cceaa4d",
       "name": "ci_runs",
       "service": "ci",
       "type": "skill-md",

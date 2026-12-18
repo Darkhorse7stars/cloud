@@ -308,6 +308,7 @@ func MountEmbedded(plugins []cloud.Plugin, opts EmbeddedOptions) (*EmbeddedHandl
 var embeddedDurableApps = []string{
 	"workflow",
 	"auto",
+	"flow",
 	"ai",
 	"marketing",
 	"git",

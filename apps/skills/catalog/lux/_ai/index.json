@@ -9,7 +9,7 @@
     "method": "POST",
     "url": "https://api.lux.network/v1/mcp"
   },
-  "skill_count": 41,
+  "skill_count": 42,
   "skills": [
     {
       "description": "Read ai account: Account.",
@@ -125,7 +125,7 @@
     },
     {
       "description": "Read ai limits: Reads the caller's plan usage: for each class of model the plan includes, the share used of the billing period and of its short window, who pays for the next request, and whether the caller is in limited mode and why; the share used of the session and the day; and",
-      "digest": "sha256:28ab37a3e8c4fb6002ac92a7d9fdc3bb1f755ac0ae9109197051f0d17b415e6f",
+      "digest": "sha256:6f496b3d809da3ced66ae1b5284370c312c955a3095aa6a5d1eab79c19a566be",
       "name": "ai_limits",
       "service": "ai",
       "type": "skill-md",
@@ -170,6 +170,14 @@
       "service": "ai",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/ai_org/SKILL.md"
+    },
+    {
+      "description": "Read ai placement: Answers the org's placement policy: its mode, its own endpoints and its grants., Answers the org's placement receipts, newest first: each decision's mode, policy digest, workload, data class, model, targets and verdict, and what the call cost once it settled..",
+      "digest": "sha256:17392d41c777780cd8892a7004c694712c675b5c605cbfa23a744718465317d8",
+      "name": "ai_placement",
+      "service": "ai",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/ai_placement/SKILL.md"
     },
     {
       "description": "Read ai prometheus: Prometheus.",

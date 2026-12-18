@@ -1,7 +1,7 @@
 ---
 name: commerce_store
 version: "8.0.0"
-description: "Read commerce store: List your org's storefronts as a page, Whether a store is entitled to trade, and why, List the storefront's product collections."
+description: "Read commerce store: List your org's storefronts as a page, Whether a store is entitled to trade, and why, Fetch the caller's storefront cart with its line items, shipping, payment collection, and totals.."
 ---
 
 # Zoo · COMMERCE · store
@@ -16,6 +16,7 @@ Bearer JWT issued by Zoo IAM (OIDC issuer `https://zoolabs.id`). Send it as `Aut
 
 - `GET https://api.zoo.ngo/v1/commerce/store` — List your org's storefronts as a page
 - `GET https://api.zoo.ngo/v1/commerce/store/access` — Whether a store is entitled to trade, and why
+- `GET https://api.zoo.ngo/v1/commerce/store/carts/{cartid}` — Fetch the caller's storefront cart with its line items, shipping, payment collection, and totals.
 - `GET https://api.zoo.ngo/v1/commerce/store/collections` — List the storefront's product collections
 - `GET https://api.zoo.ngo/v1/commerce/store/collections/{collectionid}` — Fetch one storefront product collection by id or slug
 - `GET https://api.zoo.ngo/v1/commerce/store/current` — Resolve your org's active storefront without naming an id
@@ -40,6 +41,7 @@ Bearer JWT issued by Zoo IAM (OIDC issuer `https://zoolabs.id`). Send it as `Aut
 
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
+| `cartid` | path | yes | string |  |
 | `collectionid` | path | yes | string | CollectionID is the collection identifier or URL slug from the path segment. |
 | `key` | path | yes | string |  |
 | `productid` | path | yes | string | ProductID is the product identifier or URL slug from the path segment. |
@@ -60,6 +62,7 @@ Bearer JWT issued by Zoo IAM (OIDC issuer `https://zoolabs.id`). Send it as `Aut
 
 - `/v1/commerce/store` → JSON object.
 - `/v1/commerce/store/access` → JSON object.
+- `/v1/commerce/store/carts/{cartid}` → JSON object.
 - `/v1/commerce/store/collections` → `StoreCollectionsOut` object with fields: `collections`, `count`, `limit`, `offset`.
 - `/v1/commerce/store/collections/{collectionid}` → `StoreCollectionOut` object with fields: `collection`.
 - `/v1/commerce/store/current` → JSON object.

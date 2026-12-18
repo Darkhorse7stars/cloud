@@ -1,7 +1,7 @@
 ---
 name: billing_crypto
 version: "8.0.0"
-description: "Read billing crypto: Reads one of the caller's own deposit intents back — pending, confirming, or succeeded., Answers the terms to sign a USDC top-up against, for an agent or a person paying from a wallet: the treasury to pay, the networks and USDC contracts, the EIP-712 domain a"
+description: "Read billing crypto: Reads one of the caller's own deposit intents back — pending, confirming, or succeeded., Lists the caller's recent crypto deposit intents, newest first., Answers the terms to sign a USDC top-up against, for an agent or a person paying from a wallet: the treas"
 ---
 
 # Zoo · BILLING · crypto
@@ -15,6 +15,7 @@ Bearer JWT issued by Zoo IAM (OIDC issuer `https://zoolabs.id`). Send it as `Aut
 ## Endpoints
 
 - `GET https://api.zoo.ngo/v1/billing/crypto/deposit/{id}` — Reads one of the caller's own deposit intents back — pending, confirming, or succeeded.
+- `GET https://api.zoo.ngo/v1/billing/crypto/deposits` — Lists the caller's recent crypto deposit intents, newest first.
 - `GET https://api.zoo.ngo/v1/billing/crypto/gateway` — Answers the terms to sign a USDC top-up against, for an agent or a person paying from a wallet: the treasury to pay, the networks and USDC contracts, the EIP-712 domain and types, the limits, and a nonce issued to the caller.
 - `GET https://api.zoo.ngo/v1/billing/crypto/gateway/{id}` — Reads one of the caller's own USDC top-ups back: pending, accepted (credited or deferred), settled, failed or refused.
 - `GET https://api.zoo.ngo/v1/billing/crypto/options` — Answers which chains and tokens the crypto rail accepts — what an asset picker renders — and the pairs themselves in assets: a chain and a token each on offer are not a pair on offer.
@@ -24,10 +25,12 @@ Bearer JWT issued by Zoo IAM (OIDC issuer `https://zoolabs.id`). Send it as `Aut
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
 | `id` | path | yes | string | ID is the deposit intent id. |
+| `limit` | query | no | integer | Limit caps the number of recent deposit intents returned (default 20, max 100). |
 
 ## Response
 
-- `/v1/billing/crypto/deposit/{id}` → `billing.CryptoDeposit` object with fields: `addressTag`, `amountCents`, `chain`, `confirmations`, `contract`, `creditedCents`, `depositAddress`, `expiresAt`, `feeCents`, `id`, `instructions`, `logIndex`.
+- `/v1/billing/crypto/deposit/{id}` → `billing.CryptoDeposit` object with fields: `addressTag`, `amountCents`, `chain`, `confirmations`, `contract`, `createdAt`, `creditedCents`, `depositAddress`, `expectedAmount`, `expiresAt`, `feeCents`, `id`.
+- `/v1/billing/crypto/deposits` → `billing.CryptoDeposits` object with fields: `count`, `deposits`.
 - `/v1/billing/crypto/gateway` → `billing.GatewayTerms` object with fields: `accepts`, `maxCents`, `maxValiditySeconds`, `minCents`, `nonce`, `payTo`, `primaryType`, `salt`, `scheme`, `types`, `x402Version`.
 - `/v1/billing/crypto/gateway/{id}` → `billing.GatewayPayment` object with fields: `amountCents`, `createdAt`, `credited`, `deferred`, `from`, `id`, `network`, `payment`, `reason`, `status`, `txHash`, `updatedAt`.
 - `/v1/billing/crypto/options` → `billing.CryptoOptions` object with fields: `assets`, `chains`, `gateway`, `tokens`.

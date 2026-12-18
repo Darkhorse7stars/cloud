@@ -2,6 +2,7 @@ package flow
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -21,24 +22,26 @@ import (
 // forever.
 const timeoutRun = 305 * time.Second
 
-// idRE is the shape of a workflow id this plane mints (mint.ID("wf")). It is
+// idRE is the shape of a flow id this plane mints (mint.ID("wf")). It is
 // checked before any store lookup, so a hostile path segment never reaches SQL.
 var idRE = regexp.MustCompile(`^wf_[0-9a-f]{32}$`)
 
-// emptyGraph is the canvas a workflow created without a graph starts from.
+// emptyGraph is the canvas a flow created without a graph starts from.
 var emptyGraph = json.RawMessage(`{"schema":"` + unifiedSchema + `","nodes":[],"edges":[]}`)
 
 // state is this subsystem's own data: a bounded per-org ring of recent run
-// traces, and the per-org durable store that holds workflows, runs and the
+// traces, and the per-org durable store that holds flows, runs and the
 // idempotency ledger.
 type state struct {
 	runs   *dagRunStore
 	stores *cloud.OrgStore[*flowStore]
 }
 
-// Use wires /v1/flow/* onto app. Workflows, runs and the idempotency ledger live
+// Use wires /v1/flows/* onto app. Flows, runs and the idempotency ledger live
 // in per-org durable SQLite/PostgreSQL stores under DataDir, so every record
-// survives process restarts.
+// survives process restarts. When DataDir is configured, Use also attaches one
+// shared org-agnostic hanzoai/tasks worker on (default, flow-runs) and re-arms
+// all enabled scheduled flows on startup.
 func Use(app cloud.Router, deps cloud.Deps) error {
 	return cloud.Use(app, deps, "flow",
 		func(b cloud.Base) (state, error) {
@@ -56,7 +59,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 
 // ops binds the service to every op on this plane. A TypedHandler is
 // func(context.Context, *In) (*Out, error) — no parameter for the service — so
-// it arrives as a RECEIVER and each op is a method value (o.workflows), the
+// it arrives as a RECEIVER and each op is a method value (o.flows), the
 // only bound form cmd/zipdoc can lift prose from.
 type ops struct{ s *cloud.Service[state] }
 
@@ -67,35 +70,41 @@ type ops struct{ s *cloud.Service[state] }
 //
 //go:generate go run zap-proto.io/zip/cmd/zipdoc
 
-// routes registers the served /v1/flow surface: eight typed ops, nothing
+// routes registers the served /v1/flows surface: eleven typed ops, nothing
 // untyped. Ops are declared on the GROUP, so each op's path is the group's
 // prefix composed with its leaf — the identity every projection (document, MCP
 // tool, CLI command, SDK method) keys on.
 func routes(app cloud.Router, s *cloud.Service[state]) {
 	o := ops{s: s}
 
+	if s.State.stores != nil {
+		startFlowScheduler(s)
+	}
+
 	// cloud.Bridge is not installed here: the composer owns it — the fused
 	// host installs it once at its root, and the plugin constructor does the
 	// same for a plugin program — and typed ops read the validated principal
 	// it parks on the context.
 
-	g := app.Group("/v1/flow")
+	g := app.Group("/v1/flows")
 	g.Get("/status", o.status)
-
-	g.Get("/workflows", o.workflows)
-	g.Post("/workflows", o.workflowCreate)
-	g.Get("/workflows/:workflow", o.workflow)
-	g.Patch("/workflows/:workflow", o.workflowUpdate)
-	g.Delete("/workflows/:workflow", o.workflowDelete)
-
 	g.Post("/runs", o.run)
 	g.Get("/runs", o.runs)
+
+	g.Get("", o.flows)
+	g.Post("", o.flowCreate)
+	g.Get("/:flow", o.flow)
+	g.Patch("/:flow", o.flowUpdate)
+	g.Delete("/:flow", o.flowDelete)
+	g.Post("/:flow/enable", o.flowEnable)
+	g.Post("/:flow/disable", o.flowDisable)
+	g.Post("/:flow/run", o.flowRunByID)
 }
 
 // ── the shapes the ops take and give ────────────────────────────────────────
 //
 // A typed op's Go type name IS its schema name and the fleet's schema namespace
-// is FLAT, so every name below carries the product prefix — apps/automations
+// is FLAT, so every name below carries the product prefix — apps/auto
 // already publishes Flow/flowPage/runIn for ITS workflow plane, and
 // openapi.Compose refuses one name with two shapes.
 
@@ -103,15 +112,18 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 // input is the caller's validated principal.
 type flowNoInput struct{}
 
-// flowStatus names the engine that runs workflows and reports whether the
-// caller's org store opened — an honest lens for "is the workflow plane up".
+// flowStatus names the engine that runs flows and reports whether the caller's
+// org store and shared durable scheduler are active — an honest lens for
+// "is the flow plane up".
 type flowStatus struct {
 	// Engine is the executor every run goes through.
 	Engine string `json:"engine"`
 	// Schema is the graph document the engine runs.
 	Schema string `json:"schema"`
-	// Durable is true when the org's workflow and run store is open.
+	// Durable is true when the org's flow and run store is open.
 	Durable bool `json:"durable"`
+	// Scheduler is true when the shared embedded hanzoai/tasks scheduler is attached.
+	Scheduler bool `json:"scheduler"`
 }
 
 // flowResult is an opaque JSON document — a run's trace or a run history page —
@@ -127,95 +139,112 @@ func (r flowResult) MarshalJSON() ([]byte, error) {
 	return r.raw, nil
 }
 
-// flowWorkflow is one workflow: a hanzo.flow/v1 graph and the metadata around
-// it. Times are Unix milliseconds.
+// flowWorkflow is one flow: a hanzo.flow/v1 graph and the metadata around it.
+// Times are Unix milliseconds.
 type flowWorkflow struct {
-	// ID is the workflow's id, minted here on create.
+	// ID is the flow's id, minted here on create.
 	ID string `json:"id"`
-	// Name is the workflow's display name.
+	// Name is the flow's display name.
 	Name string `json:"name"`
-	// Description says what the workflow does.
+	// Description says what the flow does.
 	Description string `json:"description"`
-	// Data is the workflow graph: a hanzo.flow/v1 document of nodes and edges,
+	// Data is the flow graph: a hanzo.flow/v1 document of nodes and edges,
 	// plus the approval policy it declares (requires_approval, gated_stages,
-	// stage_actions, action).
+	// stage_actions, action) and any trigger node schedule.
 	Data json.RawMessage `json:"data"`
-	// Locked freezes the workflow against edits.
+	// Locked freezes the flow against edits.
 	Locked bool `json:"locked"`
-	// CreatedAt is when the workflow was created.
+	// Enabled reports whether this flow is active; when enabled with a cron
+	// schedule trigger, a durable hanzoai/tasks schedule is armed for it.
+	Enabled bool `json:"enabled"`
+	// Schedule is an optional top-level cron expression (with optional CRON_TZ=<IANA>
+	// prefix) for recurring durable execution.
+	Schedule string `json:"schedule,omitempty"`
+	// CreatedAt is when the flow was created.
 	CreatedAt int64 `json:"created_at"`
-	// UpdatedAt is when the workflow last changed; an approval is bound to the
+	// UpdatedAt is when the flow last changed; an approval is bound to the
 	// version it was granted on, so a change invalidates it.
 	UpdatedAt int64 `json:"updated_at"`
 }
 
-// flowWorkflows pages the caller's workflow list. Both fields are optional and
+// flowWorkflows pages the caller's flow list. Both fields are optional and
 // ride the query string.
 type flowWorkflows struct {
-	// Page is the 1-based page of workflows to return.
+	// Page is the 1-based page of flows to return.
 	Page string `json:"page"`
-	// Size is how many workflows one page holds, at most 100.
+	// Size is how many flows one page holds, at most 100.
 	Size string `json:"size"`
 }
 
-// flowWorkflowPage is one page of the caller's workflows, newest first.
+// flowWorkflowPage is one page of the caller's flows, newest first.
 type flowWorkflowPage struct {
-	// Items are the workflows on this page.
+	// Items are the flows on this page.
 	Items []flowWorkflow `json:"items"`
-	// Total is how many workflows the org holds.
+	// Total is how many flows the org holds.
 	Total int `json:"total"`
 	// Page is the page returned.
 	Page int `json:"page"`
 	// Size is the page size applied.
 	Size int `json:"size"`
-	// Pages is how many pages the org's workflows fill.
+	// Pages is how many pages the org's flows fill.
 	Pages int `json:"pages"`
 }
 
-// flowCreate names a new workflow. The graph is optional — a workflow created
-// without one is an empty canvas the visual builder fills in.
+// flowCreate names a new flow. The graph is optional — a flow created without
+// one is an empty canvas the visual builder fills in.
 type flowCreate struct {
-	// Name is the workflow's display name.
+	// Name is the flow's display name.
 	Name string `json:"name"`
-	// Description says what the workflow does.
+	// Description says what the flow does.
 	Description string `json:"description"`
-	// Data is the workflow graph, a hanzo.flow/v1 document. Omit it to create
-	// an empty workflow.
+	// Data is the flow graph, a hanzo.flow/v1 document. Omit it to create
+	// an empty flow.
 	Data json.RawMessage `json:"data,omitempty"`
+	// Enabled activates the flow on create and arms its durable schedule when
+	// a cron/schedule trigger is present.
+	Enabled *bool `json:"enabled,omitempty"`
+	// Schedule is an optional top-level 5-field cron expression (with optional
+	// CRON_TZ=<IANA> prefix).
+	Schedule string `json:"schedule,omitempty"`
 }
 
-// flowRef addresses one workflow by id. The id is the path segment: the URL is
+// flowRef addresses one flow by id. The id is the path segment: the URL is
 // the addressing authority, so it binds from there whatever a body says.
 type flowRef struct {
-	// Workflow is the workflow's id, taken from the path.
-	Workflow string `json:"workflow"`
+	// Flow is the flow's id, taken from the path.
+	Flow string `json:"flow"`
 }
 
-// flowUpdate patches one workflow. Absent fields are left untouched — only
-// what the caller states moves.
+// flowUpdate patches one flow. Absent fields are left untouched — only what
+// the caller states moves.
 type flowUpdate struct {
-	// Workflow is the workflow's id, taken from the path.
-	Workflow string `json:"workflow"`
-	// Name renames the workflow when present.
+	// Flow is the flow's id, taken from the path.
+	Flow string `json:"flow"`
+	// Name renames the flow when present.
 	Name *string `json:"name,omitempty"`
 	// Description replaces the description when present.
 	Description *string `json:"description,omitempty"`
-	// Data replaces the workflow graph when present; it must be a
+	// Data replaces the flow graph when present; it must be a
 	// hanzo.flow/v1 document.
 	Data json.RawMessage `json:"data,omitempty"`
-	// Locked freezes or unfreezes the workflow against edits when present.
+	// Locked freezes or unfreezes the flow against edits when present.
 	Locked *bool `json:"locked,omitempty"`
+	// Enabled activates or deactivates the flow and arms/disarms its durable
+	// schedule when present.
+	Enabled *bool `json:"enabled,omitempty"`
+	// Schedule sets or clears the top-level cron schedule when present.
+	Schedule *string `json:"schedule,omitempty"`
 }
 
 // flowDeleted confirms a deletion.
 type flowDeleted struct {
-	// ID is the workflow that was deleted.
+	// ID is the flow that was deleted.
 	ID string `json:"id"`
-	// Deleted is true: the workflow and its run records are gone.
+	// Deleted is true: the flow, its durable schedule, and its run records are gone.
 	Deleted bool `json:"deleted"`
 }
 
-// flowObject identifies the target record bound to a gated workflow stage run.
+// flowObject identifies the target record bound to a gated flow stage run.
 type flowObject struct {
 	// Type is the record collection name (e.g. "opportunities").
 	Type string `json:"type"`
@@ -223,14 +252,16 @@ type flowObject struct {
 	ID string `json:"id"`
 }
 
-// flowRun starts one synchronous run: the workflow's graph executes here, in
-// Go, and the run's trace comes back in the response. When Idempotency-Key,
-// stage, or approval fields are supplied, execution is durably persisted before
+// flowRun starts one synchronous run: the flow's graph executes here, in Go,
+// and the run's trace comes back in the response. When Idempotency-Key, stage,
+// or approval fields are supplied, execution is durably persisted before
 // answering, with idempotent replay, single-stage uniqueness, and atomic
 // approval consumption.
 type flowRun struct {
-	// Workflow is the id of the workflow to run.
-	Workflow string `json:"workflow"`
+	// Flow is the id of the flow to run.
+	Flow string `json:"flow,omitempty"`
+	// Workflow is an alias for Flow.
+	Workflow string `json:"workflow,omitempty"`
 	// Input is the run's input value, handed to the graph's trigger node.
 	Input string `json:"input"`
 	// Session groups runs into one conversation; one is minted when absent and
@@ -241,8 +272,8 @@ type flowRun struct {
 	// OrgID optionally echoes the caller's org; tenant comes strictly from the
 	// validated principal and a mismatch is refused with 403.
 	OrgID string `json:"org_id,omitempty"`
-	// Stage names the durable workflow stage; at most one active or completed
-	// run is permitted per (org, workflow, stage).
+	// Stage names the durable flow stage; at most one active or completed
+	// run is permitted per (org, flow, stage).
 	Stage string `json:"stage,omitempty"`
 	// OpportunityID optionally links this run to a CRM opportunity for durable reconciliation.
 	OpportunityID string `json:"opportunity_id,omitempty"`
@@ -262,12 +293,48 @@ type flowRun struct {
 	FlowIdempotencyKey string `json:"flow_idempotency_key,omitempty"`
 }
 
-// flowRuns reads the recorded runs of one workflow — what ran, when, and each
+// flowTriggerRun triggers one run of the flow named by the URL path segment.
+type flowTriggerRun struct {
+	// Flow is the flow's id, taken from the path.
+	Flow string `json:"flow"`
+	// Input is the run's input value, handed to the graph's trigger node.
+	Input string `json:"input,omitempty"`
+	// Session groups runs into one conversation; one is minted when absent and
+	// returned in the response.
+	Session string `json:"session,omitempty"`
+	// Tweaks override node fields for this run only, verbatim.
+	Tweaks json.RawMessage `json:"tweaks,omitempty"`
+	// OrgID optionally echoes the caller's org; tenant comes strictly from the
+	// validated principal and a mismatch is refused with 403.
+	OrgID string `json:"org_id,omitempty"`
+	// Stage names the durable flow stage; at most one active or completed
+	// run is permitted per (org, flow, stage).
+	Stage string `json:"stage,omitempty"`
+	// OpportunityID optionally links this run to a CRM opportunity for durable reconciliation.
+	OpportunityID string `json:"opportunity_id,omitempty"`
+	// PersonID optionally links this run to a CRM person.
+	PersonID string `json:"person_id,omitempty"`
+	// Action names the exact authorized action when consuming a server approval.
+	Action string `json:"action,omitempty"`
+	// Object identifies the target record bound to the server approval.
+	Object *flowObject `json:"object,omitempty"`
+	// ApprovalID is the server-issued approval id to atomically consume before execution.
+	ApprovalID string `json:"approval_id,omitempty"`
+	// Approval is an alias for ApprovalID.
+	Approval string `json:"approval,omitempty"`
+	// IdempotencyKey optionally carries the stage-level idempotency key for reconciliation.
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	// FlowIdempotencyKey optionally carries the flow-step idempotency key for reconciliation.
+	FlowIdempotencyKey string `json:"flow_idempotency_key,omitempty"`
+}
+
+// flowRuns reads the recorded runs of one flow — what ran, when, and each
 // step's result.
 type flowRuns struct {
-	// Workflow is the id of the workflow whose run records to read. It rides
-	// the query string.
-	Workflow string `json:"workflow"`
+	// Flow is the id of the flow whose run records to read. It rides the query string.
+	Flow string `json:"flow,omitempty"`
+	// Workflow is an alias for Flow on the query string.
+	Workflow string `json:"workflow,omitempty"`
 	// OpportunityID optionally filters durable runs to one opportunity (exact match).
 	OpportunityID string `json:"opportunity_id,omitempty"`
 	// IdempotencyKey optionally filters durable runs to one exact idempotency key.
@@ -278,23 +345,27 @@ type flowRuns struct {
 
 // ── the ops ─────────────────────────────────────────────────────────────────
 
-// Status names the engine and reports whether the caller's org store is open.
-// Durable is measured by opening the store, never assumed.
+// Status names the engine and reports whether the caller's org store and shared
+// durable scheduler are open. Durable is measured by opening the store, never assumed.
 func (o ops) status(ctx context.Context, _ *flowNoInput) (*flowStatus, error) {
 	org, err := principal.Acting(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := &flowStatus{Engine: nativeEngineName, Schema: unifiedSchema}
+	out := &flowStatus{
+		Engine:    nativeEngineName,
+		Schema:    unifiedSchema,
+		Scheduler: flowTasksEngine() != nil,
+	}
 	if st, err := o.storeForOrg(org); err == nil && st != nil {
 		out.Durable = true
 	}
 	return out, nil
 }
 
-// Workflows lists the caller's workflows, newest first, paged. The store is the
-// org's own — the page can only ever hold the caller's workflows.
-func (o ops) workflows(ctx context.Context, in *flowWorkflows) (*flowWorkflowPage, error) {
+// Flows lists the caller's flows, newest first, paged. The store is the org's
+// own — the page can only ever hold the caller's flows.
+func (o ops) flows(ctx context.Context, in *flowWorkflows) (*flowWorkflowPage, error) {
 	org, err := principal.Acting(ctx)
 	if err != nil {
 		return nil, err
@@ -314,7 +385,7 @@ func (o ops) workflows(ctx context.Context, in *flowWorkflows) (*flowWorkflowPag
 	}
 	items, total, err := st.ListWorkflows(ctx, org, page, size)
 	if err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "flow: list workflows: %v", err)
+		return nil, zip.Errorf(http.StatusInternalServerError, "flow: list flows: %v", err)
 	}
 	if items == nil {
 		items = []flowWorkflow{}
@@ -322,13 +393,14 @@ func (o ops) workflows(ctx context.Context, in *flowWorkflows) (*flowWorkflowPag
 	return &flowWorkflowPage{Items: items, Total: total, Page: page, Size: size, Pages: (total + size - 1) / size}, nil
 }
 
-// WorkflowCreate creates a workflow in the caller's org. The org comes from the
-// validated principal — there is no field by which a caller could place a
-// workflow in another org. A graph, when given, must be a hanzo.flow/v1
-// document.
+// FlowCreate creates a flow in the caller's org. The org comes from the
+// validated principal — there is no field by which a caller could place a flow
+// in another org. A graph, when given, must be a hanzo.flow/v1 document. If
+// enabled (or carrying an enabled cron/schedule trigger node), its durable
+// hanzoai/tasks schedule is armed immediately.
 //
 // Example: {"name": "support-triage", "description": "route tickets"}
-func (o ops) workflowCreate(ctx context.Context, in *flowCreate) (*flowWorkflow, error) {
+func (o ops) flowCreate(ctx context.Context, in *flowCreate) (*flowWorkflow, error) {
 	org, err := principal.Acting(ctx)
 	if err != nil {
 		return nil, err
@@ -345,40 +417,68 @@ func (o ops) workflowCreate(ctx context.Context, in *flowCreate) (*flowWorkflow,
 	if err != nil {
 		return nil, err
 	}
-	st, err := o.store(org)
+	sched, err := checkFlowCron(in.Schedule)
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now().UnixMilli()
-	w := flowWorkflow{ID: mint.ID("wf"), Name: name, Description: in.Description, Data: data, CreatedAt: now, UpdatedAt: now}
+	w := flowWorkflow{
+		ID:          mint.ID("wf"),
+		Name:        name,
+		Description: in.Description,
+		Data:        data,
+		Schedule:    sched,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	_, autoEnable, err := extractFlowSchedule(w)
+	if err != nil {
+		return nil, err
+	}
+	if in.Enabled != nil {
+		w.Enabled = *in.Enabled
+	} else if autoEnable {
+		w.Enabled = true
+	}
+
+	st, err := o.store(org)
+	if err != nil {
+		return nil, err
+	}
 	if err := st.PutWorkflow(ctx, org, w); err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "flow: store workflow: %v", err)
+		return nil, zip.Errorf(http.StatusInternalServerError, "flow: store flow: %v", err)
+	}
+	if w.Enabled {
+		if err := syncFlowSchedule(flowTasksEngine(), org, w); err != nil {
+			return nil, zip.Errorf(http.StatusInternalServerError, "flow: arm schedule: %v", err)
+		}
 	}
 	return &w, nil
 }
 
-// Workflow reads one of the caller's workflows — the full record, graph
-// included. A workflow outside the caller's org answers 404, indistinguishable
-// from one that does not exist.
-func (o ops) workflow(ctx context.Context, in *flowRef) (*flowWorkflow, error) {
-	_, w, err := o.load(ctx, in.Workflow)
+// Flow reads one of the caller's flows — the full record, graph included. A
+// flow outside the caller's org answers 404, indistinguishable from one that
+// does not exist.
+func (o ops) flow(ctx context.Context, in *flowRef) (*flowWorkflow, error) {
+	_, w, err := o.load(ctx, in.Flow)
 	return w, err
 }
 
-// WorkflowUpdate patches one of the caller's workflows: name, description,
-// graph, or the locked flag — only the stated fields move. A locked workflow
+// FlowUpdate patches one of the caller's flows: name, description, graph,
+// locked, enabled, or schedule — only the stated fields move. A locked flow
 // refuses every edit but unlocking. Any change moves updated_at, so an
-// approval granted on the previous version no longer binds.
+// approval granted on the previous version no longer binds. Updating enabled,
+// schedule, or a trigger node synchronizes the durable hanzoai/tasks schedule.
 //
 // Example: {"description": "route tickets to the right queue"}
-func (o ops) workflowUpdate(ctx context.Context, in *flowUpdate) (*flowWorkflow, error) {
-	org, w, err := o.load(ctx, in.Workflow)
+func (o ops) flowUpdate(ctx context.Context, in *flowUpdate) (*flowWorkflow, error) {
+	org, w, err := o.load(ctx, in.Flow)
 	if err != nil {
 		return nil, err
 	}
-	edits := in.Name != nil || in.Description != nil || len(bytes.TrimSpace(in.Data)) > 0
+	edits := in.Name != nil || in.Description != nil || len(bytes.TrimSpace(in.Data)) > 0 || in.Enabled != nil || in.Schedule != nil
 	if w.Locked && edits && (in.Locked == nil || *in.Locked) {
-		return nil, zip.ErrConflict("workflow is locked")
+		return nil, zip.ErrConflict("flow is locked")
 	}
 	if !edits && in.Locked == nil {
 		return w, nil
@@ -403,21 +503,38 @@ func (o ops) workflowUpdate(ctx context.Context, in *flowUpdate) (*flowWorkflow,
 	if in.Locked != nil {
 		w.Locked = *in.Locked
 	}
+	if in.Schedule != nil {
+		sched, err := checkFlowCron(*in.Schedule)
+		if err != nil {
+			return nil, err
+		}
+		w.Schedule = sched
+	}
+	if in.Enabled != nil {
+		w.Enabled = *in.Enabled
+	}
+	if _, _, err := extractFlowSchedule(*w); err != nil {
+		return nil, err
+	}
 	w.UpdatedAt = time.Now().UnixMilli()
 	st, err := o.store(org)
 	if err != nil {
 		return nil, err
 	}
 	if err := st.UpdateWorkflow(ctx, org, *w); err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "flow: update workflow: %v", err)
+		return nil, zip.Errorf(http.StatusInternalServerError, "flow: update flow: %v", err)
+	}
+	if err := syncFlowSchedule(flowTasksEngine(), org, *w); err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "flow: sync schedule: %v", err)
 	}
 	return w, nil
 }
 
-// WorkflowDelete deletes one of the caller's workflows and its run records.
-// Ownership is verified first; a foreign id answers 404 and deletes nothing.
-func (o ops) workflowDelete(ctx context.Context, in *flowRef) (*flowDeleted, error) {
-	org, w, err := o.load(ctx, in.Workflow)
+// FlowDelete deletes one of the caller's flows, disarms any durable schedule,
+// and removes its run records. Ownership is verified first; a foreign id
+// answers 404 and deletes nothing.
+func (o ops) flowDelete(ctx context.Context, in *flowRef) (*flowDeleted, error) {
+	org, w, err := o.load(ctx, in.Flow)
 	if err != nil {
 		return nil, err
 	}
@@ -425,26 +542,102 @@ func (o ops) workflowDelete(ctx context.Context, in *flowRef) (*flowDeleted, err
 	if err != nil {
 		return nil, err
 	}
+	if derr := disarmFlowSchedule(flowTasksEngine(), org, w.ID); derr != nil {
+		o.s.Log.Warn("flow: disarm schedule on delete failed (continuing)", "org", org, "flow", w.ID, "err", derr)
+	}
 	if err := st.DeleteWorkflow(ctx, org, w.ID); err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "flow: delete workflow: %v", err)
+		return nil, zip.Errorf(http.StatusInternalServerError, "flow: delete flow: %v", err)
 	}
 	o.s.State.runs.delete(org, w.ID)
 	return &flowDeleted{ID: w.ID, Deleted: true}, nil
 }
 
-// Run executes one of the caller's workflows synchronously: the graph runs
-// here, in Go, and the response carries the run's session, every step's
-// status and the outputs. A step that fails reports its own error. Runs are
-// bounded by a five-minute ceiling.
+// FlowEnable enables one of the caller's flows and arms a durable hanzoai/tasks
+// schedule inside the caller's org shard whenever the flow carries a cron or
+// schedule trigger.
+func (o ops) flowEnable(ctx context.Context, in *flowRef) (*flowWorkflow, error) {
+	org, w, err := o.load(ctx, in.Flow)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err := extractFlowSchedule(*w); err != nil {
+		return nil, err
+	}
+	w.Enabled = true
+	w.UpdatedAt = time.Now().UnixMilli()
+	st, err := o.store(org)
+	if err != nil {
+		return nil, err
+	}
+	if err := st.UpdateWorkflow(ctx, org, *w); err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "flow: enable flow: %v", err)
+	}
+	if err := syncFlowSchedule(flowTasksEngine(), org, *w); err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "flow: arm schedule: %v", err)
+	}
+	return w, nil
+}
+
+// FlowDisable disables one of the caller's flows and disarms any durable
+// hanzoai/tasks schedule registered for it.
+func (o ops) flowDisable(ctx context.Context, in *flowRef) (*flowWorkflow, error) {
+	org, w, err := o.load(ctx, in.Flow)
+	if err != nil {
+		return nil, err
+	}
+	w.Enabled = false
+	w.UpdatedAt = time.Now().UnixMilli()
+	st, err := o.store(org)
+	if err != nil {
+		return nil, err
+	}
+	if err := st.UpdateWorkflow(ctx, org, *w); err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "flow: disable flow: %v", err)
+	}
+	if err := disarmFlowSchedule(flowTasksEngine(), org, w.ID); err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "flow: disarm schedule: %v", err)
+	}
+	return w, nil
+}
+
+// FlowRunByID executes the flow addressed by the URL path synchronously and
+// returns its trace. Supports the same durable idempotency, stage uniqueness,
+// and approval gates as POST /v1/flows/runs.
 //
-// Example: {"workflow": "wf_3f7a…", "input": "summarize today's tickets"}
+// Example: {"input": "summarize today's tickets"}
+func (o ops) flowRunByID(ctx context.Context, in *flowTriggerRun) (*flowResult, error) {
+	return o.runGatedOrDurable(ctx, &flowRun{
+		Flow:               in.Flow,
+		Workflow:           in.Flow,
+		Input:              in.Input,
+		Session:            in.Session,
+		Tweaks:             in.Tweaks,
+		OrgID:              in.OrgID,
+		Stage:              in.Stage,
+		OpportunityID:      in.OpportunityID,
+		PersonID:           in.PersonID,
+		Action:             in.Action,
+		Object:             in.Object,
+		ApprovalID:         in.ApprovalID,
+		Approval:           in.Approval,
+		IdempotencyKey:     in.IdempotencyKey,
+		FlowIdempotencyKey: in.FlowIdempotencyKey,
+	})
+}
+
+// Run executes one of the caller's flows synchronously: the graph runs here,
+// in Go, and the response carries the run's session, every step's status and
+// the outputs. A step that fails reports its own error. Runs are bounded by a
+// five-minute ceiling.
+//
+// Example: {"flow": "wf_3f7a…", "input": "summarize today's tickets"}
 func (o ops) run(ctx context.Context, in *flowRun) (*flowResult, error) {
 	return o.runGatedOrDurable(ctx, in)
 }
 
-// executeOwned runs an owned workflow's graph. The caller pays before the
-// graph runs, not after — a run the caller cannot afford must never reach the
-// steps that bill a model provider (billing.go).
+// executeOwned runs an owned flow's graph. The caller pays before the graph
+// runs, not after — a run the caller cannot afford must never reach the steps
+// that bill a model provider (billing.go).
 func (o ops) executeOwned(ctx context.Context, org, id string, raw json.RawMessage, in *flowRun) (*flowResult, error) {
 	g, ok, parseErr := parseUnifiedGraph(raw)
 	if !ok {
@@ -473,11 +666,12 @@ func (o ops) executeOwned(ctx context.Context, org, id string, raw json.RawMessa
 	return &flowResult{raw: encoded}, nil
 }
 
-// Runs reads one workflow's recorded runs: the durable stage and idempotent
-// runs from the org's store, then the recent traces held in memory. Ownership
-// is verified first — run records never cross the org boundary.
+// Runs reads one flow's recorded runs: the durable stage, scheduled, and
+// idempotent runs from the org's store, then the recent traces held in memory.
+// Ownership is verified first — run records never cross the org boundary.
 func (o ops) runs(ctx context.Context, in *flowRuns) (*flowResult, error) {
-	org, w, err := o.load(ctx, in.Workflow)
+	targetID := cmp.Or(strings.TrimSpace(in.Flow), strings.TrimSpace(in.Workflow))
+	org, w, err := o.load(ctx, targetID)
 	if err != nil {
 		return nil, err
 	}
@@ -522,7 +716,7 @@ func flowIdempotencyHeader(ctx context.Context) string {
 }
 
 // store opens the caller org's durable store. A deployment without a data
-// directory has no workflow plane, and says so.
+// directory has no flow plane, and says so.
 func (o ops) store(org string) (*flowStore, error) {
 	st, err := o.storeForOrg(org)
 	if err != nil {
@@ -531,9 +725,9 @@ func (o ops) store(org string) (*flowStore, error) {
 	return st, nil
 }
 
-// load is the ownership gate every per-workflow op passes through: validate
-// the id shape, then read the workflow from the caller's org store. A foreign
-// or unknown id is the SAME 404 — existence is not leaked.
+// load is the ownership gate every per-flow op passes through: validate the id
+// shape, then read the flow from the caller's org store. A foreign or unknown
+// id is the SAME 404 — existence is not leaked.
 func (o ops) load(ctx context.Context, id string) (string, *flowWorkflow, error) {
 	org, err := principal.Acting(ctx)
 	if err != nil {
@@ -541,7 +735,7 @@ func (o ops) load(ctx context.Context, id string) (string, *flowWorkflow, error)
 	}
 	id = strings.TrimSpace(id)
 	if !idRE.MatchString(id) {
-		return "", nil, zip.ErrBadRequest("workflow must be a workflow id (wf_…)")
+		return "", nil, zip.ErrBadRequest("flow must be a flow id (wf_…)")
 	}
 	st, err := o.store(org)
 	if err != nil {
@@ -549,17 +743,17 @@ func (o ops) load(ctx context.Context, id string) (string, *flowWorkflow, error)
 	}
 	w, ok, err := st.GetWorkflow(ctx, org, id)
 	if err != nil {
-		return "", nil, zip.Errorf(http.StatusInternalServerError, "flow: read workflow: %v", err)
+		return "", nil, zip.Errorf(http.StatusInternalServerError, "flow: read flow: %v", err)
 	}
 	if !ok {
-		return "", nil, zip.Errorf(http.StatusNotFound, "workflow not found")
+		return "", nil, zip.Errorf(http.StatusNotFound, "flow not found")
 	}
 	return org, &w, nil
 }
 
-// owned is load for the run path: it returns the validated id and the
-// workflow record as JSON, the bytes the approval digest and the executor both
-// read, so what was approved is exactly what runs.
+// owned is load for the run path: it returns the validated id and the flow
+// record as JSON, the bytes the approval digest and the executor both read, so
+// what was approved is exactly what runs.
 func (o ops) owned(ctx context.Context, id string) (string, json.RawMessage, error) {
 	_, w, err := o.load(ctx, id)
 	if err != nil {
@@ -567,7 +761,7 @@ func (o ops) owned(ctx context.Context, id string) (string, json.RawMessage, err
 	}
 	raw, err := json.Marshal(w)
 	if err != nil {
-		return "", nil, zip.Errorf(http.StatusInternalServerError, "flow: encode workflow")
+		return "", nil, zip.Errorf(http.StatusInternalServerError, "flow: encode flow")
 	}
 	return w.ID, raw, nil
 }

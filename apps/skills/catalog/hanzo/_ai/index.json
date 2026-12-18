@@ -9,7 +9,7 @@
     "method": "POST",
     "url": "https://api.hanzo.ai/v1/mcp"
   },
-  "skill_count": 41,
+  "skill_count": 42,
   "skills": [
     {
       "description": "Read ai account: Account.",
@@ -125,7 +125,7 @@
     },
     {
       "description": "Read ai limits: Reads the caller's plan usage: for each class of model the plan includes, the share used of the billing period and of its short window, who pays for the next request, and whether the caller is in limited mode and why; the share used of the session and the day; and",
-      "digest": "sha256:3837e2aed772b1681a384be93f0e63ca816dd1e4f678593c772636f1d71868c4",
+      "digest": "sha256:a6f34db6f4c2147504c5495d5fbe3ba3c5a981448c483b5957aaaa0430c07e4b",
       "name": "ai_limits",
       "service": "ai",
       "type": "skill-md",
@@ -170,6 +170,14 @@
       "service": "ai",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/ai_org/SKILL.md"
+    },
+    {
+      "description": "Read ai placement: Answers the org's placement policy: its mode, its own endpoints and its grants., Answers the org's placement receipts, newest first: each decision's mode, policy digest, workload, data class, model, targets and verdict, and what the call cost once it settled..",
+      "digest": "sha256:c0197b2bc56f0264bd046eb1541e5a3c4ff25e791fc9bc4631971cc73113617d",
+      "name": "ai_placement",
+      "service": "ai",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/ai_placement/SKILL.md"
     },
     {
       "description": "Read ai prometheus: Prometheus.",

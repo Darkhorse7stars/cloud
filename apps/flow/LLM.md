@@ -1,22 +1,26 @@
-# apps/flow — Hanzo Flow on /v1/flow
+# apps/flow — Hanzo Flow on /v1/flows
 
 Hanzo Flow is the visual AI workflow product. This package is all of it on the
-server: workflow storage, the graph engine, the approval gate, billing and the
-unified projection (OpenAPI, MCP tool, CLI command, SDK method — all from the
-eight typed ops). Nothing is relayed to another service.
+server: flow storage, the graph engine, durable hanzoai/tasks scheduling, the
+approval gate, billing and the unified projection (OpenAPI, MCP tool, CLI
+command, SDK method — all from the eleven typed ops). Nothing is relayed to
+another service.
 
-## The served slice (8 typed ops, 0 untyped)
+## The served slice (11 typed ops, 0 untyped)
 
 | op | what it does |
 |---|---|
-| GET /v1/flow/status | engine + schema, and whether the org's store opened |
-| GET /v1/flow/workflows | one page of the org's workflows, newest first |
-| POST /v1/flow/workflows | mint `wf_…`, store name/description/graph |
-| GET /v1/flow/workflows/{id} | the record, graph included |
-| PATCH /v1/flow/workflows/{id} | name, description, graph, locked; moves `updated_at` |
-| DELETE /v1/flow/workflows/{id} | the workflow, its runs and its idempotency claims |
-| POST /v1/flow/runs | run the graph in dag.go; protected runs through gate.go |
-| GET /v1/flow/runs?workflow= | durable ledger rows + the recent in-memory traces |
+| GET /v1/flows/status | engine + schema, whether the org's store and shared scheduler opened |
+| GET /v1/flows | one page of the org's flows, newest first |
+| POST /v1/flows | mint `wf_…`, store name/description/graph/enabled/schedule; arm if enabled |
+| GET /v1/flows/{flow} | the record, graph included |
+| PATCH /v1/flows/{flow} | name, description, graph, locked, enabled, schedule; moves `updated_at` & syncs schedule |
+| DELETE /v1/flows/{flow} | disarm durable schedule and delete the flow, its runs and its idempotency claims |
+| POST /v1/flows/{flow}/enable | enable flow and arm durable hanzoai/tasks schedule if a schedule trigger is present |
+| POST /v1/flows/{flow}/disable | disable flow and disarm any durable hanzoai/tasks schedule |
+| POST /v1/flows/{flow}/run | run the addressed flow's graph synchronously; protected runs through gate.go |
+| POST /v1/flows/runs | run the graph in dag.go; protected runs through gate.go |
+| GET /v1/flows/runs?flow= | durable ledger rows + the recent in-memory traces |
 
 A workflow's `data` must be a `hanzo.flow/v1` document (`checkGraph`); any other
 schema is a 400 at save time. Shape beyond the schema — cycles, node and edge

@@ -28,8 +28,8 @@
       "url": "/.well-known/agent-skills/esign_health/SKILL.md"
     },
     {
-      "description": "Read esign o: Opens a document you were asked to sign, using your signing link..",
-      "digest": "sha256:e0e502cb36cac34ad2f266b7559c57028c0f1c80b809a34999008b591ce6021a",
+      "description": "Read esign o: Opens a document you were asked to sign, using your signing link., Returns the sealed PDF to a signer, once the document is complete..",
+      "digest": "sha256:f68396ef70232b749aa1bb015f8d412baad444343b6a6f51a12adf8ce611429e",
       "name": "esign_o",
       "service": "esign",
       "type": "skill-md",

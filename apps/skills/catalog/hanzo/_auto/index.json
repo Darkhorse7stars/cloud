@@ -9,7 +9,7 @@
     "method": "POST",
     "url": "https://api.hanzo.ai/v1/mcp"
   },
-  "skill_count": 7,
+  "skill_count": 9,
   "skills": [
     {
       "description": "Read auto automations: Returns your automations — another member's are never listed., Returns one automation., Returns one automation's runs, newest first, to the person it runs as..",
@@ -34,6 +34,22 @@
       "service": "auto",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/auto_flows/SKILL.md"
+    },
+    {
+      "description": "Read auto home: Returns the continuously synthesized Home Pulse summary: real Needs You / Working / Completed counters, prioritized Inbox attention cards, and Activity / Briefing / Schedule summaries scoped to the authenticated principal's authorized organizations and workspace..",
+      "digest": "sha256:356777f3a1b07ecf0912bc7b7e387586eba7b5cd1630f1f1edbbee17645dcbd9",
+      "name": "auto_home",
+      "service": "auto",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/auto_home/SKILL.md"
+    },
+    {
+      "description": "Read auto inbox: Lists prioritized Inbox attention cards (decision, todo, read) scoped to the authenticated principal's authorized organizations., Reads the durable pause/resume continuation state for a task within the caller's acting organization., Reads one Inbox card by ID wit",
+      "digest": "sha256:835399a6cd9479f7c2aaf693f341d89b2da826a9d347c7dc979ab74b3bef0c8c",
+      "name": "auto_inbox",
+      "service": "auto",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/auto_inbox/SKILL.md"
     },
     {
       "description": "Read auto jobs: Lists everything of yours that runs without you watching, across every product: each run of your automations and workflows, and every Studio render, long video or other background run a product recorded for you., Reads one of your jobs..",

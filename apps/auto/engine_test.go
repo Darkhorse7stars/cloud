@@ -222,3 +222,52 @@ func TestHTTPRequestHappyPath(t *testing.T) {
 		t.Fatalf("body want ok, got %v", m["body"])
 	}
 }
+
+// TestResumeEnabledSchedulesReRegistersOrphanedSchedules proves that an ENABLED
+// scheduled flow stored in automations_flows whose schedule is missing from the
+// active embedded hanzoai/tasks engine (e.g. after migrating from tasks-auto to
+// the shared tasks-workflow engine) is re-registered idempotently at startup.
+func TestResumeEnabledSchedulesReRegistersOrphanedSchedules(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	app := newApp(t)
+	engineFor(ctx, t, "acme")
+
+	a := decode[Automation](t, askAs(t, app, http.MethodPost, "/v1/auto/automations", "acme", "alice", map[string]any{
+		"name":         "Morning digest",
+		"instructions": "Summarize overnight activity.",
+		"schedule":     map[string]any{"kind": "cron", "cron": "*/10 * * * *", "tz": "UTC"},
+	}))
+	schedID := "flow-" + a.ID
+
+	cli, err := engineClient("acme")
+	if err != nil {
+		t.Fatalf("engineClient: %v", err)
+	}
+	if _, err := cli.DescribeSchedule(ctx, schedID); err != nil {
+		t.Fatalf("schedule %s not armed on create: %v", schedID, err)
+	}
+
+	// Simulate an engine migration: swap in a brand-new empty tasks engine while
+	// automations_flows still marks the flow ENABLED.
+	cli = engineFor(ctx, t, "acme")
+	if _, err := cli.DescribeSchedule(ctx, schedID); err == nil {
+		t.Fatalf("expected schedule %s to be absent in fresh engine before recovery", schedID)
+	}
+
+	// First recovery pass MUST re-arm the orphaned schedule.
+	armed, existing, failed := resumeEnabledSchedules(ctx, mounted)
+	if armed != 1 || existing != 0 || failed != 0 {
+		t.Fatalf("first resumeEnabledSchedules = (armed=%d, existing=%d, failed=%d), want (1, 0, 0)", armed, existing, failed)
+	}
+	if _, err := cli.DescribeSchedule(ctx, schedID); err != nil {
+		t.Fatalf("recovered schedule %s missing from engine: %v", schedID, err)
+	}
+
+	// Second recovery pass MUST be idempotent (preserve existing schedule without re-creating).
+	armed, existing, failed = resumeEnabledSchedules(ctx, mounted)
+	if armed != 0 || existing != 1 || failed != 0 {
+		t.Fatalf("second resumeEnabledSchedules = (armed=%d, existing=%d, failed=%d), want (0, 1, 0)", armed, existing, failed)
+	}
+}

@@ -37,7 +37,7 @@
     },
     {
       "name": "ai",
-      "skill_count": 41,
+      "skill_count": 42,
       "url": "/.well-known/agent-skills/_ai/index.json"
     },
     {
@@ -67,7 +67,7 @@
     },
     {
       "name": "auto",
-      "skill_count": 7,
+      "skill_count": 9,
       "url": "/.well-known/agent-skills/_auto/index.json"
     },
     {
@@ -112,7 +112,7 @@
     },
     {
       "name": "captable",
-      "skill_count": 11,
+      "skill_count": 12,
       "url": "/.well-known/agent-skills/_captable/index.json"
     },
     {
@@ -127,7 +127,7 @@
     },
     {
       "name": "ci",
-      "skill_count": 1,
+      "skill_count": 7,
       "url": "/.well-known/agent-skills/_ci/index.json"
     },
     {
@@ -177,7 +177,7 @@
     },
     {
       "name": "dataroom",
-      "skill_count": 7,
+      "skill_count": 8,
       "url": "/.well-known/agent-skills/_dataroom/index.json"
     },
     {
@@ -219,6 +219,11 @@
       "name": "domain",
       "skill_count": 4,
       "url": "/.well-known/agent-skills/_domain/index.json"
+    },
+    {
+      "name": "edge",
+      "skill_count": 2,
+      "url": "/.well-known/agent-skills/_edge/index.json"
     },
     {
       "name": "email",
@@ -281,9 +286,9 @@
       "url": "/.well-known/agent-skills/_flag/index.json"
     },
     {
-      "name": "flow",
+      "name": "flows",
       "skill_count": 3,
-      "url": "/.well-known/agent-skills/_flow/index.json"
+      "url": "/.well-known/agent-skills/_flows/index.json"
     },
     {
       "name": "form",
@@ -432,7 +437,7 @@
     },
     {
       "name": "o11y",
-      "skill_count": 71,
+      "skill_count": 72,
       "url": "/.well-known/agent-skills/_o11y/index.json"
     },
     {
@@ -696,7 +701,7 @@
       "url": "/.well-known/agent-skills/_x402/index.json"
     }
   ],
-  "skill_count": 780,
+  "skill_count": 794,
   "skills": [
     {
       "description": "Read account appearance: Returns the signed-in caller's own appearance preference — text size, density and accent — read from their IAM account so it is the same on every device and every Lux surface..",
@@ -1015,7 +1020,7 @@
     },
     {
       "description": "Read ai limits: Reads the caller's plan usage: for each class of model the plan includes, the share used of the billing period and of its short window, who pays for the next request, and whether the caller is in limited mode and why; the share used of the session and the day; and",
-      "digest": "sha256:28ab37a3e8c4fb6002ac92a7d9fdc3bb1f755ac0ae9109197051f0d17b415e6f",
+      "digest": "sha256:6f496b3d809da3ced66ae1b5284370c312c955a3095aa6a5d1eab79c19a566be",
       "name": "ai_limits",
       "service": "ai",
       "type": "skill-md",
@@ -1060,6 +1065,14 @@
       "service": "ai",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/ai_org/SKILL.md"
+    },
+    {
+      "description": "Read ai placement: Answers the org's placement policy: its mode, its own endpoints and its grants., Answers the org's placement receipts, newest first: each decision's mode, policy digest, workload, data class, model, targets and verdict, and what the call cost once it settled..",
+      "digest": "sha256:17392d41c777780cd8892a7004c694712c675b5c605cbfa23a744718465317d8",
+      "name": "ai_placement",
+      "service": "ai",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/ai_placement/SKILL.md"
     },
     {
       "description": "Read ai prometheus: Prometheus.",
@@ -1342,6 +1355,22 @@
       "url": "/.well-known/agent-skills/auto_flows/SKILL.md"
     },
     {
+      "description": "Read auto home: Returns the continuously synthesized Home Pulse summary: real Needs You / Working / Completed counters, prioritized Inbox attention cards, and Activity / Briefing / Schedule summaries scoped to the authenticated principal's authorized organizations and workspace..",
+      "digest": "sha256:a66fcdcc86efffad0b6564396db75d1c99772031839af91048bb4739d358b1f0",
+      "name": "auto_home",
+      "service": "auto",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/auto_home/SKILL.md"
+    },
+    {
+      "description": "Read auto inbox: Lists prioritized Inbox attention cards (decision, todo, read) scoped to the authenticated principal's authorized organizations., Reads the durable pause/resume continuation state for a task within the caller's acting organization., Reads one Inbox card by ID wit",
+      "digest": "sha256:9388133abfb33b8343c082c48a9eec6f4a1977427a52cf7f18df382f8b299fc3",
+      "name": "auto_inbox",
+      "service": "auto",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/auto_inbox/SKILL.md"
+    },
+    {
       "description": "Read auto jobs: Lists everything of yours that runs without you watching, across every product: each run of your automations and workflows, and every Studio render, long video or other background run a product recorded for you., Reads one of your jobs..",
       "digest": "sha256:ec2d3d8364b6b20d8e3ae3bdea843f8a8fc8d2d620481b2b1019753b376cfc59",
       "name": "auto_jobs",
@@ -1466,7 +1495,7 @@
     },
     {
       "description": "Read billing balance: Answers the spendable prepaid balance of the wallet this caller bills from — the same wallet the AI prepaid gate reads before admitting a paid request, the edge meter debits, and a top-up or admin grant credits..",
-      "digest": "sha256:cabc4b6d5f9c2780f17967aed529a23e9b5d77432500206f4376df749d28216c",
+      "digest": "sha256:00e55edf42943c4c33194c69807315fee571901508acbb74ed25b610015145ef",
       "name": "billing_balance",
       "service": "billing",
       "type": "skill-md",
@@ -1505,8 +1534,8 @@
       "url": "/.well-known/agent-skills/billing_credits/SKILL.md"
     },
     {
-      "description": "Read billing crypto: Reads one of the caller's own deposit intents back — pending, confirming, or succeeded., Answers the terms to sign a USDC top-up against, for an agent or a person paying from a wallet: the treasury to pay, the networks and USDC contracts, the EIP-712 domain a",
-      "digest": "sha256:3b445a278e6e9fc9aa4afbe128471e1418d11968b99bee0af022de81446551ce",
+      "description": "Read billing crypto: Reads one of the caller's own deposit intents back — pending, confirming, or succeeded., Lists the caller's recent crypto deposit intents, newest first., Answers the terms to sign a USDC top-up against, for an agent or a person paying from a wallet: the treas",
+      "digest": "sha256:7650ba3e6076ca0f93a2c4f431e46dfc38fcc8b10654f661a80bd9459b851acb",
       "name": "billing_crypto",
       "service": "billing",
       "type": "skill-md",
@@ -1522,7 +1551,7 @@
     },
     {
       "description": "Read billing invoices: Lists the caller's invoices, newest first, with the count beside them., Is the order invoice a link shows, read on the brand of the host it is asked on: a link read on another brand's host is a miss., Is the order invoice a link shows, as a PDF to print or ",
-      "digest": "sha256:fcbed0ff7f1b308e0e873e62f924de46bb3bda59a5fb5cba8211d0c95a7b6146",
+      "digest": "sha256:0af95f5fe5b4ebb24d1a966de85afd717fa47a91b37822ca39ca1841cfecb465",
       "name": "billing_invoices",
       "service": "billing",
       "type": "skill-md",
@@ -1818,6 +1847,14 @@
       "url": "/.well-known/agent-skills/captable_investments/SKILL.md"
     },
     {
+      "description": "Read captable ledger: Returns the caller org's ledger: the chronological, append-only record of what happened to its securities, oldest first..",
+      "digest": "sha256:fc7295cfcde5d78446c818cf49bc613ba70987b4ee89c3c12ab36a177ba5393d",
+      "name": "captable_ledger",
+      "service": "captable",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/captable_ledger/SKILL.md"
+    },
+    {
       "description": "Read captable options: Returns the caller org's option grants, newest first..",
       "digest": "sha256:efe5d4b5f226634ea497fb8c78bf20a6c8e6b3c358ef49b4c5ad509970717120",
       "name": "captable_options",
@@ -1834,8 +1871,8 @@
       "url": "/.well-known/agent-skills/captable_plans/SKILL.md"
     },
     {
-      "description": "Read captable rounds: Returns the caller org's fundraising rounds, newest first., Returns one of the caller org's fundraising rounds together with every investment written into it, oldest first..",
-      "digest": "sha256:f40a154b8b0840a12820512eac91c7d09693983f81008040b507253afcc1fdd1",
+      "description": "Read captable rounds: Returns the caller org's fundraising rounds, newest first., Returns one of the caller org's fundraising rounds together with every investment written into it, oldest first, and — for a priced round — what the company's SAFEs and notes would convert into at i",
+      "digest": "sha256:f67b25fd603ebb645108c5485327d65ee59676af1dd7ecbd8960fa73b3242d5d",
       "name": "captable_rounds",
       "service": "captable",
       "type": "skill-md",
@@ -1917,8 +1954,56 @@
       "url": "/.well-known/agent-skills/channel_providers/SKILL.md"
     },
     {
-      "description": "Read ci runs: Lists recent builds: the repo, the branch, the commit and how each run ended, newest first..",
-      "digest": "sha256:2940965a2b77901b29bd2f0f5b8dfd58ace5b48cc2d336aea1b5580fa2e7ac3f",
+      "description": "Read ci dependencies: Lists declared CI dependencies for the caller's organization, optionally narrowed to a single upstream repository..",
+      "digest": "sha256:297c8a68635a1cb45c2b16b199622003f65f0623b5405cb173311abbfb967aee",
+      "name": "ci_dependencies",
+      "service": "ci",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/ci_dependencies/SKILL.md"
+    },
+    {
+      "description": "Read ci events: Returns persisted durable ci.run.completed events and their delivery receipts for the caller's organization..",
+      "digest": "sha256:4ade0a2bcb00a4a17622f06078b1a8d4dd3e8939e6206676935b44e35dbb9182",
+      "name": "ci_events",
+      "service": "ci",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/ci_events/SKILL.md"
+    },
+    {
+      "description": "Read ci ledger: Evaluates where one commit stands across all six Genesis states (source_merged, manual_qualification, native_ci_qualified, release_authorization, deployed, live_acceptance_verified) from authoritative Forge, CI run, and attestation evidence..",
+      "digest": "sha256:a63b2e751b98c923fbccff44503bf436754d7e413cdc4741d8898d65768fd9d2",
+      "name": "ci_ledger",
+      "service": "ci",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/ci_ledger/SKILL.md"
+    },
+    {
+      "description": "Read ci provenance: Resolves an immutable image digest to the source commit recorded by refs/tags/smoked/sha256-<hex> on the Forge, the latest CI runs that qualified that commit, and any verified deployments of that digest..",
+      "digest": "sha256:c347bd0e0c68e0affca1676f263e08e6a2a9a5ab72d89cebee032285739acdb0",
+      "name": "ci_provenance",
+      "service": "ci",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/ci_provenance/SKILL.md"
+    },
+    {
+      "description": "Read ci releases: Returns deployment and rollback state linked to CI builds by delegating to apps/deploy over the canonical ZAP peer plane..",
+      "digest": "sha256:3ae504f8552d867b8540a79aea989173e707d901065f3a7edd7aa61eeb33e46a",
+      "name": "ci_releases",
+      "service": "ci",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/ci_releases/SKILL.md"
+    },
+    {
+      "description": "Read ci runners: Returns live runner inventory, labels, online/busy status, and capacity directly from the Forge..",
+      "digest": "sha256:74fedf465600d9b4c88f23ee9e93304300af424cbef45c7511f63bdb6de6da31",
+      "name": "ci_runners",
+      "service": "ci",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/ci_runners/SKILL.md"
+    },
+    {
+      "description": "Read ci runs: Lists recent builds across the caller's authorized namespaces, newest first, with optional org, repo, ref, sha, status, conclusion, and limit filters., Returns detailed metadata, timing, verdict, and matrix jobs for one CI run., Returns Forge run artifacts plus comm",
+      "digest": "sha256:07043cd3e998b96485fb5de0cee42e0c99112321310976a3823428c3c5ce68b2",
       "name": "ci_runs",
       "service": "ci",
       "type": "skill-md",
@@ -2278,8 +2363,8 @@
       "url": "/.well-known/agent-skills/commerce_stocklocation/SKILL.md"
     },
     {
-      "description": "Read commerce store: List your org's storefronts as a page, Whether a store is entitled to trade, and why, List the storefront's product collections.",
-      "digest": "sha256:8d92a4a575fc9cfffdb2968e8bcadaa8a5602ba8e835282593402dc37de42ac1",
+      "description": "Read commerce store: List your org's storefronts as a page, Whether a store is entitled to trade, and why, Fetch the caller's storefront cart with its line items, shipping, payment collection, and totals..",
+      "digest": "sha256:82b30fd0de8846464fb27b7f9b0f02ad16303bb1a01f0e48d4926a5df82c20c0",
       "name": "commerce_store",
       "service": "commerce",
       "type": "skill-md",
@@ -2644,8 +2729,16 @@
       "url": "/.well-known/agent-skills/dataroom_analytics/SKILL.md"
     },
     {
+      "description": "Read dataroom audit: Reads the caller org's audit trail, newest first: every action the owner took (rooms, documents, share links, Drive links and syncs, trust-centre decisions) and everything done through a share link — each session opened, each page read, each document opened o",
+      "digest": "sha256:7e342a7de9dd41178d9c486a964fa46fd4cfd5adf70536374f5e6b8abc0a2b46",
+      "name": "dataroom_audit",
+      "service": "dataroom",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/dataroom_audit/SKILL.md"
+    },
+    {
       "description": "Read dataroom datarooms: Returns every data room in the caller org's own store, newest first, with its short public id, name, description and timestamps., Reads one of the caller org's data rooms together with every document in it, each carrying its membership id and order index.",
-      "digest": "sha256:5aa18698154a6ca0c0c2e299f86469f3896aac0e49147c5648ee7c1a20226e7e",
+      "digest": "sha256:0805c6e4fbef6588a4f9b7ba50731c5f0a5b1d4e24566579b0f7b26dbcb055a4",
       "name": "dataroom_datarooms",
       "service": "dataroom",
       "type": "skill-md",
@@ -2912,6 +3005,22 @@
       "url": "/.well-known/agent-skills/domain_search/SKILL.md"
     },
     {
+      "description": "Read edge providers: Lists registered Lux Edge provider adapters and reports which ones have KMS credentials connected for the caller's org..",
+      "digest": "sha256:47cd7e9fd8b9c70096f9c4a1748b06c0bd2032eadc10478b93551ac2902f1dc8",
+      "name": "edge_providers",
+      "service": "edge",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/edge_providers/SKILL.md"
+    },
+    {
+      "description": "Read edge zones: Lists the edge zones visible to the org's configured edge provider., Reads one edge zone from the org's configured edge provider., Reads traffic and cache analytics for an edge zone..",
+      "digest": "sha256:b92befa7c19442d561b3e868231397b27703bd2ccb087271be82366e5c4fe866",
+      "name": "edge_zones",
+      "service": "edge",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/edge_zones/SKILL.md"
+    },
+    {
       "description": "Read email email: Reads a page of the org's ledger, newest first: every message sent through POST /v1/email, and every message SES or SendGrid told of by its events, sent from anywhere on the org's account., Reads one message of the org's ledger, sent through this API or told of ",
       "digest": "sha256:309a5a30c3ed3dda14e85b6b27c4389f6563b830b5b12bab5c1de86503acceec",
       "name": "email_email",
@@ -3016,8 +3125,8 @@
       "url": "/.well-known/agent-skills/esign_health/SKILL.md"
     },
     {
-      "description": "Read esign o: Opens a document you were asked to sign, using your signing link..",
-      "digest": "sha256:e0e502cb36cac34ad2f266b7559c57028c0f1c80b809a34999008b591ce6021a",
+      "description": "Read esign o: Opens a document you were asked to sign, using your signing link., Returns the sealed PDF to a signer, once the document is complete..",
+      "digest": "sha256:f68396ef70232b749aa1bb015f8d412baad444343b6a6f51a12adf8ce611429e",
       "name": "esign_o",
       "service": "esign",
       "type": "skill-md",
@@ -3385,28 +3494,28 @@
       "url": "/.well-known/agent-skills/flag_platform/SKILL.md"
     },
     {
-      "description": "Read flow runs: Reads one workflow's recorded runs: every component build with its result, keyed by component..",
-      "digest": "sha256:5b9a7373854ebc621980e8d2f02ecda65ae3b2b2aa29b7bf21a677971b546f03",
-      "name": "flow_runs",
-      "service": "flow",
+      "description": "Read flows flows: Lists the caller's flows, newest first, paged., Reads one of the caller's flows — the full record, graph included..",
+      "digest": "sha256:6bba40d8ba9169a64e6df4b0c1d4c8c060cdfadfd1f662ece2181d20171c8361",
+      "name": "flows_flows",
+      "service": "flows",
       "type": "skill-md",
-      "url": "/.well-known/agent-skills/flow_runs/SKILL.md"
+      "url": "/.well-known/agent-skills/flows_flows/SKILL.md"
     },
     {
-      "description": "Read flow status: Reports whether the flow service is reachable and which version it runs..",
-      "digest": "sha256:25105f87f809967ca30a172f27ec32897f5f52ef8bbcc7b1098ac7fbb14a02ff",
-      "name": "flow_status",
-      "service": "flow",
+      "description": "Read flows runs: Reads one flow's recorded runs: the durable stage, scheduled, and idempotent runs from the org's store, then the recent traces held in memory..",
+      "digest": "sha256:4c50fd9693d51f0152f104243075cb8053a6825d577cbd74867c66f526ddb148",
+      "name": "flows_runs",
+      "service": "flows",
       "type": "skill-md",
-      "url": "/.well-known/agent-skills/flow_status/SKILL.md"
+      "url": "/.well-known/agent-skills/flows_runs/SKILL.md"
     },
     {
-      "description": "Read flow workflows: Lists the caller's workflows, paged., Reads one of the caller's workflows — the full record, graph included..",
-      "digest": "sha256:999a529397a629ef6d544d9ae45e62169f320056b4c72ee791ac1966e0c9447f",
-      "name": "flow_workflows",
-      "service": "flow",
+      "description": "Read flows status: Names the engine and reports whether the caller's org store and shared durable scheduler are open..",
+      "digest": "sha256:012c0d6fc62f55997fdde671a5a5a697eb6c2d063d5a0055d3e63364784c275b",
+      "name": "flows_status",
+      "service": "flows",
       "type": "skill-md",
-      "url": "/.well-known/agent-skills/flow_workflows/SKILL.md"
+      "url": "/.well-known/agent-skills/flows_status/SKILL.md"
     },
     {
       "description": "Read form forms: Lists the caller org's forms, newest first, a page at a time; search keeps the forms whose title holds it and tag the ones carrying it., Reads one form of the caller's org, by its id or its slug., Exports a form's responses as JSON or CSV, a page of up to 5000 at",
@@ -4226,7 +4335,7 @@
     },
     {
       "description": "Read leaderboard bounty: Returns the ranked bug hunters and bounty contributors, and the recent bug and bounty awards..",
-      "digest": "sha256:49c6de19e56f8bfcbd5de6a8297efa48df7f4a928a9ea8953e01e7b6459560d7",
+      "digest": "sha256:db2f41f85fb85b6b566ffce22711f229c320031aaa50ecb68475508be4e7239c",
       "name": "leaderboard_bounty",
       "service": "leaderboard",
       "type": "skill-md",
@@ -4842,6 +4951,14 @@
       "service": "o11y",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/o11y_hosts/SKILL.md"
+    },
+    {
+      "description": "Read o11y incidents: Returns active and recently resolved aggregated observability incidents grouped by unique failure fingerprint and correlated by dependency..",
+      "digest": "sha256:becd93861bb9960cf4ef7bb1c51718c5a377a864cc39556c053f2a38ccf0a25f",
+      "name": "o11y_incidents",
+      "service": "o11y",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/o11y_incidents/SKILL.md"
     },
     {
       "description": "Read o11y infra monitoring: Reports whether the metrics and attributes an infra-monitoring section needs are being received — for each collector receiver or processor involved, what is present and what is missing, with a user-facing message and a docs link per missing piece..",
@@ -5552,7 +5669,7 @@
     },
     {
       "description": "Read project project: Returns every project your org owns., Returns one project of yours by slug — its settings, its live URL and the deployment currently serving it..",
-      "digest": "sha256:01026a4f5a62852a9b17a2bc2d2f14a656b08f33f0b48efc71c4497ceb8ba784",
+      "digest": "sha256:be9d453f2cc0e9d5a344c801145afb6eb82ced358783589ddf32771a56cfa8d8",
       "name": "project_project",
       "service": "project",
       "type": "skill-md",

@@ -18,7 +18,7 @@ Bearer JWT issued by Zoo IAM (OIDC issuer `https://zoolabs.id`). Send it as `Aut
 
 ## Response
 
-- `/v1/billing/balance` → `billing.commerceBalance` object with fields: `account`, `available`, `balance`, `cash`, `credit`, `creditLimit`, `due`, `holds`, `line`, `prepaid`.
+- `/v1/billing/balance` → `billing.commerceBalance` object with fields: `account`, `available`, `balance`, `balanceUsd`, `cash`, `cashUsd`, `credit`, `creditLimit`, `creditUsd`, `due`, `holds`, `line`.
 
 ## Example
 

@@ -9,7 +9,7 @@
     "method": "POST",
     "url": "https://api.lux.network/v1/mcp"
   },
-  "skill_count": 71,
+  "skill_count": 72,
   "skills": [
     {
       "description": "Read o11y alerts: Returns the org's current alerts., Reports whether the alert path's heartbeat is still arriving: the dead-man's switch for paging., Replay the alert records this process took.",
@@ -194,6 +194,14 @@
       "service": "o11y",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/o11y_hosts/SKILL.md"
+    },
+    {
+      "description": "Read o11y incidents: Returns active and recently resolved aggregated observability incidents grouped by unique failure fingerprint and correlated by dependency..",
+      "digest": "sha256:becd93861bb9960cf4ef7bb1c51718c5a377a864cc39556c053f2a38ccf0a25f",
+      "name": "o11y_incidents",
+      "service": "o11y",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/o11y_incidents/SKILL.md"
     },
     {
       "description": "Read o11y infra monitoring: Reports whether the metrics and attributes an infra-monitoring section needs are being received — for each collector receiver or processor involved, what is present and what is missing, with a user-facing message and a docs link per missing piece..",

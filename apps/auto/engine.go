@@ -301,6 +301,15 @@ func orgEngineClient(org string) (tasksclient.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("auto: dial engine: %w", err)
 	}
+	// Ensure the org's namespace exists on the shared embedded engine (which only
+	// bootstraps "default" at startup) before starting the worker or schedules.
+	regCtx, regCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	regErr := cli.RegisterNamespace(regCtx, &tasksclient.RegisterNamespaceRequest{Name: org})
+	regCancel()
+	if regErr != nil && !strings.Contains(strings.ToLower(regErr.Error()), "exist") {
+		cli.Close()
+		return nil, fmt.Errorf("auto: register namespace %q: %w", org, regErr)
+	}
 	w := tasksworker.New(cli, taskQueue, tasksworker.Options{})
 	w.RegisterWorkflow(FlowRunWorkflow)
 	w.RegisterActivity(ExecuteStepActivity)
@@ -323,12 +332,12 @@ func orgEngineClient(org string) (tasksclient.Client, error) {
 }
 
 // resumeWorkers starts the engine worker of every org the engine may call on
-// before anyone asks: one with an armed trigger, or a run still going. A worker is
-// otherwise started by the first request that touches its org's engine, so after
-// a restart a schedule fired into a namespace nobody polled, and its tick — or a
-// Dev run's wait — sat until someone happened to open the page. It waits for the
-// engine, which the process installs after Use (cloud serve.go
-// installDurableIngest), and stops with the app.
+// before anyone asks — one with an armed trigger, or a run still going — and
+// idempotently re-registers every ENABLED scheduled flow from automations_flows
+// into the active embedded hanzoai/tasks engine so zero schedules are ever
+// stranded across restarts or engine migrations. It waits for the engine, which
+// the process installs after Use (cloud serve.go installDurableIngest), and
+// stops with the app.
 func resumeWorkers(ctx context.Context, s *cloud.Service[state]) {
 	if cloud.WaitEmbeddedTasks(ctx) == nil {
 		return
@@ -343,7 +352,50 @@ func resumeWorkers(ctx context.Context, s *cloud.Service[state]) {
 			s.Log.Error("auto: an org's worker did not start; its schedules wait for a request", "org", org, "err", err)
 		}
 	}
-	s.Log.Info("auto: workers resumed", "orgs", len(orgs))
+	armed, existing, failed := resumeEnabledSchedules(ctx, s)
+	s.Log.Info("auto: workers resumed", "orgs", len(orgs), "schedules_armed", armed, "schedules_existing", existing, "schedules_failed", failed)
+}
+
+// resumeEnabledSchedules scans automations_flows for every ENABLED polling flow
+// and ensures its durable schedule ("flow-"+id) exists in the active embedded
+// tasks engine. Already-registered unchanged schedules are left untouched so
+// their fire anchor and history are preserved.
+func resumeEnabledSchedules(ctx context.Context, s *cloud.Service[state]) (armed, existing, failed int) {
+	if s == nil || s.State.store == nil {
+		return 0, 0, 0
+	}
+	flows, err := s.State.store.EnabledFlows(ctx)
+	if err != nil {
+		s.Log.Error("auto: enabled flows could not be read for schedule recovery", "err", err)
+		return 0, 0, 1
+	}
+	for _, f := range flows {
+		if ctx.Err() != nil {
+			break
+		}
+		v, verr := runVersion(s, ctx, f.Org, f)
+		cron, polling := pollingCron(v, verr)
+		if !polling {
+			continue
+		}
+		if err := checkCron(cron); err != nil {
+			s.Log.Warn("auto: skipping invalid cron during schedule recovery", "org", f.Org, "flow", f.ID, "cron", cron, "err", err)
+			failed++
+			continue
+		}
+		created, err := ensureSchedule(ctx, f.Org, "flow-"+f.ID, cron, runInput(f.Org, f, v, "sched-"+f.ID))
+		if err != nil {
+			s.Log.Warn("auto: schedule recovery failed", "org", f.Org, "flow", f.ID, "err", err)
+			failed++
+			continue
+		}
+		if created {
+			armed++
+		} else {
+			existing++
+		}
+	}
+	return armed, existing, failed
 }
 
 // engineClient is the org's engine client. It is orgEngineClient; it is a package
@@ -408,6 +460,24 @@ func enableSchedule(ctx context.Context, org, scheduleID, cron string, in FlowRu
 		TaskQueue:       taskQueue,
 		Input:           []any{in},
 	})
+}
+
+// ensureSchedule idempotently ensures scheduleID exists in the org's active
+// tasks engine. Returns (false, nil) when the schedule is already registered so
+// its fire anchor is never reset on restart; registers it via enableSchedule and
+// returns (true, nil) when missing.
+func ensureSchedule(ctx context.Context, org, scheduleID, cron string, in FlowRunInput) (bool, error) {
+	cli, err := engineClient(org)
+	if err != nil {
+		return false, err
+	}
+	if _, derr := cli.DescribeSchedule(ctx, scheduleID); derr == nil {
+		return false, nil
+	}
+	if err := enableSchedule(ctx, org, scheduleID, cron, in); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func disableSchedule(ctx context.Context, org, scheduleID string) error {

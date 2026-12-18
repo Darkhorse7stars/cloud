@@ -59,7 +59,7 @@ func createUnifiedWorkflow(t *testing.T, app *zip.App, user, org, bearer, name s
 	if err != nil {
 		t.Fatalf("marshal create: %v", err)
 	}
-	st, body := doWithAuth(t, app, http.MethodPost, "/v1/flow/workflows", user, org, bearer, string(payload))
+	st, body := doWithAuth(t, app, http.MethodPost, "/v1/flows", user, org, bearer, string(payload))
 	if st != http.StatusOK {
 		t.Fatalf("create workflow = %d body=%s", st, body)
 	}
@@ -249,7 +249,7 @@ func TestUnifiedDAGTopologicalExecution(t *testing.T) {
 		"session":  "sess-solar-1",
 		"input":    `{"customer":"Elena","score":92}`,
 	})
-	st, body := doWithAuth(t, app, http.MethodPost, "/v1/flow/runs", "u-alice", "acme", jwt, string(runReq))
+	st, body := doWithAuth(t, app, http.MethodPost, "/v1/flows/runs", "u-alice", "acme", jwt, string(runReq))
 	if st != http.StatusOK {
 		t.Fatalf("POST /v1/flow/runs = %d body=%s", st, body)
 	}
@@ -319,7 +319,7 @@ func TestUnifiedDAGTopologicalExecution(t *testing.T) {
 	}
 
 	// Verify GET /v1/flow/runs?workflow={id} returns the run trace.
-	st, runsBody := doWithAuth(t, app, http.MethodGet, "/v1/flow/runs?workflow="+wfID, "u-alice", "acme", jwt, "")
+	st, runsBody := doWithAuth(t, app, http.MethodGet, "/v1/flows/runs?workflow="+wfID, "u-alice", "acme", jwt, "")
 	if st != http.StatusOK {
 		t.Fatalf("GET /v1/flow/runs = %d body=%s", st, runsBody)
 	}
@@ -406,7 +406,7 @@ func TestUnifiedDAGCycleRejection(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			wfID := createUnifiedWorkflow(t, app, "u1", "acme", "", "cyclic-"+tc.name, tc.graph)
-			st, body := do(t, app, http.MethodPost, "/v1/flow/runs", "u1", "acme", `{"workflow":"`+wfID+`","input":"go"}`)
+			st, body := do(t, app, http.MethodPost, "/v1/flows/runs", "u1", "acme", `{"workflow":"`+wfID+`","input":"go"}`)
 			if st != http.StatusBadRequest {
 				t.Fatalf("%s: status = %d, want 400; body=%s", tc.name, st, body)
 			}
@@ -455,7 +455,7 @@ func TestUnifiedDAGSSRFRefused(t *testing.T) {
 			"edges": []any{},
 		}
 		wfID := createUnifiedWorkflow(t, app, "u1", "acme", "", "ssrf-check", graph)
-		st, body := do(t, app, http.MethodPost, "/v1/flow/runs", "u1", "acme", `{"workflow":"`+wfID+`"}`)
+		st, body := do(t, app, http.MethodPost, "/v1/flows/runs", "u1", "acme", `{"workflow":"`+wfID+`"}`)
 		if st != http.StatusBadRequest {
 			t.Errorf("target %q: status = %d, want 400; body=%s", target, st, body)
 		}
@@ -523,7 +523,7 @@ func TestUnifiedDAGPlatformActionsAndMediaAndMCP(t *testing.T) {
 	}
 
 	wfID := createUnifiedWorkflow(t, app, "u1", "acme", "hdr.u1.sig", "full-platform-dag", graph)
-	st, body := doWithAuth(t, app, http.MethodPost, "/v1/flow/runs", "u1", "acme", "hdr.u1.sig", `{"workflow":"`+wfID+`"}`)
+	st, body := doWithAuth(t, app, http.MethodPost, "/v1/flows/runs", "u1", "acme", "hdr.u1.sig", `{"workflow":"`+wfID+`"}`)
 	if st != http.StatusOK {
 		t.Fatalf("platform DAG run = %d body=%s", st, body)
 	}
@@ -553,7 +553,7 @@ func TestUnifiedDAGPlatformActionsAndMediaAndMCP(t *testing.T) {
 			"edges": []any{},
 		}
 		badID := createUnifiedWorkflow(t, app, "u1", "acme", "hdr.u1.sig", "bad-action", badGraph)
-		st, body := doWithAuth(t, app, http.MethodPost, "/v1/flow/runs", "u1", "acme", "hdr.u1.sig", `{"workflow":"`+badID+`"}`)
+		st, body := doWithAuth(t, app, http.MethodPost, "/v1/flows/runs", "u1", "acme", "hdr.u1.sig", `{"workflow":"`+badID+`"}`)
 		if st != http.StatusBadRequest {
 			t.Errorf("forbidden platform endpoint %q = %d, want 400; body=%s", forbidden, st, body)
 		}
@@ -619,7 +619,7 @@ func TestUnifiedDAGConditionOperators(t *testing.T) {
 		},
 	}
 	wfID := createUnifiedWorkflow(t, app, "u1", "acme", "", "branch-false", graph)
-	st, body := do(t, app, http.MethodPost, "/v1/flow/runs", "u1", "acme", `{"workflow":"`+wfID+`"}`)
+	st, body := do(t, app, http.MethodPost, "/v1/flows/runs", "u1", "acme", `{"workflow":"`+wfID+`"}`)
 	if st != http.StatusOK {
 		t.Fatalf("run = %d body=%s", st, body)
 	}
@@ -650,31 +650,31 @@ func TestUnifiedDAGOrgIsolationAndLegacyParity(t *testing.T) {
 	}
 	acmeWF := createUnifiedWorkflow(t, app, "u1", "acme", "", "acme-unified", unifiedGraph)
 
-	st, body := do(t, app, http.MethodPost, "/v1/flow/runs", "u1", "acme", `{"workflow":"`+acmeWF+`","input":"hello"}`)
+	st, body := do(t, app, http.MethodPost, "/v1/flows/runs", "u1", "acme", `{"workflow":"`+acmeWF+`","input":"hello"}`)
 	if st != http.StatusOK || !strings.Contains(body, "org=acme in=hello") {
 		t.Fatalf("acme unified run = %d body=%s", st, body)
 	}
 
 	// globex gets 404 on run and run history — never leaks acme's runs.
-	if st, _ := do(t, app, http.MethodPost, "/v1/flow/runs", "u2", "globex", `{"workflow":"`+acmeWF+`","input":"steal"}`); st != http.StatusNotFound {
+	if st, _ := do(t, app, http.MethodPost, "/v1/flows/runs", "u2", "globex", `{"workflow":"`+acmeWF+`","input":"steal"}`); st != http.StatusNotFound {
 		t.Fatalf("globex run acme workflow = %d, want 404", st)
 	}
-	if st, _ := do(t, app, http.MethodGet, "/v1/flow/runs?workflow="+acmeWF, "u2", "globex", ""); st != http.StatusNotFound {
+	if st, _ := do(t, app, http.MethodGet, "/v1/flows/runs?workflow="+acmeWF, "u2", "globex", ""); st != http.StatusNotFound {
 		t.Fatalf("globex runs list for acme workflow = %d, want 404", st)
 	}
 
 	// Delete clears acme's workflow and run traces.
-	if st, _ := do(t, app, http.MethodDelete, "/v1/flow/workflows/"+acmeWF, "u1", "acme", ""); st != http.StatusOK {
+	if st, _ := do(t, app, http.MethodDelete, "/v1/flows/"+acmeWF, "u1", "acme", ""); st != http.StatusOK {
 		t.Fatalf("acme delete = %d, want 200", st)
 	}
 
 	// 2. A graph that is not hanzo.flow/v1 is refused at save time; nothing is
 	//    stored and nothing can run it.
-	st, createBody := do(t, app, http.MethodPost, "/v1/flow/workflows", "u1", "acme", `{"name":"legacy-langflow","data":{"nodes":[{"id":"ChatInput-1"}],"edges":[]}}`)
+	st, createBody := do(t, app, http.MethodPost, "/v1/flows", "u1", "acme", `{"name":"legacy-langflow","data":{"nodes":[{"id":"ChatInput-1"}],"edges":[]}}`)
 	if st != http.StatusBadRequest || !strings.Contains(createBody, "unsupported_schema") {
 		t.Fatalf("create of a non-unified graph = %d %s, want 400 unsupported_schema", st, createBody)
 	}
-	if st, body := do(t, app, http.MethodGet, "/v1/flow/workflows", "u1", "acme", ""); st != http.StatusOK || !strings.Contains(body, `"total":0`) {
+	if st, body := do(t, app, http.MethodGet, "/v1/flows", "u1", "acme", ""); st != http.StatusOK || !strings.Contains(body, `"total":0`) {
 		t.Fatalf("refused graph left a workflow behind: %d %s", st, body)
 	}
 }
@@ -702,22 +702,22 @@ func TestUnifiedDAGConcurrentRaceFree(t *testing.T) {
 		wg.Add(2)
 		go func(idx int) {
 			defer wg.Done()
-			st, body := do(t, app, http.MethodPost, "/v1/flow/runs", "ua", "org-a", `{"workflow":"`+wfA+`","input":"a"}`)
+			st, body := do(t, app, http.MethodPost, "/v1/flows/runs", "ua", "org-a", `{"workflow":"`+wfA+`","input":"a"}`)
 			if st != http.StatusOK || !strings.Contains(body, "org-a:a") {
 				t.Errorf("org-a run %d failed: %d %s", idx, st, body)
 			}
-			st, _ = do(t, app, http.MethodGet, "/v1/flow/runs?workflow="+wfA, "ua", "org-a", "")
+			st, _ = do(t, app, http.MethodGet, "/v1/flows/runs?workflow="+wfA, "ua", "org-a", "")
 			if st != http.StatusOK {
 				t.Errorf("org-a runs %d = %d", idx, st)
 			}
 		}(i)
 		go func(idx int) {
 			defer wg.Done()
-			st, body := do(t, app, http.MethodPost, "/v1/flow/runs", "ub", "org-b", `{"workflow":"`+wfB+`","input":"b"}`)
+			st, body := do(t, app, http.MethodPost, "/v1/flows/runs", "ub", "org-b", `{"workflow":"`+wfB+`","input":"b"}`)
 			if st != http.StatusOK || !strings.Contains(body, "org-b:b") {
 				t.Errorf("org-b run %d failed: %d %s", idx, st, body)
 			}
-			st, _ = do(t, app, http.MethodGet, "/v1/flow/runs?workflow="+wfB, "ub", "org-b", "")
+			st, _ = do(t, app, http.MethodGet, "/v1/flows/runs?workflow="+wfB, "ub", "org-b", "")
 			if st != http.StatusOK {
 				t.Errorf("org-b runs %d = %d", idx, st)
 			}
@@ -853,10 +853,10 @@ func TestNotifyFailedRunRecordsItems(t *testing.T) {
 		"edges":  []any{},
 	}
 	wfID := createUnifiedWorkflow(t, app, "u1", "acme", "", "notify-partial", graph)
-	if st, body := do(t, app, http.MethodPost, "/v1/flow/runs", "u1", "acme", `{"workflow":"`+wfID+`"}`); st == http.StatusOK {
+	if st, body := do(t, app, http.MethodPost, "/v1/flows/runs", "u1", "acme", `{"workflow":"`+wfID+`"}`); st == http.StatusOK {
 		t.Fatalf("run = 200 body=%s, want a failed run", body)
 	}
-	st, body := do(t, app, http.MethodGet, "/v1/flow/runs?workflow="+wfID, "u1", "acme", "")
+	st, body := do(t, app, http.MethodGet, "/v1/flows/runs?workflow="+wfID, "u1", "acme", "")
 	if st != http.StatusOK {
 		t.Fatalf("GET runs = %d body=%s", st, body)
 	}
@@ -919,10 +919,10 @@ func TestNotifyFailedRunCapsRecordedReason(t *testing.T) {
 				"edges":  []any{},
 			}
 			wfID := createUnifiedWorkflow(t, app, "u1", "acme", "", "notify-cap-"+name, graph)
-			if st, body := do(t, app, http.MethodPost, "/v1/flow/runs", "u1", "acme", `{"workflow":"`+wfID+`"}`); st == http.StatusOK {
+			if st, body := do(t, app, http.MethodPost, "/v1/flows/runs", "u1", "acme", `{"workflow":"`+wfID+`"}`); st == http.StatusOK {
 				t.Fatalf("run = 200 body=%s, want a failed run", body)
 			}
-			st, body := do(t, app, http.MethodGet, "/v1/flow/runs?workflow="+wfID, "u1", "acme", "")
+			st, body := do(t, app, http.MethodGet, "/v1/flows/runs?workflow="+wfID, "u1", "acme", "")
 			if st != http.StatusOK {
 				t.Fatalf("GET runs = %d body=%s", st, body)
 			}

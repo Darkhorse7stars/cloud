@@ -252,11 +252,14 @@ func TestIntentStaysRefused(t *testing.T) {
 func TestNoPrincipalIs401(t *testing.T) {
 	app := harness(t)
 	for _, probe := range []struct{ method, path, body string }{
-		{http.MethodGet, "/v1/flow/workflows", ""},
-		{http.MethodPost, "/v1/flow/workflows", `{"name":"x"}`},
-		{http.MethodGet, "/v1/flow/workflows/wf_00000000000000000000000000000001", ""},
-		{http.MethodPost, "/v1/flow/runs", `{"workflow":"wf_00000000000000000000000000000001"}`},
-		{http.MethodGet, "/v1/flow/status", ""},
+		{http.MethodGet, "/v1/flows", ""},
+		{http.MethodPost, "/v1/flows", `{"name":"x"}`},
+		{http.MethodGet, "/v1/flows/wf_00000000000000000000000000000001", ""},
+		{http.MethodPost, "/v1/flows/wf_00000000000000000000000000000001/enable", ""},
+		{http.MethodPost, "/v1/flows/wf_00000000000000000000000000000001/disable", ""},
+		{http.MethodPost, "/v1/flows/wf_00000000000000000000000000000001/run", `{}`},
+		{http.MethodPost, "/v1/flows/runs", `{"flow":"wf_00000000000000000000000000000001"}`},
+		{http.MethodGet, "/v1/flows/status", ""},
 	} {
 		status, body := do(t, app, probe.method, probe.path, "", "victim", probe.body)
 		if status != http.StatusUnauthorized {
@@ -273,8 +276,8 @@ func TestWorkflowsAreOrgScoped(t *testing.T) {
 	app := harness(t)
 	c := newCounter(t)
 
-	// acme creates a workflow.
-	status, body := do(t, app, http.MethodPost, "/v1/flow/workflows", "u1", "acme", workflowBody(t, "wf-a", c.graph(nil)))
+	// acme creates a flow.
+	status, body := do(t, app, http.MethodPost, "/v1/flows", "u1", "acme", workflowBody(t, "wf-a", c.graph(nil)))
 	if status != http.StatusOK {
 		t.Fatalf("create = %d body=%s", status, body)
 	}
@@ -287,22 +290,25 @@ func TestWorkflowsAreOrgScoped(t *testing.T) {
 	}
 
 	// acme sees it.
-	status, body = do(t, app, http.MethodGet, "/v1/flow/workflows", "u1", "acme", "")
+	status, body = do(t, app, http.MethodGet, "/v1/flows", "u1", "acme", "")
 	if status != http.StatusOK || !strings.Contains(body, created.ID) || !strings.Contains(body, `"total":1`) {
 		t.Fatalf("acme list = %d %s", status, body)
 	}
 
 	// globex sees an empty page, and every foreign access answers 404.
-	status, body = do(t, app, http.MethodGet, "/v1/flow/workflows", "u2", "globex", "")
+	status, body = do(t, app, http.MethodGet, "/v1/flows", "u2", "globex", "")
 	if status != http.StatusOK || strings.Contains(body, created.ID) || !strings.Contains(body, `"total":0`) {
 		t.Fatalf("globex list leaked acme's workflow: %d %s", status, body)
 	}
 	for _, probe := range []struct{ method, path, body string }{
-		{http.MethodGet, "/v1/flow/workflows/" + created.ID, ""},
-		{http.MethodPatch, "/v1/flow/workflows/" + created.ID, `{"name":"stolen"}`},
-		{http.MethodDelete, "/v1/flow/workflows/" + created.ID, ""},
-		{http.MethodPost, "/v1/flow/runs", `{"workflow":"` + created.ID + `","input":"hi"}`},
-		{http.MethodGet, "/v1/flow/runs?workflow=" + created.ID, ""},
+		{http.MethodGet, "/v1/flows/" + created.ID, ""},
+		{http.MethodPatch, "/v1/flows/" + created.ID, `{"name":"stolen"}`},
+		{http.MethodDelete, "/v1/flows/" + created.ID, ""},
+		{http.MethodPost, "/v1/flows/" + created.ID + "/enable", ""},
+		{http.MethodPost, "/v1/flows/" + created.ID + "/disable", ""},
+		{http.MethodPost, "/v1/flows/" + created.ID + "/run", `{"input":"hi"}`},
+		{http.MethodPost, "/v1/flows/runs", `{"flow":"` + created.ID + `","input":"hi"}`},
+		{http.MethodGet, "/v1/flows/runs?flow=" + created.ID, ""},
 	} {
 		status, body = do(t, app, probe.method, probe.path, "u2", "globex", probe.body)
 		if status != http.StatusNotFound {
@@ -314,10 +320,10 @@ func TestWorkflowsAreOrgScoped(t *testing.T) {
 	}
 
 	// And acme's own full loop stays green: read, update, run, records, delete.
-	if status, body = do(t, app, http.MethodGet, "/v1/flow/workflows/"+created.ID, "u1", "acme", ""); status != http.StatusOK {
+	if status, body = do(t, app, http.MethodGet, "/v1/flows/"+created.ID, "u1", "acme", ""); status != http.StatusOK {
 		t.Fatalf("acme get = %d %s", status, body)
 	}
-	status, body = do(t, app, http.MethodPatch, "/v1/flow/workflows/"+created.ID, "u1", "acme", `{"description":"mine"}`)
+	status, body = do(t, app, http.MethodPatch, "/v1/flows/"+created.ID, "u1", "acme", `{"description":"mine"}`)
 	if status != http.StatusOK || !strings.Contains(body, `"description":"mine"`) {
 		t.Fatalf("acme patch = %d %s", status, body)
 	}
@@ -326,20 +332,23 @@ func TestWorkflowsAreOrgScoped(t *testing.T) {
 	if patched.UpdatedAt < created.UpdatedAt {
 		t.Fatalf("patch did not move updated_at: %d → %d", created.UpdatedAt, patched.UpdatedAt)
 	}
-	if status, body = do(t, app, http.MethodPost, "/v1/flow/runs", "u1", "acme", `{"workflow":"`+created.ID+`","input":"ping"}`); status != http.StatusOK || !strings.Contains(body, "ran ping") {
+	if status, body = do(t, app, http.MethodPost, "/v1/flows/runs", "u1", "acme", `{"flow":"`+created.ID+`","input":"ping"}`); status != http.StatusOK || !strings.Contains(body, "ran ping") {
 		t.Fatalf("acme run = %d %s", status, body)
 	}
-	if c.runs() != 1 {
-		t.Fatalf("executions = %d, want 1", c.runs())
+	if status, body = do(t, app, http.MethodPost, "/v1/flows/"+created.ID+"/run", "u1", "acme", `{"input":"pong"}`); status != http.StatusOK || !strings.Contains(body, "ran pong") {
+		t.Fatalf("acme /run = %d %s", status, body)
 	}
-	if status, body = do(t, app, http.MethodGet, "/v1/flow/runs?workflow="+created.ID, "u1", "acme", ""); status != http.StatusOK || !strings.Contains(body, `"engine":"hanzo-flow-go"`) || !strings.Contains(body, `"runs":[{`) {
+	if c.runs() != 2 {
+		t.Fatalf("executions = %d, want 2", c.runs())
+	}
+	if status, body = do(t, app, http.MethodGet, "/v1/flows/runs?flow="+created.ID, "u1", "acme", ""); status != http.StatusOK || !strings.Contains(body, `"engine":"hanzo-flow-go"`) || !strings.Contains(body, `"runs":[{`) {
 		t.Fatalf("acme runs = %d %s", status, body)
 	}
-	if status, body = do(t, app, http.MethodDelete, "/v1/flow/workflows/"+created.ID, "u1", "acme", ""); status != http.StatusOK || !strings.Contains(body, `"deleted":true`) {
+	if status, body = do(t, app, http.MethodDelete, "/v1/flows/"+created.ID, "u1", "acme", ""); status != http.StatusOK || !strings.Contains(body, `"deleted":true`) {
 		t.Fatalf("acme delete = %d %s", status, body)
 	}
-	if status, _ = do(t, app, http.MethodGet, "/v1/flow/workflows/"+created.ID, "u1", "acme", ""); status != http.StatusNotFound {
-		t.Fatalf("deleted workflow still reads: %d", status)
+	if status, _ = do(t, app, http.MethodGet, "/v1/flows/"+created.ID, "u1", "acme", ""); status != http.StatusNotFound {
+		t.Fatalf("deleted flow still reads: %d", status)
 	}
 }
 
@@ -356,22 +365,22 @@ func TestOnlyUnifiedGraphsAreStored(t *testing.T) {
 		`"not an object"`,
 		`[]`,
 	} {
-		status, body := do(t, app, http.MethodPost, "/v1/flow/workflows", "u1", "acme", `{"name":"legacy","data":`+data+`}`)
+		status, body := do(t, app, http.MethodPost, "/v1/flows", "u1", "acme", `{"name":"legacy","data":`+data+`}`)
 		if status != http.StatusBadRequest || !strings.Contains(body, "unsupported_schema") {
 			t.Errorf("create with data %s = %d %s, want 400 unsupported_schema", data, status, body)
 		}
 	}
-	status, body := do(t, app, http.MethodPost, "/v1/flow/workflows", "u1", "acme", `{"name":"canvas"}`)
+	status, body := do(t, app, http.MethodPost, "/v1/flows", "u1", "acme", `{"name":"canvas"}`)
 	if status != http.StatusOK || !strings.Contains(body, `"data":{"schema":"hanzo.flow/v1","nodes":[],"edges":[]}`) {
 		t.Fatalf("empty create = %d %s, want the empty canvas", status, body)
 	}
 	var w flowWorkflow
 	_ = json.Unmarshal([]byte(body), &w)
-	if status, body = do(t, app, http.MethodPatch, "/v1/flow/workflows/"+w.ID, "u1", "acme", `{"data":{"nodes":[],"edges":[]}}`); status != http.StatusBadRequest {
+	if status, body = do(t, app, http.MethodPatch, "/v1/flows/"+w.ID, "u1", "acme", `{"data":{"nodes":[],"edges":[]}}`); status != http.StatusBadRequest {
 		t.Fatalf("patch to a schemaless graph = %d %s, want 400", status, body)
 	}
 	// An empty canvas is stored but cannot run.
-	if status, body = do(t, app, http.MethodPost, "/v1/flow/runs", "u1", "acme", `{"workflow":"`+w.ID+`"}`); status != http.StatusBadRequest {
+	if status, body = do(t, app, http.MethodPost, "/v1/flows/runs", "u1", "acme", `{"flow":"`+w.ID+`"}`); status != http.StatusBadRequest {
 		t.Fatalf("run of the empty canvas = %d %s, want 400", status, body)
 	}
 }
@@ -379,16 +388,16 @@ func TestOnlyUnifiedGraphsAreStored(t *testing.T) {
 // A locked workflow refuses edits until it is unlocked.
 func TestLockedWorkflowRefusesEdits(t *testing.T) {
 	app := harness(t)
-	_, body := do(t, app, http.MethodPost, "/v1/flow/workflows", "u1", "acme", `{"name":"frozen"}`)
+	_, body := do(t, app, http.MethodPost, "/v1/flows", "u1", "acme", `{"name":"frozen"}`)
 	var w flowWorkflow
 	_ = json.Unmarshal([]byte(body), &w)
-	if status, body := do(t, app, http.MethodPatch, "/v1/flow/workflows/"+w.ID, "u1", "acme", `{"locked":true}`); status != http.StatusOK || !strings.Contains(body, `"locked":true`) {
+	if status, body := do(t, app, http.MethodPatch, "/v1/flows/"+w.ID, "u1", "acme", `{"locked":true}`); status != http.StatusOK || !strings.Contains(body, `"locked":true`) {
 		t.Fatalf("lock = %d %s", status, body)
 	}
-	if status, _ := do(t, app, http.MethodPatch, "/v1/flow/workflows/"+w.ID, "u1", "acme", `{"name":"thawed"}`); status != http.StatusConflict {
+	if status, _ := do(t, app, http.MethodPatch, "/v1/flows/"+w.ID, "u1", "acme", `{"name":"thawed"}`); status != http.StatusConflict {
 		t.Fatalf("edit while locked = %d, want 409", status)
 	}
-	if status, body := do(t, app, http.MethodPatch, "/v1/flow/workflows/"+w.ID, "u1", "acme", `{"locked":false,"name":"thawed"}`); status != http.StatusOK || !strings.Contains(body, `"name":"thawed"`) {
+	if status, body := do(t, app, http.MethodPatch, "/v1/flows/"+w.ID, "u1", "acme", `{"locked":false,"name":"thawed"}`); status != http.StatusOK || !strings.Contains(body, `"name":"thawed"`) {
 		t.Fatalf("unlock and rename = %d %s", status, body)
 	}
 }
@@ -408,7 +417,7 @@ func TestResultIsVerbatim(t *testing.T) {
 // Status names the engine and measures the store.
 func TestStatusIsAnHonestLens(t *testing.T) {
 	app := harness(t)
-	status, body := do(t, app, http.MethodGet, "/v1/flow/status", "u1", "acme", "")
+	status, body := do(t, app, http.MethodGet, "/v1/flows/status", "u1", "acme", "")
 	if status != http.StatusOK || !strings.Contains(body, `"engine":"hanzo-flow-go"`) || !strings.Contains(body, `"durable":true`) {
 		t.Fatalf("status = %d %s", status, body)
 	}
@@ -420,11 +429,11 @@ func TestStatusIsAnHonestLens(t *testing.T) {
 	if err := Use(bare, cloud.Deps{}); err != nil {
 		t.Fatalf("Use:  %v", err)
 	}
-	status, body = do(t, bare, http.MethodGet, "/v1/flow/status", "u1", "acme", "")
+	status, body = do(t, bare, http.MethodGet, "/v1/flows/status", "u1", "acme", "")
 	if status != http.StatusOK || !strings.Contains(body, `"durable":false`) {
 		t.Fatalf("status(no store) = %d %s, want an honest durable:false", status, body)
 	}
-	if status, _ = do(t, bare, http.MethodGet, "/v1/flow/workflows", "u1", "acme", ""); status != http.StatusServiceUnavailable {
+	if status, _ = do(t, bare, http.MethodGet, "/v1/flows", "u1", "acme", ""); status != http.StatusServiceUnavailable {
 		t.Fatalf("list with no store = %d, want 503", status)
 	}
 }
@@ -434,7 +443,7 @@ func TestStatusIsAnHonestLens(t *testing.T) {
 func TestIDShapeIsValidated(t *testing.T) {
 	app := harness(t)
 	for _, id := range []string{"../../etc/passwd", "00000000-0000-4000-8000-000000000001", "wf_short", "WF_" + strings.Repeat("0", 32)} {
-		status, _ := do(t, app, http.MethodPost, "/v1/flow/runs", "u1", "acme", `{"workflow":"`+id+`"}`)
+		status, _ := do(t, app, http.MethodPost, "/v1/flows/runs", "u1", "acme", `{"flow":"`+id+`"}`)
 		if status != http.StatusBadRequest {
 			t.Errorf("id %q = %d, want 400", id, status)
 		}

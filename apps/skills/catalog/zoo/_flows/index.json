@@ -1,0 +1,40 @@
+{
+  "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+  "base_url": "https://api.zoo.ngo",
+  "brand": "zoo",
+  "generated_by": "plugin/gen-skills",
+  "issuer": "https://zoolabs.id",
+  "mcp": {
+    "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
+    "method": "POST",
+    "url": "https://api.zoo.ngo/v1/mcp"
+  },
+  "skill_count": 3,
+  "skills": [
+    {
+      "description": "Read flows flows: Lists the caller's flows, newest first, paged., Reads one of the caller's flows — the full record, graph included..",
+      "digest": "sha256:f85c156bed187309a8d096ff5304305ab62582caf2b75107846f813bb3b461a2",
+      "name": "flows_flows",
+      "service": "flows",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/flows_flows/SKILL.md"
+    },
+    {
+      "description": "Read flows runs: Reads one flow's recorded runs: the durable stage, scheduled, and idempotent runs from the org's store, then the recent traces held in memory..",
+      "digest": "sha256:c85511bdebcbaab5fd23ebb3d9c90f49b42335de43079457fd2c13ceb0866115",
+      "name": "flows_runs",
+      "service": "flows",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/flows_runs/SKILL.md"
+    },
+    {
+      "description": "Read flows status: Names the engine and reports whether the caller's org store and shared durable scheduler are open..",
+      "digest": "sha256:31c2c16c6f2d4f6f250b11616ea0c6e948266e4f0152298d7952aed449dfd602",
+      "name": "flows_status",
+      "service": "flows",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/flows_status/SKILL.md"
+    }
+  ],
+  "spec_version": "8.0.0"
+}

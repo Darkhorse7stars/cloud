@@ -234,14 +234,14 @@ func TestSolarCloudDurableContractEndToEnd(t *testing.T) {
 			},
 		}),
 	}
-	code, rawAcmeWF := doHostJSON(t, app, http.MethodPost, "/v1/flow/workflows", "solar-acme", "u-acme", "", wfSpec)
+	code, rawAcmeWF := doHostJSON(t, app, http.MethodPost, "/v1/flows", "solar-acme", "u-acme", "", wfSpec)
 	if code != http.StatusOK {
 		t.Fatalf("create acme wf = %d %s", code, rawAcmeWF)
 	}
 	var wfAcme struct{ ID string }
 	_ = json.Unmarshal(rawAcmeWF, &wfAcme)
 
-	code, rawBetaWF := doHostJSON(t, app, http.MethodPost, "/v1/flow/workflows", "solar-beta", "u-beta", "", wfSpec)
+	code, rawBetaWF := doHostJSON(t, app, http.MethodPost, "/v1/flows", "solar-beta", "u-beta", "", wfSpec)
 	if code != http.StatusOK {
 		t.Fatalf("create beta wf = %d %s", code, rawBetaWF)
 	}
@@ -259,7 +259,7 @@ func TestSolarCloudDurableContractEndToEnd(t *testing.T) {
 	aprContract := seedApproval("solar-acme", wfAcme.ID, "contract", "opp-1", "solar.lead_to_pto.contract", "rep@acme.test", "owner@acme.test", ctrExecDigest, soon)
 
 	// Cross-tenant theft by solar-beta MUST fail with 403 and leave approval unconsumed.
-	if code, body := doHostJSON(t, app, http.MethodPost, "/v1/flow/runs", "solar-beta", "u-beta", "beta-theft", map[string]any{
+	if code, body := doHostJSON(t, app, http.MethodPost, "/v1/flows/runs", "solar-beta", "u-beta", "beta-theft", map[string]any{
 		"workflow":       wfBeta.ID,
 		"stage":          "contract",
 		"opportunity_id": "opp-1",
@@ -271,7 +271,7 @@ func TestSolarCloudDurableContractEndToEnd(t *testing.T) {
 	}
 
 	// Omitting stage on a workflow declaring gated_stages MUST fail closed (403).
-	if code, body := doHostJSON(t, app, http.MethodPost, "/v1/flow/runs", "solar-acme", "u-acme", "omit-stage", map[string]any{
+	if code, body := doHostJSON(t, app, http.MethodPost, "/v1/flows/runs", "solar-acme", "u-acme", "omit-stage", map[string]any{
 		"workflow":       wfAcme.ID,
 		"opportunity_id": "opp-1",
 	}); code != http.StatusForbidden {
@@ -279,7 +279,7 @@ func TestSolarCloudDurableContractEndToEnd(t *testing.T) {
 	}
 
 	// Parameter tampering (changed input) MUST fail closed (409) and leave approval unconsumed.
-	if code, body := doHostJSON(t, app, http.MethodPost, "/v1/flow/runs", "solar-acme", "u-acme", "tamper-input", map[string]any{
+	if code, body := doHostJSON(t, app, http.MethodPost, "/v1/flows/runs", "solar-acme", "u-acme", "tamper-input", map[string]any{
 		"workflow":       wfAcme.ID,
 		"stage":          "contract",
 		"opportunity_id": "opp-1",
@@ -302,7 +302,7 @@ func TestSolarCloudDurableContractEndToEnd(t *testing.T) {
 		"idempotency_key":      "stage-ctr-1",
 		"flow_idempotency_key": "flow-ctr-1",
 	}
-	code, ctrRun1 := doHostJSON(t, app, http.MethodPost, "/v1/flow/runs", "solar-acme", "u-acme", "flow-ctr-1", ctrReq)
+	code, ctrRun1 := doHostJSON(t, app, http.MethodPost, "/v1/flows/runs", "solar-acme", "u-acme", "flow-ctr-1", ctrReq)
 	if code != http.StatusOK || up.runs.Load() != 1 {
 		t.Fatalf("legitimate gated contract run = %d %s runs=%d", code, ctrRun1, up.runs.Load())
 	}
@@ -342,7 +342,7 @@ func TestSolarCloudDurableContractEndToEnd(t *testing.T) {
 	if directRcpt.Status != "consumed" || directRcpt.ReceiptHash == "" || directRcpt.ReceiptSignature == "" {
 		t.Fatalf("invalid signed receipt: %+v (%s)", directRcpt, directRcptRaw)
 	}
-	if code, body := doHostJSON(t, app, http.MethodPost, "/v1/flow/runs", "solar-acme", "u-acme", "flow-pto-smuggle", map[string]any{
+	if code, body := doHostJSON(t, app, http.MethodPost, "/v1/flows/runs", "solar-acme", "u-acme", "flow-pto-smuggle", map[string]any{
 		"workflow":            wfAcme.ID,
 		"stage":               "pto",
 		"opportunity_id":      "opp-1",
@@ -360,7 +360,7 @@ func TestSolarCloudDurableContractEndToEnd(t *testing.T) {
 		"pto", "opp-1", "", "solar.lead_to_pto.pto", "", "",
 	)
 	aprPTO := seedApproval("solar-acme", wfAcme.ID, "pto", "opp-1", "solar.lead_to_pto.pto", "rep@acme.test", "owner@acme.test", ptoDigest, soon)
-	code, ptoRunRaw := doHostJSON(t, app, http.MethodPost, "/v1/flow/runs", "solar-acme", "u-acme", "flow-pto-1", map[string]any{
+	code, ptoRunRaw := doHostJSON(t, app, http.MethodPost, "/v1/flows/runs", "solar-acme", "u-acme", "flow-pto-1", map[string]any{
 		"workflow":             wfAcme.ID,
 		"stage":                "pto",
 		"opportunity_id":       "opp-1",
@@ -403,13 +403,13 @@ func TestSolarCloudDurableContractEndToEnd(t *testing.T) {
 	mountAll()
 
 	// Replay contract flow run after restart -> exact original response, zero new run.
-	code, ctrReplay := doHostJSON(t, app, http.MethodPost, "/v1/flow/runs", "solar-acme", "u-acme", "flow-ctr-1", ctrReq)
+	code, ctrReplay := doHostJSON(t, app, http.MethodPost, "/v1/flows/runs", "solar-acme", "u-acme", "flow-ctr-1", ctrReq)
 	if code != http.StatusOK || string(ctrReplay) != string(ctrRun1) || up.runs.Load() != 2 {
 		t.Fatalf("contract replay after restart = %d %s runs=%d", code, ctrReplay, up.runs.Load())
 	}
 	// GET /v1/flow/runs exact reconciliation after restart.
 	code, runsList := doHostJSON(t, app, http.MethodGet,
-		"/v1/flow/runs?workflow="+wfAcme.ID+"&opportunity_id=opp-1&idempotency_key=flow-pto-1",
+		"/v1/flows/runs?workflow="+wfAcme.ID+"&opportunity_id=opp-1&idempotency_key=flow-pto-1",
 		"solar-acme", "u-acme", "", nil)
 	if code != http.StatusOK {
 		t.Fatalf("GET /v1/flow/runs after restart = %d %s", code, runsList)

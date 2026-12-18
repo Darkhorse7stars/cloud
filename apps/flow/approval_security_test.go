@@ -51,7 +51,7 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 	app := mountFlowApp(t, dataDir)
 
 	// Provision a reusable gated workflow template (gated_stages + server-declared stage_actions).
-	st, tplRaw := doFlowReq(t, app, http.MethodPost, "/v1/flow/workflows", "u-acme", "solar-acme", "", workflowBody(t, "solar-template", c.graph(map[string]any{
+	st, tplRaw := doFlowReq(t, app, http.MethodPost, "/v1/flows", "u-acme", "solar-acme", "", workflowBody(t, "solar-template", c.graph(map[string]any{
 		"gated_stages": []string{"contract", "pto"},
 		"stage_actions": map[string]string{
 			"contract": "solar.contract",
@@ -65,7 +65,7 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 	_ = json.Unmarshal([]byte(tplRaw), &tpl)
 
 	// Provision a stage-less workflow with requires_approval: true + server action.
-	st, reqAllRaw := doFlowReq(t, app, http.MethodPost, "/v1/flow/workflows", "u-acme", "solar-acme", "", workflowBody(t, "always-gated", c.graph(map[string]any{
+	st, reqAllRaw := doFlowReq(t, app, http.MethodPost, "/v1/flows", "u-acme", "solar-acme", "", workflowBody(t, "always-gated", c.graph(map[string]any{
 		"requires_approval": true,
 		"action":            "solar.global_run",
 	})))
@@ -87,7 +87,7 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 			"stage":          stageVal,
 			"opportunity_id": "opp-1",
 		})
-		if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "bypass-"+name, string(reqBody)); st != http.StatusForbidden {
+		if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flows/runs", "u-acme", "solar-acme", "bypass-"+name, string(reqBody)); st != http.StatusForbidden {
 			t.Fatalf("%s stage bypass on gated workflow = %d %s, want 403", name, st, body)
 		}
 	}
@@ -97,7 +97,7 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 		"workflow": tpl.ID, "stage": "pto", "opportunity_id": "opp-1",
 		"action": "caller.weaker.action", "approval_id": "apr-any",
 	})
-	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "wrong-action", string(wrongAction)); st != http.StatusForbidden {
+	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flows/runs", "u-acme", "solar-acme", "wrong-action", string(wrongAction)); st != http.StatusForbidden {
 		t.Fatalf("caller action mismatch = %d %s, want 403", st, body)
 	}
 
@@ -127,7 +127,7 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 		"tweaks": json.RawMessage(twExact1Reordered), "action": "solar.pto",
 		"object": map[string]string{"type": "opportunities", "id": "opp-1"}, "approval_id": "apr-revoked",
 	})
-	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "rev-1", string(revReq)); st != http.StatusForbidden {
+	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flows/runs", "u-acme", "solar-acme", "rev-1", string(revReq)); st != http.StatusForbidden {
 		t.Fatalf("revoked approval = %d %s, want 403", st, body)
 	}
 
@@ -137,13 +137,13 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 		"tweaks": json.RawMessage(twExact2), "action": "solar.pto",
 		"object": map[string]string{"type": "opportunities", "id": "opp-1"}, "approval_id": "apr-opp1",
 	})
-	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "tamper-i64", string(tamperInt)); st != http.StatusConflict {
+	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flows/runs", "u-acme", "solar-acme", "tamper-i64", string(tamperInt)); st != http.StatusConflict {
 		t.Fatalf("64-bit int tampered tweaks = %d %s, want 409", st, body)
 	}
 
 	// An edit to the workflow is a new version: the approval granted on the
 	// previous one no longer binds (409), zero runs.
-	if st, body := doFlowReq(t, app, http.MethodPatch, "/v1/flow/workflows/"+tpl.ID, "u-acme", "solar-acme", "", `{"description":"v2"}`); st != http.StatusOK {
+	if st, body := doFlowReq(t, app, http.MethodPatch, "/v1/flows/"+tpl.ID, "u-acme", "solar-acme", "", `{"description":"v2"}`); st != http.StatusOK {
 		t.Fatalf("edit template = %d %s", st, body)
 	}
 	validOpp1Req, _ := json.Marshal(map[string]any{
@@ -151,7 +151,7 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 		"tweaks": json.RawMessage(twExact1Reordered), "action": "solar.pto",
 		"object": map[string]string{"type": "opportunities", "id": "opp-1"}, "approval_id": "apr-opp1",
 	})
-	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "ver-mismatch", string(validOpp1Req)); st != http.StatusConflict {
+	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flows/runs", "u-acme", "solar-acme", "ver-mismatch", string(validOpp1Req)); st != http.StatusConflict {
 		t.Fatalf("edited workflow version = %d %s, want 409", st, body)
 	}
 	if c.runs() != 0 {
@@ -160,7 +160,7 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 
 	// An approval granted on the current version runs: the record as stored now
 	// is what the digest binds.
-	st, tplRaw = doFlowReq(t, app, http.MethodGet, "/v1/flow/workflows/"+tpl.ID, "u-acme", "solar-acme", "", "")
+	st, tplRaw = doFlowReq(t, app, http.MethodGet, "/v1/flows/"+tpl.ID, "u-acme", "solar-acme", "", "")
 	if st != http.StatusOK {
 		t.Fatalf("read template = %d %s", st, tplRaw)
 	}
@@ -168,7 +168,7 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 	apprMu.Lock()
 	apprs["apr-opp1"] = &recAppr{org: "solar-acme", action: "solar.pto", target: tOpp1, digest: dExact1}
 	apprMu.Unlock()
-	st, okBody := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "opp1-pto-ok", string(validOpp1Req))
+	st, okBody := doFlowReq(t, app, http.MethodPost, "/v1/flows/runs", "u-acme", "solar-acme", "opp1-pto-ok", string(validOpp1Req))
 	if st != http.StatusOK {
 		t.Fatalf("valid opp-1 PTO run = %d %s, want 200", st, okBody)
 	}
@@ -186,7 +186,7 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 
 	// 4. Caller-bound idempotent replay: a DIFFERENT authenticated user in the SAME
 	//    org MUST NOT replay u-acme's settled response (403). Nothing executes.
-	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-other", "solar-acme", "opp1-pto-ok", string(validOpp1Req)); st != http.StatusForbidden {
+	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flows/runs", "u-other", "solar-acme", "opp1-pto-ok", string(validOpp1Req)); st != http.StatusForbidden {
 		t.Fatalf("cross-caller idempotency replay = %d %s, want 403", st, body)
 	}
 	if c.runs() != 1 {
@@ -206,7 +206,7 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 	nilRcptReq, _ := json.Marshal(map[string]any{
 		"workflow": reqAll.ID, "input": "run-global", "approval_id": "apr-nil",
 	})
-	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "nil-rcpt-1", string(nilRcptReq)); st != http.StatusBadGateway {
+	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flows/runs", "u-acme", "solar-acme", "nil-rcpt-1", string(nilRcptReq)); st != http.StatusBadGateway {
 		t.Fatalf("nil receipt from consumer = %d %s, want 502", st, body)
 	}
 	if c.runs() != 1 {
@@ -216,7 +216,7 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 	globalReq, _ := json.Marshal(map[string]any{
 		"workflow": reqAll.ID, "input": "run-global", "approval_id": "apr-global",
 	})
-	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "global-ok-1", string(globalReq)); st != http.StatusOK {
+	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flows/runs", "u-acme", "solar-acme", "global-ok-1", string(globalReq)); st != http.StatusOK {
 		t.Fatalf("stage-less requires_approval run = %d %s, want 200", st, body)
 	}
 	if c.runs() != 2 {
@@ -234,7 +234,7 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 		"tweaks": json.RawMessage(twExact1), "action": "solar.pto",
 		"object": map[string]string{"type": "opportunities", "id": "opp-2"}, "approval_id": "apr-opp2",
 	})
-	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "opp2-pto-ok", string(opp2Req)); st != http.StatusOK {
+	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flows/runs", "u-acme", "solar-acme", "opp2-pto-ok", string(opp2Req)); st != http.StatusOK {
 		t.Fatalf("reusable template opp-2 PTO run = %d %s, want 200", st, body)
 	}
 	if c.runs() != 3 {
@@ -265,7 +265,7 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 		t.Fatalf("simulate crash before SettleIdempotency: %v", err)
 	}
 	// Different caller cannot hijack in-flight crash recovery (403).
-	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-other", "solar-acme", "opp2-pto-ok", string(opp2Req)); st != http.StatusForbidden {
+	if st, body := doFlowReq(t, app, http.MethodPost, "/v1/flows/runs", "u-other", "solar-acme", "opp2-pto-ok", string(opp2Req)); st != http.StatusForbidden {
 		t.Fatalf("cross-caller crash recovery hijack = %d %s, want 403", st, body)
 	}
 	// At the claim itself: the same key, workflow, stage and digest from another
@@ -274,7 +274,7 @@ func TestFlowApprovalSecurityAndCrashRecovery(t *testing.T) {
 		t.Fatalf("same key from another subject = %+v err=%v, want conflictPrincipal", claim, err)
 	}
 	// Same caller recovers exact claimed run response & receipt with ZERO duplicate execution.
-	st, recovered := doFlowReq(t, app, http.MethodPost, "/v1/flow/runs", "u-acme", "solar-acme", "opp2-pto-ok", string(opp2Req))
+	st, recovered := doFlowReq(t, app, http.MethodPost, "/v1/flows/runs", "u-acme", "solar-acme", "opp2-pto-ok", string(opp2Req))
 	if st != http.StatusOK || c.runs() != 3 {
 		t.Fatalf("crash recovery retry = %d %s runs=%d (want 200, runs=3)", st, recovered, c.runs())
 	}

@@ -17,24 +17,160 @@
   ],
   "tags": [
     {
-      "name": "flow"
+      "name": "flows"
     }
   ],
   "paths": {
-    "/v1/flow/runs": {
+    "/v1/flows": {
       "get": {
-        "operationId": "get_flow_runs",
-        "summary": "Reads one workflow's recorded runs: every component build with its result, keyed by component.",
-        "description": "Reads one workflow's recorded runs: every component build with its\nresult, keyed by component. Ownership is verified first — run records never\ncross the org boundary.",
+        "operationId": "get_flows",
+        "summary": "Lists the caller's flows, newest first, paged.",
+        "description": "Lists the caller's flows, newest first, paged. The store is the org's\nown — the page can only ever hold the caller's flows.",
         "tags": [
-          "flow"
+          "flows"
         ],
         "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Page is the 1-based page of flows to return.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "description": "Size is how many flows one page holds, at most 100.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/flow.flowWorkflowPage"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      },
+      "post": {
+        "operationId": "post_flows",
+        "summary": "Creates a flow in the caller's org.",
+        "description": "Creates a flow in the caller's org. The org comes from the\nvalidated principal — there is no field by which a caller could place a flow\nin another org. A graph, when given, must be a hanzo.flow/v1 document. If\nenabled (or carrying an enabled cron/schedule trigger node), its durable\nhanzoai/tasks schedule is armed immediately.",
+        "tags": [
+          "flows"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "description": "route tickets",
+                "name": "support-triage"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/flow.flowCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/flow.flowWorkflow"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/flows/runs": {
+      "get": {
+        "operationId": "get_flows_runs",
+        "summary": "Reads one flow's recorded runs: the durable stage, scheduled, and idempotent runs from the org's store, then the recent traces held in memory.",
+        "description": "Reads one flow's recorded runs: the durable stage, scheduled, and\nidempotent runs from the org's store, then the recent traces held in memory.\nOwnership is verified first — run records never cross the org boundary.",
+        "tags": [
+          "flows"
+        ],
+        "parameters": [
+          {
+            "name": "flow",
+            "in": "query",
+            "required": false,
+            "description": "Flow is the id of the flow whose run records to read. It rides the query string.",
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "workflow",
             "in": "query",
             "required": false,
-            "description": "Workflow is the UUID of the workflow whose run records to read. It rides\nthe query string.",
+            "description": "Workflow is an alias for Flow on the query string.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "opportunity_id",
+            "in": "query",
+            "required": false,
+            "description": "OpportunityID optionally filters durable runs to one opportunity (exact match).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency_key",
+            "in": "query",
+            "required": false,
+            "description": "IdempotencyKey optionally filters durable runs to one exact idempotency key.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "stage",
+            "in": "query",
+            "required": false,
+            "description": "Stage optionally filters durable runs to one exact stage name.",
             "schema": {
               "type": "string"
             }
@@ -64,18 +200,18 @@
         "x-tool": true
       },
       "post": {
-        "operationId": "post_flow_runs",
-        "summary": "Executes one of the caller's workflows synchronously: the graph runs in the flow service and the response carries the run's session and outputs.",
-        "description": "Executes one of the caller's workflows synchronously: the graph runs in\nthe flow service and the response carries the run's session and outputs. A\ngraph whose components fail reports the product's own error. Runs are\nbounded by the product's five-minute sync ceiling.",
+        "operationId": "post_flows_runs",
+        "summary": "Executes one of the caller's flows synchronously: the graph runs here, in Go, and the response carries the run's session, every step's status and the outputs.",
+        "description": "Executes one of the caller's flows synchronously: the graph runs here,\nin Go, and the response carries the run's session, every step's status and\nthe outputs. A step that fails reports its own error. Runs are bounded by a\nfive-minute ceiling.",
         "tags": [
-          "flow"
+          "flows"
         ],
         "requestBody": {
           "content": {
             "application/json": {
               "example": {
-                "input": "summarize today's tickets",
-                "workflow": "8f14e45f-…"
+                "flow": "wf_3f7a…",
+                "input": "summarize today's tickets"
               },
               "schema": {
                 "$ref": "#/components/schemas/flow.flowRun"
@@ -108,13 +244,13 @@
         "x-tool": true
       }
     },
-    "/v1/flow/status": {
+    "/v1/flows/status": {
       "get": {
-        "operationId": "get_flow_status",
-        "summary": "Reports whether the flow service is reachable and which version it runs.",
-        "description": "Reports whether the flow service is reachable and which version it\nruns. It is the product's own /health and /v1/version composed — an honest\nlens for \"is the workflow plane up\", never a fabricated ok.",
+        "operationId": "get_flows_status",
+        "summary": "Names the engine and reports whether the caller's org store and shared durable scheduler are open.",
+        "description": "Names the engine and reports whether the caller's org store and shared\ndurable scheduler are open. Durable is measured by opening the store, never assumed.",
         "tags": [
-          "flow"
+          "flows"
         ],
         "responses": {
           "200": {
@@ -142,116 +278,20 @@
         "x-tool": true
       }
     },
-    "/v1/flow/workflows": {
-      "get": {
-        "operationId": "get_flow_workflows",
-        "summary": "Lists the caller's workflows, paged.",
-        "description": "Lists the caller's workflows, paged. The list is scoped\nserver-side to the org's project — the page can only ever hold the caller's\nown workflows.",
-        "tags": [
-          "flow"
-        ],
-        "parameters": [
-          {
-            "name": "page",
-            "in": "query",
-            "required": false,
-            "description": "Page is the 1-based page of workflows to return.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "size",
-            "in": "query",
-            "required": false,
-            "description": "Size is how many workflows one page holds (the product caps it at 100).",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "ok"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem-details"
-                }
-              }
-            },
-            "description": "refused"
-          }
-        },
-        "x-public": true,
-        "x-tool": true
-      },
-      "post": {
-        "operationId": "post_flow_workflows",
-        "summary": "Creates a workflow in the caller's org.",
-        "description": "Creates a workflow in the caller's org. The org's project id\nis pinned server-side from the validated principal — there is no field by\nwhich a caller could place a workflow in another org.",
-        "tags": [
-          "flow"
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "example": {
-                "description": "route tickets",
-                "name": "support-triage"
-              },
-              "schema": {
-                "$ref": "#/components/schemas/flow.flowCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "ok"
-          },
-          "default": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/problem-details"
-                }
-              }
-            },
-            "description": "refused"
-          }
-        },
-        "x-public": true,
-        "x-tool": true
-      }
-    },
-    "/v1/flow/workflows/{workflow}": {
+    "/v1/flows/{flow}": {
       "delete": {
-        "operationId": "delete_flow_workflows_by_workflow",
-        "summary": "Deletes one of the caller's workflows and its runs.",
-        "description": "Deletes one of the caller's workflows and its runs. Ownership\nis verified first; a foreign id answers 404 and deletes nothing.",
+        "operationId": "delete_flows_by_flow",
+        "summary": "Deletes one of the caller's flows, disarms any durable schedule, and removes its run records.",
+        "description": "Deletes one of the caller's flows, disarms any durable schedule,\nand removes its run records. Ownership is verified first; a foreign id\nanswers 404 and deletes nothing.",
         "tags": [
-          "flow"
+          "flows"
         ],
         "parameters": [
           {
-            "name": "workflow",
+            "name": "flow",
             "in": "path",
             "required": true,
-            "description": "Workflow is the workflow's UUID, taken from the path.",
+            "description": "Flow is the flow's id, taken from the path.",
             "schema": {
               "type": "string"
             }
@@ -261,7 +301,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/flow.flowDeleted"
+                }
               }
             },
             "description": "ok"
@@ -281,18 +323,18 @@
         "x-tool": true
       },
       "get": {
-        "operationId": "get_flow_workflows_by_workflow",
-        "summary": "Reads one of the caller's workflows — the full record, graph included.",
-        "description": "Reads one of the caller's workflows — the full record, graph\nincluded. A workflow outside the caller's org answers 404, indistinguishable\nfrom one that does not exist.",
+        "operationId": "get_flows_by_flow",
+        "summary": "Reads one of the caller's flows — the full record, graph included.",
+        "description": "Reads one of the caller's flows — the full record, graph included. A\nflow outside the caller's org answers 404, indistinguishable from one that\ndoes not exist.",
         "tags": [
-          "flow"
+          "flows"
         ],
         "parameters": [
           {
-            "name": "workflow",
+            "name": "flow",
             "in": "path",
             "required": true,
-            "description": "Workflow is the workflow's UUID, taken from the path.",
+            "description": "Flow is the flow's id, taken from the path.",
             "schema": {
               "type": "string"
             }
@@ -302,7 +344,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/flow.flowWorkflow"
+                }
               }
             },
             "description": "ok"
@@ -322,18 +366,18 @@
         "x-tool": true
       },
       "patch": {
-        "operationId": "patch_flow_workflows_by_workflow",
-        "summary": "Patches one of the caller's workflows: name, description, graph, or the locked flag — only the stated fields move.",
-        "description": "Patches one of the caller's workflows: name, description,\ngraph, or the locked flag — only the stated fields move. Ownership is\nverified before the patch reaches the product.",
+        "operationId": "patch_flows_by_flow",
+        "summary": "Patches one of the caller's flows: name, description, graph, locked, enabled, or schedule — only the stated fields move.",
+        "description": "Patches one of the caller's flows: name, description, graph,\nlocked, enabled, or schedule — only the stated fields move. A locked flow\nrefuses every edit but unlocking. Any change moves updated_at, so an\napproval granted on the previous version no longer binds. Updating enabled,\nschedule, or a trigger node synchronizes the durable hanzoai/tasks schedule.",
         "tags": [
-          "flow"
+          "flows"
         ],
         "parameters": [
           {
-            "name": "workflow",
+            "name": "flow",
             "in": "path",
             "required": true,
-            "description": "Workflow is the workflow's UUID, taken from the path.",
+            "description": "Flow is the flow's id, taken from the path.",
             "schema": {
               "type": "string"
             }
@@ -347,6 +391,154 @@
               },
               "schema": {
                 "$ref": "#/components/schemas/flow.flowUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/flow.flowWorkflow"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/flows/{flow}/disable": {
+      "post": {
+        "operationId": "post_flows_by_flow_disable",
+        "summary": "Disables one of the caller's flows and disarms any durable hanzoai/tasks schedule registered for it.",
+        "description": "Disables one of the caller's flows and disarms any durable\nhanzoai/tasks schedule registered for it.",
+        "tags": [
+          "flows"
+        ],
+        "parameters": [
+          {
+            "name": "flow",
+            "in": "path",
+            "required": true,
+            "description": "Flow is the flow's id, taken from the path.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/flow.flowWorkflow"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/flows/{flow}/enable": {
+      "post": {
+        "operationId": "post_flows_by_flow_enable",
+        "summary": "Enables one of the caller's flows and arms a durable hanzoai/tasks schedule inside the caller's org shard whenever the flow carries a cron or schedule trigger.",
+        "description": "Enables one of the caller's flows and arms a durable hanzoai/tasks\nschedule inside the caller's org shard whenever the flow carries a cron or\nschedule trigger.",
+        "tags": [
+          "flows"
+        ],
+        "parameters": [
+          {
+            "name": "flow",
+            "in": "path",
+            "required": true,
+            "description": "Flow is the flow's id, taken from the path.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/flow.flowWorkflow"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/flows/{flow}/run": {
+      "post": {
+        "operationId": "post_flows_by_flow_run",
+        "summary": "Executes the flow addressed by the URL path synchronously and returns its trace.",
+        "description": "Executes the flow addressed by the URL path synchronously and\nreturns its trace. Supports the same durable idempotency, stage uniqueness,\nand approval gates as POST /v1/flows/runs.",
+        "tags": [
+          "flows"
+        ],
+        "parameters": [
+          {
+            "name": "flow",
+            "in": "path",
+            "required": true,
+            "description": "Flow is the flow's id, taken from the path.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "input": "summarize today's tickets"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/flow.flowTriggerRun"
               }
             }
           },
@@ -382,14 +574,48 @@
       "flow.flowCreate": {
         "properties": {
           "data": {
-            "description": "Data is the workflow graph (the product's nodes/edges document),\nverbatim. Omit it to create an empty workflow."
+            "description": "Data is the flow graph, a hanzo.flow/v1 document. Omit it to create\nan empty flow."
           },
           "description": {
-            "description": "Description says what the workflow does.",
+            "description": "Description says what the flow does.",
             "type": "string"
           },
+          "enabled": {
+            "description": "Enabled activates the flow on create and arms its durable schedule when\na cron/schedule trigger is present.",
+            "type": "boolean"
+          },
           "name": {
-            "description": "Name is the workflow's display name, unique within the org's project\n(the product de-duplicates by suffixing).",
+            "description": "Name is the flow's display name.",
+            "type": "string"
+          },
+          "schedule": {
+            "description": "Schedule is an optional top-level 5-field cron expression (with optional\nCRON_TZ=\u003cIANA\u003e prefix).",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "flow.flowDeleted": {
+        "properties": {
+          "deleted": {
+            "description": "Deleted is true: the flow, its durable schedule, and its run records are gone.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "ID is the flow that was deleted.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "flow.flowObject": {
+        "properties": {
+          "id": {
+            "description": "ID is the record identifier within Type.",
+            "type": "string"
+          },
+          "type": {
+            "description": "Type is the record collection name (e.g. \"opportunities\").",
             "type": "string"
           }
         },
@@ -397,19 +623,63 @@
       },
       "flow.flowRun": {
         "properties": {
+          "action": {
+            "description": "Action names the exact authorized action when consuming a server approval.",
+            "type": "string"
+          },
+          "approval": {
+            "description": "Approval is an alias for ApprovalID.",
+            "type": "string"
+          },
+          "approval_id": {
+            "description": "ApprovalID is the server-issued approval id to atomically consume before execution.",
+            "type": "string"
+          },
+          "flow": {
+            "description": "Flow is the id of the flow to run.",
+            "type": "string"
+          },
+          "flow_idempotency_key": {
+            "description": "FlowIdempotencyKey optionally carries the flow-step idempotency key for reconciliation.",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "IdempotencyKey optionally carries the stage-level idempotency key for reconciliation.",
+            "type": "string"
+          },
           "input": {
-            "description": "Input is the run's chat input value, handed to the graph's input node.",
+            "description": "Input is the run's input value, handed to the graph's trigger node.",
+            "type": "string"
+          },
+          "object": {
+            "$ref": "#/components/schemas/flow.flowObject",
+            "description": "Object identifies the target record bound to the server approval."
+          },
+          "opportunity_id": {
+            "description": "OpportunityID optionally links this run to a CRM opportunity for durable reconciliation.",
+            "type": "string"
+          },
+          "org_id": {
+            "description": "OrgID optionally echoes the caller's org; tenant comes strictly from the\nvalidated principal and a mismatch is refused with 403.",
+            "type": "string"
+          },
+          "person_id": {
+            "description": "PersonID optionally links this run to a CRM person.",
             "type": "string"
           },
           "session": {
-            "description": "Session groups runs into one conversation; the product mints one when\nabsent and returns it in the response.",
+            "description": "Session groups runs into one conversation; one is minted when absent and\nreturned in the response.",
+            "type": "string"
+          },
+          "stage": {
+            "description": "Stage names the durable flow stage; at most one active or completed\nrun is permitted per (org, flow, stage).",
             "type": "string"
           },
           "tweaks": {
-            "description": "Tweaks override component fields for this run only (the product's\ntweaks document), verbatim."
+            "description": "Tweaks override node fields for this run only, verbatim."
           },
           "workflow": {
-            "description": "Workflow is the UUID of the workflow to run.",
+            "description": "Workflow is an alias for Flow.",
             "type": "string"
           }
         },
@@ -417,13 +687,81 @@
       },
       "flow.flowStatus": {
         "properties": {
-          "reachable": {
-            "description": "Reachable is true when the flow service answered its health probe.",
+          "durable": {
+            "description": "Durable is true when the org's flow and run store is open.",
             "type": "boolean"
           },
-          "version": {
-            "description": "Version is the flow service's own version, present only when reachable.",
+          "engine": {
+            "description": "Engine is the executor every run goes through.",
             "type": "string"
+          },
+          "scheduler": {
+            "description": "Scheduler is true when the shared embedded hanzoai/tasks scheduler is attached.",
+            "type": "boolean"
+          },
+          "schema": {
+            "description": "Schema is the graph document the engine runs.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "flow.flowTriggerRun": {
+        "properties": {
+          "action": {
+            "description": "Action names the exact authorized action when consuming a server approval.",
+            "type": "string"
+          },
+          "approval": {
+            "description": "Approval is an alias for ApprovalID.",
+            "type": "string"
+          },
+          "approval_id": {
+            "description": "ApprovalID is the server-issued approval id to atomically consume before execution.",
+            "type": "string"
+          },
+          "flow": {
+            "description": "Flow is the flow's id, taken from the path.",
+            "type": "string"
+          },
+          "flow_idempotency_key": {
+            "description": "FlowIdempotencyKey optionally carries the flow-step idempotency key for reconciliation.",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "IdempotencyKey optionally carries the stage-level idempotency key for reconciliation.",
+            "type": "string"
+          },
+          "input": {
+            "description": "Input is the run's input value, handed to the graph's trigger node.",
+            "type": "string"
+          },
+          "object": {
+            "$ref": "#/components/schemas/flow.flowObject",
+            "description": "Object identifies the target record bound to the server approval."
+          },
+          "opportunity_id": {
+            "description": "OpportunityID optionally links this run to a CRM opportunity for durable reconciliation.",
+            "type": "string"
+          },
+          "org_id": {
+            "description": "OrgID optionally echoes the caller's org; tenant comes strictly from the\nvalidated principal and a mismatch is refused with 403.",
+            "type": "string"
+          },
+          "person_id": {
+            "description": "PersonID optionally links this run to a CRM person.",
+            "type": "string"
+          },
+          "session": {
+            "description": "Session groups runs into one conversation; one is minted when absent and\nreturned in the response.",
+            "type": "string"
+          },
+          "stage": {
+            "description": "Stage names the durable flow stage; at most one active or completed\nrun is permitted per (org, flow, stage).",
+            "type": "string"
+          },
+          "tweaks": {
+            "description": "Tweaks override node fields for this run only, verbatim."
           }
         },
         "type": "object"
@@ -431,23 +769,105 @@
       "flow.flowUpdate": {
         "properties": {
           "data": {
-            "description": "Data replaces the workflow graph when present, verbatim."
+            "description": "Data replaces the flow graph when present; it must be a\nhanzo.flow/v1 document."
           },
           "description": {
             "description": "Description replaces the description when present.",
             "type": "string"
           },
+          "enabled": {
+            "description": "Enabled activates or deactivates the flow and arms/disarms its durable\nschedule when present.",
+            "type": "boolean"
+          },
+          "flow": {
+            "description": "Flow is the flow's id, taken from the path.",
+            "type": "string"
+          },
           "locked": {
-            "description": "Locked freezes or unfreezes the workflow against edits when present.",
+            "description": "Locked freezes or unfreezes the flow against edits when present.",
             "type": "boolean"
           },
           "name": {
-            "description": "Name renames the workflow when present.",
+            "description": "Name renames the flow when present.",
             "type": "string"
           },
-          "workflow": {
-            "description": "Workflow is the workflow's UUID, taken from the path.",
+          "schedule": {
+            "description": "Schedule sets or clears the top-level cron schedule when present.",
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "flow.flowWorkflow": {
+        "properties": {
+          "created_at": {
+            "description": "CreatedAt is when the flow was created.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "data": {
+            "description": "Data is the flow graph: a hanzo.flow/v1 document of nodes and edges,\nplus the approval policy it declares (requires_approval, gated_stages,\nstage_actions, action) and any trigger node schedule."
+          },
+          "description": {
+            "description": "Description says what the flow does.",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Enabled reports whether this flow is active; when enabled with a cron\nschedule trigger, a durable hanzoai/tasks schedule is armed for it.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "ID is the flow's id, minted here on create.",
+            "type": "string"
+          },
+          "locked": {
+            "description": "Locked freezes the flow against edits.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Name is the flow's display name.",
+            "type": "string"
+          },
+          "schedule": {
+            "description": "Schedule is an optional top-level cron expression (with optional CRON_TZ=\u003cIANA\u003e\nprefix) for recurring durable execution.",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "UpdatedAt is when the flow last changed; an approval is bound to the\nversion it was granted on, so a change invalidates it.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "flow.flowWorkflowPage": {
+        "properties": {
+          "items": {
+            "description": "Items are the flows on this page.",
+            "items": {
+              "$ref": "#/components/schemas/flow.flowWorkflow"
+            },
+            "type": "array"
+          },
+          "page": {
+            "description": "Page is the page returned.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pages": {
+            "description": "Pages is how many pages the org's flows fill.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "size": {
+            "description": "Size is the page size applied.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Total is how many flows the org holds.",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"

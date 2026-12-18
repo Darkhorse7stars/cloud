@@ -9,7 +9,7 @@
     "method": "POST",
     "url": "https://api.lux.network/v1/mcp"
   },
-  "skill_count": 7,
+  "skill_count": 8,
   "skills": [
     {
       "description": "Read dataroom analytics: Rolls up every share link pointing at one data room: session and page-view totals for the room, plus the per-page breakdown for each link beneath it., Reports how one share link was actually read: total viewing sessions, total page views, and per page the",
@@ -20,8 +20,16 @@
       "url": "/.well-known/agent-skills/dataroom_analytics/SKILL.md"
     },
     {
+      "description": "Read dataroom audit: Reads the caller org's audit trail, newest first: every action the owner took (rooms, documents, share links, Drive links and syncs, trust-centre decisions) and everything done through a share link — each session opened, each page read, each document opened o",
+      "digest": "sha256:7e342a7de9dd41178d9c486a964fa46fd4cfd5adf70536374f5e6b8abc0a2b46",
+      "name": "dataroom_audit",
+      "service": "dataroom",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/dataroom_audit/SKILL.md"
+    },
+    {
       "description": "Read dataroom datarooms: Returns every data room in the caller org's own store, newest first, with its short public id, name, description and timestamps., Reads one of the caller org's data rooms together with every document in it, each carrying its membership id and order index.",
-      "digest": "sha256:5aa18698154a6ca0c0c2e299f86469f3896aac0e49147c5648ee7c1a20226e7e",
+      "digest": "sha256:0805c6e4fbef6588a4f9b7ba50731c5f0a5b1d4e24566579b0f7b26dbcb055a4",
       "name": "dataroom_datarooms",
       "service": "dataroom",
       "type": "skill-md",

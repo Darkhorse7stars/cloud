@@ -1,0 +1,32 @@
+{
+  "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+  "base_url": "https://api.zoo.ngo",
+  "brand": "zoo",
+  "generated_by": "plugin/gen-skills",
+  "issuer": "https://zoolabs.id",
+  "mcp": {
+    "description": "Model Context Protocol over JSON-RPC 2.0 — one POST per message, stateless, protocol revision 2026-07-28. tools/list answers without a credential with one tool per subsystem (its operations in the \"op\" enum) plus \"describe\", which returns one operation's input schema. tools/call names a subsystem tool and carries {\"op\": <operation>, \"input\": <its arguments>}; it takes the same bearer the REST API does, and a call that carries none is answered 401 with a WWW-Authenticate header naming the resource metadata at /.well-known/oauth-protected-resource, which names the authorization server to sign in at. The tool surface is the public contract: the operator's admin product is not offered, and a name that would disclose a secret or mutate an identity is withheld — the list says how many, under _meta.",
+    "method": "POST",
+    "url": "https://api.zoo.ngo/v1/mcp"
+  },
+  "skill_count": 2,
+  "skills": [
+    {
+      "description": "Read edge providers: Lists registered Zoo Edge provider adapters and reports which ones have KMS credentials connected for the caller's org..",
+      "digest": "sha256:2c4f2ffcfba5d07fb9f07b253351c3a27cfd50e453270867eaaa11597233d193",
+      "name": "edge_providers",
+      "service": "edge",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/edge_providers/SKILL.md"
+    },
+    {
+      "description": "Read edge zones: Lists the edge zones visible to the org's configured edge provider., Reads one edge zone from the org's configured edge provider., Reads traffic and cache analytics for an edge zone..",
+      "digest": "sha256:0a44038335c2c4419d8c8f783fa52580528a701b566c01757a70110f714bf1c3",
+      "name": "edge_zones",
+      "service": "edge",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/edge_zones/SKILL.md"
+    }
+  ],
+  "spec_version": "8.0.0"
+}

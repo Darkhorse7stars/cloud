@@ -9,7 +9,7 @@
     "method": "POST",
     "url": "https://api.hanzo.ai/v1/mcp"
   },
-  "skill_count": 11,
+  "skill_count": 12,
   "skills": [
     {
       "description": "Read captable classes: Returns the caller org's share classes, in creation order..",
@@ -44,6 +44,14 @@
       "url": "/.well-known/agent-skills/captable_investments/SKILL.md"
     },
     {
+      "description": "Read captable ledger: Returns the caller org's ledger: the chronological, append-only record of what happened to its securities, oldest first..",
+      "digest": "sha256:2aed39e611e2de53988c1cb1cb65b73c335e8626318837562bbaf26b2a38d98a",
+      "name": "captable_ledger",
+      "service": "captable",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/captable_ledger/SKILL.md"
+    },
+    {
       "description": "Read captable options: Returns the caller org's option grants, newest first..",
       "digest": "sha256:177bf49aa6d8964ff32dde0edd89a06c02b3ad794b1c9e43206e83440c378619",
       "name": "captable_options",
@@ -60,8 +68,8 @@
       "url": "/.well-known/agent-skills/captable_plans/SKILL.md"
     },
     {
-      "description": "Read captable rounds: Returns the caller org's fundraising rounds, newest first., Returns one of the caller org's fundraising rounds together with every investment written into it, oldest first..",
-      "digest": "sha256:7839fbe210ccd31469e7bdd51e92cee04f581863e3bae05c825935f35d32b89b",
+      "description": "Read captable rounds: Returns the caller org's fundraising rounds, newest first., Returns one of the caller org's fundraising rounds together with every investment written into it, oldest first, and — for a priced round — what the company's SAFEs and notes would convert into at i",
+      "digest": "sha256:35cbc4e07c7d030089fad92745b904e8fb8d1ffe696be86498bea650b5fafeef",
       "name": "captable_rounds",
       "service": "captable",
       "type": "skill-md",

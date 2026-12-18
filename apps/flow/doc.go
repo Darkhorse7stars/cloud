@@ -13,11 +13,12 @@
 // stage_actions, action). A document of any other schema is refused when it is
 // saved, so every stored workflow is one the engine runs.
 //
-// THE SURFACE. Eight typed ops: workflows CRUD, synchronous runs, run records,
-// and a status lens. Each is a typed op, so each carries schema, prose, an MCP
-// tool, a CLI command and an SDK method; typed_wire_test.go holds the untyped
-// count at zero and pins the refusal ledger of families this plane does not
-// serve.
+// THE SURFACE. Eleven typed ops on top-level /v1/flows: flows CRUD,
+// enable/disable with durable hanzoai/tasks scheduling (schedule.go),
+// synchronous runs, run records, and a status lens. Each is a typed op, so
+// each carries schema, prose, an MCP tool, a CLI command and an SDK method;
+// typed_wire_test.go holds the untyped count at zero and pins the refusal
+// ledger of families this plane does not serve.
 //
 // TENANT ISOLATION. The org is the VALIDATED principal's org, and it is NEVER
 // an In field: principal.OrgFrom reads what cloud.Bridge parked from

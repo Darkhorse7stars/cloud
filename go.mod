@@ -109,7 +109,7 @@ require (
 	// imports no subsystem, and this require does not change what cmd/cloud links.
 	hanzo.ai/s3 v1.0.49
 	hanzo.ai/sqlite v0.5.12
-	hanzo.ai/tasks v1.53.20
+	hanzo.ai/tasks v1.53.22
 	hanzo.ai/types v0.1.2
 	hanzo.ai/vfs v0.7.3
 	k8s.io/api v0.36.2

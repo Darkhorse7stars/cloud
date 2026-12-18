@@ -40,7 +40,7 @@
     },
     {
       "description": "Read project project: Returns every project your org owns., Returns one project of yours by slug — its settings, its live URL and the deployment currently serving it..",
-      "digest": "sha256:1f37ca79a0fe4215ce20dcc6b379938bd7242983762b23271be421cf25277a82",
+      "digest": "sha256:e584958bf46f2f59ebffe23629e0e92bd3a7837185b9aa5d03b7765a1b031b76",
       "name": "project_project",
       "service": "project",
       "type": "skill-md",
