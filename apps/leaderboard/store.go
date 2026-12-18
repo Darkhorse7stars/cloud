@@ -140,7 +140,89 @@ CREATE TABLE IF NOT EXISTS bounty_awards (
   credits_cents BIGINT NOT NULL DEFAULT 0,
   created_at    BIGINT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS ix_bounty_awards_org ON bounty_awards(org, created_at);`
+CREATE INDEX IF NOT EXISTS ix_bounty_awards_org ON bounty_awards(org, created_at);
+CREATE TABLE IF NOT EXISTS dao_policy (
+  key        TEXT NOT NULL PRIMARY KEY,
+  value_int  BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS research_allocation (
+  subject_key    TEXT NOT NULL PRIMARY KEY,
+  org            TEXT NOT NULL,
+  user_id        TEXT NOT NULL,
+  allocation_pct BIGINT NOT NULL,
+  updated_at     BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS benchmark_challenges (
+  challenge_id TEXT NOT NULL PRIMARY KEY,
+  work_id      TEXT NOT NULL,
+  work_kind    TEXT NOT NULL,
+  nonce        TEXT NOT NULL,
+  org          TEXT NOT NULL,
+  user_id      TEXT NOT NULL,
+  model        TEXT NOT NULL DEFAULT '',
+  quant        TEXT NOT NULL DEFAULT '',
+  min_tokens   BIGINT NOT NULL,
+  payload_json TEXT NOT NULL,
+  issued_at    BIGINT NOT NULL,
+  expires_at   BIGINT NOT NULL,
+  consumed_at  BIGINT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_bench_challenges_user ON benchmark_challenges(org, user_id, issued_at);
+CREATE TABLE IF NOT EXISTS benchmark_submissions (
+  id                  TEXT NOT NULL PRIMARY KEY,
+  challenge_id        TEXT NOT NULL,
+  work_id             TEXT NOT NULL,
+  work_kind           TEXT NOT NULL,
+  org                 TEXT NOT NULL,
+  user_id             TEXT NOT NULL,
+  device_id           TEXT NOT NULL,
+  display_name        TEXT NOT NULL,
+  gpu_vendor          TEXT NOT NULL DEFAULT '',
+  gpu_name            TEXT NOT NULL DEFAULT '',
+  gpu_arch            TEXT NOT NULL DEFAULT '',
+  gpu_count           BIGINT NOT NULL DEFAULT 1,
+  vram_mb             BIGINT NOT NULL DEFAULT 0,
+  driver_version      TEXT NOT NULL DEFAULT '',
+  runtime_backend     TEXT NOT NULL DEFAULT '',
+  cpu_arch            TEXT NOT NULL DEFAULT '',
+  ram_gb              BIGINT NOT NULL DEFAULT 0,
+  os                  TEXT NOT NULL DEFAULT '',
+  model               TEXT NOT NULL DEFAULT '',
+  quant               TEXT NOT NULL DEFAULT '',
+  engine_version      TEXT NOT NULL DEFAULT '',
+  context_len         BIGINT NOT NULL DEFAULT 0,
+  prefill_tok_per_sec DOUBLE PRECISION NOT NULL DEFAULT 0,
+  decode_tok_per_sec  DOUBLE PRECISION NOT NULL DEFAULT 0,
+  ttft_ms             DOUBLE PRECISION NOT NULL DEFAULT 0,
+  total_tokens        BIGINT NOT NULL DEFAULT 0,
+  vram_peak_mb        BIGINT NOT NULL DEFAULT 0,
+  binary_version      TEXT NOT NULL DEFAULT '',
+  binary_sha256       TEXT NOT NULL DEFAULT '',
+  output_sha256       TEXT NOT NULL DEFAULT '',
+  trust_tier          TEXT NOT NULL DEFAULT 'self_reported',
+  verified            BIGINT NOT NULL DEFAULT 0,
+  created_at          BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_bench_sub_rank ON benchmark_submissions(verified, decode_tok_per_sec DESC, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_bench_sub_arch ON benchmark_submissions(verified, gpu_arch, decode_tok_per_sec DESC);
+CREATE TABLE IF NOT EXISTS poai_receipts (
+  receipt_id              TEXT NOT NULL PRIMARY KEY,
+  submission_id           TEXT NOT NULL,
+  work_id                 TEXT NOT NULL,
+  work_kind               TEXT NOT NULL,
+  org                     TEXT NOT NULL,
+  user_id                 TEXT NOT NULL,
+  device_id               TEXT NOT NULL,
+  total_tokens            BIGINT NOT NULL,
+  gross_micro_usd         BIGINT NOT NULL,
+  research_allocation_pct BIGINT NOT NULL,
+  research_micro_usd      BIGINT NOT NULL,
+  contributor_micro_usd   BIGINT NOT NULL,
+  ledger_hash             TEXT NOT NULL,
+  created_at              BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_poai_receipts_user ON poai_receipts(org, user_id, created_at DESC);`
 		if _, err := tx.ExecContext(ctx, ddl); err != nil {
 			return fmt.Errorf("migrate: %w", err)
 		}

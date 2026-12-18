@@ -35,6 +35,7 @@ func exposeOwns() {
 }
 
 // owns answers for the caller's org: the subject owns id and it is not revoked.
+// When owned, PublicKey carries the device's registered Ed25519 public key.
 // A fault reaching the registry is an error (503), never a "not owned".
 func owns(ctx context.Context, in *client.SourceOwnsIn) (*client.SourceOwned, error) {
 	org := cloud.Who(ctx).Org
@@ -45,11 +46,14 @@ func owns(ctx context.Context, in *client.SourceOwnsIn) (*client.SourceOwned, er
 	if id == "" || subject == "" {
 		return nil, zip.ErrBadRequest("owns: id and subject are required")
 	}
-	err := Owns(ctx, org, subject, id)
+	pub, err := OwnedKey(ctx, org, subject, id)
 	if err != nil && !notOwned(err) {
 		return nil, zip.Errorf(http.StatusServiceUnavailable, "owns: %v", err)
 	}
-	return &client.SourceOwned{Owned: err == nil}, nil
+	if err != nil {
+		return &client.SourceOwned{Owned: false}, nil
+	}
+	return &client.SourceOwned{Owned: true, PublicKey: pub}, nil
 }
 
 // dispatchRPC runs the same dispatch policy, leasing and audit as POST /v1/devices/:id/dispatch.

@@ -2155,6 +2155,10 @@ type SourceOwnsIn struct {
 // SourceOwned is the answer to DevicesOwns.
 type SourceOwned struct {
 	Owned bool `json:"owned"`
+	// PublicKey is the device's registered Ed25519 public key (unpadded base64url)
+	// when Owned is true, empty otherwise. Used by sibling apps (e.g. verified
+	// benchmark submissions) to verify device signatures without crossing app boundaries.
+	PublicKey string `json:"publicKey,omitempty"`
 }
 
 // SourceDispatchIn asks the sources app to resolve and lease a linked desktop login

@@ -76,8 +76,27 @@ func init() {
 		},
 		Example: json.RawMessage(`{"subject":"user","from":"2026-01-01","to":"2026-03-31"}`),
 	})
+	zip.Describe("hanzo.ai/cloud/apps/leaderboard GET /v1/leaderboard/allocation", zip.Doc{
+		Description: "Returns the signed-in caller's active open-research allocation\nsplit (defaulting to the DAO policy of 20% open research / 80% contributor payout).",
+		Fields: map[string]string{
+			"ResearchAllocationView.contributor_pct":         "ContributorPct is the active percentage (0..100) credited to the contributor (100 - ResearchAllocationPct).",
+			"ResearchAllocationView.dao_default_pct":         "DAODefaultPct is the current network-wide DAO default percentage (20 by default).",
+			"ResearchAllocationView.research_allocation_pct": "ResearchAllocationPct is the active percentage (0..100) routed to open-source tooling & research.",
+			"ResearchAllocationView.source":                  "Source is \"dao_default\" when inheriting the DAO default or \"user_override\" when customized.",
+			"ResearchAllocationView.updated_at":              "UpdatedAt is unix seconds when this preference or DAO default was last updated.",
+		},
+	})
 	zip.Describe("hanzo.ai/cloud/apps/leaderboard GET /v1/leaderboard/badge/:handle", zip.Doc{
 		Description: "Serves GET /v1/leaderboard/badge/:handle.",
+	})
+	zip.Describe("hanzo.ai/cloud/apps/leaderboard GET /v1/leaderboard/benchmarks", zip.Doc{
+		Description: "Returns the ranked Fastest Tokens/sec hardware leaderboard ordered\nby decode_tok_per_sec descending. Filters to verified signed-binary / TEE-attested\nruns by default so unverified builds cannot climb the official rankings.",
+	})
+	zip.Describe("hanzo.ai/cloud/apps/leaderboard GET /v1/leaderboard/benchmarks/:id", zip.Doc{
+		Description: "Returns one public shareable benchmark result card by id, including\nits global rank, hardware specs, trust tier, and public PoAI research-split summary.",
+	})
+	zip.Describe("hanzo.ai/cloud/apps/leaderboard GET /v1/leaderboard/benchmarks/summary", zip.Doc{
+		Description: "Aggregates verified (signed_binary / tee_attested) benchmark\ntelemetry by (gpu_arch, gpu_name, runtime_backend, model, quant, engine_version),\nreturning sample counts, median/max decode tok/s, median prefill tok/s, and median TTFT.",
 	})
 	zip.Describe("hanzo.ai/cloud/apps/leaderboard GET /v1/leaderboard/beta", zip.Doc{
 		Description: "Ranks everyone on the hanzo.ai/beta waitlist by one score: 1 per star\non GitHub verified for the record and 1 per founder link followed, plus 1 per org\nthat signed up with its referral code, plus 20 per such org that has made metered\nspend, plus 1 per 100,000 tokens the person used, all time. Ties go to the earlier\napplication. Share clicks count for nothing.\n\nEveryone who ever applied is on it. A form filed before the person had an\naccount is a row of its own (no name, score 0, the day it was filed) until their\naccount's record claims it, and the record then begins when the form did.\n\nA row is named only for a person who opted into the public board (PUT\n/v1/leaderboard/optin); the caller always sees their own row named. Tokens are a\nrange on every row and exact on a named row and the caller's. `tokens` and\n`referrals` say whether the warehouse and the referral service answered; a\nterm that did not is left out of every score alike.\n\nA named handler, not a closure, so zipdoc can lift this prose into the registry.",
@@ -163,6 +182,16 @@ func init() {
 			"userOptinView.canSet":   "CanSet is false when the caller's ledger identity cannot be resolved (no user\nname on the principal). Writing the preference would fail, so hide the control.",
 			"userOptinView.handle":   "Handle is the display name on the caller's listed row. Empty when they never\nchose one; opting in without a handle sets it to their username, so a listed row\nis never blank.",
 			"userOptinView.listed":   "Listed is true when the caller's board row is published under Handle to other\nviewers. False — the default for anyone who never opted in — anonymizes the row;\nthe metric still counts, only the name is withheld.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/leaderboard GET /v1/leaderboard/payouts", zip.Doc{
+		Description: "Returns the signed-in caller's settled PoAI benchmark/mining receipts\nand cumulative contributor vs open-research totals.",
+		Fields: map[string]string{
+			"ResearchAllocationView.contributor_pct":         "ContributorPct is the active percentage (0..100) credited to the contributor (100 - ResearchAllocationPct).",
+			"ResearchAllocationView.dao_default_pct":         "DAODefaultPct is the current network-wide DAO default percentage (20 by default).",
+			"ResearchAllocationView.research_allocation_pct": "ResearchAllocationPct is the active percentage (0..100) routed to open-source tooling & research.",
+			"ResearchAllocationView.source":                  "Source is \"dao_default\" when inheriting the DAO default or \"user_override\" when customized.",
+			"ResearchAllocationView.updated_at":              "UpdatedAt is unix seconds when this preference or DAO default was last updated.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/leaderboard GET /v1/leaderboard/pulse", zip.Doc{
@@ -274,6 +303,66 @@ func init() {
 			"backfillResult.status":       "Status is \"ok\" — a seed that did not run answered an error instead.",
 		},
 		Example: json.RawMessage(`{"before":"2026-01-01T00:00:00Z"}`),
+	})
+	zip.Describe("hanzo.ai/cloud/apps/leaderboard POST /v1/leaderboard/benchmarks", zip.Doc{
+		Description: "Verifies an IAM-linked, challenge-bound useful-work benchmark\nsubmission, enforces Ed25519 device signature + official release SHA-256 + server\nwall-clock plausibility, ranks the GPU on the Fastest Tokens/sec leaderboard, and\natomically settles the PoAI work receipt with the caller's open-research split.",
+		Fields: map[string]string{
+			"BenchmarkSubmitIn.binary_sha256":              "BinarySHA256 is the lowercase hex SHA-256 digest of the Hanzo executable that produced the result.",
+			"BenchmarkSubmitIn.binary_version":             "BinaryVersion is the executable version (e.g. \"hanzod/0.6.7\" or \"hanzo/8.5.1529\").",
+			"BenchmarkSubmitIn.challenge_id":               "ChallengeID is the single-use challenge id minted by POST /v1/leaderboard/benchmarks/challenge.",
+			"BenchmarkSubmitIn.device_id":                  "DeviceID is the caller's linked device id (`dev_...` or `src_...`), verified against IAM ownership.",
+			"BenchmarkSubmitIn.gpu_vendor":                 "Hardware telemetry (what kernel engineers need — zero LAN IPs, hostnames, or file paths).",
+			"BenchmarkSubmitIn.hardware_attestation_quote": "HardwareAttestationQuote optionally carries a future NVIDIA CC / Lux Attest quote for TEE tiering.",
+			"BenchmarkSubmitIn.model":                      "Performance telemetry.",
+			"BenchmarkSubmitIn.nonce":                      "Nonce echoes the challenge nonce.",
+			"BenchmarkSubmitIn.output_sample":              "OutputSample optionally carries the generated useful work output for inline digest verification (never stored publicly).",
+			"BenchmarkSubmitIn.output_sha256":              "OutputSHA256 is the lowercase hex SHA-256 digest of the useful work output bytes.",
+			"BenchmarkSubmitIn.signature":                  "Signature is the device's Ed25519 signature (unpadded base64url) over the canonical benchmark message.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/leaderboard POST /v1/leaderboard/benchmarks/challenge", zip.Doc{
+		Description: "Dispatches a single-use 60s-TTL real useful open-network\nwork challenge (inference, open-research eval, or training step) for an authenticated\ncontributor to execute on their linked Hanzo executable.",
+		Fields: map[string]string{
+			"BenchmarkChallengeIn.model":          "Model is the target model id the local executable will run (e.g. \"zen7-coder\").",
+			"BenchmarkChallengeIn.quant":          "Quant is the quantization format (e.g. \"nvfp4\", \"fp8\", \"q4_k_m\", \"bf16\").",
+			"BenchmarkChallengeIn.work_kind":      "WorkKind optionally requests \"inference\", \"eval\", or \"training_step\". Defaults to rotating open-research work.",
+			"BenchmarkChallengeOut.challenge_id":  "ChallengeID uniquely identifies this single-use benchmark challenge.",
+			"BenchmarkChallengeOut.challenge_mac": "ChallengeMAC is the server HMAC authenticating the challenge tuple.",
+			"BenchmarkChallengeOut.expires_at":    "ExpiresAt is when the challenge expires (unix seconds, 60s TTL).",
+			"BenchmarkChallengeOut.issued_at":     "IssuedAt is when the challenge was issued (unix seconds).",
+			"BenchmarkChallengeOut.min_tokens":    "MinTokens is the minimum useful output tokens required to pass verification.",
+			"BenchmarkChallengeOut.model":         "Model echoes the requested target model id.",
+			"BenchmarkChallengeOut.nonce":         "Nonce is the random per-challenge replay-prevention nonce.",
+			"BenchmarkChallengeOut.payload":       "Payload is the useful open-research work prompt/specification to execute.",
+			"BenchmarkChallengeOut.quant":         "Quant echoes the requested quantization format.",
+			"BenchmarkChallengeOut.suite":         "Suite names the open-research work queue/suite this unit came from.",
+			"BenchmarkChallengeOut.work_id":       "WorkID identifies the real open-network work unit being executed and settled.",
+			"BenchmarkChallengeOut.work_kind":     "WorkKind classifies the useful work: \"inference\", \"eval\", or \"training_step\".",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/leaderboard PUT /v1/admin/leaderboard/allocation/dao", zip.Doc{
+		Description: "Sets the DAO default open-research allocation percentage (0..100%).\nSuperAdmin / DAO governance only.",
+		Fields: map[string]string{
+			"DAOAllocationUpdate.dao_default_pct":            "DAODefaultPct is the new network-wide default percentage (0..100) for open research.",
+			"ResearchAllocationView.contributor_pct":         "ContributorPct is the active percentage (0..100) credited to the contributor (100 - ResearchAllocationPct).",
+			"ResearchAllocationView.dao_default_pct":         "DAODefaultPct is the current network-wide DAO default percentage (20 by default).",
+			"ResearchAllocationView.research_allocation_pct": "ResearchAllocationPct is the active percentage (0..100) routed to open-source tooling & research.",
+			"ResearchAllocationView.source":                  "Source is \"dao_default\" when inheriting the DAO default or \"user_override\" when customized.",
+			"ResearchAllocationView.updated_at":              "UpdatedAt is unix seconds when this preference or DAO default was last updated.",
+		},
+		Example: json.RawMessage(`{"dao_default_pct":20}`),
+	})
+	zip.Describe("hanzo.ai/cloud/apps/leaderboard PUT /v1/leaderboard/allocation", zip.Doc{
+		Description: "Updates the signed-in caller's open-research allocation\npercentage (0..100%) applied to all subsequent verified PoAI work receipts.",
+		Fields: map[string]string{
+			"ResearchAllocationUpdate.research_allocation_pct": "ResearchAllocationPct is the percentage (0..100) of verified PoAI rewards allocated to open research.",
+			"ResearchAllocationView.contributor_pct":           "ContributorPct is the active percentage (0..100) credited to the contributor (100 - ResearchAllocationPct).",
+			"ResearchAllocationView.dao_default_pct":           "DAODefaultPct is the current network-wide DAO default percentage (20 by default).",
+			"ResearchAllocationView.research_allocation_pct":   "ResearchAllocationPct is the active percentage (0..100) routed to open-source tooling & research.",
+			"ResearchAllocationView.source":                    "Source is \"dao_default\" when inheriting the DAO default or \"user_override\" when customized.",
+			"ResearchAllocationView.updated_at":                "UpdatedAt is unix seconds when this preference or DAO default was last updated.",
+		},
+		Example: json.RawMessage(`{"research_allocation_pct":20}`),
 	})
 	zip.Describe("hanzo.ai/cloud/apps/leaderboard PUT /v1/leaderboard/optin", zip.Doc{
 		Description: "Sets the CALLER's own public-listing preference on the leaderboard.\nSelf only: the row written is keyed by the caller's validated ledger identity, so\nthis can never edit another member's visibility whatever the request says. A\ncaller opting in with no handle is given their username, so a listed row never\nrenders as \"Anonymous\" to its own owner.",

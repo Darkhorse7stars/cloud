@@ -88,17 +88,24 @@ func Shutdown(_ context.Context) error {
 // caller that serves a device's session: another person's device and an absent one
 // are the same answer. A fleet subject owns no session.
 func Owns(ctx context.Context, org, subject, id string) error {
+	_, err := OwnedKey(ctx, org, subject, id)
+	return err
+}
+
+// OwnedKey verifies Owns and returns the device's registered Ed25519 public key
+// (unpadded base64url) so sibling apps can verify signed device claims.
+func OwnedKey(ctx context.Context, org, subject, id string) (string, error) {
 	if fleet(subject) {
-		return errFleetSession
+		return "", errFleetSession
 	}
 	if mounted == nil {
-		return errors.New("source: not mounted")
+		return "", errors.New("source: not mounted")
 	}
 	sto, err := mounted.State.stores.For(namespaceOf(org))
 	if err != nil {
-		return err
+		return "", err
 	}
-	return sto.owned(ctx, subject, id)
+	return sto.ownedKey(ctx, subject, id)
 }
 
 // zipdoc lifts each typed op's doc comment into zipdoc_gen.go, the only way that

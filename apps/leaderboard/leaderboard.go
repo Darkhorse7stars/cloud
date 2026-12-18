@@ -91,9 +91,18 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	g.Get("/optin", o.getOptin)
 	g.Put("/optin", o.putUserOptin)
 	g.Put("/optin/org", o.putOrgOptin)
+	g.Get("/allocation", o.getResearchAllocation)
+	g.Put("/allocation", o.putResearchAllocation)
+	g.Get("/payouts", o.listPayouts)
+	g.Post("/benchmarks/challenge", o.createBenchmarkChallenge)
+	g.Get("/benchmarks/summary", o.benchmarkSummary)
+	g.Get("/benchmarks", o.listBenchmarks)
+	g.Post("/benchmarks", o.submitBenchmark)
+	g.Get("/benchmarks/:id", o.getBenchmark)
 	admin := app.Group("/v1/admin/leaderboard")
 	admin.Post("/rollup", o.backfill)
 	admin.Post("/bounty", o.awardBounty)
+	admin.Put("/allocation/dao", o.adminSetDAOAllocation)
 }
 
 // boardOps binds the service to leaderboard's typed ops. A TypedHandler is

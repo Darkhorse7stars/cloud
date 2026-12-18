@@ -20,27 +20,31 @@ func TestOwnsAnswersForTheOwnerOnly(t *testing.T) {
 		r := mount(t)
 		mounted = r.svc
 		t.Cleanup(func() { mounted = nil })
-		id := r.link("alice", "acme", newDevice(t))
-		ask := func(org, user string) bool {
+		dev := newDevice(t)
+		id := r.link("alice", "acme", dev)
+		ask := func(org, user string) *client.SourceOwned {
 			t.Helper()
 			ctx := zip.WithCaller(context.Background(), zip.Caller{Org: org, User: user})
 			out, err := owns(ctx, &client.SourceOwnsIn{ID: id, Subject: user})
 			if err != nil {
 				t.Fatalf("owns %s/%s: %v", org, user, err)
 			}
-			return out.Owned
+			return out
 		}
-		if !ask("acme", "alice") {
-			t.Fatal("the owner was refused")
+		if out := ask("acme", "alice"); !out.Owned || out.PublicKey != dev.pub {
+			t.Fatalf("the owner was refused or missing public key: %+v", out)
 		}
-		if ask("acme", "bob") || ask("other", "alice") {
-			t.Fatal("someone other than the owner was answered yes")
+		if out := ask("acme", "bob"); out.Owned || out.PublicKey != "" {
+			t.Fatalf("someone other than the owner was answered yes or leaked key: %+v", out)
+		}
+		if out := ask("other", "alice"); out.Owned || out.PublicKey != "" {
+			t.Fatalf("another org was answered yes or leaked key: %+v", out)
 		}
 		if code, _ := r.as("DELETE", "/v1/devices/"+id, "alice", "acme", nil); code != 200 {
 			t.Fatalf("revoke: %d", code)
 		}
-		if ask("acme", "alice") {
-			t.Fatal("a revoked source is still owned")
+		if out := ask("acme", "alice"); out.Owned || out.PublicKey != "" {
+			t.Fatalf("a revoked source is still owned: %+v", out)
 		}
 	})
 }

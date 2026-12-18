@@ -505,14 +505,24 @@ func (s *Store) Get(ctx context.Context, subject, id string) (row, error) {
 // key not banned (banned, errKeyRevoked). It is the one rule for a session on the
 // device, the relay's and the plane's (Owns).
 func (s *Store) owned(ctx context.Context, subject, id string) error {
+	_, err := s.ownedKey(ctx, subject, id)
+	return err
+}
+
+// ownedKey returns the active device's registered Ed25519 public key when subject
+// owns id, it is not revoked, and its key is not banned.
+func (s *Store) ownedKey(ctx context.Context, subject, id string) (string, error) {
 	r, err := s.Get(ctx, subject, id)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if r.RevokedAt != 0 {
-		return errRevoked
+		return "", errRevoked
 	}
-	return banned(ctx, s.db, r.Key, subject)
+	if err := banned(ctx, s.db, r.Key, subject); err != nil {
+		return "", err
+	}
+	return r.Key, nil
 }
 
 // GetTeamShared returns a non-revoked source in this org store that has been
