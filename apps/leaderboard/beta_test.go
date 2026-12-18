@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,9 +43,10 @@ func claiming(t *testing.T, sub, person, lead string) {
 // leads answers the leads that applied, as the CRM lists them.
 func leads(t *testing.T, got ...crm.Applicant) {
 	t.Helper()
+	resetBetaCache()
 	was := applicantsFn
 	applicantsFn = func(context.Context, string) ([]crm.Applicant, error) { return got, nil }
-	t.Cleanup(func() { applicantsFn = was })
+	t.Cleanup(func() { applicantsFn = was; resetBetaCache() })
 }
 
 // standIn answers the waitlist with people, oldest first, and the referral
@@ -51,6 +54,7 @@ func leads(t *testing.T, got ...crm.Applicant) {
 // stands for a peer that did not answer. No lead has applied unless leads says so.
 func standIn(t *testing.T, people []person, tally map[string][2]int, tallyErr error) {
 	t.Helper()
+	resetBetaCache()
 	wi, ww, wt, wa := installFn, waitingFn, tallyFn, applicantsFn
 	installFn = func(context.Context, string) error { return nil }
 	applicantsFn = func(context.Context, string) ([]crm.Applicant, error) { return nil, nil }
@@ -74,7 +78,7 @@ func standIn(t *testing.T, people []person, tally map[string][2]int, tallyErr er
 		}
 		return out, nil
 	}
-	t.Cleanup(func() { installFn, waitingFn, tallyFn, applicantsFn = wi, ww, wt, wa })
+	t.Cleanup(func() { installFn, waitingFn, tallyFn, applicantsFn = wi, ww, wt, wa; resetBetaCache() })
 }
 
 // starActions is n verified stars, each on a repository of its own.
@@ -492,5 +496,61 @@ func TestAnApplicationBeganOnTheEarliestStampItCarries(t *testing.T) {
 	// in the evening is after a record Base stamped that morning.
 	if !began("2026-10-20 08:00:00.000Z").Before(began("2026-10-20T20:00:00Z")) {
 		t.Fatal("stamps in two formats are compared as instants")
+	}
+}
+
+func TestRankCachedDeduplicatesAndReusesFreshSnapshot(t *testing.T) {
+	t.Setenv("CLOUD_BRAND", "hanzo")
+	resetBetaCache()
+	t.Cleanup(resetBetaCache)
+
+	var calls atomic.Int32
+	wi, ww, wt, wa := installFn, waitingFn, tallyFn, applicantsFn
+	t.Cleanup(func() { installFn, waitingFn, tallyFn, applicantsFn = wi, ww, wt, wa })
+
+	installFn = func(context.Context, string) error { return nil }
+	applicantsFn = func(context.Context, string) ([]crm.Applicant, error) { return nil, nil }
+	tallyFn = func(context.Context, *client.ReferralTallyIn) (*client.ReferralTally, error) {
+		return &client.ReferralTally{}, nil
+	}
+	waitingFn = func(context.Context, string) ([]crm.Wait, error) {
+		calls.Add(1)
+		time.Sleep(25 * time.Millisecond)
+		raw, _ := json.Marshal(map[string]any{"user": "u-ada", "org": "acme", "name": "ada", "actions": starActions(2)})
+		return []crm.Wait{{Data: raw, Created: "2026-10-20T10:00:00Z"}}, nil
+	}
+
+	const n = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st, err := rankCached(context.Background())
+			if err != nil {
+				errs <- err
+				return
+			}
+			if len(st.waiters) != 1 || st.waiters[0].sub != "u-ada" {
+				errs <- fmt.Errorf("unexpected standings: %+v", st.waiters)
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("concurrent cold callers ran waitingFn %d times, want 1 (singleflight)", got)
+	}
+
+	// Second read within TTL must hit the in-memory cache with zero CRM calls.
+	if _, err := rankCached(context.Background()); err != nil {
+		t.Fatalf("warm cache read failed: %v", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("warm read ran waitingFn %d times, want 1 (cache hit)", got)
 	}
 }

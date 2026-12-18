@@ -65,8 +65,10 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
 	"hanzo.ai/cloud/apps/crm"
 	"hanzo.ai/cloud/client"
 	referralpeer "hanzo.ai/cloud/client/referral"
@@ -90,7 +92,91 @@ var (
 	applicantsFn = crm.Applicants
 	installFn    = crm.Install
 	tallyFn      = referralpeer.ReferralTallies
+
+	// betaCacheTTL bounds how long a ranked waitlist snapshot is served from memory
+	// before a background refresh runs; betaStaleTTL bounds how long a stale snapshot
+	// may still be served immediately while the singleflight refresh runs in the
+	// background so GET /v1/marketing/beta never blocks on a 25s+ full CRM+datastore scan.
+	betaCacheTTL        = 30 * time.Second
+	betaStaleTTL        = 5 * time.Minute
+	betaRefreshTimeout  = 30 * time.Second
+	betaCacheMu         sync.RWMutex
+	betaCacheEntries    = map[string]betaCacheEntry{}
+	betaCacheFlight     singleflight.Group
 )
+
+type betaCacheEntry struct {
+	st         standings
+	at         time.Time
+	refreshing bool
+}
+
+// resetBetaCache clears the in-memory waitlist cache (for tests).
+func resetBetaCache() {
+	betaCacheMu.Lock()
+	betaCacheEntries = map[string]betaCacheEntry{}
+	betaCacheMu.Unlock()
+}
+
+// rankCached returns the ranked waitlist for the active brand, reusing a fresh
+// in-memory snapshot within betaCacheTTL, serving a stale snapshot immediately
+// while refreshing once in the background within betaStaleTTL, and deduplicating
+// cold-cache callers via singleflight so concurrent GET /v1/marketing/beta loads
+// never stampede CRM + datastore.
+func rankCached(ctx context.Context) (standings, error) {
+	brand := cloud.Brand()
+	now := time.Now()
+	if betaCacheTTL > 0 {
+		betaCacheMu.RLock()
+		e, ok := betaCacheEntries[brand]
+		betaCacheMu.RUnlock()
+		if ok {
+			age := now.Sub(e.at)
+			if age < betaCacheTTL {
+				return e.st, nil
+			}
+			if age < betaStaleTTL {
+				betaCacheMu.Lock()
+				if cur, still := betaCacheEntries[brand]; still && !cur.refreshing && time.Since(cur.at) >= betaCacheTTL {
+					cur.refreshing = true
+					betaCacheEntries[brand] = cur
+					go func() {
+						rctx, cancel := context.WithTimeout(context.Background(), betaRefreshTimeout)
+						defer cancel()
+						_, _, _ = betaCacheFlight.Do(brand, func() (any, error) {
+							st, err := rank(rctx)
+							betaCacheMu.Lock()
+							if err == nil {
+								betaCacheEntries[brand] = betaCacheEntry{st: st, at: time.Now()}
+							} else if cur, still := betaCacheEntries[brand]; still {
+								cur.refreshing = false
+								betaCacheEntries[brand] = cur
+							}
+							betaCacheMu.Unlock()
+							return st, err
+						})
+					}()
+				}
+				betaCacheMu.Unlock()
+				return e.st, nil
+			}
+		}
+	}
+
+	v, err, _ := betaCacheFlight.Do(brand, func() (any, error) {
+		st, err := rank(ctx)
+		if err == nil && betaCacheTTL > 0 {
+			betaCacheMu.Lock()
+			betaCacheEntries[brand] = betaCacheEntry{st: st, at: time.Now()}
+			betaCacheMu.Unlock()
+		}
+		return st, err
+	})
+	if err != nil {
+		return standings{}, err
+	}
+	return v.(standings), nil
+}
 
 // waiter is one ranked row: a waitlist record, or a lead no record claims (which
 // holds no sub, org or name).
@@ -451,7 +537,7 @@ func (o boardOps) betaBoard(ctx context.Context, in *betaQuery) (*BetaBoard, err
 		return nil, zip.ErrUnauthorized("sign in to view the leaderboard")
 	}
 	noStore(ctx)
-	st, err := rank(ctx)
+	st, err := rankCached(ctx)
 	if err != nil {
 		o.s.Log.Warn("leaderboard: read the beta waitlist", "err", err)
 		return nil, zip.Errorf(http.StatusServiceUnavailable, "the waitlist could not be read")
@@ -498,13 +584,8 @@ func (o boardOps) betaRow(ctx context.Context, rank int, w waiter, mine bool) Be
 	return row
 }
 
-// Standing is the place of the record sub holds: what GET /v1/marketing/beta
-// answers, over the plane, from the same ranking the board shows.
-func Standing(ctx context.Context, sub string) (*client.BetaPlace, error) {
-	st, err := rank(ctx)
-	if err != nil {
-		return nil, err
-	}
+// standingFrom locates sub in st and builds a BetaPlace.
+func standingFrom(st standings, sub string) *client.BetaPlace {
 	out := &client.BetaPlace{Of: len(st.waiters), Tokens: st.tokens}
 	for i, w := range st.waiters {
 		if w.sub == sub {
@@ -512,7 +593,17 @@ func Standing(ctx context.Context, sub string) (*client.BetaPlace, error) {
 			break
 		}
 	}
-	return out, nil
+	return out
+}
+
+// Standing is the place of the record sub holds: what GET /v1/marketing/beta
+// answers, over the plane, from the same ranking the board shows.
+func Standing(ctx context.Context, sub string) (*client.BetaPlace, error) {
+	st, err := rank(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return standingFrom(st, sub), nil
 }
 
 // exposeBetaPlace publishes a record's place on the internal plane. routes calls it.
@@ -533,10 +624,10 @@ func (o boardOps) betaPlace(ctx context.Context, in *client.BetaPlaceIn) (*clien
 	if sub == "" {
 		return nil, zip.ErrBadRequest("beta place: a subject is required")
 	}
-	out, err := Standing(ctx, sub)
+	st, err := rankCached(ctx)
 	if err != nil {
 		o.s.Log.Warn("leaderboard: read the beta waitlist", "err", err)
 		return nil, zip.Errorf(http.StatusServiceUnavailable, "the waitlist could not be read")
 	}
-	return out, nil
+	return standingFrom(st, sub), nil
 }
