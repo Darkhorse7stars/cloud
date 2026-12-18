@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -550,7 +551,7 @@ func adminDownload(s *cloud.Service[state], c *zip.Ctx) error {
 	if err != nil {
 		return zip.Errorf(http.StatusInternalServerError, "dataroom dispatch failed")
 	}
-	return streamFile(s, c, resp)
+	return streamFile(s, c, org, resp)
 }
 
 // viewerDownload streams a document's bytes to an authorised viewer.
@@ -568,7 +569,7 @@ func viewerDownload(s *cloud.Service[state], c *zip.Ctx) error {
 	if err != nil {
 		return zip.Errorf(http.StatusInternalServerError, "dataroom dispatch failed")
 	}
-	return streamFile(s, c, resp)
+	return streamFile(s, c, org, resp)
 }
 
 // streamFile turns a {fileKey,name} engine result into a byte stream from object
@@ -586,7 +587,7 @@ func viewerDownload(s *cloud.Service[state], c *zip.Ctx) error {
 //
 // The stream honours a single HTTP Range (and says so with Accept-Ranges), so a PDF
 // viewer can fetch the pages it shows rather than the whole file.
-func streamFile(s *cloud.Service[state], c *zip.Ctx, resp *goja.Response) error {
+func streamFile(s *cloud.Service[state], c *zip.Ctx, org string, resp *goja.Response) error {
 	if resp.Status != http.StatusOK {
 		c.SetHeader("Content-Type", "application/json")
 		return c.Bytes(resp.Status, resp.Body)
@@ -599,6 +600,8 @@ func streamFile(s *cloud.Service[state], c *zip.Ctx, resp *goja.Response) error 
 		// allowed, and a watermark is stamped into the PDF before a byte of it leaves.
 		NoDownload bool   `json:"noDownload"`
 		Watermark  string `json:"watermark"`
+		// Read is the visitor's read to record when, and only when, bytes are served.
+		Read *reading `json:"read"`
 	}
 	if err := json.Unmarshal(resp.Body, &f); err != nil || f.FileKey == "" {
 		return zip.Errorf(http.StatusInternalServerError, "malformed file reference")
@@ -635,13 +638,21 @@ func streamFile(s *cloud.Service[state], c *zip.Ctx, resp *goja.Response) error 
 		sum := sha256.Sum256(data)
 		etag = `"` + hex.EncodeToString(sum[:16]) + `"`
 	}
-	c.SetHeader("ETag", etag)
 	from, to, ranged, satisfiable := byteRange(c.Header("Range"), c.Header("If-Range"), etag, len(data))
 	if !satisfiable {
 		c.SetHeader("Content-Range", "bytes */"+strconv.Itoa(len(data)))
 		c.SetHeader("Content-Type", "application/json")
 		return c.Bytes(http.StatusRequestedRangeNotSatisfiable, []byte(`{"error":"range not satisfiable"}`))
 	}
+	// Every refusal is behind us: these bytes are going out, so the read is written down now,
+	// and if it cannot be, nothing is sent.
+	if f.Read != nil {
+		if err := s.State.host.Tx(c.Context(), org, func(tx *sql.Tx) error { return recordRead(c.Context(), tx, *f.Read) }); err != nil {
+			s.Log.Error("dataroom read not recorded in the audit trail", "err", err)
+			return zip.Errorf(http.StatusInternalServerError, "the read could not be recorded")
+		}
+	}
+	c.SetHeader("ETag", etag)
 	c.SetHeader("Content-Type", kind)
 	if kind == "application/octet-stream" || wantsDownload(c.Query("download")) {
 		c.SetHeader("Content-Disposition", disposition(f.Name))

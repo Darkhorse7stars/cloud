@@ -18,7 +18,9 @@ package dataroom
 //
 // ATOMICITY. A success row is inserted in the transaction that made the change, so
 // an action cannot commit without its record: if the insert fails the action does
-// not happen. A refusal row is best effort — the refusal stands whether or not it
+// not happen. The read of a document's bytes is the exception that proves it: what
+// serves the bytes decides first whether it will, then records the read, and sends
+// nothing if the record cannot be written, so no row says served what was refused. A refusal row is best effort — the refusal stands whether or not it
 // could be written down.
 //
 // view and page_view stay the analytics read-model (counts per page); this table

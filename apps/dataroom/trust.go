@@ -542,7 +542,7 @@ func trustFile(s *cloud.Service[state], c *zip.Ctx) error {
 		s.Log.Error("dataroom dispatch failed", "route", "documents.file", "err", err)
 		return zip.Errorf(http.StatusInternalServerError, "dataroom dispatch failed")
 	}
-	return streamFile(s, c, resp)
+	return streamFile(s, c, org, resp)
 }
 
 // checkKind refuses a kind the page cannot draw, naming what it accepts.

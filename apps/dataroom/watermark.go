@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/pdfcpu/pdfcpu/pkg/api"
+	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/model"
 	"github.com/pdfcpu/pdfcpu/pkg/pdfcpu/types"
-	"golang.org/x/sync/singleflight"
 )
 
 // A link that says watermark does not ask the page to draw one: the server stamps the PDF
@@ -27,15 +27,18 @@ import (
 // kept briefly rather than rebuilt for each chunk.
 
 // stampWords is what a reader's copy says: who, when, and which link. It is one line of
-// printable ASCII, since the stamp uses a core font.
+// printable ASCII, since the stamp uses a core font, so a character outside it is written
+// as its code point, {U+00E9}, and a brace as its own, so that two readers whose addresses
+// differ never read alike: é@ and è@ are two copies, and so is a reader who typed the
+// escape out.
 func stampWords(reader, linkID string, at time.Time) string {
 	clean := func(s string) string {
 		var b strings.Builder
 		for _, r := range s {
-			if r >= 0x20 && r < 0x7f {
+			if r >= 0x20 && r < 0x7f && r != '{' {
 				b.WriteRune(r)
 			} else {
-				b.WriteByte('?')
+				fmt.Fprintf(&b, "{U+%04X}", r)
 			}
 		}
 		return b.String()
@@ -47,8 +50,16 @@ func stampWords(reader, linkID string, at time.Time) string {
 }
 
 // stamp returns pdf with words laid across every page, the same bytes every time for the same
-// pdf and words. A PDF pdfcpu cannot read is an error, never the unstamped bytes.
-func stamp(pdf []byte, words string) ([]byte, error) {
+// pdf and words. A PDF pdfcpu cannot read is an error, never the unstamped bytes, and one it
+// panics on is the same error: a hostile file must cost the reader of it a refusal, never the
+// process. The reading is interrupted when ctx ends, and each step that follows asks first, so
+// a stamping nobody waits for stops at the next one.
+func stamp(ctx context.Context, pdf []byte, words string) (stamped []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			stamped, err = nil, fmt.Errorf("watermark: the document could not be read: %v", r)
+		}
+	}()
 	wm, err := api.TextWatermark(words, "font:Helvetica, points:16, scale:1 abs, rot:45, op:0.3, fillc:.4 .4 .4, pos:c", true, false, types.POINTS)
 	if err != nil {
 		return nil, err
@@ -58,8 +69,44 @@ func stamp(pdf []byte, words string) ([]byte, error) {
 	// and the order it writes its objects in, which follows a map.
 	conf := model.NewDefaultConfiguration()
 	conf.WriteObjectStream, conf.WriteXRefStream = false, false
+	conf.Cmd = model.ADDWATERMARKS
+	conf.OptimizeDuplicateContentStreams = false
+
+	// api.AddWatermarks, step by step, so the reading can be interrupted and the work stopped
+	// between steps.
+	doc, err := pdfcpu.ReadWithContext(ctx, bytes.NewReader(pdf), conf)
+	if err != nil {
+		return nil, err
+	}
+	for _, step := range []func() error{
+		func() error { return api.ValidateContext(doc) },
+		func() error {
+			if conf.Optimize {
+				return api.OptimizeContext(doc)
+			}
+			return nil
+		},
+		func() error { return pdfcpu.CacheFormFonts(doc) },
+		func() error {
+			pages, err := api.PagesForPageSelection(doc.PageCount, nil, true, true)
+			if err != nil {
+				return err
+			}
+			return pdfcpu.AddWatermarks(doc, pages, wm)
+		},
+	} {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := step(); err != nil {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var out bytes.Buffer
-	if err := api.AddWatermarks(bytes.NewReader(pdf), &out, nil, wm, conf); err != nil {
+	if err := api.Write(doc, &out, conf); err != nil {
 		return nil, err
 	}
 	canonical, err := inObjectOrder(out.Bytes())
@@ -258,15 +305,33 @@ const (
 	stampers     = 4 // stampings at once; the rest wait for a turn
 )
 
-var (
-	stampTurns  = make(chan struct{}, stampers)
-	stampFlight singleflight.Group
-)
+// stampDeadline is what one stamping may take, from the first reader's asking to its end.
+const stampDeadline = 20 * time.Second
+
+var stampTurns = make(chan struct{}, stampers)
+
+// flight is one stamping and the readers waiting on it. When the last of them gives up the
+// stamping is cancelled, so it stops where it is, or never starts if it was still queued.
+type flight struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	dead    bool // cancelled because nobody waits; a reader who comes now starts another
+	copy    stampedCopy
+	err     error
+}
+
+var stampFlights = struct {
+	sync.Mutex
+	byKey map[string]*flight
+}{byKey: map[string]*flight{}}
 
 // stampedCopyOf is pdf stamped with words, from the cache when the same reader asked for the
 // same bytes a moment ago. Readers asking for one copy at once share one stamping, and
-// stampings run [stampers] at a time, so a burst of different documents queues instead of
-// holding every core and every copy in memory at once. A caller that gives up stops waiting.
+// stampings run [stampers] at a time, each within [stampDeadline], so a burst of different
+// documents queues instead of holding every core and every copy in memory at once, and a
+// document that takes too long frees its turn at the next step instead of keeping it. A
+// caller that gives up stops waiting.
 func stampedCopyOf(ctx context.Context, pdf []byte, words string) (stampedCopy, error) {
 	sum := sha256.Sum256(pdf)
 	key := hex.EncodeToString(sum[:]) + "|" + words
@@ -278,27 +343,56 @@ func stampedCopyOf(ctx context.Context, pdf []byte, words string) (stampedCopy, 
 		return c, nil
 	}
 
-	done := stampFlight.DoChan(key, func() (any, error) {
-		stampTurns <- struct{}{}
-		defer func() { <-stampTurns }()
-		out, err := stamp(pdf, words)
-		if err != nil {
-			return nil, err
-		}
-		tag := sha256.Sum256(out)
-		c := stampedCopy{pdf: out, etag: `"` + hex.EncodeToString(tag[:16]) + `"`, at: time.Now()}
-		keep(key, c)
-		return c, nil
-	})
+	stampFlights.Lock()
+	f := stampFlights.byKey[key]
+	if f == nil || f.dead {
+		fctx, cancel := context.WithTimeout(context.Background(), stampDeadline)
+		f = &flight{done: make(chan struct{}), cancel: cancel}
+		stampFlights.byKey[key] = f
+		go f.run(fctx, key, pdf, words)
+	}
+	f.waiters++
+	stampFlights.Unlock()
+
 	select {
-	case r := <-done:
-		if r.Err != nil {
-			return stampedCopy{}, r.Err
-		}
-		return r.Val.(stampedCopy), nil
+	case <-f.done:
+		return f.copy, f.err
 	case <-ctx.Done():
+		stampFlights.Lock()
+		if f.waiters--; f.waiters == 0 {
+			f.dead = true
+			f.cancel()
+		}
+		stampFlights.Unlock()
 		return stampedCopy{}, ctx.Err()
 	}
+}
+
+// run waits for a turn, stamps, files the copy, and tells the waiters.
+func (f *flight) run(ctx context.Context, key string, pdf []byte, words string) {
+	defer f.cancel()
+	f.err = func() error {
+		select {
+		case stampTurns <- struct{}{}:
+			defer func() { <-stampTurns }()
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		out, err := stamp(ctx, pdf, words)
+		if err != nil {
+			return err
+		}
+		tag := sha256.Sum256(out)
+		f.copy = stampedCopy{pdf: out, etag: `"` + hex.EncodeToString(tag[:16]) + `"`, at: time.Now()}
+		keep(key, f.copy)
+		return nil
+	}()
+	stampFlights.Lock()
+	if stampFlights.byKey[key] == f {
+		delete(stampFlights.byKey, key)
+	}
+	stampFlights.Unlock()
+	close(f.done)
 }
 
 // keep files c under key, making room first: what has expired goes, then the oldest, until
