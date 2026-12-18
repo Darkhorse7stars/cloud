@@ -134,9 +134,10 @@ const noOrgScope = "an org scope is required"
 var (
 	member   = isoTok{owner: "hanzo", username: "dev"}
 	orgAdmin = isoTok{owner: "hanzo", username: "lead", isAdmin: true}
-	// superAdmin is owner == "admin": a person whose own org is the reserved one,
-	// who also belongs to hanzo. It acts in hanzo by selecting it (inHanzo).
-	superAdmin = isoTok{owner: "hanzo", orgs: []string{authz.AdminOrg, "hanzo"}, username: "z"}
+	// superAdmin is owner == "admin" with admin role on the home membership: a
+	// person whose own org is the reserved one, who also belongs to hanzo. It
+	// acts in hanzo by selecting it (inHanzo).
+	superAdmin = isoTok{owner: "hanzo", orgs: []string{authz.AdminOrg, "hanzo"}, username: "z", isAdmin: true}
 	inHanzo    = map[string]string{"X-Org-Id": "hanzo"}
 )
 

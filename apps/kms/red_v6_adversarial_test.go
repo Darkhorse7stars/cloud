@@ -87,6 +87,10 @@ func mintRed(t *testing.T, key *rsa.PrivateKey, owner string, aud []string, isAd
 	if kind == authz.Program {
 		azp = owner + "-platform-kms"
 	}
+	homeRole := "member"
+	if isAdmin {
+		homeRole = "admin"
+	}
 	raw, err := jwt.Signed(signer).Claims(redClaims{
 		Azp:               azp,
 		TokenType:         "access-token",
@@ -108,12 +112,11 @@ func mintRed(t *testing.T, key *rsa.PrivateKey, owner string, aud []string, isAd
 		// probes exist precisely to show that borrowing an audience confers nothing.
 		// Those stay human, which is what makes their answer meaningful.
 		Type: kind,
-		// SuperAdmin is HOME-ORG MEMBERSHIP (middleware_identity.go SanitizeIdentity):
-		// homeOrg == adminOrg and human. `owner` names the APP's org, not the user's,
-		// and isAdmin is deliberately not a term. A human token therefore has to carry
-		// the orgs claim or it is nobody, which is why these mints stopped granting
-		// admin when the gate moved off `owner`.
-		Orgs: []model.OrgRef{{Org: owner}},
+		// SuperAdmin is HOME-ORG MEMBERSHIP with admin role (authz.Claims.Sudo):
+		// homeOrg == adminOrg, role admits write, and human. `owner` names the APP's
+		// org, not the user's. A human token therefore carries its home membership
+		// and role as IAM signs it (store.MemberOrgRefs).
+		Orgs: []model.OrgRef{{Org: owner, Role: homeRole}},
 	}).Serialize()
 	if err != nil {
 		t.Fatalf("serialize: %v", err)
