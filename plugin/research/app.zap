@@ -250,19 +250,6 @@ struct actionsOut {
     Total i64         @8
 }
 
-struct artifactOut {
-    SHA256           text @0
-    ContentSHA256    text @8
-    Ref              text @16
-    Kind             text @24
-    ArtifactID       text @32
-    MediaType        text @40
-    UncompressedSize i64  @48
-    ReceivedAt       i64  @56
-    Created          bool @64
-    RolledUp         bool @65
-}
-
 struct artifactsIn {
     Project text @0
     Run     text @8
@@ -335,6 +322,22 @@ struct compareIn {
     A       text @0
     B       text @8
     Project text @16
+}
+
+struct correlateIn {
+    Project         text @0
+    ExperimentGroup text @8
+    Benchmark       text @16
+    Study           text @24
+    Metric          text @32
+    Category        text @40
+    AgentModel      text @48
+    AgentHarness    text @56
+    MCPClient       text @64
+    Completion      text @72
+    BaselineModel   text @80
+    BaselineHarness text @88
+    Source          text @96
 }
 
 struct decisionsIn {
@@ -429,21 +432,14 @@ struct idIn {
     ID text @0
 }
 
-struct ingestOut {
-    Project              text @0
-    ExperimentsIngested  i64  @8
-    AttemptsIngested     i64  @16
-    CanonicalExperiments i64  @24
-    ExperimentsRetained  i64  @32
-    CanonicalAttempts    i64  @40
-    AttemptsRetained     i64  @48
-    RolledUp             bool @56
-}
-
 struct listIn {
-    Project text @0
-    Kind    text @8
-    Tag     text @16
+    Project         text @0
+    Kind            text @8
+    Tag             text @16
+    AgentModel      text @24
+    AgentHarness    text @32
+    MCPClient       text @40
+    ExperimentGroup text @48
 }
 
 struct paperBatch {
@@ -486,12 +482,6 @@ struct qualifyCandidateIn {
     Signature        text       @40
 }
 
-struct recordBatch {
-    Project   text @0
-    Recorded  i64  @8
-    Canonical i64  @16
-}
-
 struct regressionsIn {
     Project text @0
     Status  text @8
@@ -523,21 +513,25 @@ struct runBatch {
 }
 
 struct runsIn {
-    Project    text @0
-    ID         text @8
-    Key        text @16
-    Benchmark  text @24
-    System     text @32
-    Study      text @40
-    Completion text @48
-    Since      text @56
-    Until      text @64
-    Org        text @72
-    Category   text @80
-    Metric     text @88
-    View       text @96
-    Limit      i64  @104
-    Cursor     text @112
+    Project         text @0
+    ID              text @8
+    Key             text @16
+    Benchmark       text @24
+    System          text @32
+    Study           text @40
+    AgentModel      text @48
+    AgentHarness    text @56
+    MCPClient       text @64
+    ExperimentGroup text @72
+    Completion      text @80
+    Since           text @88
+    Until           text @96
+    Org             text @104
+    Category        text @112
+    Metric          text @120
+    View            text @128
+    Limit           i64  @136
+    Cursor          text @144
 }
 
 struct studiesIn {
@@ -660,7 +654,8 @@ interface research {
     # deduped view over the versioned history. With no ?project= it reads the org's
     # whole set across projects (the ops board's cross-project view, since a project is
     # a sub-scope of the one tenant); ?project= narrows to one, ?kind= to one
-    # discriminator, and ?tag= to one label.
+    # discriminator, ?tag= to one label, and ?agent_model=, ?agent_harness=,
+    # ?mcp_client=, and ?experiment_group= narrow by cross-agent provenance.
     get_research_experiments(req: listIn) returns (rep: experimentsOut)
     # Returns every retained version of an experiment stable id
     # addressed via URL-escaped `:id` in `/v1/research/experiments/:id/versions`,
@@ -751,21 +746,6 @@ interface research {
     # in with their own token, in their own org, may: an API key, an application or
     # an agent acting for someone is refused 403. The draft it replaces is kept.
     post_research_actions_by_id_authorize(req: authorizeIn) returns (rep: Action)
-    # Records one research-diary artifact — a board snapshot,
-    # report, manifest, harness, evidence, or result — CONTENT-ADDRESSED inside the trust
-    # boundary. The caller submits the bytes as base64 `content`; the SERVER hashes them
-    # and THAT hash is the identity and the ref, so the address can never be poisoned by
-    # a client-asserted one. Client-supplied `sha256` or `content_sha256`, if present,
-    # must match the bytes (422 otherwise). Empty `kind` defaults to `report`. Re-posting
-    # the same bytes is a no-op that reports created=false.
-    post_research_artifacts(req: ResearchArtifact) returns (rep: artifactOut)
-    # Records benchmark definitions — the TASK a run is
-    # measured against, with its dataset, that dataset's licence and origin, its
-    # declared splits, its official metric and how to cite it. A definition is
-    # independent of anyone's run and is recorded on its own: re-sending identical
-    # content appends nothing, and changing any of it appends a new version beside
-    # the old one rather than replacing it.
-    post_research_benchmarks(req: benchmarkBatch) returns (rep: recordBatch)
     # Records a new EvolutionCandidate node in the
     # evolutionary lineage DAG (HIP-1401 §§1–2). Mutations outside the five
     # permitted surfaces (such as sandbox isolation, audit hashing, or evaluation
@@ -866,20 +846,6 @@ interface research {
     # changed publishes, together, one research.reconsider. The answer is the
     # records filed, without content.
     post_research_evidence_sysml(req: sysmlIn) returns (rep: evidenceOut)
-    # RegisterExpectedRuns pre-registers the runs expected to evaluate a candidate
-    # before execution begins. The promotion gate reconciles every registered
-    # expected run inside the promotion transaction and fails closed whenever any
-    # expected run is missing, retracted, incomplete, untagged, or mismatched.
-    post_research_expected_runs(req: expectedRunBatch) returns (rep: recordBatch)
-    # Appends one batch of experiment and attempt versions to the
-    # caller org's evidence store, idempotently by content, then rolls it up to the
-    # analytics plane best-effort. The project is the SERVER's value and visibility is
-    # forced private — an upload grants no training or publication right, which is a
-    # separate call. A run carrying a BYO endpoint is SSRF-checked before the store is
-    # touched. The answer carries BOTH the canonical (deduped) and retained (full
-    # history) counts, so a caller sees the versioned truth rather than a dedup that
-    # reads as loss.
-    post_research_experiments(req: IngestRequest) returns (rep: ingestOut)
     # Records the SEPARATE authorization an upload never
     # implies: a record's visibility (private, org or public) and, for a run, its
     # training and commons-publication consent. Address a run by its stable id or an
@@ -894,36 +860,25 @@ interface research {
     # before confirmatory runs begin. Re-submitting identical hypothesis content is
     # idempotent and preserves the original sequence number and timestamp.
     post_research_hypotheses(req: HypothesisRecord) returns (rep: HypothesisRecord)
-    # Records writing that CITES runs. The edge points one way:
-    # a paper names the run ids its claims rest on, and no run record is altered by
-    # being cited — so a paper's numbers can be checked against the completion of
-    # the executions they came from.
-    post_research_papers(req: paperBatch) returns (rep: recordBatch)
     # Captures or advances a HIP-1404 error-to-fix
     # regression record. Supplying gate_test_ref advances status to gated; supplying
     # a qualified fix_candidate_ref advances status to fixed.
     post_research_regressions(req: RegressionRecord) returns (rep: RegressionRecord)
-    # Records executions: what ran, against which task and split,
-    # under which configuration, frozen at which commit, over which dataset bytes,
-    # with the numbers it produced and — the field the rest is in service of —
-    # whether it reached the end of the questions it set out to answer.
-    # Completion is DERIVED from `questions`, `answered` and `ended`, never taken
-    # from the body. A record that omits a count leaves completion `unknown` rather
-    # than reading as finished, which is the whole difference between this and a
-    # harness checkpoint published as a result. Consent is forced private: recording
-    # a run grants no training or publication right, which is a separate call.
-    post_research_runs(req: runBatch) returns (rep: recordBatch)
-    # Records the questions runs were run to answer, and the
-    # findings they reached. A study is what keeps a run from being read as a
-    # standalone score.
-    post_research_studies(req: studyBatch) returns (rep: recordBatch)
 }
 
 # ---------------------------------------------------------------------
-# 52 op(s) here. What follows is what this schema does not carry.
+# 45 op(s) here. What follows is what this schema does not carry.
 #
-# blocked (1) — the op is absent; the field has no wire form:
+# blocked (9) — the op is absent; the field has no wire form:
+#   get_research_correlate  correlateOut.Groups  []research.AgentCorrelationGroup  (no wire form)
 #   get_research_xp  xpOut.Balances  []research.XPBalance  (no wire form)
+#   post_research_artifacts  artifactOut.ResolvedIDs  map[string]string  (map)
+#   post_research_benchmarks  recordBatch.ResolvedIDs  map[string]string  (map)
+#   post_research_expected-runs  recordBatch  research.recordBatch  (reaches one)
+#   post_research_experiments  ingestOut.ResolvedIDs  map[string]string  (map)
+#   post_research_papers  recordBatch  research.recordBatch  (reaches one)
+#   post_research_runs  recordBatch  research.recordBatch  (reaches one)
+#   post_research_studies  recordBatch  research.recordBatch  (reaches one)
 #
 # opaque (54) — crosses, arrives without its name:
 #   Comparison.A  research.Run
@@ -981,6 +936,5 @@ interface research {
 #   studiesOut.Data  research.Study (list element)
 #   studyBatch.Studies  research.Study (list element)
 #
-# renamed (2) — spelled differently here than on every other surface:
+# renamed (1) — spelled differently here than on every other surface:
 #   get_research_expected-runs  ->  get_research_expected_runs
-#   post_research_expected-runs  ->  post_research_expected_runs

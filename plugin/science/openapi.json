@@ -110,6 +110,42 @@
             }
           },
           {
+            "name": "agentModel",
+            "in": "query",
+            "required": false,
+            "description": "AgentModel narrows to operations executed by one agent model.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agentHarness",
+            "in": "query",
+            "required": false,
+            "description": "AgentHarness narrows to operations executed by one agent harness.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mcpClient",
+            "in": "query",
+            "required": false,
+            "description": "MCPClient narrows to operations submitted via one MCP client.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "experimentGroup",
+            "in": "query",
+            "required": false,
+            "description": "ExperimentGroup narrows to operations belonging to one experiment group.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "kind",
             "in": "query",
             "required": false,
@@ -757,12 +793,24 @@
       },
       "science.PlannedRun": {
         "properties": {
+          "agentHarness": {
+            "description": "AgentHarness optionally names the planned agent harness for this run.",
+            "type": "string"
+          },
+          "agentModel": {
+            "description": "AgentModel optionally names the planned agent model for this run.",
+            "type": "string"
+          },
           "benchmarkId": {
             "description": "BenchmarkID is the benchmark task identifier (distinct from the study id).",
             "type": "string"
           },
           "candidateId": {
             "description": "CandidateID optionally names the evolution candidate digest evaluated by this run.",
+            "type": "string"
+          },
+          "experimentGroup": {
+            "description": "ExperimentGroup optionally ties this planned run to a head-to-head experiment group.",
             "type": "string"
           },
           "runId": {
@@ -905,6 +953,14 @@
       },
       "science.RunRef": {
         "properties": {
+          "agentHarness": {
+            "description": "AgentHarness identifies the agent harness that drove execution\n(e.g. \"antigravity\", \"claude-code\", \"codex\", \"hanzo-dev\", \"gen\").",
+            "type": "string"
+          },
+          "agentModel": {
+            "description": "AgentModel identifies the AI model that executed or authored this run\n(e.g. \"gpt6.3-astra\", \"fable-5.2\", \"zen7\", \"antigravity\").",
+            "type": "string"
+          },
           "benchmarkId": {
             "description": "BenchmarkID is the task/benchmark identifier (always distinct from StudyID).",
             "type": "string"
@@ -913,8 +969,16 @@
             "description": "CandidateID is the evolution candidate digest evaluated by this run.",
             "type": "string"
           },
+          "experimentGroup": {
+            "description": "ExperimentGroup ties head-to-head runs across different agents together.",
+            "type": "string"
+          },
           "itemId": {
             "description": "ItemID is the dataset or benchmark item identifier, when scoped to one item.",
+            "type": "string"
+          },
+          "mcpClient": {
+            "description": "MCPClient identifies the MCP client that submitted this operation (e.g. \"hanzo-mcp@1.1.43\").",
             "type": "string"
           },
           "runId": {
