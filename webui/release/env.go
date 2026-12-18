@@ -20,6 +20,9 @@ type Config struct {
 	Slug string
 	// Poll is how long a published release waits before it is live everywhere.
 	Poll time.Duration
+	// Dir is where releases are materialised, shared by every process that names
+	// it. Empty means a "console" directory under the process's data directory.
+	Dir string
 }
 
 // The ONE resolution of the console-source configuration, for the same reason

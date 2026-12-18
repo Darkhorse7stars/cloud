@@ -4,14 +4,10 @@ import (
 	"context"
 	"fmt"
 	"hanzo.ai/cloud/sdk/object"
-	"io"
 	"io/fs"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"golang.org/x/sync/errgroup"
 
 	luxlog "lux.network/log"
 
@@ -19,6 +15,10 @@ import (
 )
 
 // Source is a live fs.FS over one site's active release.
+//
+// The release is materialised once per node into a local directory (see mount.go)
+// and served from there, so the process holds the release's files open on demand
+// and not its bytes in memory. Nothing is read until the first Open (or Prime).
 //
 // The pointer to the loaded bundle is swapped ATOMICALLY, never mutated: a
 // request that started against the old release finishes against it, and the next
@@ -44,14 +44,18 @@ type Source struct {
 	asking  sync.Mutex
 }
 
-// bundle is one complete, immutable release in memory. prefix is its identity —
-// it ends in the release id, so a changed prefix IS a changed release, and the
-// poll needs to compare nothing else.
+// bundle is one complete, immutable release on local disk. prefix is its
+// identity — it ends in the release id, so a changed prefix IS a changed release,
+// and the poll needs to compare nothing else. dir holds the files; the process
+// holds none of their bytes.
 type bundle struct {
 	prefix string
 	files  int
 	bytes  int64
-	fsys   memFS
+	dir    string
+	fsys   fs.FS
+	// touched is when dir was last marked in use (unix nano).
+	touched atomic.Int64
 }
 
 // Load reads the configured site's active release and returns it as an fs.FS.
@@ -245,6 +249,10 @@ func (s *Source) refresh(ctx context.Context) (bool, error) {
 	// The prefix carries the release id, so an unchanged prefix is an unchanged
 	// release — no listing, no GETs, no allocation.
 	if cur := s.cur.Load(); cur != nil && cur.prefix == site.Prefix {
+		if now := time.Now().UnixNano(); now-cur.touched.Load() > int64(touch) {
+			cur.touched.Store(now)
+			mark(cur.dir) // tell siblings this directory is still in use
+		}
 		return false, nil
 	}
 	want := site.Prefix
@@ -252,11 +260,16 @@ func (s *Source) refresh(ctx context.Context) (bool, error) {
 	if err := object.Check(); err != nil {
 		return false, fmt.Errorf("console release %s: %w", site.Prefix, err)
 	}
-	b, err := read(ctx, s.store, site.Bucket, site.Prefix)
+	b, err := s.mount(ctx, site.Bucket, site.Prefix)
 	if err != nil {
 		return false, err
 	}
-	s.cur.Store(b)
+	prev := s.cur.Swap(b)
+	keep := []string{b.dir}
+	if prev != nil {
+		keep = append(keep, prev.dir) // requests that began on it are still reading it
+	}
+	prune(s.root(), keep...)
 	return true, nil
 }
 
@@ -281,73 +294,6 @@ func (s *Source) resolve(ctx context.Context) (sites.Site, error) {
 	}
 	return site, nil
 }
-
-// read loads every object under a release prefix into memory.
-//
-// A partial read is an ERROR, not a smaller bundle: half a console is worse than
-// none, because it renders. The listing is the same strict directory listing the
-// publish path uses (trailing slash, recursive), so a sibling prefix that merely
-// shares a name stem can never be pulled in.
-//
-// The objects are fetched readers at a time. One at a time, a release of 1,735
-// small files took ~45s against an object store answering each in ~25ms, which
-// no boot budget holds; in parallel it is the listing plus a second or two.
-func read(ctx context.Context, store object.Store, bucket, prefix string) (*bundle, error) {
-	type entry struct {
-		key, rel string
-		mod      time.Time
-	}
-	var objects []entry
-	for obj, err := range store.List(ctx, bucket, object.List{Prefix: prefix + "/"}) {
-		if err != nil {
-			return nil, fmt.Errorf("console release %s: list: %w", prefix, err)
-		}
-		rel := strings.TrimPrefix(obj.Key, prefix+"/")
-		if rel == "" || strings.HasSuffix(rel, "/") {
-			continue // the prefix placeholder / a directory marker carries no bytes
-		}
-		objects = append(objects, entry{key: obj.Key, rel: rel, mod: obj.Modified})
-	}
-
-	data := make([][]byte, len(objects))
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(readers)
-	for i, o := range objects {
-		g.Go(func() error {
-			body, err := store.Open(gctx, bucket, o.key, object.Get{})
-			if err != nil {
-				return fmt.Errorf("console release %s: get %s: %w", prefix, o.rel, err)
-			}
-			b, err := io.ReadAll(body)
-			_ = body.Close()
-			if err != nil {
-				return fmt.Errorf("console release %s: read %s: %w", prefix, o.rel, err)
-			}
-			data[i] = b
-			return nil
-		})
-	}
-	if err := g.Wait(); err != nil {
-		return nil, err
-	}
-
-	files := memFS{}
-	var total int64
-	for i, o := range objects {
-		files[o.rel] = &memFile{name: o.rel, data: data[i], mod: o.mod}
-		total += int64(len(data[i]))
-	}
-	// The SPA shell is the fallback for every client-side route, so a bundle
-	// without one is not a console. Caught here, where the prefix can be named,
-	// rather than at the first deep link that 404s in a browser.
-	if _, ok := files["index.html"]; !ok {
-		return nil, fmt.Errorf("console release %s: no index.html (%d objects) — not a console bundle", prefix, len(files))
-	}
-	return &bundle{prefix: prefix, files: len(files), bytes: total, fsys: files}, nil
-}
-
-// readers is how many objects a mount fetches at once.
-const readers = 32
 
 // FS presents a Source as the fs.FS webui.Use takes, INCLUDING the nil case.
 //
