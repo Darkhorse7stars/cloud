@@ -265,8 +265,14 @@ func (k *k8sClient) createBuildJob(ctx context.Context, job *unstructured.Unstru
 	if err != nil {
 		return nil, fmt.Errorf("build: %w", err)
 	}
-	podSpec(job.Object)["runtimeClassName"] = runtimeClass
-	if err := microVMOnly(podSpec(job.Object)); err != nil {
+	pod := podSpec(job.Object)
+	pod["runtimeClassName"] = runtimeClass
+	if sel, ok := pod["nodeSelector"].(map[string]any); ok {
+		delete(sel, microVMNodeLabel)
+		delete(sel, kvmNodeLabel)
+		sel[microVMNodeLabelFor(runtimeClass)] = "true"
+	}
+	if err := microVMOnly(pod); err != nil {
 		return nil, fmt.Errorf("build: %w", err)
 	}
 	created, err := k.dyn.Resource(jobsGVR).Namespace(k.buildNS).Create(ctx, job, metav1.CreateOptions{})

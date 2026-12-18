@@ -335,7 +335,7 @@ func (r *runtime) on(ctx context.Context, m Sandbox) (*runtime, error) {
 // Reject new connections to pre-policy leases, including their web
 // previews. Cleanup must still be able to stop and purge these rows.
 func (r *runtime) forSession(ctx context.Context, m Sandbox) (*runtime, error) {
-	if required := leaseClass(m.Volume, m.Network); m.Runtime != required {
+	if required := resolvedLeaseClass(m); m.Runtime != required {
 		return nil, fmt.Errorf("sandbox requires %s, end the old lease and request a new one", required)
 	}
 	return r.on(ctx, m)
@@ -465,6 +465,7 @@ var runtimes = map[string]struct{ kernel, shares bool }{
 	"runc":     {shares: true},
 	"gvisor":   {kernel: true, shares: true},
 	"visor":    {kernel: true, shares: true},
+	"kvm":      {kernel: true, shares: true},
 	"kata-clh": {kernel: true, shares: true},
 	"kata-fc":  {kernel: true},
 }
@@ -515,6 +516,11 @@ func (r *runtime) installed(ctx context.Context, name string) bool {
 			if name == preferred {
 				// A matching handler alone does not establish scratch-volume support.
 				value, _, err := unstructured.NestedString(rc.Object, "scheduling", "nodeSelector", "hanzo.ai/kata-fc-emptydir")
+				return err == nil && value == "true"
+			}
+			if name == kvmClass {
+				// Canonical kvm RuntimeClass must select KVM-qualified nodes.
+				value, _, err := unstructured.NestedString(rc.Object, "scheduling", "nodeSelector", "hanzo.ai/kvm")
 				return err == nil && value == "true"
 			}
 			return true
@@ -694,7 +700,7 @@ func (r *runtime) start(ctx context.Context, m Sandbox, cr cred) error {
 // place makes the sandbox's disk (if it has one), its ZT identity Secret (if
 // network=="zt"), and its pod, and waits for the pod to run.
 func (r *runtime) place(ctx context.Context, m Sandbox, cr cred) error {
-	required := leaseClass(m.Volume, m.Network)
+	required := resolvedLeaseClass(m)
 	if m.Runtime != required || !r.installed(ctx, required) {
 		return fmt.Errorf("sandbox requires runtime class %s with matching handler", required)
 	}
@@ -1042,7 +1048,7 @@ func (r *runtime) podSpec(m Sandbox, cr cred) *unstructured.Unstructured {
 		}},
 	}
 	// Pin the class on the pod itself, including retries and replacements.
-	required := leaseClass(m.Volume, m.Network)
+	required := resolvedLeaseClass(m)
 	spec["runtimeClassName"] = required
 	spec["nodeSelector"] = leaseSelector(required)
 	// WHICH POOL is the RuntimeClass's; WHICH ARCHITECTURE is the image's. The
@@ -1222,8 +1228,9 @@ func (r *runtime) waitRunning(ctx context.Context, m Sandbox) error {
 		case "Running":
 			// Never deliver credentials to a pre-existing or mutated pod on
 			// a weaker runtime, even when its name and phase match.
-			if name, _, _ := unstructured.NestedString(obj.Object, "spec", "runtimeClassName"); name != leaseClass(m.Volume, m.Network) {
-				return fmt.Errorf("sandbox pod %s is missing required runtime %s", m.Pod, leaseClass(m.Volume, m.Network))
+			required := resolvedLeaseClass(m)
+			if name, _, _ := unstructured.NestedString(obj.Object, "spec", "runtimeClassName"); name != required {
+				return fmt.Errorf("sandbox pod %s is missing required runtime %s", m.Pod, required)
 			}
 			return nil
 		case "Failed", "Succeeded":

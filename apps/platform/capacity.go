@@ -627,6 +627,7 @@ func readQuota(obj *unstructured.Unstructured) quota {
 // overhead the scheduler and the quota charge on top of its requests, and the
 // node selector and tolerations the apiserver merges into it.
 type runtimeClass struct {
+	name     string
 	overhead amount
 	selector map[string]string
 	tolerate []toleration
@@ -672,8 +673,12 @@ type view struct {
 // may not serve: without it placement goes by requests alone.
 func (k *k8sClient) readCluster(ctx context.Context, ns string) (view, error) {
 	var v view
-	// Every RuntimeClass whose handler is a Kata one boots a microVM at its pod's
-	// limit: the runners' and any other, a sandbox's kata-fc too.
+	targetRuntime, err := desiredSandboxRuntime(runnerRuntimeEnv)
+	if err != nil {
+		return v, fmt.Errorf("runtime classes: %w", err)
+	}
+	// Every RuntimeClass whose handler is a KVM/Kata microVM boots a guest at its
+	// pod's limit: the runners' (kvm or kata-clh) and any other, kata-fc too.
 	classes, err := k.dyn.Resource(k8s.RuntimeClasses).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return v, fmt.Errorf("runtime classes: %w", err)
@@ -683,18 +688,18 @@ func (k *k8sClient) readCluster(ctx context.Context, ns string) (view, error) {
 	for i := range classes.Items {
 		c := &classes.Items[i]
 		handler, _ := c.Object["handler"].(string)
-		vm[c.GetName()] = strings.HasPrefix(handler, "kata")
-		if c.GetName() == microVMRuntime {
+		vm[c.GetName()] = strings.HasPrefix(handler, "kata") || handler == kvmRuntime
+		if c.GetName() == targetRuntime {
 			rc = c
 		}
 	}
 	if rc == nil {
-		return v, fmt.Errorf("runtime class %s: not found", microVMRuntime)
+		return v, fmt.Errorf("runtime class %s: not found", targetRuntime)
 	}
 	overhead, _, _ := unstructured.NestedMap(rc.Object, "overhead", "podFixed")
 	selector, _, _ := unstructured.NestedStringMap(rc.Object, "scheduling", "nodeSelector")
 	tolerate, _, _ := unstructured.NestedSlice(rc.Object, "scheduling", "tolerations")
-	v.runtime = runtimeClass{overhead: read(overhead, 0), selector: selector, tolerate: readTolerations(tolerate)}
+	v.runtime = runtimeClass{name: targetRuntime, overhead: read(overhead, 0), selector: selector, tolerate: readTolerations(tolerate)}
 
 	nodes, err := k.dyn.Resource(k8s.Nodes).List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -1285,7 +1290,7 @@ func (pl placement) place(nodes []node) (choice, error) {
 // placement is the placement of a runner whose job asks nd, at this priority, in
 // the cluster v reads.
 func (v view) placement(nd need, priority string, p policy, runs map[string][]run) placement {
-	selector := map[string]string{microVMNodeLabel: "true"}
+	selector := map[string]string{microVMNodeLabelFor(v.runtime.name): "true"}
 	for k, val := range v.runtime.selector {
 		selector[k] = val
 	}

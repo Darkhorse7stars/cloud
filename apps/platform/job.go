@@ -495,7 +495,7 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 		container["workingDir"] = runnerState
 		container["volumeMounts"] = []any{map[string]any{"name": "state", "mountPath": runnerState}}
 	}
-	selector := map[string]any{microVMNodeLabel: "true"}
+	selector := map[string]any{microVMNodeLabelFor(runtimeClass): "true"}
 	if arch != "" {
 		selector["kubernetes.io/arch"] = arch
 	}

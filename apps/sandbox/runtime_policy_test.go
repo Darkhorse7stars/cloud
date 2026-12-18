@@ -130,3 +130,57 @@ func TestZeroTrustStaysOnCloudHypervisor(t *testing.T) {
 		t.Fatal("accepted a running ZT pod on Firecracker")
 	}
 }
+
+func TestKVMRuntimePlacementVerification(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, handler, label string
+		valid                bool
+	}{
+		{"missing hanzo.ai/kvm selector", kvmClass, "", false},
+		{"false hanzo.ai/kvm selector", kvmClass, "false", false},
+		{"wrong handler runc", "runc", "true", false},
+		{"wrong handler kata-clh", shared, "true", false},
+		{"valid kvm handler and selector", kvmClass, "true", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sel map[string]any
+			if tc.label != "" {
+				sel = map[string]any{"hanzo.ai/kvm": tc.label}
+			}
+			rc := runtimeClass(kvmClass, sel, nil)
+			rc.Object["handler"] = tc.handler
+			r := &runtime{dyn: fakeClasses(rc)}
+			if got := r.installed(ctx, kvmClass); got != tc.valid {
+				t.Fatalf("installed(kvm) = %v, want %v", got, tc.valid)
+			}
+		})
+	}
+
+	// Pod spec for a kvm lease pins runtimeClassName=kvm and hanzo.ai/kvm=true.
+	r := &runtime{}
+	m := Sandbox{ID: "kvm_1", Org: "acme", Class: "dev", Volume: "m-acme-p-1", Runtime: kvmClass, Pod: "kvm-pod"}
+	obj := r.podSpec(m, cred{}).Object
+	gotRC, _, _ := unstructured.NestedString(obj, "spec", "runtimeClassName")
+	gotLabel, _, _ := unstructured.NestedString(obj, "spec", "nodeSelector", "hanzo.ai/kvm")
+	if gotRC != kvmClass || gotLabel != "true" {
+		t.Fatalf("kvm podSpec class=%q selector=%q, want kvm / true", gotRC, gotLabel)
+	}
+
+	// Running pod downgraded off kvm is rejected by waitRunning.
+	pod := runningPod(m.Pod)
+	pod.Object["spec"] = map[string]any{"runtimeClassName": shared}
+	if err := fakeRuntime(pod).waitRunning(ctx, m); err == nil {
+		t.Fatal("accepted running pod downgraded from kvm to kata-clh")
+	}
+	pod.Object["spec"] = map[string]any{"runtimeClassName": kvmClass}
+	if err := fakeRuntime(pod).waitRunning(ctx, m); err != nil {
+		t.Fatalf("waitRunning on valid kvm pod: %v", err)
+	}
+
+	// place refuses kvm when RuntimeClass/kvm lacks hanzo.ai/kvm=true.
+	rcNoLabel := runtimeClass(kvmClass, nil, nil)
+	if err := (&runtime{dyn: fakeClasses(rcNoLabel)}).place(ctx, m, cred{}); err == nil {
+		t.Fatal("place accepted kvm without hanzo.ai/kvm=true nodeSelector")
+	}
+}

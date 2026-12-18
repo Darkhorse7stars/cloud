@@ -14,14 +14,19 @@ import (
 	utiljson "k8s.io/apimachinery/pkg/util/json"
 )
 
-// All platform CI and build Jobs require the Kata Cloud Hypervisor class.
+// All platform CI and build Jobs require a qualified KVM microVM RuntimeClass
+// (legacy kata-clh by default during node rollout, or canonical kvm backed by
+// hanzo-kvm / hanzo-container once RuntimeClass/kvm is installed).
 // Existing runtime settings are assertions. A stale setting must stop the
 // launch instead of opting out of the required runtime.
 const (
-	runnerRuntimeEnv = "CLOUD_RUNNER_RUNTIME_CLASS"
-	buildRuntimeEnv  = "CLOUD_BUILD_RUNTIME_CLASS"
-	microVMRuntime   = "kata-clh"
-	microVMNodeLabel = "hanzo.ai/kata-clh"
+	runnerRuntimeEnv       = "CLOUD_RUNNER_RUNTIME_CLASS"
+	legacyRunnerRuntimeEnv = "RUNNER_RUNTIME"
+	buildRuntimeEnv        = "CLOUD_BUILD_RUNTIME_CLASS"
+	microVMRuntime         = "kata-clh"
+	microVMNodeLabel       = "hanzo.ai/kata-clh"
+	kvmRuntime             = "kvm"
+	kvmNodeLabel           = "hanzo.ai/kvm"
 
 	// runnerUID/runnerGID match the non-root "runner" user baked into git-runner images.
 	runnerUID = int64(1001)
@@ -32,21 +37,59 @@ const (
 	buildkitGID = int64(1000)
 )
 
+// microVMNodeLabelFor returns the converged node qualification label paired
+// with rc ("hanzo.ai/kvm" for kvm, "hanzo.ai/kata-clh" for kata-clh).
+func microVMNodeLabelFor(rc string) string {
+	if rc == kvmRuntime {
+		return kvmNodeLabel
+	}
+	return microVMNodeLabel
+}
+
+// desiredSandboxRuntime resolves the requested microVM RuntimeClass from envVar
+// (and RUNNER_RUNTIME as an alias for CLOUD_RUNNER_RUNTIME_CLASS). Empty selects
+// kata-clh for backward compatibility during node rollout; "kvm" opts into the
+// canonical KVM microVM RuntimeClass. Any other value is refused fail-closed.
+func desiredSandboxRuntime(envVar string) (string, error) {
+	selected := strings.TrimSpace(os.Getenv(envVar))
+	source := envVar
+	if envVar == runnerRuntimeEnv {
+		if alt := strings.TrimSpace(os.Getenv(legacyRunnerRuntimeEnv)); alt != "" {
+			if selected != "" && selected != alt {
+				return "", fmt.Errorf("%s=%q conflicts with %s=%q", envVar, selected, legacyRunnerRuntimeEnv, alt)
+			}
+			if selected == "" {
+				selected = alt
+				source = legacyRunnerRuntimeEnv
+			}
+		}
+	}
+	switch selected {
+	case "", microVMRuntime:
+		return microVMRuntime, nil
+	case kvmRuntime:
+		return kvmRuntime, nil
+	default:
+		return "", fmt.Errorf("%s must be %q or %q, refusing %q", source, microVMRuntime, kvmRuntime, selected)
+	}
+}
+
 // resolveSandboxRuntime verifies the named handler before creating a Job.
 // RuntimeClass alone cannot attest to how the node implements the handler.
 // Require the provisioned node label as well and let scheduling fail closed.
 func resolveSandboxRuntime(ctx context.Context, k *k8sClient, envVar string) (string, error) {
-	if rc := strings.TrimSpace(os.Getenv(envVar)); rc != "" && rc != microVMRuntime {
-		return "", fmt.Errorf("%s must be %q, refusing %q", envVar, microVMRuntime, rc)
-	}
-	rc, err := k.dyn.Resource(k8s.RuntimeClasses).Get(ctx, microVMRuntime, metav1.GetOptions{})
+	want, err := desiredSandboxRuntime(envVar)
 	if err != nil {
-		return "", fmt.Errorf("cannot verify required RuntimeClass %q: %w", microVMRuntime, err)
+		return "", err
 	}
-	if rc == nil || rc.GetName() != microVMRuntime || rc.Object["handler"] != microVMRuntime || rc.GetDeletionTimestamp() != nil {
-		return "", fmt.Errorf("required RuntimeClass %q is invalid, terminating, or has the wrong handler", microVMRuntime)
+	rc, err := k.dyn.Resource(k8s.RuntimeClasses).Get(ctx, want, metav1.GetOptions{})
+	if err != nil {
+		return "", fmt.Errorf("cannot verify required RuntimeClass %q: %w", want, err)
 	}
-	return microVMRuntime, nil
+	if rc == nil || rc.GetName() != want || rc.Object["handler"] != want || rc.GetDeletionTimestamp() != nil {
+		return "", fmt.Errorf("required RuntimeClass %q is invalid, terminating, or has the wrong handler", want)
+	}
+	return want, nil
 }
 
 // hardenedPodSecurityContext returns the zero-trust pod-level securityContext
@@ -139,13 +182,17 @@ func rootlessContext() map[string]any {
 const processSandboxOff = "--oci-worker-no-process-sandbox"
 
 // microVMClasses are the RuntimeClasses that may relax a container, by name: a
-// Kata handler that schedules only on a node label kubelets cannot write
+// KVM microVM handler (canonical kvm or legacy kata-clh) that schedules only on
+// a node label kubelets cannot write
 // (hanzo.ai.node-restriction.kubernetes.io/kvm-isolated). A pod names its class,
 // not the handler, so this guard and the cluster's admission policy (universe
 // infra/k8s/zt/runtime-isolation-admission.yaml, variable microVM) both match the
 // name. kata-fc is a Kata handler too, but it selects hanzo.ai/kata, which a node
 // can set on itself, so it relaxes nothing.
-var microVMClasses = map[string]bool{"kata-clh": true}
+var microVMClasses = map[string]bool{
+	microVMRuntime: true,
+	kvmRuntime:     true,
+}
 
 // rootlessCaps is everything a container may add, and only inside a microVM: the
 // file capabilities of rootlesskit's newuidmap and newgidmap (rootlessContext).
@@ -222,8 +269,8 @@ func microVMOnly(pod map[string]any) error {
 		case never != "":
 			return fmt.Errorf("container %s %s, which no runtime may run", c.name, never)
 		case inVM != "" && !microVMClasses[class]:
-			return fmt.Errorf("container %s %s, which only a Kata microVM (%s) may run; runtimeClassName is %q",
-				c.name, inVM, microVMRuntime, class)
+			return fmt.Errorf("container %s %s, which only a KVM microVM (%s or %s) may run; runtimeClassName is %q",
+				c.name, inVM, kvmRuntime, microVMRuntime, class)
 		}
 	}
 	return nil

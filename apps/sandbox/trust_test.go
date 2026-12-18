@@ -55,6 +55,10 @@ func TestOnlyMatchingKataClassCanBeLeased(t *testing.T) {
 						if err != nil || got != expected {
 							t.Fatalf("org=%q fleet=%q request=%q: got %q, %v", org, fleet, want, got, err)
 						}
+					} else if want == kvmClass {
+						if err != nil || got != kvmClass {
+							t.Fatalf("org=%q fleet=%q request=%q: got %q, %v", org, fleet, want, got, err)
+						}
 					} else if err == nil || got != "" {
 						t.Fatalf("org=%q fleet=%q request=%q: accepted %q", org, fleet, want, got)
 					}
@@ -81,7 +85,7 @@ func TestNoOrgReachesTheNodesKernel(t *testing.T) {
 							if err != nil {
 								continue // refused, which is the other acceptable answer
 							}
-							if got != leaseClass(vol, "") || !runtimes[got].kernel {
+							if (got != leaseClass(vol, "") && got != kvmClass) || !runtimes[got].kernel {
 								t.Fatalf("org=%q deploy=%q ask=%q vol=%q contained=%v answered %q, "+
 									"which is the node's own kernel", org, deploy, ask, vol, contained, got)
 							}
@@ -205,6 +209,8 @@ func TestAskingForTheNodesKernelOverHTTPDoesNotGetIt(t *testing.T) {
 			{"the control: no runtime named", "acme", `{"class":"exec"}`, http.StatusServiceUnavailable},
 			{"a legacy runtime", "acme", `{"class":"exec","runtime":"visor"}`, http.StatusBadRequest},
 			{"the explicit allowed boundary", "acme", `{"class":"exec","runtime":"kata-clh"}`, http.StatusServiceUnavailable},
+			{"the canonical kvm boundary", "acme", `{"class":"exec","runtime":"kvm"}`, http.StatusServiceUnavailable},
+			{"the canonical kvm boundary with a project volume", "acme", `{"class":"dev","project":"p","runtime":"kvm"}`, http.StatusServiceUnavailable},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				if code := ask(t, app, c.org, "u-"+c.org, c.body); code != c.want {

@@ -36,11 +36,12 @@ func assertHardenedPod(t *testing.T, label string, job *unstructured.Unstructure
 	}
 
 	rc, _ := pod["runtimeClassName"].(string)
-	if rc != "kata-clh" || rc != wantRuntime {
-		t.Errorf("%s: runtimeClassName = %q, want kata-clh", label, rc)
+	if !microVMClasses[rc] || rc != wantRuntime {
+		t.Errorf("%s: runtimeClassName = %q, want %q", label, rc, wantRuntime)
 	}
-	if sel, _, _ := unstructured.NestedString(pod, "nodeSelector", "hanzo.ai/kata-clh"); sel != "true" {
-		t.Errorf("%s: expected required Kata node label, got %q", label, sel)
+	wantNodeLabel := microVMNodeLabelFor(wantRuntime)
+	if sel, _, _ := unstructured.NestedString(pod, "nodeSelector", wantNodeLabel); sel != "true" {
+		t.Errorf("%s: expected required microVM node label %s, got %q", label, wantNodeLabel, sel)
 	}
 
 	if auto, found, _ := unstructured.NestedBool(pod, "automountServiceAccountToken"); !found || auto {
@@ -288,6 +289,8 @@ func TestBuildKitAndArtifactPodHardening(t *testing.T) {
 			{"refuses explicit visor even when available", []runtime.Object{mkRuntimeClass("visor"), mkRuntimeClass("kata-clh")}, "visor", "", true},
 			{"refuses explicit microvm alias", []runtime.Object{mkRuntimeClass("microvm"), mkRuntimeClass("kata-clh")}, "microvm", "", true},
 			{"accepts explicit kata-clh", []runtime.Object{mkRuntimeClass("kata-clh")}, "kata-clh", "kata-clh", false},
+			{"accepts explicit kvm", []runtime.Object{mkRuntimeClass("kvm")}, "kvm", "kvm", false},
+			{"refuses missing kvm override", []runtime.Object{mkRuntimeClass("kata-clh")}, "kvm", "", true},
 			{"refuses launch when no sandbox runtime installed", nil, "", "", true},
 			{"refuses forbidden runc override", []runtime.Object{mkRuntimeClass("visor")}, "runc", "", true},
 			{"refuses forbidden qemu override", []runtime.Object{mkRuntimeClass("visor")}, "kata-qemu", "", true},

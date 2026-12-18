@@ -77,7 +77,7 @@ func TestNoAnswerLandsOffTheSandboxPool(t *testing.T) {
 							if err != nil || got == "" || !runtimes[got].kernel {
 								continue
 							}
-							if got != shared && !pools[got] {
+							if got != shared && got != kvmClass && !pools[got] {
 								t.Fatalf("pools=%v org=%q deploy=%q ask=%q answered %q, which this cluster does not pool",
 									pools, org, deploy, ask, got)
 							}

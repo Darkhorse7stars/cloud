@@ -33,6 +33,7 @@ import (
 func jobService(t *testing.T) *cloud.Service[state] {
 	t.Helper()
 	t.Setenv(runnerRuntimeEnv, "")
+	t.Setenv(legacyRunnerRuntimeEnv, "")
 	return runnerService(t, microVMRuntime)
 }
 
@@ -192,6 +193,82 @@ func TestARunnerRequiresKata(t *testing.T) {
 			t.Fatalf("runtimeClassName %v, want kata-clh", spec["runtimeClassName"])
 		}
 	}
+}
+
+func TestRunnerRuntimeKVMOptInAndFailClosed(t *testing.T) {
+	kvmNodes := func() []runtime.Object {
+		return []runtime.Object{
+			testNode("dgx", "arm64", "20", "117.7Gi", map[string]any{kvmNodeLabel: "true"}),
+			testNode("evo", "amd64", "29", "98Gi", map[string]any{kvmNodeLabel: "true", gpuLabel: "amd"}),
+		}
+	}
+	for _, envKey := range []string{legacyRunnerRuntimeEnv, runnerRuntimeEnv} {
+		t.Run(envKey+"=kvm allowed when RuntimeClass kvm installed", func(t *testing.T) {
+			t.Setenv(runnerRuntimeEnv, "")
+			t.Setenv(legacyRunnerRuntimeEnv, "")
+			t.Setenv(envKey, kvmRuntime)
+			s := clusterService(t, []string{kvmRuntime}, kvmNodes()...)
+			name, err := launch(s, context.Background(), cloud.JobEvent{
+				Org: "hanzo", Provider: "forge", Repo: "hanzoai/gui", ID: 77,
+				Labels: []string{"linux-amd64"}, URL: "https://git.hanzo.ai", Token: "reg-token",
+			})
+			if err != nil {
+				t.Fatalf("launch: %v", err)
+			}
+			job, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(context.Background(), name, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get job: %v", err)
+			}
+			spec := job.Object["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+			if spec["runtimeClassName"] != kvmRuntime {
+				t.Fatalf("runtimeClassName = %v, want %s", spec["runtimeClassName"], kvmRuntime)
+			}
+			sel, _, _ := unstructured.NestedStringMap(spec, "nodeSelector")
+			if sel[kvmNodeLabel] != "true" {
+				t.Fatalf("nodeSelector = %v, want %s=true", sel, kvmNodeLabel)
+			}
+		})
+
+		t.Run(envKey+"=kvm refused when RuntimeClass kvm missing", func(t *testing.T) {
+			t.Setenv(runnerRuntimeEnv, "")
+			t.Setenv(legacyRunnerRuntimeEnv, "")
+			t.Setenv(envKey, kvmRuntime)
+			s := clusterService(t, []string{microVMRuntime}, kvmNodes()...)
+			if _, err := launch(s, context.Background(), cloud.JobEvent{
+				Org: "hanzo", Provider: "forge", Repo: "hanzoai/gui", ID: 78,
+				Labels: []string{"linux-amd64"}, URL: "https://git.hanzo.ai", Token: "reg-token",
+			}); err == nil {
+				t.Fatal("expected launch refusal when kvm RuntimeClass is absent")
+			}
+		})
+
+		for _, bad := range []string{"runc", "visor", "gvisor", "unknown"} {
+			t.Run(envKey+"="+bad+" refused", func(t *testing.T) {
+				t.Setenv(runnerRuntimeEnv, "")
+				t.Setenv(legacyRunnerRuntimeEnv, "")
+				t.Setenv(envKey, bad)
+				s := clusterService(t, []string{microVMRuntime, kvmRuntime, bad}, kvmNodes()...)
+				if _, err := launch(s, context.Background(), cloud.JobEvent{
+					Org: "hanzo", Provider: "forge", Repo: "hanzoai/gui", ID: 79,
+					Labels: []string{"linux-amd64"}, URL: "https://git.hanzo.ai", Token: "reg-token",
+				}); err == nil {
+					t.Fatalf("expected fail-closed refusal for unsupported %s=%q", envKey, bad)
+				}
+			})
+		}
+	}
+
+	t.Run("conflicting CLOUD_RUNNER_RUNTIME_CLASS and RUNNER_RUNTIME refused", func(t *testing.T) {
+		t.Setenv(runnerRuntimeEnv, microVMRuntime)
+		t.Setenv(legacyRunnerRuntimeEnv, kvmRuntime)
+		s := clusterService(t, []string{microVMRuntime, kvmRuntime}, kvmNodes()...)
+		if _, err := launch(s, context.Background(), cloud.JobEvent{
+			Org: "hanzo", Provider: "forge", Repo: "hanzoai/gui", ID: 80,
+			Labels: []string{"linux-amd64"}, URL: "https://git.hanzo.ai", Token: "reg-token",
+		}); err == nil {
+			t.Fatal("expected refusal when CLOUD_RUNNER_RUNTIME_CLASS and RUNNER_RUNTIME disagree")
+		}
+	})
 }
 
 // A forge job becomes one Job in this namespace: the runner image, the guest

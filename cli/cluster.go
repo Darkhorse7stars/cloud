@@ -51,6 +51,7 @@ var handlers = map[string]struct {
 	"runc":     {"runc", "", ""},
 	"visor":    {"visor", "/usr/local/bin/visor", ""},
 	"gvisor":   {"runsc", "/usr/local/bin/runsc", ""},
+	"kvm":      {"kvm", "/usr/local/bin/containerd-shim-kvm-v2", ""},
 	"kata-fc":  {"kata-fc", "/usr/local/bin/containerd-shim-kata-fc-v2", "/opt/kata/bin/firecracker"},
 	"kata-clh": {"kata-clh", "/usr/local/bin/containerd-shim-kata-clh-v2", "/opt/kata/bin/cloud-hypervisor"},
 }
@@ -128,7 +129,7 @@ func inspect() Report {
 		st := BoundaryState{Name: b, Handler: handlers[b].handler, Installed: present(b)}
 		switch {
 		case st.Installed:
-		case strings.HasPrefix(b, "kata-") && !r.KVM:
+		case (b == "kvm" || strings.HasPrefix(b, "kata-")) && !r.KVM:
 			st.Why = "no /dev/kvm — this machine cannot boot a guest kernel"
 		case !hypervisor(b):
 			// The VMM is not here YET, which is not the same as unavailable:
