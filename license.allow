@@ -3,7 +3,7 @@
 # ALLOWED, so it never goes quiet. There is no entry for the AGPL, SSPL or BUSL:
 # those are removed, not excused. A GPL or LGPL entry is a first-party fork whose
 # upstream license cannot change, and names the owner's decision.
-github.com/luxfi/geth first-party fork: LICENSE is BSD-3 (Lux Industries Inc), the upstream COPYING and COPYING.LESSER files are retained and its license cannot change (owner decision 2026-12-16); the go-ethereum code that used to sit in luxfi/crypto now lives here (crypto, common, rlp, hexutil, kzg4844, math); every plugin links geth/common and rlp through luxfi/constants and IAM's wallet and DID code, and plugin/ai, company, treasury, validator, wallet and x402 call geth/crypto
+lux.network/geth first-party fork: LICENSE is BSD-3 (Lux Industries Inc), the upstream COPYING and COPYING.LESSER files are retained and its license cannot change (owner decision 2026-12-16); the go-ethereum code that used to sit in luxfi/crypto now lives here (crypto, common, rlp, hexutil, kzg4844, math); every plugin links geth/common and rlp through luxfi/constants and IAM's wallet and DID code, and plugin/ai, company, treasury, validator, wallet and x402 call geth/crypto
 # Modules the build links that ship no license file at all (the gate denies the absence, since
 # nothing then says we may ship them). Measured 2026-12-17 against ./cmd/cloud and ./plugin/...
 # First-party: each repo needs a LICENSE file, which is the fix and removes the line.
