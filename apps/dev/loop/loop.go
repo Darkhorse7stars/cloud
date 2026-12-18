@@ -52,7 +52,9 @@ var ErrBusy = errors.New("dev: another turn holds this session")
 
 // Loop runs turns of sessions through a core and a host.
 type Loop struct {
-	Core  *dev.Core
+	// Core is the wasm core, as a call so that compiling it is not paid by a process
+	// that is never asked for a session. It returns the same core every time.
+	Core  func() (*dev.Core, error)
 	Store func(org string) (*Store, error)
 	// Ship makes an org's ledger durable and fails unless that was acknowledged. On a
 	// durable deployment an org file reopens from its last shipped copy, so a write that
@@ -435,10 +437,14 @@ type queued struct {
 
 // open restores the session's core from its snapshot, or starts one.
 func (d *drive) open(ctx context.Context, r row) (*dev.Session, error) {
-	if len(r.State) > 0 {
-		return d.l.Core.Restore(ctx, r.State)
+	core, err := d.l.Core()
+	if err != nil {
+		return nil, err
 	}
-	return d.l.Core.New(ctx, dev.Config{Model: d.l.Model, Prelude: d.l.Prelude})
+	if len(r.State) > 0 {
+		return core.Restore(ctx, r.State)
+	}
+	return core.New(ctx, dev.Config{Model: d.l.Model, Prelude: d.l.Prelude})
 }
 
 func (d *drive) run(ctx context.Context, r row) error {

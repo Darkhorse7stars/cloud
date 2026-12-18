@@ -153,8 +153,8 @@ func contract(t *testing.T) map[string]bool {
 // cannot do the first and a caching one cannot promise the second.
 func TestListingStartsNothing(t *testing.T) {
 	var apps []string
-	for app := range catalog {
-		if len(catalog[app]) > 0 {
+	for app := range catalog() {
+		if len(catalog()[app]) > 0 {
 			apps = append(apps, app)
 		}
 		if len(apps) == 3 {
@@ -187,7 +187,7 @@ func TestListingStartsNothing(t *testing.T) {
 	}
 	want := 0
 	for _, a := range apps {
-		want += len(catalog[a])
+		want += len(catalog()[a])
 	}
 	if len(first) == 0 || len(first) > want {
 		t.Fatalf("gathered %d tools from a published catalog of %d", len(first), want)
@@ -220,7 +220,7 @@ func TestEverySubsystemThePublicEndpointListsIsInTheCatalog(t *testing.T) {
 		if manifest.Coresident(a.Name) {
 			continue // never mounted on its own, so the MCP server never lists it
 		}
-		if _, ok := catalog[a.Name]; !ok {
+		if _, ok := catalog()[a.Name]; !ok {
 			missing = append(missing, a.Name)
 		}
 	}

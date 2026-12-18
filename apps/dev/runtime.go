@@ -54,12 +54,19 @@ type Runtime struct {
 // running is the runtime this process serves, set by Serve. Nil means no wasm runtime.
 var running atomic.Pointer[Runtime]
 
+// openCore compiles the wasm core once and returns it to every caller. Compiling is
+// tens of milliseconds of CPU that a process wakes up paying and that nothing it
+// answers first needs, so it runs beside the rest of the boot and a session waits
+// for whatever of it is left.
+func openCore() func() (*dev.Core, error) {
+	core := sync.OnceValues(func() (*dev.Core, error) { return dev.Open(context.Background()) })
+	go core()
+	return core
+}
+
 // NewRuntime opens the core once, the ledger per org, and the worker once the engine is up.
 func NewRuntime(b cloud.Base, ai infer.Client, engine func() *tasks.Embedded) (*Runtime, error) {
-	core, err := dev.Open(context.Background())
-	if err != nil {
-		return nil, err
-	}
+	core := openCore()
 	stores := cloud.NewOrgStore(b, "dev", loop.OpenStore)
 	model := env.Or("DEV_MODEL", "enso")
 	rt := &Runtime{ai: ai, logf: b.Log, watches: map[string]map[chan string]struct{}{}, loop: &loop.Loop{

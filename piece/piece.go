@@ -3,7 +3,10 @@ package piece
 import (
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 // Catalog is the generated file: its provenance and every piece.
@@ -132,13 +135,42 @@ func (p Prop) Input() bool { return p.Type != "MARKDOWN" }
 
 // Parse reads a generated catalog and checks it agrees with itself: the
 // count it states, and one piece per id.
+//
+// The file is megabytes and a piece is independent of every other, so the
+// pieces decode on every core: a process that parses it at start waits for the
+// longest piece's worth of work and not for the sum.
 func Parse(data []byte) (Catalog, error) {
-	var c Catalog
-	if err := json.Unmarshal(data, &c); err != nil {
+	var head struct {
+		Source string            `json:"source"`
+		Count  int               `json:"count"`
+		Pieces []json.RawMessage `json:"pieces"`
+	}
+	if err := json.Unmarshal(data, &head); err != nil {
 		return Catalog{}, fmt.Errorf("piece: catalog: %w", err)
 	}
-	if c.Count != len(c.Pieces) {
-		return Catalog{}, fmt.Errorf("piece: catalog says %d pieces and holds %d", c.Count, len(c.Pieces))
+	if head.Count != len(head.Pieces) {
+		return Catalog{}, fmt.Errorf("piece: catalog says %d pieces and holds %d", head.Count, len(head.Pieces))
+	}
+	c := Catalog{Source: head.Source, Count: head.Count, Pieces: make([]Piece, len(head.Pieces))}
+	errs := make([]error, len(head.Pieces))
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), len(head.Pieces)) {
+		wg.Go(func() {
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(head.Pieces) {
+					return
+				}
+				errs[i] = json.Unmarshal(head.Pieces[i], &c.Pieces[i])
+			}
+		})
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return Catalog{}, fmt.Errorf("piece: catalog: %w", err)
+		}
 	}
 	seen := make(map[string]bool, len(c.Pieces))
 	for _, p := range c.Pieces {

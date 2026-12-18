@@ -14,10 +14,7 @@ import (
 // one route that runs an action with a credential its caller supplies
 // (/v1/auto/provider/:id/run).
 func init() {
-	c, err := catalog.Load()
-	if err != nil {
-		panic(err)
-	}
+	go catalog.Load()
 	script.Install(catalog.Program, catalog.Programs())
-	provider.UsePieces(provider.Pieces{Catalog: c.Pieces})
+	provider.UsePieces(provider.Pieces{Catalog: catalog.Pieces})
 }

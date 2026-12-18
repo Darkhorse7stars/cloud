@@ -126,8 +126,12 @@ func (b *bridge) describe(call rpc.Call) ([]byte, error) {
 	if rt == nil {
 		return rpc.BuildResponse(http.StatusNotImplemented, call.PromiseID, []byte("the wasm runtime is not linked into this deployment")), nil
 	}
+	core, err := rt.loop.Core()
+	if err != nil {
+		return rpc.BuildResponse(rpc.StatusInternal, call.PromiseID, []byte(err.Error())), nil
+	}
 	ad, err := frame.New(frame.Config{
-		Core: rt.loop.Core, Effects: nothing{}, Send: func([]byte) error { return nil },
+		Core: core, Effects: nothing{}, Send: func([]byte) error { return nil },
 		Environment: frame.Environment{ID: b.id, Label: "Hanzo cloud (chat)"},
 	})
 	if err != nil {
@@ -162,8 +166,13 @@ func (b *bridge) attach(rt *Runtime, who cloud.VerifiedIdentity) error {
 	if push == nil {
 		push = b.sess.Push
 	}
+	core, err := rt.loop.Core()
+	if err != nil {
+		held.Release()
+		return err
+	}
 	ad, err := frame.New(frame.Config{
-		Core:    rt.loop.Core,
+		Core:    core,
 		Effects: &effects{h: rt.hostFor(who.Owner, caller(who), b.id), held: held},
 		Send: func(f []byte) error {
 			return push(b.promise.Load(), rpc.StatusOK, f)

@@ -37,6 +37,12 @@ func Load() (piece.Catalog, error) {
 	return loaded, bad
 }
 
+// Pieces is every piece, parsed once: Load, without the provenance.
+func Pieces() ([]piece.Piece, error) {
+	c, err := Load()
+	return c.Pieces, err
+}
+
 // Logo is a piece's logo and its content type.
 func Logo(id string) ([]byte, string, bool) {
 	if _, err := Load(); err != nil {
