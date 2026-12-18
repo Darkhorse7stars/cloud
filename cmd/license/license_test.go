@@ -106,7 +106,7 @@ func TestSources(t *testing.T) {
 	put("untracked/x.txt", "GNU AFFERO GENERAL PUBLIC LICENSE")
 	run("add", "a", "b", "c", "cmd")
 
-	hits, unread, scanned, err := sources(dir, []string{"cmd/license"})
+	hits, unread, scanned, err := sources(dir, []string{"cmd/license"}, scanLimit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,19 +136,17 @@ func TestSourcesJudgeWhatIsLargeAndNeverSkipItQuietly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	was := maxScan
-	maxScan = 4 << 20
-	t.Cleanup(func() { maxScan = was })
+	const limit = 4 << 20
 	pad := bytes.Repeat([]byte("x"), 3<<20)
 	run("init", "-q")
-	put("late.txt", append(slices.Clone(pad), "GNU AFFERO GENERAL PUBLIC LICENSE"...))      // the title past the old 2 MiB
-	put("early.txt", append([]byte("GNU AFFERO GENERAL PUBLIC LICENSE\n"), pad...))         // the title first
-	put("clean.txt", pad)                                                                   // large and clean: read, and passes
-	put("huge.txt", bytes.Repeat([]byte("y"), int(maxScan)+1))                              // text past what is read: a finding
-	put("huge.bin", append([]byte{0, 1, 2}, bytes.Repeat([]byte{0xff}, int(maxScan)+1)...)) // binary past it: not text, not a finding
+	put("late.txt", append(slices.Clone(pad), "GNU AFFERO GENERAL PUBLIC LICENSE"...)) // the title past the old 2 MiB
+	put("early.txt", append([]byte("GNU AFFERO GENERAL PUBLIC LICENSE\n"), pad...))    // the title first
+	put("clean.txt", pad)                                                              // large and clean: read, and passes
+	put("huge.txt", bytes.Repeat([]byte("y"), limit+1))                                // text past what is read: a finding
+	put("huge.bin", append([]byte{0, 1, 2}, bytes.Repeat([]byte{0xff}, limit+1)...))   // binary past it: not text, not a finding
 	run("add", ".")
 
-	hits, unread, scanned, err := sources(dir, nil)
+	hits, unread, scanned, err := sources(dir, nil, limit)
 	if err != nil {
 		t.Fatal(err)
 	}

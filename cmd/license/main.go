@@ -315,15 +315,15 @@ func parseAllow(r io.Reader, name string) (map[string]string, error) {
 // from a project we cannot ship.
 var agplText = regexp.MustCompile(`GNU AFFERO GENERAL PUBLIC LICENSE|SPDX-License-Identifier:[^\n]*AGPL`)
 
-// maxScan is the largest tracked file read whole. A TEXT file past it is a finding, not a
+// scanLimit is the largest tracked file read whole. A TEXT file past it is a finding, not a
 // pass: a file this tool cannot read cannot be told clean, and a license text pushed past a
 // smaller limit by padding used to go unread. A binary file past it is not text and is
 // left alone.
-var maxScan int64 = 32 << 20
+const scanLimit int64 = 32 << 20
 
 // sources lists the tracked files of root that carry the AGPL, outside skip, the text
-// files too large to read, and how many files it read.
-func sources(root string, skip []string) (hits, unread []string, scanned int, err error) {
+// files larger than limit, which it does not read, and how many files it read.
+func sources(root string, skip []string, limit int64) (hits, unread []string, scanned int, err error) {
 	cmd := exec.Command("git", "ls-files", "-z")
 	cmd.Dir = root
 	out, err := cmd.Output()
@@ -338,7 +338,7 @@ func sources(root string, skip []string) (hits, unread []string, scanned int, er
 		if err != nil || !fi.Mode().IsRegular() {
 			continue
 		}
-		if fi.Size() > maxScan {
+		if fi.Size() > limit {
 			text, err := isText(filepath.Join(root, rel))
 			if err != nil {
 				return nil, nil, 0, err
@@ -405,7 +405,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "license:", err)
 		os.Exit(2)
 	}
-	files, unread, scanned, err := sources(*root, strings.Split(*skip, ","))
+	files, unread, scanned, err := sources(*root, strings.Split(*skip, ","), scanLimit)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "license:", err)
 		os.Exit(2)
