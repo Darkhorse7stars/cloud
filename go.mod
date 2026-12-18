@@ -97,7 +97,7 @@ require (
 	hanzo.ai/form v0.1.6
 	hanzo.ai/framework v0.1.15
 	hanzo.ai/ha v1.1.4
-	hanzo.ai/iam v1.34.223
+	hanzo.ai/iam v1.34.225
 	hanzo.ai/kms v0.159.13
 	hanzo.ai/money v0.2.6
 	hanzo.ai/namespace v1.2.1

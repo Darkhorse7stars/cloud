@@ -15534,6 +15534,28 @@ components:
             type: string
           type: array
       type: object
+    benchmark.RunDispatch:
+      properties:
+        harness:
+          description: Harness names the runner repository handling the execution.
+          type: string
+        job_id:
+          description: JobID is the Factory or runner job identifier assigned to this
+            dispatch.
+          type: string
+        run_id:
+          description: RunID is the shared execution identifier echoed back by the
+            runner.
+          type: string
+        status:
+          description: Status is the initial execution state returned by the runner
+            (e.g. queued, running).
+          type: string
+        target:
+          description: Target names the Factory endpoint or queue that accepted the
+            dispatch.
+          type: string
+      type: object
     benchmark.RunPoint:
       properties:
         at:
@@ -15685,6 +15707,12 @@ components:
         benchmark:
           description: Benchmark is the catalog id this answer is about.
           type: string
+        dispatch:
+          $ref: '#/components/schemas/benchmark.RunDispatch'
+          description: |-
+            Dispatch holds the Factory runner acknowledgement when this request
+            dispatched an execution. Absent when served from held attempts or when no
+            executor is configured.
         harness:
           description: |-
             Harness is the harness that measures this benchmark for the arena, by
@@ -15700,7 +15728,7 @@ components:
         note:
           description: |-
             Note says in a sentence what the answer means: a held measurement served
-            rather than spent again, or nothing queued and why.
+            rather than spent again, a dispatched Factory job, or nothing queued and why.
           type: string
       type: object
     benchmark.measurements:
@@ -15890,10 +15918,29 @@ components:
           items:
             type: string
           type: array
+        candidate_id:
+          description: CandidateID optionally binds a dispatched benchmark run to
+            a candidate digest.
+          type: string
+        force:
+          description: |-
+            Force dispatches a fresh run to the configured executor even when a held
+            measurement already exists. Ignored when no executor is configured.
+          type: boolean
         model:
           description: |-
             Model is the model to ask about, by the id its attempts are stored under.
             Required.
+          type: string
+        run_id:
+          description: |-
+            RunID optionally names the shared execution identifier to pass to the
+            executor when dispatching a benchmark run.
+          type: string
+        study_id:
+          description: |-
+            StudyID optionally binds a dispatched benchmark run to a study identifier
+            (distinct from benchmark).
           type: string
       required:
       - benchmarks
@@ -31804,6 +31851,30 @@ components:
           format: int64
           type: integer
       type: object
+    eval.RunRef:
+      properties:
+        benchmarkId:
+          description: BenchmarkID is the benchmark task identifier being evaluated.
+          type: string
+        candidateId:
+          description: CandidateID is the evolution candidate digest evaluated by
+            this run.
+          type: string
+        itemId:
+          description: ItemID is the dataset or benchmark item identifier.
+          type: string
+        runId:
+          description: RunID is the shared execution identifier linking every stage
+            of a run.
+          type: string
+        studyId:
+          description: StudyID is the research or science study identifier this execution
+            serves.
+          type: string
+        traceId:
+          description: TraceID is the model-call trace identifier for this item execution.
+          type: string
+      type: object
     eval.datasetList:
       properties:
         data:
@@ -32079,6 +32150,11 @@ components:
             RunName labels the run and is generated from the clock when omitted. It
             must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$.
           type: string
+        runRef:
+          $ref: '#/components/schemas/eval.RunRef'
+          description: |-
+            Ref optionally binds every trace and score emitted by this run to a shared
+            typed execution reference (run_id, study_id, benchmark_id, candidate_id).
       required:
       - dataset
       - model
@@ -32233,6 +32309,11 @@ components:
         runName:
           description: RunName attaches the score to one run.
           type: string
+        runRef:
+          $ref: '#/components/schemas/eval.RunRef'
+          description: |-
+            Ref optionally attaches the shared typed execution reference (run_id, study_id,
+            benchmark_id, candidate_id, item_id, trace_id) to this score event.
         stringValue:
           description: |-
             StringValue is the label of a CATEGORICAL score, which must be one the
@@ -32268,6 +32349,10 @@ components:
           description: RunName is the run this score was recorded under, when it came
             from one.
           type: string
+        runRef:
+          $ref: '#/components/schemas/eval.RunRef'
+          description: Ref is the shared typed execution reference linking this score
+            across science planes.
         stringValue:
           description: StringValue is the label of a CATEGORICAL score.
           type: string
@@ -32335,6 +32420,10 @@ components:
         runName:
           description: RunName is the run the call belongs to.
           type: string
+        runRef:
+          $ref: '#/components/schemas/eval.RunRef'
+          description: Ref is the shared typed execution reference linking this trace
+            across science planes.
         sessionId:
           description: SessionID groups the calls of one run.
           type: string
@@ -42826,6 +42915,8 @@ components:
       properties:
         countryCode:
           type: string
+        destination:
+          type: string
         enabled:
           type: boolean
         isPreferred:
@@ -42835,6 +42926,8 @@ components:
           type: integer
         mfaType:
           type: string
+        sent:
+          type: boolean
         url:
           type: string
       type: object
@@ -43284,6 +43377,15 @@ components:
       properties:
         released:
           type: boolean
+      type: object
+    iam.RevokeRequest:
+      properties:
+        name:
+          type: string
+        owner:
+          type: string
+        revoker:
+          type: string
       type: object
     iam.Role:
       properties:
@@ -43983,6 +44085,8 @@ components:
           type: array
         cloudfoundry:
           type: string
+        confirmed:
+          type: boolean
         countryCode:
           type: string
         createdAt:
@@ -44595,6 +44699,15 @@ components:
           format: int64
           type: integer
       type: object
+    iam.charterBody:
+      properties:
+        dryRun:
+          type: boolean
+        name:
+          type: string
+        owner:
+          type: string
+      type: object
     iam.config:
       properties:
         authenticationSchemes:
@@ -44792,6 +44905,8 @@ components:
       type: object
     iam.passwordBody:
       properties:
+        challenge:
+          type: string
         code:
           description: Code is the one-time code delivered to the account's own address.
           type: string
@@ -44963,6 +45078,10 @@ components:
         refreshExpireInHours:
           format: double
           type: number
+        scopes:
+          items:
+            type: string
+          type: array
         signinUrl:
           description: |-
             SigninUrl is where this application's people sign in, when that is not the
@@ -75577,6 +75696,47 @@ components:
           format: double
           type: number
       type: object
+    research.ExpectedRun:
+      properties:
+        benchmark:
+          description: Benchmark is the benchmark task id this planned run measures
+            (distinct from study).
+          type: string
+        candidate:
+          description: Candidate is the candidate_id (sha256:<hex>) this planned run
+            evaluates.
+          type: string
+        detail:
+          description: Detail explains any mismatch or missing state when Status is
+            not complete.
+          type: string
+        planned_at:
+          description: PlannedAt is when the expectation was registered, RFC3339 UTC.
+          type: string
+        planned_by:
+          description: PlannedBy is the validated identity that registered this expectation.
+          type: string
+        project:
+          description: Project is the server-stamped project within the org.
+          type: string
+        revision:
+          description: Revision is original, corrected, or retracted. Retracting withdraws
+            the expectation.
+          type: string
+        run_id:
+          description: RunID is the stable run id that execution is expected to file
+            under.
+          type: string
+        status:
+          description: |-
+            Status is the derived reconciliation status on read: complete, missing,
+            partial, inconsistent, unknown, mismatched, or untagged.
+          type: string
+        study:
+          description: Study is the study id this planned run belongs to (distinct
+            from benchmark).
+          type: string
+      type: object
     research.Experiment:
       properties:
         canonical:
@@ -77632,6 +77792,44 @@ components:
           type: array
         total:
           description: Total is len(data).
+          format: int64
+          type: integer
+      type: object
+    research.expectedRunBatch:
+      properties:
+        expected_runs:
+          description: |-
+            ExpectedRuns are the runs planned for a candidate before execution starts.
+            Each requires run_id, study, benchmark (distinct from study), and candidate.
+          items:
+            $ref: '#/components/schemas/research.ExpectedRun'
+          type: array
+      type: object
+    research.expectedRunsOut:
+      properties:
+        complete:
+          description: Complete is how many expected runs have a matching, complete
+            canonical run.
+          format: int64
+          type: integer
+        data:
+          description: Data are the canonical expected runs with derived reconciliation
+            status.
+          items:
+            $ref: '#/components/schemas/research.ExpectedRun'
+          type: array
+        missing:
+          description: Missing is how many expected runs have no canonical run recorded
+            yet (or were retracted).
+          format: int64
+          type: integer
+        total:
+          description: Total is the count of matching expected runs.
+          format: int64
+          type: integer
+        unresolved:
+          description: Unresolved is how many expected runs are missing, partial,
+            inconsistent, unknown, mismatched, or untagged.
           format: int64
           type: integer
       type: object
@@ -79842,6 +80040,580 @@ components:
           description: Truncated is true when the image has MORE components than the
             cap returns.
           type: boolean
+      type: object
+    science.AcceptancePolicy:
+      properties:
+        allowedModes:
+          description: AllowedModes lists which study modes may run under this program.
+          items:
+            type: string
+          type: array
+        maxRegression:
+          description: MaxRegression is the maximum permitted degradation on any guardrail
+            metric.
+          format: double
+          type: number
+        minQuestions:
+          description: MinQuestions is the minimum completed item count required for
+            qualification.
+          format: int64
+          type: integer
+        requireConfirmatory:
+          description: |-
+            RequireConfirmatory blocks publication/promotion unless backed by a confirmatory,
+            replication, or qualification study (never exploratory).
+          type: boolean
+        requireIntervals:
+          description: RequireIntervals requires non-overlapping confidence intervals
+            for primary metrics.
+          type: boolean
+        requiredApprovals:
+          description: RequiredApprovals is how many independent approvers must sign
+            off on promotions.
+          format: int64
+          type: integer
+      type: object
+    science.ExpectedRunState:
+      properties:
+        benchmarkId:
+          description: BenchmarkID is the planned benchmark task identifier.
+          type: string
+        candidateId:
+          description: CandidateID is the planned candidate digest, if any.
+          type: string
+        operations:
+          description: Operations counts all retained operations linked to this run.
+          format: int64
+          type: integer
+        preservedFailures:
+          description: PreservedFailures counts how many failed, partial, inconsistent,
+            or aborted operations were retained for this run.
+          format: int64
+          type: integer
+        runId:
+          description: RunID is the planned run identifier.
+          type: string
+        status:
+          description: Status is complete, missing, planned, running, partial, failed,
+            inconsistent, or aborted.
+          type: string
+      type: object
+    science.Operation:
+      properties:
+        confirmatoryClaim:
+          description: |-
+            ConfirmatoryClaim marks a review or publish operation as making a confirmatory
+            or qualification claim (refused on exploratory studies or incomplete expected runs).
+          type: boolean
+        id:
+          description: ID is the unique append-only operation record identifier.
+          type: string
+        kind:
+          description: Kind is one of design, execute, observe, score, aggregate,
+            compare, infer, review, or publish.
+          type: string
+        metadata:
+          description: Metadata carries optional structured pointers (never bulk evidence
+            payloads).
+        programId:
+          description: ProgramID names the governing program for this operation.
+          type: string
+        project:
+          description: Project is the server-stamped project scope within the org.
+          type: string
+        recordedAt:
+          description: RecordedAt is when this operation was recorded, RFC3339 UTC.
+          type: string
+        recordedBy:
+          description: RecordedBy is the validated credential that recorded this operation.
+          type: string
+        runRef:
+          $ref: '#/components/schemas/science.RunRef'
+          description: |-
+            Ref is the shared typed execution reference (runId plus distinct studyId,
+            benchmarkId, candidateId, itemId, and traceId).
+        status:
+          description: |-
+            Status is planned, running, complete, partial, failed, inconsistent, or aborted.
+            Failed and partial executions are preserved permanently.
+          type: string
+        summary:
+          description: Summary is a concise human-readable note about what this stage
+            produced or why it failed.
+          type: string
+        surface:
+          description: Surface is the authoritative existing Hanzo API surface (e.g.
+            /v1/research, /v1/eval).
+          type: string
+        upstreamRef:
+          description: UpstreamRef is the resource address or id on Surface (e.g.
+            /v1/research/runs?id=...).
+          type: string
+      type: object
+    science.OperationBinding:
+      properties:
+        operation:
+          description: Operation is the stage name (design..publish).
+          type: string
+        surfaces:
+          description: Surfaces are the existing authoritative Hanzo API prefixes
+            composed by this stage.
+          items:
+            type: string
+          type: array
+      type: object
+    science.PlannedRun:
+      properties:
+        benchmarkId:
+          description: BenchmarkID is the benchmark task identifier (distinct from
+            the study id).
+          type: string
+        candidateId:
+          description: CandidateID optionally names the evolution candidate digest
+            evaluated by this run.
+          type: string
+        runId:
+          description: RunID is the expected run identifier.
+          type: string
+      type: object
+    science.Program:
+      properties:
+        acceptancePolicy:
+          $ref: '#/components/schemas/science.AcceptancePolicy'
+          description: AcceptancePolicy defines the minimum rigor and approval gates
+            for this program.
+        builtIn:
+          description: |-
+            BuiltIn is true when served from the canonical Hanzo Science default catalog
+            and not yet overridden in the tenant's store.
+          type: boolean
+        charter:
+          description: Charter states the program's scientific scope and mission.
+          type: string
+        computeBudgetUsd:
+          description: ComputeBudgetUSD is the approved compute budget ceiling in
+            USD.
+          format: double
+          type: number
+        computeSpentUsd:
+          description: ComputeSpentUSD is the cumulative compute spend attributed
+            to this program.
+          format: double
+          type: number
+        createdAt:
+          description: CreatedAt is when this program was registered, RFC3339 UTC.
+          type: string
+        createdBy:
+          description: CreatedBy is the credential that registered or updated this
+            program.
+          type: string
+        id:
+          description: ID is the program slug (e.g. zen, kai, enso, hanzo-engine,
+            hanzo-agents).
+          type: string
+        name:
+          description: Name is the human-readable program title.
+          type: string
+        owner:
+          description: Owner is the accountable technical or research owner for this
+            program.
+          type: string
+        project:
+          description: Project is the server-stamped project scope within the org.
+          type: string
+        surfaces:
+          description: Surfaces lists the existing Hanzo API prefixes this program
+            composes.
+          items:
+            type: string
+          type: array
+        updatedAt:
+          description: UpdatedAt is when this program was last updated, RFC3339 UTC.
+          type: string
+      type: object
+    science.RunLineage:
+      properties:
+        benchmarkIds:
+          description: BenchmarkIDs lists distinct benchmark identifiers linked to
+            this run.
+          items:
+            type: string
+          type: array
+        candidateIds:
+          description: CandidateIDs lists distinct candidate digests linked to this
+            run.
+          items:
+            type: string
+          type: array
+        hasFailedOrPartial:
+          description: HasFailedOrPartial is true if any linked operation recorded
+            failed, partial, inconsistent, or aborted status.
+          type: boolean
+        itemIds:
+          description: ItemIDs lists distinct item identifiers linked to this run.
+          items:
+            type: string
+          type: array
+        operations:
+          description: Operations are every append-only operation record linked to
+            this run, chronological.
+          items:
+            $ref: '#/components/schemas/science.Operation'
+          type: array
+        runId:
+          description: RunID is the shared execution identifier queried.
+          type: string
+        stagesCovered:
+          description: StagesCovered lists the workflow operations observed for this
+            run in canonical order.
+          items:
+            type: string
+          type: array
+        studyIds:
+          description: StudyIDs lists distinct study identifiers linked to this run.
+          items:
+            type: string
+          type: array
+        surfacesTouched:
+          description: SurfacesTouched lists the authoritative upstream Hanzo API
+            surfaces referenced.
+          items:
+            type: string
+          type: array
+        traceIds:
+          description: TraceIDs lists distinct trace identifiers linked to this run.
+          items:
+            type: string
+          type: array
+      type: object
+    science.RunRef:
+      properties:
+        benchmarkId:
+          description: BenchmarkID is the task/benchmark identifier (always distinct
+            from StudyID).
+          type: string
+        candidateId:
+          description: CandidateID is the evolution candidate digest evaluated by
+            this run.
+          type: string
+        itemId:
+          description: ItemID is the dataset or benchmark item identifier, when scoped
+            to one item.
+          type: string
+        runId:
+          description: RunID is the shared execution identifier linking every stage
+            of a run.
+          type: string
+        studyId:
+          description: StudyID is the inquiry identifier (always distinct from BenchmarkID).
+          type: string
+        traceId:
+          description: TraceID is the model-call or observability trace identifier
+            for this execution.
+          type: string
+      required:
+      - runId
+      type: object
+    science.Study:
+      properties:
+        createdAt:
+          description: CreatedAt is when this study was created, RFC3339 UTC.
+          type: string
+        createdBy:
+          description: CreatedBy is the credential that registered this study.
+          type: string
+        expectedRuns:
+          description: |-
+            ExpectedRuns lists the runs registered BEFORE execution begins so missing,
+            partial, or failed runs are reconciled visibly.
+          items:
+            $ref: '#/components/schemas/science.PlannedRun'
+          type: array
+        id:
+          description: ID is the study slug, unique within the project.
+          type: string
+        mode:
+          description: |-
+            Mode is exploratory, confirmatory, replication, qualification, or monitoring.
+            Exploratory studies can never be mutated in-place into confirmatory modes.
+          type: string
+        parentStudyId:
+          description: |-
+            ParentStudyID optionally links a new confirmatory or replication study back
+            to the exploratory or prior study that motivated it.
+          type: string
+        preregisteredAt:
+          description: PreregisteredAt is when the design was frozen, RFC3339 UTC.
+          type: string
+        preregistrationHash:
+          description: |-
+            PreregistrationHash is sha256:<hex> over the frozen study design for
+            confirmatory, replication, and qualification studies.
+          type: string
+        programId:
+          description: ProgramID names the governing Program this study belongs to.
+          type: string
+        project:
+          description: Project is the server-stamped project scope within the org.
+          type: string
+        question:
+          description: Question is the falsifiable question or hypothesis this study
+            investigates.
+          type: string
+        title:
+          description: Title is the human-readable title of the study.
+          type: string
+        updatedAt:
+          description: UpdatedAt is when this study was last updated, RFC3339 UTC.
+          type: string
+      type: object
+    science.StudyReconciliation:
+      properties:
+        blocks:
+          description: Blocks explains every reason this study is not ready for confirmatory
+            claims.
+          items:
+            type: string
+          type: array
+        complete:
+          description: Complete is how many expected runs reached complete status.
+          format: int64
+          type: integer
+        expected:
+          description: Expected lists reconciliation state for each pre-registered
+            run.
+          items:
+            $ref: '#/components/schemas/science.ExpectedRunState'
+          type: array
+        failedOrPartial:
+          description: FailedOrPartial is how many retained operations across the
+            study are failed, partial, inconsistent, or aborted.
+          format: int64
+          type: integer
+        missing:
+          description: Missing is how many expected runs have zero recorded operations.
+          format: int64
+          type: integer
+        readyForConfirmatory:
+          description: |-
+            ReadyForConfirmatory is true only when Mode is confirmatory/replication/qualification
+            AND every expected run is complete with zero missing/failed/partial expected runs.
+          type: boolean
+        study:
+          $ref: '#/components/schemas/science.Study'
+          description: Study is the study definition being reconciled.
+        totalOperations:
+          description: TotalOperations is the total append-only operations retained
+            for this study.
+          format: int64
+          type: integer
+      type: object
+    science.Topology:
+      properties:
+        duplicateEvidenceStore:
+          description: |-
+            DuplicateEvidenceStore is always false: /v1/science composes existing APIs
+            and never forks a second evidence database.
+          type: boolean
+        operations:
+          description: Operations maps the nine composable operations onto existing
+            Hanzo APIs.
+          items:
+            $ref: '#/components/schemas/science.OperationBinding'
+          type: array
+        programs:
+          description: Programs lists the canonical default Hanzo Science program
+            slugs.
+          items:
+            type: string
+          type: array
+        studyModes:
+          description: StudyModes lists the five enforced epistemic study modes.
+          items:
+            type: string
+          type: array
+        subsystem:
+          description: Subsystem names this composition surface ("science").
+          type: string
+        surfaces:
+          description: Surfaces lists the eight composed Hanzo API prefixes.
+          items:
+            type: string
+          type: array
+      type: object
+    science.healthOut:
+      properties:
+        ok:
+          description: OK is true when the /v1/science composition routes are mounted
+            and dispatching.
+          type: boolean
+        subsystem:
+          description: Subsystem names the subsystem ("science").
+          type: string
+      type: object
+    science.operationIn:
+      properties:
+        confirmatoryClaim:
+          description: |-
+            ConfirmatoryClaim marks a review or publish operation as making a confirmatory
+            or qualification claim. Refused on exploratory studies or incomplete expected runs.
+          type: boolean
+        kind:
+          description: Kind is one of design, execute, observe, score, aggregate,
+            compare, infer, review, or publish.
+          type: string
+        metadata:
+          description: Metadata carries optional lightweight JSON pointers (never
+            raw evidence rows).
+        programId:
+          description: ProgramID names the governing program (inferred from studyId
+            when omitted).
+          type: string
+        runRef:
+          $ref: '#/components/schemas/science.RunRef'
+          description: |-
+            Ref is the shared typed execution reference linking runId with distinct
+            studyId, benchmarkId, candidateId, itemId, and traceId.
+        status:
+          description: |-
+            Status is planned, running, complete, partial, failed, inconsistent, or aborted.
+            Defaults to complete when omitted. Failed and partial runs are preserved permanently.
+          type: string
+        summary:
+          description: Summary is a concise description of this operation's outcome
+            or failure reason.
+          type: string
+        surface:
+          description: |-
+            Surface is the authoritative existing Hanzo API surface backing this operation
+            (e.g. /v1/research, /v1/benchmark, /v1/eval). Must match the operation's allowed surfaces.
+          type: string
+        upstreamRef:
+          description: UpstreamRef is the pointer/URI on Surface (e.g. /v1/research/runs?id=run-1).
+          type: string
+      required:
+      - kind
+      - surface
+      - runRef
+      type: object
+    science.operationList:
+      properties:
+        data:
+          description: Data holds the matching append-only operation records, chronological.
+          items:
+            $ref: '#/components/schemas/science.Operation'
+          type: array
+        total:
+          description: Total is the number of operations returned.
+          format: int64
+          type: integer
+      type: object
+    science.programIn:
+      properties:
+        acceptancePolicy:
+          $ref: '#/components/schemas/science.AcceptancePolicy'
+          description: AcceptancePolicy defines minimum rigor and approval gates for
+            this program.
+        charter:
+          description: Charter states the program's scientific mandate and scope.
+          type: string
+        computeBudgetUsd:
+          description: ComputeBudgetUSD is the approved compute budget ceiling in
+            USD (non-negative).
+          format: double
+          type: number
+        computeSpentUsd:
+          description: ComputeSpentUSD is the cumulative compute spend attributed
+            to this program (non-negative).
+          format: double
+          type: number
+        id:
+          description: ID is the program slug (e.g. zen, kai, enso, hanzo-engine,
+            hanzo-agents, infrastructure, product-science, research-methods).
+          type: string
+        name:
+          description: Name is the program's display name.
+          type: string
+        owner:
+          description: Owner is the accountable owner for this program.
+          type: string
+        surfaces:
+          description: |-
+            Surfaces lists which of the eight existing Hanzo API surfaces this program composes.
+            Defaults to all eight surfaces when omitted.
+          items:
+            type: string
+          type: array
+      required:
+      - id
+      - name
+      - owner
+      - charter
+      type: object
+    science.programList:
+      properties:
+        data:
+          description: Data holds the canonical and tenant-registered Hanzo Science
+            programs, ordered by id.
+          items:
+            $ref: '#/components/schemas/science.Program'
+          type: array
+        total:
+          description: Total is the number of programs returned.
+          format: int64
+          type: integer
+      type: object
+    science.studyIn:
+      properties:
+        expectedRuns:
+          description: |-
+            ExpectedRuns lists the planned executions registered BEFORE running so
+            missing, failed, or partial runs are reconciled visibly.
+          items:
+            $ref: '#/components/schemas/science.PlannedRun'
+          type: array
+        id:
+          description: ID is the study slug, unique within the project.
+          type: string
+        mode:
+          description: |-
+            Mode is exploratory, confirmatory, replication, qualification, or monitoring.
+            Once registered as exploratory, a study cannot be promoted in-place to a
+            confirmatory mode; register a new study citing parentStudyId instead.
+          type: string
+        parentStudyId:
+          description: |-
+            ParentStudyID optionally links a confirmatory or replication study back to
+            a prior exploratory or reference study.
+          type: string
+        programId:
+          description: ProgramID names the governing program (e.g. zen, kai, enso).
+          type: string
+        question:
+          description: |-
+            Question is the falsifiable question or hypothesis this study investigates.
+            Required for confirmatory, replication, and qualification studies.
+          type: string
+        title:
+          description: Title is the human-readable study title.
+          type: string
+      required:
+      - id
+      - programId
+      - title
+      - mode
+      type: object
+    science.studyList:
+      properties:
+        data:
+          description: Data holds the matching studies, ordered by id.
+          items:
+            $ref: '#/components/schemas/science.Study'
+          type: array
+        total:
+          description: Total is the number of studies returned.
+          format: int64
+          type: integer
       type: object
     search.BackendStatus:
       properties:
@@ -90919,6 +91691,17 @@ components:
             request. It is also the first segment of the key ref, which is what stops
             another tenant from addressing this material.
           type: string
+        pq_protected:
+          description: |-
+            PQProtected reports whether this wallet carries post-quantum FIPS 204
+            ML-DSA-65 signing protection ("pulsar" and "hybrid" schemes).
+          type: boolean
+        pq_public_key:
+          description: |-
+            PQPublicKey is the hex-encoded ML-DSA-65 (Pulsar-65) public key for
+            post-quantum ("pulsar" and "hybrid") wallets. Empty for classical-only
+            wallets.
+          type: string
         project:
           description: |-
             Project narrows within the org to one project. On a wallet it is the
@@ -90926,6 +91709,13 @@ components:
             material cannot be addressed under a scope no minter validated; the DEFAULT
             project collapses to empty, which is what keeps an org's default-scope
             wallet on the un-suffixed ref. Empty means the dimension is unused.
+          type: string
+        scheme:
+          description: |-
+            Scheme is the cryptographic signature family backing this wallet:
+            "pulsar" (pure post-quantum FIPS 204 ML-DSA-65), "hybrid" (EVM secp256k1
+            paired with ML-DSA-65), "frost" (Ed25519), or "secp256k1" (legacy EVM).
+            P-256 is never accepted.
           type: string
         tier:
           description: |-
@@ -91003,6 +91793,13 @@ components:
         name:
           description: Name is the wallet's display label. Optional.
           type: string
+        scheme:
+          description: |-
+            Scheme selects the wallet's cryptographic signature family: "pulsar"
+            (pure post-quantum FIPS 204 ML-DSA-65), "hybrid" (EVM secp256k1 +
+            ML-DSA-65), "frost" (Ed25519), or "secp256k1" (legacy EVM). Empty defaults
+            to "secp256k1". P-256 and X-Wing are forbidden.
+          type: string
         tier:
           description: |-
             Tier is the MPC wallet tier: hot, warm, cold, gas, bridge, contract_admin,
@@ -91076,9 +91873,20 @@ components:
           description: Digest is the 32-byte digest that was signed, hex with an 0x
             prefix.
           type: string
+        pq_signature:
+          description: |-
+            PQSignature is the hex-encoded ML-DSA-65 post-quantum signature (0x-prefixed)
+            produced for "pulsar" and "hybrid" wallets. Omitted for classical-only wallets.
+          type: string
+        scheme:
+          description: |-
+            Scheme identifies the cryptographic scheme that produced this signature
+            ("pulsar", "hybrid", "frost", or "secp256k1"). Omitted when unspecified.
+          type: string
         signature:
-          description: Signature is the 65-byte secp256k1 signature, hex with an 0x
-            prefix.
+          description: |-
+            Signature is the primary signature (65-byte secp256k1 for EVM/hybrid,
+            ML-DSA-65 for pulsar, or 64-byte Ed25519 for frost), hex with an 0x prefix.
           type: string
         walletId:
           description: WalletID is the wallet that signed.
@@ -92347,6 +93155,23 @@ paths:
       tags:
       - iam
       x-app: iam
+  /.well-known/jwks.json:
+    get:
+      description: |-
+        Publishes the public keys that verify the tokens issued here — the
+        one URL you point a service at so it can check a token itself, offline, without
+        calling back and without holding any secret of ours.
+
+        Keys appear here before they start signing and stay after they stop, so a
+        rotation never leaves a live token unverifiable. Nothing private is ever
+        published.
+      operationId: get_.well-known_jwks.json
+      summary: Publishes the public keys that verify the tokens issued here — the
+        one URL you point a service at so it can check a token itself, offline, without
+        calling back and without holding any secret of ours.
+      tags:
+      - iam
+      x-app: iam
   /.well-known/mcp/server-card.json:
     get:
       operationId: get_mcp_card
@@ -92525,6 +93350,23 @@ paths:
         Serves an organization's own key set at
         `<tenant origin>/<org>/.well-known/jwks`, with the platform key set's caching.
       operationId: get_by_org_.well-known_jwks
+      parameters:
+      - in: path
+        name: org
+        required: true
+        schema:
+          type: string
+      summary: Serves an organization's own key set at `<tenant origin>/<org>/.well-known/jwks`,
+        with the platform key set's caching.
+      tags:
+      - iam
+      x-app: iam
+  /{org}/.well-known/jwks.json:
+    get:
+      description: |-
+        Serves an organization's own key set at
+        `<tenant origin>/<org>/.well-known/jwks`, with the platform key set's caching.
+      operationId: get_by_org_.well-known_jwks.json
       parameters:
       - in: path
         name: org
@@ -141612,6 +142454,31 @@ paths:
         required: false
         schema:
           type: string
+      - description: RunID narrows to scores linked to one shared execution run id.
+        in: query
+        name: runId
+        required: false
+        schema:
+          type: string
+      - description: StudyID narrows to scores linked to one study id.
+        in: query
+        name: studyId
+        required: false
+        schema:
+          type: string
+      - description: BenchmarkID narrows to scores linked to one benchmark id.
+        in: query
+        name: benchmarkId
+        required: false
+        schema:
+          type: string
+      - description: CandidateID narrows to scores linked to one evolution candidate
+          id.
+        in: query
+        name: candidateId
+        required: false
+        schema:
+          type: string
       - description: |-
           Limit caps the rows returned. It defaults to 100 and is capped at 500; a
           non-positive or unparseable value falls back to the default rather than
@@ -141715,6 +142582,31 @@ paths:
       - description: Dataset narrows to the calls made against one dataset.
         in: query
         name: datasetName
+        required: false
+        schema:
+          type: string
+      - description: RunID narrows to traces linked to one shared execution run id.
+        in: query
+        name: runId
+        required: false
+        schema:
+          type: string
+      - description: StudyID narrows to traces linked to one study id.
+        in: query
+        name: studyId
+        required: false
+        schema:
+          type: string
+      - description: BenchmarkID narrows to traces linked to one benchmark id.
+        in: query
+        name: benchmarkId
+        required: false
+        schema:
+          type: string
+      - description: CandidateID narrows to traces linked to one evolution candidate
+          id.
+        in: query
+        name: candidateId
         required: false
         schema:
           type: string
@@ -151422,6 +152314,24 @@ paths:
       - iam
       x-app: iam
       x-public: true
+  /v1/iam/.well-known/jwks.json:
+    get:
+      description: |-
+        Publishes the public keys that verify the tokens issued here — the
+        one URL you point a service at so it can check a token itself, offline, without
+        calling back and without holding any secret of ours.
+
+        Keys appear here before they start signing and stay after they stop, so a
+        rotation never leaves a live token unverifiable. Nothing private is ever
+        published.
+      operationId: get_iam_.well-known_jwks.json
+      summary: Publishes the public keys that verify the tokens issued here — the
+        one URL you point a service at so it can check a token itself, offline, without
+        calling back and without holding any secret of ours.
+      tags:
+      - iam
+      x-app: iam
+      x-public: true
   /v1/iam/.well-known/oauth-authorization-server:
     get:
       description: |-
@@ -152766,6 +153676,90 @@ paths:
       x-app: iam
       x-public: true
       x-tool: true
+  /v1/iam/charter:
+    post:
+      description: |-
+        Founds the org of one account that never reached it: it moves the
+        account into the org it owns already, or into one founded for it, and answers
+        which. With dryRun it answers and writes nothing.
+
+        The account keeps its identity — the same stored id, username and address — and
+        brings its keys, passkeys, grants and seats in other orgs with it. Only a
+        platform operator may, and the attempt is recorded whether or not it succeeds.
+      operationId: post_iam_charter
+      parameters:
+      - in: header
+        name: Authorization
+        required: false
+        schema:
+          type: string
+      - in: header
+        name: CF-Connecting-IP
+        required: false
+        schema:
+          type: string
+      - in: header
+        name: X-Forwarded-For
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/iam.charterBody'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/iam.Answer'
+          description: ok
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/iam.Answer'
+          description: bad request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/iam.Answer'
+          description: unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/iam.Answer'
+          description: forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/iam.Answer'
+          description: not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/iam.Answer'
+          description: conflict
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: 'Founds the org of one account that never reached it: it moves the
+        account into the org it owns already, or into one founded for it, and answers
+        which.'
+      tags:
+      - iam
+      x-app: iam
+      x-public: true
+      x-tool: true
   /v1/iam/consent:
     get:
       description: |-
@@ -153525,6 +154519,57 @@ paths:
       x-app: iam
       x-public: true
       x-tool: true
+  /v1/iam/keys/{owner}/{name}/revocation:
+    post:
+      description: |-
+        Atomically transitions one API key into the terminal Revoked state
+        without touching any editable policy fields (display name, scope, expiration).
+        If the key is already revoked, it returns the authoritative row untouched so
+        the first revoker and revoke timestamp are always preserved.
+      operationId: post_iam_keys_by_owner_by_name_revocation
+      parameters:
+      - in: path
+        name: owner
+        required: true
+        schema:
+          type: string
+      - in: path
+        name: name
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/iam.RevokeRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/iam.Key'
+          description: ok
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Approval'
+          description: held for approval
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Atomically transitions one API key into the terminal Revoked state
+        without touching any editable policy fields (display name, scope, expiration).
+      tags:
+      - iam
+      x-app: iam
+      x-public: true
+      x-tool: true
   /v1/iam/keys/org:
     get:
       description: |-
@@ -153618,6 +154663,32 @@ paths:
       - iam
       x-app: iam
       x-public: true
+  /v1/iam/login/factors:
+    get:
+      description: |-
+        Lists the factors a held sign-in may be answered with, which
+        of them has a code out, and a masked destination for each. A page that did not
+        hold the sign-in itself — the one a browser lands on after signing in with another
+        identity provider — has no other way to learn them.
+      operationId: get_iam_login_factors
+      summary: Lists the factors a held sign-in may be answered with, which of them
+        has a code out, and a masked destination for each.
+      tags:
+      - iam
+      x-app: iam
+      x-public: true
+    post:
+      description: |-
+        Sends a one-time code over the factor the person picked.
+        The request names a factor and never a destination: the address is the account's
+        own, and only a factor this sign-in was held offering is served. A code asked for
+        again too soon answers with the one already out.
+      operationId: post_iam_login_factors
+      summary: Sends a one-time code over the factor the person picked.
+      tags:
+      - iam
+      x-app: iam
+      x-public: true
   /v1/iam/memberships:
     get:
       description: |-
@@ -153707,6 +154778,21 @@ paths:
       - iam
       x-app: iam
       x-public: true
+  /v1/iam/mfa/challenge:
+    get:
+      description: 'Reads the second step a held sign-in is waiting on, from the challenge
+        cookie the sign-in page holds: its kind, and the factors it may be answered
+        with — preferred first, each saying whether a code is already out and showing
+        a masked destination. It changes nothing.'
+      operationId: get_iam_mfa_challenge
+      summary: 'Reads the second step a held sign-in is waiting on, from the challenge
+        cookie the sign-in page holds: its kind, and the factors it may be answered
+        with — preferred first, each saying whether a code is already out and showing
+        a masked destination.'
+      tags:
+      - iam
+      x-app: iam
+      x-public: true
   /v1/iam/mfa/preferred:
     post:
       description: |-
@@ -153717,6 +154803,18 @@ paths:
       operationId: post_iam_mfa_preferred
       summary: Picks which second factor an account is asked for first when it has
         more than one.
+      tags:
+      - iam
+      x-app: iam
+      x-public: true
+  /v1/iam/mfa/send:
+    post:
+      description: Sends a one-time code for one of the held sign-in's delivered factors
+        (sms or email), to the destination on file and nowhere else. Asked again too
+        soon, it refuses rather than send twice.
+      operationId: post_iam_mfa_send
+      summary: Sends a one-time code for one of the held sign-in's delivered factors
+        (sms or email), to the destination on file and nowhere else.
       tags:
       - iam
       x-app: iam
@@ -153947,8 +155045,7 @@ paths:
 
         The account is fixed when the challenge is issued, not by the request, so no
         one can redirect a half-finished login onto somebody else's account. A wrong
-        factor uses the challenge up: retrying means starting the sign-in again, the
-        same as a mistyped password.
+        answer may be tried again a few times; after that the sign-in starts over.
       operationId: post_iam_oauth_federation_mfa
       summary: Completes a sign-in that came in through another identity provider
         and still owes a second factor.
@@ -154638,6 +155735,11 @@ paths:
           type: string
       - in: header
         name: Authorization
+        required: false
+        schema:
+          type: string
+      - in: header
+        name: X-MFA-Challenge
         required: false
         schema:
           type: string
@@ -155449,6 +156551,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/iam.Answer'
           description: unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/iam.Answer'
+          description: forbidden
         default:
           content:
             application/problem+json:
@@ -157020,6 +158128,14 @@ paths:
         required: false
         schema:
           type: boolean
+      - description: |-
+          Confirmed narrows the page to the accounts whose address a code proved
+          (User.Confirmed): what a leaderboard filters on to count people.
+        in: query
+        name: confirmed
+        required: false
+        schema:
+          type: boolean
       - in: query
         name: limit
         required: false
@@ -157375,6 +158491,14 @@ paths:
         429 with Retry-After and code wallet_signup_capped; data names the bound ("ip"
         or "subnet"), its limit, and its window in seconds. A wallet already on file
         is never counted.
+
+        Every account holds an email address a code proved. A first-seen wallet creates
+        one only when the same request carries `email` and the `code` IAM sent to it
+        (POST /v1/iam/verification-codes); an account made by a wallet alone before that
+        was required signs in only once it supplies them, and is the same account after.
+        Without them the answer is 400 code email_required. A throwaway or malformed
+        address is 400 email_invalid, one another account holds is email_taken, and a
+        wrong code is email_code_invalid.
       operationId: post_iam_web3_verify
       summary: 'Completes a wallet sign-in: it verifies the signed challenge and,
         if it holds, signs the wallet''s owner in.'
@@ -194831,6 +195955,99 @@ paths:
       x-app: research
       x-public: true
       x-tool: true
+  /v1/research/expected-runs:
+    get:
+      description: |-
+        Returns registered expected runs reconciled against the
+        org's canonical runs, reporting which expected runs are complete, missing,
+        partial, inconsistent, unknown, mismatched, or untagged.
+      operationId: get_research_expected-runs
+      parameters:
+      - description: Project narrows to one project within the org. Empty reads all
+          projects.
+        in: query
+        name: project
+        required: false
+        schema:
+          type: string
+      - description: Candidate narrows to expected runs for one candidate_id (sha256:<hex>).
+        in: query
+        name: candidate
+        required: false
+        schema:
+          type: string
+      - description: Study narrows to expected runs belonging to one study id.
+        in: query
+        name: study
+        required: false
+        schema:
+          type: string
+      - description: RunID narrows to one expected run id.
+        in: query
+        name: run_id
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/research.expectedRunsOut'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Returns registered expected runs reconciled against the org's canonical
+        runs, reporting which expected runs are complete, missing, partial, inconsistent,
+        unknown, mismatched, or untagged.
+      tags:
+      - research
+      x-app: research
+      x-public: true
+      x-tool: true
+    post:
+      description: |-
+        RegisterExpectedRuns pre-registers the runs expected to evaluate a candidate
+        before execution begins. The promotion gate reconciles every registered
+        expected run inside the promotion transaction and fails closed whenever any
+        expected run is missing, retracted, incomplete, untagged, or mismatched.
+      operationId: post_research_expected-runs
+      requestBody:
+        content:
+          application/json:
+            example:
+              expected_runs:
+              - benchmark: held-out
+                candidate: sha256:0000000000000000000000000000000000000000000000000000000000000000
+                run_id: run-cand-1
+                study: study-1
+            schema:
+              $ref: '#/components/schemas/research.expectedRunBatch'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/research.recordBatch'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: RegisterExpectedRuns pre-registers the runs expected to evaluate a
+        candidate before execution begins.
+      tags:
+      - research
+      x-app: research
+      x-public: true
+      x-tool: true
   /v1/research/experiments:
     get:
       description: |-
@@ -198416,6 +199633,416 @@ paths:
       tags:
       - sbom
       x-app: sbom
+      x-public: true
+      x-tool: true
+  /v1/science/health:
+    get:
+      description: Reports liveness of the /v1/science composition surface.
+      operationId: get_science_health
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/science.healthOut'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Reports liveness of the /v1/science composition surface.
+      tags:
+      - science
+      x-app: science
+      x-public: true
+      x-tool: true
+  /v1/science/operations:
+    get:
+      description: |-
+        Returns append-only science operation pointers filtered by
+        program, runId, studyId, benchmarkId, candidateId, kind, or status.
+      operationId: get_science_operations
+      parameters:
+      - description: ProgramID narrows to operations under one program.
+        in: query
+        name: programId
+        required: false
+        schema:
+          type: string
+      - description: RunID narrows to operations sharing one execution runId.
+        in: query
+        name: runId
+        required: false
+        schema:
+          type: string
+      - description: StudyID narrows to operations linked to one study.
+        in: query
+        name: studyId
+        required: false
+        schema:
+          type: string
+      - description: BenchmarkID narrows to operations linked to one benchmark.
+        in: query
+        name: benchmarkId
+        required: false
+        schema:
+          type: string
+      - description: CandidateID narrows to operations linked to one candidate digest.
+        in: query
+        name: candidateId
+        required: false
+        schema:
+          type: string
+      - description: Kind narrows to one composable stage (design..publish).
+        in: query
+        name: kind
+        required: false
+        schema:
+          type: string
+      - description: Status narrows to one execution status (including failed and
+          partial).
+        in: query
+        name: status
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/science.operationList'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Returns append-only science operation pointers filtered by program,
+        runId, studyId, benchmarkId, candidateId, kind, or status.
+      tags:
+      - science
+      x-app: science
+      x-public: true
+      x-tool: true
+    post:
+      description: |-
+        Appends one composable science operation pointer linking a
+        shared RunRef to its authoritative existing Hanzo API surface. Failed and
+        partial runs are retained permanently, and confirmatory review/publish claims
+        are refused for exploratory studies or studies with missing/incomplete expected runs.
+      operationId: post_science_operations
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/science.operationIn'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/science.Operation'
+          description: created
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Appends one composable science operation pointer linking a shared RunRef
+        to its authoritative existing Hanzo API surface.
+      tags:
+      - science
+      x-app: science
+      x-public: true
+      x-tool: true
+  /v1/science/programs:
+    get:
+      description: |-
+        Returns every Hanzo Science program for the caller's org and
+        project, overlaying tenant customizations onto the canonical eight default programs.
+      operationId: get_science_programs
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/science.programList'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Returns every Hanzo Science program for the caller's org and project,
+        overlaying tenant customizations onto the canonical eight default programs.
+      tags:
+      - science
+      x-app: science
+      x-public: true
+      x-tool: true
+    post:
+      description: |-
+        Registers or updates a Hanzo Science program (owner, charter,
+        compute budget, and acceptance policy) for the caller's org and project.
+      operationId: post_science_programs
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/science.programIn'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/science.Program'
+          description: created
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Registers or updates a Hanzo Science program (owner, charter, compute
+        budget, and acceptance policy) for the caller's org and project.
+      tags:
+      - science
+      x-app: science
+      x-public: true
+      x-tool: true
+  /v1/science/programs/{id}:
+    get:
+      description: Returns one Hanzo Science program by slug.
+      operationId: get_science_programs_by_id
+      parameters:
+      - description: ID is the resource slug from the URL path.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/science.Program'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Returns one Hanzo Science program by slug.
+      tags:
+      - science
+      x-app: science
+      x-public: true
+      x-tool: true
+  /v1/science/runs/{run_id}:
+    get:
+      description: |-
+        Returns the complete cross-surface lineage for one shared
+        run_id, preserving distinct study_id, benchmark_id, candidate_id, item_id,
+        and trace_id links as well as every retained failed or partial operation.
+      operationId: get_science_runs_by_run_id
+      parameters:
+      - description: RunID is the shared execution identifier from the URL path.
+        in: path
+        name: run_id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/science.RunLineage'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Returns the complete cross-surface lineage for one shared run_id, preserving
+        distinct study_id, benchmark_id, candidate_id, item_id, and trace_id links
+        as well as every retained failed or partial operation.
+      tags:
+      - science
+      x-app: science
+      x-public: true
+      x-tool: true
+  /v1/science/studies:
+    get:
+      description: Lists scientific studies in the caller's org and project.
+      operationId: get_science_studies
+      parameters:
+      - description: ProgramID narrows studies to one governing program.
+        in: query
+        name: programId
+        required: false
+        schema:
+          type: string
+      - description: Mode narrows studies to one epistemic mode.
+        in: query
+        name: mode
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/science.studyList'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Lists scientific studies in the caller's org and project.
+      tags:
+      - science
+      x-app: science
+      x-public: true
+      x-tool: true
+    post:
+      description: |-
+        Registers or updates a scientific study while strictly enforcing
+        epistemic mode invariants: exploratory studies can NEVER silently become
+        confirmatory, replication, or qualification studies, and confirmatory-class
+        studies freeze a deterministic pre-registration hash.
+      operationId: post_science_studies
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/science.studyIn'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/science.Study'
+          description: created
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: 'Registers or updates a scientific study while strictly enforcing epistemic
+        mode invariants: exploratory studies can NEVER silently become confirmatory,
+        replication, or qualification studies, and confirmatory-class studies freeze
+        a deterministic pre-registration hash.'
+      tags:
+      - science
+      x-app: science
+      x-public: true
+      x-tool: true
+  /v1/science/studies/{id}:
+    get:
+      description: Returns one study definition by id.
+      operationId: get_science_studies_by_id
+      parameters:
+      - description: ID is the resource slug from the URL path.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/science.Study'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Returns one study definition by id.
+      tags:
+      - science
+      x-app: science
+      x-public: true
+      x-tool: true
+  /v1/science/studies/{id}/reconcile:
+    get:
+      description: |-
+        Reconciles a study's pre-registered expected runs against all
+        append-only operations recorded for it, preserving failed and partial runs visibly.
+      operationId: get_science_studies_by_id_reconcile
+      parameters:
+      - description: ID is the resource slug from the URL path.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/science.StudyReconciliation'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Reconciles a study's pre-registered expected runs against all append-only
+        operations recorded for it, preserving failed and partial runs visibly.
+      tags:
+      - science
+      x-app: science
+      x-public: true
+      x-tool: true
+  /v1/science/topology:
+    get:
+      description: |-
+        Returns the Unified Hanzo Science composition map linking the nine
+        canonical operations (design..publish) onto the eight existing Hanzo APIs
+        with zero duplicate evidence databases.
+      operationId: get_science_topology
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/science.Topology'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Returns the Unified Hanzo Science composition map linking the nine
+        canonical operations (design..publish) onto the eight existing Hanzo APIs
+        with zero duplicate evidence databases.
+      tags:
+      - science
+      x-app: science
       x-public: true
       x-tool: true
   /v1/search:
@@ -212285,6 +213912,8 @@ tags:
 - description: 'Package sbom is what is inside a container image: every component,
     resolvable by digest or image ref.'
   name: sbom
+- description: Package science is the Unified Hanzo Science composition layer (/v1/science).
+  name: science
 - description: Package search is one ranked result set over everything your org has
     stored.
   name: search

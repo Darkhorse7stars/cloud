@@ -28,6 +28,13 @@
         "description": "Publishes the public keys that verify the tokens issued here — the\none URL you point a service at so it can check a token itself, offline, without\ncalling back and without holding any secret of ours.\n\nKeys appear here before they start signing and stay after they stop, so a\nrotation never leaves a live token unverifiable. Nothing private is ever\npublished."
       }
     },
+    "/.well-known/jwks.json": {
+      "get": {
+        "operationId": "get_.well-known_jwks.json",
+        "summary": "Publishes the public keys that verify the tokens issued here — the one URL you point a service at so it can check a token itself, offline, without calling back and without holding any secret of ours.",
+        "description": "Publishes the public keys that verify the tokens issued here — the\none URL you point a service at so it can check a token itself, offline, without\ncalling back and without holding any secret of ours.\n\nKeys appear here before they start signing and stay after they stop, so a\nrotation never leaves a live token unverifiable. Nothing private is ever\npublished."
+      }
+    },
     "/.well-known/oauth-authorization-server": {
       "get": {
         "operationId": "get_.well-known_oauth-authorization-server",
@@ -45,6 +52,17 @@
     "/v1/iam/.well-known/jwks": {
       "get": {
         "operationId": "get_iam_.well-known_jwks",
+        "summary": "Publishes the public keys that verify the tokens issued here — the one URL you point a service at so it can check a token itself, offline, without calling back and without holding any secret of ours.",
+        "description": "Publishes the public keys that verify the tokens issued here — the\none URL you point a service at so it can check a token itself, offline, without\ncalling back and without holding any secret of ours.\n\nKeys appear here before they start signing and stay after they stop, so a\nrotation never leaves a live token unverifiable. Nothing private is ever\npublished.",
+        "tags": [
+          "iam"
+        ],
+        "x-public": true
+      }
+    },
+    "/v1/iam/.well-known/jwks.json": {
+      "get": {
+        "operationId": "get_iam_.well-known_jwks.json",
         "summary": "Publishes the public keys that verify the tokens issued here — the one URL you point a service at so it can check a token itself, offline, without calling back and without holding any secret of ours.",
         "description": "Publishes the public keys that verify the tokens issued here — the\none URL you point a service at so it can check a token itself, offline, without\ncalling back and without holding any secret of ours.\n\nKeys appear here before they start signing and stay after they stop, so a\nrotation never leaves a live token unverifiable. Nothing private is ever\npublished.",
         "tags": [
@@ -1736,6 +1754,126 @@
         "x-tool": true
       }
     },
+    "/v1/iam/charter": {
+      "post": {
+        "operationId": "post_iam_charter",
+        "summary": "Founds the org of one account that never reached it: it moves the account into the org it owns already, or into one founded for it, and answers which.",
+        "description": "Founds the org of one account that never reached it: it moves the\naccount into the org it owns already, or into one founded for it, and answers\nwhich. With dryRun it answers and writes nothing.\n\nThe account keeps its identity — the same stored id, username and address — and\nbrings its keys, passkeys, grants and seats in other orgs with it. Only a\nplatform operator may, and the attempt is recorded whether or not it succeeds.",
+        "tags": [
+          "iam"
+        ],
+        "parameters": [
+          {
+            "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "CF-Connecting-IP",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Forwarded-For",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/iam.charterBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/iam.Answer"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/iam.Answer"
+                }
+              }
+            },
+            "description": "bad request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/iam.Answer"
+                }
+              }
+            },
+            "description": "unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/iam.Answer"
+                }
+              }
+            },
+            "description": "forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/iam.Answer"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/iam.Answer"
+                }
+              }
+            },
+            "description": "conflict"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
     "/v1/iam/consent": {
       "get": {
         "operationId": "get_iam_consent",
@@ -2755,6 +2893,78 @@
         "x-tool": true
       }
     },
+    "/v1/iam/keys/{owner}/{name}/revocation": {
+      "post": {
+        "operationId": "post_iam_keys_by_owner_by_name_revocation",
+        "summary": "Atomically transitions one API key into the terminal Revoked state without touching any editable policy fields (display name, scope, expiration).",
+        "description": "Atomically transitions one API key into the terminal Revoked state\nwithout touching any editable policy fields (display name, scope, expiration).\nIf the key is already revoked, it returns the authoritative row untouched so\nthe first revoker and revoke timestamp are always preserved.",
+        "tags": [
+          "iam"
+        ],
+        "parameters": [
+          {
+            "name": "owner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/iam.RevokeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/iam.Key"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Approval"
+                }
+              }
+            },
+            "description": "held for approval"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
     "/v1/iam/link": {
       "get": {
         "operationId": "get_iam_link",
@@ -2791,6 +3001,26 @@
         "operationId": "post_iam_login",
         "summary": "Signs a person in with the credential they typed, and — when the request is part of an OAuth flow — hands back the one-time code that finishes it.",
         "description": "Signs a person in with the credential they typed, and — when the\nrequest is part of an OAuth flow — hands back the one-time code that finishes\nit. A second factor, if the account has one, is asked for and required here.\n\nThe password is compared against a stored one-way hash and is never logged,\nechoed or stored as typed.",
+        "tags": [
+          "iam"
+        ],
+        "x-public": true
+      }
+    },
+    "/v1/iam/login/factors": {
+      "get": {
+        "operationId": "get_iam_login_factors",
+        "summary": "Lists the factors a held sign-in may be answered with, which of them has a code out, and a masked destination for each.",
+        "description": "Lists the factors a held sign-in may be answered with, which\nof them has a code out, and a masked destination for each. A page that did not\nhold the sign-in itself — the one a browser lands on after signing in with another\nidentity provider — has no other way to learn them.",
+        "tags": [
+          "iam"
+        ],
+        "x-public": true
+      },
+      "post": {
+        "operationId": "post_iam_login_factors",
+        "summary": "Sends a one-time code over the factor the person picked.",
+        "description": "Sends a one-time code over the factor the person picked.\nThe request names a factor and never a destination: the address is the account's\nown, and only a factor this sign-in was held offering is served. A code asked for\nagain too soon answers with the one already out.",
         "tags": [
           "iam"
         ],
@@ -2891,11 +3121,33 @@
         "x-public": true
       }
     },
+    "/v1/iam/mfa/challenge": {
+      "get": {
+        "operationId": "get_iam_mfa_challenge",
+        "summary": "Reads the second step a held sign-in is waiting on, from the challenge cookie the sign-in page holds: its kind, and the factors it may be answered with — preferred first, each saying whether a code is already out and showing a masked destination.",
+        "description": "Reads the second step a held sign-in is waiting on, from the challenge cookie the sign-in page holds: its kind, and the factors it may be answered with — preferred first, each saying whether a code is already out and showing a masked destination. It changes nothing.",
+        "tags": [
+          "iam"
+        ],
+        "x-public": true
+      }
+    },
     "/v1/iam/mfa/preferred": {
       "post": {
         "operationId": "post_iam_mfa_preferred",
         "summary": "Picks which second factor an account is asked for first when it has more than one.",
         "description": "Picks which second factor an account is asked for first when it has\nmore than one. Only a factor the account actually holds: storing an unheld one told\nthe login gate \"MFA is on\" — factor.Enabled reads that column — while leaving it\nnothing to ask for, so the sign-in required the password alone.",
+        "tags": [
+          "iam"
+        ],
+        "x-public": true
+      }
+    },
+    "/v1/iam/mfa/send": {
+      "post": {
+        "operationId": "post_iam_mfa_send",
+        "summary": "Sends a one-time code for one of the held sign-in's delivered factors (sms or email), to the destination on file and nowhere else.",
+        "description": "Sends a one-time code for one of the held sign-in's delivered factors (sms or email), to the destination on file and nowhere else. Asked again too soon, it refuses rather than send twice.",
         "tags": [
           "iam"
         ],
@@ -3012,7 +3264,7 @@
       "post": {
         "operationId": "post_iam_oauth_federation_mfa",
         "summary": "Completes a sign-in that came in through another identity provider and still owes a second factor.",
-        "description": "Completes a sign-in that came in through another identity\nprovider and still owes a second factor. The person supplies the factor here\nand the login finishes.\n\nThe account is fixed when the challenge is issued, not by the request, so no\none can redirect a half-finished login onto somebody else's account. A wrong\nfactor uses the challenge up: retrying means starting the sign-in again, the\nsame as a mistyped password.",
+        "description": "Completes a sign-in that came in through another identity\nprovider and still owes a second factor. The person supplies the factor here\nand the login finishes.\n\nThe account is fixed when the challenge is issued, not by the request, so no\none can redirect a half-finished login onto somebody else's account. A wrong\nanswer may be tried again a few times; after that the sign-in starts over.",
         "tags": [
           "iam"
         ],
@@ -3694,6 +3946,14 @@
           },
           {
             "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-MFA-Challenge",
             "in": "header",
             "required": false,
             "schema": {
@@ -4800,6 +5060,16 @@
               }
             },
             "description": "unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/iam.Answer"
+                }
+              }
+            },
+            "description": "forbidden"
           },
           "default": {
             "content": {
@@ -6828,6 +7098,15 @@
             }
           },
           {
+            "name": "confirmed",
+            "in": "query",
+            "required": false,
+            "description": "Confirmed narrows the page to the accounts whose address a code proved\n(User.Confirmed): what a leaderboard filters on to count people.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -7217,7 +7496,7 @@
       "post": {
         "operationId": "post_iam_web3_verify",
         "summary": "Completes a wallet sign-in: it verifies the signed challenge and, if it holds, signs the wallet's owner in.",
-        "description": "Completes a wallet sign-in: it verifies the signed challenge and, if it\nholds, signs the wallet's owner in.\n\nThis IS the login — it answers exactly as a password sign-in does, so the rest\nof your flow does not branch on how somebody arrived.\n\nA wallet no account holds yet creates one, and one address or one network\ncreates only so many in a window, a day by default. Past that the answer is\n429 with Retry-After and code wallet_signup_capped; data names the bound (\"ip\"\nor \"subnet\"), its limit, and its window in seconds. A wallet already on file\nis never counted.",
+        "description": "Completes a wallet sign-in: it verifies the signed challenge and, if it\nholds, signs the wallet's owner in.\n\nThis IS the login — it answers exactly as a password sign-in does, so the rest\nof your flow does not branch on how somebody arrived.\n\nA wallet no account holds yet creates one, and one address or one network\ncreates only so many in a window, a day by default. Past that the answer is\n429 with Retry-After and code wallet_signup_capped; data names the bound (\"ip\"\nor \"subnet\"), its limit, and its window in seconds. A wallet already on file\nis never counted.\n\nEvery account holds an email address a code proved. A first-seen wallet creates\none only when the same request carries `email` and the `code` IAM sent to it\n(POST /v1/iam/verification-codes); an account made by a wallet alone before that\nwas required signs in only once it supplies them, and is the same account after.\nWithout them the answer is 400 code email_required. A throwaway or malformed\naddress is 400 email_invalid, one another account holds is email_taken, and a\nwrong code is email_code_invalid.",
         "tags": [
           "iam"
         ],
@@ -7878,6 +8157,23 @@
     "/{org}/.well-known/jwks": {
       "get": {
         "operationId": "get_by_org_.well-known_jwks",
+        "summary": "Serves an organization's own key set at `\u003ctenant origin\u003e/\u003corg\u003e/.well-known/jwks`, with the platform key set's caching.",
+        "description": "Serves an organization's own key set at\n`\u003ctenant origin\u003e/\u003corg\u003e/.well-known/jwks`, with the platform key set's caching.",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/{org}/.well-known/jwks.json": {
+      "get": {
+        "operationId": "get_by_org_.well-known_jwks.json",
         "summary": "Serves an organization's own key set at `\u003ctenant origin\u003e/\u003corg\u003e/.well-known/jwks`, with the platform key set's caching.",
         "description": "Serves an organization's own key set at\n`\u003ctenant origin\u003e/\u003corg\u003e/.well-known/jwks`, with the platform key set's caching.",
         "parameters": [
@@ -9178,6 +9474,9 @@
           "countryCode": {
             "type": "string"
           },
+          "destination": {
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -9190,6 +9489,9 @@
           },
           "mfaType": {
             "type": "string"
+          },
+          "sent": {
+            "type": "boolean"
           },
           "url": {
             "type": "string"
@@ -9811,6 +10113,20 @@
         "properties": {
           "released": {
             "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "iam.RevokeRequest": {
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "revoker": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -10717,6 +11033,9 @@
           "cloudfoundry": {
             "type": "string"
           },
+          "confirmed": {
+            "type": "boolean"
+          },
           "countryCode": {
             "type": "string"
           },
@@ -11529,6 +11848,20 @@
         },
         "type": "object"
       },
+      "iam.charterBody": {
+        "properties": {
+          "dryRun": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "iam.config": {
         "properties": {
           "authenticationSchemes": {
@@ -11808,6 +12141,9 @@
       },
       "iam.passwordBody": {
         "properties": {
+          "challenge": {
+            "type": "string"
+          },
           "code": {
             "description": "Code is the one-time code delivered to the account's own address.",
             "type": "string"
@@ -11989,6 +12325,12 @@
           "refreshExpireInHours": {
             "format": "double",
             "type": "number"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "signinUrl": {
             "description": "SigninUrl is where this application's people sign in, when that is not the\nissuer: the origin of the page IAM sends them to for the approval of a\ndevice sign-in, and the hosted login of an authorize request. An absolute\nhttps URL, or \"\" to say the issuer. A POINTER so a reconcile that omits it\npreserves what the application has. IAM prints it only for an origin the\noperator configured as a sign-in origin of the issuer (oidc verificationOrigin).",
