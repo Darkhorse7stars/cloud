@@ -247,32 +247,8 @@ func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRe
 	}
 
 	now := time.Now().Unix()
-	var rec VentureRecord
-	if exists {
-		rec = existing
-		rec.Resumed = true
-		if t := strings.TrimSpace(in.Title); t != "" {
-			rec.Title = t
-		}
-		if th := strings.TrimSpace(in.Thesis); th != "" {
-			rec.Thesis = th
-		}
-		if stg := strings.TrimSpace(in.Stage); stg != "" {
-			rec.Stage = normalizeVentureStage(stg)
-		}
-		if !rec.Setup.BudgetAllocated && in.InitialBudgetMicroUSD > 0 {
-			rec.InitialBudgetMicroUSD = in.InitialBudgetMicroUSD
-			rec.Setup.BudgetAllocated = true
-		}
-		if in.TeamSeeded {
-			rec.Setup.TeamSeeded = true
-		}
-		rec.Evidence = mergeEvidence(rec.Evidence, in.Evidence)
-		if len(rec.Evidence) > 0 {
-			rec.LatestEvidence = rec.Evidence[len(rec.Evidence)-1]
-		}
-		rec.UpdatedAt = now
-	} else {
+	rec := existing
+	if !exists {
 		title := strings.TrimSpace(in.Title)
 		if title == "" {
 			title = slug
@@ -299,7 +275,6 @@ func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRe
 			LatestEvidence:        latest,
 			Members:               members,
 			Setup: VentureSetupState{
-				OrgProvisioned:  true,
 				BudgetAllocated: in.InitialBudgetMicroUSD > 0,
 				TeamSeeded:      in.TeamSeeded,
 				Members:         members,
@@ -310,11 +285,10 @@ func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRe
 	}
 
 	// Provision the isolated venture store and enroll the playbook if not already enrolled.
-	ventureStore, err := o.ventureStore(ctx, studioStore, studioOrg, &rec)
+	ventureStore, err := o.ventureStore(ctx, studioStore, studioOrg, &rec, time.Now().Add(iamBudget))
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide venture store: %v", err)
 	}
-	rec.Setup.OrgProvisioned = true
 	// A venture whose old store has not moved yet keeps the playbook it enrolled
 	// there; one enrolled here now would be newer and win the move.
 	if rec.VentureOrg == "" {
@@ -323,15 +297,54 @@ func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRe
 				return nil, zip.Errorf(http.StatusInternalServerError, "guide enroll playbook: %v", err)
 			}
 		}
-		rec.Setup.PlaybookEnrolled = true
-	}
-	if rec.PlaybookVersion == "" {
-		rec.PlaybookVersion = bp.Version
 	}
 
-	if err := studioStore.SaveVenture(ctx, rec); err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "guide save venture: %v", err)
+	// The record is written as it stands when the write begins: a venture another
+	// create made meanwhile is resumed, under the caller's seat on it.
+	resumed := false
+	rec, err = studioStore.WriteVenture(ctx, slug, func(v *VentureRecord, ok bool) error {
+		resumed = ok
+		if !ok {
+			*v = rec
+		} else {
+			if !seatedOn(ctx, *v) {
+				return errUnseated()
+			}
+			if t := strings.TrimSpace(in.Title); t != "" {
+				v.Title = t
+			}
+			if th := strings.TrimSpace(in.Thesis); th != "" {
+				v.Thesis = th
+			}
+			if stg := strings.TrimSpace(in.Stage); stg != "" {
+				v.Stage = normalizeVentureStage(stg)
+			}
+			if !v.Setup.BudgetAllocated && in.InitialBudgetMicroUSD > 0 {
+				v.InitialBudgetMicroUSD = in.InitialBudgetMicroUSD
+				v.Setup.BudgetAllocated = true
+			}
+			if in.TeamSeeded {
+				v.Setup.TeamSeeded = true
+			}
+			v.Evidence = mergeEvidence(v.Evidence, in.Evidence)
+			if len(v.Evidence) > 0 {
+				v.LatestEvidence = v.Evidence[len(v.Evidence)-1]
+			}
+			v.UpdatedAt = now
+		}
+		v.Setup.OrgProvisioned = true
+		if v.VentureOrg == "" {
+			v.Setup.PlaybookEnrolled = true
+		}
+		if v.PlaybookVersion == "" {
+			v.PlaybookVersion = bp.Version
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, ventureWriteErr(err)
 	}
+	rec.Resumed = resumed
 	if err := o.hydrateVenture(ctx, ventureStore, &rec); err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide hydrate venture: %v", err)
 	}
@@ -354,12 +367,13 @@ func (o ops) listVentures(ctx context.Context, _ *cloud.Unit) (*ventureList, err
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide list ventures: %v", err)
 	}
+	until := time.Now().Add(iamBudget)
 	visible := make([]VentureRecord, 0, len(rows))
 	for i := range rows {
 		if !seatedOn(ctx, rows[i]) {
 			continue
 		}
-		if st, err := o.ventureStore(ctx, studioStore, studioOrg, &rows[i]); err == nil {
+		if st, err := o.ventureStore(ctx, studioStore, studioOrg, &rows[i], until); err == nil {
 			_ = o.hydrateVenture(ctx, st, &rows[i])
 		}
 		visible = append(visible, rows[i])
@@ -388,7 +402,7 @@ func (o ops) getVenture(ctx context.Context, in *ventureRef) (*VentureRecord, er
 	if !seatedOn(ctx, rec) {
 		return nil, errUnseated()
 	}
-	st, err := o.ventureStore(ctx, studioStore, studioOrg, &rec)
+	st, err := o.ventureStore(ctx, studioStore, studioOrg, &rec, time.Now().Add(iamBudget))
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide venture store: %v", err)
 	}
@@ -423,98 +437,132 @@ func (o ops) updateVentureLifecycle(ctx context.Context, in *ventureLifecycleIn)
 	if !seatedOn(ctx, rec) {
 		return nil, errUnseated()
 	}
-	st, err := o.ventureStore(ctx, studioStore, studioOrg, &rec)
+	st, err := o.ventureStore(ctx, studioStore, studioOrg, &rec, time.Now().Add(iamBudget))
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide venture store: %v", err)
 	}
 
 	action := strings.ToLower(strings.TrimSpace(in.Action))
 	var bundle *ventureExportBundle
-	switch action {
-	case "pause":
-		rec.Status = "paused"
-	case "resume":
-		rec.Status = "active"
-	case "advance":
-		if strings.TrimSpace(in.Stage) != "" {
-			rec.Stage = normalizeVentureStage(in.Stage)
-		} else {
-			rec.Stage = nextVentureStage(rec.Stage)
-		}
-	case "form":
-		rec.Stage = "formation"
-		if strings.TrimSpace(in.FormationID) != "" {
-			rec.FormationID = strings.TrimSpace(in.FormationID)
-			rec.Status = "formed"
-		} else {
-			rec.Status = "forming"
-		}
-	case "offboard":
-		rec.Status = "offboarded"
-	case "sync":
-		if strings.TrimSpace(in.Stage) != "" {
-			rec.Stage = normalizeVentureStage(in.Stage)
-		}
-	case "assign_member":
-		m := strings.TrimSpace(in.Member)
-		if m == "" {
-			return nil, zip.ErrBadRequest("member is required when action is assign_member")
-		}
-		if !leads(ctx, rec) {
-			return nil, errNotLead()
-		}
-		rec.Setup.Members = mergeEvidence(rec.Setup.Members, []string{m})
-		rec.Setup.RevokedMembers = removeMember(rec.Setup.RevokedMembers, m)
-		rec.Members = rec.Setup.Members
-	case "revoke_member":
-		m := strings.TrimSpace(in.Member)
-		if m == "" {
-			return nil, zip.ErrBadRequest("member is required when action is revoke_member")
-		}
-		if !leads(ctx, rec) {
-			return nil, errNotLead()
-		}
-		rec.Setup.Members = removeMember(rec.Setup.Members, m)
-		rec.Setup.RevokedMembers = mergeEvidence(rec.Setup.RevokedMembers, []string{m})
-		rec.Members = rec.Setup.Members
-	case "export":
+	if action == "export" {
 		b, err := o.exportVenture(ctx, st)
 		if err != nil {
 			return nil, zip.Errorf(http.StatusInternalServerError, "guide export venture: %v", err)
 		}
 		bundle = b
-	default:
-		return nil, zip.ErrBadRequest("action must be pause, resume, advance, form, export, sync, offboard, assign_member, or revoke_member")
 	}
-
-	if in.SpendMicroUSD != nil {
-		if *in.SpendMicroUSD < 0 {
-			return nil, zip.ErrBadRequest("spendMicroUSD cannot be negative")
+	// The action applies to the record as it stands when the write begins, and
+	// the caller's seat is read off that record: a revocation that landed since
+	// the read above refuses the action, and no write lands between this one's
+	// read and its save.
+	rec, err = studioStore.WriteVenture(ctx, slug, func(v *VentureRecord, ok bool) error {
+		if !ok {
+			return zip.ErrNotFound("venture not found")
 		}
-		rec.SpendMicroUSD = *in.SpendMicroUSD
-	}
-	if in.PendingDecisions != nil {
-		rec.PendingDecisions = max(*in.PendingDecisions, 0)
-	}
-	if in.FailedRuns != nil {
-		rec.FailedRuns = max(*in.FailedRuns, 0)
-	}
-	if ev := strings.TrimSpace(in.LatestEvidence); ev != "" {
-		rec.Evidence = mergeEvidence(rec.Evidence, []string{ev})
-		rec.LatestEvidence = ev
-	}
-	if in.TeamSeeded != nil {
-		rec.Setup.TeamSeeded = *in.TeamSeeded
-	}
-	rec.UpdatedAt = time.Now().Unix()
-
-	if err := studioStore.SaveVenture(ctx, rec); err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "guide save venture: %v", err)
+		if !seatedOn(ctx, *v) {
+			return errUnseated()
+		}
+		return applyLifecycle(ctx, v, action, in)
+	})
+	if err != nil {
+		return nil, ventureWriteErr(err)
 	}
 	if err := o.hydrateVenture(ctx, st, &rec); err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide hydrate venture: %v", err)
 	}
 	return &ventureLifecycleOut{Venture: rec, Export: bundle}, nil
+}
+
+// applyLifecycle applies lifecycle action, with in's telemetry, to v as stored.
+// Seats change only through assign_member and revoke_member, by a lead (leads);
+// a revoked sponsor or owner is restored by the studio's admin alone.
+func applyLifecycle(ctx context.Context, v *VentureRecord, action string, in *ventureLifecycleIn) error {
+	switch action {
+	case "pause":
+		v.Status = "paused"
+	case "resume":
+		v.Status = "active"
+	case "advance":
+		if strings.TrimSpace(in.Stage) != "" {
+			v.Stage = normalizeVentureStage(in.Stage)
+		} else {
+			v.Stage = nextVentureStage(v.Stage)
+		}
+	case "form":
+		v.Stage = "formation"
+		if strings.TrimSpace(in.FormationID) != "" {
+			v.FormationID = strings.TrimSpace(in.FormationID)
+			v.Status = "formed"
+		} else {
+			v.Status = "forming"
+		}
+	case "offboard":
+		v.Status = "offboarded"
+	case "sync":
+		if strings.TrimSpace(in.Stage) != "" {
+			v.Stage = normalizeVentureStage(in.Stage)
+		}
+	case "assign_member":
+		m := strings.TrimSpace(in.Member)
+		if m == "" {
+			return zip.ErrBadRequest("member is required when action is assign_member")
+		}
+		if !leads(ctx, *v) {
+			return errNotLead()
+		}
+		if _, all, _ := seat(ctx, *v); !all && (m == v.Sponsor || m == v.Owner) && slices.Contains(v.Setup.RevokedMembers, m) {
+			return zip.ErrForbidden("only the studio's admin restores a revoked sponsor or owner")
+		}
+		v.Setup.Members = mergeEvidence(v.Setup.Members, []string{m})
+		v.Setup.RevokedMembers = removeMember(v.Setup.RevokedMembers, m)
+		v.Members = v.Setup.Members
+	case "revoke_member":
+		m := strings.TrimSpace(in.Member)
+		if m == "" {
+			return zip.ErrBadRequest("member is required when action is revoke_member")
+		}
+		if !leads(ctx, *v) {
+			return errNotLead()
+		}
+		v.Setup.Members = removeMember(v.Setup.Members, m)
+		v.Setup.RevokedMembers = mergeEvidence(v.Setup.RevokedMembers, []string{m})
+		v.Members = v.Setup.Members
+	case "export":
+	default:
+		return zip.ErrBadRequest("action must be pause, resume, advance, form, export, sync, offboard, assign_member, or revoke_member")
+	}
+
+	if in.SpendMicroUSD != nil {
+		if *in.SpendMicroUSD < 0 {
+			return zip.ErrBadRequest("spendMicroUSD cannot be negative")
+		}
+		v.SpendMicroUSD = *in.SpendMicroUSD
+	}
+	if in.PendingDecisions != nil {
+		v.PendingDecisions = max(*in.PendingDecisions, 0)
+	}
+	if in.FailedRuns != nil {
+		v.FailedRuns = max(*in.FailedRuns, 0)
+	}
+	if ev := strings.TrimSpace(in.LatestEvidence); ev != "" {
+		v.Evidence = mergeEvidence(v.Evidence, []string{ev})
+		v.LatestEvidence = ev
+	}
+	if in.TeamSeeded != nil {
+		v.Setup.TeamSeeded = *in.TeamSeeded
+	}
+	v.UpdatedAt = time.Now().Unix()
+	return nil
+}
+
+// ventureWriteErr is an error from WriteVenture as a response: a refusal the
+// change made keeps its status, and a store fault is 500.
+func ventureWriteErr(err error) error {
+	var he *zip.HTTPError
+	if errors.As(err, &he) {
+		return err
+	}
+	return zip.Errorf(http.StatusInternalServerError, "guide write venture: %v", err)
 }
 
 // Portfolio returns the studio's portfolio operations rollup: stage, status,
@@ -544,8 +592,9 @@ func (o ops) portfolio(ctx context.Context, _ *cloud.Unit) (*portfolioView, erro
 		TotalVentures: len(visible),
 		Ventures:      visible,
 	}
+	until := time.Now().Add(iamBudget)
 	for i := range out.Ventures {
-		if st, err := o.ventureStore(ctx, studioStore, studioOrg, &out.Ventures[i]); err == nil {
+		if st, err := o.ventureStore(ctx, studioStore, studioOrg, &out.Ventures[i], until); err == nil {
 			_ = o.hydrateVenture(ctx, st, &out.Ventures[i])
 		}
 		v := out.Ventures[i]
@@ -574,8 +623,9 @@ func (o ops) portfolio(ctx context.Context, _ *cloud.Unit) (*portfolioView, erro
 // layout names its old org store in rec.VentureOrg; moveVenture moves it here on
 // first open and only then is the record marked moved. A store left in place is
 // logged for an operator, its record keeps naming it, and the venture is served
-// from its own store meanwhile.
-func (o ops) ventureStore(ctx context.Context, studio *Store, studioOrg string, rec *VentureRecord) (*Store, error) {
+// from its own store meanwhile. until is when the request stops waiting on IAM
+// for the move: iamBudget from its start, shared by every venture it opens.
+func (o ops) ventureStore(ctx context.Context, studio *Store, studioOrg string, rec *VentureRecord, until time.Time) (*Store, error) {
 	ns, err := principal.OrgNamespace(studioOrg, rec.Slug)
 	if err != nil {
 		return nil, err
@@ -587,7 +637,7 @@ func (o ops) ventureStore(ctx context.Context, studio *Store, studioOrg string, 
 	if rec.VentureOrg == "" {
 		return st, nil
 	}
-	why, err := o.moveVenture(ctx, studioOrg, rec, st)
+	why, err := o.moveVenture(ctx, studioOrg, rec, st, until)
 	if err != nil {
 		return nil, err
 	}
@@ -607,8 +657,8 @@ func (o ops) ventureStore(ctx context.Context, studio *Store, studioOrg string, 
 // why when the record names a store other than <studio>--<slug>, when another
 // studio's venture names the same store (the name splits both ways), when IAM
 // holds an org by that name, whose own guide the store is, or when either
-// question cannot be answered (IAM gets iamBudget); the next open asks again.
-func (o ops) moveVenture(ctx context.Context, studioOrg string, rec *VentureRecord, st *Store) (string, error) {
+// question cannot be answered (IAM gets until); the next open asks again.
+func (o ops) moveVenture(ctx context.Context, studioOrg string, rec *VentureRecord, st *Store, until time.Time) (string, error) {
 	from := rec.VentureOrg
 	if from != studioOrg+kube.Delimiter+rec.Slug {
 		return "the record names a store other than <studio>--<slug>", nil
@@ -620,7 +670,7 @@ func (o ops) moveVenture(ctx context.Context, studioOrg string, rec *VentureReco
 	if other != "" {
 		return "studio " + other + "'s venture names the same store", nil
 	}
-	ask, cancel := context.WithTimeout(ctx, iamBudget)
+	ask, cancel := context.WithDeadline(ctx, until)
 	held, err := orgHeld(ask, from)
 	cancel()
 	if err != nil {
@@ -677,7 +727,8 @@ func (o ops) ventureNaming(ctx context.Context, studioOrg, store string) (string
 	}
 }
 
-// iamBudget bounds how long a venture read waits on IAM's answer for orgHeld.
+// iamBudget bounds how long one request waits on IAM's answers for orgHeld, for
+// all the ventures it opens together.
 const iamBudget = time.Second
 
 // orgHeld reports whether IAM holds a live org named exactly name. It asks as
@@ -866,8 +917,38 @@ func errNotLead() error {
 	return zip.ErrForbidden("only the studio's admin or the venture's sponsor or owner assigns and revokes seats")
 }
 
-// SaveVenture upserts a venture record in the studio organization's guide database.
-func (s *Store) SaveVenture(ctx context.Context, v VentureRecord) error {
+// WriteVenture runs change on venture slug's record as stored (ok false and a
+// zero record when there is none) and saves what change leaves, in one write
+// transaction that is the only one writing slug's record until it ends: no write
+// lands between the read change sees and the save, so a write never puts back a
+// seat list, or any field, another write changed meanwhile. An error from change
+// is returned as it is and nothing is saved. change must not touch the store.
+func (s *Store) WriteVenture(ctx context.Context, slug string, change func(v *VentureRecord, ok bool) error) (VentureRecord, error) {
+	tx, err := dialect.Of(s.db).Serialize(ctx, s.db, "guide_ventures/"+slug)
+	if err != nil {
+		return VentureRecord{}, fmt.Errorf("write venture: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	v, ok, err := getVenture(ctx, tx, slug)
+	if err != nil {
+		return VentureRecord{}, err
+	}
+	if err := change(&v, ok); err != nil {
+		return VentureRecord{}, err
+	}
+	v.Slug = slug
+	if err := saveVenture(ctx, tx, v); err != nil {
+		return VentureRecord{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return VentureRecord{}, fmt.Errorf("write venture: %w", err)
+	}
+	v.Members = v.Setup.Members
+	return v, nil
+}
+
+// saveVenture upserts v through x.
+func saveVenture(ctx context.Context, x dialect.Executor, v VentureRecord) error {
 	evJSON, err := json.Marshal(v.Evidence)
 	if err != nil {
 		return fmt.Errorf("marshal evidence: %w", err)
@@ -884,7 +965,7 @@ func (s *Store) SaveVenture(ctx context.Context, v VentureRecord) error {
 		v.PlaybookVersion, string(evJSON), v.LatestEvidence, v.FormationID, string(setupJSON)); err != nil {
 		return fmt.Errorf("save venture: %w", err)
 	}
-	_, err = s.db.ExecContext(ctx, `
+	_, err = x.ExecContext(ctx, `
 		INSERT INTO guide_ventures (
 			slug, venture_org, studio_org, title, thesis, sponsor, owner,
 			stage, status, imported, playbook_version, initial_budget_micro_usd,
@@ -930,7 +1011,12 @@ func (s *Store) movedVenture(ctx context.Context, slug string) error {
 
 // GetVenture loads one venture record by slug from the studio organization's database.
 func (s *Store) GetVenture(ctx context.Context, slug string) (VentureRecord, bool, error) {
-	row := s.db.QueryRowContext(ctx, `
+	return getVenture(ctx, s.db, slug)
+}
+
+// getVenture loads venture slug's record through q.
+func getVenture(ctx context.Context, q dialect.Querier, slug string) (VentureRecord, bool, error) {
+	row := q.QueryRowContext(ctx, `
 		SELECT slug, venture_org, studio_org, title, thesis, sponsor, owner,
 		       stage, status, imported, playbook_version, initial_budget_micro_usd,
 		       spend_micro_usd, pending_decisions, failed_runs, evidence,

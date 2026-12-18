@@ -3,9 +3,11 @@ package guide
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -253,6 +255,13 @@ func TestAVentureAutoDetectsFromItsOwnLedger(t *testing.T) {
 // legacyStore is an old venture store under org name, holding the venture
 // playbook with one step done under a note, and one action; studio's record slug
 // names it.
+// SaveVenture plants v as venture v.Slug's whole record, the way a build before
+// this one left it.
+func (s *Store) SaveVenture(ctx context.Context, v VentureRecord) error {
+	_, err := s.WriteVenture(ctx, v.Slug, func(cur *VentureRecord, _ bool) error { *cur = v; return nil })
+	return err
+}
+
 func legacyStore(t *testing.T, name, studio, slug string) *Store {
 	t.Helper()
 	ctx := t.Context()
@@ -627,5 +636,128 @@ func TestRowsWrittenWhileTheMoveWaitsStand(t *testing.T) {
 	}
 	if got := rows["studio-org"]; got.Note != "written while waiting" || got.State != StateSkipped {
 		t.Fatalf("studio-org after the move = %+v, want the newer row", got)
+	}
+}
+
+// No write to a venture lands between another write's read and its save: a
+// revocation made while a lifecycle write is in flight waits for it, lands on
+// what it saved, and stands.
+func TestAVentureWriteWaitsForTheOneInFlight(t *testing.T) {
+	newApp(t)
+	ctx := t.Context()
+	acme, err := storeFor(mounted.State.stores, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := acme.SaveVenture(ctx, VentureRecord{Slug: "v", StudioOrg: "acme", Title: "v", Stage: "intake", Status: "active",
+		Setup: VentureSetupState{Members: []string{"acme/seat"}}}); err != nil {
+		t.Fatal(err)
+	}
+	read, release := make(chan struct{}), make(chan struct{})
+	paused, revoked := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := acme.WriteVenture(ctx, "v", func(v *VentureRecord, _ bool) error {
+			close(read)
+			<-release
+			v.Status = "paused"
+			return nil
+		})
+		paused <- err
+	}()
+	<-read
+	go func() {
+		_, err := acme.WriteVenture(ctx, "v", func(v *VentureRecord, _ bool) error {
+			v.Setup.Members = removeMember(v.Setup.Members, "acme/seat")
+			v.Setup.RevokedMembers = mergeEvidence(v.Setup.RevokedMembers, []string{"acme/seat"})
+			return nil
+		})
+		revoked <- err
+	}()
+	select {
+	case err := <-revoked:
+		t.Fatalf("a write landed between another's read and its save (%v)", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	if err := <-paused; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-revoked; err != nil {
+		t.Fatal(err)
+	}
+	v, _, err := acme.GetVenture(ctx, "v")
+	if err != nil || v.Status != "paused" || slices.Contains(v.Setup.Members, "acme/seat") || !slices.Contains(v.Setup.RevokedMembers, "acme/seat") {
+		t.Fatalf("venture after both writes: status %q members %v revoked %v (%v)", v.Status, v.Setup.Members, v.Setup.RevokedMembers, err)
+	}
+}
+
+// Seat edits made at once all land; none is lost to another's save.
+func TestSeatEditsMadeAtOnceAllLand(t *testing.T) {
+	app := newApp(t)
+	create(t, app, "/v1/guide/ventures", map[string]any{"slug": "v", "sponsor": "acme/lead"})
+	const n = 16
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			r := req(t, app, http.MethodPost, "/v1/guide/ventures/v/lifecycle", "acme", map[string]any{"action": "assign_member", "member": fmt.Sprintf("acme/m%d", i)})
+			if r.Code != http.StatusOK {
+				t.Errorf("assign acme/m%d: %d (%s)", i, r.Code, r.Body)
+			}
+		})
+	}
+	wg.Wait()
+	acme, err := storeFor(mounted.State.stores, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _, err := acme.GetVenture(t.Context(), "v"); err != nil || len(v.Setup.Members) != n {
+		t.Fatalf("%d of %d seats landed: %v (%v)", len(v.Setup.Members), n, v.Setup.Members, err)
+	}
+}
+
+// A lead restores a member it revoked; a revoked sponsor or owner only the
+// studio's admin restores.
+func TestOnlyTheAdminRestoresARevokedLead(t *testing.T) {
+	app := newApp(t)
+	create(t, app, "/v1/guide/ventures", map[string]any{"slug": "v", "sponsor": "acme/lead", "owner": "acme/own", "members": []string{"acme/seat"}})
+	create(t, app, "/v1/guide/ventures/v/lifecycle", map[string]any{"action": "revoke_member", "member": "acme/lead"})
+	if r := as(t, app, "acme/own", http.MethodPost, "/v1/guide/ventures/v/lifecycle", `{"action":"assign_member","member":"acme/lead"}`); r.Code != http.StatusForbidden {
+		t.Errorf("owner restores the sponsor the admin revoked: %d, want 403", r.Code)
+	}
+	if r := as(t, app, "acme/lead", http.MethodGet, "/v1/guide/ventures/v", ""); r.Code != http.StatusForbidden {
+		t.Errorf("revoked sponsor reads: %d, want 403", r.Code)
+	}
+	for _, action := range []string{"revoke_member", "assign_member"} {
+		if r := as(t, app, "acme/own", http.MethodPost, "/v1/guide/ventures/v/lifecycle", `{"action":"`+action+`","member":"acme/seat"}`); r.Code != http.StatusOK {
+			t.Fatalf("owner %s acme/seat: %d (%s)", action, r.Code, r.Body)
+		}
+	}
+	if r := as(t, app, "acme/seat", http.MethodGet, "/v1/guide/ventures/v", ""); r.Code != http.StatusOK {
+		t.Errorf("member the owner restored reads: %d, want 200", r.Code)
+	}
+	create(t, app, "/v1/guide/ventures/v/lifecycle", map[string]any{"action": "assign_member", "member": "acme/lead"})
+	if r := as(t, app, "acme/lead", http.MethodGet, "/v1/guide/ventures/v", ""); r.Code != http.StatusOK {
+		t.Errorf("sponsor the admin restored reads: %d, want 200", r.Code)
+	}
+}
+
+// One request waits on IAM at most iamBudget for every legacy venture it opens
+// together, not iamBudget for each.
+func TestARequestWaitsOnIAMOnceForAllItsVentures(t *testing.T) {
+	app := newApp(t)
+	prev := orgHeld
+	orgHeld = func(ctx context.Context, _ string) (bool, error) { <-ctx.Done(); return false, ctx.Err() }
+	t.Cleanup(func() { orgHeld = prev })
+	for i := range 6 {
+		legacyStore(t, fmt.Sprintf("acme--l%d", i), "acme", fmt.Sprintf("l%d", i))
+	}
+	for _, path := range []string{"/v1/guide/ventures", "/v1/guide/portfolio"} {
+		start := time.Now()
+		if r := req(t, app, http.MethodGet, path, "acme", nil); r.Code != http.StatusOK {
+			t.Fatalf("%s: %d (%s)", path, r.Code, r.Body)
+		}
+		if took := time.Since(start); took > 3*iamBudget {
+			t.Errorf("%s took %v while IAM hung over 6 legacy ventures, budget %v", path, took, iamBudget)
+		}
 	}
 }
