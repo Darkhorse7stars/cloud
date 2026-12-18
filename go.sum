@@ -3268,3 +3268,5 @@ zap-proto.io/zap2pb v0.2.1 h1:y/kv4PpexGJQ1crkZlW7WmoBVgiA3eaxRQAURTZgZoM=
 zap-proto.io/zap2pb v0.2.1/go.mod h1:z6DvqYByQ9yug30YcRC70gD9Fwa6ySdTcOTtNldxSjI=
 zap-proto.io/zip v1.37.51 h1:xo1SHJJ4EyWZQL7N2xaeYo7YdT5qMlKGCekeVE4T20E=
 zap-proto.io/zip v1.37.51/go.mod h1:OO3chAfgtqws1i/9OlaKKz205oN39afp6Y0FBXcsYqo=
+zap-proto.io/zip v1.37.53 h1:YKE3hWuaGllqFJNgcN1v+/SOGX1sU68lJkjQg/lc3AU=
+zap-proto.io/zip v1.37.53/go.mod h1:atUs0siI/cM0FTEoScOFh7sPjEZow+7we/NGnDEgp60=
