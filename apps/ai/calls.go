@@ -449,19 +449,63 @@ func (o callOps) chat(ctx context.Context, in *aiChatIn) (*aiChat, error) {
 	}
 	var done struct {
 		Model   string `json:"model"`
+		Status  string `json:"status"`
+		Msg     string `json:"msg"`
+		Error   json.RawMessage `json:"error"`
 		Choices []struct {
 			Message struct {
-				Content string `json:"content"`
+				Content chatContent `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(a.body, &done); err != nil || len(done.Choices) == 0 {
+		if err == nil && (len(done.Error) > 0 || (done.Status == "error" && done.Msg != "")) {
+			return nil, a.refusal()
+		}
 		return nil, zip.Errorf(http.StatusBadGateway, "the model API answered something that is not a completion")
 	}
 	if a.receipt.Served == "" {
 		a.receipt.Served = done.Model
 	}
-	return &aiChat{Answer: done.Choices[0].Message.Content, Model: model, Receipt: a.receipt}, nil
+	return &aiChat{Answer: string(done.Choices[0].Message.Content), Model: model, Receipt: a.receipt}, nil
+}
+
+// chatContent decodes OpenAI's message.content, which is normally a JSON string
+// (or null) and may also arrive as an array of typed text parts.
+type chatContent string
+
+func (c *chatContent) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*c = ""
+		return nil
+	}
+	if trimmed[0] == '"' {
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err != nil {
+			return err
+		}
+		*c = chatContent(s)
+		return nil
+	}
+	if trimmed[0] == '[' {
+		var parts []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(trimmed, &parts); err != nil {
+			return err
+		}
+		var sb strings.Builder
+		for _, p := range parts {
+			if p.Text != "" {
+				sb.WriteString(p.Text)
+			}
+		}
+		*c = chatContent(sb.String())
+		return nil
+	}
+	return json.Unmarshal(trimmed, (*string)(c))
 }
 
 // Runs one decision — the caller's own POST /v1/decisions, gated and billed
