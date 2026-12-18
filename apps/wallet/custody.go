@@ -2,7 +2,10 @@ package wallet
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -10,6 +13,7 @@ import (
 	"strings"
 
 	"hanzo.ai/cloud/sdk/secret"
+	"lux.network/crypto/mldsa"
 	"lux.network/geth/crypto"
 )
 
@@ -186,6 +190,18 @@ type Wallet struct {
 	// digest, and a Safe falls back to the Hanzo L1 (36963) because a Safe and
 	// its EIP-712 domain must be chain-bound.
 	Chain string `json:"chain"`
+	// Scheme is the cryptographic signature family backing this wallet:
+	// "pulsar" (pure post-quantum FIPS 204 ML-DSA-65), "hybrid" (EVM secp256k1
+	// paired with ML-DSA-65), "frost" (Ed25519), or "secp256k1" (legacy EVM).
+	// P-256 is never accepted.
+	Scheme Scheme `json:"scheme"`
+	// PQProtected reports whether this wallet carries post-quantum FIPS 204
+	// ML-DSA-65 signing protection ("pulsar" and "hybrid" schemes).
+	PQProtected bool `json:"pq_protected"`
+	// PQPublicKey is the hex-encoded ML-DSA-65 (Pulsar-65) public key for
+	// post-quantum ("pulsar" and "hybrid") wallets. Empty for classical-only
+	// wallets.
+	PQPublicKey string `json:"pq_public_key,omitempty"`
 	// Address is the on-chain address. For kms/mpc/treasury it is the EOA a
 	// signature from this wallet recovers to; for safe it is the CREATE2 address
 	// of the Safe CONTRACT, which holds no key — its approvals recover to the MPC
@@ -227,39 +243,126 @@ type Custody interface {
 	Rotate(ctx context.Context, w *Wallet) (address string, err error)          // roll key material, set w.KeyRef, return address
 }
 
+// pqSigner is the optional capability a custody backend exposes when signing
+// can produce a post-quantum ML-DSA-65 signature alongside (for hybrid) or as
+// (for pulsar) the primary signature.
+type pqSigner interface {
+	SignWithPQ(ctx context.Context, w *Wallet, digest []byte) (sig, pqSig []byte, err error)
+}
+
 // ── KMS single-sig custody (the fully-exercised spine) ───────────────────────
 
-// kmsCustody generates a real secp256k1 key, seals the private bytes under the
-// embedded KMS envelope, and signs by opening them in-process. The plaintext key
-// is never logged, never returned, and never leaves this process except sealed.
+// kmsHybridEnvelope is the sealed JSON payload stored in KMS for a hybrid
+// secp256k1 + ML-DSA-65 wallet.
+type kmsHybridEnvelope struct {
+	ECDSA string `json:"ecdsa"`
+	MLDSA string `json:"mldsa"`
+}
+
+// kmsCustody generates key material for the wallet's Scheme (secp256k1, pulsar
+// ML-DSA-65, hybrid secp256k1+ML-DSA-65, or frost Ed25519), seals the private
+// bytes under the embedded KMS envelope, and signs by opening them in-process.
+// The plaintext key is never logged, never returned, and never leaves this
+// process except sealed.
 type kmsCustody struct{ kms secret.Store }
 
 func (kmsCustody) Kind() Kind { return KindKMS }
 
-// Provision generates a key, seals its hex-encoded private bytes at keyRef(w),
-// and returns the EVM address. It sets w.KeyRef to the KMS ref. Overwriting an
-// existing ref (Rotate) is an upsert, so the same code rolls the key.
+// Provision generates key material for w.Scheme, seals its hex-encoded private
+// bytes at keyRef(w), sets w.KeyRef/w.PQPublicKey/w.PQProtected, and returns
+// the wallet address. Overwriting an existing ref (Rotate) is an upsert.
 func (k kmsCustody) Provision(ctx context.Context, w *Wallet) (string, error) {
-	priv, err := crypto.GenerateKey()
-	if err != nil {
-		return "", fmt.Errorf("wallets: generate key: %w", err)
+	scheme := w.Scheme
+	if scheme == "" {
+		scheme = SchemeSecp256k1
+		w.Scheme = scheme
 	}
-	addr := crypto.PubkeyToAddress(priv.PublicKey).Hex()
 	ref := w.keyRef()
-	// Seal the HEX of the 32-byte private key. crypto.FromECDSA returns the raw
-	// scalar; we store its hex so GetSecret round-trips to HexToECDSA cleanly.
-	if err := k.kms.PutSecret(ctx, ref, []byte(hex.EncodeToString(crypto.FromECDSA(priv)))); err != nil {
-		return "", fmt.Errorf("wallets: seal key: %w", err)
+
+	switch scheme {
+	case SchemeSecp256k1:
+		priv, err := crypto.GenerateKey()
+		if err != nil {
+			return "", fmt.Errorf("wallets: generate key: %w", err)
+		}
+		addr := crypto.PubkeyToAddress(priv.PublicKey).Hex()
+		if err := k.kms.PutSecret(ctx, ref, []byte(hex.EncodeToString(crypto.FromECDSA(priv)))); err != nil {
+			return "", fmt.Errorf("wallets: seal key: %w", err)
+		}
+		w.KeyRef = ref
+		w.PQPublicKey = ""
+		w.PQProtected = false
+		return addr, nil
+
+	case SchemePulsar:
+		priv, err := mldsa.GenerateKey(rand.Reader, mldsa.MLDSA65)
+		if err != nil {
+			return "", fmt.Errorf("wallets: generate ML-DSA-65 key: %w", err)
+		}
+		pub := priv.Public().(*mldsa.PublicKey)
+		pubBytes := pub.Bytes()
+		if err := k.kms.PutSecret(ctx, ref, []byte(hex.EncodeToString(priv.Bytes()))); err != nil {
+			return "", fmt.Errorf("wallets: seal ML-DSA-65 key: %w", err)
+		}
+		w.KeyRef = ref
+		w.PQPublicKey = hex.EncodeToString(pubBytes)
+		w.PQProtected = true
+		return pqAddress("pulsar", pubBytes), nil
+
+	case SchemeHybrid:
+		ecPriv, err := crypto.GenerateKey()
+		if err != nil {
+			return "", fmt.Errorf("wallets: generate secp256k1 key: %w", err)
+		}
+		pqPriv, err := mldsa.GenerateKey(rand.Reader, mldsa.MLDSA65)
+		if err != nil {
+			return "", fmt.Errorf("wallets: generate ML-DSA-65 key: %w", err)
+		}
+		pqPub := pqPriv.Public().(*mldsa.PublicKey)
+		envBytes, err := json.Marshal(kmsHybridEnvelope{
+			ECDSA: hex.EncodeToString(crypto.FromECDSA(ecPriv)),
+			MLDSA: hex.EncodeToString(pqPriv.Bytes()),
+		})
+		if err != nil {
+			return "", fmt.Errorf("wallets: encode hybrid key: %w", err)
+		}
+		if err := k.kms.PutSecret(ctx, ref, envBytes); err != nil {
+			return "", fmt.Errorf("wallets: seal hybrid key: %w", err)
+		}
+		w.KeyRef = ref
+		w.PQPublicKey = hex.EncodeToString(pqPub.Bytes())
+		w.PQProtected = true
+		return crypto.PubkeyToAddress(ecPriv.PublicKey).Hex(), nil
+
+	case SchemeFrost:
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return "", fmt.Errorf("wallets: generate Ed25519 key: %w", err)
+		}
+		if err := k.kms.PutSecret(ctx, ref, []byte(hex.EncodeToString(priv.Seed()))); err != nil {
+			return "", fmt.Errorf("wallets: seal Ed25519 key: %w", err)
+		}
+		w.KeyRef = ref
+		w.PQPublicKey = ""
+		w.PQProtected = false
+		return hex.EncodeToString(pub), nil
+
+	default:
+		return "", fmt.Errorf("%w: %q", ErrInvalidScheme, scheme)
 	}
-	w.KeyRef = ref
-	return addr, nil
 }
 
-// Sign opens the sealed key and produces a recoverable secp256k1 signature over
-// the 32-byte digest. The signature recovers to the wallet address.
+// Sign opens the sealed key and signs the 32-byte digest according to w.Scheme.
 func (k kmsCustody) Sign(ctx context.Context, w *Wallet, digest []byte) ([]byte, error) {
+	sig, _, err := k.SignWithPQ(ctx, w, digest)
+	return sig, err
+}
+
+// SignWithPQ signs the 32-byte digest and returns both the primary signature
+// and (for pulsar/hybrid wallets) the ML-DSA-65 post-quantum signature.
+func (k kmsCustody) SignWithPQ(ctx context.Context, w *Wallet, digest []byte) ([]byte, []byte, error) {
 	if len(digest) != 32 {
-		return nil, fmt.Errorf("wallets: digest must be 32 bytes, got %d", len(digest))
+		return nil, nil, fmt.Errorf("wallets: digest must be 32 bytes, got %d", len(digest))
 	}
 	ref := w.KeyRef
 	if ref == "" {
@@ -267,17 +370,78 @@ func (k kmsCustody) Sign(ctx context.Context, w *Wallet, digest []byte) ([]byte,
 	}
 	raw, err := k.kms.GetSecret(ctx, ref)
 	if err != nil {
-		return nil, fmt.Errorf("wallets: load key: %w", err)
+		return nil, nil, fmt.Errorf("wallets: load key: %w", err)
 	}
-	priv, err := crypto.HexToECDSA(strings.TrimSpace(string(raw)))
-	if err != nil {
-		return nil, fmt.Errorf("wallets: parse sealed key: %w", err)
+	scheme := w.Scheme
+	if scheme == "" {
+		scheme = SchemeSecp256k1
 	}
-	sig, err := crypto.Sign(digest, priv)
-	if err != nil {
-		return nil, fmt.Errorf("wallets: sign: %w", err)
+
+	switch scheme {
+	case SchemeSecp256k1:
+		priv, err := crypto.HexToECDSA(strings.TrimSpace(string(raw)))
+		if err != nil {
+			return nil, nil, fmt.Errorf("wallets: parse sealed key: %w", err)
+		}
+		sig, err := crypto.Sign(digest, priv)
+		if err != nil {
+			return nil, nil, fmt.Errorf("wallets: sign: %w", err)
+		}
+		return sig, nil, nil
+
+	case SchemePulsar:
+		privBytes, err := hex.DecodeString(strings.TrimSpace(string(raw)))
+		if err != nil {
+			return nil, nil, fmt.Errorf("wallets: decode sealed ML-DSA-65 key: %w", err)
+		}
+		priv, err := mldsa.PrivateKeyFromBytes(mldsa.MLDSA65, privBytes)
+		if err != nil {
+			return nil, nil, fmt.Errorf("wallets: parse sealed ML-DSA-65 key: %w", err)
+		}
+		sig, err := priv.Sign(rand.Reader, digest, nil)
+		if err != nil {
+			return nil, nil, fmt.Errorf("wallets: ML-DSA-65 sign: %w", err)
+		}
+		return sig, sig, nil
+
+	case SchemeHybrid:
+		var env kmsHybridEnvelope
+		if err := json.Unmarshal(raw, &env); err != nil {
+			return nil, nil, fmt.Errorf("wallets: parse sealed hybrid key: %w", err)
+		}
+		ecPriv, err := crypto.HexToECDSA(strings.TrimSpace(env.ECDSA))
+		if err != nil {
+			return nil, nil, fmt.Errorf("wallets: parse sealed secp256k1 key: %w", err)
+		}
+		ecSig, err := crypto.Sign(digest, ecPriv)
+		if err != nil {
+			return nil, nil, fmt.Errorf("wallets: hybrid secp256k1 sign: %w", err)
+		}
+		pqBytes, err := hex.DecodeString(strings.TrimSpace(env.MLDSA))
+		if err != nil {
+			return nil, nil, fmt.Errorf("wallets: decode sealed ML-DSA-65 key: %w", err)
+		}
+		pqPriv, err := mldsa.PrivateKeyFromBytes(mldsa.MLDSA65, pqBytes)
+		if err != nil {
+			return nil, nil, fmt.Errorf("wallets: parse sealed ML-DSA-65 key: %w", err)
+		}
+		pqSig, err := pqPriv.Sign(rand.Reader, digest, nil)
+		if err != nil {
+			return nil, nil, fmt.Errorf("wallets: hybrid ML-DSA-65 sign: %w", err)
+		}
+		return ecSig, pqSig, nil
+
+	case SchemeFrost:
+		seed, err := hex.DecodeString(strings.TrimSpace(string(raw)))
+		if err != nil || len(seed) != ed25519.SeedSize {
+			return nil, nil, fmt.Errorf("wallets: parse sealed Ed25519 key")
+		}
+		priv := ed25519.NewKeyFromSeed(seed)
+		return ed25519.Sign(priv, digest), nil, nil
+
+	default:
+		return nil, nil, fmt.Errorf("%w: %q", ErrInvalidScheme, scheme)
 	}
-	return sig, nil
 }
 
 // Rotate generates fresh material and overwrites the sealed secret, returning
@@ -287,7 +451,7 @@ func (k kmsCustody) Rotate(ctx context.Context, w *Wallet) (string, error) {
 	return k.Provision(ctx, w)
 }
 
-// ── MPC threshold custody (delegated to the luxfi/mpc cluster over HTTP) ──────
+// ── MPC threshold custody (delegated to luxfi/mpc over PQ ZAP / HTTP) ────────
 
 // mpcCustody creates an m-of-n wallet on the deployed luxfi/mpc ring (a
 // threshold keygen) and signs by delegating the digest to the ring. org_id is
@@ -301,22 +465,29 @@ func (m mpcCustody) Provision(ctx context.Context, w *Wallet) (string, error) {
 	if !m.http.configured() {
 		return "", ErrMPCNotConfigured
 	}
-	walletID, address, err := m.http.keygen(ctx, w.Org, "")
+	res, err := m.http.keygenScheme(ctx, w.Org, "", w.Scheme)
 	if err != nil {
 		return "", err
 	}
-	w.KeyRef = walletID // the ring wallet id — the Sign handle
-	return address, nil
+	w.KeyRef = res.WalletID // the ring wallet id — the Sign handle
+	w.PQPublicKey = res.PQPublicKey
+	w.PQProtected = w.Scheme.IsPQ()
+	return res.Address, nil
 }
 
 func (m mpcCustody) Sign(ctx context.Context, w *Wallet, digest []byte) ([]byte, error) {
+	sig, _, err := m.SignWithPQ(ctx, w, digest)
+	return sig, err
+}
+
+func (m mpcCustody) SignWithPQ(ctx context.Context, w *Wallet, digest []byte) ([]byte, []byte, error) {
 	if !m.http.configured() {
-		return nil, ErrMPCNotConfigured
+		return nil, nil, ErrMPCNotConfigured
 	}
 	if len(digest) != 32 {
-		return nil, fmt.Errorf("wallets: digest must be 32 bytes, got %d", len(digest))
+		return nil, nil, fmt.Errorf("wallets: digest must be 32 bytes, got %d", len(digest))
 	}
-	return m.http.sign(ctx, w.Org, w.KeyRef, evmChainID(w.Chain), digest)
+	return m.http.signScheme(ctx, w.Org, w.KeyRef, w.Scheme, evmChainID(w.Chain), digest)
 }
 
 // Rotate is a no-op for a ring wallet: the threshold shares are managed inside
@@ -329,7 +500,7 @@ func (m mpcCustody) Rotate(ctx context.Context, w *Wallet) (string, error) {
 	return w.Address, nil
 }
 
-// ── Treasury custody (luxfi/mpc named-signer governance over HTTP) ────────────
+// ── Treasury custody (luxfi/mpc named-signer governance over PQ ZAP / HTTP) ──
 
 // treasuryCustody is a reserve/treasury wallet backed by the SAME m-of-n ring
 // threshold primitive as KindMPC. The distinction is governance, not signing
@@ -344,22 +515,29 @@ func (t treasuryCustody) Provision(ctx context.Context, w *Wallet) (string, erro
 	if !t.http.configured() {
 		return "", ErrMPCNotConfigured
 	}
-	walletID, address, err := t.http.keygen(ctx, w.Org, "")
+	res, err := t.http.keygenScheme(ctx, w.Org, "", w.Scheme)
 	if err != nil {
 		return "", err
 	}
-	w.KeyRef = walletID
-	return address, nil
+	w.KeyRef = res.WalletID
+	w.PQPublicKey = res.PQPublicKey
+	w.PQProtected = w.Scheme.IsPQ()
+	return res.Address, nil
 }
 
 func (t treasuryCustody) Sign(ctx context.Context, w *Wallet, digest []byte) ([]byte, error) {
+	sig, _, err := t.SignWithPQ(ctx, w, digest)
+	return sig, err
+}
+
+func (t treasuryCustody) SignWithPQ(ctx context.Context, w *Wallet, digest []byte) ([]byte, []byte, error) {
 	if !t.http.configured() {
-		return nil, ErrMPCNotConfigured
+		return nil, nil, ErrMPCNotConfigured
 	}
 	if len(digest) != 32 {
-		return nil, fmt.Errorf("wallets: digest must be 32 bytes, got %d", len(digest))
+		return nil, nil, fmt.Errorf("wallets: digest must be 32 bytes, got %d", len(digest))
 	}
-	return t.http.sign(ctx, w.Org, w.KeyRef, evmChainID(w.Chain), digest)
+	return t.http.signScheme(ctx, w.Org, w.KeyRef, w.Scheme, evmChainID(w.Chain), digest)
 }
 
 // Rotate preserves the address (ring-managed shares, invariant public key).
@@ -415,6 +593,9 @@ func (s safeCustody) Provision(ctx context.Context, w *Wallet) (string, error) {
 	if !s.mpc.configured() || !s.safe.configured() {
 		return "", ErrMPCNotConfigured
 	}
+	if w.Scheme != "" && w.Scheme != SchemeSecp256k1 && w.Scheme != SchemeHybrid {
+		return "", fmt.Errorf("%w: safe custody requires secp256k1 or hybrid scheme, got %q", ErrInvalidScheme, w.Scheme)
+	}
 	// The ring's Safe surface is VAULT-scoped and resolves the owner wallet by its
 	// db primary key, so the MPC wallet must be created through the :8081 product
 	// API (vault → wallet), which persists the db.Wallet row the deploy needs —
@@ -433,11 +614,19 @@ func (s safeCustody) Provision(ctx context.Context, w *Wallet) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// KeyRef = <internal threshold-key id> | <smart-wallet id>. The FIRST is the
-	// owner-sign handle (:9800 sign); the SECOND is the Safe-tx propose handle
-	// (:8081). The db.Wallet primary key (wl.ID) is only needed for the one-time
-	// deploy above, so it is not retained.
-	w.KeyRef = wl.WalletID + "|" + sw.ID
+	// KeyRef = <internal threshold-key id> | <smart-wallet id> (plus optional
+	// "|pq:<pulsarWalletID>" for hybrid Safe wallets).
+	ref := wl.WalletID + "|" + sw.ID
+	if w.Scheme == SchemeHybrid {
+		pqRes, err := s.mpc.keygenScheme(ctx, w.Org, "", SchemePulsar)
+		if err != nil {
+			return "", fmt.Errorf("wallets: safe hybrid pulsar keygen: %w", err)
+		}
+		ref = joinHybridRef(ref, pqRes.WalletID)
+		w.PQPublicKey = pqRes.PQPublicKey
+		w.PQProtected = true
+	}
+	w.KeyRef = ref
 	return sw.ContractAddress, nil
 }
 
@@ -446,14 +635,31 @@ func (s safeCustody) Provision(ctx context.Context, w *Wallet) (string, error) {
 // EOA (a Safe has no key), keeping /v1/wallet/:id/sign uniform across custodies.
 // The richer EIP-712 Safe-transaction flow is ProposeTx (safeProposer).
 func (s safeCustody) Sign(ctx context.Context, w *Wallet, digest []byte) ([]byte, error) {
+	sig, _, err := s.SignWithPQ(ctx, w, digest)
+	return sig, err
+}
+
+func (s safeCustody) SignWithPQ(ctx context.Context, w *Wallet, digest []byte) ([]byte, []byte, error) {
 	if !s.mpc.configured() {
-		return nil, ErrMPCNotConfigured
+		return nil, nil, ErrMPCNotConfigured
 	}
 	if len(digest) != 32 {
-		return nil, fmt.Errorf("wallets: digest must be 32 bytes, got %d", len(digest))
+		return nil, nil, fmt.Errorf("wallets: digest must be 32 bytes, got %d", len(digest))
 	}
-	walletID, _ := splitSafeRef(w.KeyRef)
-	return s.mpc.sign(ctx, w.Org, walletID, evmChainID(w.Chain), digest)
+	baseRef, pqID := splitHybridRef(w.KeyRef)
+	walletID, _ := splitSafeRef(baseRef)
+	evmSig, err := s.mpc.sign(ctx, w.Org, walletID, evmChainID(w.Chain), digest)
+	if err != nil {
+		return nil, nil, err
+	}
+	if w.Scheme == SchemeHybrid && pqID != "" {
+		_, pqSig, err := s.mpc.signScheme(ctx, w.Org, pqID, SchemePulsar, 0, digest)
+		if err != nil {
+			return nil, nil, err
+		}
+		return evmSig, pqSig, nil
+	}
+	return evmSig, nil, nil
 }
 
 // Rotate is a no-op: the Safe address is counterfactual (CREATE2 over the fixed
@@ -472,7 +678,8 @@ func (s safeCustody) ProposeTx(ctx context.Context, w *Wallet, tx SafeTx) (*Safe
 	if !s.safe.configured() {
 		return nil, ErrMPCNotConfigured
 	}
-	_, swID := splitSafeRef(w.KeyRef)
+	baseRef, _ := splitHybridRef(w.KeyRef)
+	_, swID := splitSafeRef(baseRef)
 	if swID == "" {
 		return nil, fmt.Errorf("wallets: wallet %s has no safe smart-wallet id", w.ID)
 	}

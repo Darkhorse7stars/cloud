@@ -11,10 +11,13 @@ struct Wallet {
     Custody        text  @24
     Tier           text  @32
     Chain          text  @40
-    Address        text  @48
-    KeyRef         text  @56
-    FinanceAccount text  @64
-    CreatedAt      i64   @72
+    Scheme         text  @48
+    PQProtected    bool  @56
+    PQPublicKey    text  @64
+    Address        text  @72
+    KeyRef         text  @80
+    FinanceAccount text  @88
+    CreatedAt      i64   @96
 }
 
 struct WalletAccount {
@@ -39,6 +42,7 @@ struct createWalletIn {
     Custody   text @24
     Tier      text @32
     Chain     text @40
+    Scheme    text @48
 }
 
 struct listWalletsIn {
@@ -71,10 +75,12 @@ struct signIn {
 }
 
 struct signature {
-    Address   text @0
-    Digest    text @8
-    Signature text @16
-    WalletID  text @24
+    Address     text @0
+    Digest      text @8
+    PQSignature text @16
+    Scheme      text @24
+    Signature   text @32
+    WalletID    text @40
 }
 
 struct walletList {

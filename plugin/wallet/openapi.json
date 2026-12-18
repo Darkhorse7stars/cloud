@@ -503,8 +503,20 @@
             "description": "Org is the tenant. It is the hard isolation boundary, always present and\nnever crossed, stamped from the validated principal rather than read from a\nrequest. It is also the first segment of the key ref, which is what stops\nanother tenant from addressing this material.",
             "type": "string"
           },
+          "pq_protected": {
+            "description": "PQProtected reports whether this wallet carries post-quantum FIPS 204\nML-DSA-65 signing protection (\"pulsar\" and \"hybrid\" schemes).",
+            "type": "boolean"
+          },
+          "pq_public_key": {
+            "description": "PQPublicKey is the hex-encoded ML-DSA-65 (Pulsar-65) public key for\npost-quantum (\"pulsar\" and \"hybrid\") wallets. Empty for classical-only\nwallets.",
+            "type": "string"
+          },
           "project": {
             "description": "Project narrows within the org to one project. On a wallet it is the\ncaller's ambient X-Project-Id at creation and never a body field, so key\nmaterial cannot be addressed under a scope no minter validated; the DEFAULT\nproject collapses to empty, which is what keeps an org's default-scope\nwallet on the un-suffixed ref. Empty means the dimension is unused.",
+            "type": "string"
+          },
+          "scheme": {
+            "description": "Scheme is the cryptographic signature family backing this wallet:\n\"pulsar\" (pure post-quantum FIPS 204 ML-DSA-65), \"hybrid\" (EVM secp256k1\npaired with ML-DSA-65), \"frost\" (Ed25519), or \"secp256k1\" (legacy EVM).\nP-256 is never accepted.",
             "type": "string"
           },
           "tier": {
@@ -577,6 +589,10 @@
           },
           "name": {
             "description": "Name is the wallet's display label. Optional.",
+            "type": "string"
+          },
+          "scheme": {
+            "description": "Scheme selects the wallet's cryptographic signature family: \"pulsar\"\n(pure post-quantum FIPS 204 ML-DSA-65), \"hybrid\" (EVM secp256k1 +\nML-DSA-65), \"frost\" (Ed25519), or \"secp256k1\" (legacy EVM). Empty defaults\nto \"secp256k1\". P-256 and X-Wing are forbidden.",
             "type": "string"
           },
           "tier": {
@@ -661,8 +677,16 @@
             "description": "Digest is the 32-byte digest that was signed, hex with an 0x prefix.",
             "type": "string"
           },
+          "pq_signature": {
+            "description": "PQSignature is the hex-encoded ML-DSA-65 post-quantum signature (0x-prefixed)\nproduced for \"pulsar\" and \"hybrid\" wallets. Omitted for classical-only wallets.",
+            "type": "string"
+          },
+          "scheme": {
+            "description": "Scheme identifies the cryptographic scheme that produced this signature\n(\"pulsar\", \"hybrid\", \"frost\", or \"secp256k1\"). Omitted when unspecified.",
+            "type": "string"
+          },
           "signature": {
-            "description": "Signature is the 65-byte secp256k1 signature, hex with an 0x prefix.",
+            "description": "Signature is the primary signature (65-byte secp256k1 for EVM/hybrid,\nML-DSA-65 for pulsar, or 64-byte Ed25519 for frost), hex with an 0x prefix.",
             "type": "string"
           },
           "walletId": {

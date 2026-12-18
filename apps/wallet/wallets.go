@@ -40,7 +40,8 @@ import (
 
 // Config env keys — the config client.
 const (
-	envMPCAddr        = "CLOUD_WALLETS_MPC_ADDR"           // comma-sep ring node base URLs (:9800); unset ⇒ mpc/treasury/safe fail closed
+	envMPCZAPAddr     = "CLOUD_WALLETS_MPC_ZAP_ADDR"       // comma-sep native PQ ZAP endpoints (zap+pq://host:9801); preferred ahead of HTTP
+	envMPCAddr        = "CLOUD_WALLETS_MPC_ADDR"           // comma-sep ring node endpoints (zap+pq://:9801 or http://:9800); unset ⇒ mpc/treasury/safe fail closed
 	envMPCKeyRef      = "CLOUD_WALLETS_MPC_API_KEY_REF"    // KMS ref of the ring's MPC_INTERNAL_API_KEY bearer token; NEVER a plaintext value
 	envDefaultCustody = "CLOUD_WALLETS_DEFAULT_CUSTODY"    // default wallet custody; default "kms"
 	envSafeAPIAddr    = "CLOUD_WALLETS_MPC_API_ADDR"       // ring PRODUCT API base (:8081) for Safe smart wallets; unset ⇒ safe custody fail closed
@@ -175,19 +176,19 @@ func buildCustody(deps cloud.Deps, log luxlog.Logger) map[Kind]Custody {
 	} else {
 		log.Warn("wallets: deps.KMS is nil; kms custody unavailable")
 	}
-	nodes := splitNodes(env.Or(envMPCAddr, ""))
+	nodes := append(splitNodes(env.Or(envMPCZAPAddr, "")), splitNodes(env.Or(envMPCAddr, ""))...)
 	if len(nodes) == 0 {
 		return m // mpc/treasury fail closed (ErrMPCNotConfigured)
 	}
 	key := loadMPCKey(deps, log)
-	if len(key) == 0 {
-		log.Warn("wallets: " + envMPCAddr + " set but MPC API key unresolved; mpc/treasury custody fail closed")
+	client := newMPCClient(nodes, key)
+	if !client.configured() {
+		log.Warn("wallets: " + envMPCAddr + " set but MPC API key unresolved and no zap+pq:// endpoint; mpc/treasury custody fail closed")
 		return m
 	}
-	client := newMPCClient(nodes, key)
 	m[KindMPC] = mpcCustody{http: client}
 	m[KindTreasury] = treasuryCustody{http: client}
-	log.Info("wallets: mpc custody configured", "nodes", len(nodes))
+	log.Info("wallets: mpc custody configured", "nodes", len(client.nodes))
 
 	// Safe smart-wallet custody additionally needs the ring PRODUCT API (:8081)
 	// AND the HS256 MPC_JWT_SECRET (resolved from KMS). Absent either, KindSafe is
@@ -288,6 +289,11 @@ type createWalletIn struct {
 	// Chain is the EVM chain this wallet is for, as "eip155:<n>" or a bare
 	// decimal chain id. Optional; a Safe defaults to the Hanzo L1 (36963).
 	Chain string `json:"chain" url:"-"`
+	// Scheme selects the wallet's cryptographic signature family: "pulsar"
+	// (pure post-quantum FIPS 204 ML-DSA-65), "hybrid" (EVM secp256k1 +
+	// ML-DSA-65), "frost" (Ed25519), or "secp256k1" (legacy EVM). Empty defaults
+	// to "secp256k1". P-256 and X-Wing are forbidden.
+	Scheme string `json:"scheme" url:"-"`
 }
 
 // listWalletsIn narrows the org's wallet listing. All three come from the query
@@ -330,7 +336,14 @@ type signature struct {
 	Address string `json:"address"`
 	// Digest is the 32-byte digest that was signed, hex with an 0x prefix.
 	Digest string `json:"digest"`
-	// Signature is the 65-byte secp256k1 signature, hex with an 0x prefix.
+	// PQSignature is the hex-encoded ML-DSA-65 post-quantum signature (0x-prefixed)
+	// produced for "pulsar" and "hybrid" wallets. Omitted for classical-only wallets.
+	PQSignature string `json:"pq_signature,omitempty"`
+	// Scheme identifies the cryptographic scheme that produced this signature
+	// ("pulsar", "hybrid", "frost", or "secp256k1"). Omitted when unspecified.
+	Scheme Scheme `json:"scheme,omitempty"`
+	// Signature is the primary signature (65-byte secp256k1 for EVM/hybrid,
+	// ML-DSA-65 for pulsar, or 64-byte Ed25519 for frost), hex with an 0x prefix.
 	Signature string `json:"signature"`
 	// WalletID is the wallet that signed.
 	WalletID string `json:"walletId"`
@@ -472,15 +485,21 @@ func (o ops) createWallet(ctx context.Context, in *createWalletIn) (*Wallet, err
 	if !validTier(tier) {
 		return nil, zip.ErrBadRequest("invalid tier: " + string(tier))
 	}
+	scheme, err := ParseScheme(in.Scheme)
+	if err != nil {
+		return nil, zip.ErrBadRequest(err.Error())
+	}
 
 	w := &Wallet{
 		ID:  newID("wal"),
 		Org: org, Project: scopeProject, Agent: agent, AccountID: accountID,
-		Name:      strings.TrimSpace(in.Name),
-		Custody:   kind,
-		Tier:      tier,
-		Chain:     strings.TrimSpace(in.Chain),
-		CreatedAt: time.Now().Unix(),
+		Name:        strings.TrimSpace(in.Name),
+		Custody:     kind,
+		Tier:        tier,
+		Chain:       strings.TrimSpace(in.Chain),
+		Scheme:      scheme,
+		PQProtected: scheme.IsPQ(),
+		CreatedAt:   time.Now().Unix(),
 	}
 	// A keygen on the ring — and, for a Safe, a contract deployed with real gas.
 	// Authorized before it starts, so a caller who cannot cover it spends nothing.
@@ -489,7 +508,7 @@ func (o ops) createWallet(ctx context.Context, in *createWalletIn) (*Wallet, err
 		return nil, cloud.Denied(err)
 	}
 	defer ch.Release()
-	address, err := cust.Provision(ctx, w) // sets w.KeyRef
+	address, err := cust.Provision(ctx, w) // sets w.KeyRef (+ w.PQPublicKey when PQ)
 	if err != nil {
 		return nil, custodyHTTPError(err)
 	}
@@ -499,7 +518,8 @@ func (o ops) createWallet(ctx context.Context, in *createWalletIn) (*Wallet, err
 		return nil, zip.Errorf(http.StatusInternalServerError, "create wallet: %v", err)
 	}
 	emitAudit(s, ctx, org, actor(ctx), "wallets.wallet.create", w.ID,
-		map[string]any{"custody": string(kind), "tier": string(tier), "chain": w.Chain, "address": address,
+		map[string]any{"custody": string(kind), "tier": string(tier), "chain": w.Chain, "scheme": string(scheme),
+			"pq_protected": w.PQProtected, "address": address,
 			"project": w.Project, "agent": w.Agent, "accountId": w.AccountID})
 	return w, nil
 }
@@ -581,12 +601,12 @@ func (o ops) rotateKeys(ctx context.Context, in *walletRef) (*Wallet, error) {
 	if err != nil {
 		return nil, custodyHTTPError(err)
 	}
-	address, err := cust.Rotate(ctx, w) // may set w.KeyRef
+	address, err := cust.Rotate(ctx, w) // may set w.KeyRef and w.PQPublicKey
 	if err != nil {
 		return nil, custodyHTTPError(err)
 	}
 	w.Address = address
-	if err := s.State.store.updateWalletKey(ctx, org, w.ID, w.Address, w.KeyRef); err != nil {
+	if err := s.State.store.updateWalletKeyWithPQ(ctx, org, w.ID, w.Address, w.KeyRef, w.PQPublicKey); err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "persist rotation: %v", err)
 	}
 	emitAudit(s, ctx, org, actor(ctx), "wallets.wallet.rotate", w.ID, map[string]any{"address": address})
@@ -632,19 +652,31 @@ func (o ops) sign(ctx context.Context, in *signIn) (*signature, error) {
 		return nil, cloud.Denied(err)
 	}
 	defer ch.Release()
-	sig, err := cust.Sign(ctx, w, digest)
+	var sig, pqSig []byte
+	if pqs, ok := cust.(pqSigner); ok {
+		sig, pqSig, err = pqs.SignWithPQ(ctx, w, digest)
+	} else {
+		sig, err = cust.Sign(ctx, w, digest)
+	}
 	if err != nil {
 		return nil, custodyHTTPError(err)
 	}
 	o.charge(ch, signing)
 	emitAudit(s, ctx, org, actor(ctx), "wallets.wallet.sign", w.ID,
-		map[string]any{"digest": "0x" + hex.EncodeToString(digest)})
-	return &signature{
+		map[string]any{"digest": "0x" + hex.EncodeToString(digest), "scheme": string(w.Scheme)})
+	out := &signature{
 		Address:   w.Address,
 		Digest:    "0x" + hex.EncodeToString(digest),
 		Signature: "0x" + hex.EncodeToString(sig),
 		WalletID:  w.ID,
-	}, nil
+	}
+	if w.Scheme != "" && w.Scheme != SchemeSecp256k1 {
+		out.Scheme = w.Scheme
+	}
+	if len(pqSig) > 0 {
+		out.PQSignature = "0x" + hex.EncodeToString(pqSig)
+	}
+	return out, nil
 }
 
 // proposeTransaction composes a Safe transaction on the MPC ring and answers its
@@ -748,7 +780,7 @@ func custodyHTTPError(err error) error {
 	switch {
 	case errors.Is(err, ErrMPCNotConfigured):
 		return zip.Errorf(http.StatusServiceUnavailable, "%s", err.Error())
-	case errors.Is(err, ErrUnknownCustody):
+	case errors.Is(err, ErrUnknownCustody), errors.Is(err, ErrInvalidScheme), errors.Is(err, ErrForbiddenScheme):
 		return zip.ErrBadRequest(err.Error())
 	default:
 		return zip.Errorf(http.StatusBadGateway, "custody: %v", err)

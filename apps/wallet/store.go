@@ -92,6 +92,8 @@ CREATE TABLE IF NOT EXISTS wallets (
   custody         TEXT NOT NULL,
   tier            TEXT NOT NULL,
   chain           TEXT NOT NULL DEFAULT '',
+  scheme          TEXT NOT NULL DEFAULT 'secp256k1',
+  pq_public_key   TEXT NOT NULL DEFAULT '',
   address         TEXT NOT NULL,
   key_ref         TEXT NOT NULL,
   finance_account TEXT,
@@ -116,6 +118,8 @@ CREATE INDEX IF NOT EXISTS ix_wallets_org ON wallets(org);
 			{"project", "TEXT NOT NULL DEFAULT ''"},
 			{"agent", "TEXT NOT NULL DEFAULT ''"},
 			{"chain", "TEXT NOT NULL DEFAULT ''"},
+			{"scheme", "TEXT NOT NULL DEFAULT 'secp256k1'"},
+			{"pq_public_key", "TEXT NOT NULL DEFAULT ''"},
 			{"finance_account", "TEXT"},
 		} {
 			has, err := d.HasColumn(ctx, tx, "wallets", add.column)
@@ -232,10 +236,14 @@ func (s *store) createWallet(ctx context.Context, w *Wallet) error {
 	if err := r.Err(); err != nil {
 		return fmt.Errorf("insert wallet: %w", err)
 	}
+	scheme := w.Scheme
+	if scheme == "" {
+		scheme = DefaultScheme
+	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO wallets (id, org, project, agent, account_id, name, custody, tier, chain, address, key_ref, finance_account, created_at)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-		w.ID, w.Org, w.Project, w.Agent, w.AccountID, name, string(w.Custody), string(w.Tier), w.Chain, w.Address, w.KeyRef,
+		`INSERT INTO wallets (id, org, project, agent, account_id, name, custody, tier, chain, scheme, pq_public_key, address, key_ref, finance_account, created_at)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+		w.ID, w.Org, w.Project, w.Agent, w.AccountID, name, string(w.Custody), string(w.Tier), w.Chain, string(scheme), w.PQPublicKey, w.Address, w.KeyRef,
 		nullable(w.FinanceAccount), w.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("insert wallet: %w", err)
@@ -245,19 +253,25 @@ func (s *store) createWallet(ctx context.Context, w *Wallet) error {
 
 // walletCols is the ONE column list every wallet row read scans, in the order
 // scanWallet reads them — so the select projection and the scan can never drift.
-const walletCols = `id, org, project, agent, account_id, name, custody, tier, chain, address, key_ref, finance_account, created_at`
+const walletCols = `id, org, project, agent, account_id, name, custody, tier, chain, scheme, pq_public_key, address, key_ref, finance_account, created_at`
 
 // scanWallet reads one wallets row (walletCols order) into a Wallet.
 func (s *store) scanWallet(sc interface{ Scan(...any) error }) (*Wallet, error) {
 	var w Wallet
-	var custody, tier string
+	var custody, tier, scheme string
 	var finance sql.NullString
 	if err := sc.Scan(&w.ID, &w.Org, &w.Project, &w.Agent, &w.AccountID, &w.Name, &custody, &tier,
-		&w.Chain, &w.Address, &w.KeyRef, &finance, &w.CreatedAt); err != nil {
+		&w.Chain, &scheme, &w.PQPublicKey, &w.Address, &w.KeyRef, &finance, &w.CreatedAt); err != nil {
 		return nil, err
 	}
 	w.Custody = Kind(custody)
 	w.Tier = Tier(tier)
+	if strings.TrimSpace(scheme) == "" {
+		w.Scheme = DefaultScheme
+	} else {
+		w.Scheme = Scheme(scheme)
+	}
+	w.PQProtected = w.Scheme.IsPQ()
 	w.FinanceAccount = finance.String
 	r := s.fields.Row("wallets", w.Org, w.ID)
 	w.Name = r.Open("name", w.Name)
@@ -329,6 +343,21 @@ func (s *store) listWalletsByScope(ctx context.Context, sc Scope) ([]Wallet, err
 func (s *store) updateWalletKey(ctx context.Context, org, id, address, keyRef string) error {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE wallets SET address=$1, key_ref=$2 WHERE id=$3 AND org=$4`, address, keyRef, id, org)
+	if err != nil {
+		return fmt.Errorf("update wallet key: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// updateWalletKeyWithPQ persists a rotated wallet's new address, key ref, and
+// ML-DSA-65 public key (for pulsar/hybrid wallets), scoped to org.
+func (s *store) updateWalletKeyWithPQ(ctx context.Context, org, id, address, keyRef, pqPubKey string) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE wallets SET address=$1, key_ref=$2, pq_public_key=$3 WHERE id=$4 AND org=$5`, address, keyRef, pqPubKey, id, org)
 	if err != nil {
 		return fmt.Errorf("update wallet key: %w", err)
 	}
