@@ -19,7 +19,9 @@ package event
 // Routes (org resolved SERVER-SIDE — same tenant gates as the rest):
 //
 //	GET  /v1/event/insights/events  recent events for the org (console read; limit<=200)
-//	GET  /v1/event/insights/health  liveness of the unified surface
+//	GET  /v1/event/insights/livez   process liveness of the unified surface
+//	GET  /v1/event/insights/readyz  storage readiness and data freshness probe
+//	GET  /v1/event/insights/health  storage readiness and data freshness probe (mode=live for liveness)
 //
 // SCALE PATH: accept is stateless (any replica); the commit is the JetStream
 // publish (bus.go) and the landing is the per-signal durable consumer
@@ -30,6 +32,8 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -231,22 +235,168 @@ func (o readOps) insightsEvents(ctx context.Context, in *recentQuery) (*eventLis
 	return &eventList{Data: out}, nil
 }
 
-// insightsStatus is the liveness answer of the unified insights surface.
+// insightsFreshnessThreshold bounds how stale the newest stored act fact may be
+// before readiness marks data freshness degraded.
+var insightsFreshnessThreshold = 15 * time.Minute
+
+// insightsNow anchors freshness lag calculation; substituted in unit tests.
+var insightsNow = time.Now
+
+// insightsHealthQuery selects between process liveness and storage readiness.
+type insightsHealthQuery struct {
+	// Mode selects the probe semantics: "live" reports process liveness without
+	// querying storage (always 200); empty or "ready" verifies Datastore
+	// connectivity and data freshness (503 when storage is unreachable).
+	Mode string `json:"mode"`
+}
+
+// insightsStatus is the structured liveness, readiness, and freshness answer of
+// the unified insights surface.
 type insightsStatus struct {
-	// OK is always true — reaching this route is the liveness fact it reports.
+	// OK is true when the requested check passed: always true for liveness, and
+	// true for readiness when storage is reachable and data is fresh (or empty).
 	OK bool `json:"ok"`
+	// Live is always true — reaching this handler proves the process is serving.
+	Live bool `json:"live"`
+	// Ready reports whether the underlying analytics Datastore answered the
+	// bounded readiness query. False on readiness checks yields HTTP 503.
+	Ready bool `json:"ready"`
+	// Fresh reports whether the latest stored fact is within the freshness
+	// threshold (or the table is freshly empty).
+	Fresh bool `json:"fresh"`
+	// Status summarizes the surface state: "ok" when healthy and fresh,
+	// "degraded" when stale or storage is unreachable.
+	Status string `json:"status"`
 	// Engine names the engine serving the surface: hanzo-analytics.
 	Engine string `json:"engine"`
 	// Surface is the path prefix this status covers: /v1/event/insights.
 	Surface string `json:"surface"`
+	// LatestFactAt is the RFC3339 UTC timestamp of the newest stored fact,
+	// omitted when the table is empty or unreachable.
+	LatestFactAt string `json:"latest_fact_at,omitempty"`
+	// LagSeconds is the elapsed seconds between now and LatestFactAt, present
+	// when the store answered the readiness query.
+	LagSeconds *float64 `json:"lag_seconds,omitempty"`
+	// Error carries the human-readable failure or staleness reason when not OK.
+	Error string `json:"error,omitempty"`
 }
 
-// InsightsHealth reports that the unified insights surface is serving. It reads no
-// tenant data and consults no dependency, so it answers 200 unconditionally and needs
-// no principal — liveness must be probe-able. The warehouse-connectivity probe is a
-// different question and lives at GET /v1/event/health.
-func (o readOps) insightsHealth(ctx context.Context, _ *cloud.Unit) (*insightsStatus, error) {
-	return &insightsStatus{OK: true, Engine: "hanzo-analytics", Surface: "/v1/event/insights"}, nil
+// StatusCode maps readiness failures to HTTP 503 Service Unavailable while
+// liveness checks and reachable stores answer HTTP 200 OK.
+func (s *insightsStatus) StatusCode() int {
+	if s.Ready || (s.Live && s.OK) {
+		return http.StatusOK
+	}
+	return http.StatusServiceUnavailable
+}
+
+// InsightsLivez reports pure process liveness for the unified insights surface.
+// It reads no tenant data and touches no dependency, so it answers 200
+// unconditionally without a principal.
+func (o readOps) insightsLivez(_ context.Context, _ *cloud.Unit) (*insightsStatus, error) {
+	return &insightsStatus{
+		OK:      true,
+		Live:    true,
+		Status:  "ok",
+		Engine:  "hanzo-analytics",
+		Surface: "/v1/event/insights",
+	}, nil
+}
+
+// InsightsHealth reports storage readiness and data freshness for the unified
+// insights surface (or pure liveness when mode=live). It runs a bounded-timeout
+// query against the analytics Datastore to verify connectivity and inspect the
+// newest stored fact timestamp, returning 200 when ready and 503 when storage
+// is unreachable. It reads no tenant-specific rows and requires no principal.
+func (o readOps) insightsHealth(ctx context.Context, in *insightsHealthQuery) (*insightsStatus, error) {
+	if in != nil && strings.EqualFold(strings.TrimSpace(in.Mode), "live") {
+		return o.insightsLivez(ctx, nil)
+	}
+
+	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+
+	res := &insightsStatus{
+		Live:    true,
+		Status:  "degraded",
+		Engine:  "hanzo-analytics",
+		Surface: "/v1/event/insights",
+	}
+	if !warehouseReady() {
+		res.Error = "analytics warehouse unavailable: datastore not connected"
+		return res, nil
+	}
+	rows, err := warehouseQuery(probeCtx,
+		"SELECT count() AS total, max(time) AS latest_fact_at FROM "+factTable+" WHERE signal = ?",
+		string(signalAct))
+	if err != nil {
+		res.Error = fmt.Sprintf("analytics warehouse query failed: %v", err)
+		return res, nil
+	}
+
+	res.Ready = true
+	zero := 0.0
+	if len(rows) == 0 || aInt64(rows[0]["total"]) == 0 {
+		res.OK = true
+		res.Fresh = true
+		res.Status = "ok"
+		res.LagSeconds = &zero
+		return res, nil
+	}
+	latest, ok := parseRowTime(rows[0]["latest_fact_at"])
+	if !ok {
+		res.OK = true
+		res.Fresh = true
+		res.Status = "ok"
+		res.LagSeconds = &zero
+		return res, nil
+	}
+
+	now := insightsNow().UTC()
+	lag := max(now.Sub(latest), 0)
+	lagSec := math.Round(lag.Seconds()*1000) / 1000
+	res.LatestFactAt = latest.UTC().Format(time.RFC3339)
+	res.LagSeconds = &lagSec
+	if lag > insightsFreshnessThreshold {
+		res.OK = false
+		res.Fresh = false
+		res.Status = "degraded"
+		res.Error = fmt.Sprintf("analytics data stale: lag %.1fs exceeds threshold %s", lagSec, insightsFreshnessThreshold)
+		return res, nil
+	}
+	res.OK = true
+	res.Fresh = true
+	res.Status = "ok"
+	return res, nil
+}
+
+func parseRowTime(v any) (time.Time, bool) {
+	switch t := v.(type) {
+	case time.Time:
+		if t.IsZero() || t.Unix() <= 0 {
+			return time.Time{}, false
+		}
+		return t.UTC(), true
+	case string:
+		s := strings.TrimSpace(t)
+		if s == "" {
+			return time.Time{}, false
+		}
+		for _, layout := range []string{
+			time.RFC3339Nano,
+			time.RFC3339,
+			"2006-01-02 15:04:05.999999999",
+			"2006-01-02 15:04:05",
+		} {
+			if parsed, err := time.Parse(layout, s); err == nil {
+				if parsed.IsZero() || parsed.Unix() <= 0 {
+					return time.Time{}, false
+				}
+				return parsed.UTC(), true
+			}
+		}
+	}
+	return time.Time{}, false
 }
 
 func asStr(v any) string {

@@ -56,6 +56,7 @@ type Trial struct {
 	ExposureEvent string      `json:"exposureEvent"`       // the event that enrols a subject — the analysis denominator
 	MetricEvent   string      `json:"metricEvent"`         // the event that counts as a conversion — the numerator
 	Arms          []Arm       `json:"variants"`            // the arms, weighted, one of them the control
+	PolicyVersion uint64      `json:"policyVersion"`       // monotonically incremented on every rollout or targeting policy mutation
 	Status        Status      `json:"status"`              // running while it assigns and measures, decided once a winner is promoted
 	Winner        string      `json:"winner,omitempty"`    // the arm promoted to the whole rollout
 	CreatedBy     string      `json:"createdBy,omitempty"` // the credential that registered it

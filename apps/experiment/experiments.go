@@ -69,12 +69,14 @@ func (analyticsSource) Outcomes(ctx context.Context, org, exposureEvent, metricE
 }
 
 // state is the subsystem's own data: the per-org registry stores, the (swappable)
-// measurement source, and the subsystem logger (so the composition's best-effort
-// evidence write is never a silent failure).
+// measurement source, an optional native-ZAP exposure sink for downstream event
+// consumers, and the subsystem logger (so the composition's best-effort evidence
+// write is never a silent failure).
 type state struct {
-	stores *cloud.OrgStore[*store]
-	metric MetricSource
-	log    luxlog.Logger
+	stores       *cloud.OrgStore[*store]
+	metric       MetricSource
+	exposureSink func(ctx context.Context, zapFrame []byte)
+	log          luxlog.Logger
 }
 
 // mounted is the process-wide handle the in-process clients (Assign/Analyze that
@@ -366,6 +368,7 @@ func normalize(body createBody, project, actor string) (Trial, error) {
 		ExposureEvent: exposure,
 		MetricEvent:   strings.TrimSpace(body.MetricEvent),
 		Arms:          variants,
+		PolicyVersion: 1,
 		Status:        StatusRunning,
 		CreatedBy:     actor,
 		CreatedAt:     time.Now().UTC().Format(time.RFC3339),
@@ -525,16 +528,19 @@ type assignment struct {
 	// Payload is the opaque JSON the winning arm carries, which the caller
 	// interprets: a feature config, an ad-creative id, a subject line, a model id.
 	Payload json.RawMessage `json:"payload"`
+	// PolicyVersion is the monotonic experiment policy version active when this
+	// assignment was evaluated and recorded as an immutable exposure fact.
+	PolicyVersion uint64 `json:"policyVersion"`
 }
 
 // assign is the variant one subject is bucketed into, and the payload that
 // variant carries.
 //
-// The bucketing is a deterministic hash of the subject, so the same subject gets
-// the same arm on every call for as long as the flag definition is unchanged —
-// and this is a pure READ: it records nothing. In particular it does NOT record an
-// exposure. The caller's SDK must emit the experiment's exposure event itself, or
-// the analysis has an empty denominator and every arm measures zero.
+// The bucketing is a deterministic hash of the subject under the experiment's
+// current policy version. Whenever the subject is enrolled (on=true, non-empty
+// variant), assign persists an immutable ExperimentExposure fact stamped with
+// the active policy version so future analysis attributes the subject to the
+// exact arm it saw even if rollout weights or targeting rules later change.
 //
 // An empty variant with on false is not an error — it means the flag returned
 // nothing for this subject, so the subject is not enrolled. A flags engine that is
@@ -564,10 +570,54 @@ func (o ops) assign(ctx context.Context, in *assignQuery) (*assignment, error) {
 	if err != nil {
 		return nil, zip.Errorf(http.StatusServiceUnavailable, "assign: %v", err)
 	}
+	if a.On && a.Variant != "" {
+		st, err := storeFor(o.s, org, project)
+		if err != nil {
+			return nil, err
+		}
+		if err := emitExposure(ctx, o.s.State, st, org, project, exp, subject, a); err != nil {
+			return nil, zip.Errorf(http.StatusInternalServerError, "record exposure: %v", err)
+		}
+	}
+	pv := exp.PolicyVersion
+	if pv == 0 {
+		pv = 1
+	}
 	return &assignment{
 		Trial: exp.ID, Subject: subject,
 		Arm: a.Variant, On: a.On, Payload: a.Payload,
+		PolicyVersion: pv,
 	}, nil
+}
+
+// emitExposure builds an immutable typed ExperimentExposure fact stamped with
+// the experiment's active policy version, persists it append-only into the
+// per-org store, and delivers a native binary ZAP frame to any attached sink.
+func emitExposure(ctx context.Context, state *state, st *store, org, project string, exp Trial, subject string, a flags.Assignment) error {
+	pv := exp.PolicyVersion
+	if pv == 0 {
+		pv = 1
+	}
+	now := time.Now().UTC()
+	fact := event.NewFact(org, project, subject, now, event.ExperimentExposure{
+		ExperimentID:  exp.ID,
+		FlagKey:       exp.FlagKey,
+		SubjectID:     subject,
+		Variant:       a.Variant,
+		PolicyVersion: pv,
+		Payload:       a.Payload,
+	})
+	if err := st.recordExposure(ctx, fact); err != nil {
+		return err
+	}
+	if state != nil && state.exposureSink != nil {
+		if frame, err := fact.MarshalZAP(); err == nil {
+			state.exposureSink(ctx, frame)
+		} else if state.log != nil {
+			state.log.Warn("experiment exposure ZAP encode failed", "org", org, "experiment", exp.ID, "err", err)
+		}
+	}
+	return nil
 }
 
 // ── analyze (composes analytics + flags + research) ────────────────────────────
@@ -601,13 +651,13 @@ type analyzeQuery struct {
 // comparison (an empty arm, no variance) answers z 0 and p 1 — not significant,
 // never an error.
 //
-// Only EXPOSED subjects are counted, and each is joined to its arm by re-evaluating
-// the assignment flag AT ANALYSIS TIME — not from what was in force during the
-// window. That is the one rule to get right: analyzing an experiment after its
-// winner has been promoted re-buckets every subject into the promoted arm,
-// collapsing the control to zero exposed and making the result meaningless. Read
-// the analysis before deciding. A subject the flag cannot place is dropped rather
-// than allowed to poison the fold.
+// Only EXPOSED subjects are counted, and each is attributed strictly from its
+// recorded immutable ExperimentExposure fact (first exposure per subject wins,
+// preserving historical PolicyVersion cohorts across rollout weight changes,
+// targeting updates, and winner promotion). Legacy pre-exposure rows without a
+// recorded exposure fact fall back to live flag evaluation and are explicitly
+// counted in legacyFallbackCount. A subject that cannot be placed is dropped
+// rather than allowed to poison the fold.
 //
 // The winner in the response is ADVISORY — the significant, control-beating arm
 // with the highest rate, or empty when inconclusive. It promotes nothing; the
@@ -667,24 +717,41 @@ func (q analyzeQuery) alpha() float64 {
 }
 
 // runAnalyze is the analysis composition: read per-subject outcomes from the
-// measurement plane, fold them per variant by joining each subject to its flags
-// assignment, persist the per-variant samples to the research evidence plane, and
-// return the computed lift + significance. Pure statistics; impure only at the three
-// plane reads/writes, each org-scoped.
+// measurement plane, join them strictly against recorded immutable
+// ExperimentExposure facts (falling back to live flag evaluation only for legacy
+// pre-exposure rows, explicitly tracked), persist the per-variant samples to
+// the research evidence plane, and return the computed lift + significance.
 func runAnalyze(st *state, ctx context.Context, org string, exp Trial, start, end time.Time, alpha float64) (Analysis, error) {
 	outcomes, err := st.metric.Outcomes(ctx, org, exp.ExposureEvent, exp.MetricEvent, start, end)
 	if err != nil {
 		return Analysis{}, err
 	}
-	assign := func(subject string) (string, error) {
+	var exposures []event.Fact[event.ExperimentExposure]
+	if st.stores != nil {
+		if ns, err := principal.OrgNamespace(org, exp.Project); err == nil {
+			if expStore, err := st.stores.For(ns); err == nil {
+				exposures, err = expStore.listExposures(ctx, org, exp.Project, exp.ID, end)
+				if err != nil {
+					return Analysis{}, fmt.Errorf("load immutable exposures: %w", err)
+				}
+			}
+		}
+	}
+	legacyAssign := func(subject string) (string, error) {
 		a, err := flags.Assign(org, exp.Project, exp.FlagKey, subject, nil)
 		if err != nil {
 			return "", err
 		}
 		return a.Variant, nil
 	}
-	samples := foldOutcomes(outcomes, assign)
+	samples, legacyFallback, policyVersions := foldOutcomesWithExposures(outcomes, exposures, legacyAssign)
+	if legacyFallback > 0 && st.log != nil {
+		st.log.Warn("experiment analyze used legacy live-flag fallback for subjects without immutable exposure facts",
+			"org", org, "experiment", exp.ID, "legacy_fallback_count", legacyFallback)
+	}
 	analysis := computeAnalysis(exp, samples, alpha)
+	analysis.LegacyFallbackCount = legacyFallback
+	analysis.PolicyVersions = policyVersions
 
 	// Persist per-variant samples as immutable research evidence (kind "ab"), so the
 	// R&D board renders them and the OLAP plane rolls them up — the evidence of
@@ -869,10 +936,12 @@ func promoteVariant(def json.RawMessage, winner string) (json.RawMessage, error)
 
 // ── in-process clients (clients/campaign composes these) ─────────────────────────
 
-// Assign is the in-process assignment client: resolve the experiment's flag and return
-// the subject's variant + payload. clients/campaign composes THIS to pick a creative
-// (variant.payload) per subject — it never reinvents the bucketing. Org-scoped and
-// fail-closed (an unknown experiment is an error, not a silent default).
+// Assign is the in-process assignment client: resolve the experiment's flag,
+// persist an immutable ExperimentExposure fact stamped with the active policy
+// version, and return the subject's variant + payload. clients/campaign composes
+// THIS to pick a creative (variant.payload) per subject — it never reinvents
+// the bucketing. Org-scoped and fail-closed (an unknown experiment is an error,
+// not a silent default).
 func Assign(ctx context.Context, org, project, experimentID, subject string, props json.RawMessage) (flags.Assignment, error) {
 	if mounted == nil || mounted.stores == nil {
 		return flags.Assignment{}, fmt.Errorf("experiments: not mounted")
@@ -888,7 +957,81 @@ func Assign(ctx context.Context, org, project, experimentID, subject string, pro
 	if !found {
 		return flags.Assignment{}, fmt.Errorf("experiments: unknown experiment %q", experimentID)
 	}
-	return flags.Assign(org, project, exp.FlagKey, subject, props)
+	a, err := flags.Assign(org, project, exp.FlagKey, subject, props)
+	if err != nil {
+		return flags.Assignment{}, err
+	}
+	if a.On && a.Variant != "" {
+		if err := emitExposure(ctx, mounted, st, org, project, exp, subject, a); err != nil {
+			return flags.Assignment{}, err
+		}
+	}
+	return a, nil
+}
+
+// UpdatePolicy mutates an experiment's arm weights/payloads, monotonically
+// increments its PolicyVersion, and updates the underlying assignment flag.
+// Prior immutable exposures keep their original PolicyVersion and variant.
+func UpdatePolicy(ctx context.Context, org, project, experimentID string, arms []Arm, actor string) (Trial, error) {
+	if mounted == nil || mounted.stores == nil {
+		return Trial{}, fmt.Errorf("experiments: not mounted")
+	}
+	variants, err := normalizeVariants(arms)
+	if err != nil {
+		return Trial{}, err
+	}
+	st, err := mountedStore(org, project)
+	if err != nil {
+		return Trial{}, err
+	}
+	exp, found, err := st.get(ctx, project, experimentID)
+	if err != nil {
+		return Trial{}, err
+	}
+	if !found {
+		return Trial{}, fmt.Errorf("experiments: unknown experiment %q", experimentID)
+	}
+	if exp.Status == StatusDecided {
+		return Trial{}, fmt.Errorf("experiments: %q is already decided", experimentID)
+	}
+	exp.Arms = variants
+	def, err := exp.flagDef()
+	if err != nil {
+		return Trial{}, err
+	}
+	if err := flags.PutDef(org, project, exp.FlagKey, def, actor); err != nil {
+		return Trial{}, fmt.Errorf("update assignment flag: %w", err)
+	}
+	return st.updatePolicy(ctx, project, experimentID, variants)
+}
+
+// RecordExposure persists an immutable ExperimentExposure fact directly into
+// the org's experiment store (append-only, never overwriting prior exposures).
+func RecordExposure(ctx context.Context, org, project string, fact event.Fact[event.ExperimentExposure]) error {
+	if mounted == nil || mounted.stores == nil {
+		return fmt.Errorf("experiments: not mounted")
+	}
+	st, err := mountedStore(org, project)
+	if err != nil {
+		return err
+	}
+	if fact.Project == "" {
+		fact.Project = project
+	}
+	if fact.Org == "" {
+		fact.Org = org
+	}
+	return st.recordExposure(ctx, fact)
+}
+
+// RecordExposureZAP decodes a native binary ZAP Fact[ExperimentExposure] wire
+// frame and persists it immutably into the org's experiment store.
+func RecordExposureZAP(ctx context.Context, org, project string, zapFrame []byte) error {
+	var fact event.Fact[event.ExperimentExposure]
+	if err := fact.UnmarshalZAP(zapFrame); err != nil {
+		return fmt.Errorf("experiments: decode ZAP exposure frame: %w", err)
+	}
+	return RecordExposure(ctx, org, project, fact)
 }
 
 // Analyze is the in-process analysis client (campaign's scheduler / a cron composes it

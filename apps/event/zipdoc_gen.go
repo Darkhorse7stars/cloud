@@ -266,11 +266,50 @@ func init() {
 		Example: json.RawMessage(`{"limit":100}`),
 	})
 	zip.Describe("hanzo.ai/cloud/apps/event GET /v1/event/insights/health", zip.Doc{
-		Description: "Reports that the unified insights surface is serving. It reads no\ntenant data and consults no dependency, so it answers 200 unconditionally and needs\nno principal — liveness must be probe-able. The warehouse-connectivity probe is a\ndifferent question and lives at GET /v1/event/health.",
+		Description: "Reports storage readiness and data freshness for the unified\ninsights surface (or pure liveness when mode=live). It runs a bounded-timeout\nquery against the analytics Datastore to verify connectivity and inspect the\nnewest stored fact timestamp, returning 200 when ready and 503 when storage\nis unreachable. It reads no tenant-specific rows and requires no principal.",
 		Fields: map[string]string{
-			"insightsStatus.engine":  "Engine names the engine serving the surface: hanzo-analytics.",
-			"insightsStatus.ok":      "OK is always true — reaching this route is the liveness fact it reports.",
-			"insightsStatus.surface": "Surface is the path prefix this status covers: /v1/event/insights.",
+			"insightsHealthQuery.mode":      "Mode selects the probe semantics: \"live\" reports process liveness without\nquerying storage (always 200); empty or \"ready\" verifies Datastore\nconnectivity and data freshness (503 when storage is unreachable).",
+			"insightsStatus.engine":         "Engine names the engine serving the surface: hanzo-analytics.",
+			"insightsStatus.error":          "Error carries the human-readable failure or staleness reason when not OK.",
+			"insightsStatus.fresh":          "Fresh reports whether the latest stored fact is within the freshness\nthreshold (or the table is freshly empty).",
+			"insightsStatus.lag_seconds":    "LagSeconds is the elapsed seconds between now and LatestFactAt, present\nwhen the store answered the readiness query.",
+			"insightsStatus.latest_fact_at": "LatestFactAt is the RFC3339 UTC timestamp of the newest stored fact,\nomitted when the table is empty or unreachable.",
+			"insightsStatus.live":           "Live is always true — reaching this handler proves the process is serving.",
+			"insightsStatus.ok":             "OK is true when the requested check passed: always true for liveness, and\ntrue for readiness when storage is reachable and data is fresh (or empty).",
+			"insightsStatus.ready":          "Ready reports whether the underlying analytics Datastore answered the\nbounded readiness query. False on readiness checks yields HTTP 503.",
+			"insightsStatus.status":         "Status summarizes the surface state: \"ok\" when healthy and fresh,\n\"degraded\" when stale or storage is unreachable.",
+			"insightsStatus.surface":        "Surface is the path prefix this status covers: /v1/event/insights.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/event GET /v1/event/insights/livez", zip.Doc{
+		Description: "Reports pure process liveness for the unified insights surface.\nIt reads no tenant data and touches no dependency, so it answers 200\nunconditionally without a principal.",
+		Fields: map[string]string{
+			"insightsStatus.engine":         "Engine names the engine serving the surface: hanzo-analytics.",
+			"insightsStatus.error":          "Error carries the human-readable failure or staleness reason when not OK.",
+			"insightsStatus.fresh":          "Fresh reports whether the latest stored fact is within the freshness\nthreshold (or the table is freshly empty).",
+			"insightsStatus.lag_seconds":    "LagSeconds is the elapsed seconds between now and LatestFactAt, present\nwhen the store answered the readiness query.",
+			"insightsStatus.latest_fact_at": "LatestFactAt is the RFC3339 UTC timestamp of the newest stored fact,\nomitted when the table is empty or unreachable.",
+			"insightsStatus.live":           "Live is always true — reaching this handler proves the process is serving.",
+			"insightsStatus.ok":             "OK is true when the requested check passed: always true for liveness, and\ntrue for readiness when storage is reachable and data is fresh (or empty).",
+			"insightsStatus.ready":          "Ready reports whether the underlying analytics Datastore answered the\nbounded readiness query. False on readiness checks yields HTTP 503.",
+			"insightsStatus.status":         "Status summarizes the surface state: \"ok\" when healthy and fresh,\n\"degraded\" when stale or storage is unreachable.",
+			"insightsStatus.surface":        "Surface is the path prefix this status covers: /v1/event/insights.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/event GET /v1/event/insights/readyz", zip.Doc{
+		Description: "Reports storage readiness and data freshness for the unified\ninsights surface (or pure liveness when mode=live). It runs a bounded-timeout\nquery against the analytics Datastore to verify connectivity and inspect the\nnewest stored fact timestamp, returning 200 when ready and 503 when storage\nis unreachable. It reads no tenant-specific rows and requires no principal.",
+		Fields: map[string]string{
+			"insightsHealthQuery.mode":      "Mode selects the probe semantics: \"live\" reports process liveness without\nquerying storage (always 200); empty or \"ready\" verifies Datastore\nconnectivity and data freshness (503 when storage is unreachable).",
+			"insightsStatus.engine":         "Engine names the engine serving the surface: hanzo-analytics.",
+			"insightsStatus.error":          "Error carries the human-readable failure or staleness reason when not OK.",
+			"insightsStatus.fresh":          "Fresh reports whether the latest stored fact is within the freshness\nthreshold (or the table is freshly empty).",
+			"insightsStatus.lag_seconds":    "LagSeconds is the elapsed seconds between now and LatestFactAt, present\nwhen the store answered the readiness query.",
+			"insightsStatus.latest_fact_at": "LatestFactAt is the RFC3339 UTC timestamp of the newest stored fact,\nomitted when the table is empty or unreachable.",
+			"insightsStatus.live":           "Live is always true — reaching this handler proves the process is serving.",
+			"insightsStatus.ok":             "OK is true when the requested check passed: always true for liveness, and\ntrue for readiness when storage is reachable and data is fresh (or empty).",
+			"insightsStatus.ready":          "Ready reports whether the underlying analytics Datastore answered the\nbounded readiness query. False on readiness checks yields HTTP 503.",
+			"insightsStatus.status":         "Status summarizes the surface state: \"ok\" when healthy and fresh,\n\"degraded\" when stale or storage is unreachable.",
+			"insightsStatus.surface":        "Surface is the path prefix this status covers: /v1/event/insights.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/event GET /v1/event/overview", zip.Doc{

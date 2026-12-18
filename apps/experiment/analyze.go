@@ -9,7 +9,10 @@ package experiment
 
 import (
 	"math"
+	"slices"
 	"sort"
+
+	"hanzo.ai/cloud/apps/event"
 )
 
 // defaultAlpha is the two-tailed significance threshold (95% confidence).
@@ -41,12 +44,80 @@ type Outcome struct {
 // Winner (the significant treatment with the highest rate that beats control, else
 // "" when inconclusive). The Winner is advisory — decide takes an explicit choice.
 type Analysis struct {
-	Trial        string    `json:"experiment"`   // the experiment that was analysed
-	Metric       string    `json:"metric"`       // the event a conversion is counted from
-	Alpha        float64   `json:"alpha"`        // the two-tailed threshold significance was judged at
-	Outcomes     []Outcome `json:"results"`      // one row per declared arm, control first
-	Winner       string    `json:"winner"`       // ADVISORY: the significant, control-beating arm with the highest rate, else empty
-	ExposedTotal int       `json:"exposedTotal"` // subjects enrolled across every arm
+	Trial               string    `json:"experiment"`                    // the experiment that was analysed
+	Metric              string    `json:"metric"`                        // the event a conversion is counted from
+	Alpha               float64   `json:"alpha"`                         // the two-tailed threshold significance was judged at
+	Outcomes            []Outcome `json:"results"`                       // one row per declared arm, control first
+	Winner              string    `json:"winner"`                        // ADVISORY: the significant, control-beating arm with the highest rate, else empty
+	ExposedTotal        int       `json:"exposedTotal"`                  // subjects enrolled across every arm
+	PolicyVersions      []uint64  `json:"policyVersions,omitempty"`      // distinct policy versions represented by recorded immutable exposures
+	LegacyFallbackCount int       `json:"legacyFallbackCount,omitempty"` // subjects lacking an immutable exposure fact that fell back to live flag evaluation
+}
+
+// foldOutcomesWithExposures buckets per-subject analytics outcomes into
+// per-variant samples strictly from recorded immutable ExperimentExposure facts
+// (first exposure per subject wins, preserving cohort integrity across rollout
+// and targeting policy changes). Only subjects with no recorded exposure row
+// fall back to live flag evaluation (tracked in legacyFallback).
+func foldOutcomesWithExposures(
+	outcomes []MetricOutcome,
+	exposures []event.Fact[event.ExperimentExposure],
+	fallback func(subject string) (string, error),
+) (samples map[string]*sample, legacyFallback int, policyVersions []uint64) {
+	first := make(map[string]event.ExperimentExposure, len(exposures))
+	for _, f := range exposures {
+		subj := f.Data.SubjectID
+		if subj == "" {
+			subj = f.Subject
+		}
+		if subj == "" || f.Data.Variant == "" {
+			continue
+		}
+		if _, exists := first[subj]; !exists {
+			first[subj] = f.Data
+		}
+	}
+
+	samples = map[string]*sample{}
+	seenVersions := map[uint64]struct{}{}
+	for _, o := range outcomes {
+		if !o.Exposed {
+			continue
+		}
+		var variant string
+		if exp, ok := first[o.Subject]; ok {
+			variant = exp.Variant
+			if exp.PolicyVersion > 0 {
+				seenVersions[exp.PolicyVersion] = struct{}{}
+			}
+		} else if fallback != nil {
+			v, err := fallback(o.Subject)
+			if err != nil || v == "" {
+				continue
+			}
+			variant = v
+			legacyFallback++
+		} else {
+			continue
+		}
+		s := samples[variant]
+		if s == nil {
+			s = &sample{}
+			samples[variant] = s
+		}
+		s.exposed++
+		if o.Converted {
+			s.converted++
+		}
+	}
+	if len(seenVersions) > 0 {
+		policyVersions = make([]uint64, 0, len(seenVersions))
+		for v := range seenVersions {
+			policyVersions = append(policyVersions, v)
+		}
+		slices.Sort(policyVersions)
+	}
+	return samples, legacyFallback, policyVersions
 }
 
 // foldOutcomes buckets per-subject analytics outcomes into per-variant samples by

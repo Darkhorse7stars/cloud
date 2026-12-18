@@ -8,6 +8,11 @@
 package event
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -94,4 +99,147 @@ func TestToCapture_MapsCoreFields(t *testing.T) {
 		cap.Library != "insights-go" || cap.LibraryVer != "1.2.3" || cap.Product != "console" {
 		t.Fatalf("core PostHog-wire mapping regressed: %+v", cap)
 	}
+}
+
+// TestInsightsHealthSeparatesLivenessReadinessAndFreshness proves that
+// /v1/event/insights separates pure process liveness (/livez, ?mode=live) from
+// storage readiness and data freshness (/health, /readyz):
+//   - liveness returns 200 even while Datastore is unreachable;
+//   - healthy fresh Datastore returns 200 with ok=true, ready=true, fresh=true, lag_seconds;
+//   - freshly empty table returns 200 with ok=true, ready=true, fresh=true (graceful empty);
+//   - stale data (lag > threshold) returns ready=true, fresh=false, ok=false, status=degraded;
+//   - Datastore query failure or disconnect returns 503 with ready=false, fresh=false, error.
+func TestInsightsHealthSeparatesLivenessReadinessAndFreshness(t *testing.T) {
+	origReady := warehouseReady
+	origQuery := warehouseQuery
+	origNow := insightsNow
+	origThresh := insightsFreshnessThreshold
+	t.Cleanup(func() {
+		warehouseReady = origReady
+		warehouseQuery = origQuery
+		insightsNow = origNow
+		insightsFreshnessThreshold = origThresh
+	})
+
+	fixedNow := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
+	insightsNow = func() time.Time { return fixedNow }
+	insightsFreshnessThreshold = 10 * time.Minute
+
+	app := mountApp(t)
+
+	decode := func(t *testing.T, body []byte) insightsStatus {
+		t.Helper()
+		var st insightsStatus
+		if err := json.Unmarshal(body, &st); err != nil {
+			t.Fatalf("decode insightsStatus: %v (%s)", err, body)
+		}
+		return st
+	}
+
+	t.Run("liveness_200_while_datastore_down", func(t *testing.T) {
+		warehouseReady = func() bool { return false }
+		for _, p := range []string{"/v1/event/insights/livez", "/v1/event/insights/health?mode=live"} {
+			code, body := do(t, app, http.MethodGet, p, "", "")
+			if code != http.StatusOK {
+				t.Fatalf("GET %s = %d (%s), want 200", p, code, body)
+			}
+			st := decode(t, body)
+			if !st.OK || !st.Live || st.Engine != "hanzo-analytics" {
+				t.Fatalf("GET %s unexpected body: %+v", p, st)
+			}
+		}
+	})
+
+	t.Run("healthy_fresh_store_returns_200", func(t *testing.T) {
+		var sawDeadline bool
+		warehouseReady = func() bool { return true }
+		warehouseQuery = func(ctx context.Context, query string, args ...any) ([]map[string]any, error) {
+			_, sawDeadline = ctx.Deadline()
+			return []map[string]any{{
+				"total":          uint64(42),
+				"latest_fact_at": fixedNow.Add(-30 * time.Second),
+			}}, nil
+		}
+		for _, p := range []string{"/v1/event/insights/health", "/v1/event/insights/readyz"} {
+			code, body := do(t, app, http.MethodGet, p, "", "")
+			if code != http.StatusOK {
+				t.Fatalf("GET %s = %d (%s), want 200", p, code, body)
+			}
+			st := decode(t, body)
+			if !sawDeadline {
+				t.Fatalf("GET %s did not apply a bounded context timeout to Datastore query", p)
+			}
+			if !st.OK || !st.Live || !st.Ready || !st.Fresh || st.Status != "ok" || st.Engine != "hanzo-analytics" {
+				t.Fatalf("GET %s unexpected healthy status: %+v", p, st)
+			}
+			if st.LatestFactAt != "2026-06-15T11:59:30Z" || st.LagSeconds == nil || *st.LagSeconds != 30 {
+				t.Fatalf("GET %s unexpected freshness metadata: %+v", p, st)
+			}
+			if st.Error != "" {
+				t.Fatalf("GET %s unexpected error field: %q", p, st.Error)
+			}
+		}
+	})
+
+	t.Run("freshly_empty_table_returns_200_ready_and_fresh", func(t *testing.T) {
+		warehouseReady = func() bool { return true }
+		warehouseQuery = func(_ context.Context, _ string, _ ...any) ([]map[string]any, error) {
+			return []map[string]any{{
+				"total":          uint64(0),
+				"latest_fact_at": time.Unix(0, 0).UTC(),
+			}}, nil
+		}
+		code, body := do(t, app, http.MethodGet, "/v1/event/insights/health", "", "")
+		if code != http.StatusOK {
+			t.Fatalf("empty table = %d (%s), want 200", code, body)
+		}
+		st := decode(t, body)
+		if !st.OK || !st.Live || !st.Ready || !st.Fresh || st.Status != "ok" || st.LatestFactAt != "" {
+			t.Fatalf("empty table unexpected status: %+v", st)
+		}
+	})
+
+	t.Run("stale_data_flags_degraded_and_not_fresh", func(t *testing.T) {
+		warehouseReady = func() bool { return true }
+		warehouseQuery = func(_ context.Context, _ string, _ ...any) ([]map[string]any, error) {
+			return []map[string]any{{
+				"total":          uint64(100),
+				"latest_fact_at": fixedNow.Add(-45 * time.Minute),
+			}}, nil
+		}
+		code, body := do(t, app, http.MethodGet, "/v1/event/insights/health", "", "")
+		if code != http.StatusOK {
+			t.Fatalf("stale store = %d (%s), want 200 (reachable store, degraded freshness)", code, body)
+		}
+		st := decode(t, body)
+		if st.OK || !st.Live || !st.Ready || st.Fresh || st.Status != "degraded" {
+			t.Fatalf("stale store must report ready=true, fresh=false, ok=false, status=degraded; got %+v", st)
+		}
+		if st.LagSeconds == nil || *st.LagSeconds != 2700 {
+			t.Fatalf("stale lag_seconds = %v, want 2700", st.LagSeconds)
+		}
+		if !strings.Contains(st.Error, "stale") {
+			t.Fatalf("stale error should explain staleness, got %q", st.Error)
+		}
+	})
+
+	t.Run("datastore_query_failure_returns_503", func(t *testing.T) {
+		warehouseReady = func() bool { return true }
+		warehouseQuery = func(_ context.Context, _ string, _ ...any) ([]map[string]any, error) {
+			return nil, errors.New("dial tcp datastore:9000: connection refused")
+		}
+		for _, p := range []string{"/v1/event/insights/health", "/v1/event/insights/readyz"} {
+			code, body := do(t, app, http.MethodGet, p, "", "")
+			if code != http.StatusServiceUnavailable {
+				t.Fatalf("GET %s on query error = %d (%s), want 503", p, code, body)
+			}
+			st := decode(t, body)
+			if st.OK || !st.Live || st.Ready || st.Fresh || st.Status != "degraded" {
+				t.Fatalf("GET %s on query error unexpected status: %+v", p, st)
+			}
+			if !strings.Contains(st.Error, "connection refused") {
+				t.Fatalf("GET %s error must surface underlying cause, got %q", p, st.Error)
+			}
+		}
+	})
 }

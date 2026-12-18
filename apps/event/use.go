@@ -234,7 +234,9 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	// endpoint, so this group registers no endpoint of its own. Flags live at
 	// /v1/flag.
 	ig := app.Group("/v1/event/insights")
-	ig.Get("/health", o.insightsHealth)
+	ig.Get("/health", o.insightsHealth, zip.WithStatus(http.StatusOK, http.StatusServiceUnavailable))
+	ig.Get("/livez", o.insightsLivez, zip.WithStatus(http.StatusOK))
+	ig.Get("/readyz", o.insightsHealth, zip.WithStatus(http.StatusOK, http.StatusServiceUnavailable))
 	ig.Get("/events", o.insightsEvents)
 
 	// One person's history, visits and recordings, for the platform operator

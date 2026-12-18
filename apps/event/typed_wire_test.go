@@ -350,22 +350,39 @@ func TestLimitClampsAreUnchanged(t *testing.T) {
 	}
 }
 
-// TestInsightsHealthIsUnconditional pins the one typed op that needs no principal:
-// liveness must be probe-able, so it answers 200 with the same three fields it always
-// did, whether or not a bearer was presented.
+// TestInsightsHealthIsUnconditional pins that liveness (/livez and /health?mode=live)
+// answers 200 unconditionally without a principal even when storage is disconnected,
+// while readiness (/health and /readyz) requires no principal and honestly returns 503
+// with its structured status body when storage is unavailable.
 func TestInsightsHealthIsUnconditional(t *testing.T) {
 	app := mountApp(t)
 	for _, user := range []string{"", "user-dave"} {
-		code, body := do(t, app, http.MethodGet, "/v1/event/insights/health", user, "")
-		if code != http.StatusOK {
-			t.Fatalf("GET /v1/event/insights/health (user=%q) = %d (%s), want 200", user, code, body)
+		for _, livePath := range []string{"/v1/event/insights/livez", "/v1/event/insights/health?mode=live"} {
+			code, body := do(t, app, http.MethodGet, livePath, user, "")
+			if code != http.StatusOK {
+				t.Fatalf("GET %s (user=%q) = %d (%s), want 200", livePath, user, code, body)
+			}
+			var got map[string]any
+			if err := json.Unmarshal(body, &got); err != nil {
+				t.Fatalf("live json: %v (%s)", err, body)
+			}
+			if got["ok"] != true || got["live"] != true || got["engine"] != "hanzo-analytics" || got["surface"] != "/v1/event/insights" {
+				t.Errorf("GET %s = %v, want {ok:true, live:true, engine:hanzo-analytics, surface:/v1/event/insights}", livePath, got)
+			}
 		}
-		var got map[string]any
-		if err := json.Unmarshal(body, &got); err != nil {
-			t.Fatalf("health json: %v (%s)", err, body)
-		}
-		if got["ok"] != true || got["engine"] != "hanzo-analytics" || got["surface"] != "/v1/event/insights" {
-			t.Errorf("GET /v1/event/insights/health = %v, want {ok:true, engine:hanzo-analytics, surface:/v1/event/insights}", got)
+		for _, readyPath := range []string{"/v1/event/insights/health", "/v1/event/insights/readyz"} {
+			code, body := do(t, app, http.MethodGet, readyPath, user, "")
+			if code != http.StatusServiceUnavailable {
+				t.Fatalf("GET %s (user=%q, warehouse down) = %d (%s), want 503", readyPath, user, code, body)
+			}
+			var got map[string]any
+			if err := json.Unmarshal(body, &got); err != nil {
+				t.Fatalf("ready json: %v (%s)", err, body)
+			}
+			if got["ok"] != false || got["live"] != true || got["ready"] != false || got["fresh"] != false ||
+				got["engine"] != "hanzo-analytics" || got["surface"] != "/v1/event/insights" {
+				t.Errorf("GET %s (warehouse down) = %v", readyPath, got)
+			}
 		}
 	}
 }
