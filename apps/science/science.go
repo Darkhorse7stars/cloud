@@ -394,13 +394,18 @@ func (o ops) putStudy(ctx context.Context, in *studyIn) (*Study, error) {
 			"mode %q requires a non-empty pre-registered question/hypothesis", in.Mode)
 	}
 
-	// Validate planned runs: distinct studyId != benchmarkId, valid slugs, no duplicate runId.
-	seenRun := map[string]bool{}
+	// Validate planned runs: distinct studyId != benchmarkId, valid slugs.
+	// Identical duplicate entries (e.g. from a retry) are deduplicated idempotently;
+	// conflicting benchmark/candidate definitions under the same runId are rejected 422.
+	seenRun := map[string]PlannedRun{}
 	cleanedPlanned := make([]PlannedRun, 0, len(in.ExpectedRuns))
 	for _, pr := range in.ExpectedRuns {
 		rid := strings.TrimSpace(pr.RunID)
 		bid := strings.TrimSpace(pr.BenchmarkID)
 		cid := strings.TrimSpace(pr.CandidateID)
+		am := strings.TrimSpace(pr.AgentModel)
+		ah := strings.TrimSpace(pr.AgentHarness)
+		eg := strings.TrimSpace(pr.ExperimentGroup)
 		if !slugRE.MatchString(rid) || !slugRE.MatchString(bid) {
 			return nil, zip.Errorf(http.StatusUnprocessableEntity, "planned run requires valid runId and benchmarkId slugs")
 		}
@@ -408,11 +413,22 @@ func (o ops) putStudy(ctx context.Context, in *studyIn) (*Study, error) {
 			return nil, zip.Errorf(http.StatusUnprocessableEntity,
 				"planned run benchmarkId %q must be distinct from study id %q", bid, id)
 		}
-		if seenRun[rid] {
-			return nil, zip.Errorf(http.StatusUnprocessableEntity, "duplicate planned runId %q", rid)
+		norm := PlannedRun{
+			RunID:           rid,
+			BenchmarkID:     bid,
+			CandidateID:     cid,
+			AgentModel:      am,
+			AgentHarness:    ah,
+			ExperimentGroup: eg,
 		}
-		seenRun[rid] = true
-		cleanedPlanned = append(cleanedPlanned, PlannedRun{RunID: rid, BenchmarkID: bid, CandidateID: cid})
+		if prev, dup := seenRun[rid]; dup {
+			if prev == norm {
+				continue
+			}
+			return nil, zip.Errorf(http.StatusUnprocessableEntity, "conflicting duplicate planned runId %q", rid)
+		}
+		seenRun[rid] = norm
+		cleanedPlanned = append(cleanedPlanned, norm)
 	}
 
 	st, err := storeFor(o.s, org, project)
@@ -669,6 +685,14 @@ type operationFilter struct {
 	BenchmarkID string `json:"benchmarkId"`
 	// CandidateID narrows to operations linked to one candidate digest.
 	CandidateID string `json:"candidateId"`
+	// AgentModel narrows to operations executed by one agent model.
+	AgentModel string `json:"agentModel"`
+	// AgentHarness narrows to operations executed by one agent harness.
+	AgentHarness string `json:"agentHarness"`
+	// MCPClient narrows to operations submitted via one MCP client.
+	MCPClient string `json:"mcpClient"`
+	// ExperimentGroup narrows to operations belonging to one experiment group.
+	ExperimentGroup string `json:"experimentGroup"`
 	// Kind narrows to one composable stage (design..publish).
 	Kind OperationKind `json:"kind"`
 	// Status narrows to one execution status (including failed and partial).
@@ -705,12 +729,16 @@ func (o ops) recordOperation(ctx context.Context, in *operationIn) (*Operation, 
 			"surface %q is not a valid backing API for operation %q (allowed: %v)", surface, in.Kind, operationSurfaces[in.Kind])
 	}
 	ref := RunRef{
-		RunID:       strings.TrimSpace(in.Ref.RunID),
-		StudyID:     strings.TrimSpace(in.Ref.StudyID),
-		BenchmarkID: strings.TrimSpace(in.Ref.BenchmarkID),
-		CandidateID: strings.TrimSpace(in.Ref.CandidateID),
-		ItemID:      strings.TrimSpace(in.Ref.ItemID),
-		TraceID:     strings.TrimSpace(in.Ref.TraceID),
+		RunID:           strings.TrimSpace(in.Ref.RunID),
+		StudyID:         strings.TrimSpace(in.Ref.StudyID),
+		BenchmarkID:     strings.TrimSpace(in.Ref.BenchmarkID),
+		CandidateID:     strings.TrimSpace(in.Ref.CandidateID),
+		ItemID:          strings.TrimSpace(in.Ref.ItemID),
+		TraceID:         strings.TrimSpace(in.Ref.TraceID),
+		AgentModel:      strings.TrimSpace(in.Ref.AgentModel),
+		AgentHarness:    strings.TrimSpace(in.Ref.AgentHarness),
+		MCPClient:       strings.TrimSpace(in.Ref.MCPClient),
+		ExperimentGroup: strings.TrimSpace(in.Ref.ExperimentGroup),
 	}
 	if err := ref.Validate(); err != nil {
 		return nil, zip.Errorf(http.StatusUnprocessableEntity, "%s", err.Error())
@@ -801,14 +829,18 @@ func (o ops) listOperations(ctx context.Context, in *operationFilter) (*operatio
 		return nil, err
 	}
 	list, err := st.listOperations(ctx, opQuery{
-		project:     project,
-		programID:   strings.TrimSpace(in.ProgramID),
-		runID:       strings.TrimSpace(in.RunID),
-		studyID:     strings.TrimSpace(in.StudyID),
-		benchmarkID: strings.TrimSpace(in.BenchmarkID),
-		candidateID: strings.TrimSpace(in.CandidateID),
-		kind:        in.Kind,
-		status:      in.Status,
+		project:         project,
+		programID:       strings.TrimSpace(in.ProgramID),
+		runID:           strings.TrimSpace(in.RunID),
+		studyID:         strings.TrimSpace(in.StudyID),
+		benchmarkID:     strings.TrimSpace(in.BenchmarkID),
+		candidateID:     strings.TrimSpace(in.CandidateID),
+		agentModel:      strings.TrimSpace(in.AgentModel),
+		agentHarness:    strings.TrimSpace(in.AgentHarness),
+		mcpClient:       strings.TrimSpace(in.MCPClient),
+		experimentGroup: strings.TrimSpace(in.ExperimentGroup),
+		kind:            in.Kind,
+		status:          in.Status,
 	})
 	if err != nil {
 		return nil, err

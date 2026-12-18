@@ -60,6 +60,8 @@ func (in runsIn) query() (listQuery, error) {
 		filter: runFilter{
 			Project: in.Project, IDs: items(in.ID), Key: in.Key, Benchmarks: items(in.Benchmark),
 			System: in.System, Study: in.Study, Completion: in.Completion, Since: in.Since, Until: in.Until,
+			AgentModels: items(in.AgentModel), AgentHarnesses: items(in.AgentHarness),
+			MCPClient: strings.TrimSpace(in.MCPClient), ExperimentGroup: strings.TrimSpace(in.ExperimentGroup),
 		},
 		categories: items(in.Category),
 		metrics:    items(in.Metric),
@@ -232,6 +234,14 @@ type RunSummary struct {
 	Baseline bool `json:"baseline"`
 	// Study is the study the run belongs to, when it belongs to one.
 	Study string `json:"study"`
+	// AgentModel is the AI model that executed or authored this run, when stated.
+	AgentModel string `json:"agent_model,omitempty"`
+	// AgentHarness is the agent harness that drove this run, when stated.
+	AgentHarness string `json:"agent_harness,omitempty"`
+	// MCPClient is the MCP client that submitted this run, when stated.
+	MCPClient string `json:"mcp_client,omitempty"`
+	// ExperimentGroup ties head-to-head agent runs together, when stated.
+	ExperimentGroup string `json:"experiment_group,omitempty"`
 	// Commit is the commit the harness was frozen at.
 	Commit string `json:"commit"`
 	// Questions is how many questions the run set out to answer. Null means the
@@ -289,7 +299,9 @@ func summarize(r Run) RunSummary {
 	}
 	return RunSummary{
 		Project: r.Project, ID: r.ID, Benchmark: r.Benchmark, Split: r.Split, System: r.System,
-		Version: r.Version, Baseline: r.Baseline, Study: r.Study, Commit: r.Commit,
+		Version: r.Version, Baseline: r.Baseline, Study: r.Study,
+		AgentModel: r.AgentModel, AgentHarness: r.AgentHarness, MCPClient: r.MCPClient, ExperimentGroup: r.ExperimentGroup,
+		Commit: r.Commit,
 		Questions: r.Questions, Answered: r.Answered, Ended: r.Ended, Completion: r.Completion,
 		Measures: ms, Notes: r.Notes, Revision: r.Revision, Canonical: r.Canonical, Visibility: r.Visibility,
 	}

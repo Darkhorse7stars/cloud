@@ -82,9 +82,14 @@ var researchDDL = []string{
   meta         String,
   git_sha      String,
   git_branch   LowCardinality(String),
-  git_dirty    UInt8,
-  lib_versions String,
-  ts           DateTime64(3, 'UTC')
+  git_dirty        UInt8,
+  lib_versions     String,
+  agent_model      LowCardinality(String),
+  agent_harness    LowCardinality(String),
+  mcp_client       LowCardinality(String),
+  experiment_group LowCardinality(String),
+  duration_ms      Int64,
+  ts               DateTime64(3, 'UTC')
 ) ENGINE = ReplacingMergeTree(ts)
 PARTITION BY kind
 ORDER BY (org, project, id, content_hash)`,
@@ -160,12 +165,32 @@ ORDER BY (org, sha256)`,
   completion     LowCardinality(String),
   started        String,
   ended          String,
-  ` + "`by`" + `      String,
-  visibility     LowCardinality(String),
-  ts             DateTime64(3, 'UTC')
+  ` + "`by`" + `          String,
+  agent_model      LowCardinality(String),
+  agent_harness    LowCardinality(String),
+  mcp_client       LowCardinality(String),
+  experiment_group LowCardinality(String),
+  cost_usd         Float64,
+  duration_ms      Int64,
+  visibility       LowCardinality(String),
+  ts               DateTime64(3, 'UTC')
 ) ENGINE = ReplacingMergeTree(ts)
 PARTITION BY benchmark
 ORDER BY (org, project, id, content_hash)`,
+
+	// Idempotent schema evolution for existing warehouse tables created before
+	// cross-agent provenance columns were introduced.
+	`ALTER TABLE ` + researchExperimentTable + ` ADD COLUMN IF NOT EXISTS agent_model LowCardinality(String) DEFAULT ''`,
+	`ALTER TABLE ` + researchExperimentTable + ` ADD COLUMN IF NOT EXISTS agent_harness LowCardinality(String) DEFAULT ''`,
+	`ALTER TABLE ` + researchExperimentTable + ` ADD COLUMN IF NOT EXISTS mcp_client LowCardinality(String) DEFAULT ''`,
+	`ALTER TABLE ` + researchExperimentTable + ` ADD COLUMN IF NOT EXISTS experiment_group LowCardinality(String) DEFAULT ''`,
+	`ALTER TABLE ` + researchExperimentTable + ` ADD COLUMN IF NOT EXISTS duration_ms Int64 DEFAULT 0`,
+	`ALTER TABLE ` + researchRunTable + ` ADD COLUMN IF NOT EXISTS agent_model LowCardinality(String) DEFAULT ''`,
+	`ALTER TABLE ` + researchRunTable + ` ADD COLUMN IF NOT EXISTS agent_harness LowCardinality(String) DEFAULT ''`,
+	`ALTER TABLE ` + researchRunTable + ` ADD COLUMN IF NOT EXISTS mcp_client LowCardinality(String) DEFAULT ''`,
+	`ALTER TABLE ` + researchRunTable + ` ADD COLUMN IF NOT EXISTS experiment_group LowCardinality(String) DEFAULT ''`,
+	`ALTER TABLE ` + researchRunTable + ` ADD COLUMN IF NOT EXISTS cost_usd Float64 DEFAULT 0`,
+	`ALTER TABLE ` + researchRunTable + ` ADD COLUMN IF NOT EXISTS duration_ms Int64 DEFAULT 0`,
 }
 
 func (w *warehouse) ensure(ctx context.Context) error {
@@ -189,8 +214,9 @@ func (w *warehouse) ensure(ctx context.Context) error {
 const researchExperimentInsert = `INSERT INTO ` + researchExperimentTable + ` (
   org, project, id, content_hash, revision, status, visibility, trainable, publishable,
   kind, subject, task, metric, value, n, n_total, cost_usd, meta,
-  git_sha, git_branch, git_dirty, lib_versions, ts
-) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+  git_sha, git_branch, git_dirty, lib_versions,
+  agent_model, agent_harness, mcp_client, experiment_group, duration_ms, ts
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 
 const researchAttemptInsert = `INSERT INTO ` + researchAttemptTable + ` (
   org, project, benchmark, item, model, content_hash, revision, status,
@@ -219,7 +245,8 @@ func (w *warehouse) rollUp(ctx context.Context, org, project string, exps []Expe
 		if err := datastore.Exec(ctx, researchExperimentInsert,
 			org, project, e.ID, hashExp(e), revisionOf(e.Revision), runStatus(e.Status), "private", uint8(0), uint8(0),
 			e.Kind, e.Subject, e.Task, e.Metric, e.Value, uint32(nonNeg(e.N)), uint32(nonNeg(e.NTotal)),
-			e.CostUSD, jsonObj(e.Meta), e.GitSHA, e.GitBranch, boolBit(e.GitDirty), jsonObj(e.LibVersions), ets); err != nil {
+			e.CostUSD, jsonObj(e.Meta), e.GitSHA, e.GitBranch, boolBit(e.GitDirty), jsonObj(e.LibVersions),
+			e.AgentModel, e.AgentHarness, e.MCPClient, e.ExperimentGroup, e.DurationMS, ets); err != nil {
 			return fmt.Errorf("research experiment roll-up: %w", err)
 		}
 	}
@@ -280,8 +307,10 @@ const researchRunInsert = `INSERT INTO ` + researchRunTable + ` (
   org, project, id, content_hash, revision, benchmark, split, ` + "`system`" + `, version, baseline,
   study, embedder, reader, k, temperature, max_tokens, prompt, prompt_digest,
   dataset_digest, store_digest, facts_digest, ` + "`commit`" + `, questions, answered, completion,
-  started, ended, ` + "`by`" + `, visibility, ts
-) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+  started, ended, ` + "`by`" + `,
+  agent_model, agent_harness, mcp_client, experiment_group, cost_usd, duration_ms,
+  visibility, ts
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 
 // rollUpRuns mirrors recorded executions into the warehouse. Fail-soft on the same
 // terms as every other roll-up here: the per-org SQLite is the source of truth and a
@@ -312,7 +341,9 @@ func (w *warehouse) rollUpRuns(ctx context.Context, org, project string, runs []
 			r.Prompt, r.PromptDigest, r.DatasetDigest, r.StoreDigest, r.FactsDigest, r.Commit,
 			int32(orUnknown(r.Questions)), int32(orUnknown(r.Answered)),
 			completionOf(r.Questions, r.Answered, r.Ended),
-			r.When, r.Ended, r.By, "private", obs); err != nil {
+			r.When, r.Ended, r.By,
+			r.AgentModel, r.AgentHarness, r.MCPClient, r.ExperimentGroup, orZero(r.CostUSD), orZeroInt64(r.DurationMS),
+			"private", obs); err != nil {
 			return fmt.Errorf("research run roll-up: %w", err)
 		}
 	}
@@ -334,6 +365,13 @@ func orUnknown(v *int) int {
 // -1 are both real temperatures — so the honest projection is 0 with the caveat that
 // this column cannot express absence; the transactional record can, and does.
 func orZero(v *float64) float64 {
+	if v == nil {
+		return 0
+	}
+	return *v
+}
+
+func orZeroInt64(v *int64) int64 {
 	if v == nil {
 		return 0
 	}
