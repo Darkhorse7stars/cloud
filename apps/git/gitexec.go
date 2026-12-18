@@ -211,12 +211,13 @@ func baseGitEnv() []string {
 		"GIT_TERMINAL_PROMPT=0",
 		"GIT_NO_REPLACE_OBJECTS=1",
 		"LC_ALL=C",
-		"GIT_CONFIG_COUNT=5",
+		"GIT_CONFIG_COUNT=6",
 		"GIT_CONFIG_KEY_0=pack.windowMemory", "GIT_CONFIG_VALUE_0=64m",
 		"GIT_CONFIG_KEY_1=pack.threads", "GIT_CONFIG_VALUE_1=2",
 		"GIT_CONFIG_KEY_2=core.packedGitLimit", "GIT_CONFIG_VALUE_2=256m",
 		"GIT_CONFIG_KEY_3=core.packedGitWindowSize", "GIT_CONFIG_VALUE_3=32m",
 		"GIT_CONFIG_KEY_4=pack.deltaCacheSize", "GIT_CONFIG_VALUE_4=64m",
+		"GIT_CONFIG_KEY_5=core.deltaBaseCacheLimit", "GIT_CONFIG_VALUE_5=16m",
 	}
 }
 

@@ -75,7 +75,7 @@ func harness(t *testing.T, open sqltest.Open, h *script) *Loop {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Loop{Core: core, Store: func(string) (*Store, error) { return st, nil }}
+	return &Loop{Core: func() (*dev.Core, error) { return core, nil }, Store: func(string) (*Store, error) { return st, nil }}
 }
 
 // A turn asks the model, does what it asks in a cell leased on first need, tells the

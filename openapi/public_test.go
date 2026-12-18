@@ -154,3 +154,29 @@ func TestTheAgentEndpointIsTheFleetsAndNoApps(t *testing.T) {
 		t.Fatalf("the MCP endpoint is projected bare: summary=%q body=%v public=%v", op.Summary, op.RequestBody != nil, op.Public)
 	}
 }
+
+// scan reads $ref names off compact JSON bytes, and only where a $ref key holds a
+// string: prose that mentions one carries escaped quotes and is not a reference.
+func TestScanReadsRefsFromBytes(t *testing.T) {
+	raw := []byte(`{"a":{"$ref":"#/components/schemas/One"},` +
+		`"b":[{"$ref":"#/components/schemas/Two"},{"$ref":"https://elsewhere/x"}],` +
+		`"c":"see \"$ref\":\"#/components/schemas/Prose\" in the docs",` +
+		`"d":{"$ref":{"not":"a string"}},` +
+		`"e":{"$ref":"#/components/schemas/Escaped"}}`)
+	need := map[string]bool{}
+	if err := scan(raw, need); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"One": true, "Two": true, "Escaped": true}
+	if len(need) != len(want) {
+		t.Fatalf("got %v, want %v", need, want)
+	}
+	for n := range want {
+		if !need[n] {
+			t.Fatalf("missing %q in %v", n, need)
+		}
+	}
+	if err := scan([]byte(`{"$ref":"#/components/schemas/Cut`), map[string]bool{}); err == nil {
+		t.Fatal("an unterminated $ref must be refused")
+	}
+}

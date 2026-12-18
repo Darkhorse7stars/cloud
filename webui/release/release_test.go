@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,25 +18,37 @@ import (
 	"hanzo.ai/cloud/apps/sites"
 )
 
-// ---- the in-memory bundle ----
+// ---- the on-disk bundle ----
 
-func bundleOf(files map[string]string) *bundle {
-	m := memFS{}
+// bundleOf writes files into a directory and returns the bundle over it, the way
+// a mount leaves one.
+func bundleOf(t testing.TB, files map[string]string) *bundle {
+	t.Helper()
+	dir := t.TempDir()
 	var total int64
 	for name, body := range files {
-		m[name] = &memFile{name: name, data: []byte(body), mod: time.Unix(1700000000, 0).UTC()}
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, time.Unix(1700000000, 0), time.Unix(1700000000, 0)); err != nil {
+			t.Fatal(err)
+		}
 		total += int64(len(body))
 	}
 	return &bundle{prefix: "hanzo/.releases/hanzo-console/rel_" + "0123456789abcdef0123456789abcdef",
-		files: len(m), bytes: total, fsys: m}
+		files: len(files), bytes: total, dir: dir, fsys: dirFS(dir)}
 }
 
-// TestMemFSServesWhatWasLoaded: the properties the console handler relies on —
+// TestDirFSServesWhatWasLoaded: the properties the console handler relies on —
 // exact bytes, a real FileInfo, a miss that is fs.ErrNotExist (so the handler
 // falls back to the SPA shell rather than erroring), and no synthesized
 // directories (a directory request is not a file and must fall through).
-func TestMemFSServesWhatWasLoaded(t *testing.T) {
-	m := bundleOf(map[string]string{
+func TestDirFSServesWhatWasLoaded(t *testing.T) {
+	m := bundleOf(t, map[string]string{
 		"index.html":                            "<html>shell</html>",
 		"_next/static/css/bdec3a94ead6ad5f.css": "body{margin:0}",
 	}).fsys
@@ -55,8 +69,8 @@ func TestMemFSServesWhatWasLoaded(t *testing.T) {
 	if info.IsDir() || info.Size() != 14 || info.Name() != "bdec3a94ead6ad5f.css" {
 		t.Errorf("Stat = %q %d dir=%v, want the file's own identity", info.Name(), info.Size(), info.IsDir())
 	}
-	if info.ModTime().IsZero() {
-		t.Error("ModTime is zero — a conditional GET would have nothing to answer against")
+	if !info.ModTime().Equal(time.Unix(1700000000, 0)) {
+		t.Errorf("ModTime = %v, want the stored object's own time", info.ModTime())
 	}
 
 	if _, err := m.Open("nope.js"); !errors.Is(err, fs.ErrNotExist) {
@@ -65,13 +79,18 @@ func TestMemFSServesWhatWasLoaded(t *testing.T) {
 	if _, err := m.Open("_next/static"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Open(directory) = %v, want fs.ErrNotExist — a directory is not an asset", err)
 	}
+	for _, bad := range []string{".", "../index.html", "/index.html", `_next\static\css\x.css`, "c:index.html"} {
+		if _, err := m.Open(bad); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Open(%q) = %v, want fs.ErrNotExist — nothing outside the release is nameable", bad, err)
+		}
+	}
 }
 
-// TestMemFileSeeks: http.ServeContent needs a ReadSeeker to answer a range
+// TestDirFileSeeks: http.ServeContent needs a ReadSeeker to answer a range
 // request without the handler buffering the body. Prove a range actually works
 // through the stdlib, not just that the method exists.
-func TestMemFileSeeks(t *testing.T) {
-	m := bundleOf(map[string]string{"index.html": "0123456789"}).fsys
+func TestDirFileSeeks(t *testing.T) {
+	m := bundleOf(t, map[string]string{"index.html": "0123456789"}).fsys
 	f, err := m.Open("index.html")
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -100,7 +119,7 @@ func TestMemFileSeeks(t *testing.T) {
 // mounted.
 func TestSourceOpenReadsTheMountedRelease(t *testing.T) {
 	s := &Source{}
-	s.cur.Store(bundleOf(map[string]string{"index.html": "A"}))
+	s.cur.Store(bundleOf(t, map[string]string{"index.html": "A"}))
 
 	f, err := s.Open("index.html")
 	if err != nil {
@@ -118,7 +137,7 @@ func TestSourceOpenReadsTheMountedRelease(t *testing.T) {
 
 func TestSourceSwapIsAtomic(t *testing.T) {
 	s := &Source{}
-	s.cur.Store(bundleOf(map[string]string{"index.html": "A", "a.js": "//a"}))
+	s.cur.Store(bundleOf(t, map[string]string{"index.html": "A", "a.js": "//a"}))
 
 	read := func(name string) string {
 		f, err := s.Open(name)
@@ -133,7 +152,7 @@ func TestSourceSwapIsAtomic(t *testing.T) {
 		t.Fatal("the first release did not mount")
 	}
 
-	s.cur.Store(bundleOf(map[string]string{"index.html": "B", "b.js": "//b"}))
+	s.cur.Store(bundleOf(t, map[string]string{"index.html": "B", "b.js": "//b"}))
 
 	if got := read("index.html"); got != "B" {
 		t.Errorf("index.html after the swap = %q, want the new release", got)
@@ -254,7 +273,7 @@ func TestStaleIsWhatTheResolverSaidMinusWhatMounted(t *testing.T) {
 	}
 
 	// Mounted and current.
-	b := bundleOf(map[string]string{"index.html": "A"})
+	b := bundleOf(t, map[string]string{"index.html": "A"})
 	s.cur.Store(b)
 	cur := b.prefix
 	s.want.Store(&cur)
@@ -277,7 +296,7 @@ func TestStaleIsWhatTheResolverSaidMinusWhatMounted(t *testing.T) {
 	}
 
 	// It catches up.
-	nb := bundleOf(map[string]string{"index.html": "B"})
+	nb := bundleOf(t, map[string]string{"index.html": "B"})
 	nb.prefix = next
 	s.cur.Store(nb)
 	if s.Stale() {
@@ -290,7 +309,7 @@ func TestStaleIsWhatTheResolverSaidMinusWhatMounted(t *testing.T) {
 // dereference a logger it never had. Open must stay usable either way.
 func TestEnsureIsSkippedWhenNothingIsConfigured(t *testing.T) {
 	s := &Source{}
-	s.cur.Store(bundleOf(map[string]string{"index.html": "A"}))
+	s.cur.Store(bundleOf(t, map[string]string{"index.html": "A"}))
 
 	f, err := s.Open("index.html")
 	if err != nil {
@@ -307,7 +326,7 @@ func TestEnsureIsSkippedWhenNothingIsConfigured(t *testing.T) {
 // and must be one question, not thirty-one.
 func TestEnsureCoalescesWithinTheFreshnessWindow(t *testing.T) {
 	s := &Source{}
-	s.cur.Store(bundleOf(map[string]string{"index.html": "A"}))
+	s.cur.Store(bundleOf(t, map[string]string{"index.html": "A"}))
 	// Configured enough to pass the guard, and just-checked so no resolve is due.
 	s.cfg.Slug = "hanzo-console"
 	s.log = luxlog.New("test")

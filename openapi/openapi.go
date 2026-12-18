@@ -3,6 +3,7 @@ package openapi
 import (
 	"encoding/json"
 	"net/http"
+	"runtime/debug"
 	"sync"
 
 	"hanzo.ai/cloud/sdk/mcp"
@@ -166,7 +167,14 @@ func serve(app *zip.App, doc func() (*spec.Document, error)) {
 		if err != nil {
 			return nil, err
 		}
-		return json.Marshal(d)
+		body, err := json.Marshal(d)
+		// The compose decoded every app's subset at once and is garbage now; only
+		// the bytes stay. Hand its pages back rather than leave them to the
+		// scavenger's pace, which keeps them resident for minutes in a process
+		// whose limit is far above what it holds.
+		d = nil
+		debug.FreeOSMemory()
+		return body, err
 	})
 	narrow := sync.OnceValues(func() (*slicer, error) {
 		whole, err := render()

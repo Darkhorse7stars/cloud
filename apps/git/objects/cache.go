@@ -50,11 +50,11 @@ var (
 	podCaches *caches
 )
 
-// pod is the process's caches, sized by GIT_BLOCK_CACHE_BYTES (default 256 MiB) and
-// GIT_LOC_CACHE_BYTES (default 64 MiB).
+// pod is the process's caches, sized by GIT_BLOCK_CACHE_BYTES (default 64 MiB) and
+// GIT_LOC_CACHE_BYTES (default 16 MiB).
 func pod() *caches {
 	podOnce.Do(func() {
-		podCaches = newCaches(env.Int("GIT_BLOCK_CACHE_BYTES", 256<<20), env.Int("GIT_LOC_CACHE_BYTES", 64<<20))
+		podCaches = newCaches(env.Int("GIT_BLOCK_CACHE_BYTES", 64<<20), env.Int("GIT_LOC_CACHE_BYTES", 16<<20))
 	})
 	return podCaches
 }

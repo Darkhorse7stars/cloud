@@ -40,7 +40,7 @@ type CorpusOp struct {
 func Corpus(t *testing.T) []CorpusOp {
 	t.Helper()
 	var out []CorpusOp
-	for app, ops := range catalog {
+	for app, ops := range catalog() {
 		for _, op := range ops {
 			out = append(out, CorpusOp{App: app, ID: op.ID, Doc: op.Doc})
 		}

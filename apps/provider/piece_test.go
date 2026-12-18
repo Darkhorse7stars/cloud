@@ -35,12 +35,8 @@ type ranCall struct {
 }
 
 func init() {
-	c, err := data.Load()
-	if err != nil {
-		panic(err)
-	}
 	UsePieces(Pieces{
-		Catalog: c.Pieces,
+		Catalog: data.Pieces,
 		Logo:    data.Logo,
 		Run: func(_ context.Context, org, id, action string, auth any, input map[string]any) (any, error) {
 			fake.Lock()

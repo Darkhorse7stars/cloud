@@ -58,8 +58,10 @@ const pieceSecret = "auth"
 
 // Pieces is the connector catalog a process serves, and how it runs one.
 type Pieces struct {
-	// Catalog is every piece.
-	Catalog []piece.Piece
+	// Catalog is every piece. It is a call, not a slice, so the root can start
+	// parsing the file at init and keep it off the path to the process's socket:
+	// the registry asks when it first needs the pieces, and waits for what is left.
+	Catalog func() ([]piece.Piece, error)
 	// Logo is a piece's logo and its content type.
 	Logo func(id string) ([]byte, string, bool)
 	// Run executes one action with a resolved credential. nil in a process
@@ -78,12 +80,13 @@ var pieces struct {
 
 // UsePieces installs the catalog this process serves. A composition root calls
 // it from init — after every package's own init, so every native connector has
-// already claimed its id and a piece never displaces one.
+// already claimed its id and a piece never displaces one. The merge itself waits
+// for the first reader of the registry (withPieces), which is why Catalog is a
+// call: nothing here blocks the process's start on a file it may not yet need.
 func UsePieces(p Pieces) {
 	pieces.Lock()
 	pieces.set, pieces.merged = &p, false
 	pieces.Unlock()
-	withPieces()
 }
 
 // installed is the catalog UsePieces installed, or nil.
@@ -116,6 +119,12 @@ func withPieces() {
 	if pieces.merged {
 		return
 	}
+	// An unreadable catalog is a build fault, the same one the composition root
+	// used to refuse to start on.
+	catalog, err := pieces.set.Catalog()
+	if err != nil {
+		panic(fmt.Errorf("provider: piece catalog: %w", err))
+	}
 	pieces.merged = true
 	tools := map[string]bool{}
 	for id, p := range registry {
@@ -123,8 +132,8 @@ func withPieces() {
 			tools[id+"_"+name] = true
 		}
 	}
-	for i := range pieces.set.Catalog {
-		pc := &pieces.set.Catalog[i]
+	for i := range catalog {
+		pc := &catalog[i]
 		if p, ok := registry[pc.ID]; ok {
 			p.Piece = pc
 			continue

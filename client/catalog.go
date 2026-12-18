@@ -5,6 +5,7 @@ package client
 import (
 	_ "embed"
 	"encoding/json"
+	"sync"
 )
 
 // WHAT A SUBSYSTEM SERVES IS KNOWN BEFORE IT RUNS.
@@ -47,7 +48,9 @@ type Op struct {
 	Read bool `json:"read,omitempty"`
 }
 
-var catalog = loadCatalog()
+// catalog is decoded when first asked, not when the package loads: every process
+// in the fleet links this package, and nearly none of them lists a tool.
+var catalog = sync.OnceValue(loadCatalog)
 
 func loadCatalog() map[string][]Op {
 	out := map[string][]Op{}
@@ -59,4 +62,4 @@ func loadCatalog() map[string][]Op {
 
 // Published is what app declared at build time, or nil if the catalog does not
 // carry it — a subsystem added since the last generate, which is asked.
-func Published(app string) []Op { return catalog[app] }
+func Published(app string) []Op { return catalog()[app] }

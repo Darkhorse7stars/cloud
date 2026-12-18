@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -610,6 +611,12 @@ func run(addr, zapAddr string) (runErr error) {
 	booted := make(chan error, 1)
 	go func() {
 		err := bootWithEmbedded(hostCtx, app, addr, manifest.Apps, consoleSrc, embeddedSet)
+		if err == nil {
+			// Building the router and composing the embedded subsystems allocated
+			// several times what they keep, once. Return those pages now so the
+			// resident set at steady state is the live heap, not boot's peak.
+			debug.FreeOSMemory()
+		}
 		booted <- err
 		if err != nil && hostCtx.Err() == nil {
 			app.Logger().Error("boot failed; stopping the host", "err", err)
