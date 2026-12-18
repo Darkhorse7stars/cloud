@@ -50,12 +50,21 @@ var b *broker
 func Use(app cloud.Router, deps cloud.Deps) error {
 	log := luxlog.Default().New("subsystem", "mq")
 
-	nc, err := nats.Connect(bus.URL(),
+	url := bus.URL()
+	opts := []nats.Option{
 		nats.Name("cloud-mq"),
 		nats.RetryOnFailedConnect(true),
 		nats.MaxReconnects(-1),
-		nats.ReconnectWait(2*time.Second),
-	)
+		nats.ReconnectWait(2 * time.Second),
+	}
+	tlsCfg, err := bus.TLSConfig(url)
+	if err != nil {
+		return fmt.Errorf("mq.Use:  pq-tls %s (fail-closed): %w", bus.Display(), err)
+	}
+	if tlsCfg != nil {
+		opts = append(opts, nats.Secure(tlsCfg))
+	}
+	nc, err := nats.Connect(url, opts...)
 	if err != nil {
 		// Fail closed: only a malformed URL/options error lands here (a down
 		// broker retries in the background); a config error must abort boot.

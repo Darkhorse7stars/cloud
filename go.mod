@@ -123,7 +123,7 @@ require (
 	lux.network/metric v1.11.5
 	lux.network/node v1.37.21
 	lux.network/trace v1.4.1
-	lux.network/zap v1.2.13
+	lux.network/zap v1.2.14
 	lux.network/zapdb v1.10.8
 	rsc.io/pdf v0.1.1
 	sigs.k8s.io/yaml v1.6.0

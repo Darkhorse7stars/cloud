@@ -110,7 +110,15 @@ func dial() (*nats.Conn, error) {
 	if p := here(); p != nil && !bus.Remote() {
 		return nats.Connect("", append(opts, nats.InProcessServer(p))...)
 	}
-	return nats.Connect(bus.URL(), opts...)
+	url := bus.URL()
+	tlsCfg, err := bus.TLSConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	if tlsCfg != nil {
+		opts = append(opts, nats.Secure(tlsCfg))
+	}
+	return nats.Connect(url, opts...)
 }
 
 // Disconnect releases the connection on Shutdown, so a remount dials the new server

@@ -10,6 +10,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
+	"hanzo.ai/cloud/sdk/bus"
 	"hanzo.ai/cloud/sdk/coord"
 )
 
@@ -71,10 +72,10 @@ const (
 // without it.
 func newNATSBus(url, name string) (*natsBus, error) {
 	b := &natsBus{subs: map[*nats.Subscription]*natsSub{}}
-	nc, err := nats.Connect(url,
+	opts := []nats.Option{
 		nats.Name(name),
 		nats.MaxReconnects(-1),
-		nats.ReconnectWait(2*time.Second),
+		nats.ReconnectWait(2 * time.Second),
 		nats.ReconnectJitter(500*time.Millisecond, 2*time.Second),
 		nats.ReconnectBufSize(natsReconnectBuf),
 		nats.RetryOnFailedConnect(true),
@@ -84,7 +85,15 @@ func newNATSBus(url, name string) (*natsBus, error) {
 				b.lose(sub)
 			}
 		}),
-	)
+	}
+	tlsCfg, err := bus.TLSConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	if tlsCfg != nil {
+		opts = append(opts, nats.Secure(tlsCfg))
+	}
+	nc, err := nats.Connect(url, opts...)
 	if err != nil {
 		return nil, err
 	}

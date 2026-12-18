@@ -6,8 +6,11 @@ package wallet
 //   - Native Post-Quantum ZAP (`zap+pq://<host>:9801`, preferred) and ZAP
 //     (`zap://<host>:9801`) speaking the exact ZAP wire contract of
 //     luxfi/mpc/pkg/api/zap_server.go (OpMPCKeygen=0x0060, OpMPCSign=0x0061,
-//     status@0, JSON payload@8, objectSize=16), encrypted under ZAP-PQ-v1
-//     (ML-KEM-1024 + ML-DSA-65, ProfileStrictPQ) when `zap+pq://` is configured.
+//     OpMPCStatus=0x0062, status@0, JSON payload@8, objectSize=16). When
+//     HANZO_ZAP_TLS_CERT/KEY/CA (or HANZO_PQ_TLS_DIR) are configured, `zap+pq://`
+//     dials Pure-PQ TLS 1.3 mTLS (MLKEM1024/X25519MLKEM768 + ML-DSA-65 client
+//     cert, matching live mpc-node :9801). When TLS env is unset, `zap+pq://`
+//     falls back to ZAP-PQ-v1 (ML-KEM-1024 + ML-DSA-65, ProfileStrictPQ).
 //   - HTTP fallback (`http(s)://<host>:9800`) when configured.
 //
 // cloud speaks the ring's real protocol WITHOUT importing github.com/luxfi/mpc
@@ -33,6 +36,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -40,6 +45,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -58,6 +65,15 @@ const (
 	// Canonical luxfi/mpc ZAP opcodes (pkg/api/zap_server.go).
 	opMPCKeygen uint16 = 0x0060
 	opMPCSign   uint16 = 0x0061
+	opMPCStatus uint16 = 0x0062
+
+	// Pure-PQ mTLS env vars matching live mpc-node (:9801) and fleet convention.
+	envMPCZAPTLSCert       = "HANZO_ZAP_TLS_CERT"
+	envMPCZAPTLSKey        = "HANZO_ZAP_TLS_KEY"
+	envMPCZAPTLSCA         = "HANZO_ZAP_TLS_CA"
+	envMPCZAPTLSServerName = "HANZO_ZAP_TLS_SERVER_NAME"
+	envMPCPQTLSDir         = "HANZO_PQ_TLS_DIR"
+	meshInternalSNI        = "hanzo-pq-zap.internal"
 
 	// Canonical luxfi/mpc ZAP object layout (status byte @0, JSON bytes @8, size 16).
 	zapFieldStatus  = 0
@@ -85,17 +101,22 @@ type mpcClient struct {
 	nodeID string
 
 	pqMu      sync.Mutex
-	pqIdent   *handshake.Identity // lazily generated ML-DSA-65 client identity for zap+pq://
-	pqPeerPin *handshake.Identity // optional pinned responder identity (tests/strict pinning)
+	pqIdent   *handshake.Identity // lazily generated ML-DSA-65 client identity for ZAP-PQ-v1 fallback
+	pqPeerPin *handshake.Identity // optional pinned responder identity (ZAP-PQ-v1 tests/strict pinning)
+	pqTLS     *tls.Config         // optional explicit Pure-PQ TLS 1.3 mTLS config (tests/override)
 	reqSeq    atomic.Uint32
 }
 
 func newMPCClient(nodes []string, key []byte) *mpcClient {
+	nodeID := "hanzo-cloud-wallet"
+	if pod := strings.TrimSpace(os.Getenv("CLOUD_POD_NAME")); pod != "" {
+		nodeID = "hanzo-cloud-wallet-" + pod
+	}
 	return &mpcClient{
 		nodes:  orderMPCNodes(nodes),
 		key:    key,
 		http:   &http.Client{Timeout: mpcHTTPTimeout},
-		nodeID: "hanzo-cloud-wallet",
+		nodeID: nodeID,
 	}
 }
 
@@ -126,7 +147,8 @@ func orderMPCNodes(nodes []string) []string {
 }
 
 func isPQZAPEndpoint(ep string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(ep)), "zap+pq://")
+	lower := strings.ToLower(strings.TrimSpace(ep))
+	return strings.HasPrefix(lower, "zap+pq://") || strings.HasPrefix(lower, "zap+tls://")
 }
 
 func isPlainZAPEndpoint(ep string) bool {
@@ -143,6 +165,8 @@ func zapDialAddr(ep string) string {
 	switch {
 	case strings.HasPrefix(lower, "zap+pq://"):
 		s = s[len("zap+pq://"):]
+	case strings.HasPrefix(lower, "zap+tls://"):
+		s = s[len("zap+tls://"):]
 	case strings.HasPrefix(lower, "zap://"):
 		s = s[len("zap://"):]
 	}
@@ -518,12 +542,25 @@ func (m *mpcClient) callHTTP(ctx context.Context, node, method, path string, pay
 	return nil
 }
 
+// status queries the MPC ring's live cluster status over ZAP (OpMPCStatus=0x0062).
+func (m *mpcClient) status(ctx context.Context) (map[string]any, error) {
+	var out map[string]any
+	if err := m.doOp(ctx, opMPCStatus, http.MethodGet, "/status", nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // callZAP executes one correlated ZAP RPC against a `zap+pq://` or `zap://`
-// luxfi/mpc endpoint (:9801). When `zap+pq://` is selected, the TCP socket is
-// wrapped in ZAP-PQ-v1 AEAD (ML-KEM-1024 + ML-DSA-65, ProfileStrictPQ) before
-// any ZAP frame is exchanged.
+// luxfi/mpc endpoint (:9801). When `zap+pq://` is selected and Pure-PQ mTLS
+// certificates are configured (HANZO_ZAP_TLS_CERT/KEY/CA, HANZO_PQ_TLS_DIR, or
+// m.pqTLS), the TCP socket is upgraded to Pure-PQ TLS 1.3 mTLS
+// (MLKEM1024/X25519MLKEM768 + ML-DSA-65 client certificate) matching live
+// mpc-node :9801. Only when no TLS config is present does it fall back to
+// ZAP-PQ-v1 AEAD (WrapPQ).
 func (m *mpcClient) callZAP(ctx context.Context, endpoint string, opcode uint16, jsonPayload []byte, out any) error {
 	addr := zapDialAddr(endpoint)
+	dialHost, _, _ := net.SplitHostPort(addr)
 	var dialer net.Dialer
 	if deadline, ok := ctx.Deadline(); ok {
 		dialer.Deadline = deadline
@@ -542,27 +579,50 @@ func (m *mpcClient) callZAP(ctx context.Context, endpoint string, opcode uint16,
 	}
 
 	if isPQZAPEndpoint(endpoint) {
-		id, err := m.localPQIdentity()
+		tlsCfg, err := m.resolvePQTLS(dialHost)
 		if err != nil {
 			_ = rawConn.Close()
-			return fmt.Errorf("mpc zap+pq identity: %w", err)
+			return fmt.Errorf("mpc zap+pq tls config: %w", err)
 		}
-		init := &handshake.Initiator{
-			Local:    id,
-			Expected: m.pqPeerPin,
-			Profile:  handshake.ProfileStrictPQ,
+		if tlsCfg != nil {
+			tlsConn := tls.Client(rawConn, tlsCfg)
+			if err := tlsConn.HandshakeContext(ctx); err != nil {
+				_ = rawConn.Close()
+				return fmt.Errorf("mpc zap+pq tls handshake %s: %w", addr, err)
+			}
+			st := tlsConn.ConnectionState()
+			if st.Version != tls.VersionTLS13 || (st.CurveID != tls.MLKEM1024 && st.CurveID != tls.X25519MLKEM768) {
+				_ = tlsConn.Close()
+				return fmt.Errorf("mpc zap+pq tls %s: non-PQ session version=0x%04x curve=%v", addr, st.Version, st.CurveID)
+			}
+			conn = tlsConn
+		} else {
+			id, err := m.localPQIdentity()
+			if err != nil {
+				_ = rawConn.Close()
+				return fmt.Errorf("mpc zap+pq identity: %w", err)
+			}
+			init := &handshake.Initiator{
+				Local:    id,
+				Expected: m.pqPeerPin,
+				Profile:  handshake.ProfileStrictPQ,
+			}
+			sess, err := init.Run(rawConn)
+			if err != nil {
+				_ = rawConn.Close()
+				return fmt.Errorf("mpc zap+pq handshake %s: %w", addr, err)
+			}
+			conn = zap.WrapPQ(rawConn, sess)
 		}
-		sess, err := init.Run(rawConn)
-		if err != nil {
-			_ = rawConn.Close()
-			return fmt.Errorf("mpc zap+pq handshake %s: %w", addr, err)
-		}
-		conn = zap.WrapPQ(rawConn, sess)
 	}
 	defer func() { _ = conn.Close() }()
 
-	// Standard lux.network/zap NodeID handshake.
-	if err := writeZAPFrame(conn, zap.EncodeNodeIDHandshake(m.nodeID)); err != nil {
+	// Standard lux.network/zap NodeID handshake. Include a monotonic sequence
+	// suffix so concurrent calls and multi-replica cloud pods never collide on
+	// zap.Node's duplicate-peerID map.
+	reqID := m.reqSeq.Add(1)
+	peerID := fmt.Sprintf("%s-%d", m.nodeID, reqID)
+	if err := writeZAPFrame(conn, zap.EncodeNodeIDHandshake(peerID)); err != nil {
 		return fmt.Errorf("mpc zap handshake write: %w", err)
 	}
 	hsResp, err := readZAPFrame(conn)
@@ -584,7 +644,6 @@ func (m *mpcClient) callZAP(ctx context.Context, endpoint string, opcode uint16,
 	ob.FinishAsRoot()
 	reqBytes := b.FinishWithFlags(opcode << 8)
 
-	reqID := m.reqSeq.Add(1)
 	if err := writeZAPFrame(conn, zap.WrapCorrelated(reqID, zap.ReqFlagReq, reqBytes)); err != nil {
 		return fmt.Errorf("mpc zap send op 0x%04x: %w", opcode, err)
 	}
@@ -613,6 +672,109 @@ func (m *mpcClient) callZAP(ctx context.Context, endpoint string, opcode uint16,
 		return fmt.Errorf("mpc zap op 0x%04x: decode response: %w", opcode, err)
 	}
 	return nil
+}
+
+func (m *mpcClient) resolvePQTLS(dialHost string) (*tls.Config, error) {
+	if m.pqTLS != nil {
+		cfg := m.pqTLS.Clone()
+		if cfg.ServerName == "" && dialHost != "" {
+			cfg.ServerName = dialHost
+		}
+		return cfg, nil
+	}
+	return loadMPCZAPClientTLS(dialHost)
+}
+
+// loadMPCZAPClientTLS builds a Pure-PQ TLS 1.3 mTLS client *tls.Config from
+// HANZO_ZAP_TLS_CERT, HANZO_ZAP_TLS_KEY, and HANZO_ZAP_TLS_CA (falling back to
+// HANZO_PQ_TLS_DIR/{tls.crt,tls.key,ca.crt}). Returns (nil, nil) only when all
+// env vars are unset; partial configuration fails closed.
+func loadMPCZAPClientTLS(dialHost string) (*tls.Config, error) {
+	certFile := strings.TrimSpace(os.Getenv(envMPCZAPTLSCert))
+	keyFile := strings.TrimSpace(os.Getenv(envMPCZAPTLSKey))
+	caFile := strings.TrimSpace(os.Getenv(envMPCZAPTLSCA))
+
+	if dir := strings.TrimSpace(os.Getenv(envMPCPQTLSDir)); dir != "" {
+		if certFile == "" {
+			certFile = filepath.Join(dir, "tls.crt")
+		}
+		if keyFile == "" {
+			keyFile = filepath.Join(dir, "tls.key")
+		}
+		if caFile == "" {
+			caFile = filepath.Join(dir, "ca.crt")
+		}
+	}
+
+	if certFile == "" && keyFile == "" && caFile == "" {
+		return nil, nil
+	}
+	if certFile == "" || keyFile == "" || caFile == "" {
+		return nil, fmt.Errorf(
+			"partial PQ mTLS config (%s=%t %s=%t %s=%t): all three are required",
+			envMPCZAPTLSCert, certFile != "",
+			envMPCZAPTLSKey, keyFile != "",
+			envMPCZAPTLSCA, caFile != "",
+		)
+	}
+
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, fmt.Errorf("load PQ mTLS keypair (%s, %s): %w", certFile, keyFile, err)
+	}
+	caPEM, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("read PQ mTLS CA %s: %w", caFile, err)
+	}
+	caPool := x509.NewCertPool()
+	if !caPool.AppendCertsFromPEM(caPEM) {
+		return nil, fmt.Errorf("no certificates parsed from PQ mTLS CA %s", caFile)
+	}
+
+	serverName := strings.TrimSpace(os.Getenv(envMPCZAPTLSServerName))
+	if serverName == "" {
+		serverName = resolveMPCZAPServerName(dialHost, cert)
+	}
+
+	return &tls.Config{
+		Certificates:           []tls.Certificate{cert},
+		RootCAs:                caPool,
+		ServerName:             serverName,
+		MinVersion:             tls.VersionTLS13,
+		MaxVersion:             tls.VersionTLS13,
+		SessionTicketsDisabled: true,
+		CurvePreferences:       []tls.CurveID{tls.MLKEM1024, tls.X25519MLKEM768},
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if cs.Version != tls.VersionTLS13 {
+				return fmt.Errorf("mpc pq-mtls: negotiated TLS version 0x%04x, want TLS 1.3", cs.Version)
+			}
+			if cs.CurveID != tls.MLKEM1024 && cs.CurveID != tls.X25519MLKEM768 {
+				return fmt.Errorf("mpc pq-mtls: negotiated non-PQ curve %v, want MLKEM1024 or X25519MLKEM768", cs.CurveID)
+			}
+			return nil
+		},
+	}, nil
+}
+
+// resolveMPCZAPServerName selects the TLS SNI/verification hostname. Cross-
+// namespace cluster services (e.g. mpc-api-svc.hanzo-mpc.svc.cluster.local)
+// sharing the internal hanzo-pq-zap.internal ML-DSA-65 mesh cert verify against
+// hanzo-pq-zap.internal when our mesh cert carries that CN and dialHost is not
+// covered by *.hanzo.svc*.
+func resolveMPCZAPServerName(dialHost string, cert tls.Certificate) string {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(dialHost), "."))
+	if h == "" {
+		return ""
+	}
+	isCrossNamespaceSvc := (strings.HasSuffix(h, ".svc.cluster.local") || strings.HasSuffix(h, ".svc")) &&
+		!strings.HasSuffix(h, ".hanzo.svc.cluster.local") &&
+		!strings.HasSuffix(h, ".hanzo.svc")
+	if isCrossNamespaceSvc && len(cert.Certificate) > 0 {
+		if leaf, err := x509.ParseCertificate(cert.Certificate[0]); err == nil && leaf.Subject.CommonName == meshInternalSNI {
+			return meshInternalSNI
+		}
+	}
+	return dialHost
 }
 
 func (m *mpcClient) localPQIdentity() (*handshake.Identity, error) {
