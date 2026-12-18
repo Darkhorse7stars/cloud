@@ -359,3 +359,215 @@ func TestThePodIsNamedByTheDownwardAPIAndNeverByTheHost(t *testing.T) {
 		}
 	}
 }
+
+// pushScope is strictly write:package — never repository writes, never admin,
+// and never widens buildScope (which remains read-only).
+func TestOCIPushScopeIsWritePackageOnlyAndNeverAdmin(t *testing.T) {
+	if pushScope != "write:package" {
+		t.Fatalf("pushScope = %q, want %q", pushScope, "write:package")
+	}
+	for _, s := range strings.Fields(pushScope) {
+		if strings.HasSuffix(s, ":admin") || strings.Contains(s, "repository") || s == "all" {
+			t.Fatalf("pushScope asks forbidden scope %q", s)
+		}
+	}
+}
+
+// Builds targeting oci.hanzo.ai authenticate exclusively via short-lived native
+// Hanzo IAM tokens (write:package) written to Docker config.json on a
+// memory-backed emptyDir — zero static Secret/push-* mounted.
+func TestOCIPushUsesNativeIAMDockerConfigWithZeroStaticPushSecret(t *testing.T) {
+	was := forgeHost
+	forgeHost = "factory.hanzo.ai"
+	t.Cleanup(func() { forgeHost = was })
+	holdAudience(t, "https://factory.hanzo.ai")
+	t.Setenv(buildRuntimeEnv, "")
+
+	k := fakeK8s()
+
+	// buildPushSecret validates ownership and returns empty secret name for oci.hanzo.ai.
+	if s, err := buildPushSecret("oci.hanzo.ai/hanzo-inc/cloud:v1"); err != nil || s != "" {
+		t.Fatalf("buildPushSecret(oci.hanzo.ai) = (%q, %v), want (\"\", nil)", s, err)
+	}
+	if _, err := buildPushSecret("oci.hanzo.ai/globex/evil:v1"); err == nil {
+		t.Fatal("buildPushSecret must fail closed for unowned oci.hanzo.ai namespace")
+	}
+
+	// Estate build with forge read + oci.hanzo.ai push preserves read/write separation.
+	job := k.buildJobSpec(estate, "pf-oci-est", "bld_oci_est", "hanzo", "cloud", "",
+		"oci.hanzo.ai/hanzo-inc/cloud:v1", []any{"buildctl-daemonless.sh", "build"}, defaultArch,
+		solveSecrets(estate, "https://factory.hanzo.ai/hanzo-inc/cloud.git#main", false))
+	assertHardenedPod(t, "estate-oci-push", job, microVMRuntime, "buildkit")
+
+	pod := podSpec(job.Object)
+	if pod["serviceAccountName"] != "hanzo-pusher" {
+		t.Fatalf("serviceAccountName = %v, want hanzo-pusher", pod["serviceAccountName"])
+	}
+	inits, mains := containersOf(job)
+	if len(inits) != 2 || inits[0]["name"] != "factory-identity" || inits[1]["name"] != "oci-push-identity" {
+		t.Fatalf("initContainers = %v, want [factory-identity oci-push-identity]", inits)
+	}
+	readCmd, _, _ := unstructured.NestedStringSlice(inits[0], "command")
+	wantRead := []string{"/cloud", "secret", "token", "--out", factoryTokenPath, "--scope", "read:repository read:package", "--resource", "https://factory.hanzo.ai"}
+	if !slices.Equal(readCmd, wantRead) {
+		t.Fatalf("factory-identity command = %v, want %v", readCmd, wantRead)
+	}
+	pushCmd, _, _ := unstructured.NestedStringSlice(inits[1], "command")
+	wantPush := []string{"/cloud", "secret", "token", "--out", registryConfigFile, "--scope", "write:package", "--resource", "https://factory.hanzo.ai", "--docker-config", "oci.hanzo.ai"}
+	if !slices.Equal(pushCmd, wantPush) {
+		t.Fatalf("oci-push-identity command = %v, want %v", pushCmd, wantPush)
+	}
+	if ro, _, _ := unstructured.NestedBool(inits[1], "securityContext", "readOnlyRootFilesystem"); !ro {
+		t.Fatal("oci-push-identity must run with readOnlyRootFilesystem=true")
+	}
+	if uid, _, _ := unstructured.NestedInt64(inits[1], "securityContext", "runAsUser"); uid != buildkitUID {
+		t.Fatalf("estate oci-push-identity runAsUser = %d, want %d", uid, buildkitUID)
+	}
+
+	// Zero static Secret/push-* anywhere on the pod; ghcr volume is memory emptyDir.
+	foundMemDockerCfg := false
+	for _, v := range asAnyList(pod["volumes"]) {
+		vm := v.(map[string]any)
+		if sec, ok := vm["secret"].(map[string]any); ok {
+			if name, _ := sec["secretName"].(string); strings.HasPrefix(name, buildPushSecretPrefix) {
+				t.Fatalf("oci.hanzo.ai build mounted static push Secret %q", name)
+			}
+		}
+		if vm["name"] == "ghcr" {
+			ed, ok := vm["emptyDir"].(map[string]any)
+			if !ok || ed["medium"] != "Memory" || ed["sizeLimit"] == nil {
+				t.Fatalf("ghcr volume = %v, want Memory emptyDir with sizeLimit", vm)
+			}
+			foundMemDockerCfg = true
+		}
+	}
+	if !foundMemDockerCfg {
+		t.Fatal("oci.hanzo.ai build missing memory emptyDir ghcr volume for DOCKER_CONFIG")
+	}
+
+	// Solve container must never mount either projected SA assertion.
+	rawSolve, _ := json.Marshal(mains[0])
+	for _, forbidden := range []string{"factory-assertion", "oci-push-assertion", "push-hanzo"} {
+		if strings.Contains(string(rawSolve), forbidden) {
+			t.Fatalf("buildkit container leaked %s", forbidden)
+		}
+	}
+
+	// Each org's oci.hanzo.ai push uses that org's own pusher ServiceAccount.
+	for _, tc := range []struct {
+		org, image, wantSA string
+	}{
+		{"hanzo", "oci.hanzo.ai/hanzoai/cloud:v1", "hanzo-pusher"},
+		{"hanzo", "oci.hanzo.ai/hanzo-inc/cloud:v1", "hanzo-pusher"},
+		{"lux", "oci.hanzo.ai/luxfi/node:v1", "lux-pusher"},
+		{"zoo", "oci.hanzo.ai/zooai/node:v1", "zoo-pusher"},
+		{"adnexus", "oci.hanzo.ai/adnexustech/app:v1", "adnexus-pusher"},
+	} {
+		j := k.buildJobSpec(estate, "pf-oci-"+tc.org, "bld_"+tc.org, tc.org, "runner", "", tc.image, []any{"buildctl-daemonless.sh"}, defaultArch, nil)
+		if got := podSpec(j.Object)["serviceAccountName"]; got != tc.wantSA {
+			t.Errorf("image %s: serviceAccountName = %v, want %s", tc.image, got, tc.wantSA)
+		}
+	}
+
+	// Index build to oci.hanzo.ai uses oci-push-identity alone (no factory-identity, no static Secret).
+	idxName, err := k.launchIndexBuild(t.Context(), "hanzo", "oci.hanzo.ai/hanzoai/app:v1", "bld_oci_idx", []string{"linux/amd64", "linux/arm64"})
+	if err != nil {
+		t.Fatalf("launchIndexBuild(oci.hanzo.ai): %v", err)
+	}
+	idxJob := jobForBuild(t, k, idxName)
+	idxInits, _ := containersOf(idxJob)
+	if len(idxInits) != 1 || idxInits[0]["name"] != "oci-push-identity" {
+		t.Fatalf("index initContainers = %v, want [oci-push-identity]", idxInits)
+	}
+	noFabricSecret(t, "oci index Job", idxJob)
+}
+
+func jobForBuild(t *testing.T, k *k8sClient, name string) *unstructured.Unstructured {
+	t.Helper()
+	return job(t, k, name)
+}
+
+// On the customer lane, an oci.hanzo.ai build runs the untrusted solve FIRST
+// with zero credentials, then mints the write:package Docker config.json as
+// crane's UID (65532) after the solve exits, then pushes via crane with zero
+// static Secret/push-*.
+func TestCustomerOCIPushKeepsCredentialsOutOfSolveAndUsesNativeIAM(t *testing.T) {
+	holdAudience(t, "https://factory.hanzo.ai")
+	t.Setenv(buildRuntimeEnv, "")
+
+	k := fakeK8s()
+	k.imagePrefix = "oci.hanzo.ai/hanzoai"
+	img := k.buildImageRef("acme", "api", "main")
+	name, err := k.launchBuildJob(t.Context(), customer, "acme",
+		Application{Slug: "api", RepoURL: "https://github.com/acme/api", RepoBranch: "main", Dockerfile: "Dockerfile"},
+		img, "main", "bld_cust_oci")
+	if err != nil {
+		t.Fatalf("launchBuildJob(customer, oci.hanzo.ai): %v", err)
+	}
+	j := job(t, k, name)
+	customerShape(t, "acme oci.hanzo.ai build", j)
+	noFabricSecret(t, "acme oci.hanzo.ai build", j)
+	assertHardenedPod(t, "customer-oci-push", j, microVMRuntime, "")
+
+	pod := podSpec(j.Object)
+	if pod["serviceAccountName"] != "hanzo-pusher" {
+		t.Fatalf("customer oci.hanzo.ai serviceAccountName = %v, want hanzo-pusher (registry namespace owner)", pod["serviceAccountName"])
+	}
+	inits, mains := containersOf(j)
+	if len(inits) != 2 || inits[0]["name"] != "buildkit" || inits[1]["name"] != "oci-push-identity" {
+		t.Fatalf("customer oci.hanzo.ai initContainers = %v, want [buildkit oci-push-identity]", inits)
+	}
+	if len(mains) != 1 || mains[0]["name"] != "push" {
+		t.Fatalf("customer oci.hanzo.ai containers = %v, want [push]", mains)
+	}
+	// Customer solve must never touch any assertion or docker config.
+	rawSolve, _ := json.Marshal(inits[0])
+	for _, forbidden := range []string{"oci-push-assertion", "factory-assertion", "factory-identity", "DOCKER_CONFIG", "/ghcr", "push-hanzo"} {
+		if strings.Contains(string(rawSolve), forbidden) {
+			t.Fatalf("customer solve leaked %s", forbidden)
+		}
+	}
+	// oci-push-identity runs as crane's UID so 0400 config.json is readable by crane alone.
+	if uid, _, _ := unstructured.NestedInt64(inits[1], "securityContext", "runAsUser"); uid != pushUID {
+		t.Fatalf("customer oci-push-identity runAsUser = %d, want %d", uid, pushUID)
+	}
+	pushCmd, _, _ := unstructured.NestedStringSlice(inits[1], "command")
+	wantCmd := []string{"/cloud", "secret", "token", "--out", registryConfigFile, "--scope", "write:package", "--resource", "https://factory.hanzo.ai", "--docker-config", "oci.hanzo.ai"}
+	if !slices.Equal(pushCmd, wantCmd) {
+		t.Fatalf("customer oci-push-identity command = %v, want %v", pushCmd, wantCmd)
+	}
+	// Push container reads DOCKER_CONFIG from Memory emptyDir with zero static push Secret.
+	if held := heldBy(j, mains[0]); !slices.Contains(held, "DOCKER_CONFIG") {
+		t.Fatalf("customer push holds %v, want DOCKER_CONFIG", held)
+	}
+	rawJob, _ := json.Marshal(j.Object)
+	if strings.Contains(string(rawJob), "push-hanzoai") || strings.Contains(string(rawJob), "factory-identity") {
+		t.Fatalf("customer oci.hanzo.ai Job leaked static secret or factory-identity: %s", rawJob)
+	}
+}
+
+// Launching an oci.hanzo.ai build (estate, customer, or index) fails closed
+// before creating any Job when the forge audience cannot be bound.
+func TestOCIPushRefusesLaunchWhenForgeIsUnbound(t *testing.T) {
+	forgetAudience(t)
+	was := forgeHost
+	forgeHost = "http://forge.internal:3000"
+	t.Cleanup(func() { forgeHost = was })
+
+	k := fakeK8s()
+	if _, err := k.launchBuildJob(t.Context(), customer, "acme",
+		Application{Slug: "api", RepoURL: "https://github.com/acme/api", RepoBranch: "main", Dockerfile: "Dockerfile"},
+		"oci.hanzo.ai/hanzoai/tenant-acme/api:main", "main", "bld_unbind_1"); err == nil {
+		t.Fatal("customer oci.hanzo.ai build launched with unbound forge")
+	}
+	if _, err := k.launchDirectBuild(t.Context(), estate, "hanzo", "", "https://github.com/hanzoai/app", "main",
+		"oci.hanzo.ai/hanzoai/app:v1", "Dockerfile", "", "", "bld_unbind_2", nil, nil); err == nil {
+		t.Fatal("direct oci.hanzo.ai build launched with unbound forge")
+	}
+	if _, err := k.launchIndexBuild(t.Context(), "hanzo", "oci.hanzo.ai/hanzoai/app:v1", "bld_unbind_3", []string{"linux/amd64", "linux/arm64"}); err == nil {
+		t.Fatal("index oci.hanzo.ai build launched with unbound forge")
+	}
+	if n := len(jobs(t, k)); n != 0 {
+		t.Fatalf("unbound oci.hanzo.ai launches left %d Jobs behind", n)
+	}
+}

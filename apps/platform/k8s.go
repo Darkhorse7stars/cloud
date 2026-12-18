@@ -29,7 +29,6 @@ import (
 	"strings"
 	"time"
 
-	luxlog "lux.network/log"
 	"hanzo.ai/cloud/client"
 	providerpeer "hanzo.ai/cloud/client/provider"
 	"hanzo.ai/cloud/forge"
@@ -40,6 +39,7 @@ import (
 	"hanzo.ai/cloud/sdk/kube"
 	"hanzo.ai/cloud/sdk/text"
 	"hanzo.ai/namespace"
+	luxlog "lux.network/log"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -914,7 +914,7 @@ func (k *k8sClient) launchBuildJobForTier(ctx context.Context, l lane, tier buil
 		return "", err
 	}
 	secrets := solveSecrets(l, buildCtx, l == estate && githubRead(ctx, org, cleanURL, cleanRef))
-	if err := k.bindIdentity(ctx, secrets); err != nil {
+	if err := k.bindIdentity(ctx, secrets, image); err != nil {
 		return "", err
 	}
 	job := k.buildJobSpec(l, jobName, buildID, org, a.Slug, pushSecret, image, command, defaultArch, secrets)
@@ -1690,12 +1690,25 @@ const (
 // container's own.
 const pushImage = "gcr.io/go-containerregistry/crane:v0.21.7@sha256:3a62904867999848c5b16bb9b1eb8b2a7bbaa6061203a90037c91bf33b6b567e"
 
+const (
+	pushUID int64 = 65532
+	pushGID int64 = 65532
+)
+
 const buildPushSecretPrefix = "push-"
 
+// buildPushSecret validates that image targets an owned registry namespace and
+// returns the static push Secret name for legacy registries (such as ghcr.io).
+// Images targeting the forge OCI registry (oci.hanzo.ai) return ("", nil)
+// because they authenticate with short-lived native Hanzo IAM tokens instead of
+// static Secrets.
 func buildPushSecret(image string) (string, error) {
 	ns, ok := imageRegistryNamespace(image)
 	if !ok || !ownedNamespaces[ns] {
 		return "", fmt.Errorf("no owned registry namespace for image %q", image)
+	}
+	if ociPushHost(image) != "" {
+		return "", nil
 	}
 	return buildPushSecretPrefix + ns, nil
 }
@@ -1870,6 +1883,7 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 	placeBuild(podSpec(spec), arch)
 	pod := podSpec(spec)
 	c := pod["containers"].([]any)[0].(map[string]any)
+	ociRegistry := ociPushHost(push)
 	if l != estate {
 		// A customer's solve holds no credential of the fabric's. The one it may
 		// hold is its own build's (perBuild): a token minted for this build alone,
@@ -1889,14 +1903,8 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 			}
 		}
 		c["command"] = declared
-		return customerJob(spec, pushSecret, push)
+		return customerJob(spec, org, pushSecret, push, ociRegistry)
 	}
-	// The registry credential, for the push and the layer cache: buildkitd reads
-	// DOCKER_CONFIG for both. On this lane alone, because the solve's RUN steps
-	// can read everything its container holds.
-	c["env"] = append(c["env"].([]any), map[string]any{"name": "DOCKER_CONFIG", "value": registryConfig})
-	c["volumeMounts"] = append([]any{registryMount()}, c["volumeMounts"].([]any)...)
-	pod["volumes"] = append([]any{registryVolume(pushSecret)}, pod["volumes"].([]any)...)
 	// Each fabric credential the build was handed (solveSecrets): declared to the
 	// solve and sourced from the one place it lives, the build token's tmpfs file
 	// (identity) or the Job env by secretKeyRef. A credential not in the list is in
@@ -1905,6 +1913,17 @@ func (k *k8sClient) buildJobSpec(l lane, jobName, buildID, org, app, pushSecret,
 	if carriesIdentity(secrets) {
 		addFactoryIdentity(pod, org)
 		c["volumeMounts"] = append(c["volumeMounts"].([]any), factoryIdentityMount(true))
+	}
+	// The registry credential, for the push and the layer cache: buildkitd reads
+	// DOCKER_CONFIG for both. On this lane alone, because the solve's RUN steps
+	// can read everything its container holds. oci.hanzo.ai uses native
+	// short-lived Hanzo IAM tokens on tmpfs (never a static Secret/push-*).
+	c["env"] = append(c["env"].([]any), map[string]any{"name": "DOCKER_CONFIG", "value": registryConfig})
+	c["volumeMounts"] = append([]any{registryMount()}, c["volumeMounts"].([]any)...)
+	if ociRegistry != "" {
+		addOCIPushIdentity(pod, cmp.Or(registryOwner(push), org), ociRegistry, buildkitUID, buildkitGID)
+	} else {
+		pod["volumes"] = append([]any{registryVolume(pushSecret)}, pod["volumes"].([]any)...)
 	}
 	declared := slices.Clone(command)
 	for _, s := range secrets {
@@ -1983,7 +2002,7 @@ func podLabels(l lane) map[string]any {
 // build output. It alone mounts the push credential, and it runs non-root with
 // no capabilities, no privilege escalation, a read-only root and the runtime's
 // default seccomp and AppArmor profiles.
-func customerJob(spec map[string]any, pushSecret, push string) *unstructured.Unstructured {
+func customerJob(spec map[string]any, org, pushSecret, push, ociRegistry string) *unstructured.Unstructured {
 	pod := podSpec(spec)
 	build := pod["containers"].([]any)[0].(map[string]any)
 	build["volumeMounts"] = append(build["volumeMounts"].([]any),
@@ -2007,8 +2026,8 @@ func customerJob(spec map[string]any, pushSecret, push string) *unstructured.Uns
 		},
 		"securityContext": map[string]any{
 			"privileged":               false,
-			"runAsUser":                int64(65532),
-			"runAsGroup":               int64(65532),
+			"runAsUser":                pushUID,
+			"runAsGroup":               pushGID,
 			"runAsNonRoot":             true,
 			"allowPrivilegeEscalation": false,
 			"readOnlyRootFilesystem":   true,
@@ -2019,8 +2038,12 @@ func customerJob(spec map[string]any, pushSecret, push string) *unstructured.Uns
 	}}
 	pod["volumes"] = append(pod["volumes"].([]any),
 		map[string]any{"name": "export", "emptyDir": map[string]any{"sizeLimit": exportLimit}},
-		registryVolume(pushSecret),
 	)
+	if ociRegistry != "" {
+		addOCIPushIdentity(pod, cmp.Or(registryOwner(push), org), ociRegistry, pushUID, pushGID)
+	} else {
+		pod["volumes"] = append(pod["volumes"].([]any), registryVolume(pushSecret))
+	}
 	return &unstructured.Unstructured{Object: spec}
 }
 
@@ -2233,7 +2256,7 @@ func (k *k8sClient) launchBuild(ctx context.Context, l lane, tier buildTier, org
 	if builder != "" {
 		command, arch = onBuilder(command, builder, k.buildNS), ""
 	}
-	if err := k.bindIdentity(ctx, secrets); err != nil {
+	if err := k.bindIdentity(ctx, secrets, push); err != nil {
 		return "", err
 	}
 	job := k.buildJobSpec(l, jobName, buildID, org, "runner", pushSecret, push, command, arch, secrets)
@@ -2304,6 +2327,9 @@ func (k *k8sClient) launchIndexBuild(ctx context.Context, org, image, buildID st
 	}
 	pushSecret, err := buildPushSecret(image)
 	if err != nil {
+		return "", err
+	}
+	if err := k.bindIdentity(ctx, nil, image); err != nil {
 		return "", err
 	}
 	jobName := buildJobName(buildID, indexJobSuffix)

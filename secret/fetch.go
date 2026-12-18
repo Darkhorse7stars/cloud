@@ -14,6 +14,8 @@ package secret
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -107,19 +109,24 @@ func fetch(ctx context.Context, args []string) error {
 // container via tmpfs. The projected assertion stays mounted only in the init
 // container.
 //
-//	cloud secret token --out <file> --scope "<scope> [<scope> …]" --resource <origin>
+//	cloud secret token --out <file> --scope "<scope> [<scope> …]" --resource <origin> [--docker-config <registry>]
 //
-// Both are required: a token handed to another container states what it is for
-// and whom. IAM must grant every scope named (WorkloadToken) or no file is
-// written. --resource names the server the token is presented to (RFC 8707),
-// which IAM writes as its `aud`; it must be an absolute https origin (http only on
-// loopback). Without it IAM would address the token to the client itself, which
-// binds it to no server.
+// Both --scope and --resource are required: a token handed to another container
+// states what it is for and whom. IAM must grant every scope named
+// (WorkloadToken) or no file is written. --resource names the server the token
+// is presented to (RFC 8707), which IAM writes as its `aud`; it must be an
+// absolute https origin (http only on loopback). Without it IAM would address
+// the token to the client itself, which binds it to no server.
+//
+// With --docker-config <registry>, the file is written as a Docker config.json
+// authenticating to <registry> with Basic base64("hanzo:<jwt>") instead of the
+// raw JWT — pure Go, so distroless build and push containers need no shell.
 func writeToken(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("cloud secret token", flag.ContinueOnError)
 	out := flags.String("out", "", "token file on a memory-backed emptyDir")
 	scope := flags.String("scope", "", "space-separated OAuth scopes the token is for; IAM must grant each")
 	resource := flags.String("resource", "", "origin of the server the token is presented to (RFC 8707 resource, the token's aud)")
+	dockerConfig := flags.String("docker-config", "", "registry host to write Docker config.json for (Basic base64(\"hanzo:<jwt>\"))")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -132,12 +139,38 @@ func writeToken(ctx context.Context, args []string) error {
 	if !origin(*resource) {
 		return fmt.Errorf("cloud secret token: --resource %q is not an https origin", *resource)
 	}
+	dockerConfigSet := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "docker-config" {
+			dockerConfigSet = true
+		}
+	})
+	if dockerConfigSet && !registryHost(*dockerConfig) {
+		return fmt.Errorf("cloud secret token: --docker-config %q is not a registry host", *dockerConfig)
+	}
 	token, err := WorkloadToken(ctx, *scope, *resource)
 	if err != nil {
 		return err
 	}
 	if token == nil || !strings.HasPrefix(token.AccessToken, "ey") || strings.Count(token.AccessToken, ".") != 2 || time.Until(token.Expiry) < 30*time.Minute {
 		return errors.New("cloud secret token: IAM did not issue a JWT valid for the build window")
+	}
+	payload := []byte(token.AccessToken)
+	if dockerConfigSet {
+		cfg := struct {
+			Auths map[string]struct {
+				Auth string `json:"auth"`
+			} `json:"auths"`
+		}{
+			Auths: map[string]struct {
+				Auth string `json:"auth"`
+			}{
+				*dockerConfig: {Auth: base64.StdEncoding.EncodeToString([]byte("hanzo:" + token.AccessToken))},
+			},
+		}
+		if payload, err = json.Marshal(cfg); err != nil {
+			return err
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(*out), 0700); err != nil {
 		return err
@@ -148,7 +181,7 @@ func writeToken(ctx context.Context, args []string) error {
 	}
 	tmp := f.Name()
 	defer os.Remove(tmp)
-	if _, err = f.WriteString(token.AccessToken); err != nil {
+	if _, err = f.Write(payload); err != nil {
 		f.Close()
 		return err
 	}
@@ -164,6 +197,16 @@ func writeToken(ctx context.Context, args []string) error {
 	}
 
 	return nil
+}
+
+// registryHost reports whether s is a bare OCI registry host[:port] with no
+// scheme, path, userinfo, or whitespace.
+func registryHost(s string) bool {
+	if s == "" || s != strings.TrimSpace(s) || strings.ContainsAny(s, " \t\r\n/\\@?#") {
+		return false
+	}
+	u, err := url.Parse("https://" + s)
+	return err == nil && u.Host == s && u.Hostname() != "" && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == ""
 }
 
 // origin reports whether s is a bare origin a token may name as its audience:

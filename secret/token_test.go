@@ -1,6 +1,7 @@
 package secret
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -100,14 +101,17 @@ func TestWorkloadTokenRequiresScopeAndResourceAndRejectsUnknownFlags(t *testing.
 	var asked url.Values
 	stand(t, grants(t, 3600, buildScope, &asked), noKMS(t))
 	for name, args := range map[string][]string{
-		"no scope":           {"token", "--out", "OUT"},
-		"blank scope":        {"token", "--out", "OUT", "--scope", "  "},
-		"unknown flag":       {"token", "--out", "OUT", "--scope", buildScope, "--role", "reader"},
-		"cleartext resource": {"token", "--out", "OUT", "--scope", buildScope, "--resource", "http://git.hanzo.ai"},
-		"resource with path": {"token", "--out", "OUT", "--scope", buildScope, "--resource", forge + "/hanzoai/cloud"},
-		"bare host resource": {"token", "--out", "OUT", "--scope", buildScope, "--resource", "git.hanzo.ai"},
-		"no resource":        {"token", "--out", "OUT", "--scope", buildScope},
-		"empty resource":     {"token", "--out", "OUT", "--scope", buildScope, "--resource", ""},
+		"no scope":            {"token", "--out", "OUT"},
+		"blank scope":         {"token", "--out", "OUT", "--scope", "  "},
+		"unknown flag":        {"token", "--out", "OUT", "--scope", buildScope, "--role", "reader"},
+		"cleartext resource":  {"token", "--out", "OUT", "--scope", buildScope, "--resource", "http://git.hanzo.ai"},
+		"resource with path":  {"token", "--out", "OUT", "--scope", buildScope, "--resource", forge + "/hanzoai/cloud"},
+		"bare host resource":  {"token", "--out", "OUT", "--scope", buildScope, "--resource", "git.hanzo.ai"},
+		"no resource":         {"token", "--out", "OUT", "--scope", buildScope},
+		"empty resource":      {"token", "--out", "OUT", "--scope", buildScope, "--resource", ""},
+		"empty docker-config": {"token", "--out", "OUT", "--scope", buildScope, "--resource", forge, "--docker-config", ""},
+		"url docker-config":   {"token", "--out", "OUT", "--scope", buildScope, "--resource", forge, "--docker-config", "https://oci.hanzo.ai"},
+		"path docker-config":  {"token", "--out", "OUT", "--scope", buildScope, "--resource", forge, "--docker-config", "oci.hanzo.ai/hanzoai"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := t.TempDir() + "/token"
@@ -126,5 +130,45 @@ func TestWorkloadTokenRequiresScopeAndResourceAndRejectsUnknownFlags(t *testing.
 	}
 	if asked != nil {
 		t.Fatal("a refused invocation reached IAM")
+	}
+}
+
+func TestWorkloadTokenDockerConfigWritesBasicAuthJSON(t *testing.T) {
+	var asked url.Values
+	stand(t, grants(t, 3600, "write:package", &asked), noKMS(t))
+	path := t.TempDir() + "/config.json"
+	err := Run(t.Context(), []string{"token", "--out", path, "--scope", "write:package", "--resource", forge, "--docker-config", "oci.hanzo.ai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked.Get("scope") != "write:package" || asked.Get("resource") != forge {
+		t.Fatalf("asked scope %q resource %q, want write:package for %q", asked.Get("scope"), asked.Get("resource"), forge)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "assertion") {
+		t.Fatal("docker config leaked workload assertion")
+	}
+	var cfg struct {
+		Auths map[string]struct {
+			Auth string `json:"auth"`
+		} `json:"auths"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatalf("invalid docker config json %q: %v", raw, err)
+	}
+	entry, ok := cfg.Auths["oci.hanzo.ai"]
+	if !ok || len(cfg.Auths) != 1 {
+		t.Fatalf("auths = %+v, want single oci.hanzo.ai entry", cfg.Auths)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(entry.Auth)
+	if err != nil || string(decoded) != "hanzo:eyNative.e30.signature" {
+		t.Fatalf("decoded auth = %q (err=%v), want hanzo:eyNative.e30.signature", decoded, err)
+	}
+	st, _ := os.Stat(path)
+	if st.Mode().Perm() != 0400 {
+		t.Fatalf("docker config mode = %o, want 0400", st.Mode().Perm())
 	}
 }

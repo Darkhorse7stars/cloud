@@ -20,7 +20,21 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-const factoryTokenPath = "/run/hanzo/factory/token"
+const (
+	factoryTokenPath = "/run/hanzo/factory/token"
+
+	// ociHost is the canonical forge OCI registry host authenticated with
+	// short-lived native Hanzo IAM tokens instead of static Secret/push-* files.
+	ociHost = "oci.hanzo.ai"
+
+	// pushScope is the least-privilege scope for OCI image pushes to the forge
+	// registry: package writes only, never repository writes or admin.
+	pushScope = "write:package"
+
+	// registryConfigFile is the Docker config.json written on tmpfs by
+	// oci-push-identity for BuildKit or crane via DOCKER_CONFIG.
+	registryConfigFile = registryConfig + "/config.json"
+)
 
 // buildScope is everything a build's identity is for: cloning source and reading
 // packages from the forge, never writing either. IAM grants it only to a workload
@@ -205,10 +219,30 @@ func carriesIdentity(secrets []solveSecret) bool {
 	return slices.ContainsFunc(secrets, func(s solveSecret) bool { return s.identity })
 }
 
-// bindIdentity is bindForge for a build handed secrets, which needs it only when
-// it carries the build identity.
-func (k *k8sClient) bindIdentity(ctx context.Context, secrets []solveSecret) error {
-	if !carriesIdentity(secrets) {
+// forgeOCIHost is the OCI registry host that authenticates via short-lived
+// native Hanzo IAM tokens, defaulting to oci.hanzo.ai.
+func forgeOCIHost() string {
+	return strings.ToLower(strings.TrimSpace(env.Or("CLOUD_OCI_HOST", ociHost)))
+}
+
+// ociPushHost returns the forge OCI registry host when image targets it, or ""
+// for registries that still use static push Secrets (such as ghcr.io).
+func ociPushHost(image string) string {
+	host, rest, ok := strings.Cut(image, "/")
+	if !ok || rest == "" {
+		return ""
+	}
+	if h := forgeOCIHost(); h != "" && strings.EqualFold(host, h) {
+		return h
+	}
+	return ""
+}
+
+// bindIdentity is bindForge for a build handed secrets or pushing to the forge
+// OCI registry, which needs it whenever the Job mints a forge read or OCI push
+// token.
+func (k *k8sClient) bindIdentity(ctx context.Context, secrets []solveSecret, push string) error {
+	if !carriesIdentity(secrets) && ociPushHost(push) == "" {
 		return nil
 	}
 	return k.bindForge(ctx)
@@ -227,6 +261,55 @@ func held() (string, forge.Authority) {
 // buildScope and is seated on the forge only in org's own namespaces
 // (forge.Namespaces). One org's build reads nothing another org holds.
 func readerAccount(org string) string { return org + "-reader" }
+
+// pusherAccount is the ServiceAccount in the build namespace a build pushing to
+// the forge OCI registry runs as: `<org>-pusher`, where org owns the target
+// registry namespace (orgRegistryNamespaces). IAM maps it to org (IAM_WORKLOADS)
+// and mints for `<org>-<account>`, which declares write:package (and, for estate
+// builds that also run factory-identity, read:repository read:package) and is
+// seated on the forge only in org's own namespaces.
+func pusherAccount(org string) string { return org + "-pusher" }
+
+// addOCIPushIdentity wires native short-lived Hanzo IAM OCI push auth onto pod
+// for registry (e.g. oci.hanzo.ai). Only the oci-push-identity init container
+// receives the projected assertion; it runs `cloud secret token --docker-config`
+// (pure Go, no shell) to write a 0400 config.json owned by uid:gid onto a
+// memory-backed emptyDir mounted at DOCKER_CONFIG. Appended to initContainers
+// so on the customer lane it runs only after the untrusted solve has exited,
+// and on the estate lane after factory-identity.
+func addOCIPushIdentity(pod map[string]any, org, registry string, uid, gid int64) {
+	image, _ := held()
+	pod["serviceAccountName"] = pusherAccount(org)
+	pod["automountServiceAccountToken"] = false
+	pod["imagePullSecrets"] = []any{map[string]any{"name": "ghcr-secret"}}
+	pod["volumes"] = append(pod["volumes"].([]any),
+		map[string]any{"name": "oci-push-assertion", "projected": map[string]any{"sources": []any{map[string]any{"serviceAccountToken": map[string]any{"path": "token", "audience": iamOrigin(), "expirationSeconds": int64(3600)}}}}},
+		map[string]any{"name": "ghcr", "emptyDir": map[string]any{"medium": "Memory", "sizeLimit": "1Mi"}})
+	sc := hardenedContainerSecurityContext(uid, gid)
+	sc["readOnlyRootFilesystem"] = true
+	init := map[string]any{
+		"name":    "oci-push-identity",
+		"image":   image,
+		"command": pushTokenCommand(registry),
+		"env":     []any{envVar("HANZO_IAM_URL", iamOrigin()), envVar("HANZO_SA_TOKEN", "/run/hanzo/assertion/token")},
+		"volumeMounts": []any{
+			map[string]any{"name": "oci-push-assertion", "mountPath": "/run/hanzo/assertion", "readOnly": true},
+			map[string]any{"name": "ghcr", "mountPath": registryConfig, "readOnly": false},
+		},
+		"securityContext": sc,
+		"resources":       map[string]any{"requests": map[string]any{"cpu": "10m", "memory": "32Mi"}, "limits": map[string]any{"cpu": "1", "memory": "256Mi"}},
+	}
+	old, _ := pod["initContainers"].([]any)
+	pod["initContainers"] = append(old, init)
+}
+
+// pushTokenCommand is oci-push-identity's argv: this image's own `cloud secret
+// token`, minting pushScope for the forge's bound audience and writing Docker
+// config.json for registry on tmpfs.
+func pushTokenCommand(registry string) []any {
+	_, f := held()
+	return []any{"/cloud", "secret", "token", "--out", registryConfigFile, "--scope", pushScope, "--resource", f.Audience, "--docker-config", registry}
+}
 
 // A build may read source and packages using its org's own native Hanzo IAM
 // identity (readerAccount). Only the factory-identity init container receives the

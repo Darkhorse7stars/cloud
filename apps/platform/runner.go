@@ -283,6 +283,29 @@ var ownedNamespaces = func() map[string]bool {
 	return m
 }()
 
+// namespaceOwner maps each owned registry namespace back to the IAM org that
+// owns it (e.g. hanzoai/hanzo-inc → hanzo, luxfi → lux). Derived from
+// orgRegistryNamespaces so the forward and reverse tables cannot drift.
+var namespaceOwner = func() map[string]string {
+	m := map[string]string{}
+	for org, nss := range orgRegistryNamespaces {
+		for _, ns := range nss {
+			m[ns] = org
+		}
+	}
+	return m
+}()
+
+// registryOwner returns the IAM org that owns image's registry namespace, or ""
+// when image does not target an owned namespace.
+func registryOwner(image string) string {
+	ns, ok := imageRegistryNamespace(image)
+	if !ok {
+		return ""
+	}
+	return namespaceOwner[ns]
+}
+
 // imageRegistryNamespace returns the owned-registry namespace an image pushes to
 // (ghcr.io/luxfi/x → "luxfi", oci.hanzo.ai/hanzoai/y → "hanzoai") and
 // ok=false when the image is not on an owned host, has no namespace/repo split, or
