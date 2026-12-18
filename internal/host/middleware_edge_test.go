@@ -111,14 +111,26 @@ func TestEdgeCORS_ReflectsAllowlistedOrigin(t *testing.T) {
 		t.Fatalf("ACAC = %q, want true", got)
 	}
 	// A browser SDK reads a 429's wait, a 401's scheme, an x402 challenge or
-	// receipt, and the usage policy's word on a reply only if they are exposed.
+	// receipt, request/routing attribution, and the usage policy's word on a
+	// reply only if they are exposed.
+	gotExpose := res.Header.Get("Access-Control-Expose-Headers")
 	for _, h := range []string{"Retry-After", "WWW-Authenticate", "X-RateLimit-Remaining", "PAYMENT-REQUIRED", "PAYMENT-RESPONSE",
+		"X-Request-Id", "X-Hanzo-Served", "X-Routed-Model",
 		"X-Hanzo-Usage,", "X-Hanzo-Usage-Class", "X-Hanzo-Paid-By", "X-Hanzo-Fallback", "X-Hanzo-Usage-Reason",
 		"X-Hanzo-Usage-Resets", "X-Hanzo-Topup-Url", "X-Hanzo-Upgrade-Url",
 		"x-ratelimit-limit-requests", "x-ratelimit-remaining-requests", "x-ratelimit-reset-requests"} {
-		if got := res.Header.Get("Access-Control-Expose-Headers"); !strings.Contains(got, h) {
-			t.Fatalf("Access-Control-Expose-Headers = %q, want it to name %s", got, h)
+		if !strings.Contains(gotExpose, h) {
+			t.Fatalf("Access-Control-Expose-Headers = %q, want it to name %s", gotExpose, h)
 		}
+	}
+	// Deduplicated: no header name should appear twice (case-insensitive).
+	seen := map[string]bool{}
+	for part := range strings.SplitSeq(gotExpose, ",") {
+		name := strings.ToLower(strings.TrimSpace(part))
+		if seen[name] {
+			t.Fatalf("Access-Control-Expose-Headers contains duplicate header %q: %q", name, gotExpose)
+		}
+		seen[name] = true
 	}
 	if got := res.Header.Get("Vary"); got != "Origin" {
 		t.Fatalf("Vary = %q, want Origin", got)

@@ -44,6 +44,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/apps/gateway/edge"
+	sdkedge "hanzo.ai/cloud/sdk/edge"
 	"hanzo.ai/cloud/sdk/geo"
 	"hanzo.ai/ai/address"
 	"github.com/valyala/fasthttp"
@@ -63,21 +64,12 @@ const (
 	corsMaxAge       = "86400"
 )
 
-// corsExposeHeaders are the response headers a script in an admitted page may
-// read beyond the CORS-safelisted few (Fetch, "CORS-safelisted response-header
-// name"): the ones a 401 and a 429 carry to say what to do next, the two an x402
-// answer carries — the terms a 402 asks the page to sign, and the receipt a paid
-// answer returns — and the usage policy's word on a model call: where the class
-// stands, which class it was, who paid, the model that answered in its place and
-// why, and for a plan that used its usage when it reopens and where to buy credits
-// or a bigger plan; and where a model caller stands against the requests a minute
-// one person may make, in OpenAI's names (apps/ai rate.go), which a client paces
-// itself by. Without them a browser SDK sees the status and nothing it can act on —
-// not when to retry, not which credential to send, not what to pay, not that a reply
-// came from a free model.
-const corsExposeHeaders = "Retry-After, WWW-Authenticate, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, PAYMENT-REQUIRED, PAYMENT-RESPONSE, " +
-	"X-Hanzo-Usage, X-Hanzo-Usage-Class, X-Hanzo-Paid-By, X-Hanzo-Fallback, X-Hanzo-Usage-Reason, X-Hanzo-Usage-Resets, X-Hanzo-Topup-Url, X-Hanzo-Upgrade-Url, " +
-	"x-ratelimit-limit-requests, x-ratelimit-remaining-requests, x-ratelimit-reset-requests"
+// corsExposeHeaders mirrors sdk/edge.CORSExposeHeaders — the response headers a
+// script in an admitted page may read beyond the CORS-safelisted few: 401/429
+// guidance, x402 terms/receipts, request correlation and routed/served model
+// attribution (X-Request-Id, X-Hanzo-Served, X-Routed-Model), usage policy
+// headers, and OpenAI-format per-minute rate limit headers.
+const corsExposeHeaders = sdkedge.CORSExposeHeaders
 
 // corsAllowHeaders answers a preflight with the header names the BROWSER said the
 // script attached — the Access-Control-Request-Headers it is asking about.
