@@ -1,21 +1,14 @@
 package platform
 
-// red_final_test.go: how a runner killed by its guest, a job's own runner and a
-// sandbox's microVM weigh in admission, written to fail against the admission
+// red_final_test.go: how a runner killed by its guest and a sandbox's microVM
+// weigh in admission, written to fail against the admission
 // they test and kept.
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	luxlog "lux.network/log"
-	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -91,65 +84,6 @@ func TestAGuestKillAtTheLimitIsNotRetriedAtTheSameLimit(t *testing.T) {
 	if again := memLimit(t, s, second); again == died {
 		t.Fatalf("a runner whose guest was killed at %s (sampled peak %dMi) is booted again at %s: same limit, same kill, never errOutgrown",
 			died, (lim-300*mi)/mi, again)
-	}
-}
-
-// A job whose runner Job exists but has not yet registered is still queued at
-// the forge. The next pass does not ask for it again: asked, its own pinned
-// runner would hold the node's room, the re-ask be refused for room (errLane)
-// and its lane be held, so the smaller job behind it that dgx has room for would
-// not start.
-func TestAJobsOwnUnregisteredRunnerDoesNotHoldItsLane(t *testing.T) {
-	t.Setenv(runnerRuntimeEnv, "")
-	s := clusterService(t, nil, measuredLAN()...)
-	var buf bytes.Buffer
-	s.Log = luxlog.New("test").Output(&buf)
-	ctx := context.Background()
-	org, err := forge.Org("hanzo-inc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	heavy := []string{"heavy-linux-arm64"}
-	if err := s.State.store.recordRun(ctx, record{org: org, workload: workload("forge", "hanzo-inc/big", heavy), arch: "arm64", pod: "b0",
-		cpu: 1000, cpuPeak: 2000, mem: 40 * gi, samples: 40}, recent(0)); err != nil {
-		t.Fatal(err)
-	}
-	var pass atomic.Int32
-	big := map[string]any{"id": 7, "labels": heavy, "url": "https://git.hanzo.ai/v1/repos/hanzo-inc/big/actions/jobs/7"}
-	small := map[string]any{"id": 9, "labels": []string{"linux-arm64"}, "url": "https://git.hanzo.ai/v1/repos/hanzo-inc/small/actions/jobs/9"}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method + " " + r.URL.Path {
-		case "GET /v1/admin/actions/jobs":
-			jobs := []map[string]any{big}
-			switch pass.Load() {
-			case 1:
-				jobs = append(jobs, small)
-			case 2:
-				jobs = []map[string]any{small}
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(jobs), "jobs": jobs})
-		case "POST /v1/orgs/hanzo-inc/actions/runners/registration-token":
-			_ = json.NewEncoder(w).Encode(map[string]any{"token": "reg"})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-	fc, err := forge.New(srv.URL, "tok")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := queued(s, ctx, fc.Machine()); n != 1 {
-		t.Fatalf("pass 0 started %d, want job 7's 50Gi runner on dgx\n%s", n, buf.String())
-	}
-	// Job 7's runner is pinned to dgx and booting; the forge still lists job 7.
-	pass.Store(1)
-	queued(s, ctx, fc.Machine())
-	if _, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(ctx, "runner-factory-small-9", metav1.GetOptions{}); err != nil {
-		pass.Store(2)
-		alone := queued(s, ctx, fc.Machine())
-		t.Fatalf("job 9 (16Gi) did not start beside job 7's own pinned 50Gi runner on dgx (94.15Gi of room); "+
-			"asked alone on the next pass it starts %d runner(s): job 7's re-ask held the arm64 lane\n%s", alone, buf.String())
 	}
 }
 

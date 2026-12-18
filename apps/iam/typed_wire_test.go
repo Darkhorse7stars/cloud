@@ -83,12 +83,16 @@ const (
 	// internal/compat went with it and took twenty-one untyped operations along,
 	// which is what the line above predicted.
 	//
+	// 66 -> 65 at iam v1.34.225: the three .json aliases of the key set are raw handlers,
+	// NAMED below (keySetAliases) rather than counted; the backlog that remains measures
+	// 65, so the ceiling follows it down.
+	//
 	// The forty-two retired addresses are NOT in this count and must not be. They
 	// answer 410 for every method, so publishing them would be one operation per
 	// method per address — calls that mostly never existed, in a document that
 	// says what a caller CAN do. They register on zip.Undeclared: served, absent
 	// from the declaration, and skipped by openapi.Live because of it.
-	untypedOps = 66
+	untypedOps = 65
 )
 
 // ceremony is the WebAuthn handshake, and it is NAMED rather than counted.
@@ -125,13 +129,24 @@ var issuerDocs = map[string]bool{
 	"GET /{org}/.well-known/openid-configuration": true,
 }
 
+// keySetAliases are the platform key set and each organization's key set under the
+// `.json` spelling that JWKS consumers fetch by name. They answer the same document as
+// the extensionless address beside them, from one handler, at addresses RFC 7517 tooling
+// fixes — so they are named like issuerDocs rather than counted as backlog, and an alias
+// iam stops serving stops being allowed for.
+var keySetAliases = map[string]bool{
+	"GET /.well-known/jwks.json":        true,
+	"GET /v1/iam/.well-known/jwks.json": true,
+	"GET /{org}/.well-known/jwks.json":  true,
+}
+
 // mfaChallenge is the held-sign-in second-factor choice and on-demand OTP send
 // handshake added in iam v1.34.213–v1.34.215 (#73, #74, #76, #77). Like ceremony,
 // these four are named rather than absorbed into the backlog ceiling: they
 // authenticate strictly from the HttpOnly __Host-hanzo_challenge cookie, renew
 // that cookie on send, set Cache-Control: no-store, and return IAM's
 // {status, msg, code} envelope (with code="login_required") rather than RFC 9457
-// problem errors. Naming them keeps untypedOps at 66 so any unremarked raw
+// problem errors. Naming them keeps untypedOps at 65 so any unremarked raw
 // handler still trips the ratchet, and removes each allowance automatically if
 // iam retires or types the route.
 var mfaChallenge = map[string]bool{
@@ -217,7 +232,7 @@ func TestComposingRecoveredTheNestedRegistry(t *testing.T) {
 	// so an address that goes away takes its allowance with it instead of leaving
 	// slack for the next raw handler.
 	backlog := len(served) - len(typed)
-	for _, allowed := range []map[string]bool{ceremony, issuerDocs, mfaChallenge} {
+	for _, allowed := range []map[string]bool{ceremony, issuerDocs, keySetAliases, mfaChallenge} {
 		for op := range allowed {
 			if served[op] {
 				backlog--

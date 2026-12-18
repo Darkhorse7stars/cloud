@@ -4,16 +4,12 @@ package platform
 // fail against the admission they test and kept.
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
-	luxlog "lux.network/log"
 	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk"
@@ -26,23 +22,19 @@ import (
 // runner finishing frees: 80% of its 54.68Gi, less the serving pod, less the 6Gi
 // overhead. A workload that peaked at 24Gi, whose headroom (30Gi) does not fit
 // there but half of it (27Gi) does, is sized toward its peak and starts. One that
-// peaked at 30Gi (33.75Gi with half its headroom) outgrows van: it holds no lane,
-// the job behind it starts, and why it waits is said once an hour, not every
-// pass.
-func TestAJobTooBigForVanBesideItsServingPodHoldsNoLane(t *testing.T) {
+// peaked at 30Gi (33.75Gi with half its headroom) outgrows van: it is refused
+// (errOutgrown) and makes no Job, rather than booted to die at the limit.
+func TestAJobTooBigForVanBesideItsServingPodIsRefused(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		peak int64
-		run  string // the Job made on the first pass
 	}{
-		{"a 24Gi peak is sized toward it", 24 * gi, "runner-factory-wide-7"},
-		{"a 30Gi peak outgrows van", 30 * gi, "runner-factory-cloud-8"},
+		{"a 24Gi peak is sized toward it", 24 * gi},
+		{"a 30Gi peak outgrows van", 30 * gi},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv(runnerRuntimeEnv, "")
 			s := clusterService(t, nil, measuredLAN()...)
-			var buf bytes.Buffer
-			s.Log = luxlog.New("test").Output(&buf)
 			ctx := context.Background()
 			org, err := forge.Org("hanzo-inc")
 			if err != nil {
@@ -53,32 +45,15 @@ func TestAJobTooBigForVanBesideItsServingPodHoldsNoLane(t *testing.T) {
 				cpu: 1000, cpuPeak: 2000, mem: c.peak, samples: 40}, recent(0)); err != nil {
 				t.Fatal(err)
 			}
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.Method + " " + r.URL.Path {
-				case "GET /v1/admin/actions/jobs":
-					_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 2, "jobs": []map[string]any{
-						{"id": 7, "labels": labels, "url": "https://git.hanzo.ai/v1/repos/hanzo-inc/wide/actions/jobs/7"},
-						{"id": 8, "labels": []string{"heavy-linux-amd64"}, "url": "https://git.hanzo.ai/v1/repos/hanzo-inc/cloud/actions/jobs/8"},
-					}})
-				case "POST /v1/orgs/hanzo-inc/actions/runners/registration-token":
-					_ = json.NewEncoder(w).Encode(map[string]any{"token": "reg"})
-				default:
-					http.NotFound(w, r)
-				}
-			}))
-			defer srv.Close()
-			fc, err := forge.New(srv.URL, "tok")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if n := queued(s, ctx, fc.Machine()); n != 1 {
-				t.Fatalf("started %d, want 1\n%s", n, buf.String())
-			}
-			job, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(ctx, c.run, metav1.GetOptions{})
-			if err != nil {
-				t.Fatalf("%s not made: %v\n%s", c.run, err, buf.String())
-			}
+			name, err := launch(s, ctx, cloud.JobEvent{Org: org, Provider: "forge", Repo: "hanzo-inc/wide", ID: 7, Labels: labels, URL: "https://git.hanzo.ai"})
 			if c.peak == 24*gi {
+				if err != nil {
+					t.Fatalf("a 24Gi peak did not start: %v", err)
+				}
+				job, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(ctx, name, metav1.GetOptions{})
+				if err != nil {
+					t.Fatalf("%s not made: %v", name, err)
+				}
 				containers, _, _ := unstructured.NestedSlice(job.Object, "spec", "template", "spec", "containers")
 				lim, _, _ := unstructured.NestedString(containers[0].(map[string]any), "resources", "limits", "memory")
 				if lim != "28413Mi" {
@@ -86,14 +61,12 @@ func TestAJobTooBigForVanBesideItsServingPodHoldsNoLane(t *testing.T) {
 				}
 				return
 			}
-			// The second pass asks for job 7 again, and job 8 has its runner.
-			queued(s, ctx, fc.Machine())
-			if _, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(ctx, "runner-factory-wide-7", metav1.GetOptions{}); err == nil {
-				t.Fatal("job 7 got a runner below its 30Gi peak")
-			}
 			want := "van: no room above its largest peak: 34560Mi needed, 28413Mi at most"
-			if logs := buf.String(); strings.Count(logs, "job outgrows every node") != 1 || !strings.Contains(logs, want) || !strings.Contains(logs, `"ages_out_after":"168h0m0s"`) {
-				t.Fatalf("two passes logged:\n%s\nwant one outgrown line naming %q", logs, want)
+			if !errors.Is(err, errOutgrown) || !strings.Contains(err.Error(), want) {
+				t.Fatalf("a 30Gi peak launched or failed some other way: %v, want errOutgrown naming %q", err, want)
+			}
+			if jobs, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").List(ctx, metav1.ListOptions{}); err != nil || len(jobs.Items) != 0 {
+				t.Fatalf("an outgrown job made Jobs: %v, %v", jobs, err)
 			}
 		})
 	}

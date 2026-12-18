@@ -2,7 +2,6 @@ package forge
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -119,56 +118,5 @@ func TestRunnersReadsTheRegistry(t *testing.T) {
 	}
 	if rs[1].Online || !rs[1].LastOnline.IsZero() {
 		t.Fatalf("an offline runner the forge said nothing about = %+v", rs[1])
-	}
-}
-
-// A runner's registration is its owner's, never the site's: a runner registered
-// with it takes only that owner's jobs.
-func TestRunnerTokenIsTheOwners(t *testing.T) {
-	var asked []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		asked = append(asked, r.Method+" "+r.URL.Path)
-		if r.Method != http.MethodPost || r.URL.Path != API+"/orgs/hanzoai/actions/runners/registration-token" {
-			http.Error(w, "not the owner's registration", http.StatusBadRequest)
-			return
-		}
-		writeJSON(w, map[string]any{"token": "reg-hanzoai"})
-	}))
-	t.Cleanup(srv.Close)
-	c, err := New(srv.URL, "tok")
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if tok, err := c.Machine().RunnerToken(context.Background(), "hanzoai"); err != nil || tok != "reg-hanzoai" {
-		t.Fatalf("RunnerToken(hanzoai) = %q, %v", tok, err)
-	}
-	if _, err := c.Machine().RunnerToken(context.Background(), " "); err == nil {
-		t.Fatal("a registration with no owner must be refused, not asked of the site")
-	}
-	if want := []string{"POST " + API + "/orgs/hanzoai/actions/runners/registration-token"}; !slices.Equal(asked, want) {
-		t.Fatalf("asked %v, want %v", asked, want)
-	}
-}
-
-// A forge that refuses the machine's credential for a registration says so as it
-// does for a read (ErrCredentialRejected), so the caller mints it again; a 403 is
-// the owner's, and is not that.
-func TestRunnerTokenSaysTheCredentialWasRejected(t *testing.T) {
-	for _, c := range []struct {
-		status   int
-		rejected bool
-	}{{http.StatusUnauthorized, true}, {http.StatusForbidden, false}} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.Error(w, "no", c.status)
-		}))
-		cl, err := New(srv.URL, "tok")
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = cl.Machine().RunnerToken(context.Background(), "hanzoai")
-		srv.Close()
-		if err == nil || errors.Is(err, ErrCredentialRejected) != c.rejected {
-			t.Fatalf("%d: %v, want rejected=%v", c.status, err, c.rejected)
-		}
 	}
 }

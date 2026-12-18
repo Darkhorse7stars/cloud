@@ -324,6 +324,12 @@ struct ReleaseOutput {
     Released bool @0
 }
 
+struct RevokeRequest {
+    Owner   text @0
+    Name    text @8
+    Revoker text @16
+}
+
 struct Role {
     Model       bytes      @0
     Owner       text       @8
@@ -556,6 +562,15 @@ struct certs_Ref {
     Name  text @8
 }
 
+struct charterBody {
+    Owner      text @0
+    Name       text @8
+    DryRun     bool @16
+    Auth       text @24
+    Connecting text @32
+    Forwarded  text @40
+}
+
 struct config {
     Schemes  list<bytes> @0
     Bulk     bytes       @8
@@ -675,12 +690,14 @@ struct passwordBody {
     Code         text @16
     OldPassword  text @24
     Password     text @32
-    Cookie       text @40
-    Auth         text @48
-    Site         text @56
-    Origin       text @64
-    Host         text @72
-    Type         text @80
+    Challenge    text @40
+    Cookie       text @48
+    Auth         text @56
+    MfaChallenge text @64
+    Site         text @72
+    Origin       text @80
+    Host         text @88
+    Type         text @96
 }
 
 struct permission_DeleteResponse {
@@ -761,17 +778,18 @@ struct registration {
     ClientSecret         text       @24
     GrantTypes           list<text> @32
     RedirectUris         list<text> @40
-    DisplayName          text       @48
-    Cert                 text       @56
-    Public               bool       @64
-    IsShared             list<bool> @72
-    ExpireInHours        list<f64>  @80
-    RefreshExpireInHours list<f64>  @88
-    EnableCodeSignin     list<bool> @96
-    EnableSignUp         list<bool> @104
-    EnableSigninSession  list<bool> @112
-    SigninUrl            list<text> @120
-    Auth                 text       @128
+    Scopes               list<text> @48
+    DisplayName          text       @56
+    Cert                 text       @64
+    Public               bool       @72
+    IsShared             list<bool> @80
+    ExpireInHours        list<f64>  @88
+    RefreshExpireInHours list<f64>  @96
+    EnableCodeSignin     list<bool> @104
+    EnableSignUp         list<bool> @112
+    EnableSigninSession  list<bool> @120
+    SigninUrl            list<text> @128
+    Auth                 text       @136
 }
 
 struct roles_DeleteOutput {
@@ -876,11 +894,12 @@ struct users_DeleteOutput {
 }
 
 struct users_ListInput {
-    Owner   text @0
-    Email   text @8
-    IsAdmin bool @16
-    Limit   i64  @24
-    Offset  i64  @32
+    Owner     text @0
+    Email     text @8
+    IsAdmin   bool @16
+    Confirmed bool @17
+    Limit     i64  @24
+    Offset    i64  @32
 }
 
 struct users_Ref {
@@ -1195,6 +1214,11 @@ interface iam {
     # organization it is filed in. Naming anyone else as its holder is refused; a
     # SuperAdmin names the person a key is for.
     post_iam_keys(req: Key) returns (rep: Key)
+    # Atomically transitions one API key into the terminal Revoked state
+    # without touching any editable policy fields (display name, scope, expiration).
+    # If the key is already revoked, it returns the authoritative row untouched so
+    # the first revoker and revoke timestamp are always preserved.
+    post_iam_keys_by_owner_by_name_revocation(req: RevokeRequest) returns (rep: Key)
     # Grants a permission — the call that gives a person or a role the ability to
     # do something. Adding refuses to overwrite a grant that already exists, so
     # widening an existing one is an update, never an accident.
@@ -1324,9 +1348,9 @@ interface iam {
 }
 
 # ---------------------------------------------------------------------
-# 77 op(s) here. What follows is what this schema does not carry.
+# 78 op(s) here. What follows is what this schema does not carry.
 #
-# blocked (37) — the op is absent; the field has no wire form:
+# blocked (38) — the op is absent; the field has no wire form:
 #   addProvider  Provider.HttpHeaders  map[string]string  (map)
 #   addProvider  Provider.UserMapping  map[string]string  (map)
 #   addProvider  providerResult.Provider  schema.Provider  (reaches one)
@@ -1347,6 +1371,7 @@ interface iam {
 #   post_iam_applications  Application  schema.Application  (reaches one)
 #   post_iam_assume  Answer  httpx.Answer  (reaches one)
 #   post_iam_auth_identifier  Answer  httpx.Answer  (reaches one)
+#   post_iam_charter  Answer  httpx.Answer  (reaches one)
 #   post_iam_impersonate  Answer  httpx.Answer  (reaches one)
 #   post_iam_invitations_accept  Answer  httpx.Answer  (reaches one)
 #   post_iam_release  Answer  httpx.Answer  (reaches one)
