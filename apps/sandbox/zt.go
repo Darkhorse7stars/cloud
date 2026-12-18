@@ -47,7 +47,6 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/iam"
-	sdktext "hanzo.ai/cloud/sdk/text"
 	"zap-proto.io/zip"
 )
 
@@ -281,14 +280,6 @@ type ztIdentityDetailResp struct {
 	} `json:"data"`
 }
 
-type ztErrorEnvelope struct {
-	Error struct {
-		Code    string          `json:"code"`
-		Message string          `json:"message"`
-		Cause   json.RawMessage `json:"cause"`
-	} `json:"error"`
-}
-
 // ztIdentityFile is the standard ZT identity JSON consumed by `zt tunnel proxy`.
 type ztIdentityFile struct {
 	ZtAPI string `json:"ztAPI"`
@@ -319,9 +310,9 @@ func (cl *ztClient) authenticate(ctx context.Context) (string, error) {
 	}
 	bearer, err := cl.iam.Token()
 	if err != nil {
-		return "", zip.Errorf(http.StatusBadGateway, "zt: mint IAM token: %v", err)
+		return "", zip.Errorf(http.StatusBadGateway, "zt: mint IAM token failed")
 	}
-	u := strings.TrimRight(cl.target, "/") + ztMgmtBase + "/authenticate?method=ext-jwt"
+	u := ztControllerOrigin(cl.target) + ztMgmtBase + "/authenticate?method=ext-jwt"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, strings.NewReader("{}"))
 	if err != nil {
 		return "", zip.Errorf(http.StatusInternalServerError, "zt: build auth request: %v", err)
@@ -330,14 +321,14 @@ func (cl *ztClient) authenticate(ctx context.Context) (string, error) {
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+bearer.AccessToken)
 
-	resp, err := cl.cc.Do(req)
+	resp, err := cl.controllerDo(req)
 	if err != nil {
 		return "", zip.Errorf(http.StatusBadGateway, "zt: controller unreachable: %v", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, ztMaxBody))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", zip.Errorf(http.StatusBadGateway, "zt: authenticate %d: %s", resp.StatusCode, ztErrMsg(raw))
+		return "", zip.Errorf(http.StatusBadGateway, "zt: authenticate returned HTTP %d", resp.StatusCode)
 	}
 	var auth ztAuthResp
 	if err := json.Unmarshal(raw, &auth); err != nil || auth.Data.Token == "" {
@@ -369,7 +360,7 @@ func (cl *ztClient) call(ctx context.Context, method, path, query string, body a
 		}
 	}
 	if status < 200 || status >= 300 {
-		return nil, zip.Errorf(status, "zt: upstream %d: %s", status, ztErrMsg(raw))
+		return nil, zip.Errorf(status, "zt: upstream returned HTTP %d", status)
 	}
 	return raw, nil
 }
@@ -379,7 +370,7 @@ func (cl *ztClient) do(ctx context.Context, method, path, query string, payload 
 	if err != nil {
 		return nil, 0, err
 	}
-	u := strings.TrimRight(cl.target, "/") + ztMgmtBase + path
+	u := ztControllerOrigin(cl.target) + ztMgmtBase + path
 	if query != "" {
 		u += "?" + query
 	}
@@ -397,7 +388,7 @@ func (cl *ztClient) do(ctx context.Context, method, path, query string, payload 
 	}
 	req.Header.Set(ztSessionHeader, token)
 
-	resp, err := cl.cc.Do(req)
+	resp, err := cl.controllerDo(req)
 	if err != nil {
 		return nil, 0, zip.Errorf(http.StatusBadGateway, "zt: controller unreachable: %v", err)
 	}
@@ -514,7 +505,7 @@ func (cl *ztClient) Provision(ctx context.Context, org, sandboxID string, servic
 		return nil, err
 	}
 	var detail ztIdentityDetailResp
-	if err := json.Unmarshal(rawDetail, &detail); err != nil || detail.Data.Enrollment.OTT == nil {
+	if err := json.Unmarshal(rawDetail, &detail); err != nil || detail.Data.ID != identityID || detail.Data.Enrollment.OTT == nil {
 		unwind()
 		return nil, zip.Errorf(http.StatusBadGateway, "zt: identity %s returned no OTT enrollment", identityID)
 	}
@@ -582,6 +573,10 @@ func (cl *ztClient) Provision(ctx context.Context, org, sandboxID string, servic
 // the CSR to /edge/client/v1/enroll?method=ott&token=<ottToken>, fetches the
 // controller's CA bundle, and emits standard ZT identity JSON.
 func (cl *ztClient) enrollOTT(ctx context.Context, identityID, ottToken, jwtIssuer string) ([]byte, error) {
+	ztAPI := cl.enrollmentAPI(jwtIssuer)
+	if ztAPI == "" {
+		return nil, zip.Errorf(http.StatusBadGateway, "zt: unexpected enrollment controller")
+	}
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "zt: generate ECDSA key: %v", err)
@@ -600,49 +595,45 @@ func (cl *ztClient) enrollOTT(ctx context.Context, identityID, ottToken, jwtIssu
 	}
 	csrPEM := encpem.EncodeToMemory(&encpem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
 
-	base := strings.TrimRight(cl.target, "/")
+	base := ztControllerOrigin(cl.target)
 	q := url.Values{}
 	q.Set("method", "ott")
 	q.Set("token", ottToken)
 	enrollURL := base + ztClientBase + "/enroll?" + q.Encode()
 
+	// Both the URL in a transport error and an echoed response can contain the OTT.
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, enrollURL, bytes.NewReader(csrPEM))
 	if err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "zt: build enroll request: %v", err)
+		return nil, zip.Errorf(http.StatusInternalServerError, "zt: build enroll request failed")
 	}
 	req.Header.Set("Content-Type", "application/x-pem-file")
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := cl.cc.Do(req)
+	resp, err := cl.controllerDo(req)
 	if err != nil {
-		return nil, zip.Errorf(http.StatusBadGateway, "zt: enroll unreachable: %v", err)
+		return nil, zip.Errorf(http.StatusBadGateway, "zt: enroll unreachable")
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, ztMaxBody))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, zip.Errorf(http.StatusBadGateway, "zt: enroll %d: %s", resp.StatusCode, ztErrMsg(raw))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, ztMaxBody+1))
+	if err != nil || len(raw) > ztMaxBody {
+		return nil, zip.Errorf(http.StatusBadGateway, "zt: invalid enrollment response")
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, zip.Errorf(http.StatusBadGateway, "zt: enroll returned HTTP %d", resp.StatusCode)
 	}
 
-	certPEM, inlineCA, err := extractEnrollCert(resp.Header.Get("Content-Type"), raw)
+	certPEM, err := extractEnrollCert(resp.Header.Get("Content-Type"), raw)
 	if err != nil {
 		return nil, err
 	}
 
 	caPEM, err := cl.fetchCABundle(ctx)
-	if err != nil || caPEM == "" {
-		if inlineCA != "" {
-			caPEM = inlineCA
-		} else if err != nil {
-			return nil, err
-		}
+	if err != nil {
+		return nil, err
 	}
 
-	ztAPI := ztClientAPIURL(cl.target)
-	if jwtIssuer != "" {
-		ztAPI = ztClientAPIURL(jwtIssuer)
-	}
-	if override := strings.TrimSpace(env.Or("SANDBOX_ZT_CONTROLLER_URL", "")); override != "" {
-		ztAPI = ztClientAPIURL(override)
+	if err := verifyZTEnrollment(certPEM, caPEM, identityID, priv.Public()); err != nil {
+		return nil, zip.Errorf(http.StatusBadGateway, "zt: invalid enrollment certificate: %v", err)
 	}
 
 	var doc ztIdentityFile
@@ -661,59 +652,62 @@ func (cl *ztClient) enrollOTT(ctx context.Context, identityID, ottToken, jwtIssu
 
 // extractEnrollCert reads the signed certificate PEM from an OTT enroll
 // response — either JSON `{"data":{"cert":"..."}}` or raw PEM bytes.
-func extractEnrollCert(contentType string, raw []byte) (certPEM, caPEM string, err error) {
+func extractEnrollCert(contentType string, raw []byte) (string, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if strings.Contains(strings.ToLower(contentType), "application/json") || (len(trimmed) > 0 && trimmed[0] == '{') {
 		var envlp struct {
 			Data struct {
 				Cert string `json:"cert"`
-				CA   string `json:"ca"`
 			} `json:"data"`
 		}
 		if jerr := json.Unmarshal(trimmed, &envlp); jerr != nil {
-			return "", "", zip.Errorf(http.StatusBadGateway, "zt: decode enroll JSON: %v", jerr)
+			return "", zip.Errorf(http.StatusBadGateway, "zt: invalid enrollment JSON")
 		}
 		if strings.TrimSpace(envlp.Data.Cert) == "" {
-			return "", "", zip.Errorf(http.StatusBadGateway, "zt: enroll response contained no cert")
+			return "", zip.Errorf(http.StatusBadGateway, "zt: enroll response contained no cert")
 		}
-		return envlp.Data.Cert, envlp.Data.CA, nil
+		return envlp.Data.Cert, nil
 	}
 	if bytes.Contains(trimmed, []byte("BEGIN CERTIFICATE")) {
-		return string(trimmed), "", nil
+		return string(trimmed), nil
 	}
-	return "", "", zip.Errorf(http.StatusBadGateway, "zt: enroll returned unrecognized body")
+	return "", zip.Errorf(http.StatusBadGateway, "zt: enroll returned unrecognized body")
 }
 
 // fetchCABundle retrieves the controller's trust roots from its EST well-known
 // endpoint (/.well-known/est/cacerts), decoding either RFC 7030 base64 PKCS#7
 // SignedData DER or raw PEM into concatenated PEM certificates.
 func (cl *ztClient) fetchCABundle(ctx context.Context) (string, error) {
-	base := strings.TrimRight(cl.target, "/")
+	base := ztControllerOrigin(cl.target)
 	endpoints := []string{
 		base + "/.well-known/est/cacerts",
 		base + ztClientBase + "/.well-known/est/cacerts",
 	}
-	var lastErr error
 	for _, u := range endpoints {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
-			lastErr = err
-			continue
+			return "", zip.Errorf(http.StatusBadGateway, "zt: invalid CA request")
 		}
-		resp, err := cl.cc.Do(req)
+		resp, err := cl.controllerDo(req)
 		if err != nil {
-			lastErr = zip.Errorf(http.StatusBadGateway, "zt: fetch CA bundle: %v", err)
+			return "", zip.Errorf(http.StatusBadGateway, "zt: fetch CA bundle: %v", err)
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, ztMaxBody+1))
+		_ = resp.Body.Close()
+		if readErr != nil || len(raw) > ztMaxBody {
+			return "", zip.Errorf(http.StatusBadGateway, "zt: invalid CA response")
+		}
+		// Older controllers serve EST at the client API prefix. Try it only
+		// after a definitive 404 on this same authenticated origin.
+		if resp.StatusCode == http.StatusNotFound {
 			continue
 		}
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, ztMaxBody))
-		_ = resp.Body.Close()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			lastErr = zip.Errorf(http.StatusBadGateway, "zt: fetch CA bundle %d", resp.StatusCode)
-			continue
+		if resp.StatusCode != http.StatusOK {
+			return "", zip.Errorf(http.StatusBadGateway, "zt: fetch CA bundle %d", resp.StatusCode)
 		}
 		trimmed := bytes.TrimSpace(raw)
 		if len(trimmed) == 0 {
-			continue
+			break
 		}
 		if bytes.Contains(trimmed, []byte("BEGIN CERTIFICATE")) {
 			return string(trimmed), nil
@@ -727,22 +721,17 @@ func (cl *ztClient) fetchCABundle(ctx context.Context) (string, error) {
 		}, string(trimmed))
 		der, derr := base64.StdEncoding.DecodeString(cleaned)
 		if derr != nil {
-			lastErr = zip.Errorf(http.StatusBadGateway, "zt: decode CA bundle base64: %v", derr)
-			continue
+			return "", zip.Errorf(http.StatusBadGateway, "zt: decode CA bundle base64: %v", derr)
 		}
 		certs, perr := parsePKCS7Certs(der)
 		if perr != nil || len(certs) == 0 {
-			lastErr = zip.Errorf(http.StatusBadGateway, "zt: parse CA bundle PKCS7: %v", perr)
-			continue
+			return "", zip.Errorf(http.StatusBadGateway, "zt: parse CA bundle PKCS7: %v", perr)
 		}
 		var buf bytes.Buffer
 		for _, c := range certs {
 			_ = encpem.Encode(&buf, &encpem.Block{Type: "CERTIFICATE", Bytes: c.Raw})
 		}
 		return buf.String(), nil
-	}
-	if lastErr != nil {
-		return "", lastErr
 	}
 	return "", zip.Errorf(http.StatusBadGateway, "zt: controller returned empty CA bundle")
 }
@@ -823,26 +812,6 @@ func (cl *ztClient) Deprovision(ctx context.Context, identityID, policyID string
 func isZTNotFound(err error) bool {
 	var he *zip.HTTPError
 	return errors.As(err, &he) && he.Status == http.StatusNotFound
-}
-
-func ztErrMsg(raw []byte) string {
-	var e ztErrorEnvelope
-	if json.Unmarshal(raw, &e) != nil || strings.TrimSpace(e.Error.Message) == "" {
-		return sdktext.Cut(strings.TrimSpace(string(raw)), 200)
-	}
-	msg := strings.TrimSpace(e.Error.Message)
-	var c struct {
-		Field  string `json:"field"`
-		Reason string `json:"reason"`
-	}
-	switch {
-	case len(e.Error.Cause) == 0 || string(e.Error.Cause) == "null":
-	case json.Unmarshal(e.Error.Cause, &c) == nil && c.Reason != "":
-		msg += ": " + c.Reason
-	default:
-		msg += ": " + sdktext.Cut(string(e.Error.Cause), 200)
-	}
-	return msg
 }
 
 // cleanupZT revokes a sandbox's ephemeral ZT identity/policy and deletes its
