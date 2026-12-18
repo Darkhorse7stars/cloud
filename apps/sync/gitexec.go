@@ -55,12 +55,14 @@ const stderrCap = 8 << 10
 // packSem bounds how many pack subprocesses (fetch / push) run at once.
 // index-pack and pack-objects each hold O(object-count) state plus delta caches
 // in the SAME pod cgroup, so N concurrent multi-GB syncs would multiply RAM and
-// OOM the pod. GIT_PACK_MAX_CONCURRENCY tunes it (default 2, floor 1). A cheap
-// ref list (ls-remote) is NOT gated — only the memory-heavy pack ops are.
+// OOM the pod. GIT_PACK_MAX_CONCURRENCY tunes it (default 1, floor 1): a sync is
+// background work, so it waits its turn rather than holding a second index-pack
+// in the serving process. A cheap ref list (ls-remote) is NOT gated — only the
+// memory-heavy pack ops are.
 var packSem = make(chan struct{}, packConcurrency())
 
 func packConcurrency() int {
-	n := 2
+	n := 1
 	if v := env.Or("GIT_PACK_MAX_CONCURRENCY", ""); v != "" {
 		if p, err := strconv.Atoi(v); err == nil && p >= 1 {
 			n = p
@@ -134,11 +136,14 @@ func baseConfig() []string {
 		"gc.auto=0",
 		"maintenance.auto=false",
 		"pack.threads=1",
-		"pack.windowMemory=64m",
-		"pack.deltaCacheSize=64m",
+		"pack.windowMemory=16m",
+		"pack.deltaCacheSize=16m",
 		"core.bigFileThreshold=16m",
-		"core.packedGitLimit=256m",
-		"core.packedGitWindowSize=32m",
+		// index-pack resolves a thin fetch's deltas through this cache, 96m by
+		// default, and it is most of its resident size on a medium repository.
+		"core.deltaBaseCacheLimit=8m",
+		"core.packedGitLimit=32m",
+		"core.packedGitWindowSize=8m",
 	}
 }
 

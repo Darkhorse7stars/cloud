@@ -462,6 +462,7 @@ func (w *work) fetch(ctx context.Context, r remote, ref, into string) error {
 	if err := w.drop(ctx, into); err != nil {
 		return err
 	}
+	defer evict(w.dir, time.Now())
 	cmd, err := gitCmd(ctx, &r, nil,
 		"--git-dir="+w.dir, "fetch", "--no-write-fetch-head", "--no-tags",
 		r.URL, ref+":"+into)
