@@ -251,6 +251,16 @@ type RunRef struct {
 	ItemID string `json:"itemId,omitempty"`
 	// TraceID is the model-call or observability trace identifier for this execution.
 	TraceID string `json:"traceId,omitempty"`
+	// AgentModel identifies the AI model that executed or authored this run
+	// (e.g. "gpt6.3-astra", "fable-5.2", "zen7", "antigravity").
+	AgentModel string `json:"agentModel,omitempty"`
+	// AgentHarness identifies the agent harness that drove execution
+	// (e.g. "antigravity", "claude-code", "codex", "hanzo-dev", "gen").
+	AgentHarness string `json:"agentHarness,omitempty"`
+	// MCPClient identifies the MCP client that submitted this operation (e.g. "hanzo-mcp@1.1.43").
+	MCPClient string `json:"mcpClient,omitempty"`
+	// ExperimentGroup ties head-to-head runs across different agents together.
+	ExperimentGroup string `json:"experimentGroup,omitempty"`
 }
 
 // Validate checks RunRef invariants, including strict separation of StudyID and BenchmarkID.
@@ -275,6 +285,12 @@ type PlannedRun struct {
 	BenchmarkID string `json:"benchmarkId"`
 	// CandidateID optionally names the evolution candidate digest evaluated by this run.
 	CandidateID string `json:"candidateId,omitempty"`
+	// AgentModel optionally names the planned agent model for this run.
+	AgentModel string `json:"agentModel,omitempty"`
+	// AgentHarness optionally names the planned agent harness for this run.
+	AgentHarness string `json:"agentHarness,omitempty"`
+	// ExperimentGroup optionally ties this planned run to a head-to-head experiment group.
+	ExperimentGroup string `json:"experimentGroup,omitempty"`
 }
 
 // Study declares an epistemic inquiry under a Program with a locked StudyMode

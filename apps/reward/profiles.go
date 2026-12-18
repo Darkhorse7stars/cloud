@@ -21,7 +21,6 @@ import (
 	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/client"
-	"hanzo.ai/cloud/sdk"
 )
 
 const (
@@ -79,7 +78,11 @@ func (s *state) slugs(ctx context.Context, subjects []string) (map[string]string
 
 // exposeProfiles publishes the ask on the internal plane. routes calls it.
 func (s *state) exposeProfiles() {
-	cloud.Plane().Post("/reward/people", s.profiles,
+	exposePlane()
+}
+
+func (s *state) exposeProfilesOn(p *zip.App) {
+	p.Post("/reward/people", s.profiles,
 		zip.WithOperationID(client.RewardPeople),
 		zip.WithSummary("Read the public reward profiles of the subjects named, and the records beside them"))
 }
@@ -97,6 +100,11 @@ func (s *state) profiles(ctx context.Context, in *client.RewardPeopleIn) (*clien
 	if !platform(ctx) {
 		return nil, errNotPlatformRead
 	}
+	cur, err := s.active()
+	if err != nil {
+		return nil, err
+	}
+	s = cur
 	if in == nil {
 		return nil, zip.ErrBadRequest("people: subjects are required")
 	}
