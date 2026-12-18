@@ -30,8 +30,7 @@ const (
 	tenant = "tenant-"
 	ml     = "ml-"
 
-	// Delimiter separates an org from what the platform derives inside it: a
-	// project in an ML namespace, a venture in apps/guide's store.
+	// Delimiter separates an org from the project in an ML namespace.
 	Delimiter = "--"
 )
 

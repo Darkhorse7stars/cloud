@@ -132,6 +132,13 @@ func init() {
 			"Scope.any": "Any drops the scope filters, for the caller asking where one person acts.",
 		},
 	})
+	zip.Describe("hanzo.ai/cloud/apps/iam POST /iam/org", zip.Doc{
+		Description: "Answers whether IAM holds a live org named exactly in.Name. No row, or a\ndeleted one, is Held false. The platform alone may ask: the name is an\nargument, so an org-scoped caller could otherwise probe which orgs exist.",
+		Fields: map[string]string{
+			"Org.held":   "Held says IAM holds a live (undeleted) org by that name.",
+			"OrgIn.name": "Name is the org's name, matched exactly: no case folding, no trimming.",
+		},
+	})
 	zip.Describe("hanzo.ai/cloud/apps/iam POST /iam/projects", zip.Doc{
 		Description: "Answers with the projects owned by the CALLER'S OWN org.\n\nThe org comes from the authenticated call and can never be an argument. Owner\nis the tenancy key of the whole project table, so a caller able to pass it\ncould list another tenant's work — which is exactly the hole the HTTP client\nthis replaces had to mint a per-org credential to close.\n\nThe projection is narrow on purpose: five fields are what it takes to key,\nname and date a project. Returning the record itself would put IAM's metadata\nand workspace columns on a wire whose layout is positional, so every field\nhere is one the contract can never reorder.\n\nIt fails closed on a store that is not open. This process owns the store, so a\nnil handle is a boot-order fault, and an empty list would read as \"this org has\nno projects\" — a lie that a caller would act on by offering to create one that\nalready exists.",
 		Fields: map[string]string{
@@ -157,6 +164,13 @@ func init() {
 		Fields: map[string]string{
 			"Self.id":  "ID is what a record one person holds is keyed on: the id of their IAM user\nrow, the `sub` their sign-in token carries, whichever credential the call\ncame with. An application acting as itself is its own `app:` subject, and a\nrow IAM minted no id for is keyed on its `<owner>/<name>`, which is then its\ntoken's `sub` as well. Empty is nobody.",
 			"Self.row": "Row is the row's `<owner>/<name>`, the subject an API key of theirs\npresented, and what a record they made with one was keyed on before records\nwere keyed on ID. It is matched to carry such a record across (Is) and is\nnever written: IAM deletes a row outright, which frees its name for whoever\nsigns up next. Empty when it could not be read.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/iam POST /iam/subject", zip.Doc{
+		Description: "Answers whether IAM holds a live record for in.Subject and whether it\nforbids that subject sign-in. No record, or a deleted one, is Held false. The\nplatform alone may ask: a subject is an argument here, so an org-scoped caller\ncould otherwise test anyone's.",
+		Fields: map[string]string{
+			"Lapse.forbidden": "Forbidden says IAM forbids the subject sign-in.",
+			"Lapse.held":      "Held says IAM holds a live (undeleted) record for the subject.",
 		},
 	})
 }

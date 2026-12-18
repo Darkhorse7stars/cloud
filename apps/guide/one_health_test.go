@@ -181,9 +181,9 @@ func TestOneHealthVentureCreationIdempotentResumeAndIsolation(t *testing.T) {
 			t.Fatalf("shared studio templates must be visible in both ventures: v1=%d v2=%d", len(v1.Templates), len(v2.Templates))
 		}
 
-		// Complete step 1 ("studio-org") inside venture 1's isolated org and verify venture 2 is untouched.
-		if resp := req(t, app, http.MethodPost, "/v1/guide/steps/studio-org/done", v1.VentureOrg, nil); resp.Code != http.StatusOK {
-			t.Fatalf("complete studio-org in v1 want 200, got %d (%s)", resp.Code, resp.Body)
+		// Complete step 1 ("studio-org") inside venture 1's own store and verify venture 2 is untouched.
+		if err := ventureStoreAt(t, studioOrg, v1.Slug).SetState(t.Context(), "studio-org", StateDone, "manual", "", 1); err != nil {
+			t.Fatalf("complete studio-org in v1: %v", err)
 		}
 		v1Check := decode[VentureRecord](t, req(t, app, http.MethodGet, "/v1/guide/ventures/vet-clinic-scheduling", studioOrg, nil).Body)
 		v2Check := decode[VentureRecord](t, req(t, app, http.MethodGet, "/v1/guide/ventures/bovine-rapid-diagnostics", studioOrg, nil).Body)

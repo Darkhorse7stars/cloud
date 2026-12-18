@@ -443,6 +443,12 @@ func snapshotFor(s *cloud.Service[state], ctx context.Context, org string) (stor
 	if err != nil {
 		return nil, Curriculum{}, false, nil, err
 	}
+	return snapshotOf(s, ctx, store, org, s.State.detectors)
+}
+
+// snapshotOf is snapshotFor over a store already open: dets are the signals
+// auto-detect reads, asked about org.
+func snapshotOf(s *cloud.Service[state], ctx context.Context, store *Store, org string, dets map[string]Detector) (_ *Store, cur Curriculum, custom bool, rows map[string]StateRow, err error) {
 	cur, custom = s.State.activeCurriculum(ctx, store)
 	rows, err = store.States(ctx)
 	if err != nil {
@@ -457,7 +463,7 @@ func snapshotFor(s *cloud.Service[state], ctx context.Context, org string) (stor
 		rows[id] = StateRow{State: StateDone, Source: "auto", Note: "auto-detected", UpdatedAt: now}
 		return nil
 	}
-	if err := reconcile(ctx, org, cur, states, s.State.detectors, mark); err != nil {
+	if err := reconcile(ctx, org, cur, states, dets, mark); err != nil {
 		return nil, Curriculum{}, false, nil, err
 	}
 	return store, cur, custom, rows, nil

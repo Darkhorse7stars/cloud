@@ -31,6 +31,7 @@ var Ops = []string{
 	client.IAMLinked,
 	client.IAMMailable,
 	client.IAMMembers,
+	client.IAMOrg,
 	client.IAMProjects,
 	client.IAMRoles,
 	client.IAMSeats,
@@ -106,6 +107,13 @@ func IAMMailable(ctx context.Context) (*client.Roster, error) {
 // Calls client.IAMMembers on iam over the peer plane.
 func IAMMembers(ctx context.Context, in *client.Scope) (*client.Memberships, error) {
 	return plane.Call[client.Scope, client.Memberships](ctx, App, client.IAMMembers, in)
+}
+
+// IAMOrg whether IAM holds a live org by one exact name.
+//
+// Calls client.IAMOrg on iam over the peer plane.
+func IAMOrg(ctx context.Context, in *client.OrgIn) (*client.Org, error) {
+	return plane.Call[client.OrgIn, client.Org](ctx, App, client.IAMOrg, in)
 }
 
 // IAMProjects projects this org owns.

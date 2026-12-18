@@ -1212,6 +1212,11 @@ const (
 	// sweep confirms each account it would bar with it, one subject at a time.
 	IAMSubject = "iam_subject"
 
+	// IAMOrg is whether IAM holds a live org by one exact name. The platform alone
+	// may ask: the name is an argument, so an org-scoped caller could otherwise
+	// probe which orgs exist.
+	IAMOrg = "iam_org"
+
 	// AdminAuditAppend appends one record to the deployment's audit trail. admin
 	// holds the trail — the one store /v1/admin/audit reads — and is its one
 	// writer, so every other process hands its records here. An append that did
@@ -2767,6 +2772,18 @@ type LinkedIn struct {
 // in with it.
 type Linked struct {
 	Subject string `json:"subject"`
+}
+
+// OrgIn names one org by its exact name.
+type OrgIn struct {
+	// Name is the org's name, matched exactly: no case folding, no trimming.
+	Name string `json:"name" validate:"required"`
+}
+
+// Org is whether IAM holds a live org by that name.
+type Org struct {
+	// Held says IAM holds a live (undeleted) org by that name.
+	Held bool `json:"held"`
 }
 
 // Lapse is a subject as IAM holds it.

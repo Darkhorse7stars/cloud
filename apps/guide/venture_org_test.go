@@ -2,52 +2,183 @@ package guide
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
+
+	"hanzo.ai/cloud/sdk/principal"
+	"zap-proto.io/zip"
 )
 
-// A studio's venture keeps its checklist in <studio>--<slug> and names no other
-// org: a member of studio acme cannot point a venture at org victim, so victim's
-// curriculum is never written by acme.
-func TestAVentureNamesNoOtherOrg(t *testing.T) {
+// ventureStoreAt opens the store studio's venture slug keeps, as ventureStore
+// lays it out.
+func ventureStoreAt(t *testing.T, studio, slug string) *Store {
+	t.Helper()
+	st, err := mounted.State.stores.For(principal.MustOrgNamespace(studio, slug))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// iamHolds answers orgHeld for the test: IAM holds exactly the orgs named.
+func iamHolds(t *testing.T, names ...string) {
+	t.Helper()
+	prev := orgHeld
+	orgHeld = func(_ context.Context, name string) (bool, error) { return slices.Contains(names, name), nil }
+	t.Cleanup(func() { orgHeld = prev })
+}
+
+// progressOf is org's own guide progress, read through /v1/guide.
+func progressOf(t *testing.T, app *zip.App, org string) progressView {
+	t.Helper()
+	r := req(t, app, http.MethodGet, "/v1/guide", org, nil)
+	if r.Code != http.StatusOK {
+		t.Fatalf("%s reads its guide: %d (%s)", org, r.Code, r.Body)
+	}
+	return decode[overviewView](t, r.Body).Progress
+}
+
+// ventureProgress is studio's venture slug's progress, read through its portfolio.
+func ventureProgress(t *testing.T, app *zip.App, studio, slug string) progressView {
+	t.Helper()
+	r := req(t, app, http.MethodGet, "/v1/guide/ventures/"+slug, studio, nil)
+	if r.Code != http.StatusOK {
+		t.Fatalf("%s reads venture %s: %d (%s)", studio, slug, r.Code, r.Body)
+	}
+	return decode[VentureRecord](t, r.Body).Progress
+}
+
+// A venture's store is no org's guide: the org acme--x, through its own
+// /v1/guide, neither sees nor completes acme's venture x, and a studio holding
+// the delimiter keeps its ventures apart from the studio its name extends.
+func TestAVentureStoreIsNoOrgsGuide(t *testing.T) {
 	app := newApp(t)
-	r := req(t, app, http.MethodPost, "/v1/guide/ventures", "acme", map[string]any{
-		"slug": "x", "ventureOrg": "victim", "playbook": "venture",
-	})
-	if r.Code != http.StatusForbidden || !strings.Contains(string(r.Body), "acme--x") {
-		t.Fatalf("create naming victim: %d (%s), want 403 naming acme--x", r.Code, r.Body)
+	ctx := t.Context()
+	if r := req(t, app, http.MethodPost, "/v1/guide/ventures", "acme", map[string]any{"slug": "x", "playbook": "venture"}); r.Code != http.StatusOK {
+		t.Fatalf("acme creates venture x: %d (%s)", r.Code, r.Body)
+	}
+	own := progressOf(t, app, "acme--x")
+	if own.Next == "studio-org" {
+		t.Fatalf("acme--x's guide reads venture x's checklist: %+v", own)
+	}
+	if r := req(t, app, http.MethodPost, "/v1/guide/steps/"+own.Next+"/done", "acme--x", nil); r.Code != http.StatusOK {
+		t.Fatalf("acme--x marks %q: %d (%s)", own.Next, r.Code, r.Body)
+	}
+	if v := ventureProgress(t, app, "acme", "x"); v.Done != 0 || v.Next != "studio-org" {
+		t.Fatalf("venture x progress %+v after acme--x marked its own step, want done=0 next=studio-org", v)
+	}
+	if err := ventureStoreAt(t, "acme", "x").SetState(ctx, "studio-org", StateDone, "manual", "", 1); err != nil {
+		t.Fatal(err)
+	}
+	if got := progressOf(t, app, "acme--x"); got.Done != 1 {
+		t.Fatalf("acme--x progress %+v after venture x moved, want its own done=1", got)
+	}
+
+	// Studio a--b's venture c and studio a's venture b--c are two stores.
+	for _, c := range []struct{ studio, slug string }{{"a--b", "c"}, {"a", "b--c"}} {
+		if r := req(t, app, http.MethodPost, "/v1/guide/ventures", c.studio, map[string]any{"slug": c.slug, "playbook": "venture"}); r.Code != http.StatusOK {
+			t.Fatalf("%s creates venture %s: %d (%s)", c.studio, c.slug, r.Code, r.Body)
+		}
+	}
+	if err := ventureStoreAt(t, "a--b", "c").SetState(ctx, "studio-org", StateDone, "manual", "", 1); err != nil {
+		t.Fatal(err)
+	}
+	if v := ventureProgress(t, app, "a", "b--c"); v.Done != 0 {
+		t.Fatalf("a's venture b--c progress %+v, want 0: it reads a--b's venture c", v)
+	}
+
+	// A request naming a store has nothing to name it with: victim is never written.
+	if r := req(t, app, http.MethodPost, "/v1/guide/ventures", "acme", map[string]any{"slug": "y", "ventureOrg": "victim"}); r.Code != http.StatusOK {
+		t.Fatalf("acme creates venture y: %d (%s)", r.Code, r.Body)
 	}
 	victim, err := storeFor(mounted.State.stores, "victim")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, custom, err := victim.GetCurriculum(context.Background()); err != nil || custom {
+	if _, custom, err := victim.GetCurriculum(ctx); err != nil || custom {
 		t.Fatalf("victim curriculum custom=%v err=%v: acme wrote it", custom, err)
-	}
-
-	r = req(t, app, http.MethodPost, "/v1/guide/ventures", "acme", map[string]any{"slug": "x"})
-	if r.Code != http.StatusOK {
-		t.Fatalf("create: %d (%s)", r.Code, r.Body)
-	}
-	if v := decode[VentureRecord](t, r.Body); v.VentureOrg != "acme--x" {
-		t.Fatalf("ventureOrg %q, want acme--x", v.VentureOrg)
-	}
-
-	// An org whose name holds the delimiter opens no ventures: a--b's venture c
-	// would be studio a's venture b--c.
-	if r := req(t, app, http.MethodPost, "/v1/guide/ventures", "a--b", map[string]any{"slug": "c"}); r.Code != http.StatusForbidden {
-		t.Fatalf("create in a--b: %d (%s), want 403", r.Code, r.Body)
 	}
 }
 
-// A venture written before the store was derived, naming another org, is never
-// read: its studio gets 403 on read, export and resume, and listing it shows
-// none of victim's progress.
+// A venture kept under the org store <studio>--<slug> moves into its studio's
+// namespace on first read, sealed notes and ledger included, and that org store
+// is emptied of it. The move happens once.
+func TestALegacyVentureStoreMovesOnce(t *testing.T) {
+	app := newApp(t)
+	iamHolds(t)
+	ctx := t.Context()
+	_, raw, err := resolvePlaybookChoice("venture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := storeFor(mounted.State.stores, "acme--x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.SetCurriculum(ctx, raw, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.SetState(ctx, "studio-org", StateDone, "manual", "kickoff held", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacy.AddAction(ctx, ActionRecord{ID: "act-1", StepID: "studio-org", Tool: "content.draft", OK: true, CreatedAt: 3}); err != nil {
+		t.Fatal(err)
+	}
+	acme, err := storeFor(mounted.State.stores, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := acme.SaveVenture(ctx, VentureRecord{Slug: "x", VentureOrg: "acme--x", StudioOrg: "acme", Title: "x", Stage: "intake", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 2 {
+		if v := ventureProgress(t, app, "acme", "x"); v.Done != 1 || v.Next != "venture-intake" {
+			t.Fatalf("venture x progress %+v, want done=1 next=venture-intake", v)
+		}
+	}
+	moved := ventureStoreAt(t, "acme", "x")
+	rows, err := moved.States(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows["studio-org"].Note != "kickoff held" {
+		t.Fatalf("moved note %q, want kickoff held", rows["studio-org"].Note)
+	}
+	if acts, err := moved.ListActions(ctx, 10); err != nil || len(acts) != 1 || acts[0].ID != "act-1" {
+		t.Fatalf("moved ledger %+v err=%v, want act-1 once", acts, err)
+	}
+	if _, custom, err := moved.GetCurriculum(ctx); err != nil || !custom {
+		t.Fatalf("moved curriculum custom=%v err=%v", custom, err)
+	}
+
+	if rows, err := legacy.States(ctx); err != nil || len(rows) != 0 {
+		t.Fatalf("acme--x keeps progress %v err=%v", rows, err)
+	}
+	if acts, err := legacy.ListActions(ctx, 10); err != nil || len(acts) != 0 {
+		t.Fatalf("acme--x keeps ledger %+v err=%v", acts, err)
+	}
+	if _, custom, err := legacy.GetCurriculum(ctx); err != nil || custom {
+		t.Fatalf("acme--x keeps curriculum custom=%v err=%v", custom, err)
+	}
+	if rec, _, err := acme.GetVenture(ctx, "x"); err != nil || rec.VentureOrg != "" {
+		t.Fatalf("record still names %q err=%v", rec.VentureOrg, err)
+	}
+	if got := progressOf(t, app, "acme--x"); got.Done != 0 {
+		t.Fatalf("acme--x progress %+v, want none of venture x's", got)
+	}
+}
+
+// A venture written naming another org's store is served from its own store and
+// never reads, moves or writes that org's; the record keeps naming it, for an
+// operator.
 func TestAVentureNamingAnotherOrgIsNeverRead(t *testing.T) {
 	app := newApp(t)
-	ctx := context.Background()
-	next := decode[overviewView](t, req(t, app, http.MethodGet, "/v1/guide", "victim", nil).Body).Progress.Next
+	ctx := t.Context()
+	next := progressOf(t, app, "victim").Next
 	if r := req(t, app, http.MethodPost, "/v1/guide/steps/"+next+"/done", "victim", nil); r.Code != http.StatusOK {
 		t.Fatalf("victim marks %q: %d (%s)", next, r.Code, r.Body)
 	}
@@ -68,9 +199,13 @@ func TestAVentureNamingAnotherOrgIsNeverRead(t *testing.T) {
 		{"export", http.MethodPost, "/v1/guide/ventures/x/lifecycle", map[string]any{"action": "export"}},
 		{"resume", http.MethodPost, "/v1/guide/ventures", map[string]any{"slug": "x", "playbook": "venture"}},
 	} {
-		if r := req(t, app, c.method, c.path, "acme", c.body); r.Code != http.StatusForbidden {
-			t.Errorf("%s: %d (%s), want 403", c.name, r.Code, r.Body)
+		r := req(t, app, c.method, c.path, "acme", c.body)
+		if r.Code != http.StatusOK {
+			t.Fatalf("%s: %d (%s)", c.name, r.Code, r.Body)
 		}
+	}
+	if v := ventureProgress(t, app, "acme", "x"); v.Done != 0 {
+		t.Fatalf("venture x progress %+v, want none of victim's", v)
 	}
 	victim, err := storeFor(mounted.State.stores, "victim")
 	if err != nil {
@@ -79,13 +214,201 @@ func TestAVentureNamingAnotherOrgIsNeverRead(t *testing.T) {
 	if _, custom, err := victim.GetCurriculum(ctx); err != nil || custom {
 		t.Fatalf("victim curriculum custom=%v err=%v: the resume wrote it", custom, err)
 	}
-
-	list := decode[ventureList](t, req(t, app, http.MethodGet, "/v1/guide/ventures", "acme", nil).Body)
-	if len(list.Ventures) != 1 || list.Ventures[0].Progress.Done != 0 {
-		t.Fatalf("list = %+v, want the record with none of victim's progress", list.Ventures)
+	if got := progressOf(t, app, "victim"); got.Done != 1 {
+		t.Fatalf("victim progress %+v, want its own step kept", got)
 	}
-	folio := decode[portfolioView](t, req(t, app, http.MethodGet, "/v1/guide/portfolio", "acme", nil).Body)
-	if len(folio.Ventures) != 1 || folio.Ventures[0].Progress.Done != 0 {
-		t.Fatalf("portfolio = %+v, want the record with none of victim's progress", folio.Ventures)
+	if rec, _, err := acme.GetVenture(ctx, "x"); err != nil || rec.VentureOrg != "victim" {
+		t.Fatalf("record names %q err=%v, want victim kept", rec.VentureOrg, err)
+	}
+}
+
+// A venture's "acted" steps read the venture's own action ledger, never the
+// ledger of the org acme--x.
+func TestAVentureAutoDetectsFromItsOwnLedger(t *testing.T) {
+	app := newApp(t)
+	ctx := t.Context()
+	if r := req(t, app, http.MethodPost, "/v1/guide/ventures", "acme", map[string]any{"slug": "x", "playbook": "venture"}); r.Code != http.StatusOK {
+		t.Fatalf("acme creates venture x: %d (%s)", r.Code, r.Body)
+	}
+	other, err := storeFor(mounted.State.stores, "acme--x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := ActionRecord{ID: "act-1", StepID: "studio-org", Tool: "post_v1_guide_ventures", OK: true, CreatedAt: 1}
+	if err := other.AddAction(ctx, ran); err != nil {
+		t.Fatal(err)
+	}
+	if v := ventureProgress(t, app, "acme", "x"); v.Done != 0 {
+		t.Fatalf("venture x progress %+v from acme--x's ledger, want 0", v)
+	}
+	if err := ventureStoreAt(t, "acme", "x").AddAction(ctx, ran); err != nil {
+		t.Fatal(err)
+	}
+	if v := ventureProgress(t, app, "acme", "x"); v.Done == 0 {
+		t.Fatalf("venture x progress %+v, want its own ledger's run detected", v)
+	}
+}
+
+// legacyStore is an old venture store under org name, holding the venture
+// playbook with one step done under a note, and one action; studio's record slug
+// names it.
+func legacyStore(t *testing.T, name, studio, slug string) *Store {
+	t.Helper()
+	ctx := t.Context()
+	old, err := storeFor(mounted.State.stores, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, raw, err := resolvePlaybookChoice("venture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.SetCurriculum(ctx, raw, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.SetState(ctx, "studio-org", StateDone, "manual", "kept", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.AddAction(ctx, ActionRecord{ID: "act-" + slug, StepID: "studio-org", Tool: "content.draft", Args: `{"brief":"private"}`, OK: true, CreatedAt: 3}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := storeFor(mounted.State.stores, studio)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveVenture(ctx, VentureRecord{Slug: slug, VentureOrg: name, StudioOrg: studio, Title: slug, Stage: "intake", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	return old
+}
+
+// stays checks a move did not happen: old keeps its step and action, the
+// venture's own store holds neither, and studio's record still names old.
+func stays(t *testing.T, old *Store, studio, slug, name string) {
+	t.Helper()
+	ctx := t.Context()
+	if rows, err := old.States(ctx); err != nil || rows["studio-org"].Note != "kept" {
+		t.Fatalf("%s lost its step: %v err=%v", name, rows, err)
+	}
+	if acts, err := old.ListActions(ctx, 10); err != nil || len(acts) != 1 {
+		t.Fatalf("%s lost its ledger: %+v err=%v", name, acts, err)
+	}
+	moved := ventureStoreAt(t, studio, slug)
+	if rows, err := moved.States(ctx); err != nil || len(rows) != 0 {
+		t.Fatalf("venture %s/%s took %v err=%v", studio, slug, rows, err)
+	}
+	if acts, err := moved.ListActions(ctx, 10); err != nil || len(acts) != 0 {
+		t.Fatalf("venture %s/%s took ledger %+v err=%v", studio, slug, acts, err)
+	}
+	st, err := storeFor(mounted.State.stores, studio)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec, _, err := st.GetVenture(ctx, slug); err != nil || rec.VentureOrg != name {
+		t.Fatalf("record names %q err=%v, want %s kept", rec.VentureOrg, err, name)
+	}
+}
+
+// When IAM holds an org named <studio>--<slug>, the old store is that org's own
+// guide: reading or exporting the venture copies nothing, empties nothing, and
+// serves the venture's own store.
+func TestAnIAMOrgsOwnGuideIsNeverMoved(t *testing.T) {
+	app := newApp(t)
+	iamHolds(t, "p--s")
+	old := legacyStore(t, "p--s", "p", "s")
+	if v := ventureProgress(t, app, "p", "s"); v.Done != 0 {
+		t.Fatalf("venture p/s progress %+v, want its own empty store", v)
+	}
+	exp := req(t, app, http.MethodPost, "/v1/guide/ventures/s/lifecycle", "p", map[string]any{"action": "export"})
+	if exp.Code != http.StatusOK || strings.Contains(string(exp.Body), "private") {
+		t.Fatalf("export: %d (%s), want 200 without p--s's ledger", exp.Code, exp.Body)
+	}
+	stays(t, old, "p", "s", "p--s")
+	if got := progressOf(t, app, "p--s"); got.Done != 1 {
+		t.Fatalf("p--s own progress %+v, want done=1", got)
+	}
+}
+
+// When IAM cannot say whether an org holds the name, nothing moves and the
+// record keeps its marker; the next read, once IAM answers, moves it.
+func TestAVentureMovesOnlyOnceIAMAnswers(t *testing.T) {
+	app := newApp(t)
+	prev := orgHeld
+	orgHeld = func(context.Context, string) (bool, error) { return false, errors.New("iam unreachable") }
+	t.Cleanup(func() { orgHeld = prev })
+	old := legacyStore(t, "acme--x", "acme", "x")
+	if v := ventureProgress(t, app, "acme", "x"); v.Done != 0 {
+		t.Fatalf("venture x progress %+v while IAM is out, want 0", v)
+	}
+	stays(t, old, "acme", "x", "acme--x")
+
+	iamHolds(t)
+	if v := ventureProgress(t, app, "acme", "x"); v.Done != 1 {
+		t.Fatalf("venture x progress %+v once IAM answers, want 1", v)
+	}
+}
+
+// A venture whose studio or slug holds the delimiter moves by the name its own
+// record stored, unless another studio's venture names the same store: then
+// neither moves, and both records keep it for an operator.
+func TestADelimiterVentureMovesByItsMarker(t *testing.T) {
+	app := newApp(t)
+	iamHolds(t)
+	old := legacyStore(t, "acme--b--c", "acme", "b--c")
+	if v := ventureProgress(t, app, "acme", "b--c"); v.Done != 1 {
+		t.Fatalf("venture acme/b--c progress %+v, want its moved step", v)
+	}
+	if rows, err := old.States(t.Context()); err != nil || len(rows) != 0 {
+		t.Fatalf("acme--b--c keeps %v err=%v", rows, err)
+	}
+
+	// Studio x's venture y--z and studio x--y's venture z both name x--y--z.
+	shared := legacyStore(t, "x--y--z", "x", "y--z")
+	st, err := storeFor(mounted.State.stores, "x--y")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveVenture(t.Context(), VentureRecord{Slug: "z", VentureOrg: "x--y--z", StudioOrg: "x--y", Title: "z", Stage: "intake", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ studio, slug string }{{"x", "y--z"}, {"x--y", "z"}} {
+		if v := ventureProgress(t, app, c.studio, c.slug); v.Done != 0 {
+			t.Fatalf("venture %s/%s progress %+v, want 0", c.studio, c.slug, v)
+		}
+		stays(t, shared, c.studio, c.slug, "x--y--z")
+	}
+}
+
+// forget deletes only what copyFrom copied: a step rewritten and an action
+// added in between stay in the old store.
+func TestForgetKeepsWhatChangedSinceTheCopy(t *testing.T) {
+	newApp(t)
+	ctx := t.Context()
+	old := legacyStore(t, "acme--x", "acme", "x")
+	if err := old.SetState(ctx, "venture-intake", StateDone, "manual", "copied", 4); err != nil {
+		t.Fatal(err)
+	}
+	c, err := ventureStoreAt(t, "acme", "x").copyFrom(ctx, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := old.SetState(ctx, "studio-org", StateDone, "manual", "rewritten", 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.AddAction(ctx, ActionRecord{ID: "late", StepID: "studio-org", Tool: "content.draft", OK: true, CreatedAt: 6}); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.forget(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := old.States(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows["studio-org"].Note != "rewritten" {
+		t.Fatalf("old store keeps %v, want only the rewritten step", rows)
+	}
+	if acts, err := old.ListActions(ctx, 10); err != nil || len(acts) != 1 || acts[0].ID != "late" {
+		t.Fatalf("old ledger %+v err=%v, want only the late action", acts, err)
 	}
 }

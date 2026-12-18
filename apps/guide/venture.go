@@ -11,6 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/authz"
+	"hanzo.ai/cloud/client"
+	iampeer "hanzo.ai/cloud/client/iam"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/kube"
@@ -41,12 +44,14 @@ type VentureSetupState struct {
 
 // VentureRecord is one venture in a studio organization's portfolio, combining
 // its thesis, governance, budget, and setup checkpoints with its live checklist
-// progress read from the venture's own isolated organization store.
+// progress read from the venture's own store.
 type VentureRecord struct {
 	// Slug is the venture's unique handle inside the studio portfolio.
 	Slug string `json:"slug"`
-	// VentureOrg is the isolated organization namespace holding this venture's private progress, documents, runs, and secrets.
-	VentureOrg string `json:"ventureOrg"`
+	// VentureOrg is the org store this venture was kept in before ventureStore
+	// moved it into its studio's namespace; empty once moved, and for every
+	// venture created since.
+	VentureOrg string `json:"-"`
 	// StudioOrg is the parent studio organization operating the portfolio.
 	StudioOrg string `json:"studioOrg"`
 	// Title is the human-readable name of the venture.
@@ -83,7 +88,7 @@ type VentureRecord struct {
 	Members []string `json:"members,omitempty"`
 	// Setup holds the idempotent setup operation checkpoints for this venture.
 	Setup VentureSetupState `json:"setup"`
-	// Progress is the venture's live checklist completion read from its isolated organization store.
+	// Progress is the venture's live checklist completion read from its own store.
 	Progress progressView `json:"progress"`
 	// Templates are the shared studio templates from the playbook visible in this venture.
 	Templates []Page `json:"templates,omitempty"`
@@ -99,8 +104,6 @@ type VentureRecord struct {
 type createVentureIn struct {
 	// Slug is the venture's unique handle inside the studio portfolio (e.g. "vet-clinic-scheduling").
 	Slug string `json:"slug"`
-	// VentureOrg is derived as "<studioOrg>--<slug>" and names no other org: any other value is refused with 403.
-	VentureOrg string `json:"ventureOrg,omitempty"`
 	// Title is the human-readable name of the venture.
 	Title string `json:"title"`
 	// Thesis is the falsifiable venture hypothesis to test before entity formation.
@@ -163,8 +166,6 @@ type ventureLifecycleIn struct {
 
 // ventureExportBundle is the portable snapshot emitted when a venture lifecycle action is "export".
 type ventureExportBundle struct {
-	// VentureOrg is the isolated venture organization identifier.
-	VentureOrg string `json:"ventureOrg"`
 	// PlaybookVersion is the enrolled curriculum version at export time.
 	PlaybookVersion string `json:"playbookVersion"`
 	// Steps are the venture's checklist steps with their recorded states at export time.
@@ -230,19 +231,9 @@ func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRe
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide studio store: %v", err)
 	}
 
-	ventureOrg, ok := ventureOrgOf(studioOrg, slug)
-	if !ok {
-		return nil, zip.ErrForbidden("an organization whose name holds \"" + kube.Delimiter + "\" opens no ventures: its ventures would read as another studio's")
-	}
-	if v := strings.TrimSpace(in.VentureOrg); v != "" && v != ventureOrg {
-		return nil, zip.ErrForbidden("ventureOrg is " + ventureOrg + ", derived from the studio and slug: leave it empty")
-	}
 	existing, exists, err := studioStore.GetVenture(ctx, slug)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide get venture: %v", err)
-	}
-	if exists && existing.VentureOrg != ventureOrg {
-		return nil, errForeignVenture()
 	}
 
 	bp, rawPlaybook, err := resolvePlaybookChoice(in.Playbook)
@@ -291,9 +282,6 @@ func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRe
 		if title == "" {
 			title = slug
 		}
-		if _, err := principal.OrgNamespace(ventureOrg, ""); err != nil {
-			return nil, zip.ErrBadRequest("invalid venture store: " + err.Error())
-		}
 		ev := mergeEvidence(nil, in.Evidence)
 		latest := ""
 		if len(ev) > 0 {
@@ -302,7 +290,6 @@ func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRe
 		members := mergeEvidence(nil, in.Members)
 		rec = VentureRecord{
 			Slug:                  slug,
-			VentureOrg:            ventureOrg,
 			StudioOrg:             studioOrg,
 			Title:                 title,
 			Thesis:                strings.TrimSpace(in.Thesis),
@@ -328,7 +315,7 @@ func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRe
 	}
 
 	// Provision the isolated venture store and enroll the playbook if not already enrolled.
-	ventureStore, err := storeFor(o.s.State.stores, ventureOrg)
+	ventureStore, err := o.ventureStore(ctx, studioStore, studioOrg, &rec)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide venture store: %v", err)
 	}
@@ -346,7 +333,7 @@ func (o ops) createVenture(ctx context.Context, in *createVentureIn) (*VentureRe
 	if err := studioStore.SaveVenture(ctx, rec); err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide save venture: %v", err)
 	}
-	if err := o.hydrateVenture(ctx, ventureOrg, &rec); err != nil {
+	if err := o.hydrateVenture(ctx, ventureStore, &rec); err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide hydrate venture: %v", err)
 	}
 	return &rec, nil
@@ -373,8 +360,8 @@ func (o ops) listVentures(ctx context.Context, _ *cloud.Unit) (*ventureList, err
 		if !callerCanAccessVenture(ctx, studioOrg, rows, rows[i]) {
 			continue
 		}
-		if org, err := ventureStoreOf(studioOrg, rows[i]); err == nil {
-			_ = o.hydrateVenture(ctx, org, &rows[i])
+		if st, err := o.ventureStore(ctx, studioStore, studioOrg, &rows[i]); err == nil {
+			_ = o.hydrateVenture(ctx, st, &rows[i])
 		}
 		visible = append(visible, rows[i])
 	}
@@ -403,11 +390,11 @@ func (o ops) getVenture(ctx context.Context, in *ventureRef) (*VentureRecord, er
 	if !callerCanAccessVenture(ctx, studioOrg, allRows, rec) {
 		return nil, zip.ErrForbidden("caller is not assigned to this venture")
 	}
-	org, err := ventureStoreOf(studioOrg, rec)
+	st, err := o.ventureStore(ctx, studioStore, studioOrg, &rec)
 	if err != nil {
-		return nil, err
+		return nil, zip.Errorf(http.StatusInternalServerError, "guide venture store: %v", err)
 	}
-	if err := o.hydrateVenture(ctx, org, &rec); err != nil {
+	if err := o.hydrateVenture(ctx, st, &rec); err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide hydrate venture: %v", err)
 	}
 	return &rec, nil
@@ -434,9 +421,9 @@ func (o ops) updateVentureLifecycle(ctx context.Context, in *ventureLifecycleIn)
 	if !ok {
 		return nil, zip.ErrNotFound("venture not found")
 	}
-	org, err := ventureStoreOf(studioOrg, rec)
+	st, err := o.ventureStore(ctx, studioStore, studioOrg, &rec)
 	if err != nil {
-		return nil, err
+		return nil, zip.Errorf(http.StatusInternalServerError, "guide venture store: %v", err)
 	}
 
 	action := strings.ToLower(strings.TrimSpace(in.Action))
@@ -483,7 +470,7 @@ func (o ops) updateVentureLifecycle(ctx context.Context, in *ventureLifecycleIn)
 		rec.Setup.RevokedMembers = mergeEvidence(rec.Setup.RevokedMembers, []string{m})
 		rec.Members = rec.Setup.Members
 	case "export":
-		b, err := o.exportVenture(ctx, org)
+		b, err := o.exportVenture(ctx, st)
 		if err != nil {
 			return nil, zip.Errorf(http.StatusInternalServerError, "guide export venture: %v", err)
 		}
@@ -516,7 +503,7 @@ func (o ops) updateVentureLifecycle(ctx context.Context, in *ventureLifecycleIn)
 	if err := studioStore.SaveVenture(ctx, rec); err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide save venture: %v", err)
 	}
-	if err := o.hydrateVenture(ctx, org, &rec); err != nil {
+	if err := o.hydrateVenture(ctx, st, &rec); err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "guide hydrate venture: %v", err)
 	}
 	return &ventureLifecycleOut{Venture: rec, Export: bundle}, nil
@@ -544,8 +531,8 @@ func (o ops) portfolio(ctx context.Context, _ *cloud.Unit) (*portfolioView, erro
 		Ventures:      rows,
 	}
 	for i := range out.Ventures {
-		if org, err := ventureStoreOf(studioOrg, out.Ventures[i]); err == nil {
-			_ = o.hydrateVenture(ctx, org, &out.Ventures[i])
+		if st, err := o.ventureStore(ctx, studioStore, studioOrg, &out.Ventures[i]); err == nil {
+			_ = o.hydrateVenture(ctx, st, &out.Ventures[i])
 		}
 		v := out.Ventures[i]
 		switch v.Status {
@@ -566,39 +553,128 @@ func (o ops) portfolio(ctx context.Context, _ *cloud.Unit) (*portfolioView, erro
 	return out, nil
 }
 
-// ventureOrgOf is the store a studio's venture keeps its checklist, documents
-// and actions in: <studio>--<slug>, kube.Delimiter between the two. ok is false
-// for a studio that holds the delimiter, as for kube.ML: <a>--<b> + <c> would
-// read as studio a's venture b--c. IAM refuses a new org whose name holds it
-// (hanzoai/iam#95), so no new org's own store is a venture's; an org that
-// already holds it and is named exactly <studio>--<slug> still is.
-func ventureOrgOf(studio, slug string) (string, bool) {
-	if studio == "" || strings.Contains(studio, kube.Delimiter) {
-		return "", false
+// ventureStore opens the store rec, a venture in studioOrg's portfolio, keeps
+// its checklist, documents and actions in: studioOrg's namespace with rec.Slug in
+// the project slot. An org's own guide store has no project slot, so no org
+// reaches a venture's store through its own guide. A venture made before this
+// layout names its old org store in rec.VentureOrg; moveVenture moves it here on
+// first open and only then is the record marked moved. A store left in place is
+// logged for an operator, its record keeps naming it, and the venture is served
+// from its own store meanwhile.
+func (o ops) ventureStore(ctx context.Context, studio *Store, studioOrg string, rec *VentureRecord) (*Store, error) {
+	ns, err := principal.OrgNamespace(studioOrg, rec.Slug)
+	if err != nil {
+		return nil, err
 	}
-	return studio + kube.Delimiter + slug, true
-}
-
-// ventureStoreOf is the store rec, a venture in studio's portfolio, reads: the
-// one derived for studio and rec.Slug, and never one the record names otherwise.
-// A record that names another org is refused, since the studio holds no standing
-// in that org's store.
-func ventureStoreOf(studio string, rec VentureRecord) (string, error) {
-	org, ok := ventureOrgOf(studio, rec.Slug)
-	if !ok || rec.VentureOrg != org {
-		return "", errForeignVenture()
+	st, err := o.s.State.stores.For(ns)
+	if err != nil {
+		return nil, err
 	}
-	return org, nil
+	if rec.VentureOrg == "" {
+		return st, nil
+	}
+	why, err := o.moveVenture(ctx, studioOrg, rec, st)
+	if err != nil {
+		return nil, err
+	}
+	if why != "" {
+		o.s.Log.Warn("guide: venture store left in place for an operator",
+			"studio", studioOrg, "venture", rec.Slug, "store", rec.VentureOrg, "why", why)
+		return st, nil
+	}
+	if err := studio.movedVenture(ctx, rec.Slug); err != nil {
+		return nil, err
+	}
+	rec.VentureOrg = ""
+	return st, nil
 }
 
-func errForeignVenture() error {
-	return zip.ErrForbidden("this venture names a store other than <studio>--<slug>, which its studio holds no standing in")
+// moveVenture moves the org store rec names into st. It moves nothing and says
+// why when the record names a store other than <studio>--<slug>, when another
+// studio's venture names the same store (the name splits both ways), when IAM
+// holds an org by that name, whose own guide the store is, or when IAM cannot
+// say; the next open asks again.
+func (o ops) moveVenture(ctx context.Context, studioOrg string, rec *VentureRecord, st *Store) (string, error) {
+	from := rec.VentureOrg
+	if from != studioOrg+kube.Delimiter+rec.Slug {
+		return "the record names a store other than <studio>--<slug>", nil
+	}
+	other, err := o.ventureNaming(ctx, studioOrg, from)
+	if err != nil {
+		return "", err
+	}
+	if other != "" {
+		return "studio " + other + "'s venture names the same store", nil
+	}
+	held, err := orgHeld(ctx, from)
+	if err != nil {
+		return "IAM could not say whether an org by that name exists: " + err.Error(), nil
+	}
+	if held {
+		return "IAM holds an org by that name, whose own guide the store is", nil
+	}
+	old, err := storeFor(o.s.State.stores, from)
+	if err != nil {
+		return "", err
+	}
+	return "", st.adopt(ctx, old)
 }
 
-// hydrateVenture reads rec's progress and templates out of org, the store
-// ventureStoreOf derived for it.
-func (o ops) hydrateVenture(ctx context.Context, org string, rec *VentureRecord) error {
-	vStore, cur, custom, rows, err := snapshotFor(o.s, ctx, org)
+// ventureNaming is a studio other than studioOrg whose venture's record names
+// store, splitting it as <other>--<slug> at another delimiter; "" when none
+// does. Only a studio whose guide store already exists is read.
+func (o ops) ventureNaming(ctx context.Context, studioOrg, store string) (string, error) {
+	for i := 0; ; {
+		j := strings.Index(store[i:], kube.Delimiter)
+		if j < 0 {
+			return "", nil
+		}
+		at := i + j
+		i = at + 1
+		other, slug := store[:at], store[at+len(kube.Delimiter):]
+		if other == studioOrg || other == "" || !ventureSlugRE.MatchString(slug) {
+			continue
+		}
+		ns, err := principal.OrgNamespace(other, "")
+		if err != nil || !o.s.State.stores.Has(ns) {
+			continue
+		}
+		st, err := o.s.State.stores.For(ns)
+		if err != nil {
+			return "", err
+		}
+		rec, ok, err := st.GetVenture(ctx, slug)
+		if err != nil {
+			return "", err
+		}
+		if ok && rec.VentureOrg == store {
+			return other, nil
+		}
+	}
+}
+
+// orgHeld reports whether IAM holds a live org named exactly name. It asks as
+// the platform, the one caller IAM answers it for. A variable so a test can
+// answer it.
+var orgHeld = func(ctx context.Context, name string) (bool, error) {
+	out, err := iampeer.IAMOrg(cloud.For(ctx, authz.AdminOrg), &client.OrgIn{Name: name})
+	if err != nil {
+		return false, err
+	}
+	return out.Held, nil
+}
+
+// ventureSignals are the signals auto-detect reads for a venture: only "acted",
+// over the venture's own action ledger. A venture is no org, so the growth
+// signals, which ask about an org, have nothing to read.
+func ventureSignals(st *Store) map[string]Detector {
+	return map[string]Detector{"acted": actedIn(func(context.Context, string) (*Store, error) { return st, nil })}
+}
+
+// hydrateVenture reads rec's progress and templates out of st, the venture's
+// store.
+func (o ops) hydrateVenture(ctx context.Context, st *Store, rec *VentureRecord) error {
+	vStore, cur, custom, rows, err := snapshotOf(o.s, ctx, st, "", ventureSignals(st))
 	if err != nil {
 		return err
 	}
@@ -617,9 +693,9 @@ func (o ops) hydrateVenture(ctx context.Context, org string, rec *VentureRecord)
 	return nil
 }
 
-// exportVenture snapshots org, the store ventureStoreOf derived for a venture.
-func (o ops) exportVenture(ctx context.Context, org string) (*ventureExportBundle, error) {
-	vStore, cur, custom, rows, err := snapshotFor(o.s, ctx, org)
+// exportVenture snapshots st, a venture's store.
+func (o ops) exportVenture(ctx context.Context, st *Store) (*ventureExportBundle, error) {
+	vStore, cur, custom, rows, err := snapshotOf(o.s, ctx, st, "", ventureSignals(st))
 	if err != nil {
 		return nil, err
 	}
@@ -629,7 +705,6 @@ func (o ops) exportVenture(ctx context.Context, org string) (*ventureExportBundl
 		return nil, err
 	}
 	return &ventureExportBundle{
-		VentureOrg:      org,
 		PlaybookVersion: ov.Version,
 		Steps:           ov.Steps,
 		Actions:         acts,
@@ -807,6 +882,14 @@ func (s *Store) SaveVenture(ctx context.Context, v VentureRecord) error {
 	)
 	if err != nil {
 		return fmt.Errorf("save venture: %w", err)
+	}
+	return nil
+}
+
+// movedVenture records that venture slug's store is in its studio's namespace.
+func (s *Store) movedVenture(ctx context.Context, slug string) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE guide_ventures SET venture_org='' WHERE slug=$1`, slug); err != nil {
+		return fmt.Errorf("moved venture: %w", err)
 	}
 	return nil
 }

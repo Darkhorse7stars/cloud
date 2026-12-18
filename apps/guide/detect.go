@@ -43,16 +43,7 @@ type Detector func(ctx context.Context, org string, step JourneyStep) (bool, err
 // day its detector is registered here.
 func newDetectors(storeFor func(ctx context.Context, org string) (*Store, error), sig Signals) map[string]Detector {
 	return map[string]Detector{
-		"acted": func(ctx context.Context, org string, step JourneyStep) (bool, error) {
-			if step.Tool == "" {
-				return false, nil
-			}
-			st, err := storeFor(ctx, org)
-			if err != nil {
-				return false, err
-			}
-			return st.HasSuccessfulAction(ctx, step.Tool)
-		},
+		"acted":     actedIn(storeFor),
 		"analytics": detectAnalyticsEmitting,
 
 		kindModule: func(ctx context.Context, org string, step JourneyStep) (bool, error) {
@@ -99,6 +90,21 @@ func newDetectors(storeFor func(ctx context.Context, org string) (*Store, error)
 			}
 			return n >= parseThreshold(step.Signal, customersThreshold), nil
 		},
+	}
+}
+
+// actedIn is the "acted" signal over the action ledger of the store open
+// returns: a step is done once a "do it for me" call on its tool succeeded.
+func actedIn(open func(ctx context.Context, org string) (*Store, error)) Detector {
+	return func(ctx context.Context, org string, step JourneyStep) (bool, error) {
+		if step.Tool == "" {
+			return false, nil
+		}
+		st, err := open(ctx, org)
+		if err != nil {
+			return false, err
+		}
+		return st.HasSuccessfulAction(ctx, step.Tool)
 	}
 }
 
