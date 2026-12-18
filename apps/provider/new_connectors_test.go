@@ -18,7 +18,7 @@ var newKeyConnectors = []string{
 	"zendesk", "pipedrive", "intercom", "reamaze",
 	"optimizely", "amplitude", "mixpanel", "posthog",
 	"coinbase_commerce", "shipstation", "shipwire", "authorizenet",
-	"contentful", "netlify", "recaptcha",
+	"contentful", "recaptcha",
 }
 
 // newOAuthConnectors is every org OAuth connector this change adds.
@@ -119,7 +119,6 @@ var keyWireCases = []struct {
 	{"shipstation", "SHIPSTATION_API_BASE", "/carriers", "apikey:" + sentinel, "", basicRaw, ""},
 	{"shipwire", "SHIPWIRE_API_BASE", "/api/v3/stock?limit=1", "user:" + sentinel, "", basicRaw, ""},
 	{"contentful", "CONTENTFUL_API_BASE", "/spaces", sentinel + "CMA", "", bearer, ""},
-	{"netlify", "NETLIFY_API_BASE", "/api/v1/user", sentinel + "NET", "", bearer, ""},
 }
 
 // TestNewKeyConnectorsWiring drives each key connector through its env client to a
