@@ -302,6 +302,24 @@ type Run struct {
 	// By names who ran it: the person, the job, the fleet. Empty means the
 	// record does not say.
 	By string `json:"by"`
+	// AgentModel identifies the AI model that executed or authored this run
+	// (e.g. "gpt6.3-astra", "fable-5.2", "zen7", "antigravity"). Persisted and
+	// queryable via ?agent_model= and grouped in GET /v1/research/correlate.
+	AgentModel string `json:"agent_model,omitempty"`
+	// AgentHarness identifies the agent harness or runtime that drove execution
+	// (e.g. "antigravity", "claude-code", "codex", "hanzo-dev", "gen"). Persisted
+	// and queryable via ?agent_harness= and grouped in GET /v1/research/correlate.
+	AgentHarness string `json:"agent_harness,omitempty"`
+	// MCPClient identifies the MCP client that submitted this run (e.g. "hanzo-mcp@1.1.43",
+	// "antigravity@1.0"), confirming native Hanzo MCP execution provenance.
+	MCPClient string `json:"mcp_client,omitempty"`
+	// ExperimentGroup ties head-to-head runs across different agent models and harnesses
+	// executing the same task or benchmark together for correlation and leaderboard ranking.
+	ExperimentGroup string `json:"experiment_group,omitempty"`
+	// CostUSD is the reported execution cost in US dollars, when recorded.
+	CostUSD *float64 `json:"cost_usd,omitempty"`
+	// DurationMS is the wall-clock execution duration in milliseconds, when recorded.
+	DurationMS *int64 `json:"duration_ms,omitempty"`
 	// Completion is DERIVED on read from Questions, Answered and Ended, and is
 	// never stored or taken from a write: complete, partial, inconsistent or
 	// unknown. It is the field a published number must be checked against.
@@ -553,6 +571,10 @@ func (r Run) setup() []Difference {
 		{Field: "candidate", A: r.Candidate},
 		{Field: "commit", A: r.Commit},
 		{Field: "baseline", A: strconv.FormatBool(r.Baseline)},
+		{Field: "agent_model", A: r.AgentModel},
+		{Field: "agent_harness", A: r.AgentHarness},
+		{Field: "mcp_client", A: r.MCPClient},
+		{Field: "experiment_group", A: r.ExperimentGroup},
 	}
 }
 
@@ -708,6 +730,9 @@ type recordBatch struct {
 	// Canonical is how many distinct records of this kind the store now holds
 	// — the deduped view, retractions withdrawn.
 	Canonical int `json:"canonical"`
+	// ResolvedIDs maps any requested run id that was deterministically disambiguated
+	// because another agent_model/agent_harness already owned that stable id in this project.
+	ResolvedIDs map[string]string `json:"resolved_ids,omitempty"`
 }
 
 // benchmarkBatch is one upload of benchmark definitions.
@@ -829,7 +854,12 @@ func (o ops) postRuns(ctx context.Context, in *runBatch) (*recordBatch, error) {
 			return nil, zip.Errorf(http.StatusUnprocessableEntity, "run candidate is the candidate_id it evaluated, sha256:<64 lowercase hex>")
 		}
 	}
-	added, err := st.putRunsBy(ctx, proj, in.Runs, by(ctx), callerIdentities(ctx))
+	runs, resolvedIDs, err := st.resolveRunIDs(ctx, proj, in.Runs)
+	if err != nil {
+		o.s.Log.Error("research run id resolution failed", "org", org, "err", err)
+		return nil, zip.Errorf(http.StatusInternalServerError, "research run write failed")
+	}
+	added, err := st.putRunsBy(ctx, proj, runs, by(ctx), callerIdentities(ctx))
 	if err != nil {
 		o.s.Log.Error("research run write failed", "org", org, "err", err)
 		return nil, zip.Errorf(http.StatusInternalServerError, "research run write failed")
@@ -846,14 +876,14 @@ func (o ops) postRuns(ctx context.Context, in *runBatch) (*recordBatch, error) {
 	// Roll up best-effort, exactly as the experiment ingest does: the SQLite
 	// write above is the source of truth, so a datastore outage degrades the
 	// cross-project view and never fails a recorded run.
-	if err := o.s.State.wh.rollUpRuns(ctx, org, proj, in.Runs, time.Now()); err != nil {
+	if err := o.s.State.wh.rollUpRuns(ctx, org, proj, runs, time.Now()); err != nil {
 		o.s.Log.Warn("research run roll-up skipped; SQLite retains the write", "org", org, "err", err)
 	}
 	all, err := st.runs(ctx, runFilter{})
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "research run count failed")
 	}
-	return &recordBatch{Project: proj, Recorded: added, Canonical: len(all)}, nil
+	return &recordBatch{Project: proj, Recorded: added, Canonical: len(all), ResolvedIDs: resolvedIDs}, nil
 }
 
 // runsIn narrows a run listing. All are query parameters.
@@ -875,6 +905,14 @@ type runsIn struct {
 	System string `json:"system"`
 	// Study narrows to the runs belonging to one study.
 	Study string `json:"study"`
+	// AgentModel narrows to runs executed by one or more comma-separated agent models.
+	AgentModel string `json:"agent_model"`
+	// AgentHarness narrows to runs executed by one or more comma-separated agent harnesses.
+	AgentHarness string `json:"agent_harness"`
+	// MCPClient narrows to runs submitted via a specific MCP client identifier.
+	MCPClient string `json:"mcp_client"`
+	// ExperimentGroup narrows to runs belonging to one head-to-head experiment_group.
+	ExperimentGroup string `json:"experiment_group"`
 	// Completion narrows by the DERIVED completion: complete, partial,
 	// inconsistent or unknown. `partial` is the query that finds runs whose
 	// numbers were published before they finished. Anything outside those four

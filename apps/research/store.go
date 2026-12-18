@@ -129,10 +129,15 @@ type expRecord struct {
 	Meta        json.RawMessage `json:"meta,omitempty"`
 	GitSHA      string          `json:"git_sha"`
 	GitBranch   string          `json:"git_branch"`
-	GitDirty    bool            `json:"git_dirty"`
-	LibVersions json.RawMessage `json:"lib_versions,omitempty"`
-	Tags        []string        `json:"tags,omitempty"`
-	TS          int64           `json:"ts"`
+	GitDirty        bool            `json:"git_dirty"`
+	LibVersions     json.RawMessage `json:"lib_versions,omitempty"`
+	Tags            []string        `json:"tags,omitempty"`
+	AgentModel      string          `json:"agent_model,omitempty"`
+	AgentHarness    string          `json:"agent_harness,omitempty"`
+	MCPClient       string          `json:"mcp_client,omitempty"`
+	ExperimentGroup string          `json:"experiment_group,omitempty"`
+	DurationMS      int64           `json:"duration_ms,omitempty"`
+	TS              int64           `json:"ts"`
 }
 
 // attRecord is one versioned measured attempt on one item, keyed by (project,
@@ -567,6 +572,9 @@ func hashExp(e Experiment) string {
 	if tags := canonTags(e.Tags); len(tags) > 0 {
 		parts = append(parts, strings.Join(tags, "\x1f"))
 	}
+	if e.AgentModel != "" || e.AgentHarness != "" || e.MCPClient != "" || e.ExperimentGroup != "" || e.DurationMS != 0 {
+		parts = append(parts, "agent", e.AgentModel, e.AgentHarness, e.MCPClient, e.ExperimentGroup, strconv.FormatInt(e.DurationMS, 10))
+	}
 	return hashJoin(parts...)
 }
 
@@ -641,7 +649,10 @@ func (s *store) ingest(ctx context.Context, project string, exps []Experiment, a
 				Value: ex.Value, N: ex.N, NTotal: ex.NTotal, CostUSD: ex.CostUSD,
 				Meta: json.RawMessage(jsonObj(ex.Meta)), GitSHA: ex.GitSHA, GitBranch: ex.GitBranch,
 				GitDirty: ex.GitDirty, LibVersions: json.RawMessage(jsonObj(ex.LibVersions)),
-				Tags: canonTags(ex.Tags), TS: ts,
+				Tags: canonTags(ex.Tags),
+				AgentModel: strings.TrimSpace(ex.AgentModel), AgentHarness: strings.TrimSpace(ex.AgentHarness),
+				MCPClient: strings.TrimSpace(ex.MCPClient), ExperimentGroup: strings.TrimSpace(ex.ExperimentGroup),
+				DurationMS: ex.DurationMS, TS: ts,
 			}
 			created, e := tx.CreateIfAbsent(ctx, tx.NewKey(kindExp, expKeyID(project, ex.ID, ch), 0, nil), &rec)
 			if e != nil {
@@ -809,28 +820,55 @@ func (s *store) counts(ctx context.Context) (Counts, error) {
 	return c, nil
 }
 
+// expFilter narrows a canonical experiment listing.
+type expFilter struct {
+	Project         string
+	Kind            string
+	Tag             string
+	AgentModels     []string
+	AgentHarnesses  []string
+	MCPClient       string
+	ExperimentGroup string
+}
+
 // listExperiments returns the CANONICAL experiments (latest non-retracted version
 // per stable id) — whatever their status, so the board can render faults — with
 // provenance, filtered by project ("" = every project in the org) and optionally
 // kind, ordered deterministically by (project, id).
 func (s *store) listExperiments(ctx context.Context, project, kind string, tags ...string) ([]Experiment, error) {
-	exps, err := s.allExp(ctx)
-	if err != nil {
-		return nil, err
-	}
 	var wantTag string
 	if len(tags) > 0 {
 		wantTag = strings.TrimSpace(tags[0])
 	}
+	return s.listExperimentsFiltered(ctx, expFilter{Project: project, Kind: kind, Tag: wantTag})
+}
+
+func (s *store) listExperimentsFiltered(ctx context.Context, f expFilter) ([]Experiment, error) {
+	exps, err := s.allExp(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var out []Experiment
 	for _, r := range canonicalExp(exps) {
-		if project != "" && r.Project != project {
+		if f.Project != "" && r.Project != f.Project {
 			continue
 		}
-		if kind != "" && r.Kind != kind {
+		if f.Kind != "" && r.Kind != f.Kind {
 			continue
 		}
-		if wantTag != "" && !slices.Contains(r.Tags, wantTag) {
+		if f.Tag != "" && !slices.Contains(r.Tags, f.Tag) {
+			continue
+		}
+		if len(f.AgentModels) > 0 && !slices.Contains(f.AgentModels, r.AgentModel) {
+			continue
+		}
+		if len(f.AgentHarnesses) > 0 && !slices.Contains(f.AgentHarnesses, r.AgentHarness) {
+			continue
+		}
+		if f.MCPClient != "" && r.MCPClient != f.MCPClient {
+			continue
+		}
+		if f.ExperimentGroup != "" && r.ExperimentGroup != f.ExperimentGroup {
 			continue
 		}
 		out = append(out, r.toExperiment(true))
@@ -919,7 +957,9 @@ func (r expRecord) toExperiment(canonical bool) Experiment {
 		Kind: r.Kind, Subject: r.Subject, Task: r.Task, Metric: r.Metric, Value: r.Value,
 		N: r.N, NTotal: r.NTotal, CostUSD: r.CostUSD, Meta: shown(r.Meta),
 		GitSHA: r.GitSHA, GitBranch: r.GitBranch, GitDirty: r.GitDirty,
-		LibVersions: shown(r.LibVersions), Tags: r.Tags, TS: r.TS,
+		LibVersions: shown(r.LibVersions), Tags: r.Tags,
+		AgentModel: r.AgentModel, AgentHarness: r.AgentHarness, MCPClient: r.MCPClient,
+		ExperimentGroup: r.ExperimentGroup, DurationMS: r.DurationMS, TS: r.TS,
 	}
 }
 
@@ -1735,10 +1775,16 @@ type runRecord struct {
 	Commit        string    `json:"commit"`
 	Questions     *int      `json:"questions"`
 	Answered      *int      `json:"answered"`
-	When          string    `json:"when"`
-	Ended         string    `json:"ended"`
-	By            string    `json:"by"`
-	Measures      []Measure `json:"measures"`
+	When            string    `json:"when"`
+	Ended           string    `json:"ended"`
+	By              string    `json:"by"`
+	AgentModel      string    `json:"agent_model,omitempty"`
+	AgentHarness    string    `json:"agent_harness,omitempty"`
+	MCPClient       string    `json:"mcp_client,omitempty"`
+	ExperimentGroup string    `json:"experiment_group,omitempty"`
+	CostUSD         *float64  `json:"cost_usd,omitempty"`
+	DurationMS      *int64    `json:"duration_ms,omitempty"`
+	Measures        []Measure `json:"measures"`
 	Notes         string    `json:"notes"`
 	Visibility    string    `json:"visibility"`
 	Trainable     bool      `json:"trainable"`
@@ -1822,6 +1868,15 @@ func hashRun(r Run) string {
 	if r.Candidate != "" {
 		fields = append(fields, r.Candidate)
 	}
+	// Preserve pre-existing run hashes when cross-agent provenance fields are absent.
+	if r.AgentModel != "" || r.AgentHarness != "" || r.MCPClient != "" || r.ExperimentGroup != "" || r.CostUSD != nil || r.DurationMS != nil {
+		dur := ""
+		if r.DurationMS != nil {
+			dur = strconv.FormatInt(*r.DurationMS, 10)
+		}
+		fields = append(fields, "agent", strings.TrimSpace(r.AgentModel), strings.TrimSpace(r.AgentHarness),
+			strings.TrimSpace(r.MCPClient), strings.TrimSpace(r.ExperimentGroup), ftoa(r.CostUSD), dur)
+	}
 	return hashJoin(fields...)
 }
 
@@ -1885,6 +1940,9 @@ func (s *store) putRunsBy(ctx context.Context, project string, in []Run, by stri
 			Prompt: r.Prompt, PromptDigest: r.PromptDigest, DatasetDigest: r.DatasetDigest,
 			StoreDigest: r.StoreDigest, FactsDigest: r.FactsDigest, Candidate: r.Candidate, Commit: r.Commit,
 			Questions: r.Questions, Answered: r.Answered, When: r.When, Ended: r.Ended, By: r.By,
+			AgentModel: strings.TrimSpace(r.AgentModel), AgentHarness: strings.TrimSpace(r.AgentHarness),
+			MCPClient: strings.TrimSpace(r.MCPClient), ExperimentGroup: strings.TrimSpace(r.ExperimentGroup),
+			CostUSD: r.CostUSD, DurationMS: r.DurationMS,
 			Measures: r.Measures, Notes: r.Notes,
 			Visibility: "private", Trainable: false, Publishable: false,
 			FiledBy: by, FiledAs: as,
@@ -1955,15 +2013,19 @@ func (s *store) benchmarks(ctx context.Context, project, id string) ([]ResearchB
 // which published runs never finished. IDs and Benchmarks are sets: a run
 // passes when it carries any one of them.
 type runFilter struct {
-	Project    string
-	IDs        []string
-	Key        string
-	Benchmarks []string
-	System     string
-	Study      string
-	Completion string
-	Since      string
-	Until      string
+	Project         string
+	IDs             []string
+	Key             string
+	Benchmarks      []string
+	System          string
+	Study           string
+	Completion      string
+	Since           string
+	Until           string
+	AgentModels     []string
+	AgentHarnesses  []string
+	MCPClient       string
+	ExperimentGroup string
 }
 
 // runs returns the canonical runs matching a filter, each with its derived
@@ -1998,6 +2060,10 @@ func (f runFilter) keeps(run Run) bool {
 	case f.System != "" && run.System != f.System:
 	case f.Study != "" && run.Study != f.Study:
 	case f.Completion != "" && run.Completion != f.Completion:
+	case len(f.AgentModels) > 0 && !slices.Contains(f.AgentModels, run.AgentModel):
+	case len(f.AgentHarnesses) > 0 && !slices.Contains(f.AgentHarnesses, run.AgentHarness):
+	case f.MCPClient != "" && run.MCPClient != f.MCPClient:
+	case f.ExperimentGroup != "" && run.ExperimentGroup != f.ExperimentGroup:
 	case !within(run.When, f.Since, f.Until):
 	default:
 		return true
@@ -2028,6 +2094,9 @@ func (r runRecord) toRun() Run {
 		DatasetDigest: r.DatasetDigest, StoreDigest: r.StoreDigest, FactsDigest: r.FactsDigest,
 		Candidate: r.Candidate, Commit: r.Commit, Questions: r.Questions, Answered: r.Answered,
 		When: r.When, Ended: r.Ended, By: r.By,
+		AgentModel: r.AgentModel, AgentHarness: r.AgentHarness,
+		MCPClient: r.MCPClient, ExperimentGroup: r.ExperimentGroup,
+		CostUSD: r.CostUSD, DurationMS: r.DurationMS,
 		Completion: completionOf(r.Questions, r.Answered, r.Ended),
 		Measures:   r.Measures, Notes: r.Notes,
 		Revision: r.Revision, Canonical: true,

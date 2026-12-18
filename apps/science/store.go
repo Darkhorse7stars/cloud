@@ -80,6 +80,10 @@ CREATE TABLE IF NOT EXISTS science_operation (
   candidate_id       TEXT NOT NULL DEFAULT '',
   item_id            TEXT NOT NULL DEFAULT '',
   trace_id           TEXT NOT NULL DEFAULT '',
+  agent_model        TEXT NOT NULL DEFAULT '',
+  agent_harness      TEXT NOT NULL DEFAULT '',
+  mcp_client         TEXT NOT NULL DEFAULT '',
+  experiment_group   TEXT NOT NULL DEFAULT '',
   status             TEXT NOT NULL DEFAULT 'complete',
   confirmatory_claim INTEGER NOT NULL DEFAULT 0,
   summary            TEXT NOT NULL DEFAULT '',
@@ -93,9 +97,29 @@ CREATE INDEX IF NOT EXISTS idx_science_op_study ON science_operation (project, s
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	if err := dialect.Of(s.db).Migrate(ctx, s.db, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, ddl)
-		return err
+	d := dialect.Of(s.db)
+	if err := d.Migrate(ctx, s.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, ddl); err != nil {
+			return err
+		}
+		for _, c := range []struct{ name, ddl string }{
+			{"agent_model", "TEXT NOT NULL DEFAULT ''"},
+			{"agent_harness", "TEXT NOT NULL DEFAULT ''"},
+			{"mcp_client", "TEXT NOT NULL DEFAULT ''"},
+			{"experiment_group", "TEXT NOT NULL DEFAULT ''"},
+		} {
+			has, err := d.HasColumn(ctx, tx, "science_operation", c.name)
+			if err != nil {
+				return err
+			}
+			if has {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `ALTER TABLE science_operation ADD COLUMN `+c.name+` `+c.ddl); err != nil {
+				return fmt.Errorf("add %s: %w", c.name, err)
+			}
+		}
+		return nil
 	}); err != nil {
 		return fmt.Errorf("science migrate: %w", err)
 	}
@@ -259,6 +283,7 @@ func (s *store) listStudies(ctx context.Context, project, programID string, mode
 func (s *store) appendOperation(ctx context.Context, op Operation) error {
 	if err := dialect.Text(op.ID, op.Project, op.ProgramID, string(op.Kind), op.Surface, op.UpstreamRef,
 		op.Ref.RunID, op.Ref.StudyID, op.Ref.BenchmarkID, op.Ref.CandidateID, op.Ref.ItemID, op.Ref.TraceID,
+		op.Ref.AgentModel, op.Ref.AgentHarness, op.Ref.MCPClient, op.Ref.ExperimentGroup,
 		string(op.Status), op.Summary, string(op.Metadata), op.RecordedBy, op.RecordedAt); err != nil {
 		return fmt.Errorf("science append operation: %w", err)
 	}
@@ -270,10 +295,12 @@ func (s *store) appendOperation(ctx context.Context, op Operation) error {
 INSERT INTO science_operation (
   id, project, program_id, kind, surface, upstream_ref,
   run_id, study_id, benchmark_id, candidate_id, item_id, trace_id,
+  agent_model, agent_harness, mcp_client, experiment_group,
   status, confirmatory_claim, summary, metadata, recorded_by, recorded_at
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
 		op.ID, op.Project, op.ProgramID, string(op.Kind), op.Surface, op.UpstreamRef,
 		op.Ref.RunID, op.Ref.StudyID, op.Ref.BenchmarkID, op.Ref.CandidateID, op.Ref.ItemID, op.Ref.TraceID,
+		op.Ref.AgentModel, op.Ref.AgentHarness, op.Ref.MCPClient, op.Ref.ExperimentGroup,
 		string(op.Status), claim, op.Summary, string(op.Metadata), op.RecordedBy, op.RecordedAt)
 	if err != nil {
 		return fmt.Errorf("science append operation: %w", err)
@@ -282,19 +309,24 @@ INSERT INTO science_operation (
 }
 
 type opQuery struct {
-	project     string
-	programID   string
-	runID       string
-	studyID     string
-	benchmarkID string
-	candidateID string
-	kind        OperationKind
-	status      OperationStatus
+	project         string
+	programID       string
+	runID           string
+	studyID         string
+	benchmarkID     string
+	candidateID     string
+	agentModel      string
+	agentHarness    string
+	mcpClient       string
+	experimentGroup string
+	kind            OperationKind
+	status          OperationStatus
 }
 
 func (s *store) listOperations(ctx context.Context, f opQuery) ([]Operation, error) {
 	q := `SELECT id, project, program_id, kind, surface, upstream_ref,
   run_id, study_id, benchmark_id, candidate_id, item_id, trace_id,
+  agent_model, agent_harness, mcp_client, experiment_group,
   status, confirmatory_claim, summary, metadata, recorded_by, recorded_at
 FROM science_operation WHERE 1=1`
 	var args []any
@@ -319,6 +351,18 @@ FROM science_operation WHERE 1=1`
 	}
 	if f.candidateID != "" {
 		add("candidate_id", f.candidateID)
+	}
+	if f.agentModel != "" {
+		add("agent_model", f.agentModel)
+	}
+	if f.agentHarness != "" {
+		add("agent_harness", f.agentHarness)
+	}
+	if f.mcpClient != "" {
+		add("mcp_client", f.mcpClient)
+	}
+	if f.experimentGroup != "" {
+		add("experiment_group", f.experimentGroup)
 	}
 	if f.kind != "" {
 		add("kind", string(f.kind))
@@ -385,6 +429,7 @@ func scanOperation(sc scanner) (Operation, error) {
 	var claim int
 	if err := sc.Scan(&op.ID, &op.Project, &op.ProgramID, &kind, &op.Surface, &op.UpstreamRef,
 		&op.Ref.RunID, &op.Ref.StudyID, &op.Ref.BenchmarkID, &op.Ref.CandidateID, &op.Ref.ItemID, &op.Ref.TraceID,
+		&op.Ref.AgentModel, &op.Ref.AgentHarness, &op.Ref.MCPClient, &op.Ref.ExperimentGroup,
 		&status, &claim, &op.Summary, &meta, &op.RecordedBy, &op.RecordedAt); err != nil {
 		return Operation{}, err
 	}

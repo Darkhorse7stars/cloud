@@ -298,3 +298,57 @@ func TestEveryScienceRouteIsTypedAndDescribed(t *testing.T) {
 		}
 	})
 }
+
+func TestScienceAgentProvenanceAndIdempotentExpectedRuns(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app := mountScience(t)
+
+		// Identical duplicate planned run in expectedRuns is deduplicated idempotently.
+		code, st := do(t, app, http.MethodPost, "/v1/science/studies", "hanzo", "", map[string]any{
+			"id":        "arena-q4-study",
+			"programId": "hanzo-agents",
+			"title":     "Cross-Agent Arena Q4",
+			"question":  "Compare agent_model x agent_harness on swe_bench_verified",
+			"mode":      "confirmatory",
+			"expectedRuns": []map[string]any{
+				{"runId": "run-astra-1", "benchmarkId": "swe_bench_verified", "agentModel": "gpt6.3-astra", "agentHarness": "codex", "experimentGroup": "arena-q4"},
+				{"runId": "run-astra-1", "benchmarkId": "swe_bench_verified", "agentModel": "gpt6.3-astra", "agentHarness": "codex", "experimentGroup": "arena-q4"},
+				{"runId": "run-fable-1", "benchmarkId": "swe_bench_verified", "agentModel": "fable-5.2", "agentHarness": "claude-code", "experimentGroup": "arena-q4"},
+			},
+		})
+		if code != http.StatusCreated || len(st["expectedRuns"].([]any)) != 2 {
+			t.Fatalf("expected idempotent dedup to 2 expectedRuns: %d %v", code, st)
+		}
+
+		// Record operations carrying agent provenance and filter by agentModel & experimentGroup.
+		for _, op := range []map[string]any{
+			{
+				"kind": "execute", "surface": "/v1/benchmark", "status": "complete",
+				"runRef": map[string]any{
+					"runId": "run-astra-1", "studyId": "arena-q4-study", "benchmarkId": "swe_bench_verified",
+					"agentModel": "gpt6.3-astra", "agentHarness": "codex", "mcpClient": "hanzo-mcp@1.1.44", "experimentGroup": "arena-q4",
+				},
+			},
+			{
+				"kind": "execute", "surface": "/v1/benchmark", "status": "complete",
+				"runRef": map[string]any{
+					"runId": "run-fable-1", "studyId": "arena-q4-study", "benchmarkId": "swe_bench_verified",
+					"agentModel": "fable-5.2", "agentHarness": "claude-code", "mcpClient": "hanzo-mcp@1.1.44", "experimentGroup": "arena-q4",
+				},
+			},
+		} {
+			if code, out := do(t, app, http.MethodPost, "/v1/science/operations", "hanzo", "", op); code != http.StatusCreated {
+				t.Fatalf("record op: %d %v", code, out)
+			}
+		}
+
+		code, opsList := do(t, app, http.MethodGet, "/v1/science/operations?agentModel=fable-5.2&experimentGroup=arena-q4", "hanzo", "", nil)
+		if code != http.StatusOK || opsList["total"].(float64) != 1 {
+			t.Fatalf("filtered operations: %d %v", code, opsList)
+		}
+		ref := opsList["data"].([]any)[0].(map[string]any)["runRef"].(map[string]any)
+		if ref["agentModel"] != "fable-5.2" || ref["agentHarness"] != "claude-code" || ref["mcpClient"] != "hanzo-mcp@1.1.44" || ref["experimentGroup"] != "arena-q4" {
+			t.Fatalf("missing provenance on operation runRef: %v", ref)
+		}
+	})
+}

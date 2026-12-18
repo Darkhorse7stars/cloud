@@ -141,6 +141,20 @@ type Experiment struct {
 	// as sorted unique strings on write and queryable via ?tag= on GET /v1/research/experiments.
 	// Included in ContentHash only when non-empty so pre-existing untagged hashes never move.
 	Tags []string `json:"tags,omitempty"`
+	// AgentModel identifies the AI model that authored or executed this experiment
+	// (e.g. "gpt6.3-astra", "fable-5.2", "zen7", "antigravity"). Persisted and queryable.
+	AgentModel string `json:"agent_model,omitempty"`
+	// AgentHarness identifies the agent harness or runtime that drove execution
+	// (e.g. "antigravity", "claude-code", "codex", "hanzo-dev", "gen"). Persisted and queryable.
+	AgentHarness string `json:"agent_harness,omitempty"`
+	// MCPClient identifies the MCP client that submitted this experiment (e.g. "hanzo-mcp@1.1.43",
+	// "antigravity@1.0"), confirming native Hanzo MCP execution provenance.
+	MCPClient string `json:"mcp_client,omitempty"`
+	// ExperimentGroup ties head-to-head runs across different agent models and harnesses
+	// executing the same task or benchmark together for correlation and leaderboard ranking.
+	ExperimentGroup string `json:"experiment_group,omitempty"`
+	// DurationMS is the wall-clock execution duration in milliseconds, when reported.
+	DurationMS int64 `json:"duration_ms,omitempty"`
 	// TS is when the run was measured, unix SECONDS. When 0 on ingest, the server
 	// defaults it to ReceivedAt so newly recorded runs always carry a timestamp,
 	// while Seq and ReceivedAt provide server-authoritative ordering.
@@ -439,6 +453,7 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	g.Post("/papers", o.postPapers)         // record writing that cites runs
 	g.Get("/papers", o.listPapers)          // list papers (?id= ?study= ?cites=)
 	g.Get("/compare", o.compareRuns)        // two runs side by side, with what stops the comparison
+	g.Get("/correlate", o.correlateAgents)  // cross-agent correlation & leaderboard grouped by (agent_model, agent_harness)
 	// The decision thread (decision.go): evidence, and the DDT decisions,
 	// evaluations, actions and commitments that rest on it.
 	threadRoutes(app, o)
@@ -565,6 +580,9 @@ type ingestOut struct {
 	AttemptsRetained int `json:"attempts_retained"`
 	// RolledUp is false when the OLAP roll-up was skipped; the SQLite write still stands.
 	RolledUp bool `json:"rolled_up"`
+	// ResolvedIDs maps any requested experiment id that was deterministically disambiguated
+	// because another agent_model/agent_harness already owned that stable id in this project.
+	ResolvedIDs map[string]string `json:"resolved_ids,omitempty"`
 }
 
 // IngestExperiments appends one batch of experiment and attempt versions to the
@@ -611,7 +629,12 @@ func (o ops) postExperiments(ctx context.Context, in *IngestRequest) (*ingestOut
 	if err := holdable(in); err != nil {
 		return nil, err
 	}
-	expAdded, attAdded, err := st.ingest(ctx, proj, in.Experiments, in.Attempts)
+	exps, resolvedIDs, err := st.resolveExperimentIDs(ctx, proj, in.Experiments)
+	if err != nil {
+		o.s.Log.Error("research experiment id resolution failed", "org", org, "project", proj, "err", err)
+		return nil, zip.Errorf(http.StatusInternalServerError, "research ingest failed")
+	}
+	expAdded, attAdded, err := st.ingest(ctx, proj, exps, in.Attempts)
 	if err != nil {
 		o.s.Log.Error("research ingest failed", "org", org, "project", proj, "err", err)
 		return nil, zip.Errorf(http.StatusInternalServerError, "research ingest failed")
@@ -625,7 +648,7 @@ func (o ops) postExperiments(ctx context.Context, in *IngestRequest) (*ingestOut
 	// Roll up best-effort — the SQLite write above is the source of truth, so a datastore
 	// outage degrades to rolled_up:false, never a failed ingest.
 	rolledUp := true
-	if err := o.s.State.wh.rollUp(ctx, org, proj, in.Experiments, in.Attempts, time.Now()); err != nil {
+	if err := o.s.State.wh.rollUp(ctx, org, proj, exps, in.Attempts, time.Now()); err != nil {
 		rolledUp = false
 		o.s.Log.Warn("research roll-up skipped; SQLite retains the write", "org", org, "err", err)
 	}
@@ -644,10 +667,11 @@ func (o ops) postExperiments(ctx context.Context, in *IngestRequest) (*ingestOut
 		CanonicalAttempts:    cnt.AttemptsCanonical,
 		AttemptsRetained:     cnt.AttemptsRetained,
 		RolledUp:             rolledUp,
+		ResolvedIDs:          resolvedIDs,
 	}, nil
 }
 
-// listIn narrows a canonical experiment listing. All three are query parameters.
+// listIn narrows a canonical experiment listing. All fields are query parameters.
 type listIn struct {
 	// Project narrows to one project. Empty reads the org's whole set across projects.
 	Project string `json:"project"`
@@ -655,6 +679,14 @@ type listIn struct {
 	Kind string `json:"kind"`
 	// Tag narrows to experiments carrying this canonicalized tag string.
 	Tag string `json:"tag"`
+	// AgentModel narrows to experiments executed by one or more comma-separated agent models.
+	AgentModel string `json:"agent_model"`
+	// AgentHarness narrows to experiments executed by one or more comma-separated agent harnesses.
+	AgentHarness string `json:"agent_harness"`
+	// MCPClient narrows to experiments submitted via a specific MCP client identifier.
+	MCPClient string `json:"mcp_client"`
+	// ExperimentGroup narrows to experiments sharing one head-to-head experiment_group identifier.
+	ExperimentGroup string `json:"experiment_group"`
 }
 
 // experimentsOut is a canonical experiment listing.
@@ -669,13 +701,22 @@ type experimentsOut struct {
 // deduped view over the versioned history. With no ?project= it reads the org's
 // whole set across projects (the ops board's cross-project view, since a project is
 // a sub-scope of the one tenant); ?project= narrows to one, ?kind= to one
-// discriminator, and ?tag= to one label.
+// discriminator, ?tag= to one label, and ?agent_model=, ?agent_harness=,
+// ?mcp_client=, and ?experiment_group= narrow by cross-agent provenance.
 func (o ops) listExperiments(ctx context.Context, in *listIn) (*experimentsOut, error) {
 	st, org, err := o.orgStore(ctx)
 	if err != nil {
 		return nil, err
 	}
-	exps, err := st.listExperiments(ctx, in.Project, in.Kind, in.Tag)
+	exps, err := st.listExperimentsFiltered(ctx, expFilter{
+		Project:         in.Project,
+		Kind:            in.Kind,
+		Tag:             strings.TrimSpace(in.Tag),
+		AgentModels:     items(in.AgentModel),
+		AgentHarnesses:  items(in.AgentHarness),
+		MCPClient:       strings.TrimSpace(in.MCPClient),
+		ExperimentGroup: strings.TrimSpace(in.ExperimentGroup),
+	})
 	if err != nil {
 		o.s.Log.Error("research list failed", "org", org, "err", err)
 		return nil, zip.Errorf(http.StatusInternalServerError, "research list failed")
@@ -919,6 +960,9 @@ type artifactOut struct {
 	Created bool `json:"created"`
 	// RolledUp is false when the OLAP roll-up was skipped; the SQLite write still stands.
 	RolledUp bool `json:"rolled_up"`
+	// ResolvedIDs maps any requested experiment id that was deterministically disambiguated
+	// because another agent_model/agent_harness already owned that stable id in this project.
+	ResolvedIDs map[string]string `json:"resolved_ids,omitempty"`
 }
 
 func normalizeArtifactMediaType(raw string) (string, error) {
