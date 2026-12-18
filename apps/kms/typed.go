@@ -55,6 +55,7 @@ import (
 	"hanzo.ai/cloud/sdk/geo"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/authz"
+	"hanzo.ai/kms/signer"
 	"zap-proto.io/zip"
 )
 
@@ -681,11 +682,17 @@ func (o ops) putSecret(ctx context.Context, in *kmsPut) (*kmsStored, error) {
 			"The org comes from the credential (the CLI's --as <org>): drop the /orgs/<org> prefix.",
 			normalizePath(in.Path), OrgPath(org), OrgPath(org, in.Path)))
 	}
+	if signer.IsNonExportablePath(in.Path) {
+		return nil, zip.ErrForbidden("key is non-exportable; use POST /v1/kms/sign")
+	}
 	path, err := o.open(ctx, pol, org, Write, in.Path, name, env)
 	if err != nil {
 		return nil, err
 	}
 	if err := o.s.State.kms.Put(path, name, env, []byte(in.Value)); err != nil {
+		if errors.Is(err, ErrKeyNonExportable) {
+			return nil, zip.ErrForbidden("key is non-exportable; use POST /v1/kms/sign")
+		}
 		return nil, zip.Errorf(http.StatusBadGateway, "%v", err)
 	}
 	return &kmsStored{Env: env, Name: name, Stored: true}, nil
@@ -746,12 +753,25 @@ func (o ops) getSecret(ctx context.Context, in *kmsRef) (*kmsSecret, error) {
 	if !ok {
 		return nil, zip.ErrBadRequest("secret name is required and must be a clean '/'-separated path")
 	}
+	if signer.IsNonExportablePath(sub) {
+		c, _ := cloud.Request(ctx)
+		var p principal.Principal
+		if c != nil {
+			p, _ = principal.Minted(c)
+		}
+		ref := fmt.Sprintf("%s@%s", strings.TrimSuffix(normalizePath(sub), "/")+"/"+name, env)
+		_ = o.record(ctx, c, p, org, Read, ref, verdictDeny)
+		return nil, zip.ErrForbidden("key is non-exportable; use POST /v1/kms/sign")
+	}
 	path, err := o.open(ctx, pol, org, Read, sub, name, env)
 	if err != nil {
 		return nil, err
 	}
 	val, err := o.s.State.kms.Get(path, name, env)
 	if err != nil {
+		if errors.Is(err, ErrKeyNonExportable) {
+			return nil, zip.ErrForbidden("key is non-exportable; use POST /v1/kms/sign")
+		}
 		if errors.Is(err, ErrSecretNotFound) {
 			return nil, zip.ErrNotFound("secret not found")
 		}
@@ -799,11 +819,24 @@ func (o ops) deleteSecret(ctx context.Context, in *kmsRef) (*kmsRemoved, error) 
 	if !ok {
 		return nil, zip.ErrBadRequest("secret name is required and must be a clean '/'-separated path")
 	}
+	if signer.IsNonExportablePath(sub) {
+		c, _ := cloud.Request(ctx)
+		var p principal.Principal
+		if c != nil {
+			p, _ = principal.Minted(c)
+		}
+		ref := fmt.Sprintf("%s@%s", strings.TrimSuffix(normalizePath(sub), "/")+"/"+name, env)
+		_ = o.record(ctx, c, p, org, Write, ref, verdictDeny)
+		return nil, zip.ErrForbidden("key is non-exportable; use POST /v1/kms/sign")
+	}
 	path, err := o.open(ctx, pol, org, Write, sub, name, env)
 	if err != nil {
 		return nil, err
 	}
 	if err := o.s.State.kms.Delete(path, name, env); err != nil {
+		if errors.Is(err, ErrKeyNonExportable) {
+			return nil, zip.ErrForbidden("key is non-exportable; use POST /v1/kms/sign")
+		}
 		if errors.Is(err, ErrSecretNotFound) {
 			return nil, zip.ErrNotFound("secret not found")
 		}

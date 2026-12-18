@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/secret"
 	"hanzo.ai/cloud/sdk/tenure"
+	"hanzo.ai/kms/signer"
+	"hanzo.ai/namespace"
 	kmsstore "lux.network/kms/pkg/store"
 	luxlog "lux.network/log"
 )
@@ -20,8 +23,16 @@ import (
 const masterKeyLen = 32
 
 // defaultEnv is the secret environment slug used when a request omits ?env=,
-// matching luxfi/kms's REST default. Secrets are namespaced (path, name, env).
+// matching hanzo.ai/kms's REST default. Secrets are namespaced (path, name, env).
 const defaultEnv = "default"
+
+// signingEnv is the reserved environment slug for sealed non-exportable signing
+// keys persisted inside each org's KMS store.
+const signingEnv = "signing"
+
+// ErrKeyNonExportable is returned whenever a caller attempts to read, export,
+// overwrite, or delete raw key material for a non-exportable signing key.
+var ErrKeyNonExportable = signer.ErrKeyNonExportable
 
 // ErrMasterKeyMissing is the fail-closed error every secret op returns when no
 // master key is configured. It is honest (mirrors the DisabledKMS pattern): the
@@ -50,17 +61,26 @@ const (
 	maxSubpathLen = 253
 )
 
-// Client is the in-process cloud.Store backed by the embedded luxfi/kms
-// SecretStore. GetSecret/PutSecret seal/open through the AES-256-GCM envelope;
-// Sign fails closed (MPC is never co-hosted here).
+// Client is the in-process cloud.Store backed by the embedded hanzo.ai/kms
+// secret store and non-exportable remote signer. GetSecret/PutSecret seal/open
+// through the AES-256-GCM envelope; non-exportable signing keys live under each
+// org's isolated signer.Service and are never returned as raw private bytes.
 //
 // The zero value is not usable; construct with New.
 type Client struct {
-	store     *secretStore // per-org SQLite persistence (store.go); no OS lock
-	masterKey []byte       // 32-byte KEK; nil ⇒ health-only fail-closed mode
-	mpcAddr   string       // MPC daemon address; "" ⇒ Sign fails closed
-	vaultID   string       // MPC vault id; "" ⇒ Sign fails closed
-	log       luxlog.Logger
+	store          *secretStore // per-org SQLite persistence (store.go); no OS lock
+	masterKey      []byte       // 32-byte KEK; nil ⇒ health-only fail-closed mode
+	mpcAddr        string       // MPC daemon address; "" ⇒ threshold MPC Sign fails closed
+	vaultID        string       // MPC vault id; "" ⇒ threshold MPC Sign fails closed
+	externalSigner signer.SignerBackend
+	signersMu      sync.Mutex
+	signers        map[string]*orgSigner
+	log            luxlog.Logger
+}
+
+type orgSigner struct {
+	backend *signer.SealedBackend
+	service *signer.Service
 }
 
 var _ secret.Store = (*Client)(nil)
@@ -73,6 +93,12 @@ type Config struct {
 	MasterKeyB64 string // base64 of the 32-byte master key (CLOUD_KMS_MASTER_KEY_REF)
 	MPCAddr      string // MPC daemon host:port(,...) — CLOUD_KMS_MPC_ADDR
 	MPCVaultID   string // MPC vault id — CLOUD_KMS_MPC_VAULT_ID
+
+	// SignerBackend optionally plugs an external non-exportable signing backend
+	// (threshold MPC cluster, PKCS#11 HSM, or CryptoTokenKit) into the remote
+	// signing surface. When nil, each org uses a sealed-at-rest hanzo.ai/kms
+	// signer.SealedBackend backed by that org's encrypted SQLite KMS store.
+	SignerBackend signer.SignerBackend
 
 	// Durable is the deployment's HA-durability factory, handed in rather than
 	// read off cloud.Deps: this client is a DEPENDENCY of that value, built by
@@ -139,11 +165,13 @@ func New(cfg Config, log luxlog.Logger) (*Client, error) {
 	}
 
 	c := &Client{
-		store:     store,
-		masterKey: masterKey, // nil when keyErr != nil
-		mpcAddr:   strings.TrimSpace(cfg.MPCAddr),
-		vaultID:   strings.TrimSpace(cfg.MPCVaultID),
-		log:       log.New("subsystem", "kms"),
+		store:          store,
+		masterKey:      masterKey, // nil when keyErr != nil
+		mpcAddr:        strings.TrimSpace(cfg.MPCAddr),
+		vaultID:        strings.TrimSpace(cfg.MPCVaultID),
+		externalSigner: cfg.SignerBackend,
+		signers:        make(map[string]*orgSigner),
+		log:            log.New("subsystem", "kms"),
 	}
 	if keyErr != nil {
 		c.log.Warn("kms master key not configured; secret ops fail closed (health-only mode)", "err", keyErr)
@@ -184,9 +212,10 @@ func decodeMasterKey(b64 string) ([]byte, error) {
 // and surfaced to build.go for the boot log.
 func (c *Client) Ready() bool { return c != nil && len(c.masterKey) == masterKeyLen }
 
-// SigningConfigured reports whether an MPC backend is wired. Sign fails closed
-// when false — no signature is fabricated.
-func (c *Client) SigningConfigured() bool { return c != nil && c.mpcAddr != "" && c.vaultID != "" }
+// SigningConfigured reports whether an MPC or external signing backend is wired.
+func (c *Client) SigningConfigured() bool {
+	return c != nil && ((c.mpcAddr != "" && c.vaultID != "") || c.externalSigner != nil)
+}
 
 // ── cloud.Store ──────────────────────────────────────────────────────────
 
@@ -226,13 +255,9 @@ func (c *Client) DeleteSecret(ctx context.Context, ref string) error {
 	return err
 }
 
-// Sign is threshold-MPC-backed in luxfi/kms and cloud does not co-host the MPC
-// cluster, so it fails closed with ErrSignUnavailable unless an MPC backend is
-// explicitly configured. It NEVER returns a fabricated signature.
-//
-// When an MPC backend IS configured the caller should route signing to the
-// dedicated MPC/keys deployment (deps.KMS ZAP RPC); in-process co-hosting of the
-// MPC signer is intentionally out of scope for the application-tier binary.
+// Sign is the legacy raw-payload secret.Store hook and fails closed unless an
+// MPC cluster is wired over ZAP. Attestation-bound artifact signing uses
+// SignArtifact / POST /v1/kms/sign via hanzo.ai/kms/signer.
 func (c *Client) Sign(ctx context.Context, keyRef string, payload []byte) ([]byte, error) {
 	if !c.SigningConfigured() {
 		return nil, ErrSignUnavailable
@@ -240,8 +265,171 @@ func (c *Client) Sign(ctx context.Context, keyRef string, payload []byte) ([]byt
 	// An MPC backend is configured but co-hosting the threshold signer inside the
 	// application binary is out of scope (the MPC cluster is its own trust/scaling
 	// tier). Fail closed loudly rather than fabricate — the operator wires the KMS
-	// ZAP RPC endpoint (CLOUD_KMS_ZAP_ADDR) for signing instead.
-	return nil, fmt.Errorf("%w: in-process MPC signing is not co-hosted; route signing via CLOUD_KMS_ZAP_ADDR", ErrSignUnavailable)
+	// ZAP RPC endpoint (CLOUD_KMS_ZAP_ADDR) or POST /v1/kms/sign instead.
+	return nil, fmt.Errorf("%w: in-process MPC signing is not co-hosted; route signing via CLOUD_KMS_ZAP_ADDR or POST /v1/kms/sign", ErrSignUnavailable)
+}
+
+// ── non-exportable attestation-bound remote signing (hanzo.ai/kms/signer) ────
+
+type orgKeyPersist struct {
+	store *secretStore
+	path  string
+}
+
+func (p orgKeyPersist) PutSealedKey(_ context.Context, keyID string, blob []byte) error {
+	return p.store.put(&kmsstore.Secret{
+		Name:       keyID,
+		Path:       p.path,
+		Env:        signingEnv,
+		Ciphertext: blob,
+		WrappedDEK: []byte("sealed-by-hanzo-kms-signer"),
+		Scheme:     signer.NonExportableScheme,
+	})
+}
+
+func (p orgKeyPersist) GetSealedKey(_ context.Context, keyID string) ([]byte, error) {
+	sec, err := p.store.get(p.path, keyID, signingEnv)
+	if err != nil {
+		if errors.Is(err, kmsstore.ErrSecretNotFound) {
+			return nil, signer.ErrKeyNotFound
+		}
+		return nil, err
+	}
+	return sec.Ciphertext, nil
+}
+
+func (c *Client) signerForOrg(org string) (*orgSigner, error) {
+	if c == nil || !c.Ready() {
+		return nil, ErrMasterKeyMissing
+	}
+	slug := namespace.Sanitize(org)
+	if slug == "" {
+		return nil, fmt.Errorf("%w: invalid org %q", signer.ErrInvalidRequest, org)
+	}
+	c.signersMu.Lock()
+	defer c.signersMu.Unlock()
+	if os, ok := c.signers[slug]; ok {
+		return os, nil
+	}
+	if c.externalSigner != nil {
+		svc, err := signer.NewService(c.externalSigner)
+		if err != nil {
+			return nil, err
+		}
+		os := &orgSigner{service: svc}
+		c.signers[slug] = os
+		return os, nil
+	}
+	persist := orgKeyPersist{
+		store: c.store,
+		path:  OrgPath(slug, signer.NonExportableSubtree),
+	}
+	backend, err := signer.NewSealedBackend(c.masterKey, persist)
+	if err != nil {
+		return nil, err
+	}
+	svc, err := signer.NewService(backend)
+	if err != nil {
+		_ = backend.Close()
+		return nil, err
+	}
+	os := &orgSigner{backend: backend, service: svc}
+	c.signers[slug] = os
+	return os, nil
+}
+
+// CreateSigningKey generates a non-exportable signing keypair inside org's
+// isolated KMS custody boundary and returns ONLY public metadata. Private key
+// material is sealed immediately and never exported.
+func (c *Client) CreateSigningKey(ctx context.Context, org string, spec signer.KeySpec) (*signer.KeyInfo, error) {
+	os, err := c.signerForOrg(org)
+	if err != nil {
+		return nil, err
+	}
+	if os.backend == nil {
+		return nil, fmt.Errorf("kms: external signer backend manages key generation out-of-band")
+	}
+	return os.backend.GenerateKey(ctx, spec)
+}
+
+// SetSigningKeyPolicy updates the signing policy for an org's non-exportable
+// signing key.
+func (c *Client) SetSigningKeyPolicy(ctx context.Context, org, keyID string, policy signer.KeyPolicy) error {
+	os, err := c.signerForOrg(org)
+	if err != nil {
+		return err
+	}
+	if os.backend == nil {
+		return fmt.Errorf("kms: external signer backend manages key policy out-of-band")
+	}
+	return os.backend.SetPolicy(ctx, keyID, policy)
+}
+
+// DisableSigningKey disables a non-exportable signing key in org.
+func (c *Client) DisableSigningKey(ctx context.Context, org, keyID string) error {
+	os, err := c.signerForOrg(org)
+	if err != nil {
+		return err
+	}
+	if os.backend == nil {
+		return fmt.Errorf("kms: external signer backend manages key lifecycle out-of-band")
+	}
+	return os.backend.DisableKey(ctx, keyID)
+}
+
+// SignArtifact executes an attestation-bound remote signature under org's
+// isolated non-exportable signer. auditHook (when non-nil) runs fail-closed
+// before any signature is returned.
+func (c *Client) SignArtifact(ctx context.Context, org string, req signer.SignRequest, auditHook signer.AuditHook) (*signer.SignReceipt, error) {
+	os, err := c.signerForOrg(org)
+	if err != nil {
+		return nil, err
+	}
+	svc := os.service
+	if auditHook != nil {
+		var backend signer.SignerBackend = c.externalSigner
+		if os.backend != nil {
+			backend = os.backend
+		}
+		var svcErr error
+		svc, svcErr = signer.NewService(backend, signer.WithAuditHook(auditHook))
+		if svcErr != nil {
+			return nil, svcErr
+		}
+	}
+	return svc.Sign(ctx, req)
+}
+
+// SigningPublicKey returns public key metadata, algorithm, and key version for
+// keyRef in org with zero private key access.
+func (c *Client) SigningPublicKey(ctx context.Context, org, keyRef string) (*signer.KeyInfo, error) {
+	os, err := c.signerForOrg(org)
+	if err != nil {
+		return nil, err
+	}
+	return os.service.PublicKey(ctx, keyRef)
+}
+
+// VerifyArtifactSignature verifies a signature against org's public key and
+// artifact bindings with zero private key access.
+func (c *Client) VerifyArtifactSignature(ctx context.Context, org string, req signer.VerifyRequest) (*signer.VerifyResult, error) {
+	os, err := c.signerForOrg(org)
+	if err != nil {
+		return nil, err
+	}
+	return os.service.Verify(ctx, req)
+}
+
+func isNonExportableStorePath(path string) bool {
+	p := strings.Trim(normalizePath(path), "/")
+	if signer.IsNonExportablePath(p) {
+		return true
+	}
+	if rest, ok := strings.CutPrefix(p, "orgs/"); ok {
+		_, sub, _ := strings.Cut(rest, "/")
+		return signer.IsNonExportablePath(sub)
+	}
+	return false
 }
 
 // ── sealed store access (the ONE place seal/open lives) ──────────────────────
@@ -267,7 +455,8 @@ type SecretMeta struct {
 }
 
 // Get reads a sealed secret at (path, name, env) and returns the opened
-// plaintext. Fails closed with ErrMasterKeyMissing when no master key is set.
+// plaintext. Fails closed with ErrMasterKeyMissing when no master key is set,
+// and with ErrKeyNonExportable for any non-exportable signing key record.
 func (c *Client) Get(path, name, env string) ([]byte, error) {
 	if !c.Ready() {
 		return nil, ErrMasterKeyMissing
@@ -275,12 +464,18 @@ func (c *Client) Get(path, name, env string) ([]byte, error) {
 	if err := validCoords(path, name, env); err != nil {
 		return nil, err
 	}
+	if isNonExportableStorePath(path) {
+		return nil, ErrKeyNonExportable
+	}
 	sec, err := c.store.get(path, name, env)
 	if err != nil {
 		if errors.Is(err, kmsstore.ErrSecretNotFound) {
 			return nil, kmsstore.ErrSecretNotFound
 		}
 		return nil, fmt.Errorf("kms: read secret: %w", err)
+	}
+	if sec.Scheme == signer.NonExportableScheme {
+		return nil, ErrKeyNonExportable
 	}
 	pt, err := kmsstore.Open(c.masterKey, sec)
 	if err != nil {
@@ -291,13 +486,17 @@ func (c *Client) Get(path, name, env string) ([]byte, error) {
 
 // Put seals value under a fresh per-secret DEK (wrapped by the master key) and
 // upserts it. Plaintext is sealed before it reaches the store — never stored raw.
-// Fails closed with ErrMasterKeyMissing when no master key is set.
+// Fails closed with ErrMasterKeyMissing when no master key is set, and rejects
+// raw writes into the non-exportable signing-keys subtree.
 func (c *Client) Put(path, name, env string, value []byte) error {
 	if !c.Ready() {
 		return ErrMasterKeyMissing
 	}
 	if err := validCoords(path, name, env); err != nil {
 		return err
+	}
+	if isNonExportableStorePath(path) {
+		return ErrKeyNonExportable
 	}
 	sec, err := kmsstore.Seal(c.masterKey, path, name, env, value)
 	if err != nil {
@@ -347,10 +546,14 @@ func (c *Client) Find(path, env string) ([]SecretMeta, error) {
 	return out, nil
 }
 
-// Delete removes a secret. Returns ErrSecretNotFound verbatim for a 404 mapping.
+// Delete removes a secret. Returns ErrSecretNotFound verbatim for a 404 mapping,
+// and ErrKeyNonExportable for non-exportable signing-key records.
 func (c *Client) Delete(path, name, env string) error {
 	if err := validCoords(path, name, env); err != nil {
 		return err
+	}
+	if isNonExportableStorePath(path) {
+		return ErrKeyNonExportable
 	}
 	if err := c.store.del(path, name, env); err != nil {
 		if errors.Is(err, kmsstore.ErrSecretNotFound) {
@@ -362,7 +565,7 @@ func (c *Client) Delete(path, name, env string) error {
 }
 
 // ErrSecretNotFound is re-exported so the REST subsystem can map a missing
-// secret to a 404 without importing luxfi/kms's store package directly.
+// secret to a 404 without importing the sealed store package directly.
 var ErrSecretNotFound = kmsstore.ErrSecretNotFound
 
 // ── key-shape validation (ONE place, both faces) ─────────────────────────────
@@ -426,9 +629,24 @@ const (
 	MaxEnvLen  = maxEnvLen
 )
 
-// Close releases the embedded store. Safe to call once at shutdown.
+// Close zeroizes non-exportable signer backends and releases the embedded store.
+// Safe to call once at shutdown.
 func (c *Client) Close() error {
-	if c == nil || c.store == nil {
+	if c == nil {
+		return nil
+	}
+	c.signersMu.Lock()
+	for slug, os := range c.signers {
+		if os.backend != nil {
+			_ = os.backend.Close()
+		}
+		delete(c.signers, slug)
+	}
+	c.signersMu.Unlock()
+	for i := range c.masterKey {
+		c.masterKey[i] = 0
+	}
+	if c.store == nil {
 		return nil
 	}
 	return c.store.close()

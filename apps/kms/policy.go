@@ -83,6 +83,7 @@ type Verb string
 const (
 	Read  Verb = "read"
 	Write Verb = "write"
+	Sign  Verb = "sign"
 )
 
 // Coord is one declared coordinate: a path beneath the org root, an
@@ -104,6 +105,7 @@ type grant struct {
 	Why    string  `yaml:"why"`
 	Read   []Coord `yaml:"read"`
 	Write  []Coord `yaml:"write"`
+	Sign   []Coord `yaml:"sign"`
 }
 
 type document struct {
@@ -163,7 +165,7 @@ func ParsePolicy(b []byte) (*Policy, error) {
 		for _, set := range []struct {
 			verb   Verb
 			coords []Coord
-		}{{Read, g.Read}, {Write, g.Write}} {
+		}{{Read, g.Read}, {Write, g.Write}, {Sign, g.Sign}} {
 			for j, c := range set.coords {
 				where := fmt.Sprintf("kms grants[%d] (%s) %s[%d]", i, g.Holder, set.verb, j)
 				if strings.TrimSpace(c.Path) == "" || !ValidSubpath(c.Path) {

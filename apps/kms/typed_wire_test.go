@@ -234,8 +234,8 @@ func TestEveryRouteIsTypedOrNamed(t *testing.T) {
 		if len(typed)+len(untypedByDesign) != len(served) {
 			t.Errorf("%d typed + %d named != %d served", len(typed), len(untypedByDesign), len(served))
 		}
-		if len(typed) != 7 || len(untypedByDesign) != 0 {
-			t.Errorf("the partition moved: %d typed, %d named (was 7 + 0)", len(typed), len(untypedByDesign))
+		if len(typed) != 10 || len(untypedByDesign) != 0 {
+			t.Errorf("the partition moved: %d typed, %d named (was 10 + 0)", len(typed), len(untypedByDesign))
 		}
 	})
 }

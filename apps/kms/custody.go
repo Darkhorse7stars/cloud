@@ -90,6 +90,9 @@ var custodied = map[string]holding{
 	"security": {app: "security"},
 	// apps/settings: a product's secret settings, masked on every read.
 	"settings": {app: "settings"},
+	// apps/kms: non-exportable attestation-bound signing keys (hanzo.ai/kms/signer);
+	// never readable or exportable via /v1/kms/secrets (use POST /v1/kms/sign).
+	"signing-keys": {app: "kms"},
 	// apps/tools: an org MCP server's credential, read by the tool relay.
 	"tools-mcp": {app: "tools"},
 	// apps/social and apps/provider: an org's own app keys for each network it

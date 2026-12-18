@@ -1,19 +1,22 @@
-// mount.go exposes the embedded luxfi/kms secrets-manager as /v1/kms/* on the
-// unified Hanzo Cloud binary (HIP-0106) — the REST face of this package.
+// use.go exposes the embedded hanzo.ai/kms secrets-manager and non-exportable
+// remote signer as /v1/kms/* on the unified Hanzo Cloud binary (HIP-0106) —
+// the REST face of this package.
 //
-// It re-declares luxfi/kms's REST surface (cmd/kms is package main with no
-// mountable handler) on cloud's Fiber app, backed by the SAME embedded
-// SecretStore the in-process cloud.Store uses (Client, this package, handed
-// through deps.KMS), and admitted by cloud's ONE auth boundary — SanitizeIdentity
-// mints the validated principal, cloud.Bridge parks it, and each op reads it
-// through principal.OrgFrom and cloud.AuthorityOf — never a parallel JWT stack.
+// Backed by the SAME embedded store and non-exportable signer the in-process
+// cloud.Store uses (Client, this package, handed through deps.KMS), and admitted
+// by cloud's ONE auth boundary — SanitizeIdentity mints the validated principal,
+// cloud.Bridge parks it, and each op reads it through principal.OrgFrom and
+// cloud.AuthorityOf — never a parallel JWT stack.
 //
-//	GET    /v1/kms/health                 — real probe (503 in health-only mode); public
-//	GET    /v1/kms/config                 — SPA runtime config;                    public
-//	GET    /v1/kms/secrets                — list a path's secret metadata; grant | admin | super
-//	GET    /v1/kms/secrets/+              — read one secret value;       grant | super
-//	POST   /v1/kms/secrets                — upsert a secret (sealed);    grant | super
-//	DELETE /v1/kms/secrets/+              — delete a secret;             grant | super
+//	GET    /v1/kms/health                  — real probe (503 in health-only mode); public
+//	GET    /v1/kms/config                  — SPA runtime config;                    public
+//	GET    /v1/kms/secrets                 — list a path's secret metadata; grant | admin | super
+//	GET    /v1/kms/secrets/+               — read one secret value (403 on non-exportable keys); grant | super
+//	POST   /v1/kms/secrets                 — upsert a secret (sealed);    grant | super
+//	DELETE /v1/kms/secrets/+               — delete a secret;             grant | super
+//	POST   /v1/kms/sign                    — attestation-bound remote sign; sign grant | key policy | super
+//	GET    /v1/kms/keys/:keyRef/public     — fetch public key + algorithm + version; member
+//	POST   /v1/kms/verify                  — verify signature with zero private key access; member
 //
 // ORG SCOPING — the org is the CALLER'S, read from the validated principal, and
 // never named in the URL. It used to be a path segment that had to equal
@@ -202,6 +205,12 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	g.Get(secretLeaf, o.getSecret)
 	g.Delete(secretLeaf, o.deleteSecret)
 
+	// Non-exportable remote signing surface (hanzo.ai/kms/signer). Private keys
+	// stay sealed inside KMS and are never returned over any endpoint.
+	g.Post("/sign", o.signArtifact)
+	g.Get("/keys/:keyRef/public", o.publicKey)
+	g.Post("/verify", o.verifySignature)
+
 	s.Log.Info(
 		"kms subsystem mounted",
 		"prefix", prefix,
@@ -250,7 +259,7 @@ func newEmbeddedClient(cfg *cloud.Config, dur *tenure.Durability, log luxlog.Log
 	if err != nil {
 		return nil, err
 	}
-	log.Info("deps.KMS → in-process (embedded luxfi/kms)", "ready", c.Ready(), "signing", c.SigningConfigured())
+	log.Info("deps.KMS → in-process (embedded hanzo.ai/kms)", "ready", c.Ready(), "signing", c.SigningConfigured())
 	return c, nil
 }
 
