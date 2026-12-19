@@ -14,12 +14,18 @@ func wrap(err error) error {
 	if err == nil {
 		return nil
 	}
-	resp, ok := errors.AsType[hs3.ErrorResponse](err)
-	if !ok {
-		return err
+	if resp, ok := errors.AsType[hs3.ErrorResponse](err); ok {
+		return wrapCode(resp.Code, resp.StatusCode, err)
 	}
+	if zerr, ok := errors.AsType[*zapError](err); ok {
+		return wrapCode(zerr.Code, int(zerr.Status), err)
+	}
+	return err
+}
+
+func wrapCode(code string, status int, err error) error {
 	var sentinel error
-	switch resp.Code {
+	switch code {
 	case "NoSuchBucket":
 		sentinel = object.ErrNoBucket
 	case "NoSuchKey":
@@ -32,11 +38,11 @@ func wrap(err error) error {
 		sentinel = object.ErrConflict
 	default:
 		switch {
-		case resp.StatusCode == 412:
+		case status == 412:
 			sentinel = object.ErrConflict
-		case resp.StatusCode == 408 || resp.StatusCode == 429:
+		case status == 408 || status == 429:
 			// Not now: the caller retries, and it is not a refusal.
-		case resp.StatusCode >= 400 && resp.StatusCode < 500:
+		case status >= 400 && status < 500:
 			sentinel = object.ErrRefused
 		}
 	}

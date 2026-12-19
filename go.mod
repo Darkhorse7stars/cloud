@@ -108,7 +108,7 @@ require (
 	hanzo.ai/reward v0.1.10
 	// The object store plugin/s3 embeds. Only that binary links it — the host
 	// imports no subsystem, and this require does not change what cmd/cloud links.
-	hanzo.ai/s3 v1.0.49
+	hanzo.ai/s3 v1.0.50
 	hanzo.ai/sqlite v0.5.12
 	hanzo.ai/tasks v1.53.22
 	hanzo.ai/types v0.1.2

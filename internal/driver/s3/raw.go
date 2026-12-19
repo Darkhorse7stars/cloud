@@ -36,5 +36,8 @@ func code(err error) string {
 	if resp, ok := errors.AsType[hs3.ErrorResponse](err); ok {
 		return resp.Code
 	}
+	if zerr, ok := errors.AsType[*zapError](err); ok {
+		return zerr.Code
+	}
 	return ""
 }

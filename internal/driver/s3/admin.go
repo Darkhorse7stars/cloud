@@ -21,6 +21,10 @@ type Admin struct {
 	// endpoint is the INTERNAL admin host:port used for control operations. Never
 	// exposed to a tenant.
 	endpoint string
+	// zapEndpoint is the optional internal native ZAP S3 endpoint (:18901, e.g.
+	// zap+pq://s3.hanzo.svc:18901). When set, Open dials native ZAP instead of
+	// HTTP, eliminating internal HTTP JSON/XML hops.
+	zapEndpoint string
 	// publicEndpoint is the browser-routable host used ONLY to sign presigned URLs.
 	// Empty means presigning is disabled.
 	publicEndpoint string
@@ -46,7 +50,11 @@ func publicHost() string {
 
 // New reads the shared S3 admin configuration from the environment.
 //
-//	S3_ADMIN_ENDPOINT      internal admin host:port (default s3.hanzo.svc:9000)
+//	S3_ADMIN_ENDPOINT      internal admin host:port (default s3.hanzo.svc:9000);
+//	                       a zap+pq://, zap+purepq://, zap+tls://, or zap://
+//	                       scheme selects the native ZAP S3 transport directly
+//	S3_ZAP_ENDPOINT        native ZAP S3 endpoint (e.g. zap+pq://s3.hanzo.svc:18901);
+//	                       when set, Open dials native ZAP instead of HTTP
 //	S3_ADMIN_ACCESS_KEY    access key (no default; absence = not configured)
 //	S3_ADMIN_SECRET_KEY    secret key (no default; absence = not configured)
 //	S3_SECURE              TLS to the internal endpoint (default false)
@@ -56,8 +64,14 @@ func publicHost() string {
 //	                       disables presigning)
 //	S3_PUBLIC_SECURE       TLS for the public host (default true)
 func New() Admin {
+	ep := env.Or("S3_ADMIN_ENDPOINT", "s3.hanzo.svc:9000")
+	zapEP := strings.TrimSpace(env.Or("S3_ZAP_ENDPOINT", ""))
+	if zapEP == "" && hasZAPScheme(ep) {
+		zapEP = strings.TrimSpace(ep)
+	}
 	return Admin{
-		endpoint:       env.Or("S3_ADMIN_ENDPOINT", "s3.hanzo.svc:9000"),
+		endpoint:       ep,
+		zapEndpoint:    zapEP,
 		publicEndpoint: hostOnly(publicHost()),
 		ak:             env.Or("S3_ADMIN_ACCESS_KEY", ""),
 		sk:             env.Or("S3_ADMIN_SECRET_KEY", ""),
@@ -69,6 +83,12 @@ func New() Admin {
 
 // Configured reports whether admin credentials are present.
 func (a Admin) Configured() bool { return a.ak != "" && a.sk != "" }
+
+// ZAPConfigured reports whether native ZAP S3 transport is selected.
+func (a Admin) ZAPConfigured() bool { return a.Configured() && a.zapEndpoint != "" }
+
+// ZAPEndpoint returns the configured native ZAP S3 endpoint, if any.
+func (a Admin) ZAPEndpoint() string { return a.zapEndpoint }
 
 // Region is the signing region.
 func (a Admin) Region() string { return a.region }

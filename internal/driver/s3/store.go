@@ -23,7 +23,13 @@ type store struct {
 }
 
 // Open builds the store from a. It does not dial: a client is configuration.
+// When S3_ZAP_ENDPOINT (or a zap*:// S3_ADMIN_ENDPOINT) is configured, Open
+// returns the native ZAP store (eliminating internal HTTP JSON/XML hops);
+// otherwise it falls back to the HTTP S3 client.
 func Open(a Admin) (object.Store, error) {
+	if a.ZAPConfigured() {
+		return openZAP(a)
+	}
 	cli, err := a.Client()
 	if err != nil {
 		return nil, err
@@ -290,7 +296,11 @@ func (s *store) classify(ctx context.Context, err error, bucket, key string) err
 }
 
 func (s *store) Share(ctx context.Context, sh object.Share) (object.Link, error) {
-	pub, err := s.admin.PublicClient()
+	return shareLink(s.admin, ctx, sh)
+}
+
+func shareLink(a Admin, ctx context.Context, sh object.Share) (object.Link, error) {
+	pub, err := a.PublicClient()
 	if err != nil {
 		return object.Link{}, err
 	}
@@ -321,7 +331,11 @@ func orGet(m string) string {
 }
 
 func (s *store) Form(ctx context.Context, f object.Form) (object.Link, error) {
-	pub, err := s.admin.PublicClient()
+	return formLink(s.admin, ctx, f)
+}
+
+func formLink(a Admin, ctx context.Context, f object.Form) (object.Link, error) {
+	pub, err := a.PublicClient()
 	if err != nil {
 		return object.Link{}, err
 	}
