@@ -26,6 +26,7 @@ type delegationIAM struct {
 	status int
 	code   string
 	life   int
+	scope  string
 }
 
 func (d *delegationIAM) serve(t *testing.T) {
@@ -42,10 +43,14 @@ func (d *delegationIAM) serve(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": code, "error_description": "IAM's own words"})
 			return
 		}
-		payload, _ := json.Marshal(map[string]string{"scope": inferenceScope})
+		scope := d.scope
+		if scope == "" {
+			scope = inferenceScope
+		}
+		payload, _ := json.Marshal(map[string]string{"scope": scope})
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"access_token": "eyJhbGciOiJSUzI1NiJ9." + base64.RawURLEncoding.EncodeToString(payload) + ".SIG",
-			"expires_in":   life, "scope": inferenceScope,
+			"expires_in":   life, "scope": scope,
 		})
 	}))
 	t.Cleanup(srv.Close)
@@ -122,6 +127,36 @@ func TestAnIAMRefusalSaysWhetherItIsAboutThePerson(t *testing.T) {
 			}
 			if want := "delegate: IAM refused ("; !strings.HasPrefix(err.Error(), want) {
 				t.Fatalf("the error reads %q, want it to say what IAM refused", err)
+			}
+		})
+	}
+}
+
+func TestDelegateRequiresExactRequestedScopeSet(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		extra []string
+		scope string
+		ok    bool
+	}{
+		{"full science", []string{researchScope, workflowGPUScope}, "workflow:gpu ai:inference research", true},
+		{"downgraded", []string{researchScope, workflowGPUScope}, inferenceScope, false},
+		{"partial science", []string{researchScope, workflowGPUScope}, "ai:inference research", false},
+		{"ordinary overgrant", nil, "ai:inference research", false},
+		{"unknown overgrant", []string{researchScope}, "ai:inference research profile", false},
+		{"ordinary", nil, inferenceScope, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			iam := &delegationIAM{life: 1800, scope: tc.scope}
+			iam.serve(t)
+			got, err := Delegate(context.Background(), machineFor(), Delegation{
+				Subject: "alice", Org: "acme", Until: time.Now().Add(30 * time.Minute), Scopes: tc.extra,
+			})
+			if tc.ok && (err != nil || got.Token == "") {
+				t.Fatalf("expected grant: %v", err)
+			}
+			if !tc.ok && (err == nil || got.Token != "") {
+				t.Fatal("mismatched grant was accepted")
 			}
 		})
 	}

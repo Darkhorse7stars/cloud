@@ -777,7 +777,7 @@ func isScienceRepo(owner, repo string) bool {
 		return false
 	}
 	switch repo {
-	case "ml", "kai", "zen", "science", "research":
+	case "ml", "kai", "zen", "zen7", "science", "research":
 		return true
 	}
 	return strings.HasPrefix(repo, "kai-") ||

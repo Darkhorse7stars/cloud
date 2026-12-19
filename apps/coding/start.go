@@ -252,6 +252,9 @@ func startSession(ctx context.Context, org, subject string, in client.CodingStar
 	if in.ReadOnly && in.Pull {
 		return Accepted{}, zip.ErrBadRequest("coding: a readOnly run cannot open a pull request, because it never pushes")
 	}
+	if in.BudgetMicroUSD < 0 {
+		return Accepted{}, zip.ErrBadRequest("coding: budget_micro_usd must be non-negative")
+	}
 	// The repository is a REFERENCE here — a name, the org's `owner/name`, or a
 	// site — and it becomes a repository only when it is resolved against the
 	// forge (repo.go). Its SHAPE is checked now, before anything is spent: every
@@ -300,6 +303,27 @@ func startSession(ctx context.Context, org, subject string, in client.CodingStar
 		// here (#779). What only a repository gives is refused by name.
 		if what := needsRepo(in, named, issue); what != "" {
 			return Accepted{}, fmt.Errorf("coding: a run on your own machine needs the repo it works in to %s; name it in `repo`", what)
+		}
+	}
+	sciencePolicy := isSciencePolicyStart(in, direct.owner, direct.name, ws.Owner, name)
+	existingID := ""
+	if existing != nil {
+		existingID = existing.ID
+	}
+	resv, _, err := scienceQuotas.validateAndReserve(org, subject, existingID, in.BudgetMicroUSD, in.TimeoutSeconds, sciencePolicy)
+	if err != nil {
+		return Accepted{}, err
+	}
+	handedOff := false
+	defer func() {
+		if !handedOff && resv != nil {
+			resv.release(true)
+		}
+	}()
+	if resv != nil {
+		in.BudgetMicroUSD = resv.limitMicro
+		if resv.timeoutSec > 0 {
+			in.TimeoutSeconds = resv.timeoutSec
 		}
 	}
 	// What the person set for their runs (prefs.go), read as them: their own
@@ -425,7 +449,7 @@ func startSession(ctx context.Context, org, subject string, in client.CodingStar
 		ReadOnly: in.ReadOnly,
 		Mode:     mode, Model: model, Effort: effort, Instructions: own.Instructions, DeveloperInstructions: devInst, Issue: issue,
 		Author: authorIn(ctx, ws, direct.owner == "" && name != ""),
-		Pull:   in.Pull, Proposal: proposal,
+		Pull:   in.Pull, Proposal: proposal, BudgetMicroUSD: in.BudgetMicroUSD,
 	}
 
 	// The session is opened on the ENDPOINT's context, which already carries the
@@ -463,6 +487,9 @@ func startSession(ctx context.Context, org, subject string, in client.CodingStar
 		}
 	}
 	req.SessionID = sessionID
+	if resv != nil {
+		resv.bindSession(sessionID)
+	}
 	// WHICH BRANCH, in order: the one a resumed or parked run already wrote, which no caller's
 	// name moves; the one the caller named; the one the run's issue names, so a retry or a
 	// follow-up of that issue's work meets the same pull request; the session's own.
@@ -879,11 +906,18 @@ func startSession(ctx context.Context, org, subject string, in client.CodingStar
 		req.OnTurnSteer = f.setSteerer
 		fly(f)
 	}
+	handedOff = true
 	go func() {
 		if f != nil {
 			defer func() { f.land(res, context.Cause(runCtx)) }()
 		}
 		defer cancel()
+		if resv != nil {
+			defer func() {
+				cancelled := runCtx.Err() != nil || context.Cause(runCtx) != nil
+				resv.release(cancelled)
+			}()
+		}
 		// The grant dies with the run. On a cancel-immune context, because the run that most
 		// needs its credential withdrawn is the one that hit its deadline.
 		defer func() {

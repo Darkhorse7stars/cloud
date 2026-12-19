@@ -151,7 +151,7 @@ var delegateWaits = []time.Duration{time.Second, 3 * time.Second}
 // fresh, complete delegation, so a token minted for an answer that was lost is
 // simply never used and ends at its own deadline.
 func delegateForLoan(ctx context.Context, actor oauth2.TokenSource, d cloud.Delegation) (cloud.Delegated, error) {
-	got, err := delegateOnce(ctx, actor, d)
+	got, err := cloud.Delegate(ctx, actor, d)
 	for _, wait := range delegateWaits {
 		if err == nil || !unreached(err) || ctx.Err() != nil {
 			break
@@ -165,7 +165,7 @@ func delegateForLoan(ctx context.Context, actor oauth2.TokenSource, d cloud.Dele
 			return got, err
 		case <-t.C:
 		}
-		got, err = delegateOnce(ctx, actor, d)
+		got, err = cloud.Delegate(ctx, actor, d)
 	}
 	return got, err
 }
@@ -181,25 +181,8 @@ func unreached(err error) bool {
 	return errors.As(err, &transport)
 }
 
-func delegateOnce(ctx context.Context, actor oauth2.TokenSource, d cloud.Delegation) (cloud.Delegated, error) {
-	first := d
-	if len(d.Scopes) > 0 {
-		first.Scopes = slices.Clone(d.Scopes)
-	}
-	got, err := cloud.Delegate(ctx, actor, first)
-	if err != nil && len(d.Scopes) > 0 {
-		var refused *cloud.Refused
-		if errors.As(err, &refused) && refused.Code == "invalid_scope" {
-			fallback := d
-			fallback.Scopes = nil
-			return cloud.Delegate(ctx, actor, fallback)
-		}
-	}
-	return got, err
-}
-
 // key returns the run's credential — the person's delegated token for org — or nil
-// when this deployment holds no machine identity to delegate with. An error is
+// when an ordinary run has no machine identity to delegate with. An error is
 // returned when an identity IS configured and IAM did not delegate, because that is
 // a broken deployment or a person who may not run here, and the run must stop rather
 // than spend as anyone else; or when no audit trail takes the mint, because a
@@ -207,6 +190,9 @@ func delegateOnce(ctx context.Context, actor oauth2.TokenSource, d cloud.Delegat
 func key(ctx context.Context, l loan) (*bearer, error) {
 	actor := source()
 	if actor == nil {
+		if len(l.scopes) > 0 {
+			return nil, errors.New("coding: science run requires an IAM delegation identity")
+		}
 		return nil, nil
 	}
 	renews := l.plant != nil
@@ -893,9 +879,11 @@ func modelPath(session string) string {
 // put writes $k to the file $f, readable by its user alone, atomically.
 const put = `( umask 077; mkdir -p "$(dirname "$f")" && printf '%s' "$k" > "$f.$$" ) && mv -f "$f.$$" "$f"`
 
-// readKey is dev's credential command for a run, given the file as $1: the file, else dev's
-// own answer.
-const readKey = `if [ -s "$1" ]; then cat "$1"; else exec dev token; fi`
+// readKey is dev's credential command for a run, given the file as $1: the file,
+// failing closed whenever HANZO_API_KEY_FILE is set and the file is missing or
+// empty (never falling back to stale HANZO_API_KEY or personal credentials), or
+// dev's own answer only when no credential file env var is configured.
+const readKey = `k=$(cat "$1" 2>/dev/null | tr -d ' \t\r\n'); if [ -n "$k" ]; then printf '%s' "$k"; elif [ -n "${HANZO_API_KEY_FILE:-}" ]; then echo "coding: credential file is missing or empty" >&2; exit 1; else exec dev token; fi`
 
 // planted is keyed for dev: the same two stdin lines, the credential also written to the run's
 // file (put) whatever is there, before the wrapper executes dev. It is a flight's first turn's.
@@ -916,19 +904,22 @@ func placing(file string, argv []string, ifAbsent bool) []string {
 	sh := `IFS= read -r HANZO_API_KEY; IFS= read -r HANZO_RUN; f=$1; shift; ` +
 		`if [ -n "$HANZO_API_KEY" ]; then ` +
 		`if ` + absent + `true; then k=$HANZO_API_KEY; ` + put +
-		` || { echo "could not place the model credential" >&2; exit 1; }; fi; export HANZO_API_KEY; HANZO_API_KEY_FILE="$f"; export HANZO_API_KEY_FILE; else unset HANZO_API_KEY HANZO_API_KEY_FILE; fi; ` +
+		` || { echo "could not place the model credential" >&2; exit 1; }; fi; export HANZO_API_KEY; HANZO_API_KEY_FILE="$f"; export HANZO_API_KEY_FILE; else rm -f -- "$f"; unset HANZO_API_KEY HANZO_API_KEY_FILE; fi; ` +
 		`if [ -n "$HANZO_RUN" ]; then export HANZO_RUN; else unset HANZO_RUN; fi; exec "$@"`
 	return append([]string{"sh", "-c", sh, "sh", file}, argv...)
 }
 
 // refreshing is dev's argv with its credential command pointed at that file, asked
-// every askEvery, placed where the other `-c` overrides go: ahead of the task.
+// every askEvery, and HANZO_API_KEY_FILE propagated to hanzo-mcp (without forwarding
+// a stale HANZO_API_KEY snapshot), placed where the other `-c` overrides go: ahead of the task.
 func refreshing(file string, argv []string) []string {
 	flags := []string{
 		"-c", `model_providers.hanzo.auth.command="sh"`,
 		"-c", `model_providers.hanzo.auth.args=["-c",` + quoted(readKey) + `,"sh",` + quoted(file) + `]`,
 		"-c", "model_providers.hanzo.auth.refresh_interval_ms=" + strconv.Itoa(int(askEvery/time.Millisecond)),
 		"-c", "model_providers.hanzo.auth.timeout_ms=" + strconv.Itoa(int(authTimeout/time.Millisecond)),
+		"-c", `mcp_servers.hanzo.env_vars=["HANZO_API_KEY_FILE"]`,
+		"-c", `mcp_servers.hanzo.env.HANZO_API_KEY_FILE=` + quoted(file),
 	}
 	at := slices.Index(argv, "resume")
 	if at < 0 {

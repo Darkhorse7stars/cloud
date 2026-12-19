@@ -64,6 +64,21 @@ func delegationScope(extra []string) string {
 	return strings.Join(out, " ")
 }
 
+func sameDelegationScopes(want, got string) bool {
+	a, b := strings.Fields(want), strings.Fields(got)
+	for _, scope := range a {
+		if !slices.Contains(b, scope) {
+			return false
+		}
+	}
+	for _, scope := range b {
+		if !slices.Contains(a, scope) {
+			return false
+		}
+	}
+	return true
+}
+
 // Delegated is a delegated token and how long IAM granted it for, from when it was asked.
 type Delegated struct {
 	Token string
@@ -90,8 +105,8 @@ type Delegated struct {
 //
 // It FAILS CLOSED three ways. IAM's refusal is the caller's error, never a cue to
 // fall back to the machine token; a token IAM answers that does not name the
-// inference scope is refused here, because a box must never hold an unconfined
-// one; and a token that would die before the work does is refused, because a
+// exact scope set requested is refused here, because a box must never hold an
+// unconfined or silently downgraded one; and a token that would die before the work does is refused, because a
 // harness that loses its model mid-run fails somewhere far from the reason.
 func Delegate(ctx context.Context, actor oauth2.TokenSource, d Delegation) (Delegated, error) {
 	if actor == nil {
@@ -108,6 +123,7 @@ func Delegate(ctx context.Context, actor oauth2.TokenSource, d Delegation) (Dele
 	if err != nil {
 		return Delegated{}, fmt.Errorf("delegate: this deployment's own token: %w", err)
 	}
+	requestedScope := delegationScope(d.Scopes)
 	var out struct {
 		AccessToken string `json:"access_token"`
 		ExpiresIn   int    `json:"expires_in"`
@@ -118,7 +134,7 @@ func Delegate(ctx context.Context, actor oauth2.TokenSource, d Delegation) (Dele
 		"actor_token_type":  {"urn:ietf:params:oauth:token-type:access_token"},
 		"requested_subject": {d.Subject},
 		"org":               {d.Org},
-		"scope":             {delegationScope(d.Scopes)},
+		"scope":             {requestedScope},
 		"resource":          {delegatedAudience()},
 		"lifetime":          {strconv.Itoa(life)},
 		"run":               {d.Run},
@@ -129,8 +145,15 @@ func Delegate(ctx context.Context, actor oauth2.TokenSource, d Delegation) (Dele
 	if status != http.StatusOK || out.AccessToken == "" {
 		return Delegated{}, fmt.Errorf("delegate: IAM answered %d with no token", status)
 	}
-	if !presentsConfined(out.AccessToken) {
+	grantedScope := presentedScope(out.AccessToken)
+	if !confinedScope(grantedScope) {
 		return Delegated{}, errors.New("delegate: IAM answered a token that is not confined to model calls")
+	}
+	// Never launch or renew a science run on an inference-only grant, nor
+	// hand an ordinary sandbox a token with unexpected extra authority.
+	// Order and repeated OAuth scope words do not change a scope's meaning.
+	if !sameDelegationScopes(requestedScope, grantedScope) {
+		return Delegated{}, errors.New("delegate: IAM granted a different scope set than requested")
 	}
 	// What IAM granted: IAM caps a delegation at four hours (14400s).
 	// A token that dies abnormally short is refused.

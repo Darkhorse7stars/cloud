@@ -176,6 +176,7 @@ func (d Dispatcher) Run(ctx context.Context, req Req) Result {
 		Prepared: prepared, Instructions: req.Instructions, DeveloperInstructions: req.DeveloperInstructions,
 		Kit: kit, OnTurnSteer: req.OnTurnSteer, Author: req.Author, Site: req.Site,
 		Sandbox: req.Sandbox, Resumed: req.Resumed, Local: req.Local, Parked: req.Parked,
+		BudgetMicroUSD: req.BudgetMicroUSD,
 	}
 	onStep := func(s Step) {
 		// A BEAT IS PROGRESS AND NOTHING ELSE: what a long turn is doing, said once

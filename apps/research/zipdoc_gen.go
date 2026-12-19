@@ -439,6 +439,20 @@ func init() {
 			"decisionsOut.total":   "Total is len(data).",
 		},
 	})
+	zip.Describe("hanzo.ai/cloud/apps/research GET /v1/research/dispatch/:id", zip.Doc{
+		Description: "Returns the durable state, scheduler_id, and Science Ledger\nreceipt for one managed science dispatch job.",
+		Fields: map[string]string{
+			"DispatchResponse.budget_micro_usd":      "BudgetMicroUSD is the server-enforced per-task spending cap in micro-USD.",
+			"DispatchResponse.deduplicated":          "Deduplicated is true when this response returned an already-recorded dispatch rather\nthan creating or re-launching a new job.",
+			"DispatchResponse.id":                    "ID is the durable dispatch job identifier assigned by the server.",
+			"DispatchResponse.ledger_receipt_id":     "LedgerReceiptID is the unique identifier of the attributable Science Ledger receipt.",
+			"DispatchResponse.ledger_receipt_sha256": "LedgerReceiptSHA256 is the server-computed SHA-256 hex digest of the canonical Science Ledger receipt.",
+			"DispatchResponse.scheduler_id":          "SchedulerID is the durable identifier issued by the managed scheduler for this job.",
+			"DispatchResponse.status":                "Status is the job's current lifecycle state: queued, running, completed, cancelled, or failed.",
+			"DispatchResponse.timeout_seconds":       "TimeoutSeconds is the server-enforced execution timeout cap in seconds.",
+			"dispatchIDIn.id":                        "ID is the dispatch job identifier from the URL path.",
+		},
+	})
 	zip.Describe("hanzo.ai/cloud/apps/research GET /v1/research/evaluations", zip.Doc{
 		Description: "Answers the org's evaluations, newest first, the latest filing\nof each Evaluation Run. ?decision= narrows to one DDT decision, and ?id= reads\none filing, whether or not a later filing of its run replaced it. A caller with\nno org of its own reads the evaluations the org ?org= names granted public, and\nthe 404 an unserved address gets until that org has granted one.",
 		Fields: map[string]string{
@@ -1567,6 +1581,57 @@ func init() {
 			"Program.version":     "Version is the program's version.",
 		},
 		Example: json.RawMessage(`{"decision":{"id":"DEC-SPH-0412","schemaVersion":"DDT-1.0","lifecycleState":"IN_ANALYSIS","evidence":["techdata://sph/tsb/22"]},"charter":{"question":"Which auxiliary power source?"},"program":{"id":"apu.select","version":1,"hash":"0b0e88445da82d8e86cd5d40f243fbfa981be4f486f9769789c102d9955d8baf"}}`),
+	})
+	zip.Describe("hanzo.ai/cloud/apps/research POST /v1/research/dispatch", zip.Doc{
+		Description: "Schedules a narrowly authorized build, test, train, or bench\nworkload through the managed scheduler while enforcing server-side per-task\n($0.50), monthly ($5.00), timeout (900s), concurrency (1 active run), and\nidempotency caps, and atomically records an attributable Science Ledger receipt.",
+		Fields: map[string]string{
+			"DispatchRequest.budget_micro_usd":       "BudgetMicroUSD caps this job's spending in micro-USD (1 USD = 1_000_000 micro-USD).\nUnset defaults to 500_000 ($0.50); values above 500_000 are refused server-side.",
+			"DispatchRequest.command":                "Command is the workload command executed by the managed scheduler.",
+			"DispatchRequest.experiment_id":          "ExperimentID links this dispatch to a specific experiment stable id. Optional.",
+			"DispatchRequest.idempotency_key":        "IdempotencyKey makes duplicate submissions return the original job without\ndouble-charging budgets or launching a second scheduler job. Also read from the\nIdempotency-Key HTTP header.",
+			"DispatchRequest.kind":                   "Kind classifies the managed science workload: build, test, train, or bench.",
+			"DispatchRequest.ref":                    "Ref names the git branch, tag, or commit SHA to execute against. Optional.",
+			"DispatchRequest.repo":                   "Repo names the target repository slug or clone address for this workload.",
+			"DispatchRequest.study_id":               "StudyID links this dispatch to a Hanzo Research study record. Optional.",
+			"DispatchRequest.timeout_seconds":        "TimeoutSeconds caps wall-clock execution time in seconds. Unset defaults to 900;\nvalues above 900 are refused server-side.",
+			"DispatchResponse.budget_micro_usd":      "BudgetMicroUSD is the server-enforced per-task spending cap in micro-USD.",
+			"DispatchResponse.deduplicated":          "Deduplicated is true when this response returned an already-recorded dispatch rather\nthan creating or re-launching a new job.",
+			"DispatchResponse.id":                    "ID is the durable dispatch job identifier assigned by the server.",
+			"DispatchResponse.ledger_receipt_id":     "LedgerReceiptID is the unique identifier of the attributable Science Ledger receipt.",
+			"DispatchResponse.ledger_receipt_sha256": "LedgerReceiptSHA256 is the server-computed SHA-256 hex digest of the canonical Science Ledger receipt.",
+			"DispatchResponse.scheduler_id":          "SchedulerID is the durable identifier issued by the managed scheduler for this job.",
+			"DispatchResponse.status":                "Status is the job's current lifecycle state: queued, running, completed, cancelled, or failed.",
+			"DispatchResponse.timeout_seconds":       "TimeoutSeconds is the server-enforced execution timeout cap in seconds.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/research POST /v1/research/dispatch/:id/cancel", zip.Doc{
+		Description: "Cancels a queued or running science dispatch job,\nterminates its child process group / cancel hook, and releases its concurrency\nslot and unspent monthly budget reservation.",
+		Fields: map[string]string{
+			"DispatchResponse.budget_micro_usd":      "BudgetMicroUSD is the server-enforced per-task spending cap in micro-USD.",
+			"DispatchResponse.deduplicated":          "Deduplicated is true when this response returned an already-recorded dispatch rather\nthan creating or re-launching a new job.",
+			"DispatchResponse.id":                    "ID is the durable dispatch job identifier assigned by the server.",
+			"DispatchResponse.ledger_receipt_id":     "LedgerReceiptID is the unique identifier of the attributable Science Ledger receipt.",
+			"DispatchResponse.ledger_receipt_sha256": "LedgerReceiptSHA256 is the server-computed SHA-256 hex digest of the canonical Science Ledger receipt.",
+			"DispatchResponse.scheduler_id":          "SchedulerID is the durable identifier issued by the managed scheduler for this job.",
+			"DispatchResponse.status":                "Status is the job's current lifecycle state: queued, running, completed, cancelled, or failed.",
+			"DispatchResponse.timeout_seconds":       "TimeoutSeconds is the server-enforced execution timeout cap in seconds.",
+			"dispatchIDIn.id":                        "ID is the dispatch job identifier from the URL path.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/research POST /v1/research/dispatch/:id/resume", zip.Doc{
+		Description: "Resumes an interrupted in-flight science dispatch job\nafter worker failure from durable state without creating a duplicate job or\nre-running already-completed or cancelled experiments.",
+		Fields: map[string]string{
+			"DispatchResponse.budget_micro_usd":      "BudgetMicroUSD is the server-enforced per-task spending cap in micro-USD.",
+			"DispatchResponse.deduplicated":          "Deduplicated is true when this response returned an already-recorded dispatch rather\nthan creating or re-launching a new job.",
+			"DispatchResponse.id":                    "ID is the durable dispatch job identifier assigned by the server.",
+			"DispatchResponse.ledger_receipt_id":     "LedgerReceiptID is the unique identifier of the attributable Science Ledger receipt.",
+			"DispatchResponse.ledger_receipt_sha256": "LedgerReceiptSHA256 is the server-computed SHA-256 hex digest of the canonical Science Ledger receipt.",
+			"DispatchResponse.scheduler_id":          "SchedulerID is the durable identifier issued by the managed scheduler for this job.",
+			"DispatchResponse.status":                "Status is the job's current lifecycle state: queued, running, completed, cancelled, or failed.",
+			"DispatchResponse.timeout_seconds":       "TimeoutSeconds is the server-enforced execution timeout cap in seconds.",
+			"dispatchResumeIn.id":                    "ID is the dispatch job identifier from the URL path.",
+			"dispatchResumeIn.worker_id":             "WorkerID optionally names the successor worker taking over the job.",
+		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/research POST /v1/research/evaluations", zip.Doc{
 		Description: "Files a DDT Evaluation Run with the Decision Package Kai\nproduced. The server checks that the run has an id; with a package, that the\npackage's hash is its content hash as Kai computes it (every member but hash\nand trace), that the run's outputs.hash is that hash, so the package filed is\nthe one Kai sealed, that the run's inputs, when sent, are what the package\nread, and that the run's outputs.readiness states the package's verdict. A run\nis bound to one package: a run id beginning RUN_KAI_ is Kai's name for its\npackage's hash, and a filing naming another package hash under a run id already\nfiled is refused 409 — a new package is a new run. It lifts the recommendation\nas Kai's DDT export does: the package's selection, ranking and flips, and\nreadiness, its verdict on the policy outputs.readiness names; depends is every\nuri the package read (the run's inputs without one), with the hash it read. The\nsame run filed with the same content is the evaluation filed; with other\ncontent it is another evaluation, and the earlier one is kept and readable by\nits id.",

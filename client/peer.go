@@ -6663,6 +6663,59 @@ type CodingStartIn struct {
 	// Parallel forces a fresh isolated sandbox and branch even when After names an
 	// active session or a session whose sandbox is occupied by another run.
 	Parallel bool `json:"parallel,omitempty"`
+	// BudgetMicroUSD caps this coding run's spending in micro-USD (1 USD =
+	// 1_000_000 micro-USD), enforced server-side before first inference and across
+	// turns. Autonomous science runs enforce a $0.50/task (500_000 micro-USD) cap
+	// and a $5.00/month (5_000_000 micro-USD) org/principal cap. Both
+	// budget_micro_usd and camelCase budgetMicroUsd are accepted on JSON input.
+	BudgetMicroUSD int64 `json:"budget_micro_usd,omitempty"`
+}
+
+// UnmarshalJSON accepts both snake_case and camelCase spellings for spending
+// budget, timeout, and idempotency keys on coding session creation requests
+// (`budget_micro_usd` / `budgetMicroUsd`, `idempotency_key` / `idempotencyKey` /
+// `request_id` / `requestId`, `timeout_seconds` / `timeoutSeconds`).
+func (in *CodingStartIn) UnmarshalJSON(b []byte) error {
+	type alias CodingStartIn
+	var a alias
+	if err := json.Unmarshal(b, &a); err != nil {
+		return err
+	}
+	*in = CodingStartIn(a)
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return nil
+	}
+	if _, hasSnake := raw["budget_micro_usd"]; !hasSnake {
+		if v, ok := raw["budgetMicroUsd"]; ok {
+			var n int64
+			if err := json.Unmarshal(v, &n); err != nil {
+				return err
+			}
+			in.BudgetMicroUSD = n
+		}
+	}
+	if in.RequestID == "" {
+		for _, k := range []string{"idempotency_key", "idempotencyKey", "request_id"} {
+			if v, ok := raw[k]; ok {
+				var s string
+				if err := json.Unmarshal(v, &s); err == nil && strings.TrimSpace(s) != "" {
+					in.RequestID = strings.TrimSpace(s)
+					break
+				}
+			}
+		}
+	}
+	if _, hasCamel := raw["timeoutSeconds"]; !hasCamel {
+		if v, ok := raw["timeout_seconds"]; ok {
+			var n int
+			if err := json.Unmarshal(v, &n); err != nil {
+				return err
+			}
+			in.TimeoutSeconds = n
+		}
+	}
+	return nil
 }
 
 // Issue names the issue a coding run resolves, as a person writes it: a number

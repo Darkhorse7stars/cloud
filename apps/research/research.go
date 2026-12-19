@@ -387,6 +387,7 @@ func runStatus(s string) string {
 type state struct {
 	stores *cloud.OrgStore[*store]
 	wh     *warehouse
+	disp   *dispatchManager
 }
 
 func Use(app cloud.Router, deps cloud.Deps) error {
@@ -400,6 +401,7 @@ func build(b cloud.Base) (state, error) {
 	return state{
 		stores: cloud.NewOrgStore(b, "research", openStore),
 		wh:     &warehouse{},
+		disp:   newDispatchManager(nil),
 	}, nil
 }
 
@@ -421,6 +423,7 @@ type ops struct{ s *cloud.Service[state] }
 func routes(app cloud.Router, s *cloud.Service[state]) {
 	shutdownStores = s.State.stores.CloseAll
 	mountedStores = s.State.stores // the in-process evidence client (compose.go)
+	mountedDisp = s.State.disp
 	// cloud.Bridge is not installed here: the composer owns it — the fused host
 	// installs it once at its root, and the plugin constructor does the same for a
 	// plugin program — and typed ops read the validated org and the project scope
@@ -462,6 +465,7 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	// HIP-1403 pre-registered hypotheses + replicated claims, HIP-1404 regressions.
 	doRoutes(app, o)
 	promotionRoutes(app, o)
+	dispatchRoutes(app, o)
 	// UNTYPED, and it has to be: this route streams the artifact's raw BYTES with the
 	// artifact's own Content-Type (image/png for a snapshot, application/octet-stream
 	// otherwise). A typed op answers application/json from a Go value — it has no
@@ -512,7 +516,10 @@ func init() {
 			"500.")
 }
 
-var shutdownStores = func() error { return nil }
+var (
+	shutdownStores = func() error { return nil }
+	mountedDisp    *dispatchManager
+)
 
 // orgStore resolves the caller's org-scoped store (the physical tenant boundary). Every
 // op leads with it, so tenant isolation is derived in ONE place from the validated

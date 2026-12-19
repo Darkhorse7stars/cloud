@@ -260,6 +260,26 @@ func (sandboxRunner) Run(ctx context.Context, org, userID string, req RunRequest
 		ttl = 3600
 	}
 
+	// SERVER-SIDE BUDGET, TIMEOUT & CONCURRENCY GUARD BEFORE LEASE / FIRST INFERENCE.
+	scopes := scienceScopes(req)
+	resv, ownsResv, rerr := scienceQuotas.validateAndReserve(org, who.User, req.SessionID, req.BudgetMicroUSD, req.RunTimeoutSeconds, len(scopes) > 0)
+	if rerr != nil {
+		return RunResult{}, rerr
+	}
+	if ownsResv && resv != nil {
+		outerCtx := ctx
+		defer func() {
+			cancelled := outerCtx.Err() != nil || err != nil
+			resv.release(cancelled)
+		}()
+	}
+	if resv != nil && resv.timeoutSec > 0 {
+		ttl = min(ttl, resv.timeoutSec)
+	}
+	if err := resv.checkBeforeInference(); err != nil {
+		return RunResult{}, err
+	}
+
 	// COMPUTE IS PAID FOR OR FREE-LANED BEFORE THE POD, and the gate is here
 	// rather than after the work because a lease holds a pod whether or not
 	// anyone can pay for it.
@@ -337,6 +357,7 @@ func (sandboxRunner) Run(ctx context.Context, org, userID string, req RunRequest
 		ctx: ctx, id: id, dir: leased.Workdir, ttl: ttl, session: req.SessionID,
 		key: req.Key, env: values(req.Prepared.Env), secretMu: new(sync.Mutex), extraSecrets: new([]string),
 		knownThread: &knownThread, readKey: strings.TrimSpace(req.ReadKey), renewRead: req.RenewRead, lent: new(string), answered: new(bool),
+		budget: resv,
 	}
 	if runsDev(req.Tool) && req.OnTurnSteer != nil {
 		in.onTurnSteer = req.OnTurnSteer
@@ -422,7 +443,7 @@ func (sandboxRunner) Run(ctx context.Context, org, userID string, req RunRequest
 			return removeAt(id, file)(ctx)
 		}
 	}
-	cred, err := key(ctx, loan{org: org, person: who.User, run: req.SessionID, scopes: scienceScopes(req), ttl: ttl, plant: plant, file: file, forget: forget,
+	cred, err := key(ctx, loan{org: org, person: who.User, run: req.SessionID, scopes: scopes, ttl: ttl, plant: plant, file: file, forget: forget,
 		halt: func(reason string, cause error) {
 			if _, err := endSession(context.WithoutCancel(admitted), org, req.SessionID, reason); err != nil {
 				slog.Warn("coding: a run ended for its credential was not stopped through its session",

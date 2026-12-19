@@ -357,6 +357,9 @@ type RunRequest struct {
 	// Parked reports that this run continues one that waited on a limit: its earlier work
 	// is on its branch, in a sandbox of its own (park.go).
 	Parked bool
+	// BudgetMicroUSD caps this run's spending in micro-USD, enforced server-side
+	// before first inference and across turns.
+	BudgetMicroUSD int64
 }
 
 type Step struct {
@@ -547,6 +550,9 @@ type Req struct {
 	// Fault is the model-API fault the park it goes on from was for, and how many turns in a
 	// row ended with it (faultCap).
 	Fault Fault
+	// BudgetMicroUSD caps this run's spending in micro-USD, enforced server-side
+	// before first inference and across turns.
+	BudgetMicroUSD int64
 }
 
 // faultCap is how many turns in a row may end with the same model-API server error before a run

@@ -57,6 +57,9 @@ exit $c`
 // signal, ran out of time, or was cancelled — the process group its wrapper
 // recorded is stopped before anything reads the tree (end).
 func (in sandbox) turn(ctx context.Context, run *client.RunIn, argv []string, words string, ttl int) (*client.Ran, error) {
+	if err := in.budget.checkBeforeInference(); err != nil {
+		return nil, err
+	}
 	group := turnPath()
 	// Proactively refresh a nearing-expiry delegated token before starting a
 	// subsequent turn so multi-turn check/settle loops and child processes start
@@ -88,6 +91,9 @@ func (in sandbox) turn(ctx context.Context, run *client.RunIn, argv []string, wo
 	stop := in.beating(ctx, group)
 	ran, err := sandboxpeer.SandboxRun(ctx, run)
 	stop()
+	if ran != nil && in.budget != nil {
+		in.budget.recordUsage(outcomeOf(ran.Stdout).usage)
+	}
 	if err == nil && ran != nil && ran.ExitCode == 0 && in.answered != nil {
 		*in.answered = true
 	}

@@ -446,7 +446,7 @@ func TestARunWithNoBranchTheModelAPIRefusesForMoneyFails(t *testing.T) {
 	}
 }
 
-func TestScienceRunRequestsConfinedScienceScopesAndFallsBackOnLegacyIAM(t *testing.T) {
+func TestScienceRunRequestsConfinedScienceScopesAndRefusesLegacyIAM(t *testing.T) {
 	iam := &fakeIAM{
 		token: func(n int) string {
 			if n == 1 {
@@ -469,7 +469,9 @@ func TestScienceRunRequestsConfinedScienceScopesAndFallsBackOnLegacyIAM(t *testi
 		t.Fatalf("IAM asks = %v, want scope 'ai:inference research workflow:gpu'", asks)
 	}
 
-	// Against an older IAM that refuses the sub-scopes with invalid_scope, key() falls back to ai:inference.
+	// Legacy IAM is a deployment incompatibility, not permission to silently downgrade.
+	var asked []string
+	var mu sync.Mutex
 	prevSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		if r.URL.Path == "/v1/iam/oauth/revoke" {
@@ -477,6 +479,9 @@ func TestScienceRunRequestsConfinedScienceScopesAndFallsBackOnLegacyIAM(t *testi
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		asked = append(asked, r.PostForm.Get("scope"))
+		mu.Unlock()
 		if r.PostForm.Get("scope") != "ai:inference" {
 			w.WriteHeader(http.StatusBadRequest)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_scope", "error_description": "legacy iam"})
@@ -492,8 +497,16 @@ func TestScienceRunRequestsConfinedScienceScopesAndFallsBackOnLegacyIAM(t *testi
 
 	p2 := headPod()
 	servePod(t, p2)
-	if _, err := (sandboxRunner{}).Run(context.Background(), "hanzo", "hanzo/sci", run, nil); err != nil {
-		t.Fatalf("legacy IAM fallback run: %v", err)
+	if _, err := (sandboxRunner{}).Run(context.Background(), "hanzo", "hanzo/sci", run, nil); err == nil || !strings.Contains(err.Error(), "invalid_scope") {
+		t.Fatalf("legacy IAM science run: %v, want invalid_scope", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(asked) != 1 || asked[0] != "ai:inference research workflow:gpu" {
+		t.Fatalf("legacy IAM asks = %v, want one science grant and no downgrade", asked)
+	}
+	if _, _, ok := agentRan(p2); ok {
+		t.Fatal("science harness ran without a science grant")
 	}
 }
 
@@ -506,8 +519,18 @@ func TestScienceScopesAvoidsFalsePositives(t *testing.T) {
 		{"hanzoai/ml https", RunRequest{Remote: "https://github.com/hanzoai/ml.git"}, true},
 		{"hanzo-inc/kai ssh", RunRequest{Remote: "git@git.hanzo.ai:hanzo-inc/kai.git"}, true},
 		{"zenlm repo", RunRequest{Remote: "https://github.com/zenlm/zen-reranker"}, true},
+		{"hanzoai/zen7 slug", RunRequest{Remote: "hanzoai/zen7"}, true},
+		{"hanzo-inc/zen7 slug", RunRequest{Remote: "hanzo-inc/zen7"}, true},
+		{"hanzo/zen7 slug", RunRequest{Remote: "hanzo/zen7"}, true},
+		{"hanzoai/zen7 github https", RunRequest{Remote: "https://github.com/hanzoai/zen7.git"}, true},
+		{"hanzoai/zen7 git.hanzo.ai https", RunRequest{Remote: "https://git.hanzo.ai/hanzoai/zen7.git"}, true},
+		{"hanzoai/zen7 ssh.hanzo.ai ssh", RunRequest{Remote: "git@ssh.hanzo.ai:hanzoai/zen7.git"}, true},
 		{"explicit @sci directive", RunRequest{Remote: "https://github.com/hanzoai/bot.git", DeveloperInstructions: "Act as @sci on this run."}, true},
 		{"explicit research.bench directive", RunRequest{DeveloperInstructions: "Dispatch research.bench on fleet."}, true},
+		{"otherorg/zen7 rejected", RunRequest{Remote: "otherorg/zen7"}, false},
+		{"otherorg/zen7 https rejected", RunRequest{Remote: "https://github.com/otherorg/zen7.git"}, false},
+		{"hanzoai/zen7-unrelated rejected", RunRequest{Remote: "https://github.com/hanzoai/zen7-unrelated.git"}, false},
+		{"plain non-science repo", RunRequest{Remote: "https://github.com/hanzoai/cloud.git"}, false},
 		{"unrelated html repo", RunRequest{Remote: "https://github.com/hanzoai/html.git"}, false},
 		{"unrelated yaml repo", RunRequest{Remote: "https://github.com/hanzoai/yaml.git"}, false},
 		{"unrelated kaizen repo", RunRequest{Remote: "https://github.com/hanzoai/kaizen.git"}, false},
@@ -519,9 +542,13 @@ func TestScienceScopesAvoidsFalsePositives(t *testing.T) {
 			Prompt: "Edit index.html, config.yaml, kaizen, zenith, /v1/research/runs and research.bench docs",
 		}, false},
 	} {
-		got := len(scienceScopes(tc.req)) > 0
+		scopes := scienceScopes(tc.req)
+		got := len(scopes) > 0
 		if got != tc.want {
-			t.Errorf("%s: scienceScopes(%+v) = %v, want %v", tc.name, tc.req, scienceScopes(tc.req), tc.want)
+			t.Errorf("%s: scienceScopes(%+v) = %v, want %v", tc.name, tc.req, scopes, tc.want)
+		}
+		if tc.want && !slices.Equal(scopes, []string{"research", "workflow:gpu"}) {
+			t.Errorf("%s: scienceScopes = %v, want [research workflow:gpu]", tc.name, scopes)
 		}
 	}
 }

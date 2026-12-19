@@ -419,6 +419,8 @@ type sandbox struct {
 	lent      *string
 	// answered is set when a harness turn of this run ended without error (turn).
 	answered *bool
+	// budget holds this run's server-side spending guard (science_guard.go).
+	budget *scienceReservation
 }
 
 // secrets is what every command of this run must never publish.

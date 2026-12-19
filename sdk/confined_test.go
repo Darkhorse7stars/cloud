@@ -644,6 +644,7 @@ func TestDelegatedAutonomousScienceScopesAdmitResearchAndGPUFleetOnly(t *testing
 		{http.MethodGet, "/v1/research/standard"},
 		{http.MethodPost, "/v1/research/experiments"},
 		{http.MethodGet, "/v1/research/runs"},
+		{http.MethodPost, "/v1/research/runs"},
 		{http.MethodPost, "/v1/research/hypotheses"},
 		{http.MethodPost, "/v1/research/claims"},
 		{http.MethodPost, "/v1/research/grants"},
@@ -665,6 +666,8 @@ func TestDelegatedAutonomousScienceScopesAdmitResearchAndGPUFleetOnly(t *testing
 	plain := k.delegated(t, delegatedFor("acme", "member", time.Now().Add(time.Hour)))
 	for _, a := range [][2]string{
 		{http.MethodGet, "/v1/research/standard"},
+		{http.MethodPost, "/v1/research/runs"},
+		{http.MethodPost, "/v1/research/experiments"},
 		{http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities"},
 		{http.MethodGet, "/v1/compute/fleet"},
 	} {
@@ -684,6 +687,7 @@ func TestDelegatedAutonomousScienceScopesAdmitResearchAndGPUFleetOnly(t *testing
 		{http.MethodGet, "/v1/research/standard"},
 		{http.MethodPost, "/v1/research/experiments"},
 		{http.MethodGet, "/v1/research/runs"},
+		{http.MethodPost, "/v1/research/runs"},
 		{http.MethodPost, "/v1/research/hypotheses"},
 		{http.MethodPost, "/v1/research/claims"},
 		{http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities"},
@@ -732,6 +736,89 @@ func TestDelegatedAutonomousScienceScopesAdmitResearchAndGPUFleetOnly(t *testing
 		seen.reached = false
 		if got := through(t, app, a[0], a[1], sciTok); got != 403 || seen.reached {
 			t.Errorf("science token must be refused at %s %s: status=%d reached=%v", a[0], a[1], got, seen.reached)
+		}
+	}
+}
+
+func TestConfinedScienceDispatchRequiresResearchAndWorkflowGPUScopes(t *testing.T) {
+	addrs := [][2]string{
+		{http.MethodPost, "/v1/research/dispatch"},
+		{http.MethodGet, "/v1/research/dispatch/:id"},
+		{http.MethodPost, "/v1/research/dispatch/:id/cancel"},
+		{http.MethodPost, "/v1/research/dispatch/:id/resume"},
+		{http.MethodDelete, "/v1/research/dispatch/:id"},
+		{http.MethodGet, "/v1/research/runs"},
+		{http.MethodPost, "/v1/platform/runner"},
+		{http.MethodGet, "/v1/platform/runner"},
+		{http.MethodPost, "/v1/git/:owner/:repo/runs"},
+		{http.MethodGet, "/v1/git/:owner/:repo/runs"},
+		{http.MethodPost, "/v1/train/jobs"},
+		{http.MethodPost, "/v1/train/runs"},
+	}
+	app, _, seen, k, _, _ := boundaryApp(t, addrs)
+
+	dispatchRoutes := [][2]string{
+		{http.MethodPost, "/v1/research/dispatch"},
+		{http.MethodGet, "/v1/research/dispatch/dsp-1"},
+		{http.MethodPost, "/v1/research/dispatch/dsp-1/cancel"},
+		{http.MethodPost, "/v1/research/dispatch/dsp-1/resume"},
+	}
+	rawForbidden := [][2]string{
+		{http.MethodPost, "/v1/platform/runner"},
+		{http.MethodGet, "/v1/platform/runner"},
+		{http.MethodPost, "/v1/git/hanzoai/zen7/runs"},
+		{http.MethodGet, "/v1/git/hanzoai/zen7/runs"},
+		{http.MethodPost, "/v1/train/jobs"},
+		{http.MethodPost, "/v1/train/runs"},
+		{http.MethodDelete, "/v1/research/dispatch/dsp-1"},
+	}
+
+	// Plain ai:inference, research-only, and workflow:gpu-only tokens must all be refused 403 on /v1/research/dispatch*.
+	for _, scope := range []string{
+		"ai:inference",
+		"ai:inference research",
+		"ai:inference workflow:gpu",
+	} {
+		claims := delegatedFor("acme", "member", time.Now().Add(time.Hour))
+		claims.Scope = scope
+		tok := k.delegated(t, claims)
+		for _, a := range dispatchRoutes {
+			seen.reached = false
+			if got := through(t, app, a[0], a[1], tok); got != 403 || seen.reached {
+				t.Errorf("scope %q reached %s %s: status=%d reached=%v, want 403", scope, a[0], a[1], got, seen.reached)
+			}
+		}
+	}
+
+	// Only a confined token carrying BOTH research AND workflow:gpu reaches /v1/research/dispatch*.
+	sciClaims := delegatedFor("acme", "member", time.Now().Add(time.Hour))
+	sciClaims.Scope = "ai:inference research workflow:gpu"
+	sciTok := k.delegated(t, sciClaims)
+	for _, a := range dispatchRoutes {
+		seen.reached = false
+		if got := through(t, app, a[0], a[1], sciTok, func(r *http.Request) { r.Header.Set("X-Org-Id", "other") }); got != 200 || !seen.reached || seen.org != "acme" {
+			t.Errorf("full science token %s %s: status=%d reached=%v org=%q, want 200 in acme", a[0], a[1], got, seen.reached, seen.org)
+		}
+	}
+
+	// Retrieval remains forbidden on /v1/research/dispatch.
+	seen.reached = false
+	req := httptest.NewRequest(http.MethodPost, "/v1/research/dispatch", strings.NewReader(`{"kind":"test","retrieval":true}`))
+	req.Header.Set("Authorization", "Bearer "+sciTok)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := app.Test(req, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 403 || seen.reached {
+		t.Fatalf("retrieval on /v1/research/dispatch = %d (reached=%v), want 403", resp.StatusCode, seen.reached)
+	}
+
+	// Raw CI/runner/training routes stay strictly 403 even with full autonomous science scopes.
+	for _, a := range rawForbidden {
+		seen.reached = false
+		if got := through(t, app, a[0], a[1], sciTok); got != 403 || seen.reached {
+			t.Errorf("full science token must be refused at raw route %s %s: status=%d reached=%v, want 403", a[0], a[1], got, seen.reached)
 		}
 	}
 }
