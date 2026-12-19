@@ -5,7 +5,10 @@
 
 package zt
 
-import "testing"
+import (
+	"net/http"
+	"testing"
+)
 
 func TestServiceName(t *testing.T) {
 	cases := []struct {
@@ -176,5 +179,20 @@ func TestParseLogicalService(t *testing.T) {
 		if got, ok := ParseLogicalService(v); ok {
 			t.Errorf("ParseLogicalService(%q) = (%q, true), want false", v, got)
 		}
+	}
+}
+
+type wrapRoundTripper struct{ base http.RoundTripper }
+
+func (w wrapRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	return w.base.RoundTrip(r)
+}
+
+func TestHTTPTransportHandlesWrappedDefaultTransport(t *testing.T) {
+	prev := http.DefaultTransport
+	http.DefaultTransport = wrapRoundTripper{base: prev}
+	t.Cleanup(func() { http.DefaultTransport = prev })
+	if tr := HTTPTransport(nil); tr == nil {
+		t.Fatal("HTTPTransport(nil) returned nil with wrapped http.DefaultTransport")
 	}
 }

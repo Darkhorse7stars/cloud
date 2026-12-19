@@ -33,3 +33,37 @@ func TestElsewhereIsEmptyForTheFirstApp(t *testing.T) {
 		t.Errorf("Elsewhere of an unknown name = %v, want nil", got)
 	}
 }
+
+func TestYieldedUsesLongestPrefixOwnership(t *testing.T) {
+	for _, path := range []string{"/v1/metrics", "/v1/search", "/v1/search/stats", "/v1/index"} {
+		if !Yielded("ai", path) {
+			t.Errorf("Yielded(ai, %q) = false, want true", path)
+		}
+	}
+	for _, path := range []string{"/v1/models", "/v1/chat/completions", "/v1/ai/memory/search", "/v1/admin/ai/providers"} {
+		if Yielded("ai", path) {
+			t.Errorf("Yielded(ai, %q) = true, want false", path)
+		}
+	}
+	if Yielded("no-such-app", "/v1/metrics") {
+		t.Error("Yielded for unknown app must be false")
+	}
+
+	// Simulate prod composition where admin (/v1/admin) precedes ai (/v1, /v1/admin/ai).
+	orig := Apps
+	t.Cleanup(func() { Apps = orig })
+	Apps = []App{
+		{Name: "admin", Prefixes: []string{"/v1/admin"}},
+		{Name: "metrics", Prefixes: []string{"/v1/metrics"}},
+		{Name: "ai", Prefixes: []string{"/v1", "/v1/admin/ai"}},
+	}
+	if Yielded("ai", "/v1/admin/ai/providers") {
+		t.Error("ai must retain /v1/admin/ai/providers even when admin owns /v1/admin")
+	}
+	if !Yielded("ai", "/v1/admin/other") {
+		t.Error("ai must yield /v1/admin/other to admin")
+	}
+	if !Yielded("ai", "/v1/metrics") {
+		t.Error("ai must yield /v1/metrics to metrics")
+	}
+}

@@ -3,6 +3,7 @@
 package host
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/manifest/profile"
 	cloud "hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/kit"
 	"zap-proto.io/zip"
 )
 
@@ -187,5 +189,29 @@ func TestRunRejectsInvalidProfileConfig(t *testing.T) {
 				t.Fatalf("run() err = %v, want substring %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestFullProfileRouteRegistryNoCollisions(t *testing.T) {
+	t.Setenv("CLOUD_BRAND", "hanzo")
+	t.Setenv("CLOUD_IAM_ISSUER", "https://hanzo.id")
+	t.Setenv("IAM_ISSUER", "https://hanzo.id")
+	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
+	t.Setenv("ZIP_RUNTIME_DIR", kit.Sockets(t))
+	t.Setenv("CLOUD_MASTER_KEY", base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
+	t.Setenv("CLOUD_SQL_DSN", "")
+	t.Setenv("O11Y_PROBES", "false")
+	t.Setenv("O11Y_UPSTREAM", "http://127.0.0.1:1")
+	t.Setenv("CLOUD_KMS_ADDR", "http://127.0.0.1:1")
+	t.Setenv("CLOUD_PROFILE", "full")
+	t.Setenv("CLOUD_PLUGINS", "")
+
+	full.Register(Register)
+	selected, err := selectApps(manifest.Apps, profile.Full, "")
+	if err != nil {
+		t.Fatalf("selectApps(full): %v", err)
+	}
+	if err := VerifyRegistry(selected); err != nil {
+		t.Fatalf("full profile route registry collision: %v", err)
 	}
 }

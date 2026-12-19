@@ -3,10 +3,16 @@
 package host
 
 import (
+	"context"
+	"fmt"
 	"sync"
+	"time"
 
+	inthost "hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/manifest"
 	cloud "hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/readiness"
+	"zap-proto.io/zip"
 )
 
 // The host links no apps/ package. A binary's composition package (cmd/cloud/core,
@@ -62,4 +68,46 @@ func activeEmbedded(apps []manifest.App) (map[string]bool, []cloud.Plugin) {
 		specs = append(specs, spec)
 	}
 	return names, specs
+}
+
+// VerifyRegistry composes selected into a fresh host router using the exact
+// mountManaged + MountEmbedded path used by run() (without binding listeners or
+// spawning lazy children) and validates zip's route registry and router build.
+// It returns an error if mounting fails, app.Registry() panics on a duplicate
+// method+path, or app.Build() fails.
+func VerifyRegistry(selected []manifest.App) (err error) {
+	app := zip.New(endpointConfig())
+	embeddedSet, embeddedPlugins := activeEmbedded(selected)
+
+	for _, a := range selected {
+		if embeddedSet[a.Name] {
+			continue
+		}
+		if merr := mountManaged(app, a); merr != nil {
+			return merr
+		}
+	}
+	if len(embeddedPlugins) > 0 {
+		emb, merr := inthost.MountEmbedded(embeddedPlugins, inthost.EmbeddedOptions{
+			Logger: app.Logger(),
+		})
+		if merr != nil {
+			return fmt.Errorf("embedded: %w", merr)
+		}
+		app.Use(emb.Routes)
+		app.OnShutdown(emb.Shutdown)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = app.ShutdownWithContext(ctx)
+		for _, a := range selected {
+			readiness.Clear(a.Name)
+		}
+		if r := recover(); r != nil {
+			err = fmt.Errorf("registry panic: %v", r)
+		}
+	}()
+	_ = app.Registry()
+	return app.Build()
 }

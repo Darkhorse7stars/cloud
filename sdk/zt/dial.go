@@ -353,8 +353,17 @@ func HTTPTransport(base *http.Transport) *http.Transport {
 	var tr *http.Transport
 	if base != nil {
 		tr = base.Clone()
+	} else if def, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr = def.Clone()
 	} else {
-		tr = http.DefaultTransport.(*http.Transport).Clone()
+		tr = &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          100,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+		}
 	}
 	fallback := tr.DialContext
 	if fallback == nil {

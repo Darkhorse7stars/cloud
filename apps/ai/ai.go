@@ -17,6 +17,7 @@ import (
 	allowancepeer "hanzo.ai/cloud/client/allowance"
 	trainpeer "hanzo.ai/cloud/client/train"
 	"hanzo.ai/cloud/internal/host"
+	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/money"
 	"hanzo.ai/cloud/sdk"
 	cloudiam "hanzo.ai/cloud/sdk/iam"
@@ -582,7 +583,9 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	if err := hand(context.Background()); err != nil {
 		return err
 	}
-	sub, err := aimod.App(scopedAIKMS(deps.KMS))
+	sub, err := aimod.AppExcluding(scopedAIKMS(deps.KMS), func(path string) bool {
+		return manifest.Yielded("ai", path)
+	})
 	if err != nil {
 		return err
 	}
