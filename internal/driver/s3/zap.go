@@ -90,10 +90,13 @@ func decodeZAPError(err error) error {
 }
 
 func hasZAPScheme(raw string) bool {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") {
+		return false
+	}
 	if _, ok := cloudzt.ServiceName(raw); ok {
 		return true
 	}
-	s := strings.ToLower(strings.TrimSpace(raw))
 	return strings.HasPrefix(s, zapSchemePurePQ) ||
 		strings.HasPrefix(s, zapSchemePQ) ||
 		strings.HasPrefix(s, zapSchemeTLS) ||

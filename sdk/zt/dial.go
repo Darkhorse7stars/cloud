@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	neturl "net/url"
 	"strings"
 	"sync"
 	"time"
@@ -68,11 +69,43 @@ func MeshServerName(dialHost string, clientCert tls.Certificate) string {
 	return dialHost
 }
 
+// hasZTScheme reports whether a URL scheme explicitly selects the hanzozt
+// fabric — either bare "zt" or any "+"-delimited compound scheme containing a
+// "zt" token (e.g. "zap+pq+zt", "zt+postgres", "kv+zt", "kvs+zt").
+func hasZTScheme(scheme string) bool {
+	s := strings.ToLower(strings.TrimSpace(scheme))
+	if s == "" {
+		return false
+	}
+	if s == "zt" {
+		return true
+	}
+	for _, tok := range strings.Split(s, "+") {
+		if tok == "zt" {
+			return true
+		}
+	}
+	return false
+}
+
+// stripZTScheme removes the "zt" token from a scheme (e.g. "zt+postgres" ->
+// "postgres", "kvs+zt" -> "kvs", "zt" -> "").
+func stripZTScheme(scheme string) string {
+	parts := strings.Split(strings.ToLower(strings.TrimSpace(scheme)), "+")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p != "" && p != "zt" {
+			out = append(out, p)
+		}
+	}
+	return strings.Join(out, "+")
+}
+
 // ServiceName extracts the logical hanzozt service name from an endpoint or
 // host:
 //   - "zt://mpc" or "zt://mpc.zt" -> "mpc", true
-//   - "zap+pq+zt://mpc" or "zap+zt://mpc" -> "mpc", true
-//   - "zap+pq://mpc.zt" or "https://k3s.acme.zt:6443" -> "mpc" / "k3s.acme", true
+//   - "zap+pq+zt://mpc", "zt+postgres://u:p@sql/db", "kv+zt://kv" -> "mpc"/"sql"/"kv", true
+//   - "postgres://u:p@sql.zt:5435/cloud" or "https://k3s.acme.zt:6443" -> "sql"/"k3s.acme", true
 //   - "mpc.zt" or "mpc.zt:9801" -> "mpc", true
 //
 // Bare names without a scheme or ".zt" suffix return ("", false); callers that
@@ -83,27 +116,12 @@ func ServiceName(endpoint string) (string, bool) {
 	if s == "" {
 		return "", false
 	}
-	lower := strings.ToLower(s)
 	explicitZT := false
-	switch {
-	case strings.HasPrefix(lower, "zt://"):
-		s = s[len("zt://"):]
-		explicitZT = true
-	case strings.HasPrefix(lower, "zap+purepq+zt://"):
-		s = s[len("zap+purepq+zt://"):]
-		explicitZT = true
-	case strings.HasPrefix(lower, "zap+pq+zt://"):
-		s = s[len("zap+pq+zt://"):]
-		explicitZT = true
-	case strings.HasPrefix(lower, "zap+zt://"):
-		s = s[len("zap+zt://"):]
-		explicitZT = true
-	default:
-		if idx := strings.Index(s, "://"); idx >= 0 {
-			s = s[idx+3:]
-		}
+	if idx := strings.Index(s, "://"); idx >= 0 {
+		explicitZT = hasZTScheme(s[:idx])
+		s = s[idx+3:]
 	}
-	if i := strings.IndexByte(s, '/'); i >= 0 {
+	if i := strings.IndexAny(s, "/?#"); i >= 0 {
 		s = s[:i]
 	}
 	if at := strings.LastIndexByte(s, '@'); at >= 0 {
@@ -127,6 +145,68 @@ func ServiceName(endpoint string) (string, bool) {
 		return s, true
 	}
 	return "", false
+}
+
+// NormalizeURL rewrites any ZT endpoint (zt://<svc>, <proto>+zt://<svc>,
+// zt+<proto>://<svc>, <proto>://<svc>.zt[:port], or bare <svc>.zt[:port]) into
+// a standard driver-parseable URL or host:port with a canonical "<svc>.zt" host
+// and optional defaultScheme / defaultPort. Credentials, path, and query
+// parameters are preserved verbatim. Non-ZT inputs are returned unchanged with
+// isZT == false.
+func NormalizeURL(raw, defaultScheme, defaultPort string) (normalized, service string, isZT bool) {
+	trimmed := strings.TrimSpace(raw)
+	svc, ok := ServiceName(trimmed)
+	if !ok {
+		return raw, "", false
+	}
+	host := svc + Suffix
+
+	// Bare host / host:port mode (no scheme requested, or bare host:port input).
+	if !strings.Contains(trimmed, "://") {
+		_, port, err := net.SplitHostPort(trimmed)
+		if err != nil {
+			port = defaultPort
+		}
+		if port == "" {
+			port = defaultPort
+		}
+		h := host
+		if port != "" {
+			h = net.JoinHostPort(host, port)
+		}
+		if defaultScheme != "" {
+			return defaultScheme + "://" + h, svc, true
+		}
+		return h, svc, true
+	}
+
+	u, err := neturl.Parse(trimmed)
+	if err != nil {
+		return raw, "", false
+	}
+	port := u.Port()
+	if port == "" {
+		port = defaultPort
+	}
+	if defaultScheme == "" && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == "" {
+		if port != "" {
+			return net.JoinHostPort(host, port), svc, true
+		}
+		return host, svc, true
+	}
+	scheme := stripZTScheme(u.Scheme)
+	if scheme == "" {
+		scheme = defaultScheme
+	}
+	if scheme != "" {
+		u.Scheme = scheme
+	}
+	if port != "" {
+		u.Host = net.JoinHostPort(host, port)
+	} else {
+		u.Host = host
+	}
+	return u.String(), svc, true
 }
 
 // ParseLogicalService parses a bare logical service label (e.g. "mpc", "enso",

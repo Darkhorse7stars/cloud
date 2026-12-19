@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk/env"
+	cloudzt "hanzo.ai/cloud/sdk/zt"
 	"golang.org/x/oauth2"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/transport"
@@ -270,12 +271,18 @@ func mint(ctx context.Context, org, cluster string) (credentials, error) {
 
 // computeClient is the one HTTP client the mint path uses. Its timeout bounds a
 // mint, which sits in front of a workload's first connection.
-var computeClient = &http.Client{Timeout: 15 * time.Second}
+var computeClient = &http.Client{
+	Timeout:   15 * time.Second,
+	Transport: cloudzt.HTTPTransport(nil),
+}
 
 // computeBase is where Compute answers. Same COMPUTE_URL the compute surface reads, so
 // a deployment states it once.
 func computeBase() string {
 	if v := env.Or("COMPUTE_URL", ""); v != "" {
+		return strings.TrimRight(v, "/")
+	}
+	if v := env.Or("VISOR_URL", ""); v != "" {
 		return strings.TrimRight(v, "/")
 	}
 	return "http://compute.hanzo.svc:19000"

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/hkdf"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -14,8 +13,9 @@ import (
 
 	"hanzo.ai/orm/tenant"
 
+	"github.com/jackc/pgx/v5"
 	// The one PostgreSQL driver, registered as "pgx" — the one orm/tenant speaks.
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/locus"
@@ -64,7 +64,8 @@ func (engine) Tenants(ctx context.Context, t locus.Tenancy) (*tenant.DB, func() 
 // postgresql+asyncpg:// — so every spelling of that one URL is read, and
 // anything else is refused rather than guessed at.
 func adminURL(admin string) (*url.URL, bool) {
-	u, err := url.Parse(strings.TrimSpace(admin))
+	norm, _ := prepareZTDSN(strings.TrimSpace(admin))
+	u, err := url.Parse(norm)
 	if err != nil || u.Host == "" || u.User == nil {
 		return nil, false
 	}
@@ -88,10 +89,15 @@ func provision(ctx context.Context, admin, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	super, err := sql.Open("pgx", admin)
+	cfg, err := pgx.ParseConfig(admin)
 	if err != nil {
-		return "", fmt.Errorf("%s: reach hanzo-sql: %w", name, err)
+		return "", fmt.Errorf("%s: parse %s: %w", name, AdminEnv, err)
 	}
+	if err := requireTLS(cfg); err != nil {
+		return "", err
+	}
+	configureZTDial(cfg)
+	super := stdlib.OpenDB(*cfg)
 	super.SetMaxOpenConns(1)
 	super.SetMaxIdleConns(0)
 	defer func() { _ = super.Close() }()

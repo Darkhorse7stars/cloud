@@ -250,15 +250,17 @@ func openSharedPool(dsn, isolationClass string, base *pgx.ConnConfig, execMode p
 // ormpool.ManagedPool for an app's dedicated RLS database (tenants.go), obeying
 // the process-wide connection budget limiter and reporting in SharedMetrics.
 func openTenantPool(dsn, appName string) (*ormpool.ManagedPool, error) {
-	cfg, err := pgx.ParseConfig(dsn)
+	normDSN, _ := prepareZTDSN(dsn)
+	cfg, err := pgx.ParseConfig(normDSN)
 	if err != nil {
 		return nil, fmt.Errorf("%s: parse store DSN: %w", appName, err)
 	}
 	if err := requireTLS(cfg); err != nil {
 		return nil, err
 	}
+	configureZTDial(cfg)
 	cfg.DefaultQueryExecMode = pgx.QueryExecModeDescribeExec
-	key, err := ormpool.KeyFromDSN(dsn, "tenant:"+appName)
+	key, err := ormpool.KeyFromDSN(normDSN, "tenant:"+appName)
 	if err != nil {
 		return nil, err
 	}

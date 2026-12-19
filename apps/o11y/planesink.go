@@ -976,7 +976,7 @@ type datastoreSink struct {
 
 // newDatastoreSink opens (and pings) the native Datastore connection from the DSN.
 func newDatastoreSink(ctx context.Context, dsn string) (*datastoreSink, error) {
-	opt, err := ds.ParseDSN(dsn)
+	opt, err := dsdriver.ParseDSN(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("parse datastore dsn: %w", err)
 	}

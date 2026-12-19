@@ -44,7 +44,7 @@ func init() {
 }
 
 func newKV(url string, openFor time.Duration) (*kv, error) {
-	opt, err := kvc.ParseURL(url)
+	opt, err := parseKVURL(url)
 	if err != nil {
 		return nil, fmt.Errorf("coord: KV_URL: %w", err)
 	}

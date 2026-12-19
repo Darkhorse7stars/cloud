@@ -9,6 +9,7 @@ import (
 	"hanzo.ai/cloud/internal/driver/pq"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/object"
+	cloudzt "hanzo.ai/cloud/sdk/zt"
 	hs3 "github.com/hanzos3/go"
 	"github.com/hanzos3/go/pkg/credentials"
 )
@@ -100,6 +101,11 @@ func (a Admin) Client() (*hs3.Client, error) {
 	if !a.Configured() {
 		return nil, fmt.Errorf("s3: S3_ADMIN_ACCESS_KEY/SECRET_KEY not set")
 	}
+	endpoint := hostOnly(a.endpoint)
+	normEP, _, isZT := cloudzt.NormalizeURL(endpoint, "", "9005")
+	if isZT {
+		endpoint = normEP
+	}
 	opts := &hs3.Options{
 		Creds:  credentials.NewStaticV4(a.ak, a.sk, ""),
 		Secure: a.secure,
@@ -111,11 +117,20 @@ func (a Admin) Client() (*hs3.Client, error) {
 			return nil, fmt.Errorf("s3: transport: %w", err)
 		}
 		tr.TLSClientConfig = pq.PQTLSConfig(tr.TLSClientConfig)
+		if isZT {
+			tr = cloudzt.HTTPTransport(tr)
+		}
 		opts.Transport = tr
 	} else if pq.RequirePQ() {
 		return nil, fmt.Errorf("s3: S3_SECURE=false: %w", pq.ErrPQRequired)
+	} else if isZT {
+		tr, err := hs3.DefaultTransport(false)
+		if err != nil {
+			return nil, fmt.Errorf("s3: transport: %w", err)
+		}
+		opts.Transport = cloudzt.HTTPTransport(tr)
 	}
-	return hs3.New(a.endpoint, opts)
+	return hs3.New(endpoint, opts)
 }
 
 // PresignConfigured reports whether a public host is available to sign

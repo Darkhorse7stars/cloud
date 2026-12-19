@@ -42,8 +42,8 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk/env"
-
 	"hanzo.ai/cloud/sdk/text"
+	cloudzt "hanzo.ai/cloud/sdk/zt"
 	"zap-proto.io/zip"
 )
 
@@ -78,6 +78,9 @@ func computeBase() string {
 	if v := env.Or("COMPUTE_URL", ""); v != "" {
 		return strings.TrimRight(v, "/")
 	}
+	if v := env.Or("VISOR_URL", ""); v != "" {
+		return strings.TrimRight(v, "/")
+	}
 	return defaultBase
 }
 
@@ -91,7 +94,13 @@ type computeClient struct {
 }
 
 func newClient() *computeClient {
-	return &computeClient{target: computeBase(), cc: &http.Client{Timeout: 30 * time.Second}}
+	return &computeClient{
+		target: computeBase(),
+		cc: &http.Client{
+			Timeout:   30 * time.Second,
+			Transport: cloudzt.HTTPTransport(nil),
+		},
+	}
 }
 
 // envelope is Visor's response wrapper. Data is deferred so call() can

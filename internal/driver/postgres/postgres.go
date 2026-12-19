@@ -213,17 +213,19 @@ func serverOf(dsn string) (*server, error) {
 }
 
 func dial(dsn string) (*server, error) {
-	u, err := url.Parse(dsn)
+	normDSN, _ := prepareZTDSN(dsn)
+	u, err := url.Parse(normDSN)
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || (u.Host == "" && u.Query().Get("host") == "") {
 		return nil, fmt.Errorf("%s must be a postgres:// URL naming a server", Env)
 	}
-	cfg, err := pgx.ParseConfig(dsn)
+	cfg, err := pgx.ParseConfig(normDSN)
 	if err != nil {
 		return nil, fmt.Errorf("%s is not a postgres DSN: %w", Env, err)
 	}
 	if err := requireTLS(cfg); err != nil {
 		return nil, err
 	}
+	configureZTDial(cfg)
 	if env.Or("CLOUD_ENV", "") == "" {
 		return nil, errors.New("CLOUD_ENV is not set: a database is bound to the deployment that first opens it, and one bound to an unnamed environment is bound to every copy of this manifest")
 	}
@@ -255,7 +257,7 @@ func dial(dsn string) (*server, error) {
 	// bindings and dynamic-DDL engines like hanzoai/base) while using unnamed
 	// statements so pgx never caches server-side prepared statement OIDs across
 	// tenant schemas.
-	sharedPool, err := openSharedPool(dsn, isolationShared, cfg, pgx.QueryExecModeDescribeExec)
+	sharedPool, err := openSharedPool(normDSN, isolationShared, cfg, pgx.QueryExecModeDescribeExec)
 	if err != nil {
 		_ = s.admin.Close()
 		return nil, err

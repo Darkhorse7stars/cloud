@@ -42,6 +42,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk"
+	cloudzt "hanzo.ai/cloud/sdk/zt"
 )
 
 // safeHTTPTimeout bounds each product-API call. Deploy/propose fold in a
@@ -77,7 +78,10 @@ func newSafeClient(base string, secret []byte) *safeClient {
 	return &safeClient{
 		base:   strings.TrimRight(strings.TrimSpace(base), "/"),
 		secret: secret,
-		http:   &http.Client{Timeout: safeHTTPTimeout},
+		http: &http.Client{
+			Timeout:   safeHTTPTimeout,
+			Transport: cloudzt.HTTPTransport(nil),
+		},
 	}
 }
 

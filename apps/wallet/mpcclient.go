@@ -117,7 +117,7 @@ func newMPCClient(nodes []string, key []byte) *mpcClient {
 	return &mpcClient{
 		nodes:  orderMPCNodes(nodes),
 		key:    key,
-		http:   &http.Client{Timeout: mpcHTTPTimeout},
+		http:   &http.Client{Timeout: mpcHTTPTimeout, Transport: cloudzt.HTTPTransport(nil)},
 		nodeID: nodeID,
 	}
 }

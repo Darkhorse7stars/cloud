@@ -4,8 +4,13 @@ import (
 	"context"
 	"sync"
 
+	cloudzt "hanzo.ai/cloud/sdk/zt"
 	"hanzo.ai/orm/datastore"
 )
+
+func init() {
+	datastore.RegisterZTDialer(cloudzt.DialContext)
+}
 
 var (
 	once sync.Once

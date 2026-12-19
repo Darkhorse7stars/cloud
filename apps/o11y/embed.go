@@ -17,9 +17,15 @@ import (
 	"hanzo.ai/cloud/sdk/env"
 
 	"hanzo.ai/cloud/sdk"
+	cloudzt "hanzo.ai/cloud/sdk/zt"
 	"hanzo.ai/o11y/pkg/community"
 	o11yrt "hanzo.ai/o11y/pkg/o11y"
+	"hanzo.ai/o11y/pkg/telemetrystore/datastoretelemetrystore"
 )
+
+func init() {
+	datastoretelemetrystore.RegisterZTDialer(cloudzt.DialContext)
+}
 
 // embeddedDSN is the enable signal AND the datastore (Hanzo Datastore) target for
 // the in-process runtime. It reads the SAME operator knob the standalone o11y pod

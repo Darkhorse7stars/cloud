@@ -12,6 +12,8 @@ import (
 
 	kv "github.com/hanzokv/go/v9"
 	"golang.org/x/sync/singleflight"
+
+	cloudzt "hanzo.ai/cloud/sdk/zt"
 )
 
 const (
@@ -56,9 +58,13 @@ func NewHanzoKV(rawURL string) *HanzoKV {
 	if rawURL == "" {
 		return nil
 	}
-	opt, err := kv.ParseURL(rawURL)
+	normURL, _, isZT := cloudzt.NormalizeURL(rawURL, "kv", "6381")
+	opt, err := kv.ParseURL(normURL)
 	if err != nil {
 		return nil
+	}
+	if isZT {
+		opt.Dialer = cloudzt.DialAddr
 	}
 	opt.DialTimeout = 1500 * time.Millisecond
 	opt.ReadTimeout = 1500 * time.Millisecond

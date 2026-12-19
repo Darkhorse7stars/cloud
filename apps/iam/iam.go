@@ -31,15 +31,18 @@ import (
 
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/brand"
+	cloudzt "hanzo.ai/cloud/sdk/zt"
 	"hanzo.ai/cek"
 	iamstore "hanzo.ai/iam/pkg/store"
 	iamserver "hanzo.ai/iam/server"
 	"hanzo.ai/namespace"
 	"hanzo.ai/orm"
+	ormdb "hanzo.ai/orm/db"
 )
 
 func init() {
 	spec.Open("/v1/iam/health", http.MethodGet)
+	ormdb.RegisterZTDialer(cloudzt.DialContext)
 }
 
 // Prefixes are the canonical absolute prefixes the IAM identity surface owns — this

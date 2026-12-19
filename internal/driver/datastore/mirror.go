@@ -105,14 +105,16 @@ func New(log luxlog.Logger) (audit.Mirror, error) {
 		return nil, fmt.Errorf("audit mirror: %w", err)
 	}
 
+	dialAddr, ztDial := PrepareAddr(addr)
 	conn, err := datastore.Open(&datastore.Options{
-		Addr: []string{addr},
+		Addr: []string{dialAddr},
 		Auth: datastore.Auth{
 			Database: db,
 			Username: auditEnv("USER"),
 			Password: auditEnv("PASSWORD"),
 		},
 		TLS:         tlsCfg,
+		DialContext: ztDial,
 		DialTimeout: 5 * time.Second,
 	})
 	if err != nil {

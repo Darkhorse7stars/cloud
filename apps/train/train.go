@@ -14,6 +14,7 @@ import (
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/principal"
+	cloudzt "hanzo.ai/cloud/sdk/zt"
 	"hanzo.ai/account"
 	"zap-proto.io/zip"
 )
@@ -88,7 +89,7 @@ func build(b cloud.Base, rec *audit.Recorder, master []byte) (state, error) {
 		cap:    env.Int("TRAIN_CLIENTS", 2),
 		room:   env.Int("TRAIN_ENGINE_CLIENTS", 2),
 		// the decision service ai forwards Kai's decisions to
-		teacher:      &teacher{url: env.Or("KAI_URL", "http://kai.hanzo.svc:8080"), http: &http.Client{}},
+		teacher:      &teacher{url: env.Or("KAI_URL", "http://kai.hanzo.svc:8080"), http: &http.Client{Transport: cloudzt.HTTPTransport(nil)}},
 		keepCaptures: int64(env.Int("TRAIN_CAPTURE_DAYS", 30)) * 24 * 3600,
 		router:       aiRouter{},
 		wakeSweep:    make(chan struct{}, 1),

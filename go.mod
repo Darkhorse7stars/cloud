@@ -84,7 +84,7 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 	hanzo.ai/account v0.3.4
 	hanzo.ai/agent v1.0.19
-	hanzo.ai/ai v1.833.396-0.20261219093032-d91e5147fa4f
+	hanzo.ai/ai v1.833.397
 	hanzo.ai/amqp v0.4.5
 	hanzo.ai/authz v1.10.50
 	hanzo.ai/base v1.5.113
@@ -101,8 +101,8 @@ require (
 	hanzo.ai/kms v0.159.13
 	hanzo.ai/money v0.2.6
 	hanzo.ai/namespace v1.2.1
-	hanzo.ai/o11y v1.5.105
-	hanzo.ai/orm v0.6.49
+	hanzo.ai/o11y v1.5.109
+	hanzo.ai/orm v0.6.51
 	hanzo.ai/outbound v1.0.1
 	hanzo.ai/pubsub v1.4.11
 	hanzo.ai/reward v0.1.10
@@ -129,7 +129,7 @@ require (
 	rsc.io/pdf v0.1.1
 	sigs.k8s.io/yaml v1.6.0
 	zap-proto.io/fiber/v3 v3.4.2
-	zap-proto.io/go v1.9.9
+	zap-proto.io/go v1.9.10
 	zap-proto.io/http v0.3.14
 	zap-proto.io/mcp v1.0.7
 	zap-proto.io/md v0.1.1
@@ -383,7 +383,6 @@ require (
 	github.com/hanzoai/go-fuse/v2 v2.9.4 // indirect
 	github.com/hanzoai/go-openai-realtime v1.0.0 // indirect
 	github.com/hanzoai/go-openai-realtime/contrib/ws-gorilla v1.0.0 // indirect
-	github.com/hanzoai/go-openrouter v1.0.0 // indirect
 	github.com/hanzoai/goauthorizenet v1.0.0 // indirect
 	github.com/hanzoai/gochimp3 v1.0.0 // indirect
 	github.com/hanzoai/goexif v1.0.4 // indirect
