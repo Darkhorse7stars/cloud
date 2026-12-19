@@ -1,4 +1,4 @@
-package main
+package compose
 
 // relay_test.go — the MCP address a run's harness reaches its org's servers
 // through: the ticket and the server it names are its whole authority, and what

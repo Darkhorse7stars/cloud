@@ -313,6 +313,7 @@ var embeddedDurableApps = []string{
 	"marketing",
 	"git",
 	"sandbox",
+	"agent",
 	"coding",
 	"knowledge",
 }

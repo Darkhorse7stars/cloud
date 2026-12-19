@@ -2,12 +2,12 @@ package ai
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hanzo.ai/cloud/sdk/object"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"hanzo.ai/cloud/apps/ai/limits"
@@ -17,7 +17,6 @@ import (
 	allowancepeer "hanzo.ai/cloud/client/allowance"
 	trainpeer "hanzo.ai/cloud/client/train"
 	"hanzo.ai/cloud/internal/host"
-	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/money"
 	"hanzo.ai/cloud/sdk"
 	cloudiam "hanzo.ai/cloud/sdk/iam"
@@ -75,30 +74,6 @@ func init() {
 // per-operation typing work in hanzoai/ai where those handlers live. Declaring
 // them a second time here would be a second implementation of somebody else's
 // wire format, wrong the moment it disagreed.
-func init() {
-	spec.Front(spec.Relay{
-		Source: "hanzo.ai/ai",
-		Prefix: "/v1",
-		// /v1 is a REMAINDER, not a namespace: this row is last in manifest.Apps,
-		// so what it answers is everything under /v1 no earlier app claimed.
-		// Fifteen of ai's own registrations are delivered to a sibling instead, and
-		// four of those 404 on api.hanzo.ai because the sibling does not serve
-		// them. The relay reads which ones from the fleet's routing table rather
-		// than carrying a list beside it — manifest/router_test.go asks the real
-		// router the same question, so a wrong answer here is a red gate and not a
-		// shipped phantom.
-		Yields: manifest.Elsewhere("ai"),
-		Behind: document,
-	})
-}
-
-// document is hanzoai/ai's own document, in this repo's type.
-//
-// It crosses as JSON because that is what an OpenAPI document is. Two
-// repositories cannot share a document type without one depending on the other's,
-// and the relay is the wrong place for that coupling — hanzoai/ai must stay able to
-// describe itself without importing a fleet document format. openapi.Typed reads
-// zip's spec the same way for the same reason.
 // describeAI states each of ai's operations for the document generator, from ai's own
 // document.
 //
@@ -108,7 +83,15 @@ func init() {
 //
 // A silent operation is skipped rather than given an empty sentence: Describe refuses
 // an empty declaration, and correctly — a sentence nobody wrote is not a sentence.
+var describeAIOnce sync.Once
+
 func describeAI(doc map[string]any) {
+	describeAIOnce.Do(func() {
+		describeAIInner(doc)
+	})
+}
+
+func describeAIInner(doc map[string]any) {
 	// The shapes ai's requests and responses name. They have to cross with them or
 	// every $ref that comes across resolves to nothing.
 	if c, ok := doc["components"].(map[string]any); ok {
@@ -151,18 +134,6 @@ func routeSpelling(p string) string {
 		}
 	}
 	return strings.Join(segs, "/")
-}
-
-func document() (*spec.Document, error) {
-	raw, err := json.Marshal(aimod.Document())
-	if err != nil {
-		return nil, fmt.Errorf("encode the model API's document: %w", err)
-	}
-	doc := &spec.Document{}
-	if err := json.Unmarshal(raw, doc); err != nil {
-		return nil, fmt.Errorf("read the model API's document: %w", err)
-	}
-	return doc, nil
 }
 
 // installWebSearch closes the web-search client over a meta-search function.

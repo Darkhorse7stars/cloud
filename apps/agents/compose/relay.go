@@ -1,4 +1,4 @@
-package main
+package compose
 
 // relay.go is the MCP address a coding run's harness reaches one of its org's
 // MCP servers through.

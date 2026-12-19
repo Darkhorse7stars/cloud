@@ -1,4 +1,4 @@
-package main
+package compose
 
 // prose_test.go gates the FIELD half of the two schemas this composition root adds
 // to the agents document. Everything the SUBSYSTEM publishes is gated in its own

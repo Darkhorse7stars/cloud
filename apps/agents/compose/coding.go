@@ -1,4 +1,4 @@
-package main
+package compose
 
 // coding.go is where the coding engine gets its endpoint. One typed op:
 //
@@ -83,6 +83,17 @@ func trailOf(a *audit.Recorder) coding.Trail {
 //
 //go:generate go run zap-proto.io/zip/cmd/zipdoc
 
+// agentsMount is the subsystem's own Mount, named here so tests can swap it.
+var agentsMount = agents.Use
+
+// Use mounts the agents subsystem together with the coding engine, ask/relay
+// MCP endpoints, and coding plane RPCs into app.
+func Use(app cloud.Router, deps cloud.Deps) error { return mountAgents(app, deps) }
+
+// Shutdown drains in-flight coding runs, stops cross-pod listeners, and closes
+// the agents subsystem stores cleanly.
+func Shutdown(ctx context.Context) error { return shutdownAgents(ctx) }
+
 // mountAgents is the process's Use:  the agents subsystem, then the coding
 // endpoint that rides in the same process. Composition, not a second plugin —
 // the engine has to be here (the session store, the durable engine and the
@@ -122,8 +133,10 @@ func mountAgents(app cloud.Router, deps cloud.Deps) error {
 	// one nobody will withdraw — so a restart is the honest moment to clear them.
 	// Detached and best-effort: a forge that will not answer must not stop this
 	// process from serving.
+	sweepCtx, cancelSweep := context.WithCancel(context.Background())
+	stopSweep = cancelSweep
 	go func() {
-		ctx, cancel := context.WithTimeout(cloud.For(context.Background(), forgeOrg), 5*time.Minute)
+		ctx, cancel := context.WithTimeout(cloud.For(sweepCtx, forgeOrg), 5*time.Minute)
 		defer cancel()
 		if n, err := coding.Sweep(ctx, forgeOrg); err != nil {
 			codingLog.Warn("could not sweep abandoned run keys", "err", err)
@@ -149,6 +162,7 @@ func mountAgents(app cloud.Router, deps cloud.Deps) error {
 var (
 	stopServing = func() {}
 	stopKeeping = func() {}
+	stopSweep   = func() {}
 )
 
 // forgeOrg is the tenant whose forge namespace this deployment's runs live in.
@@ -163,6 +177,7 @@ const forgeOrg = "hanzo"
 // and this is the ordinary way they are not; coding.Sweep at the next start is
 // the backstop for whatever a SIGKILL takes with it.
 func shutdownAgents(ctx context.Context) error {
+	stopSweep()
 	// The runs this pod drives are stopped with their work kept and parked, to go on at
 	// once on the next pod; what does not land in time is found by the orphan sweep.
 	if n := coding.Handoff(ctx); n > 0 {

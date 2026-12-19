@@ -1,4 +1,4 @@
-package main
+package compose
 
 // slack_test.go — a Slack coding request, end to end, with nothing between the
 // question and the pull request but the code that runs in production.

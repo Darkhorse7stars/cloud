@@ -38,6 +38,7 @@ func clearEmbeddedOverrides(t *testing.T) {
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	t.Setenv("ZIP_RUNTIME_DIR", kit.Sockets(t))
 	t.Setenv("CLOUD_SQL_DSN", "")
+	t.Setenv("O11Y_PROBES", "false")
 	key := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
 	t.Setenv("CLOUD_MASTER_KEY", key)
 }
@@ -117,7 +118,7 @@ func TestZeroIdleHostAudit(t *testing.T) {
 
 	const (
 		idleWindow                 = 500 * time.Millisecond
-		maxIdleGoroutineDelta      = 220 // 27 embedded plugins (~6.4 goroutines/app)
+		maxIdleGoroutineDelta      = 320 // 40 embedded plugins (~5.7 goroutines/app)
 		maxIdleGoroutineDrift      = 4
 		maxIdleAllocBytesPerSec    = 4 * 1024 * 1024 // 4 MiB/s ceiling under -race
 		maxIdleCPUMillicores       = 100.0           // Wave 4 <=100m idle CPU budget even under -race
@@ -230,6 +231,15 @@ func TestPerAppIncrementalIdleCostAudit(t *testing.T) {
 		{name: "entitlement", maxDeltaG: 2},
 		{name: "registry", maxDeltaG: 2},
 		{name: "compliance", maxDeltaG: 2},
+		{name: "research", maxDeltaG: 2},
+		{name: "science", maxDeltaG: 2},
+		{name: "s3", maxDeltaG: 2},
+		{name: "train", maxDeltaG: 2},
+		{name: "environment", maxDeltaG: 2},
+		{name: "transport", maxDeltaG: 2},
+		{name: "websearch", maxDeltaG: 2},
+		{name: "crawl", maxDeltaG: 2},
+		{name: "tool", maxDeltaG: 6},
 	}
 
 	embeddedMu.RLock()

@@ -450,7 +450,7 @@ func (rt *pluginRuntime) EnsureRunning(ctx context.Context, name string) (string
 	st.started = true
 	st.evicted = false
 	st.restartLatency = elapsed
-	if st.lastActivity.IsZero() {
+	if st.lastActivity.IsZero() || wasEvicted {
 		st.lastActivity = now
 	}
 	st.mu.Unlock()

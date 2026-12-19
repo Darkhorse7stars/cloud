@@ -1,4 +1,4 @@
-package main
+package compose
 
 // ask.go is the MCP server a coding run's harness asks its person through.
 //

@@ -1,4 +1,4 @@
-package main
+package compose
 
 // resume_test.go — a lost run is asked again from what its session recorded, which has to
 // include what was said to it while no pod held it. The first resume gave it that in its

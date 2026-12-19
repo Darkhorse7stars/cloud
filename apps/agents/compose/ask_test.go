@@ -1,4 +1,4 @@
-package main
+package compose
 
 // ask_test.go — the ask server a run's harness is handed: its ticket is the whole
 // of its authority, and ask_user the whole of its surface.
