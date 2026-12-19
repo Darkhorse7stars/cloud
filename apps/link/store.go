@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -70,6 +71,11 @@ func (s *Store) migrate() error {
 		}
 		if _, err := tx.ExecContext(ctx, routedDDL); err != nil {
 			return err
+		}
+		if trim(os.Getenv(activityPilotEnv)) != "" {
+			if _, err := tx.ExecContext(ctx, activityDDL); err != nil {
+				return err
+			}
 		}
 		has, err := d.HasColumn(ctx, tx, "links", "share_scope")
 		if err != nil {

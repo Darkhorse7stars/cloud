@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -90,8 +91,9 @@ type Sessions interface {
 }
 
 type state struct {
-	store    *Store
-	sessions Sessions
+	store            *Store
+	sessions         Sessions
+	activityPilotOrg string
 }
 
 var mounted *cloud.Service[state]
@@ -112,7 +114,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	}
 	s := &cloud.Service[state]{
 		Base:  cloud.NewBase(deps, "link"),
-		State: state{store: store, sessions: sessionAdapter{}},
+		State: state{store: store, sessions: sessionAdapter{}, activityPilotOrg: trim(os.Getenv(activityPilotEnv))},
 	}
 	mounted = s
 
@@ -137,6 +139,10 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// register before the "/usage" catch and the ":id" param.
 	g.Get("/usage/accounts", o.usageAccounts)
 	g.Get("/usage", o.usageDash)
+	if s.State.activityPilotOrg != "" {
+		g.Post("/activity", o.reportActivity, zip.WithStatus(http.StatusCreated))
+		g.Get("/activity/summary", o.activitySummary)
+	}
 	g.Get("/devices/:machine", o.deviceDetail)
 	g.Post("/devices/:machine/revoke", o.revokeDevice)
 	g.Get("/:id", o.getLink)
