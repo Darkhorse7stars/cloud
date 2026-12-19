@@ -6,8 +6,12 @@
 // host.Main() without duplicating the host.
 package main
 
-import "hanzo.ai/cloud/cmd/cloud/host"
+import (
+	"hanzo.ai/cloud/cmd/cloud/full"
+	"hanzo.ai/cloud/cmd/cloud/host"
+)
 
 func main() {
+	full.Register(host.Register)
 	host.Main()
 }

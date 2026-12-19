@@ -78,6 +78,10 @@ func serveWakeWithEmbedded(app *zip.App, mcp *client.MCP, embedded map[string]bo
 }
 
 func serveWakeWithRuntime(app *zip.App, mcp *client.MCP, embedded map[string]bool, rt *pluginRuntime) {
+	serveWakeFor(app, mcp, manifest.Apps, embedded, rt)
+}
+
+func serveWakeFor(app *zip.App, mcp *client.MCP, apps []manifest.App, embedded map[string]bool, rt *pluginRuntime) {
 	host := zip.New(zip.Config{AppName: "plane", Logger: app.Logger()})
 
 	// The surface's agent MCP server, at its OWN address (manifest.MCPPath) on this
@@ -93,7 +97,7 @@ func serveWakeWithRuntime(app *zip.App, mcp *client.MCP, embedded map[string]boo
 	// into the subsystem's plane endpoint it is read as what it is — see cloud.UseMCP.
 	// The edge's own mount is untouched and still forwards to the edge.
 	if mcp != nil {
-		mcp.Serve(host, manifest.MCPPath, insideWithRuntime(app, embedded, rt))
+		mcp.Serve(host, manifest.MCPPath, insideFor(app, apps, embedded, rt))
 	}
 
 	host.Post("/host/start",

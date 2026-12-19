@@ -19,15 +19,23 @@ import (
 // useAgent answers the door's documents from read, the index's reading of the
 // document.
 func useAgent(app *zip.App, read *openapi.Reading) {
-	openapi.UseAgent(app, read, kept(), brand.Issuer(os.Getenv("CLOUD_IAM_ISSUER"), brand.Home()))
+	useAgentFor(app, read, manifest.Apps)
+}
+
+func useAgentFor(app *zip.App, read *openapi.Reading, apps []manifest.App) {
+	openapi.UseAgent(app, read, keptFor(apps), brand.Issuer(os.Getenv("CLOUD_IAM_ISSUER"), brand.Home()))
 }
 
 // kept are the addresses an app row answers outside /v1 and the well-known files
 // — iam's /login/oauth — which robots.txt keeps a crawler out of, read off the
-// manifest so a row added there is kept out the day it lands.
+// selected manifest rows so a row added there is kept out the day it lands.
 func kept() []string {
+	return keptFor(manifest.Apps)
+}
+
+func keptFor(apps []manifest.App) []string {
 	var out []string
-	for _, a := range manifest.Apps {
+	for _, a := range apps {
 		for _, p := range a.Prefixes {
 			if p == spec.RootPath || strings.HasPrefix(p, spec.RootPath+"/") || strings.HasPrefix(p, "/.well-known/") {
 				continue

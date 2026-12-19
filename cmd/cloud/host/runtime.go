@@ -306,10 +306,7 @@ func (rt *pluginRuntime) InstallHook() func() {
 // routeOwner maps a canonical request path to its owning out-of-process plugin,
 // skipping host-owned endpoints so probes and discovery never wake lazy plugins.
 func (rt *pluginRuntime) routeOwner(path string) string {
-	switch path {
-	case "", "/", "/healthz", "/health", "/readyz",
-		"/v1", "/v1/", "/v1/openapi.json", "/v1/platform/capabilities",
-		"/v1/graphql", manifest.MCPPath, "/mcp":
+	if isHostPath(path) {
 		return ""
 	}
 	for _, r := range rt.routes {

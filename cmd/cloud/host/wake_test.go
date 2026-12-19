@@ -28,6 +28,7 @@ import (
 
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/manifest"
+	"hanzo.ai/cloud/cmd/cloud/full"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/kit"
 	"hanzo.ai/cloud/sdk/plane"
@@ -46,6 +47,7 @@ const wakeChildEnv = "CLOUD_WAKE_CHILD"
 func TestMain(m *testing.M) {
 	name := strings.TrimSpace(os.Getenv(wakeChildEnv))
 	if name == "" {
+		full.Register(Register)
 		os.Exit(m.Run())
 	}
 	app := zip.New(zip.Config{AppName: name})

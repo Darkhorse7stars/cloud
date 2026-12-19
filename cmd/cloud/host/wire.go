@@ -50,6 +50,10 @@ func serveWire(app *zip.App) {
 }
 
 func serveWireWithRuntime(app *zip.App, rt *pluginRuntime) {
+	serveWireFor(app, manifest.Apps, rt)
+}
+
+func serveWireFor(app *zip.App, apps []manifest.App, rt *pluginRuntime) {
 	startFn := app.Start
 	var pinFn func(name string) func()
 	if rt != nil {
@@ -60,7 +64,7 @@ func serveWireWithRuntime(app *zip.App, rt *pluginRuntime) {
 			return rt.Pin(name, plane.ActivityWire)
 		}
 	}
-	for _, a := range manifest.Apps {
+	for _, a := range apps {
 		if a.Wire == 0 || a.Coresident {
 			continue
 		}

@@ -242,12 +242,12 @@ func TestPerAppIncrementalIdleCostAudit(t *testing.T) {
 		{name: "tool", maxDeltaG: 6},
 	}
 
-	embeddedMu.RLock()
-	specs := make(map[string]cloud.Plugin, len(embeddedRegistry))
-	for k, v := range embeddedRegistry {
+	registryMu.RLock()
+	specs := make(map[string]cloud.Plugin, len(registry))
+	for k, v := range registry {
 		specs[k] = v
 	}
-	embeddedMu.RUnlock()
+	registryMu.RUnlock()
 
 	for _, tc := range zeroIdleApps {
 		tc := tc

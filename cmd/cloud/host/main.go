@@ -22,6 +22,7 @@ import (
 	inthost "hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/internal/writerlease"
 	"hanzo.ai/cloud/manifest"
+	"hanzo.ai/cloud/manifest/profile"
 	"hanzo.ai/cloud/openapi"
 	"hanzo.ai/cloud/plugin"
 	"hanzo.ai/cloud/preview"
@@ -164,6 +165,14 @@ func run(addr, zapAddr string) (runErr error) {
 	if err := brand.Check(); err != nil {
 		return err
 	}
+	selectedProfile, err := profile.Parse(os.Getenv("CLOUD_PROFILE"), getDefaultProfile())
+	if err != nil {
+		return err
+	}
+	selectedApps, err := selectApps(manifest.Apps, selectedProfile, os.Getenv("CLOUD_PLUGINS"))
+	if err != nil {
+		return err
+	}
 	// The shipped cmd/cloud router is not cloud.Listen. Resolve the role here,
 	// BEFORE the runtime directory, pod writer lease or child processes: a
 	// reader must never mount any of the writer's per-tenant stores.
@@ -206,13 +215,13 @@ func run(addr, zapAddr string) (runErr error) {
 	// Native in-process embedded subsystems (e.g. Commerce): initialized ONCE in
 	// this single /cloud process, serving all organizations with zero child OS
 	// processes unless explicitly overridden via CLOUD_<NAME>_ADDR/BIN.
-	embeddedSet, embeddedPlugins := activeEmbedded(manifest.Apps)
+	embeddedSet, embeddedPlugins := activeEmbedded(selectedApps)
 
 	// Unified capability runtime controller: accounts for activity across HTTP,
 	// internal ZAP plane calls, streams, wire connections, and durable tasks;
 	// enforces single-flight cold start, adaptive retention tiers (2m/5m/15m/60m),
 	// memory-pressure reclamation, and graceful in-flight draining before stop.
-	rt := newPluginRuntime(app, manifest.Apps, embeddedSet, runtimeOptions{
+	rt := newPluginRuntime(app, selectedApps, embeddedSet, runtimeOptions{
 		Warm:   manifest.Warm(),
 		Logger: app.Logger(),
 	})
@@ -325,8 +334,8 @@ func run(addr, zapAddr string) (runErr error) {
 	// Coresident apps included: an app that mounts as middleware on a sibling's
 	// router still SERVES its routes, so it belongs in the document even though
 	// the host claims no prefix for it.
-	composed := make([]string, 0, len(manifest.Apps))
-	for _, a := range manifest.Apps {
+	composed := make([]string, 0, len(selectedApps))
+	for _, a := range selectedApps {
 		composed = append(composed, a.Name)
 	}
 
@@ -415,6 +424,10 @@ func run(addr, zapAddr string) (runErr error) {
 	// Continue() immediately and public storefront paths flow through to commerce.
 	mountSites(app)
 
+	// Reject requests targeting unselected catalog rows before plugin wake or
+	// fallthrough into broader enabled prefixes (such as ai's /v1) or the SPA.
+	app.Use(notEnabledMiddleware(manifest.Apps, selectedApps))
+
 	// Unified capability activity accounting and single-flight wake for
 	// runtime-evicted plugins, installed ahead of every plugin mount so zip
 	// visits all mounted prefixes with this middleware in place.
@@ -430,8 +443,8 @@ func run(addr, zapAddr string) (runErr error) {
 	// child. IdleAfter is set to 0 inside zip so pluginRuntime is the single
 	// authoritative eviction controller across HTTP, plane, stream, wire, and
 	// durable-job activity.
-	app.Logger().Info("turn path", "pinned", manifest.TurnPinned(), "ceiling", manifest.Warm(), "embedded", len(embeddedPlugins))
-	for _, a := range manifest.Apps {
+	app.Logger().Info("turn path", "profile", selectedProfile.String(), "selected", len(selectedApps), "pinned", manifest.TurnPinned(), "ceiling", manifest.Warm(), "embedded", len(embeddedPlugins))
+	for _, a := range selectedApps {
 		if embeddedSet[a.Name] {
 			continue
 		}
@@ -447,7 +460,7 @@ func run(addr, zapAddr string) (runErr error) {
 	// listening until app.Listen either way, so registration order costs no
 	// availability, only route specificity, and /healthz collides with no prefix.
 	health(app)
-	if !embeddedSet["iam"] {
+	if hasApp(selectedApps, "iam") && !embeddedSet["iam"] {
 		readiness.RegisterVitalProbe("iam", readiness.DefaultVitalProbeTTL, childIAMProbe(app))
 		defer readiness.UnregisterVitalProbe("iam")
 	}
@@ -467,7 +480,7 @@ func run(addr, zapAddr string) (runErr error) {
 	// same reason, and by claiming the address rather than leaving it to the app
 	// that holds the /v1 remainder — which answered it with a schema of its own
 	// registry, one field wide, about the wrong thing.
-	at := locateWithRuntime(app, embeddedSet, rt)
+	at := locateFor(app, selectedApps, embeddedSet, rt)
 	graphqlWith(app, composed, at)
 
 	// THE AGENT MCP SERVER, at POST /v1/mcp — composed by ASKING, at the moment of
@@ -492,7 +505,7 @@ func run(addr, zapAddr string) (runErr error) {
 	// them immediately. Without it every internal call to a lazy app dials a
 	// socket that no request has ever caused to exist (wake.go). It closes with
 	// the app, so there is nothing here to defer and nothing to forget to.
-	serveWakeWithRuntime(app, mcp, embeddedSet, rt)
+	serveWakeFor(app, mcp, selectedApps, embeddedSet, rt)
 
 	// Mount native in-process embedded plugins ONCE after edge middleware, host
 	// routes, and /host/start, and BEFORE object/sites/agent/console catch-alls
@@ -549,7 +562,7 @@ func run(addr, zapAddr string) (runErr error) {
 	// claims, and the resource metadata the MCP server's challenge names: after
 	// the site edge, so a customer's site answers its own, and before the console,
 	// whose catch-all would answer each with its shell. See agent.go.
-	useAgent(app, ix)
+	useAgentFor(app, ix, selectedApps)
 
 	// The console's BYTES are a published site release, not an embed, read through
 	// `project`, which owns the release pointer. Nothing here waits on it: the
@@ -565,7 +578,7 @@ func run(addr, zapAddr string) (runErr error) {
 	// loops, because a connection starts an app from the finished plugin table, and
 	// before anything listens, so a client that dials early waits for its app
 	// rather than finding the port closed (wire.go).
-	serveWireWithRuntime(app, rt)
+	serveWireFor(app, selectedApps, rt)
 
 	// SIGTERM must reach the children. zip drains its shutdown hooks LIFO, and
 	// every Load registered one that stops its process, so this is what keeps a
@@ -589,7 +602,7 @@ func run(addr, zapAddr string) (runErr error) {
 	// the host and run returns why.
 	booted := make(chan error, 1)
 	go func() {
-		err := bootWithRuntime(hostCtx, app, addr, manifest.Apps, consoleSrc, embeddedSet, rt)
+		err := bootWithRuntime(hostCtx, app, addr, selectedApps, consoleSrc, embeddedSet, rt)
 		if err == nil {
 			// Building the router and composing the embedded subsystems allocated
 			// several times what they keep, once. Return those pages now so the
@@ -692,7 +705,7 @@ func bootWithRuntime(ctx context.Context, app *zip.App, addr string, apps []mani
 		return err
 	}
 	app.Logger().Info("pinned children started", "apps", len(vital)+len(rest), "took", time.Since(start).Round(time.Millisecond))
-	if console == nil {
+	if console == nil || !hasApp(apps, projectApp) {
 		return nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -918,8 +931,12 @@ func locateWithEmbedded(app *zip.App, embedded map[string]bool) client.At {
 }
 
 func locateWithRuntime(app *zip.App, embedded map[string]bool, rt *pluginRuntime) client.At {
+	return locateFor(app, manifest.Apps, embedded, rt)
+}
+
+func locateFor(app *zip.App, apps []manifest.App, embedded map[string]bool, rt *pluginRuntime) client.At {
 	remote := map[string]string{}
-	for _, a := range manifest.Apps {
+	for _, a := range apps {
 		if addr := a.Plugin().Addr; addr != "" {
 			remote[a.Name] = addr
 		}
@@ -961,9 +978,13 @@ func insideWithEmbedded(app *zip.App, embedded map[string]bool) client.At {
 }
 
 func insideWithRuntime(app *zip.App, embedded map[string]bool, rt *pluginRuntime) client.At {
-	edge := locateWithRuntime(app, embedded, rt)
+	return insideFor(app, manifest.Apps, embedded, rt)
+}
+
+func insideFor(app *zip.App, apps []manifest.App, embedded map[string]bool, rt *pluginRuntime) client.At {
+	edge := locateFor(app, apps, embedded, rt)
 	remote := map[string]bool{}
-	for _, a := range manifest.Apps {
+	for _, a := range apps {
 		if a.Plugin().Addr != "" {
 			remote[a.Name] = true
 		}

@@ -128,16 +128,16 @@ func TestMountSitesInstallsTheResolver(t *testing.T) {
 // shape as the wiring test above: the defect is a call site, so the call site is
 // what is pinned.
 func TestSitesConfigIsNotResolvedHere(t *testing.T) {
-	src, err := os.ReadFile("sites.go")
+	src, err := os.ReadFile("../../../internal/host/sites_edge.go")
 	if err != nil {
-		t.Fatalf("read sites.go: %v", err)
+		t.Fatalf("read sites_edge.go: %v", err)
 	}
 	body := string(src)
 	if strings.Contains(body, "sites.Config{") {
 		t.Error("this binary builds a sites.Config of its own — apps/sites.ConfigFromEnv is the ONE resolution, or the edge and the children drift apart again")
 	}
 	if !strings.Contains(body, "sites.ConfigFromEnv(") {
-		t.Error("mountSites no longer reads the shared resolution")
+		t.Error("MountSitesEdge no longer reads the shared resolution")
 	}
 	// The keys themselves belong to apps/sites. A CLOUD_SITES_* literal here is a
 	// second spelling waiting to happen — the FIRST_PARTY/FIRSTPARTY split was

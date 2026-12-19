@@ -11,6 +11,7 @@ import (
 	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/apps/sites"
+	inthost "hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk/kit"
 )
 
@@ -37,9 +38,10 @@ func TestAResolvedSiteSurvivesLaterPlaneCalls(t *testing.T) {
 	}
 
 	ctx := context.Background()
+	res := inthost.NewSitesEdgeResolver(projectApp)
 	kept := make([]sites.Site, 16)
 	for i := range kept {
-		s, ok, err := planeResolver{}.Resolve(ctx, fmt.Sprintf("site%02d", i))
+		s, ok, err := res.Resolve(ctx, fmt.Sprintf("site%02d", i))
 		if err != nil || !ok {
 			t.Fatalf("resolve site%02d: ok=%v err=%v", i, ok, err)
 		}
@@ -50,7 +52,7 @@ func TestAResolvedSiteSurvivesLaterPlaneCalls(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, _, _ = planeResolver{}.Resolve(ctx, fmt.Sprintf("other%02d", i))
+			_, _, _ = res.Resolve(ctx, fmt.Sprintf("other%02d", i))
 		}()
 	}
 	wg.Wait()

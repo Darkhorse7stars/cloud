@@ -206,7 +206,7 @@ func TestTheDoorSitsBetweenTheSiteEdgeAndTheConsole(t *testing.T) {
 	}
 	body := string(src)
 	run := body[strings.Index(body, "func run("):]
-	sites, agent, console := strings.Index(run, "mountSites(app)"), strings.Index(run, "useAgent(app,"), strings.Index(run, "webui.Use(app")
+	sites, agent, console := strings.Index(run, "mountSites(app)"), strings.Index(run, "useAgentFor(app,"), strings.Index(run, "webui.Use(app")
 	if sites < 0 || agent < 0 || console < 0 || !(sites < agent && agent < console) {
 		t.Fatalf("run() composes the site edge at %d, the door at %d and the console at %d; want them in that order", sites, agent, console)
 	}
