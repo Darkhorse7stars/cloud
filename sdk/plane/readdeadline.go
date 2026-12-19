@@ -91,12 +91,13 @@ func widenPlaneReadDeadline() { zip.RegisterTransport("zap", Transport()) }
 
 // Transport is the zap scheme every process here dials and serves with.
 //
-// Serve reuses zip.NewZAPServer so unix SocketMode and fail-closed Pure-PQ mTLS
+// Serve uses newPlaneZAPServer so unix SocketMode and fail-closed Pure-PQ mTLS
 // enforcement on non-loopback TCP listeners (e.g. 0.0.0.0:9653) are preserved
-// when widening the client read deadline.
+// while adding ALPN "zap-stream/1" multiplexed HTTP-over-ZAP support alongside
+// legacy zaphttp framing.
 func Transport() zip.Transport {
 	return zip.Transport{
-		Serve: zip.NewZAPServer,
+		Serve: newPlaneZAPServer,
 		Dial:  func(addr string) zip.Client { return dial(addr, ReadCeiling) },
 	}
 }
