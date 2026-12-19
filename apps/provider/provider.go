@@ -1339,11 +1339,16 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	g.Raw(http.MethodGet, "/telegram/link", cloud.Handle(s, telegramLink))
 	g.Raw(http.MethodGet, "/telegram/link/auth", cloud.Handle(s, telegramLinkAuth))
 	g.Raw(http.MethodGet, "/telegram/link/callback", cloud.Handle(s, telegramLinkCallback))
-	// What the GitLab connection reaches (gitlab_projects.go). Literal, so it is
-	// matched before the /:provider wildcards below. The token stays in KMS: a
-	// caller asks this package to read GitLab, the way the GitHub routes above
-	// already work, rather than asking for the credential.
+	// What the GitLab connection reaches (gitlab_projects.go, gitlab_create.go).
+	// Literal, so it is matched before the /:provider wildcards below. The token
+	// stays in KMS: a caller asks this package to read or create on GitLab, the
+	// way the GitHub routes above already work, rather than asking for the
+	// credential.
 	g.Get("/gitlab/projects", o.gitlabProjects)
+	g.Post("/gitlab/projects", o.gitlabCreateProject, zip.WithStatus(http.StatusCreated))
+	// One-click unified GitHub + GitLab mirror setup for any Factory repository
+	// (mirror_setup.go). Literal, matched before the /:provider wildcards below.
+	g.Post("/mirrors/setup", o.mirrorSetup)
 	// Native QuickBooks Online multi-company reads (quickbooks.go). Literal
 	// paths registered before the /:provider wildcards below.
 	mountQuickBooksRoutes(app, o)

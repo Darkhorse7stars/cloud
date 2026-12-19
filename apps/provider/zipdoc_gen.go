@@ -1304,6 +1304,29 @@ func init() {
 	zip.Describe("hanzo.ai/cloud/apps/provider POST /v1/provider/github/webhook", zip.Doc{
 		Description: "Verifies + processes an inbound GitHub webhook. It ALWAYS answers a\nbenign 200 for events it does not act on (ping, non-push, tag/non-branch ref,\nbranch delete, unknown installation) so GitHub does not retry-storm — only a bad\nsignature (401) and an internal sync failure (502) are non-200.",
 	})
+	zip.Describe("hanzo.ai/cloud/apps/provider POST /v1/provider/gitlab/projects", zip.Doc{
+		Description: "Creates a project on GitLab under the org's connected\nGitLab personal namespace (when group is omitted) or under a GitLab group\n(when group is set).\n\nThe credential is read from the org's KMS-custodied GitLab OAuth token\n(/v1/provider/gitlab/connect) and is never echoed in responses or logs. If a\nproject with the same path already exists in the target namespace (HTTP 400\n\"has already been taken\"), the existing project is fetched and returned\nidempotently with existing:true. When link_repo is set, the project's HTTPS\nclone URL is registered as an outbound mirror target on that Hanzo Git\nrepository; when sync_webhook is true (or link_repo is set with a configured\nsync secret), a GitLab push/tag webhook to https://git.hanzo.ai/v1/sync is\nensured idempotently.",
+		Fields: map[string]string{
+			"gitlabCreateProjectOut.clone_url":          "CloneURL is the project's HTTPS git remote (http_url_to_repo).",
+			"gitlabCreateProjectOut.default_branch":     "DefaultBranch is the project's default branch (for example \"main\").",
+			"gitlabCreateProjectOut.existing":           "Existing reports that a project with this path already existed in the\ntarget namespace and was returned idempotently rather than newly created.",
+			"gitlabCreateProjectOut.full_name":          "FullName is the project's \"namespace/project\" path on GitLab (path_with_namespace).",
+			"gitlabCreateProjectOut.html_url":           "HTMLURL is the project's page on GitLab (web_url).",
+			"gitlabCreateProjectOut.id":                 "ID is the numeric GitLab project identifier.",
+			"gitlabCreateProjectOut.linked":             "Linked reports whether the project's clone URL was registered as an\noutbound mirror target on the requested Hanzo Git repository.",
+			"gitlabCreateProjectOut.private":            "Private is true when the project visibility is not \"public\".",
+			"gitlabCreateProjectOut.webhook_configured": "WebhookConfigured reports whether the event-driven sync webhook back to\nFactory was verified or created on the GitLab project.",
+			"gitlabCreateProjectReq.description":        "Description is an optional short description shown on GitLab.",
+			"gitlabCreateProjectReq.group":              "Group is an optional GitLab group or subgroup path (for example \"hanzoai\",\n\"luxfi\", \"zooai\", or \"zap-proto\"). Omit to create in the connected user's\npersonal namespace.",
+			"gitlabCreateProjectReq.linkRepo":           "LinkRepoCamel is an optional camelCase alias for link_repo.",
+			"gitlabCreateProjectReq.link_repo":          "LinkRepo is an optional Hanzo Git repository name in the caller's org;\nwhen set, the GitLab project's HTTPS clone URL is registered as an\noutbound mirror target on that Hanzo Git repository.",
+			"gitlabCreateProjectReq.name":               "Name is the project slug and name to create on GitLab. Required.",
+			"gitlabCreateProjectReq.private":            "Private creates a private project when true; defaults to false (public).",
+			"gitlabCreateProjectReq.sync_webhook":       "SyncWebhook registers an idempotent GitLab push/tag webhook pointing to\nhttps://git.hanzo.ai/v1/sync when true. Also enabled automatically when\nlink_repo is set and GIT_SYNC_SECRET (or SYNC_SECRET) is configured.",
+		},
+		Example:  json.RawMessage(`{"name":"my-app","description":"Starter app","private":false,"group":"hanzoai","link_repo":"my-app","sync_webhook":true}`),
+		Response: json.RawMessage(`{"id":12345,"full_name":"hanzoai/my-app","html_url":"https://gitlab.com/hanzoai/my-app","clone_url":"https://gitlab.com/hanzoai/my-app.git","default_branch":"main","private":false,"existing":false,"linked":true,"webhook_configured":true}`),
+	})
 	zip.Describe("hanzo.ai/cloud/apps/provider POST /v1/provider/gitlab/webhook", zip.Doc{
 		Description: "Verifies and processes an inbound GitLab webhook delivery.\nIt fails closed (401) unless X-Gitlab-Token matches the org's KMS webhook\nsecret (or GITLAB_WEBHOOK_SECRET), and answers a benign 200 for unknown\norganizations or unsupported event kinds so GitLab does not retry-storm.",
 	})
@@ -1502,6 +1525,38 @@ func init() {
 	})
 	zip.Describe("hanzo.ai/cloud/apps/provider POST /v1/provider/linear/webhook", zip.Doc{
 		Description: "Verifies and processes one delivery. It answers a benign 200 for\neverything it does not act on (unknown organization, other types, a remove) so\nLinear does not retry-storm; a bad or stale signature is 401, a sink failure 502.",
+	})
+	zip.Describe("hanzo.ai/cloud/apps/provider POST /v1/provider/mirrors/setup", zip.Doc{
+		Description: "Creates (or idempotently resolves) and links GitHub and/or GitLab\noutbound mirrors for a Hanzo Factory repository in one call.\n\nAt least one of github.enabled or gitlab.enabled must be true. Each enabled\nprovider is invoked independently with link_repo set to the Factory\nrepository, and per-provider outcomes are returned so partial success (for\nexample GitHub created and linked while GitLab requires OAuth connect) is\nclearly reported without losing the successful mirror.",
+		Fields: map[string]string{
+			"mirrorSetupOut.github":                 "GitHub is the GitHub mirror outcome when github.enabled was true.",
+			"mirrorSetupOut.gitlab":                 "GitLab is the GitLab mirror outcome when gitlab.enabled was true.",
+			"mirrorSetupOut.repo":                   "Repo is the normalized Factory repository name linked to the mirrors.",
+			"mirrorSetupReq.description":            "Description is an optional short description applied to created targets.",
+			"mirrorSetupReq.github":                 "GitHub configures the GitHub mirror target when enabled is true.",
+			"mirrorSetupReq.gitlab":                 "GitLab configures the GitLab mirror target when enabled is true.",
+			"mirrorSetupReq.private":                "Private sets the default visibility for created targets (false = public).",
+			"mirrorSetupReq.repo":                   "Repo is the Factory repository name, either bare (\"cloud\") or\nowner-qualified (\"hanzoai/cloud\"). Required.",
+			"mirrorTargetResult.clone_url":          "CloneURL is the HTTPS git remote URL registered as an outbound mirror.",
+			"mirrorTargetResult.default_branch":     "DefaultBranch is the target's default branch.",
+			"mirrorTargetResult.error":              "Error carries an actionable error message when OK is false.",
+			"mirrorTargetResult.existing":           "Existing reports that the target already existed and was reused idempotently.",
+			"mirrorTargetResult.full_name":          "FullName is the target's \"owner/repo\" or \"group/project\" path.",
+			"mirrorTargetResult.html_url":           "HTMLURL is the target repository or project page URL.",
+			"mirrorTargetResult.id":                 "ID is the numeric provider project identifier when reported (GitLab).",
+			"mirrorTargetResult.linked":             "Linked reports whether the target's clone URL was registered as an\noutbound mirror on the Factory repository.",
+			"mirrorTargetResult.ok":                 "OK reports whether the target repository or project was created or\nresolved idempotently on the provider.",
+			"mirrorTargetResult.private":            "Private is the target's effective visibility flag.",
+			"mirrorTargetResult.webhook_configured": "WebhookConfigured reports whether the event-driven sync webhook back to\nFactory is configured (GitLab).",
+			"mirrorTargetSpec.enabled":              "Enabled activates creation and outbound mirror linking for this provider.",
+			"mirrorTargetSpec.group":                "Group is the target GitLab group or subgroup path. Omit to create under\nthe connected GitLab user's personal namespace.",
+			"mirrorTargetSpec.name":                 "Name overrides the repository or project name on this provider; defaults\nto the Factory repository name.",
+			"mirrorTargetSpec.owner":                "Owner is the target GitHub organization login. Omit to create under the\ncaller's connected personal GitHub account.",
+			"mirrorTargetSpec.private":              "Private overrides the top-level private visibility flag for this provider\nwhen explicitly supplied.",
+			"mirrorTargetSpec.sync_webhook":         "SyncWebhook registers an event-driven GitLab push/tag webhook back to\nhttps://git.hanzo.ai/v1/sync when true.",
+		},
+		Example:  json.RawMessage(`{"repo":"hanzoai/cloud","description":"Hanzo Cloud","private":false,"github":{"enabled":true,"owner":"hanzoai"},"gitlab":{"enabled":true,"group":"hanzoai","sync_webhook":true}}`),
+		Response: json.RawMessage(`{"repo":"cloud","github":{"ok":true,"full_name":"hanzoai/cloud","html_url":"https://github.com/hanzoai/cloud","clone_url":"https://github.com/hanzoai/cloud.git","default_branch":"main","linked":true},"gitlab":{"ok":true,"id":12345,"full_name":"hanzoai/cloud","html_url":"https://gitlab.com/hanzoai/cloud","clone_url":"https://gitlab.com/hanzoai/cloud.git","default_branch":"main","linked":true,"webhook_configured":true}}`),
 	})
 	zip.Describe("hanzo.ai/cloud/apps/provider POST /v1/provider/openrouter/webhook", zip.Doc{
 		Description: "Admits one Broadcast delivery and files its generations.",

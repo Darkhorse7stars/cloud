@@ -384,6 +384,28 @@ struct githubUserOut {
     ConnectedAt text @24
 }
 
+struct gitlabCreateProjectOut {
+    ID                i64  @0
+    FullName          text @8
+    HTMLURL           text @16
+    CloneURL          text @24
+    DefaultBranch     text @32
+    Private           bool @40
+    Existing          bool @41
+    Linked            bool @42
+    WebhookConfigured bool @43
+}
+
+struct gitlabCreateProjectReq {
+    Name          text @0
+    Description   text @8
+    Private       bool @16
+    Group         text @24
+    LinkRepo      text @32
+    LinkRepoCamel text @40
+    SyncWebhook   bool @48
+}
+
 struct gitlabProjectsOut {
     Projects list<bytes> @0
     Account  text        @8
@@ -650,6 +672,20 @@ struct linearCommentOut {
 
 struct listOut {
     Providers list<bytes> @0
+}
+
+struct mirrorSetupOut {
+    Repo   text  @0
+    GitHub bytes @8
+    GitLab bytes @16
+}
+
+struct mirrorSetupReq {
+    Repo        text  @0
+    Description text  @8
+    Private     bool  @16
+    GitHub      bytes @24
+    GitLab      bytes @32
 }
 
 struct providerRef {
@@ -1123,6 +1159,19 @@ interface provider {
     # whether GitHub confirmed the revocation rather than reporting a success it did
     # not see. Disconnecting what is not connected succeeds.
     post_provider_github_user_disconnect() returns (rep: githubUserDisconnectOut)
+    # Creates a project on GitLab under the org's connected
+    # GitLab personal namespace (when group is omitted) or under a GitLab group
+    # (when group is set).
+    # The credential is read from the org's KMS-custodied GitLab OAuth token
+    # (/v1/provider/gitlab/connect) and is never echoed in responses or logs. If a
+    # project with the same path already exists in the target namespace (HTTP 400
+    # "has already been taken"), the existing project is fetched and returned
+    # idempotently with existing:true. When link_repo is set, the project's HTTPS
+    # clone URL is registered as an outbound mirror target on that Hanzo Git
+    # repository; when sync_webhook is true (or link_repo is set with a configured
+    # sync secret), a GitLab push/tag webhook to https://git.hanzo.ai/v1/sync is
+    # ensured idempotently.
+    post_provider_gitlab_projects(req: gitlabCreateProjectReq) returns (rep: gitlabCreateProjectOut)
     # Creates a new event on the signed-in caller's
     # Google Calendar and records the mutation in the audit trail.
     post_provider_google_calendar_events(req: googleCalendarCreateEventIn) returns (rep: googleCalendarEvent)
@@ -1176,6 +1225,14 @@ interface provider {
     # caller's key can see (default state=open); the webhook keeps them live
     # thereafter. Synchronous and bounded, idempotent by ExtRef.
     post_provider_linear_issues_backfill(req: linearBackfillIn) returns (rep: linearBackfillResult)
+    # Creates (or idempotently resolves) and links GitHub and/or GitLab
+    # outbound mirrors for a Hanzo Factory repository in one call.
+    # At least one of github.enabled or gitlab.enabled must be true. Each enabled
+    # provider is invoked independently with link_repo set to the Factory
+    # repository, and per-provider outcomes are returned so partial success (for
+    # example GitHub created and linked while GitLab requires OAuth connect) is
+    # clearly reported without losing the successful mirror.
+    post_provider_mirrors_setup(req: mirrorSetupReq) returns (rep: mirrorSetupOut)
     # Joins every public channel in the caller org's workspace.
     # Org admin, because it changes what the whole workspace sees: after it the agent
     # is a member of every public room and answers in all of them.
@@ -1214,7 +1271,7 @@ interface provider {
 }
 
 # ---------------------------------------------------------------------
-# 70 op(s) here. What follows is what this schema does not carry.
+# 72 op(s) here. What follows is what this schema does not carry.
 #
 # blocked (6) — the op is absent; the field has no wire form:
 #   get_provider_quickbooks_accounts  quickbooksQueryOut.Response  map[string]interface {}  (map)
@@ -1224,7 +1281,7 @@ interface provider {
 #   post_provider_by_provider_run  runIn.Input  map[string]interface {}  (map)
 #   post_provider_by_provider_run  runOut.Output  interface {}  (any)
 #
-# opaque (30) — crosses, arrives without its name:
+# opaque (34) — crosses, arrives without its name:
 #   connectionsOut.Connections  provider.connectionView (list element)
 #   credentialIn.OAuth  provider.oauthBundleIn
 #   credentialOut.Connection  provider.connectionView
@@ -1243,6 +1300,10 @@ interface provider {
 #   googleDriveListFilesOut.Files  provider.googleDriveFile (list element)
 #   googleGmailListMessagesOut.Messages  provider.googleGmailMessageSummary (list element)
 #   listOut.Providers  provider.providerView (list element)
+#   mirrorSetupOut.GitHub  provider.mirrorTargetResult
+#   mirrorSetupOut.GitLab  provider.mirrorTargetResult
+#   mirrorSetupReq.GitHub  provider.mirrorTargetSpec
+#   mirrorSetupReq.GitLab  provider.mirrorTargetSpec
 #   providerView.Accounts  provider.connectionView (list element)
 #   providerView.Actions  provider.opView (list element)
 #   providerView.Connection  provider.connectionView

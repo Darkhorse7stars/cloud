@@ -73698,6 +73698,79 @@ components:
             connected.
           type: string
       type: object
+    provider.gitlabCreateProjectOut:
+      properties:
+        clone_url:
+          description: CloneURL is the project's HTTPS git remote (http_url_to_repo).
+          type: string
+        default_branch:
+          description: DefaultBranch is the project's default branch (for example
+            "main").
+          type: string
+        existing:
+          description: |-
+            Existing reports that a project with this path already existed in the
+            target namespace and was returned idempotently rather than newly created.
+          type: boolean
+        full_name:
+          description: FullName is the project's "namespace/project" path on GitLab
+            (path_with_namespace).
+          type: string
+        html_url:
+          description: HTMLURL is the project's page on GitLab (web_url).
+          type: string
+        id:
+          description: ID is the numeric GitLab project identifier.
+          format: int64
+          type: integer
+        linked:
+          description: |-
+            Linked reports whether the project's clone URL was registered as an
+            outbound mirror target on the requested Hanzo Git repository.
+          type: boolean
+        private:
+          description: Private is true when the project visibility is not "public".
+          type: boolean
+        webhook_configured:
+          description: |-
+            WebhookConfigured reports whether the event-driven sync webhook back to
+            Factory was verified or created on the GitLab project.
+          type: boolean
+      type: object
+    provider.gitlabCreateProjectReq:
+      properties:
+        description:
+          description: Description is an optional short description shown on GitLab.
+          type: string
+        group:
+          description: |-
+            Group is an optional GitLab group or subgroup path (for example "hanzoai",
+            "luxfi", "zooai", or "zap-proto"). Omit to create in the connected user's
+            personal namespace.
+          type: string
+        link_repo:
+          description: |-
+            LinkRepo is an optional Hanzo Git repository name in the caller's org;
+            when set, the GitLab project's HTTPS clone URL is registered as an
+            outbound mirror target on that Hanzo Git repository.
+          type: string
+        linkRepo:
+          description: LinkRepoCamel is an optional camelCase alias for link_repo.
+          type: string
+        name:
+          description: Name is the project slug and name to create on GitLab. Required.
+          type: string
+        private:
+          description: Private creates a private project when true; defaults to false
+            (public).
+          type: boolean
+        sync_webhook:
+          description: |-
+            SyncWebhook registers an idempotent GitLab push/tag webhook pointing to
+            https://git.hanzo.ai/v1/sync when true. Also enabled automatically when
+            link_repo is set and GIT_SYNC_SECRET (or SYNC_SECRET) is configured.
+          type: boolean
+      type: object
     provider.gitlabProjectView:
       properties:
         cloneUrl:
@@ -74419,6 +74492,123 @@ components:
           items:
             $ref: '#/components/schemas/provider.providerView'
           type: array
+      type: object
+    provider.mirrorSetupOut:
+      properties:
+        github:
+          $ref: '#/components/schemas/provider.mirrorTargetResult'
+          description: GitHub is the GitHub mirror outcome when github.enabled was
+            true.
+        gitlab:
+          $ref: '#/components/schemas/provider.mirrorTargetResult'
+          description: GitLab is the GitLab mirror outcome when gitlab.enabled was
+            true.
+        repo:
+          description: Repo is the normalized Factory repository name linked to the
+            mirrors.
+          type: string
+      type: object
+    provider.mirrorSetupReq:
+      properties:
+        description:
+          description: Description is an optional short description applied to created
+            targets.
+          type: string
+        github:
+          $ref: '#/components/schemas/provider.mirrorTargetSpec'
+          description: GitHub configures the GitHub mirror target when enabled is
+            true.
+        gitlab:
+          $ref: '#/components/schemas/provider.mirrorTargetSpec'
+          description: GitLab configures the GitLab mirror target when enabled is
+            true.
+        private:
+          description: Private sets the default visibility for created targets (false
+            = public).
+          type: boolean
+        repo:
+          description: |-
+            Repo is the Factory repository name, either bare ("cloud") or
+            owner-qualified ("hanzoai/cloud"). Required.
+          type: string
+      type: object
+    provider.mirrorTargetResult:
+      properties:
+        clone_url:
+          description: CloneURL is the HTTPS git remote URL registered as an outbound
+            mirror.
+          type: string
+        default_branch:
+          description: DefaultBranch is the target's default branch.
+          type: string
+        error:
+          description: Error carries an actionable error message when OK is false.
+          type: string
+        existing:
+          description: Existing reports that the target already existed and was reused
+            idempotently.
+          type: boolean
+        full_name:
+          description: FullName is the target's "owner/repo" or "group/project" path.
+          type: string
+        html_url:
+          description: HTMLURL is the target repository or project page URL.
+          type: string
+        id:
+          description: ID is the numeric provider project identifier when reported
+            (GitLab).
+          format: int64
+          type: integer
+        linked:
+          description: |-
+            Linked reports whether the target's clone URL was registered as an
+            outbound mirror on the Factory repository.
+          type: boolean
+        ok:
+          description: |-
+            OK reports whether the target repository or project was created or
+            resolved idempotently on the provider.
+          type: boolean
+        private:
+          description: Private is the target's effective visibility flag.
+          type: boolean
+        webhook_configured:
+          description: |-
+            WebhookConfigured reports whether the event-driven sync webhook back to
+            Factory is configured (GitLab).
+          type: boolean
+      type: object
+    provider.mirrorTargetSpec:
+      properties:
+        enabled:
+          description: Enabled activates creation and outbound mirror linking for
+            this provider.
+          type: boolean
+        group:
+          description: |-
+            Group is the target GitLab group or subgroup path. Omit to create under
+            the connected GitLab user's personal namespace.
+          type: string
+        name:
+          description: |-
+            Name overrides the repository or project name on this provider; defaults
+            to the Factory repository name.
+          type: string
+        owner:
+          description: |-
+            Owner is the target GitHub organization login. Omit to create under the
+            caller's connected personal GitHub account.
+          type: string
+        private:
+          description: |-
+            Private overrides the top-level private visibility flag for this provider
+            when explicitly supplied.
+          type: boolean
+        sync_webhook:
+          description: |-
+            SyncWebhook registers an event-driven GitLab push/tag webhook back to
+            https://git.hanzo.ai/v1/sync when true.
+          type: boolean
       type: object
     provider.oauthBundleIn:
       properties:
@@ -193380,6 +193570,65 @@ paths:
       x-app: provider
       x-public: true
       x-tool: true
+    post:
+      description: |-
+        Creates a project on GitLab under the org's connected
+        GitLab personal namespace (when group is omitted) or under a GitLab group
+        (when group is set).
+
+        The credential is read from the org's KMS-custodied GitLab OAuth token
+        (/v1/provider/gitlab/connect) and is never echoed in responses or logs. If a
+        project with the same path already exists in the target namespace (HTTP 400
+        "has already been taken"), the existing project is fetched and returned
+        idempotently with existing:true. When link_repo is set, the project's HTTPS
+        clone URL is registered as an outbound mirror target on that Hanzo Git
+        repository; when sync_webhook is true (or link_repo is set with a configured
+        sync secret), a GitLab push/tag webhook to https://git.hanzo.ai/v1/sync is
+        ensured idempotently.
+      operationId: post_provider_gitlab_projects
+      requestBody:
+        content:
+          application/json:
+            example:
+              description: Starter app
+              group: hanzoai
+              link_repo: my-app
+              name: my-app
+              private: false
+              sync_webhook: true
+            schema:
+              $ref: '#/components/schemas/provider.gitlabCreateProjectReq'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              example:
+                clone_url: https://gitlab.com/hanzoai/my-app.git
+                default_branch: main
+                existing: false
+                full_name: hanzoai/my-app
+                html_url: https://gitlab.com/hanzoai/my-app
+                id: 12345
+                linked: true
+                private: false
+                webhook_configured: true
+              schema:
+                $ref: '#/components/schemas/provider.gitlabCreateProjectOut'
+          description: created
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Creates a project on GitLab under the org's connected GitLab personal
+        namespace (when group is omitted) or under a GitLab group (when group is set).
+      tags:
+      - provider
+      x-app: provider
+      x-public: true
+      x-tool: true
   /v1/provider/gitlab/webhook:
     post:
       description: |-
@@ -194398,6 +194647,73 @@ paths:
       - provider
       x-app: provider
       x-public: true
+  /v1/provider/mirrors/setup:
+    post:
+      description: |-
+        Creates (or idempotently resolves) and links GitHub and/or GitLab
+        outbound mirrors for a Hanzo Factory repository in one call.
+
+        At least one of github.enabled or gitlab.enabled must be true. Each enabled
+        provider is invoked independently with link_repo set to the Factory
+        repository, and per-provider outcomes are returned so partial success (for
+        example GitHub created and linked while GitLab requires OAuth connect) is
+        clearly reported without losing the successful mirror.
+      operationId: post_provider_mirrors_setup
+      requestBody:
+        content:
+          application/json:
+            example:
+              description: Hanzo Cloud
+              github:
+                enabled: true
+                owner: hanzoai
+              gitlab:
+                enabled: true
+                group: hanzoai
+                sync_webhook: true
+              private: false
+              repo: hanzoai/cloud
+            schema:
+              $ref: '#/components/schemas/provider.mirrorSetupReq'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                github:
+                  clone_url: https://github.com/hanzoai/cloud.git
+                  default_branch: main
+                  full_name: hanzoai/cloud
+                  html_url: https://github.com/hanzoai/cloud
+                  linked: true
+                  ok: true
+                gitlab:
+                  clone_url: https://gitlab.com/hanzoai/cloud.git
+                  default_branch: main
+                  full_name: hanzoai/cloud
+                  html_url: https://gitlab.com/hanzoai/cloud
+                  id: 12345
+                  linked: true
+                  ok: true
+                  webhook_configured: true
+                repo: cloud
+              schema:
+                $ref: '#/components/schemas/provider.mirrorSetupOut'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Creates (or idempotently resolves) and links GitHub and/or GitLab outbound
+        mirrors for a Hanzo Factory repository in one call.
+      tags:
+      - provider
+      x-app: provider
+      x-public: true
+      x-tool: true
   /v1/provider/openrouter/webhook:
     post:
       description: |-

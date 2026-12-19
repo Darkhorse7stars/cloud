@@ -67,6 +67,8 @@ var typedOps = []string{
 	"PATCH /v1/provider/google/calendar/events/:id",
 	"DELETE /v1/provider/google/calendar/events/:id",
 	"GET /v1/provider/gitlab/projects",
+	"POST /v1/provider/gitlab/projects",
+	"POST /v1/provider/mirrors/setup",
 	"GET /v1/provider/quickbooks/companies",
 	"GET /v1/provider/quickbooks/accounts",
 	"GET /v1/provider/quickbooks/reports/:report",
