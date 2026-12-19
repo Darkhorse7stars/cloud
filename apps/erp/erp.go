@@ -57,7 +57,7 @@ func init() {
 // engine resolves Link/Table targets at document write (not at define), so the set
 // is order-independent; install creates them all before any document is written.
 func DocTypes() []framework.DocType {
-	return []framework.DocType{
+	base := []framework.DocType{
 		// Line-item child schemas.
 		salesOrderItem(), salesInvoiceItem(), purchaseOrderItem(), stockEntryItem(), journalEntryAccount(),
 		// Masters.
@@ -67,6 +67,7 @@ func DocTypes() []framework.DocType {
 		// System-posted immutable ledgers (written by hooks, read-only to humans).
 		glEntry(), stockLedgerEntry(),
 	}
+	return append(base, datacenterDocTypes()...)
 }
 
 // ---- masters ----

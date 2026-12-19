@@ -1243,6 +1243,159 @@
         "x-tool": true
       }
     },
+    "/v1/research/correlate": {
+      "get": {
+        "operationId": "get_research_correlate",
+        "summary": "Aggregates and ranks research runs and experiments by (agent_model, agent_harness), computing mean/min/max score, delta and percent improvement vs baseline, pass rate, count, cost, and duration.",
+        "description": "Aggregates and ranks research runs and experiments by\n(agent_model, agent_harness), computing mean/min/max score, delta and percent\nimprovement vs baseline, pass rate, count, cost, and duration. Filterable by\n?experiment_group=, ?benchmark=, ?study=, ?project=, ?metric=, ?agent_model=,\n?agent_harness=, ?mcp_client=, and ?completion=.",
+        "tags": [
+          "research"
+        ],
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "description": "Project narrows to one project within the org. Empty correlates across all projects.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "experiment_group",
+            "in": "query",
+            "required": false,
+            "description": "ExperimentGroup narrows to runs and experiments sharing one head-to-head experiment_group.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "benchmark",
+            "in": "query",
+            "required": false,
+            "description": "Benchmark narrows to one or more comma-separated benchmark/task IDs.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "study",
+            "in": "query",
+            "required": false,
+            "description": "Study narrows to runs belonging to one study ID.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "metric",
+            "in": "query",
+            "required": false,
+            "description": "Metric selects the primary metric used for scoring, delta, and ranking.\nWhen omitted, all matched metrics are aggregated and the primary metric is inferred.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "description": "Category narrows run measures to one category (or prefix). Empty prefers \"all\" when present.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agent_model",
+            "in": "query",
+            "required": false,
+            "description": "AgentModel narrows to one or more comma-separated agent_model values.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agent_harness",
+            "in": "query",
+            "required": false,
+            "description": "AgentHarness narrows to one or more comma-separated agent_harness values.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mcp_client",
+            "in": "query",
+            "required": false,
+            "description": "MCPClient narrows to records submitted by a specific mcp_client identifier.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "completion",
+            "in": "query",
+            "required": false,
+            "description": "Completion narrows runs by derived completion status (complete, partial, inconsistent, unknown).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "baseline_model",
+            "in": "query",
+            "required": false,
+            "description": "BaselineModel names the reference agent_model to compute delta_vs_baseline and improvement_pct against.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "baseline_harness",
+            "in": "query",
+            "required": false,
+            "description": "BaselineHarness optionally pairs with BaselineModel to pinpoint a specific (agent_model, agent_harness) baseline.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "description": "Source restricts input records to \"runs\", \"experiments\", or \"all\" (default \"all\").",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/research.correlateOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
     "/v1/research/decisions": {
       "get": {
         "operationId": "get_research_decisions",
@@ -1892,7 +2045,7 @@
       "get": {
         "operationId": "get_research_experiments",
         "summary": "Returns the caller org's CANONICAL experiments — the deterministic deduped view over the versioned history.",
-        "description": "Returns the caller org's CANONICAL experiments — the deterministic\ndeduped view over the versioned history. With no ?project= it reads the org's\nwhole set across projects (the ops board's cross-project view, since a project is\na sub-scope of the one tenant); ?project= narrows to one, ?kind= to one\ndiscriminator, and ?tag= to one label.",
+        "description": "Returns the caller org's CANONICAL experiments — the deterministic\ndeduped view over the versioned history. With no ?project= it reads the org's\nwhole set across projects (the ops board's cross-project view, since a project is\na sub-scope of the one tenant); ?project= narrows to one, ?kind= to one\ndiscriminator, ?tag= to one label, and ?agent_model=, ?agent_harness=,\n?mcp_client=, and ?experiment_group= narrow by cross-agent provenance.",
         "tags": [
           "research"
         ],
@@ -1920,6 +2073,42 @@
             "in": "query",
             "required": false,
             "description": "Tag narrows to experiments carrying this canonicalized tag string.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agent_model",
+            "in": "query",
+            "required": false,
+            "description": "AgentModel narrows to experiments executed by one or more comma-separated agent models.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agent_harness",
+            "in": "query",
+            "required": false,
+            "description": "AgentHarness narrows to experiments executed by one or more comma-separated agent harnesses.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mcp_client",
+            "in": "query",
+            "required": false,
+            "description": "MCPClient narrows to experiments submitted via a specific MCP client identifier.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "experiment_group",
+            "in": "query",
+            "required": false,
+            "description": "ExperimentGroup narrows to experiments sharing one head-to-head experiment_group identifier.",
             "schema": {
               "type": "string"
             }
@@ -2651,6 +2840,42 @@
             }
           },
           {
+            "name": "agent_model",
+            "in": "query",
+            "required": false,
+            "description": "AgentModel narrows to runs executed by one or more comma-separated agent models.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agent_harness",
+            "in": "query",
+            "required": false,
+            "description": "AgentHarness narrows to runs executed by one or more comma-separated agent harnesses.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mcp_client",
+            "in": "query",
+            "required": false,
+            "description": "MCPClient narrows to runs submitted via a specific MCP client identifier.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "experiment_group",
+            "in": "query",
+            "required": false,
+            "description": "ExperimentGroup narrows to runs belonging to one head-to-head experiment_group.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "completion",
             "in": "query",
             "required": false,
@@ -3187,6 +3412,123 @@
           "time": {
             "description": "Time is when this state of the action was filed, RFC 3339 UTC. The\nserver's.",
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "research.AgentCorrelationGroup": {
+        "properties": {
+          "agent_harness": {
+            "description": "AgentHarness is the agent harness identifier for this group (\"unattributed\" when empty).",
+            "type": "string"
+          },
+          "agent_model": {
+            "description": "AgentModel is the agent model identifier for this group (\"unattributed\" when empty).",
+            "type": "string"
+          },
+          "benchmarks": {
+            "description": "Benchmarks lists every distinct benchmark/task observed in this group.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "complete_count": {
+            "description": "CompleteCount is how many matched runs/experiments reached complete status.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "delta_vs_baseline": {
+            "description": "DeltaVsBaseline is MeanScore minus the baseline group's MeanScore.",
+            "format": "double",
+            "type": "number"
+          },
+          "experiment_groups": {
+            "description": "ExperimentGroups lists every distinct experiment_group observed in this group.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "improvement_pct": {
+            "description": "ImprovementPct is ((MeanScore - baseline) / |baseline|) * 100 when baseline != 0.",
+            "format": "double",
+            "type": "number"
+          },
+          "is_baseline": {
+            "description": "IsBaseline is true when this group served as the baseline for delta calculations.",
+            "type": "boolean"
+          },
+          "max_score": {
+            "description": "MaxScore is the highest primary metric score observed in this group.",
+            "format": "double",
+            "type": "number"
+          },
+          "mcp_clients": {
+            "description": "MCPClients lists every distinct mcp_client observed in this group.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "mean_cost_usd": {
+            "description": "MeanCostUSD is the mean cost per cost-bearing record (or per run) in USD.",
+            "format": "double",
+            "type": "number"
+          },
+          "mean_duration_ms": {
+            "description": "MeanDurationMS is the mean wall-clock duration in milliseconds across timed records.",
+            "format": "double",
+            "type": "number"
+          },
+          "mean_score": {
+            "description": "MeanScore is the arithmetic mean of the selected primary metric across this group's records.",
+            "format": "double",
+            "type": "number"
+          },
+          "metrics": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/research.MetricStats"
+            },
+            "description": "Metrics breaks down every observed metric (mean, min, max, count, delta) for this group.",
+            "type": "object"
+          },
+          "min_score": {
+            "description": "MinScore is the lowest primary metric score observed in this group.",
+            "format": "double",
+            "type": "number"
+          },
+          "pass_rate": {
+            "description": "PassRate is CompleteCount / RunCount (0..1).",
+            "format": "double",
+            "type": "number"
+          },
+          "rank": {
+            "description": "Rank is the 1-based deterministic rank within this correlation query (1 = highest mean_score).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "run_count": {
+            "description": "RunCount is the total number of canonical runs + experiments matched for this group.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "run_ids": {
+            "description": "RunIDs lists the canonical run and experiment IDs included in this group.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "total_cost_usd": {
+            "description": "TotalCostUSD is the summed execution cost in USD across this group.",
+            "format": "double",
+            "type": "number"
+          },
+          "total_duration_ms": {
+            "description": "TotalDurationMS is the summed wall-clock duration in milliseconds across this group.",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -3902,6 +4244,14 @@
       },
       "research.Experiment": {
         "properties": {
+          "agent_harness": {
+            "description": "AgentHarness identifies the agent harness or runtime that drove execution\n(e.g. \"antigravity\", \"claude-code\", \"codex\", \"hanzo-dev\", \"gen\"). Persisted and queryable.",
+            "type": "string"
+          },
+          "agent_model": {
+            "description": "AgentModel identifies the AI model that authored or executed this experiment\n(e.g. \"gpt6.3-astra\", \"fable-5.2\", \"zen7\", \"antigravity\"). Persisted and queryable.",
+            "type": "string"
+          },
           "canonical": {
             "description": "Canonical is DERIVED on read, never stored and never taken from an upload:\na version is canonical when it is the latest-appended non-retracted version\nof its stable id. The listing returns only canonical versions, so it is\ntrue on every row it answers with.",
             "type": "boolean"
@@ -3915,8 +4265,17 @@
             "format": "double",
             "type": "number"
           },
+          "duration_ms": {
+            "description": "DurationMS is the wall-clock execution duration in milliseconds, when reported.",
+            "format": "int64",
+            "type": "integer"
+          },
           "endpoint": {
             "description": "Endpoint is the optional BYO URL naming the arm the run measured. It is\nchecked at ingest — https only, and every address the host resolves to must\nbe publicly routable — and then dropped: nothing stores it, no read returns\nit, and this plane never dials it.",
+            "type": "string"
+          },
+          "experiment_group": {
+            "description": "ExperimentGroup ties head-to-head runs across different agent models and harnesses\nexecuting the same task or benchmark together for correlation and leaderboard ranking.",
             "type": "string"
           },
           "git_branch": {
@@ -3941,6 +4300,10 @@
           },
           "lib_versions": {
             "description": "LibVersions is the libraries in force, as a JSON object of name → version\n({\"harness\":\"0.1.0\"}). It is a queryable column and part of the content\nidentity, which is what makes \"which lib version regressed this task\"\nanswerable over the longitudinal record. Absent is {}."
+          },
+          "mcp_client": {
+            "description": "MCPClient identifies the MCP client that submitted this experiment (e.g. \"hanzo-mcp@1.1.43\",\n\"antigravity@1.0\"), confirming native Hanzo MCP execution provenance.",
+            "type": "string"
           },
           "meta": {
             "description": "Meta is whatever else the producer wants to carry, as a JSON object — the\nA/B rows put lift, z and p here. It is part of the version's content\nidentity, canonicalized (sorted keys, no whitespace) first so that a\nre-serialization of the same object does not mint a spurious version.\nAbsent or unparseable is stored as {}."
@@ -4386,6 +4749,41 @@
           },
           "value": {
             "description": "Value is the number, in whatever unit Metric names.",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "research.MetricStats": {
+        "properties": {
+          "count": {
+            "description": "Count is how many measurements contributed to this metric summary.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "delta_vs_baseline": {
+            "description": "DeltaVsBaseline is Mean minus the baseline group's Mean for this same metric, when a baseline exists.",
+            "format": "double",
+            "type": "number"
+          },
+          "improvement_pct": {
+            "description": "ImprovementPct is ((Mean - baseline) / |baseline|) * 100 when baseline != 0.",
+            "format": "double",
+            "type": "number"
+          },
+          "max": {
+            "description": "Max is the maximum observed value in this group.",
+            "format": "double",
+            "type": "number"
+          },
+          "mean": {
+            "description": "Mean is the arithmetic mean across the group's measurements.",
+            "format": "double",
+            "type": "number"
+          },
+          "min": {
+            "description": "Min is the minimum observed value in this group.",
             "format": "double",
             "type": "number"
           }
@@ -5188,6 +5586,14 @@
       },
       "research.Run": {
         "properties": {
+          "agent_harness": {
+            "description": "AgentHarness identifies the agent harness or runtime that drove execution\n(e.g. \"antigravity\", \"claude-code\", \"codex\", \"hanzo-dev\", \"gen\"). Persisted\nand queryable via ?agent_harness= and grouped in GET /v1/research/correlate.",
+            "type": "string"
+          },
+          "agent_model": {
+            "description": "AgentModel identifies the AI model that executed or authored this run\n(e.g. \"gpt6.3-astra\", \"fable-5.2\", \"zen7\", \"antigravity\"). Persisted and\nqueryable via ?agent_model= and grouped in GET /v1/research/correlate.",
+            "type": "string"
+          },
           "answered": {
             "description": "Answered is how many of them it actually answered. Null means the record\ndoes not say. Below Questions the run is partial; above it the two\ncounts contradict each other and the run is inconsistent.",
             "format": "int64",
@@ -5221,9 +5627,19 @@
             "description": "Completion is DERIVED on read from Questions, Answered and Ended, and is\nnever stored or taken from a write: complete, partial, inconsistent or\nunknown. It is the field a published number must be checked against.",
             "type": "string"
           },
+          "cost_usd": {
+            "description": "CostUSD is the reported execution cost in US dollars, when recorded.",
+            "format": "double",
+            "type": "number"
+          },
           "dataset_digest": {
             "description": "DatasetDigest is the sha256 of the dataset the run scored against. It is\nthe strongest single guard on comparability: two runs over different\ndataset digests measured different items.",
             "type": "string"
+          },
+          "duration_ms": {
+            "description": "DurationMS is the wall-clock execution duration in milliseconds, when recorded.",
+            "format": "int64",
+            "type": "integer"
           },
           "embedder": {
             "description": "Embedder is the embedding model the run retrieved with. Empty means the\nrecord does not say, or the run retrieved nothing.",
@@ -5231,6 +5647,10 @@
           },
           "ended": {
             "description": "Ended is when it stopped, RFC3339. Empty means the record does not say\nit ever did — which alone keeps completion at unknown, however well the\ncounts agree.",
+            "type": "string"
+          },
+          "experiment_group": {
+            "description": "ExperimentGroup ties head-to-head runs across different agent models and harnesses\nexecuting the same task or benchmark together for correlation and leaderboard ranking.",
             "type": "string"
           },
           "facts_digest": {
@@ -5254,6 +5674,10 @@
             "description": "MaxTokens is the reader's answer cap. Null means the record does not\nsay.",
             "format": "int64",
             "type": "integer"
+          },
+          "mcp_client": {
+            "description": "MCPClient identifies the MCP client that submitted this run (e.g. \"hanzo-mcp@1.1.43\",\n\"antigravity@1.0\"), confirming native Hanzo MCP execution provenance.",
+            "type": "string"
           },
           "measures": {
             "description": "Measures are the run's numbers, one row per (category, metric), with the\nintervals the harness reported.",
@@ -5337,6 +5761,14 @@
       },
       "research.RunSummary": {
         "properties": {
+          "agent_harness": {
+            "description": "AgentHarness is the agent harness that drove this run, when stated.",
+            "type": "string"
+          },
+          "agent_model": {
+            "description": "AgentModel is the AI model that executed or authored this run, when stated.",
+            "type": "string"
+          },
           "answered": {
             "description": "Answered is how many of them it answered. Null means the record does not\nsay.",
             "format": "int64",
@@ -5366,8 +5798,16 @@
             "description": "Ended is when the run stopped, RFC3339. Empty means the record does not\nsay it ever did.",
             "type": "string"
           },
+          "experiment_group": {
+            "description": "ExperimentGroup ties head-to-head agent runs together, when stated.",
+            "type": "string"
+          },
           "id": {
             "description": "ID is the run's stable id.",
+            "type": "string"
+          },
+          "mcp_client": {
+            "description": "MCPClient is the MCP client that submitted this run, when stated.",
             "type": "string"
           },
           "measures": {
@@ -5661,6 +6101,13 @@
             "description": "Ref is the content address, \"sha256:\u003chash\u003e\".",
             "type": "string"
           },
+          "resolved_ids": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "ResolvedIDs maps any requested experiment id that was deterministically disambiguated\nbecause another agent_model/agent_harness already owned that stable id in this project.",
+            "type": "object"
+          },
           "rolled_up": {
             "description": "RolledUp is false when the OLAP roll-up was skipped; the SQLite write still stands.",
             "type": "boolean"
@@ -5794,6 +6241,52 @@
           },
           "total": {
             "description": "Total is len(data).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "research.correlateOut": {
+        "properties": {
+          "baseline": {
+            "description": "Baseline identifies the (agent_model, agent_harness) baseline group used for delta calculation, if any.",
+            "type": "string"
+          },
+          "benchmark": {
+            "description": "Benchmark is the benchmark filter applied, if any.",
+            "type": "string"
+          },
+          "experiment_group": {
+            "description": "ExperimentGroup is the experiment_group filter applied, if any.",
+            "type": "string"
+          },
+          "groups": {
+            "description": "Groups are the ranked (agent_model, agent_harness) cohorts, ordered by rank ascending.",
+            "items": {
+              "$ref": "#/components/schemas/research.AgentCorrelationGroup"
+            },
+            "type": "array"
+          },
+          "metric": {
+            "description": "Metric is the primary metric used for ranking and headline delta calculations.",
+            "type": "string"
+          },
+          "project": {
+            "description": "Project is the project filter applied, if any.",
+            "type": "string"
+          },
+          "study": {
+            "description": "Study is the study filter applied, if any.",
+            "type": "string"
+          },
+          "total_groups": {
+            "description": "TotalGroups is len(groups).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_runs": {
+            "description": "TotalRuns is the total number of canonical runs + experiments folded across all groups.",
             "format": "int64",
             "type": "integer"
           }
@@ -6022,6 +6515,13 @@
             "description": "Project is the project the batch was filed under — the SERVER's value, never the body's.",
             "type": "string"
           },
+          "resolved_ids": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "ResolvedIDs maps any requested experiment id that was deterministically disambiguated\nbecause another agent_model/agent_harness already owned that stable id in this project.",
+            "type": "object"
+          },
           "rolled_up": {
             "description": "RolledUp is false when the OLAP roll-up was skipped; the SQLite write still stands.",
             "type": "boolean"
@@ -6139,6 +6639,13 @@
             "description": "Recorded is how many NEW versions this call appended. Zero on a\nbyte-identical re-send, which is what makes a backfill replayable.",
             "format": "int64",
             "type": "integer"
+          },
+          "resolved_ids": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "ResolvedIDs maps any requested run id that was deterministically disambiguated\nbecause another agent_model/agent_harness already owned that stable id in this project.",
+            "type": "object"
           }
         },
         "type": "object"

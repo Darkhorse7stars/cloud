@@ -125,7 +125,7 @@ func (o booksOps) listBankTxns(ctx context.Context, in *bankLimitIn) (*bankTxnLi
 //
 // Example: {"sandbox": "false"}
 func (o booksOps) listUnreconciled(ctx context.Context, in *ledgerIn) (*unreconciledOut, error) {
-	st, err := o.ledger(ctx, in.Sandbox, "view unreconciled bank items")
+	st, err := o.ledgerEntity(ctx, in.Sandbox, in.Entity, "view unreconciled bank items")
 	if err != nil {
 		return nil, err
 	}

@@ -156,7 +156,7 @@ type inboxOut struct {
 //
 // Example: {"sandbox": "false"}
 func (o booksOps) listInbox(ctx context.Context, in *ledgerIn) (*inboxOut, error) {
-	st, err := o.ledger(ctx, in.Sandbox, "view the inbox")
+	st, err := o.ledgerEntity(ctx, in.Sandbox, in.Entity, "view the inbox")
 	if err != nil {
 		return nil, err
 	}

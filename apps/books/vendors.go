@@ -137,7 +137,7 @@ type vendorsOut struct {
 //
 // Example: {"sandbox": "false"}
 func (o booksOps) listVendors(ctx context.Context, in *ledgerIn) (*vendorsOut, error) {
-	st, err := o.ledger(ctx, in.Sandbox, "view vendors")
+	st, err := o.ledgerEntity(ctx, in.Sandbox, in.Entity, "view vendors")
 	if err != nil {
 		return nil, err
 	}

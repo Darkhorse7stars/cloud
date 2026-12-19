@@ -1,6 +1,6 @@
 {
-  "paths": 2312,
-  "operations": 3196,
+  "paths": 2322,
+  "operations": 3209,
   "products": {
     "account": 11,
     "ad": 7,
@@ -51,7 +51,7 @@
     "exec": 4,
     "experiment": 7,
     "explorer": 2,
-    "finance": 24,
+    "finance": 36,
     "flag": 12,
     "flow": 11,
     "form": 29,
@@ -99,7 +99,7 @@
     "reference": 6,
     "referral": 5,
     "registry": 6,
-    "research": 54,
+    "research": 55,
     "review": 9,
     "reward": 33,
     "s3": 15,

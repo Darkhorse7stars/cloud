@@ -46,7 +46,7 @@ type booksOp struct {
 	cmd          string // the generated CLI command, under service "books"
 }
 
-// typedBooksOps is every /v1/finance route declared as a typed op — the 21 that project.
+// typedBooksOps is every /v1/finance route declared as a typed op — the 33 that project.
 var typedBooksOps = []booksOp{
 	{http.MethodGet, "/v1/finance/accounts", "get_finance_accounts", "accounts-list"},
 	{http.MethodGet, "/v1/finance/gl", "get_finance_gl", "gl-get"},
@@ -63,12 +63,24 @@ var typedBooksOps = []booksOp{
 	{http.MethodGet, "/v1/finance/transactions", "get_finance_transactions", "transactions-list"},
 	{http.MethodGet, "/v1/finance/bank/transactions", "get_finance_bank_transactions", "bank-transactions-list"},
 	{http.MethodGet, "/v1/finance/bank/unreconciled", "get_finance_bank_unreconciled", "bank-unreconciled-get"},
+	{http.MethodGet, "/v1/finance/schedules", "get_finance_schedules", "schedules-list"},
+	{http.MethodGet, "/v1/finance/close", "get_finance_close", "close-get"},
+	{http.MethodGet, "/v1/finance/diligence", "get_finance_diligence", "diligence-get"},
+	{http.MethodGet, "/v1/finance/entities", "get_finance_entities", "entities-list"},
+	{http.MethodGet, "/v1/finance/consolidated", "get_finance_consolidated", "consolidated-get"},
 	{http.MethodPost, "/v1/finance/sync", "post_finance_sync", "sync-create"},
 	{http.MethodPost, "/v1/finance/ask", "post_finance_ask", "ask-create"},
 	{http.MethodPost, "/v1/finance/scan/book", "post_finance_scan_book", "scan-book-create"},
 	{http.MethodPost, "/v1/finance/vendors", "post_finance_vendors", "vendors-create"},
 	{http.MethodPost, "/v1/finance/rules", "post_finance_rules", "rules-create"},
 	{http.MethodPost, "/v1/finance/bank/sync", "post_finance_bank_sync", "bank-sync-create"},
+	{http.MethodPost, "/v1/finance/entries", "post_finance_entries", "entries-create"},
+	{http.MethodPost, "/v1/finance/schedules", "post_finance_schedules", "schedules-create"},
+	{http.MethodPost, "/v1/finance/schedules/run", "post_finance_schedules_run", "schedules-run-create"},
+	{http.MethodPost, "/v1/finance/close", "post_finance_close", "close-create"},
+	{http.MethodPost, "/v1/finance/import/quickbooks", "post_finance_import_quickbooks", "import-quickbooks-create"},
+	{http.MethodPost, "/v1/finance/import/gdrive", "post_finance_import_gdrive", "import-gdrive-create"},
+	{http.MethodPost, "/v1/finance/entities", "post_finance_entities", "entities-create"},
 }
 
 // untypedBooksRoutes is the EXEMPTION LEDGER: the three routes that are still raw
@@ -229,8 +241,8 @@ func TestTheUntypedBooksRoutesAreLiveButProjectNothing(t *testing.T) {
 		}
 
 		// Exhaustive and mutually exclusive: every /v1/finance route is in exactly one ledger.
-		if n := len(typedBooksOps) + len(untypedBooksRoutes); n != 24 {
-			t.Errorf("the two ledgers cover %d routes, the /v1/finance surface has 24 — a route was added without being declared in either", n)
+		if n := len(typedBooksOps) + len(untypedBooksRoutes); n != 36 {
+			t.Errorf("the two ledgers cover %d routes, the /v1/finance surface has 36 — a route was added without being declared in either", n)
 		}
 	})
 }

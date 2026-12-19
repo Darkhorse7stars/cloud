@@ -1119,30 +1119,45 @@ func handleViewFile(ctx context.Context, tx *sql.Tx, linkID, documentID string, 
 		return nil, err
 	}
 	ref["noDownload"] = r.allowDownload == 0
-	if r.enableWatermark != 0 {
-		ref["watermark"] = stampWords(email, linkID, time.Now())
-	}
-	if resp, err = jsonResp(http.StatusOK, ref); err != nil {
+	// The stamp names the day the session opened, so every read of it, whenever it comes,
+	// asks for the same copy: a reader across midnight is not handed a second file mid-way.
+	var opened int64
+	if err := tx.QueryRowContext(ctx, `SELECT viewed_at FROM view WHERE id = $1`, viewID).Scan(&opened); err != nil {
 		return nil, err
 	}
-	// A read is recorded when it first serves a byte of the document in this session,
-	// whatever range it asked for, so a viewer that fetches a PDF in ranges leaves
-	// one row for the document, not one per chunk, and a visitor who starts past
-	// byte 0 leaves the same row as one who starts at it.
+	if r.enableWatermark != 0 {
+		ref["watermark"] = stampWords(email, linkID, time.UnixMilli(opened))
+	}
+	// The read is recorded by what serves the bytes, once it knows it will, so a read the
+	// stream then refuses leaves no row saying it was served.
 	detail := "view"
 	if download {
 		detail = "download"
 	}
-	first, err := firstRead(ctx, tx, viewID, linkID, documentID, email, detail)
-	if err != nil {
-		return nil, err
+	ref["read"] = reading{ViewID: viewID, LinkID: linkID, DocumentID: documentID, Email: email, Detail: detail}
+	return jsonResp(http.StatusOK, ref)
+}
+
+// reading is what the stream needs to record a read it serves: which session, link and
+// document, who asked, and whether it was a view or a download.
+type reading struct {
+	ViewID     string `json:"viewId"`
+	LinkID     string `json:"linkId"`
+	DocumentID string `json:"documentId"`
+	Email      string `json:"email"`
+	Detail     string `json:"detail"`
+}
+
+// recordRead files the read at its first served byte in this session, whatever range it
+// asked for, so a viewer that fetches a PDF in ranges leaves one row for the document, not
+// one per chunk, and a visitor who starts past byte 0 leaves the same row as one who
+// starts at it.
+func recordRead(ctx context.Context, tx *sql.Tx, r reading) error {
+	first, err := firstRead(ctx, tx, r.ViewID, r.LinkID, r.DocumentID, r.Email, r.Detail)
+	if err != nil || !first {
+		return err
 	}
-	if first {
-		if err := record(ctx, tx, visitorEvent("view.file", email, linkID, documentID, detail)); err != nil {
-			return nil, err
-		}
-	}
-	return resp, nil
+	return record(ctx, tx, visitorEvent("view.file", r.Email, r.LinkID, r.DocumentID, r.Detail))
 }
 
 // ── analytics ─────────────────────────────────────────────────────────────────

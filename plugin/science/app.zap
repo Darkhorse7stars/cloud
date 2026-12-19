@@ -95,13 +95,17 @@ struct idRef {
 }
 
 struct operationFilter {
-    ProgramID   text @0
-    RunID       text @8
-    StudyID     text @16
-    BenchmarkID text @24
-    CandidateID text @32
-    Kind        text @40
-    Status      text @48
+    ProgramID       text @0
+    RunID           text @8
+    StudyID         text @16
+    BenchmarkID     text @24
+    CandidateID     text @32
+    AgentModel      text @40
+    AgentHarness    text @48
+    MCPClient       text @56
+    ExperimentGroup text @64
+    Kind            text @72
+    Status          text @80
 }
 
 struct operationIn {
