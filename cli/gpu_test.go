@@ -428,6 +428,7 @@ func TestBusyClaimDeferralReleaseAndLeaseLapse(t *testing.T) {
 	tJob := &claimedActivity{Input: json.RawMessage(`{"name":"tick-2026-11-22"}`)}
 	tJob.Execution.WorkflowId, tJob.Execution.RunId = "wf-tick", "wf-tick"
 	tJob.Type.Name = researchTickCap
+	tJob = ownJob(tJob)
 	nextTargetedJob = tJob
 	if err := w.claimAndRun(context.Background(), io.Discard); err != nil {
 		t.Fatalf("targeted defer via release: %v", err)
@@ -444,6 +445,7 @@ func TestBusyClaimDeferralReleaseAndLeaseLapse(t *testing.T) {
 	tJob2 := &claimedActivity{Input: json.RawMessage(`{"name":"tick-legacy"}`)}
 	tJob2.Execution.WorkflowId, tJob2.Execution.RunId = "wf-legacy", "wf-legacy"
 	tJob2.Type.Name = researchTickCap
+	tJob2 = ownJob(tJob2)
 	nextTargetedJob = tJob2
 	if err := w.claimAndRun(context.Background(), io.Discard); err != nil {
 		t.Fatalf("legacy 404 release fallback: %v", err)
@@ -457,6 +459,7 @@ func TestBusyClaimDeferralReleaseAndLeaseLapse(t *testing.T) {
 	allowJob := &claimedActivity{Input: json.RawMessage(`{"allow_when_busy":true}`)}
 	allowJob.Execution.WorkflowId, allowJob.Execution.RunId = "wf-allow", "wf-allow"
 	allowJob.Type.Name = hanzodRunCap
+	allowJob = ownJob(allowJob)
 	nextTargetedJob = allowJob
 	if err := w.claimAndRun(context.Background(), io.Discard); err != nil {
 		t.Fatalf("allow_when_busy run: %v", err)
@@ -470,6 +473,7 @@ func TestBusyClaimDeferralReleaseAndLeaseLapse(t *testing.T) {
 	mismatchJob := &claimedActivity{Input: json.RawMessage(`{"allowWhenBusy":true,"required_backend":"metal"}`)}
 	mismatchJob.Execution.WorkflowId, mismatchJob.Execution.RunId = "wf-metal", "wf-metal"
 	mismatchJob.Type.Name = hanzodRunCap
+	mismatchJob = ownJob(mismatchJob)
 	nextTargetedJob = mismatchJob
 	if err := w.claimAndRun(context.Background(), io.Discard); err != nil {
 		t.Fatalf("backend mismatch defer: %v", err)

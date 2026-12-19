@@ -7,6 +7,7 @@ package cli
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net"
@@ -52,9 +53,25 @@ func echoJob(id string) *claimedActivity {
 	return a
 }
 
+// testOwner is who the test worker's token names, and so whose jobs it runs.
+const testOwner = "u-owner"
+
+// testJWT is an unsigned token naming sub: the worker reads its owner off the claims
+// and the stub cloud accepts any bearer.
+func testJWT(sub string) string {
+	enc := base64.RawURLEncoding.EncodeToString
+	return enc([]byte(`{"alg":"none"}`)) + "." + enc([]byte(`{"sub":"`+sub+`"}`)) + "."
+}
+
+// ownJob is job as cloud's gate answers a claim of one its owner sent.
+func ownJob(a *claimedActivity) *claimedActivity {
+	a.Vouched.Submitter = testOwner
+	return a
+}
+
 func testWorker(t *testing.T, url string) *worker {
 	t.Helper()
-	t.Setenv("HANZO_TOKEN", "test-token") // ensureToken honors this; no `hanzo login`
+	t.Setenv("HANZO_TOKEN", testJWT(testOwner)) // ensureToken honors this; no `hanzo login`
 	return &worker{
 		env:         &Env{CloudURL: url},
 		http:        &http.Client{Timeout: 5 * time.Second},
@@ -198,7 +215,7 @@ func TestDecliningARenderReturnsItInsteadOfFailingIt(t *testing.T) {
 				a := &claimedActivity{Input: json.RawMessage(`{}`)}
 				a.Execution.WorkflowId, a.Execution.RunId = "wf1", "wf1"
 				a.Type.Name = studioCap // a RENDER, on a node whose studio is down
-				_ = json.NewEncoder(w).Encode(a)
+				_ = json.NewEncoder(w).Encode(ownJob(a))
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)
@@ -251,7 +268,7 @@ func TestTerminalReportsHitCorrectActivityPath(t *testing.T) {
 			case 1:
 				j := echoJob("wf2")
 				j.Type.Name = "nope" // no handler → fail
-				_ = json.NewEncoder(w).Encode(j)
+				_ = json.NewEncoder(w).Encode(ownJob(j))
 			default:
 				w.WriteHeader(http.StatusNoContent)
 			}

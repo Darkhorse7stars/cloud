@@ -31,7 +31,9 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -98,7 +100,7 @@ const (
 	// land in the org's gallery (orgs/{org}/output → S3 mirror). The render runs on
 	// the LOCAL studio; the deliverable is uploaded to the org's cloud studio,
 	// authorized by the user's IAM token — no S3/rclone credentials on the box.
-	// Overridable per-job (input.uploadUrl) or per-box (HANZO_STUDIO_UPLOAD_URL).
+	// Overridable per-box (HANZO_STUDIO_UPLOAD_URL), never per-job.
 	defaultStudioUploadURL = "https://studio.hanzo.ai"
 	// defaultEngineURL is where --serve-engine probes hanzo-engine on THIS node.
 	// hanzo-engine binds its OpenAI + Anthropic HTTP API on 0.0.0.0:1234 by default.
@@ -141,8 +143,7 @@ type worker struct {
 	handlers    map[string]jobHandler
 
 	// studioUploadURL is the org studio base that receives finished render outputs
-	// (POST /upload/output). Falls back to defaultStudioUploadURL; a job may override
-	// it via input.uploadUrl.
+	// (POST /upload/output). Falls back to defaultStudioUploadURL; a job cannot override it.
 	studioUploadURL string
 
 	// policy is this machine's sharing policy (nil = permissive). Advertised in the
@@ -261,6 +262,11 @@ type SharePolicy struct {
 	AllowedJobTypes []string `json:"allowedJobTypes,omitempty"` // e.g. ["studio.render"] (empty = any this worker handles)
 	AllowedModels   []string `json:"allowedModels,omitempty"`   // model ids allowed (empty = any)
 	MaxConcurrent   int      `json:"maxConcurrent,omitempty"`   // 0 = unbounded (the worker is serial today)
+	// AcceptOthers lets this machine run jobs its owner did not send: an org admin's job
+	// for the fleet, on a machine the org owns. Off, it runs only what its owner sent
+	// (and an echo), whatever the lane hands it. A machine that belongs to a person is
+	// not opted in by anyone but that person.
+	AcceptOthers bool `json:"acceptOthers,omitempty"`
 }
 
 // loadSharePolicy reads the machine's sharing policy from HANZO_GPU_POLICY (inline
@@ -285,6 +291,40 @@ func loadSharePolicy() (*SharePolicy, error) {
 		return nil, fmt.Errorf("parse share policy: %w", err)
 	}
 	return &p, nil
+}
+
+// owner is the subject of the IAM token this worker runs under: who a job must be from
+// for the machine to run it unasked. It is empty when the token cannot be read.
+func (w *worker) owner(ctx context.Context) string {
+	tok, err := w.env.ensureToken(ctx)
+	if err != nil {
+		return ""
+	}
+	claims, err := decodeJWTClaims(tok)
+	if err != nil {
+		return ""
+	}
+	return claimString(claims, "sub")
+}
+
+// foreign is the reason this machine does not run a job, or "" when it does. A job it
+// takes runs here under its owner's identity and token, so it must come from a sender
+// cloud vouched for in the claim, and from the owner unless the policy opts the machine
+// in to running others'. An echo runs nothing the sender wrote and runs for anyone.
+func (w *worker) foreign(ctx context.Context, act claimedActivity) string {
+	if act.Type.Name == "echo" {
+		return ""
+	}
+	sent := act.Vouched.Submitter
+	switch {
+	case sent == "":
+		return "sender_not_vouched"
+	case w.policy != nil && w.policy.AcceptOthers:
+		return ""
+	case sent == w.owner(ctx) && sent != "":
+		return ""
+	}
+	return "foreign_submitter"
 }
 
 // reject returns a non-empty reason when this machine's policy forbids running the
@@ -1800,12 +1840,11 @@ func parseScheduleHints(input json.RawMessage) jobScheduleHints {
 // prefers `POST .../release` (`delaySeconds: 10`), and on pre-release servers
 // (404/400) returns nil without calling `/fail` so the short claim lease lapses
 // and hanzoai/tasks retries automatically once the node is idle.
-func (w *worker) deferClaimedJob(ctx context.Context, out io.Writer, wf, run, reason string) error {
-	code, err := w.call(ctx, http.MethodPost, w.actPath(wf, run, "release"), map[string]any{
+func (w *worker) deferClaimedJob(ctx context.Context, out io.Writer, act claimedActivity, reason string) error {
+	code, err := w.report(ctx, act, "release", map[string]any{
 		"reason":       reason,
-		"identity":     w.identity,
 		"delaySeconds": releaseRetryDelaySecs,
-	}, nil)
+	})
 	if err == nil {
 		fmt.Fprintf(out, "  → deferred (%s) — released back to queue (retry in %ds)\n", reason, releaseRetryDelaySecs)
 		return nil
@@ -1913,26 +1952,33 @@ func (w *worker) claimAndRun(ctx context.Context, out io.Writer) error {
 			return nil // both lanes empty — nothing to do
 		}
 	}
-	wf, run := act.Execution.WorkflowId, act.Execution.RunId
+	wf := act.Execution.WorkflowId
 	fmt.Fprintf(out, "claimed job %s (type %s)\n", wf, act.Type.Name)
+
+	// A job runs here under this machine's owner's identity and token, so it runs for
+	// whoever sent it only if its owner said so. The sender is the one cloud's gate
+	// vouched for in the claim's answer; a job with none is nobody's.
+	if reason := w.foreign(ctx, act); reason != "" {
+		return w.deferClaimedJob(ctx, out, act, reason)
+	}
 
 	hints := parseScheduleHints(act.Input)
 	if hints.RequiredBackend != "" && !w.supportsBackend(hints.RequiredBackend) {
-		return w.deferClaimedJob(ctx, out, wf, run, "required_backend_mismatch:"+hints.RequiredBackend)
+		return w.deferClaimedJob(ctx, out, act, "required_backend_mismatch:"+hints.RequiredBackend)
 	}
 	if !ignoreBusy && hints.WhenIdleOnly {
 		if !busy {
 			busy, busyReason = w.isNodeBusy(ctx)
 		}
 		if busy {
-			return w.deferClaimedJob(ctx, out, wf, run, cmp.Or(busyReason, "node_busy"))
+			return w.deferClaimedJob(ctx, out, act, cmp.Or(busyReason, "node_busy"))
 		}
 	}
 
 	// Sharing policy: decline (fail back) a job this machine isn't allowed to run,
 	// so an eligible worker can take it. Enforced once, here, at claim.
 	if reason := w.policy.reject(act.Type.Name, act.Input); reason != "" {
-		_, _ = w.call(ctx, http.MethodPost, w.actPath(wf, run, "fail"), map[string]any{"cause": "share policy: " + reason, "identity": w.identity}, nil)
+		_, _ = w.report(ctx, act, "fail", map[string]any{"cause": "share policy: " + reason})
 		fmt.Fprintf(out, "  → declined (share policy: %s)\n", reason)
 		return nil
 	}
@@ -1956,7 +2002,7 @@ func (w *worker) claimAndRun(ctx context.Context, out io.Writer) error {
 	h, ok := w.handlers[act.Type.Name]
 	if !ok {
 		cause := fmt.Sprintf("no handler for job type %q", act.Type.Name)
-		_, _ = w.call(ctx, http.MethodPost, w.actPath(wf, run, "fail"), map[string]any{"cause": cause, "identity": w.identity}, nil)
+		_, _ = w.report(ctx, act, "fail", map[string]any{"cause": cause})
 		fmt.Fprintf(out, "  → failed: %s\n", cause)
 		return nil
 	}
@@ -1975,8 +2021,7 @@ func (w *worker) claimAndRun(ctx context.Context, out io.Writer) error {
 			case <-hbCtx.Done():
 				return
 			case <-leaseTicker.C:
-				_, _ = w.call(ctx, http.MethodPost, w.actPath(wf, run, "heartbeat"),
-					map[string]any{"identity": w.identity}, nil)
+				_, _ = w.report(ctx, act, "heartbeat", nil)
 			case <-presenceTicker.C:
 				_ = w.heartbeat(ctx) // fleet presence — stays online through the job
 				w.reportSample(ctx)  // live util during the job (the board's hottest point)
@@ -1986,12 +2031,12 @@ func (w *worker) claimAndRun(ctx context.Context, out io.Writer) error {
 	result, herr := h(ctx, act.Input)
 	stopHB()
 	if herr != nil {
-		_, _ = w.call(ctx, http.MethodPost, w.actPath(wf, run, "fail"), map[string]any{"cause": herr.Error(), "identity": w.identity}, nil)
+		_, _ = w.report(ctx, act, "fail", map[string]any{"cause": herr.Error()})
 		fmt.Fprintf(out, "  → failed: %v\n", herr)
 		signalWake(w.wakeCh) // execution slot freed — check immediately for queued work
 		return nil
 	}
-	if _, err := w.call(ctx, http.MethodPost, w.actPath(wf, run, "complete"), map[string]any{"result": result, "identity": w.identity}, nil); err != nil {
+	if _, err := w.report(ctx, act, "complete", map[string]any{"result": result}); err != nil {
 		signalWake(w.wakeCh)
 		return fmt.Errorf("complete %s: %w", wf, err)
 	}
@@ -2002,6 +2047,17 @@ func (w *worker) claimAndRun(ctx context.Context, out io.Writer) error {
 
 func (w *worker) actPath(wf, run, verb string) string {
 	return fmt.Sprintf("%s/namespaces/%s/activities/%s/%s/%s", engineAPI, w.jobsNS, wf, run, verb)
+}
+
+// report is one verb on a job this worker claimed: complete, fail, release or
+// heartbeat. It carries the lease the claim was handed, without which the job is not
+// this worker's to report on.
+func (w *worker) report(ctx context.Context, act claimedActivity, verb string, body map[string]any) (int, error) {
+	b := map[string]any{"identity": w.identity, "leaseToken": act.LeaseToken}
+	for k, v := range body {
+		b[k] = v
+	}
+	return w.call(ctx, http.MethodPost, w.actPath(act.Execution.WorkflowId, act.Execution.RunId, verb), b, nil)
 }
 
 type claimedActivity struct {
@@ -2015,6 +2071,15 @@ type claimedActivity struct {
 	Input     json.RawMessage `json:"input"`
 	TaskQueue string          `json:"taskQueue"`
 	Status    string          `json:"status"`
+	// LeaseToken is the lease this claim holds: every report on the job carries it, and
+	// cloud answers a report that does not with a refusal.
+	LeaseToken string `json:"leaseToken"`
+	// Vouched is the sender cloud's gate checked the job's seal for. It is a field of the
+	// answer and not of the job's input, so nothing a client sends can write it: a job's
+	// own `_submitter` is only a field of what the sender wrote.
+	Vouched struct {
+		Submitter string `json:"submitter"`
+	} `json:"vouched"`
 }
 
 // ---------------------------------------------------------------------------
@@ -2890,13 +2955,13 @@ func authLocal(req *http.Request) {
 // authorized by the user's IAM token — so the render lands in orgs/{org}/output
 // (S3-mirrored to the gallery) with no S3/rclone credentials ever on this box.
 // The payload is the ComfyUI prompt graph (input.prompt) — the same body
-// studio.hanzo.ai submits; input.uploadUrl (optional) overrides the gallery target.
+// studio.hanzo.ai submits. The gallery it uploads to is this machine's configured
+// studio and never one the job names: the upload carries the owner's IAM token.
 func (w *worker) studioRenderHandler(ctx context.Context, input json.RawMessage) (any, error) {
 	var req struct {
-		Prompt    json.RawMessage `json:"prompt"`
-		UploadURL string          `json:"uploadUrl"`
-		Org       string          `json:"org"`
-		Inputs    []inputImage    `json:"inputs"`
+		Prompt json.RawMessage `json:"prompt"`
+		Org    string          `json:"org"`
+		Inputs []inputImage    `json:"inputs"`
 	}
 	if err := json.Unmarshal(input, &req); err != nil || len(req.Prompt) == 0 {
 		return nil, fmt.Errorf("studio.render: input needs a `prompt` graph")
@@ -2964,7 +3029,7 @@ func (w *worker) studioRenderHandler(ctx context.Context, input json.RawMessage)
 				return nil, fmt.Errorf("studio.render: prompt %s failed in the studio: %s", pr.PromptID, why)
 			}
 			outputs := collectOutputs(entry)
-			gallery, uerr := w.uploadOutputs(ctx, outputs, req.UploadURL, req.Org)
+			gallery, uerr := w.uploadOutputs(ctx, outputs, req.Org)
 			if uerr != nil {
 				return nil, fmt.Errorf("studio.render: prompt %s rendered but gallery upload failed: %w", pr.PromptID, uerr)
 			}
@@ -2985,8 +3050,9 @@ func (w *worker) studioRenderHandler(ctx context.Context, input json.RawMessage)
 // org is the job's active org (from the browser's org switcher); it is forwarded as
 // the studio_active_org cookie so a worker whose token home-org differs from the
 // active org still lands the output in the right gallery. Returns the stored gallery
-// paths. base is resolved from (in order) the per-job uploadUrl, then w.studioUploadURL.
-func (w *worker) uploadOutputs(ctx context.Context, outputs []string, uploadURL, org string) ([]string, error) {
+// paths. The base is w.studioUploadURL, this machine's own configuration: a job does not
+// get to name where the owner's token is sent.
+func (w *worker) uploadOutputs(ctx context.Context, outputs []string, org string) ([]string, error) {
 	if len(outputs) == 0 {
 		return nil, nil
 	}
@@ -2994,7 +3060,7 @@ func (w *worker) uploadOutputs(ctx context.Context, outputs []string, uploadURL,
 	if err != nil {
 		return nil, err
 	}
-	base := strings.TrimRight(cmp.Or(uploadURL, w.studioUploadURL), "/")
+	base := strings.TrimRight(w.studioUploadURL, "/")
 	if base == "" {
 		return nil, fmt.Errorf("no studio upload URL configured")
 	}
@@ -3217,27 +3283,25 @@ type inputImage struct {
 	URL string `json:"url"`
 }
 
-// fetchInput pulls one input's bytes from the coordinator that dispatched this job.
+// fetchInput pulls one input's bytes from the URL a job names, with no credential.
 //
 // It exists because inlining has a ceiling and photographs do not. The tasks API
 // takes a 4MB body, so a 4K source could never ride inside the job — its dispatch was
-// refused, the refusal was reported as "GPU render worker is momentarily unavailable",
-// and the render waited on a fleet that was never the problem. Fetching has no such
-// ceiling, and the coordinator already serves the file it staged.
+// refused, reported as "GPU render worker is momentarily unavailable", and the render
+// waited on a fleet that was never the problem. Fetching has no such ceiling.
 //
-// Authorized with this worker's own credentials, exactly as uploadOutputs is: the
-// worker is a member of the org whose work it claims, and the coordinator resolves
-// the org from the token rather than from anything the job says.
-func (w *worker) fetchInput(ctx context.Context, cl *http.Client, url string) ([]byte, error) {
-	tok, err := w.env.ensureToken(ctx)
+// The address is the sender's, so the request carries nothing of this worker's: no
+// bearer and no cookie. A source that needs a credential is served from a URL that
+// carries its own (a presigned one). It is https, and cl is the client that refuses
+// addresses on this machine's own network (see fetcher).
+func (w *worker) fetchInput(ctx context.Context, cl *http.Client, rawURL string) ([]byte, error) {
+	if u, err := url.Parse(rawURL); err != nil || u.Scheme != "https" || u.Host == "" {
+		return nil, fmt.Errorf("an input is fetched over https")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+tok)
 	resp, err := cl.Do(req)
 	if err != nil {
 		return nil, err
@@ -3258,6 +3322,44 @@ func (w *worker) fetchInput(ctx context.Context, cl *http.Client, url string) ([
 	return data, nil
 }
 
+// fetcher is the client an input is fetched with: it follows a few redirects, each over
+// https, and refuses to connect to an address that is this machine's own or on its
+// network (loopback, private, link-local), checked where the connection is made so a
+// name that resolves there is refused as an address that is.
+func fetcher() *http.Client {
+	return &http.Client{
+		Timeout: 10 * time.Minute,
+		Transport: &http.Transport{
+			Proxy:       nil,
+			DialContext: (&net.Dialer{Timeout: 15 * time.Second, Control: refuseLocal}).DialContext,
+		},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 3 || req.URL.Scheme != "https" {
+				return fmt.Errorf("an input redirects only to https, at most three times")
+			}
+			return nil
+		},
+	}
+}
+
+// refuseLocal is a dial Control that refuses any address a sender's URL must not reach.
+func refuseLocal(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return err
+	}
+	ip = ip.Unmap()
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsMulticast() || ip.IsUnspecified() || !ip.IsValid() {
+		return fmt.Errorf("an input is not fetched from %s: it is on this machine's own network", ip)
+	}
+	return nil
+}
+
 // materializeInputs writes each shipped input into the LOCAL studio's input dir by
 // POSTing it to the studio's own /upload/image (loopback, auth-bypassed). This is
 // how an uploaded photo — which lives in orgs/{org}/input on the dispatching pod,
@@ -3273,7 +3375,7 @@ func (w *worker) materializeInputs(ctx context.Context, cl *http.Client, inputs 
 			if data, err = base64.StdEncoding.DecodeString(in.Data); err != nil {
 				return fmt.Errorf("decode input %q: %w", in.Name, err)
 			}
-		} else if data, err = w.fetchInput(ctx, cl, in.URL); err != nil {
+		} else if data, err = w.fetchInput(ctx, fetcher(), in.URL); err != nil {
 			return fmt.Errorf("fetch input %q: %w", in.Name, err)
 		}
 		var buf bytes.Buffer
