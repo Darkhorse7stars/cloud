@@ -445,6 +445,9 @@ func publishToStream(ctx context.Context, facts []fact) error {
 	if len(facts) == 0 {
 		return nil
 	}
+	if ls := getLocalStore(); ls != nil {
+		return ls.insert(ctx, facts)
+	}
 	ctx, cancel := context.WithTimeout(ctx, publishTimeout)
 	defer cancel()
 

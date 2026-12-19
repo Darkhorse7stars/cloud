@@ -164,3 +164,22 @@ func setenvDefault(key, val string) {
 		_ = os.Setenv(key, val)
 	}
 }
+
+// localRuntimeHandler serves o11y health/liveness probes locally when neither
+// O11Y_DATASTORE_DSN nor O11Y_UPSTREAM is configured in a non-production run,
+// and fails telemetry query endpoints with an explicit message naming the env
+// vars required instead of proxying to an unreachable cluster DNS address.
+func localRuntimeHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/o11y/health", "/v1/o11y/healthz", "/v1/o11y/readyz", "/v1/o11y/livez":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"service":"o11y","status":"ok","mode":"embedded","store":"sqlite"}`))
+		default:
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"detail":"o11y telemetry queries require O11Y_DATASTORE_DSN (in-process) or O11Y_UPSTREAM (remote runtime)","status":503,"title":"Service Unavailable","type":"about:blank"}`))
+		}
+	})
+}

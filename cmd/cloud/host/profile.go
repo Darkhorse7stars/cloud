@@ -6,6 +6,8 @@ import (
 	"cmp"
 	"fmt"
 	"net/http"
+	"net"
+	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -13,6 +15,8 @@ import (
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/manifest/profile"
 	"hanzo.ai/cloud/openapi"
+	"hanzo.ai/cloud/sdk/env"
+	cloud "hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/object"
 	"zap-proto.io/zip"
 )
@@ -38,6 +42,46 @@ func getDefaultProfile() profile.Profile {
 
 func selectApps(catalog []manifest.App, p profile.Profile, spec string) ([]manifest.App, error) {
 	return profile.Resolve(catalog, p, spec)
+}
+
+// applyCoreEmbeddedDefaults sets embedded single-box defaults for the Core
+// profile in non-production environments, only when each knob is unset and no
+// cluster backend env is configured. Production/mainnet and cluster configs
+// are never modified.
+func applyCoreEmbeddedDefaults(p profile.Profile, selected []manifest.App, listenAddr string) {
+	if p != profile.Core || object.Production() {
+		return
+	}
+	setDefault := func(k, v string) {
+		if _, set := os.LookupEnv(k); !set {
+			_ = os.Setenv(k, v)
+		}
+	}
+	hasSQL := env.Or("CLOUD_SQL_DSN", "") != ""
+	if !hasSQL && !cloud.IAMStoreShared(env.Or(cloud.IAMStoreEnv, "")) {
+		setDefault("IAM_DEV_BOOTSTRAP", "1")
+	}
+	if env.Or("CLOUD_OIDC_DISCOVERY", "") == "" && env.Or("CLOUD_IAM_ISSUER", "") == "" && env.Or("IAM_ISSUER", "") == "" && listenAddr != "" {
+		if host, port, err := net.SplitHostPort(listenAddr); err == nil && port != "" {
+			if host == "" || host == "0.0.0.0" || host == "::" {
+				host = "127.0.0.1"
+			}
+			setDefault("CLOUD_OIDC_DISCOVERY", "http://"+net.JoinHostPort(host, port)+"/.well-known/openid-configuration")
+		}
+	}
+	setDefault("CLOUD_BASE_EMBED", "1")
+	if env.Or(object.ConfigEnv, "") == "" {
+		setDefault(object.LocalEnv, "local")
+	}
+	if env.Or("DATASTORE_ADDR", "") == "" && env.Or("CLOUD_PUBSUB_URL", "") == "" {
+		setDefault("CLOUD_EVENT_STORE", "local")
+	}
+	if !hasSQL {
+		setDefault("CLOUD_TASK_STORE", "local")
+	}
+	if !hasApp(selected, "admin") && !hasApp(selected, "audit") {
+		setDefault("CLOUD_AUDIT_LOCAL", "1")
+	}
 }
 
 func hasApp(apps []manifest.App, name string) bool {

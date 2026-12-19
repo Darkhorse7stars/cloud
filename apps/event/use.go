@@ -57,6 +57,18 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 // build carries no per-subsystem state — analytics reads the shared warehouse. It
 // records the informative mount line and brings up the event sink.
 func build(b cloud.Base) (state, error) {
+	if localEventEnabled() {
+		if err := startLocalStore(context.Background()); err != nil {
+			return state{}, err
+		}
+		b.Log.Info("analytics surface", "warehouse", "sqlite", "bus", "in-process", "brand", b.Brand)
+		WatchClouds(b.Log)
+		exposeCapture()
+		exposeEconomic()
+		exposeMove()
+		bindSourcemaps(cloud.S3(b.Log))
+		return state{}, nil
+	}
 	b.Log.Info("analytics surface", "warehouse", "hanzo", "brand", b.Brand)
 	// Dial the warehouse now, so the first request after a mount finds it
 	// connecting rather than being the call that starts it.
@@ -119,6 +131,7 @@ func stopSink() {
 func Shutdown(context.Context) error {
 	stopWatchClouds()
 	stopSink()
+	stopLocalStore()
 	closeBus()
 	// The replay endpoint's Kafka client (replay.go) is the subsystem's OTHER
 	// outbound connection, and it is released here for the same reason the bus is:
@@ -468,6 +481,23 @@ func (o readOps) overview(ctx context.Context, in *lensQuery) (*Overview, error)
 	if err != nil {
 		return nil, err
 	}
+	if ls := getLocalStore(); ls != nil {
+		web, comm, err := ls.overviewCounts(ctx, org, start, end)
+		if err != nil {
+			return nil, zip.Errorf(http.StatusInternalServerError, "analytics local overview: %v", err)
+		}
+		return &Overview{
+			Range:        rangeLabel,
+			Start:        start.UTC().Format(time.RFC3339),
+			End:          end.UTC().Format(time.RFC3339),
+			Interval:     interval,
+			Scope:        Scope{Org: org},
+			LLM:          LLMOverview{Available: true, Source: "sqlite:event_fact"},
+			Web:          web,
+			Commerce:     comm,
+			Impersonated: string(who),
+		}, nil
+	}
 	if err := requireDatastore(ctx); err != nil {
 		return nil, err
 	}
@@ -795,6 +825,21 @@ func (r *healthReport) StatusCode() int {
 func (o readOps) health(ctx context.Context, _ *cloud.Unit) (*healthReport, error) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
+
+	if getLocalStore() != nil {
+		return &healthReport{
+			Service:   "event",
+			Status:    "ok",
+			Datastore: true,
+			Warehouse: "sqlite",
+			Plane:     healthPlane{Bus: "in-process", Stream: EventStream, Ready: true},
+			Lenses: &healthLenses{
+				LLM:    healthLens{Table: llmTable, Available: false},
+				Events: healthLens{Table: "event_fact", Available: true},
+			},
+			Lost: lossReport(),
+		}, nil
+	}
 
 	connected := datastore.Ready()
 	res := &healthReport{Service: "event", Status: "ok", Datastore: connected, Warehouse: "hanzo",

@@ -577,6 +577,9 @@ func unix(s string) int64 {
 // The forge half is the FORGE's answer for your own account, so two people in
 // one org can legitimately see different boards.
 func (o ops) forgeProjects(ctx context.Context, _ *cloud.Unit) (*boardList, error) {
+	if localTaskEnabled() {
+		return o.localListProjects(ctx)
+	}
 	return onForge(o, ctx, reads, func(ctx context.Context, cl *forge.Client, owner string) (*boardList, error) {
 		// The board list is assembled from ISSUES, not from the org's repository
 		// inventory. Both can answer "which boards are there", but on this forge
@@ -635,6 +638,9 @@ func (o ops) forgeProjects(ctx context.Context, _ *cloud.Unit) (*boardList, erro
 // 404 when your org has no repository under that key, or when your own forge
 // account cannot see it.
 func (o ops) forgeProject(ctx context.Context, in *projectRef) (*boardView, error) {
+	if localTaskEnabled() {
+		return o.localGetProject(ctx, in)
+	}
 	return onForge(o, ctx, reads, func(ctx context.Context, cl *forge.Client, owner string) (*boardView, error) {
 		// ONE repository, read directly. Scanning the org's inventory to find a
 		// board whose name we already have is what made this page cost twenty
@@ -682,6 +688,9 @@ func (o ops) forgeProject(ctx context.Context, in *projectRef) (*boardView, erro
 // same object seen twice: relabelling in either moves the card in both. A closed
 // issue reads as done whatever its labels say.
 func (o ops) forgeIssues(ctx context.Context, in *issueQuery) (*issueList, error) {
+	if localTaskEnabled() && strings.TrimSpace(in.WorkflowID) == "" && strings.TrimSpace(in.OpportunityID) == "" {
+		return o.localListIssues(ctx, in)
+	}
 	// Durable workflow stage checkpoint query: rebuilds checkpoints strictly
 	// from the org's durable SQLite/PostgreSQL store across restarts, even when
 	// no git forge namespace is configured for the org.
@@ -828,6 +837,9 @@ func (o ops) forgeIssues(ctx context.Context, in *issueQuery) (*issueList, error
 func (o ops) forgeIssue(ctx context.Context, in *issueRef) (*issueView, error) {
 	if in.Num <= 0 {
 		return nil, zip.ErrBadRequest("bad issue number")
+	}
+	if localTaskEnabled() {
+		return o.localGetIssue(ctx, in)
 	}
 	v, err := onForge(o, ctx, reads, func(ctx context.Context, cl *forge.Client, org string) (*issueView, error) {
 		iamOrg, _ := principal.Acting(ctx)
@@ -1053,6 +1065,9 @@ func (o ops) forgeCreateIssue(ctx context.Context, in *newIssue) (*issueView, er
 		}
 		return o.createDurableCheckpoint(ctx, in, headerIdem)
 	}
+	if localTaskEnabled() {
+		return o.localCreateIssue(ctx, in)
+	}
 	return onForge(o, ctx, changes, func(ctx context.Context, cl *forge.Client, org string) (*issueView, error) {
 		// THE TITLE IS REQUIRED HERE, AND ONLY HERE. A blank or whitespace title
 		// is refused with 400 before the forge hears of it
@@ -1250,6 +1265,9 @@ type issueEdit struct {
 //
 // Assigning it to `agent` hands it to the coding agent: see `assignee`.
 func (o ops) forgePatchIssue(ctx context.Context, in *issueEdit) (*issueView, error) {
+	if localTaskEnabled() {
+		return o.localPatchIssue(ctx, in)
+	}
 	return onForge(o, ctx, changes, func(ctx context.Context, cl *forge.Client, org string) (*issueView, error) {
 		if in.Num <= 0 {
 			return nil, zip.ErrBadRequest("bad issue number")

@@ -240,7 +240,12 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	// route" and "not this service's job" is the whole point.
 	g.Get("/projects", o.forgeProjects)
 	g.Get("/projects/:key", o.forgeProject)
-	g.Raw(http.MethodPost, "/projects", projectLifecycle)
+	g.Raw(http.MethodPost, "/projects", func(c *zip.Ctx) error {
+		if localTaskEnabled() {
+			return o.localCreateProject(c)
+		}
+		return projectLifecycle(c)
+	})
 	g.Raw(http.MethodPatch, "/projects/:key", projectLifecycle)
 	g.Raw(http.MethodDelete, "/projects/:key", projectLifecycle)
 

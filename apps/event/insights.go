@@ -210,6 +210,13 @@ func (o readOps) insightsEvents(ctx context.Context, in *recentQuery) (*eventLis
 	if err != nil {
 		return nil, err
 	}
+	if ls := getLocalStore(); ls != nil {
+		out, err := ls.recentEvents(ctx, org, limitQuery{Limit: in.Limit}.rows())
+		if err != nil {
+			return nil, zip.Errorf(http.StatusInternalServerError, "analytics local events: %v", err)
+		}
+		return &eventList{Data: out}, nil
+	}
 	where, args := scope(org, signalAct)
 	rows, err := datastore.Query(ctx, `
 		SELECT id, time, name, kind, distinct_id, session_id,
@@ -311,6 +318,19 @@ func (o readOps) insightsLivez(_ context.Context, _ *cloud.Unit) (*insightsStatu
 func (o readOps) insightsHealth(ctx context.Context, in *insightsHealthQuery) (*insightsStatus, error) {
 	if in != nil && strings.EqualFold(strings.TrimSpace(in.Mode), "live") {
 		return o.insightsLivez(ctx, nil)
+	}
+	if getLocalStore() != nil {
+		zero := 0.0
+		return &insightsStatus{
+			OK:         true,
+			Live:       true,
+			Ready:      true,
+			Fresh:      true,
+			Status:     "ok",
+			Engine:     "sqlite",
+			Surface:    "/v1/event/insights",
+			LagSeconds: &zero,
+		}, nil
 	}
 
 	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)

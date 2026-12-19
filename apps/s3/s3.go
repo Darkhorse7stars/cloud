@@ -60,6 +60,7 @@ type storeSlot struct {
 
 type state struct {
 	admin  s3driver.Admin
+	local  object.Store
 	stores *storeSlot
 	lab    *labStore
 }
@@ -75,7 +76,13 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	if err != nil {
 		return err
 	}
-	s := &cloud.Service[state]{Base: cloud.NewBase(deps, "s3"), State: state{admin: s3driver.New(), stores: &storeSlot{}, lab: lab}}
+	admin := s3driver.New()
+	s := &cloud.Service[state]{Base: cloud.NewBase(deps, "s3"), State: state{
+		admin:  admin,
+		local:  localObjectStore(admin.Configured()),
+		stores: &storeSlot{},
+		lab:    lab,
+	}}
 
 	// Register the FULL surface unconditionally — even when S3 is unconfigured.
 	// admit fails each operation closed with 503 (s.State.admin.Configured() is
@@ -172,8 +179,12 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		zip.WithOperationID(client.S3ShareLinks),
 		zip.WithSummary("Sign inline read links for objects in a bucket of the caller's org"))
 
-	if !s.State.admin.Configured() {
-		s.Log.Warn("s3 subsystem mounted fail-closed: S3_ADMIN_ACCESS_KEY/SECRET_KEY not set (all ops 503 until provisioned)")
+	if !s.State.admin.Configured() && s.State.local == nil {
+		s.Log.Warn("s3 subsystem mounted fail-closed: S3_ADMIN_ACCESS_KEY/SECRET_KEY not set (set S3_ADMIN_* or CLOUD_OBJECT_STORE=local for single-box local storage)")
+		return nil
+	}
+	if s.State.local != nil {
+		s.Log.Info("s3 subsystem mounted", "prefix", "/v1/s3", "backend", "local", "brand", cloud.Brand(), "env", cloud.Env())
 		return nil
 	}
 	s.Log.Info("s3 subsystem mounted",
@@ -195,8 +206,8 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 // otherwise. It is what makes the whole route set answer 503 under its own name
 // rather than falling through to a different subsystem's 404.
 func (st state) Ready() error {
-	if !st.admin.Configured() {
-		return zip.Errorf(http.StatusServiceUnavailable, "object storage is not configured")
+	if !st.admin.Configured() && st.local == nil {
+		return zip.Errorf(http.StatusServiceUnavailable, "object storage is not configured: set S3_ADMIN_ACCESS_KEY/S3_ADMIN_SECRET_KEY (or CLOUD_OBJECT_STORE=local)")
 	}
 	return nil
 }

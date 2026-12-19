@@ -60,6 +60,9 @@ type ops struct{ s *cloud.Service[state] }
 // Hanzo S3, or external BYO HTTP S3 adapter), or the honest 503 every op answers
 // without one.
 func (o ops) store() (object.Store, error) {
+	if local := o.localStore(); local != nil {
+		return local, nil
+	}
 	if o.s.State.stores == nil {
 		st, err := s3driver.Open(o.s.State.admin)
 		if err != nil {
@@ -133,9 +136,14 @@ func (h *s3Health) StatusCode() int {
 // bills nothing.
 func (o ops) health(_ context.Context, _ *cloud.Unit) (*s3Health, error) {
 	r := &s3Health{Service: "s3", Status: "ok"}
+	if o.localStore() != nil {
+		r.Ready = true
+		r.Presign = false
+		return r, nil
+	}
 	if !o.s.State.admin.Configured() {
 		r.Status, r.Ready = "degraded", false
-		r.Error = "S3_ADMIN credentials not configured"
+		r.Error = "S3_ADMIN credentials not configured (set S3_ADMIN_ACCESS_KEY/S3_ADMIN_SECRET_KEY or CLOUD_OBJECT_STORE=local)"
 		return r, nil
 	}
 	r.Ready = true
@@ -444,10 +452,9 @@ func (o ops) presignUpload(ctx context.Context, in *uploadIn) (*presignResponse,
 	if !ok {
 		return nil, zip.ErrBadRequest("key is required and must be a clean object path")
 	}
-	if !o.s.State.admin.PresignConfigured() {
-		// No public store to sign against, so the bytes come through here. The
-		// caller is told where to send them and does not learn which path it got:
-		// the answer is {url, method} either way. See blob.go.
+	if !o.s.State.admin.PresignConfigured() || o.localStore() != nil {
+		// No public store to sign against (or local disk store), so the bytes
+		// come through here. The caller follows {url, method} either way.
 		return streamed(in.Bucket, key, http.MethodPut), nil
 	}
 	pub, err := o.s.State.admin.PublicClient()
@@ -520,7 +527,7 @@ func (o ops) presignDownload(ctx context.Context, in *objectRef) (*presignRespon
 	if !ok {
 		return nil, zip.ErrBadRequest("object key is required and must be a clean path")
 	}
-	if !o.s.State.admin.PresignConfigured() {
+	if !o.s.State.admin.PresignConfigured() || o.localStore() != nil {
 		return streamed(in.Bucket, key, http.MethodGet), nil
 	}
 	pub, err := o.s.State.admin.PublicClient()

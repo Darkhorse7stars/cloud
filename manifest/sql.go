@@ -113,6 +113,7 @@ var SQLStores = map[string]string{
 	"research":           "research",
 	"science":            "science",
 	"reward":             "reward",
+	"s3_lab":             "s3",
 	"sandbox":            "sandbox",
 	"security":           "security",
 	"cyber":              "cyber",

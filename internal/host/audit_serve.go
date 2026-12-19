@@ -66,6 +66,9 @@ func holdsTrail(plugins []cloud.Plugin) bool {
 	if hasAdminPlugin(plugins) {
 		return true
 	}
+	if envTrue("CLOUD_AUDIT_LOCAL") && !isProdAuditEnv() {
+		return true
+	}
 	if !hasAuditPlugin(plugins) {
 		return false
 	}

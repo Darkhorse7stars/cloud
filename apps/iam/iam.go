@@ -357,6 +357,9 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	}
 
 	if db != nil {
+		if err := ensureSetupToken(bootCtx, db, dir); err != nil {
+			log.Warn("iam first-boot setup token check failed", "err", err)
+		}
 		probeDB := db
 		readiness.RegisterVitalProbe("iam", readiness.DefaultVitalProbeTTL, func(ctx context.Context) error {
 			return probeIAMStore(ctx, probeDB)
@@ -375,6 +378,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	iamserver.UseVault(vault{})
 	host.Use(web3Middleware())
 	exposeStats(host)
+	mountSetup(host, dir)
 	host.Use(iamserver.NewApp(db))
 
 	log.Info("iam embedded in-process (clean iam-v2, zip-native + hanzoai/orm — iam-v1 retired)", "store", StorePath(dir), "prefixes", Prefixes)

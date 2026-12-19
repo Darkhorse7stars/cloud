@@ -14,6 +14,7 @@ import (
 
 	"hanzo.ai/cloud/datastore"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/object"
 	"hanzo.ai/cloud/sdk/spec"
 	module "hanzo.ai/o11y"
 	"zap-proto.io/zip"
@@ -415,6 +416,17 @@ func mountRuntime(deps cloud.Deps) error {
 		// it starts only on this embed-up branch.
 		installErrorSink(log)
 		log.Info("o11y runtime handler installed (in-process runtime)")
+		return nil
+	}
+
+	// Fallback: when neither O11Y_DATASTORE_DSN nor O11Y_UPSTREAM is configured
+	// in non-production embedded mode, answer local health probes cleanly and fail
+	// telemetry query routes with an honest message naming the env vars to set.
+	if env.Or("O11Y_UPSTREAM", "") == "" && !object.Production() {
+		gh := gate(localRuntimeHandler())
+		runtimeHandler = gh
+		module.SetRuntime(module.Whole(gh))
+		log.Info("o11y runtime handler installed (embedded local mode; set O11Y_DATASTORE_DSN or O11Y_UPSTREAM for telemetry queries)")
 		return nil
 	}
 

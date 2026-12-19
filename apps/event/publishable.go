@@ -236,6 +236,13 @@ func (o readOps) errors(ctx context.Context, in *limitQuery) (*errorList, error)
 	if err != nil {
 		return nil, err
 	}
+	if ls := getLocalStore(); ls != nil {
+		out, err := ls.recentErrors(ctx, org, in.rows())
+		if err != nil {
+			return nil, zip.Errorf(http.StatusInternalServerError, "analytics local errors: %v", err)
+		}
+		return &errorList{Data: out}, nil
+	}
 	where, args := scope(org, signalError)
 	rows, err := datastore.Query(ctx, `
 		SELECT id, time, name, distinct_id, session_id, product, url, path, attributes

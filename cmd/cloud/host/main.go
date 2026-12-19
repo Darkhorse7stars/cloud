@@ -173,6 +173,7 @@ func run(addr, zapAddr string) (runErr error) {
 	if err != nil {
 		return err
 	}
+	applyCoreEmbeddedDefaults(selectedProfile, selectedApps, addr)
 	// The shipped cmd/cloud router is not cloud.Listen. Resolve the role here,
 	// BEFORE the runtime directory, pod writer lease or child processes: a
 	// reader must never mount any of the writer's per-tenant stores.

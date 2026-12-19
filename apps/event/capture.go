@@ -701,8 +701,10 @@ func ingestEvents(ctx context.Context, org, source string, evs []CaptureEvent) (
 	if len(evs) > maxBatch {
 		return CaptureResult{}, zip.ErrBadRequest("batch too large")
 	}
-	if err := requireDatastore(ctx); err != nil {
-		return CaptureResult{}, err
+	if getLocalStore() == nil {
+		if err := requireDatastore(ctx); err != nil {
+			return CaptureResult{}, err
+		}
 	}
 	// The operator mark goes on first and in place, so the row and every fan-out
 	// copy carry the same one (mark, masquerade.go).
