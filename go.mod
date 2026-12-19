@@ -133,7 +133,7 @@ require (
 	zap-proto.io/http v0.3.14
 	zap-proto.io/mcp v1.0.7
 	zap-proto.io/md v0.1.1
-	zap-proto.io/zip v1.37.53
+	zap-proto.io/zip v1.37.54
 )
 
 require (
