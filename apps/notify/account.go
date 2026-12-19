@@ -63,16 +63,16 @@ func accounts(channel ntypes.Channel) []string {
 // may still have delivered, and a key's single claim cannot tell, so a send under an
 // Idempotency-Key must never reach a second account. With no key, or a provider already
 // named, it is the provider as given. With a key and none named, it is the first account
-// the org has configured, which is where sendNext would have begun; when none is
-// configured it stays empty and the send words that refusal.
-func (s *service) single(ctx context.Context, org, channel, provider, key string) string {
+// the org has configured, which is where sendNext would have begun.
+//
+// It answers pick's refusal when there is none, or errCredentials when an account's
+// credentials could not be read: never an empty account, which would hand the send to
+// sendNext and its failover.
+func (s *service) single(ctx context.Context, org, channel, provider, key string) (string, error) {
 	if key == "" || provider != "" {
-		return provider
+		return provider, nil
 	}
-	if addr, err := s.pick(ctx, org, channel); err == nil {
-		return addr
-	}
-	return provider
+	return s.pick(ctx, org, channel)
 }
 
 // sendNext delivers one message to one recipient through the first of the org's
@@ -87,7 +87,15 @@ func (s *service) single(ctx context.Context, org, channel, provider, key string
 func (s *service) sendNext(ctx context.Context, org, channel, to, subject, body, text string, headers map[string]string) (svc, id string, err error) {
 	var refused []error
 	for _, addr := range accounts(ntypes.Channel(channel)) {
-		creds := s.creds(ctx, org, addr)
+		creds, err := s.creds(ctx, org, addr)
+		if err != nil {
+			// An account that could not be read is not one that is missing: the send
+			// stops here and does not carry on to the next.
+			if len(refused) == 0 {
+				return "", "", unsent{err}
+			}
+			return svc, "", errors.Join(append(refused, err)...)
+		}
 		if !hasKeys(creds, providerOf(addr).Needs...) {
 			continue
 		}

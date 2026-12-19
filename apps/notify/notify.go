@@ -228,9 +228,11 @@ func (d *notifyDelivery) MarshalJSON() ([]byte, error) {
 // message, in this org, answers what the first send answered and sends nothing;
 // the same key with another message is 409, and so is a send under a key another
 // send is still using. A key under which every recipient failed is given back, so
-// it can send again. A key whose first send stopped before it finished answers 409
-// with code idempotency_key_stuck: find out whether the message arrived before
-// sending it again under a new key. A key is at most 128 characters.
+// it can send again, when no provider was asked or the provider refused the request
+// (a 4xx). A key whose provider did not answer (a timeout, a dropped connection, a
+// 5xx) stays claimed, as does one whose first send stopped before it finished: both
+// answer 409 with code idempotency_key_stuck. Find out whether the message arrived
+// before sending it again under a new key. A key is at most 128 characters.
 func (s *service) sendAny(ctx context.Context, in *notifySend) (*notifyDelivery, error) {
 	return s.deliver(ctx, in, "")
 }
@@ -324,14 +326,25 @@ func (s *service) deliver(ctx context.Context, in *notifySend, pinned string) (*
 		return nil, err
 	}
 	facts := once.Facts(channel, req.Provider, strings.Join(req.To, "\x00"), subject, body)
-	return s.keyed(ctx, org, key, facts, func() *notifyDelivery {
-		return s.fanout(ctx, org, channel, s.single(ctx, org, channel, req.Provider, key), req.To, subject, body)
+	return s.keyed(ctx, org, key, facts, func() (attempt, error) {
+		account, err := s.single(ctx, org, channel, req.Provider, key)
+		switch {
+		case errors.Is(err, errCredentials):
+			return attempt{}, err
+		case err != nil:
+			// Nothing is configured: the refusal is the answer, and no other account is tried.
+			return attempt{out: refused(req.To, err)}, nil
+		}
+		out, unsure := s.fanout(ctx, org, channel, account, req.To, subject, body)
+		return attempt{out: out, account: account, unsure: unsure}, nil
 	})
 }
 
-// fanout sends to each recipient in turn and answers every recipient's outcome.
-func (s *service) fanout(ctx context.Context, org, channel, provider string, recipients []string, subject, body string) *notifyDelivery {
+// fanout sends to each recipient in turn and answers every recipient's outcome, and
+// whether a recipient that failed may have received the message all the same.
+func (s *service) fanout(ctx context.Context, org, channel, provider string, recipients []string, subject, body string) (*notifyDelivery, bool) {
 	out := make([]notifyOutcome, 0, len(recipients))
+	var unsure bool
 	for _, to := range recipients {
 		resp := notifyOutcome{MessageID: newMessageID()}
 		usedProvider, sendErr := s.send(ctx, org, channel, provider, []string{to}, subject, body)
@@ -340,6 +353,7 @@ func (s *service) fanout(ctx context.Context, org, channel, provider string, rec
 			// notifyd contract IAM decodes), not a transport error.
 			resp.Status = "failed"
 			resp.Error = sendErr.Error()
+			unsure = unsure || !declined(sendErr)
 			if s.log != nil {
 				s.log.Warn("notify send failed", "org", org, "channel", channel, "provider", usedProvider, "err", sendErr)
 			}
@@ -348,7 +362,7 @@ func (s *service) fanout(ctx context.Context, org, channel, provider string, rec
 		}
 		out = append(out, resp)
 	}
-	return &notifyDelivery{Items: out}
+	return &notifyDelivery{Items: out}, unsure
 }
 
 // openProvider resolves and opens the delivery provider from the org's KMS
@@ -358,13 +372,16 @@ func (s *service) openProvider(ctx context.Context, org, channel, provider strin
 	if svc == "" {
 		var err error
 		if svc, err = s.pick(ctx, org, channel); err != nil {
-			return "", nil, err
+			return "", nil, unsent{err}
 		}
 	}
-	creds := s.creds(ctx, org, svc)
+	creds, err := s.creds(ctx, org, svc)
+	if err != nil {
+		return svc, nil, unsent{err}
+	}
 	n, err := open(svc, creds, to)
 	if err != nil {
-		return svc, nil, err
+		return svc, nil, unsent{err}
 	}
 	return svc, n, nil
 }
@@ -443,7 +460,11 @@ func (s *service) pick(ctx context.Context, org, channel string) (string, error)
 		return "", fmt.Errorf("notify: channel %q is not served by any provider in the cloud fold", channel)
 	}
 	for _, addr := range candidates {
-		if hasKeys(s.creds(ctx, org, addr), providerOf(addr).Needs...) {
+		c, err := s.creds(ctx, org, addr)
+		if err != nil {
+			return "", err
+		}
+		if hasKeys(c, providerOf(addr).Needs...) {
 			return addr, nil
 		}
 	}
@@ -453,8 +474,11 @@ func (s *service) pick(ctx context.Context, org, channel string) (string, error)
 // creds resolves a provider's credential bag from KMS ONLY — never env, never
 // plaintext, never logged. Each key is read from cloud's embedded KMS
 // (cloud.Deps.KMS) at the org-scoped, rotatable ref orgs/<org>/notify/<svc>/<key>
-// (credentialRef), where setCredential seals it. A nil store or a missing key
-// leaves the value empty; open then fails closed.
+// (credentialRef), where setCredential seals it. A nil store or a key the store does
+// not hold (secret.ErrNone) leaves the value empty; open then fails closed. A read
+// that fails any other way is errCredentials and not an empty value: a key that could
+// not be read is not a key that is missing, and treating it so would pass over the
+// account that holds it for the next one.
 //
 // The reads act for org, the tenant the refs name: the store serves orgs/<org>/…
 // only to a call acting for <org> (apps/kms attest.go admit). ctx is whatever
@@ -462,10 +486,10 @@ func (s *service) pick(ctx context.Context, org, channel string) (string, error)
 // answers as the deployment's own. org is already the validated one — the
 // principal's on the HTTP route, the peer's stated tenant on the plane — so the
 // reads state it rather than inherit ctx's. ctx still bounds them.
-func (s *service) creds(ctx context.Context, org, svc string) map[string]string {
+func (s *service) creds(ctx context.Context, org, svc string) (map[string]string, error) {
 	out := make(map[string]string, 4)
 	if s.kms == nil {
-		return out
+		return out, nil
 	}
 	kctx := cloud.For(context.Background(), org)
 	if d, ok := ctx.Deadline(); ok {
@@ -474,11 +498,21 @@ func (s *service) creds(ctx context.Context, org, svc string) map[string]string 
 		defer cancel()
 	}
 	for _, k := range keysFor(svc) {
-		if v, err := s.kms.GetSecret(kctx, credentialRef(org, svc, k)); err == nil && len(v) > 0 {
-			out[k] = string(v)
+		v, err := s.kms.GetSecret(kctx, credentialRef(org, svc, k))
+		switch {
+		case err == nil:
+			if len(v) > 0 {
+				out[k] = string(v)
+			}
+		case errors.Is(err, secret.ErrNone):
+		default:
+			if s.log != nil {
+				s.log.Error("notify: credential not read", "org", org, "account", svc, "key", k, "err", err)
+			}
+			return nil, errCredentials
 		}
 	}
-	return out
+	return out, nil
 }
 
 // ---- template rendering ----

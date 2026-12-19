@@ -36,6 +36,28 @@ const Stale = 15 * time.Minute
 // sends it again under a new key.
 const Stuck = "idempotency_key_stuck"
 
+// Unsure is the 409 a key answers when what it guards may have happened and nothing
+// can say: the act reached a provider that did not answer, and the claim is kept for
+// it, so the thing is never done a second time on a guess. Like Stuck it ends in the
+// caller finding out, and sending again under a new key only if it was not done.
+func Unsure(a Act) error {
+	return &zip.HTTPError{Status: http.StatusConflict, Code: Stuck, Msg: fmt.Sprintf(
+		"this %s may or may not have been %s: the provider did not say whether it took it; "+
+			"find out whether it was %s before sending it again under a new key", a.Kind, a.Done, a.Done)}
+}
+
+// bound is how long a write to the claims table may take once it has begun.
+const bound = 10 * time.Second
+
+// write is the context a claim, settle or release runs under: the request's values
+// and none of its cancellation. A client that hangs up while the act is with its
+// provider has not undone the act, so the record of it must still be written, or the
+// key is left claimed with nothing recorded and a message that went out reads as
+// stuck.
+func write(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), bound)
+}
+
 // Clean trims a caller's key or reference and refuses, with a 400, one that is not
 // valid UTF-8, is too long or holds a control character, so what is claimed or
 // stored is what was meant. A value that is not UTF-8 is refused here because
@@ -119,6 +141,8 @@ func (k *Keys) claim(ctx context.Context, org, kind, key, facts string) (claim, 
 	if err := dialect.Text(org, kind, key); err != nil {
 		return claim{}, fmt.Errorf("claim: %w", err)
 	}
+	ctx, done := write(ctx)
+	defer done()
 	blind := k.fields.Blind(k.table, "facts", facts)
 	res, err := k.db.ExecContext(ctx,
 		`INSERT INTO `+k.table+` (org,kind,idem,facts,claimed) VALUES ($1,$2,$3,$4,$5)
@@ -142,6 +166,8 @@ func (k *Keys) claim(ctx context.Context, org, kind, key, facts string) (claim, 
 
 // settle records what the key made, so a repeat is answered with it.
 func (k *Keys) settle(ctx context.Context, org, kind, key, made string) error {
+	ctx, done := write(ctx)
+	defer done()
 	if k.sealed {
 		r := k.fields.Row(k.table, org, kind, key)
 		made = r.Seal("made_id", made)
@@ -167,6 +193,8 @@ func (k *Keys) open(org, kind, key, stored string) (string, error) {
 // release gives a claim back when nothing was made under it, so the same key can be
 // tried again. A claim that has made something is never released.
 func (k *Keys) release(ctx context.Context, org, kind, key string) error {
+	ctx, done := write(ctx)
+	defer done()
 	_, err := k.db.ExecContext(ctx,
 		`DELETE FROM `+k.table+` WHERE org=$1 AND kind=$2 AND idem=$3 AND made_id=''`, org, kind, key)
 	return err
@@ -201,6 +229,10 @@ type Act struct {
 // was done and something after it failed; the claim is kept, so a retry does not do
 // it again. find answers a repeat from the made text the first request recorded.
 //
+// The claim, its settling and its release are written under the request's values and
+// not its cancellation (see write): a client that hangs up mid-act does not leave the
+// act done and unrecorded. A request already over when it arrives claims nothing.
+//
 // A repeat that meets a claim with nothing recorded is 409: "already being <Done>"
 // while the claim is younger than Stale, and 409 with code Stuck after (see Stuck).
 func Do[T any](ctx context.Context, k *Keys, a Act, org, key, facts string,
@@ -211,6 +243,9 @@ func Do[T any](ctx context.Context, k *Keys, a Act, org, key, facts string,
 	}
 	if k == nil {
 		return nil, zip.Errorf(http.StatusServiceUnavailable, "no %s was %s: this deployment cannot check an Idempotency-Key", a.Kind, a.Done)
+	}
+	if ctx.Err() != nil {
+		return nil, zip.Errorf(http.StatusServiceUnavailable, "no %s was %s: the request ended before it began", a.Kind, a.Done)
 	}
 	c, err := k.claim(ctx, org, a.Kind, key, facts)
 	if err != nil {
@@ -233,6 +268,14 @@ func Do[T any](ctx context.Context, k *Keys, a Act, org, key, facts string,
 				"find out whether it was %s before sending it again under a new key", a.Kind, a.Done, a.Done)}
 	case !c.fresh:
 		return nil, zip.Errorf(http.StatusConflict, "this %s is already being %s: ask again in a moment", a.Kind, a.Done)
+	}
+	if ctx.Err() != nil {
+		// The request ended while the claim was being made: nothing was asked of any
+		// provider, so the key goes back.
+		if rerr := k.release(ctx, org, a.Kind, key); rerr != nil {
+			k.fault("claim not released", org, a.Kind, rerr)
+		}
+		return nil, zip.Errorf(http.StatusServiceUnavailable, "no %s was %s: the request ended before it began", a.Kind, a.Done)
 	}
 	out, made, err := act()
 	if made == "" {

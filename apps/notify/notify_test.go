@@ -8,19 +8,21 @@ import (
 	"testing"
 
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/secret"
 	ntypes "github.com/hanzoai/notify/pkg/types"
 )
 
 // fakeKMS is a cloud.Store backed by a ref→value map. It models cloud's
 // embedded KMS: creds() reads orgs/<org>/notify/<svc>/<key>. Any unseeded ref
-// returns ErrSecretNotFound so a partially-configured provider fails closed.
+// returns secret.ErrNone, as the store does, so a partially-configured provider
+// fails closed.
 type fakeKMS struct{ m map[string]string }
 
 func (f fakeKMS) GetSecret(_ context.Context, ref string) ([]byte, error) {
 	if v, ok := f.m[ref]; ok {
 		return []byte(v), nil
 	}
-	return nil, errors.New("secret not found")
+	return nil, secret.ErrNone
 }
 func (f fakeKMS) PutSecret(_ context.Context, ref string, v []byte) error {
 	f.m[ref] = string(v)
@@ -166,8 +168,8 @@ func TestCredsActForTheOrgTheyRead(t *testing.T) {
 		"unstated": t.Context(),
 		"other":    cloud.For(t.Context(), "hanzo"),
 	} {
-		c := s.creds(ctx, "lux", "twilio_email")
-		if c["from-email"] != "no-reply@send.lux.network" || c["from-name"] != "Lux" || c["account-sid"] == "" {
+		c, err := s.creds(ctx, "lux", "twilio_email")
+		if err != nil || c["from-email"] != "no-reply@send.lux.network" || c["from-name"] != "Lux" || c["account-sid"] == "" {
 			t.Fatalf("%s: lux creds not read as lux: %v", name, c)
 		}
 		if got, err := s.pick(ctx, "lux", "email"); err != nil || got != "twilio_email" {
@@ -212,8 +214,8 @@ func TestCredsNeverReadEnv(t *testing.T) {
 	t.Setenv("TWILIO_ACCOUNT_SID", "ACfromenv")
 	t.Setenv("TWILIO_AUTH_TOKEN", "envtok")
 	t.Setenv("TWILIO_PHONE_NUMBER", "+15559999999")
-	if c := (&service{}).creds(t.Context(), "hanzo", "twilio"); len(c) != 0 {
-		t.Fatalf("creds must not read env; got %v", c)
+	if c, err := (&service{}).creds(t.Context(), "hanzo", "twilio"); err != nil || len(c) != 0 {
+		t.Fatalf("creds must not read env; got %v, %v", c, err)
 	}
 }
 

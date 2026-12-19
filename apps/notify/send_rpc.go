@@ -124,11 +124,7 @@ func send(ctx context.Context, s *service, in *client.Send) (*client.Sent, error
 				return nil, zip.Errorf(http.StatusInternalServerError, "this message was sent and its answer could not be read")
 			}
 			if rec.Uncertain {
-				return nil, &zip.HTTPError{
-					Status: http.StatusConflict,
-					Code:   once.Stuck,
-					Msg:    "this message may or may not have been sent: prior provider attempt had an ambiguous outcome; reconcile before retrying under a new key",
-				}
+				return nil, once.Unsure(sending)
 			}
 			return &client.Sent{Provider: rec.Provider, MessageID: rec.MessageID}, nil
 		},
@@ -139,6 +135,10 @@ func send(ctx context.Context, s *service, in *client.Send) (*client.Sent, error
 				return nil, "", fmt.Errorf("notify: send on %s for %s: %w", channel, org, err)
 			}
 			msgID, err := deliverWith(ctx, n, channel, in.Subject, in.Body, in.Text, headers)
+			if err != nil && declined(err) {
+				// The provider refused the request: nothing was sent, and the key goes back.
+				return nil, "", fmt.Errorf("notify: send on %s for %s: %w", channel, org, err)
+			}
 			if err != nil {
 				// Ambiguous post-open delivery failure: seal an uncertain sentinel so
 				// retries under the same key never trigger a duplicate provider send.

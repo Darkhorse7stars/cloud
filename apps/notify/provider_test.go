@@ -2,11 +2,14 @@ package notify
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"slices"
 	"testing"
 
 	"hanzo.ai/cloud/client"
 	ntypes "github.com/hanzoai/notify/pkg/types"
+	"github.com/kevinburke/rest/resterror"
 )
 
 // ── a fifth provider, added the way a real one would be ──────────────────────────
@@ -17,9 +20,26 @@ import (
 // assert. Rank 9 keeps it behind every shipped provider, so it changes no existing
 // deployment's choice.
 
-type courier struct{ to []string }
+type courier struct {
+	to    []string
+	token string
+}
 
-func (c *courier) Send(context.Context, string, string) error { return nil }
+// couriered is the token of every message a courier was handed.
+var couriered []string
+
+// Send delivers unless the token says otherwise: "refuse" is the provider turning the
+// request down (a 403) and "late" a delivery whose answer never came back.
+func (c *courier) Send(context.Context, string, string) error {
+	couriered = append(couriered, c.token)
+	switch c.token {
+	case "refuse":
+		return &resterror.Error{Title: "forbidden", Status: http.StatusForbidden}
+	case "late":
+		return errors.New("read tcp: i/o timeout")
+	}
+	return nil
+}
 
 func init() {
 	register(&provider{
@@ -28,8 +48,8 @@ func init() {
 		Rank:     9,
 		Keys:     []string{"token", "sender"},
 		Needs:    []string{"token"},
-		Open: func(_ map[string]string, to []string) (notifier, error) {
-			return &courier{to: to}, nil
+		Open: func(c map[string]string, to []string) (notifier, error) {
+			return &courier{to: to, token: c["token"]}, nil
 		},
 	})
 }
@@ -144,8 +164,8 @@ func TestAFifthProviderIsOneFile(t *testing.T) {
 	if err != nil || got != "courier" {
 		t.Fatalf("pick = %q err=%v, want courier", got, err)
 	}
-	c := s.creds(t.Context(), "hanzo", "courier")
-	if c["token"] != "tok" || c["sender"] != "hanzo" {
+	c, err := s.creds(t.Context(), "hanzo", "courier")
+	if err != nil || c["token"] != "tok" || c["sender"] != "hanzo" {
 		t.Fatalf("creds = %v, want the keys the provider declared", c)
 	}
 	n, err := open("courier", c, []string{"+15550001111"})
@@ -189,8 +209,8 @@ func TestAnUnknownProviderIsRefusedAndReadsNothing(t *testing.T) {
 		t.Fatal("an unregistered provider must read no credentials")
 	}
 	s := &service{kms: fakeKMS{m: map[string]string{"orgs/hanzo/notify/carrier-pigeon/token": "tok"}}}
-	if c := s.creds(t.Context(), "hanzo", "carrier-pigeon"); len(c) != 0 {
-		t.Fatalf("creds = %v, want none for an unregistered provider", c)
+	if c, err := s.creds(t.Context(), "hanzo", "carrier-pigeon"); err != nil || len(c) != 0 {
+		t.Fatalf("creds = %v, %v, want none for an unregistered provider", c, err)
 	}
 }
 

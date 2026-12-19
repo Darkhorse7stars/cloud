@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/cloud/sdk/once"
 	"hanzo.ai/cloud/sdk/plane"
+	"hanzo.ai/cloud/sdk/secret"
 	commercestore "hanzo.ai/commerce/api/store"
 	billingworkflows "hanzo.ai/commerce/billing/workflows"
 	commercedatastore "hanzo.ai/commerce/datastore"
@@ -43,7 +45,9 @@ type fakeSecretStore map[string]string
 func (f fakeSecretStore) GetSecret(_ context.Context, ref string) ([]byte, error) {
 	v, ok := f[ref]
 	if !ok {
-		return nil, secrets.ErrNotFound
+		// A secret the store does not hold is secret.ErrNone to every reader of the
+		// store, and commerce's own sentinel to commerce.
+		return nil, fmt.Errorf("%w (%w)", secret.ErrNone, secrets.ErrNotFound)
 	}
 	return []byte(v), nil
 }

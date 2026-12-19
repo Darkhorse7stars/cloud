@@ -9,20 +9,26 @@ import (
 	"testing"
 
 	ntypes "github.com/hanzoai/notify/pkg/types"
+	"github.com/kevinburke/rest/resterror"
 )
 
 // relayChannel is served by relay alone, so these tests see no shipped provider.
 const relayChannel = ntypes.Channel("relay")
 
-// relay delivers unless its token is "bad", and records the tokens it was sent with.
+// relay delivers unless its token says otherwise, and records the tokens it was sent
+// with. "bad" is a provider's refusal of the request (a 401): nothing was sent. "late"
+// is a message that was delivered and whose answer never arrived (a timeout).
 type relay struct{ token string }
 
 var relayed []string
 
 func (r relay) Send(context.Context, string, string) error {
 	relayed = append(relayed, r.token)
-	if r.token == "bad" {
-		return errors.New("refused for +15550001111")
+	switch r.token {
+	case "bad":
+		return &resterror.Error{Title: "refused for +15550001111", Status: http.StatusUnauthorized}
+	case "late":
+		return errors.New("read tcp: i/o timeout")
 	}
 	return nil
 }

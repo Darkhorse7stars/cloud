@@ -233,3 +233,61 @@ func TestAStuckClaimIsItsOwn409(t *testing.T) {
 		t.Fatalf("a claim at work: %v, want 409 without a code", err)
 	}
 }
+
+// A client that hangs up while the act is with its provider has not undone the act. What
+// the act made is still recorded, so a repeat is answered with it and not told the key is
+// stuck, and what it made nothing of is still given back.
+func TestARequestThatEndsMidActIsStillRecorded(t *testing.T) {
+	for _, sealed := range []bool{false, true} {
+		k := open(t, sealed)
+		var c counter
+		ctx, hangUp := context.WithCancel(context.Background())
+		_, err := Do(ctx, k, sending, "acme", "k-1", Facts("a"), find, func() (*string, string, error) {
+			hangUp()
+			made := "m-1"
+			return &made, made, nil
+		})
+		if err != nil {
+			t.Fatalf("sealed=%v first: %v", sealed, err)
+		}
+		again, err := Do(context.Background(), k, sending, "acme", "k-1", Facts("a"), find, c.act("m-2"))
+		if err != nil || *again != "m-1" || c.n != 0 {
+			t.Fatalf("sealed=%v repeat answered %v %v after %d acts, want the first's m-1 and none", sealed, again, err, c.n)
+		}
+
+		ctx, hangUp = context.WithCancel(context.Background())
+		if _, err := Do(ctx, k, sending, "acme", "k-2", Facts("a"), find, func() (*string, string, error) {
+			hangUp()
+			return nil, "", errors.New("refused")
+		}); err == nil {
+			t.Fatalf("sealed=%v: a refusal was answered as made", sealed)
+		}
+		again, err = Do(context.Background(), k, sending, "acme", "k-2", Facts("a"), find, c.act("m-3"))
+		if err != nil || *again != "m-3" || c.n != 1 {
+			t.Fatalf("sealed=%v retry answered %v %v after %d acts, want the key given back and m-3", sealed, again, err, c.n)
+		}
+	}
+}
+
+// A request that is over when it arrives asks nothing of anyone, and its key is untouched.
+func TestARequestOverBeforeItBeginsClaimsNothing(t *testing.T) {
+	k := open(t, false)
+	var c counter
+	ctx, hangUp := context.WithCancel(context.Background())
+	hangUp()
+	if _, err := Do(ctx, k, sending, "acme", "k-1", Facts("a"), find, c.act("m-1")); status(err) != http.StatusServiceUnavailable || c.n != 0 {
+		t.Fatalf("a finished request: %v after %d acts, want 503 and none", err, c.n)
+	}
+	got, err := Do(context.Background(), k, sending, "acme", "k-1", Facts("a"), find, c.act("m-2"))
+	if err != nil || *got != "m-2" || c.n != 1 {
+		t.Fatalf("the next request: %v %v after %d acts, want it to act", got, err, c.n)
+	}
+}
+
+// Unsure is the stuck answer, said of a send whose provider did not.
+func TestUnsureIsTheStuckAnswer(t *testing.T) {
+	var he *zip.HTTPError
+	if err := Unsure(sending); !errors.As(err, &he) || he.Status != http.StatusConflict || he.Code != Stuck {
+		t.Fatalf("Unsure = %v, want 409 %s", err, Stuck)
+	}
+}

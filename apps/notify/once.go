@@ -15,10 +15,18 @@ package notify
 //   - A key is one org's: the claim is keyed by the org the validated principal acts
 //     in, so another org sending the same key meets its own claim.
 //
-// A claim is released when nothing was sent under it (every recipient failed), so
-// the same key can be tried again. One under which anything was sent is kept, with
-// every recipient's outcome: the message is real whatever happens next, and a repeat
-// answers exactly what the first send did.
+// A claim is released only when the message provably did not leave: no account was
+// configured, the credentials were missing, the provider could not be opened, or the
+// provider answered with a refusal of the request (a 4xx). One under which anything
+// was sent is kept, with every recipient's outcome: the message is real whatever
+// happens next, and a repeat answers exactly what the first send did.
+//
+// One under which nothing was confirmed sent but a provider was reached and did not
+// answer (a timeout, a dropped connection, a 5xx) is kept as well, marked unsure: the
+// provider may have delivered and the answer was lost. A repeat is 409 with code
+// idempotency_key_stuck and sends nothing; the caller finds out whether it arrived.
+// Releasing it would send the message a second time exactly when the first one got
+// through.
 //
 // The outcome is SEALED to its claim's row, bound to the deployment's master: it
 // names the providers' reasons for a failure, which can carry an address.
@@ -30,9 +38,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/kevinburke/rest/resterror"
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/cloud/sdk/once"
@@ -138,29 +149,105 @@ func migrate(db *sql.DB) error {
 	})
 }
 
+// kept is what a claim records of its send: the account it went through, the outcome
+// of every recipient, and whether a recipient that failed may still have received the
+// message. The first form of the record was the outcomes alone.
+type kept struct {
+	Account string          `json:"account"`
+	Unsure  bool            `json:"unsure,omitempty"`
+	Items   []notifyOutcome `json:"items"`
+}
+
+// attempt is what one keyed send did: its delivery, the account it used, and whether a
+// failed recipient may have received the message all the same.
+type attempt struct {
+	out     *notifyDelivery
+	account string
+	unsure  bool
+}
+
 // keyed sends at most once per (org, key). With no key it only sends.
-func (s *service) keyed(ctx context.Context, org, key, facts string, send func() *notifyDelivery) (*notifyDelivery, error) {
-	var keys *once.Keys
-	if key != "" {
-		keys = s.getKeys()
+//
+// send answers an error when nothing was asked of any provider and the send could not
+// be refused in words (the credentials could not be read): the claim is given back.
+func (s *service) keyed(ctx context.Context, org, key, facts string, send func() (attempt, error)) (*notifyDelivery, error) {
+	if key == "" {
+		a, err := send()
+		return a.out, err
 	}
-	return once.Do(ctx, keys, sending, org, key, facts,
+	return once.Do(ctx, s.getKeys(), sending, org, key, facts,
 		func(made string) (*notifyDelivery, error) {
-			var items []notifyOutcome
-			if err := json.Unmarshal([]byte(made), &items); err != nil {
+			var rec kept
+			if strings.HasPrefix(made, "[") {
+				if err := json.Unmarshal([]byte(made), &rec.Items); err != nil {
+					return nil, zip.Errorf(http.StatusInternalServerError, "this message was sent and its answer could not be read")
+				}
+			} else if err := json.Unmarshal([]byte(made), &rec); err != nil {
 				return nil, zip.Errorf(http.StatusInternalServerError, "this message was sent and its answer could not be read")
 			}
-			return &notifyDelivery{Items: items}, nil
+			if rec.Unsure {
+				return nil, once.Unsure(sending)
+			}
+			return &notifyDelivery{Items: rec.Items}, nil
 		},
 		func() (*notifyDelivery, string, error) {
-			out := send()
-			for _, o := range out.Items {
-				if o.Status == "sent" {
-					// A slice of plain string fields always marshals.
-					raw, _ := json.Marshal(out.Items)
-					return out, string(raw), nil
-				}
+			a, err := send()
+			if err != nil {
+				return nil, "", err
 			}
-			return out, "", nil
+			switch {
+			case slices.ContainsFunc(a.out.Items, sent):
+				return a.out, record(a, false), nil
+			case a.unsure:
+				return nil, record(a, true), once.Unsure(sending)
+			}
+			return a.out, "", nil
 		})
+}
+
+func sent(o notifyOutcome) bool { return o.Status == "sent" }
+
+// record is the claim's text for a send. A slice of plain string fields always marshals.
+func record(a attempt, unsure bool) string {
+	raw, _ := json.Marshal(kept{Account: a.account, Unsure: unsure, Items: a.out.Items})
+	return string(raw)
+}
+
+// unsent marks a failure that left the message unsent: it happened before any provider
+// was asked, or the provider answered by refusing the request. A failure not marked
+// and not recognised by declined is unsure.
+type unsent struct{ err error }
+
+func (u unsent) Error() string { return u.err.Error() }
+func (u unsent) Unwrap() error { return u.err }
+
+// errCredentials is a credential read the store failed. It is never a missing key: a
+// send that could not read an account's credentials must not carry on to another.
+var errCredentials = zip.Errorf(http.StatusServiceUnavailable, "notify: credentials could not be read, try again")
+
+// declined says err is a provider's refusal, so the message did not leave: one made
+// before any provider was asked (unsent), or the provider's own answer of a 4xx. Any
+// other failure after a provider was asked (a timeout, a dropped connection, a 5xx,
+// an error whose cause is not known) may have followed a delivery, and is not.
+func declined(err error) bool {
+	var u unsent
+	if errors.As(err, &u) {
+		return true
+	}
+	var re *resterror.Error
+	if errors.As(err, &re) && re.Status >= 400 && re.Status < 500 {
+		return true
+	}
+	// twilioemail words its refusal in text, and nothing else it returns starts so.
+	return strings.HasPrefix(err.Error(), "twilio email endpoint returned status 4")
+}
+
+// refused is the delivery of a send that no provider was asked to make: every
+// recipient failed, for the reason err gives.
+func refused(to []string, err error) *notifyDelivery {
+	items := make([]notifyOutcome, len(to))
+	for i := range items {
+		items[i] = notifyOutcome{MessageID: newMessageID(), Status: "failed", Error: err.Error()}
+	}
+	return &notifyDelivery{Items: items}
 }

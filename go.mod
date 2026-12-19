@@ -46,6 +46,7 @@ require (
 	github.com/hanzozt/edge-api v0.27.7
 	github.com/hanzozt/sdk-golang v1.6.1
 	github.com/jackc/pgx/v5 v5.13.0
+	github.com/kevinburke/rest v0.0.0-20240617045629-3ed0ad3487f0
 	github.com/klauspost/compress v1.20.0
 	github.com/luxwallet/connect/go v0.1.6
 	github.com/mdp/qrterminal/v3 v3.2.1
@@ -447,7 +448,6 @@ require (
 	github.com/kataras/go-events v0.0.3 // indirect
 	github.com/keighl/mandrill v0.0.0-20170605120353-1775dd4b3b41 // indirect
 	github.com/kevinburke/go-types v0.0.0-20240719050749-165e75e768f7 // indirect
-	github.com/kevinburke/rest v0.0.0-20240617045629-3ed0ad3487f0 // indirect
 	github.com/kevinburke/ssh_config v1.2.0 // indirect
 	github.com/kevinburke/twilio-go v0.0.0-20240716172313-813590983ccc // indirect
 	github.com/klauspost/cpuid/v2 v2.3.0 // indirect
