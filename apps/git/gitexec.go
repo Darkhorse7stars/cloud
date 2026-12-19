@@ -350,8 +350,17 @@ func (g *gitPackStream) Close() error {
 // as "no branches" — a missing snapshot can only UNDER-fire a build, never
 // mis-fire one against the wrong repo.
 func branchTips(ctx context.Context, bareDir string) map[string]string {
+	return refTips(ctx, bareDir, "refs/heads/")
+}
+
+// tagTips snapshots refs/tags/* → {shortName: fullHash} via a fresh git process.
+func tagTips(ctx context.Context, bareDir string) map[string]string {
+	return refTips(ctx, bareDir, "refs/tags/")
+}
+
+func refTips(ctx context.Context, bareDir, prefix string) map[string]string {
 	cmd, err := gitCmd(ctx, nil, "--git-dir="+bareDir, "for-each-ref",
-		"--format=%(refname:short) %(objectname)", "refs/heads/")
+		"--format=%(refname) %(objectname)", prefix)
 	if err != nil {
 		return nil
 	}
@@ -366,7 +375,9 @@ func branchTips(ctx context.Context, bareDir string) map[string]string {
 			continue
 		}
 		if sp := strings.IndexByte(line, ' '); sp > 0 {
-			tips[line[:sp]] = line[sp+1:]
+			if short, ok := strings.CutPrefix(line[:sp], prefix); ok && short != "" {
+				tips[short] = line[sp+1:]
+			}
 		}
 	}
 	return tips

@@ -61,6 +61,9 @@ func notifyLifecycle(s *cloud.Service[state], ctx context.Context, ev cloud.Life
 	if !notifiable(ev.Kind) || ev.Repo == "" {
 		return
 	}
+	if ev.Kind == cloud.LifecyclePushLanded && ev.Branch == "" {
+		return
+	}
 	id := notifyID(ev)
 	if id == "" {
 		deliverInline(s, ctx, ev)

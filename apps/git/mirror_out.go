@@ -23,10 +23,10 @@ import (
 
 // mirror_out.go is the OUTBOUND half of the mirror: native → GitHub/GitLab. It is
 // a git-lifecycle subscriber (registered in Mount) that, when a push lands on a
-// repo with configured downstream targets, force-pushes JUST the branch that
-// advanced to each target. Canonical-source, one-way: the downstreams are
-// read-only replicas, so a force is safe — but only the advanced branch is pushed
-// (never a blanket +refs/*), driven by the LifecycleEvent's Branch.
+// repo with configured downstream targets, mirrors JUST the ref that landed to
+// each target: branches via single-ref force-push (+refs/heads/<branch>), and
+// tags via non-force additive push (refs/tags/<tag>:refs/tags/<tag>, never
+// overwriting an existing tag on downstream). Never a blanket +refs/*.
 //
 // Isolation from the shared git plane (Red HIGH-1): outbound pushes run on their
 // OWN bounded semaphore (mirrorSem), strictly smaller than the shared pack pool, so
@@ -88,13 +88,26 @@ func withMirrorSlot(ctx context.Context, fn func() error) error {
 	return fn()
 }
 
-// mirrorOutbound force-pushes the advanced branch of a landed push to every
-// configured downstream target. Best-effort: a target failure is logged (with any
-// credential redacted) and never affects the push or the other targets. Runs on the
+// mirrorOutbound pushes the advanced branch or newly created tag of a landed
+// push to every configured downstream target. Branches force-push that single
+// branch (+refs/heads/<branch>); tags push non-force additively
+// (refs/tags/<tag>:refs/tags/<tag>) so an existing downstream tag is never
+// overwritten. Best-effort: a target failure is logged (with any credential
+// redacted) and never affects the push or the other targets. Runs on the
 // cancel-immune lifecycle context under the dedicated mirror semaphore, so it
 // neither blocks the git path nor contends with clones/pushes for memory or slots.
 func mirrorOutbound(s *cloud.Service[state], ctx context.Context, ev cloud.LifecycleEvent) {
-	if ev.Kind != cloud.LifecyclePushLanded || ev.Branch == "" {
+	if ev.Kind != cloud.LifecyclePushLanded {
+		return
+	}
+	branch, tag := ev.Branch, ev.Tag
+	if tag == "" {
+		if cut, ok := strings.CutPrefix(branch, "refs/tags/"); ok {
+			tag = cut
+			branch = ""
+		}
+	}
+	if branch == "" && tag == "" {
 		return
 	}
 	store, err := storeFor(s, ev.Org)
@@ -110,7 +123,16 @@ func mirrorOutbound(s *cloud.Service[state], ctx context.Context, ev cloud.Lifec
 	if len(targets) == 0 {
 		return
 	}
-	bareDir, cleanup, ok := mirrorSourceDir(ctx, s, ev.Org, ev.Project, ev.Repo, ev.Branch)
+	var (
+		bareDir string
+		cleanup func()
+		ok      bool
+	)
+	if tag != "" {
+		bareDir, cleanup, ok = mirrorSourceDirForTag(ctx, s, ev.Org, ev.Project, ev.Repo, tag)
+	} else {
+		bareDir, cleanup, ok = mirrorSourceDir(ctx, s, ev.Org, ev.Project, ev.Repo, branch)
+	}
 	if !ok {
 		return
 	}
@@ -127,15 +149,61 @@ func mirrorOutbound(s *cloud.Service[state], ctx context.Context, ev cloud.Lifec
 		if paused(t.ID, now) {
 			continue
 		}
-		if err := pushBranchToMirror(ctx, ev.Org, bareDir, t, ev.Branch); err != nil {
+		if tag != "" {
+			if err := pushTagToMirror(ctx, ev.Org, bareDir, t, tag); err != nil {
+				if isTagAlreadyExistsErr(err) {
+					s.Log.Warn("git mirror-out tag skipped (already exists downstream)",
+						"org", ev.Org, "repo", ev.Repo, "host", t.Host, "tag", tag)
+					continue
+				}
+				s.Log.Warn("git mirror-out tag push failed",
+					"org", ev.Org, "repo", ev.Repo, "host", t.Host, "tag", tag,
+					"retry_in", refused(t.ID, now).String(), "err", sanitizeGitErr(err.Error()))
+				continue
+			}
+			accepted(t.ID)
+			s.Log.Info("git mirror-out pushed tag", "org", ev.Org, "repo", ev.Repo, "host", t.Host, "tag", tag)
+			continue
+		}
+		if err := pushBranchToMirror(ctx, ev.Org, bareDir, t, branch); err != nil {
 			s.Log.Warn("git mirror-out push failed",
-				"org", ev.Org, "repo", ev.Repo, "host", t.Host, "branch", ev.Branch,
+				"org", ev.Org, "repo", ev.Repo, "host", t.Host, "branch", branch,
 				"retry_in", refused(t.ID, now).String(), "err", sanitizeGitErr(err.Error()))
 			continue
 		}
 		accepted(t.ID)
-		s.Log.Info("git mirror-out pushed", "org", ev.Org, "repo", ev.Repo, "host", t.Host, "branch", ev.Branch)
+		s.Log.Info("git mirror-out pushed", "org", ev.Org, "repo", ev.Repo, "host", t.Host, "branch", branch)
 	}
+}
+
+// mirrorSourceDirForTag prepares a bare git directory holding tag for an
+// outbound tag push: for a vault-backed repository it exports tag to a
+// temporary bare directory, otherwise it returns the on-disk bare path.
+func mirrorSourceDirForTag(ctx context.Context, s *cloud.Service[state], org, project, repo, tag string) (string, func(), bool) {
+	noop := func() {}
+	bareDir := s.State.storage.absRepoPath(org, project, repo)
+	store, err := storeFor(s, org)
+	if err != nil {
+		s.Log.Warn("git mirror-out: open store", "org", org, "err", err)
+		return "", noop, false
+	}
+	if r, err := store.Get(ctx, org, project, repo); err == nil {
+		if objs, err := s.State.vault.home(ctx, s, r); err != nil {
+			s.Log.Warn("git mirror-out: open repo", "org", org, "repo", repo, "err", err)
+			return "", noop, false
+		} else if objs != nil {
+			dir, cleanup, err := exportTag(ctx, objs.Repo(ctx, r.ID), tag)
+			if errors.Is(err, errNoTag) {
+				return "", noop, false // the tag is gone again; nothing to mirror
+			}
+			if err != nil {
+				s.Log.Warn("git mirror-out: export tag", "org", org, "repo", repo, "tag", tag, "err", err)
+				return "", noop, false
+			}
+			return dir, cleanup, true
+		}
+	}
+	return bareDir, noop, true
 }
 
 // mirrorSourceDir prepares a bare git directory holding branch for an outbound
@@ -259,11 +327,34 @@ func pushBranchToMirror(ctx context.Context, org, bareDir string, t MirrorTarget
 	if !branchRE.MatchString(branch) {
 		return fmt.Errorf("invalid branch")
 	}
+	refspec := "+refs/heads/" + branch + ":refs/heads/" + branch
+	return pushRefToMirror(ctx, org, bareDir, t, refspec)
+}
+
+// pushTagToMirror pushes exactly one tag (refs/tags/<tag>) additively
+// (non-force, no leading '+') from bareDir to target t, so an existing tag on
+// downstream is never overwritten.
+func pushTagToMirror(ctx context.Context, org, bareDir string, t MirrorTarget, tag string) error {
+	if !branchRE.MatchString(tag) || strings.Contains(tag, "..") {
+		return fmt.Errorf("invalid tag")
+	}
+	refspec := "refs/tags/" + tag + ":refs/tags/" + tag
+	return pushRefToMirror(ctx, org, bareDir, t, refspec)
+}
+
+func isTagAlreadyExistsErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "already exists") || strings.Contains(msg, "cannot lock ref")
+}
+
+func pushRefToMirror(ctx context.Context, org, bareDir string, t MirrorTarget, refspec string) error {
 	// Hard per-push deadline over the (cancel-immune) lifecycle context: a stalled
 	// downstream can never hold a slot or leak a goroutine indefinitely.
 	ctx, cancel := context.WithTimeout(ctx, mirrorPushTimeout())
 	defer cancel()
-	refspec := "+refs/heads/" + branch + ":refs/heads/" + branch
 	args := append(packConfigArgs(""),
 		"-c", "protocol.version=2", "-c", "credential.helper=",
 		"--git-dir="+bareDir, "push", t.URL, refspec)

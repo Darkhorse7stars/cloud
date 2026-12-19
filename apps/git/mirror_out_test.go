@@ -6,11 +6,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/gitcred"
+	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
 	"zap-proto.io/zip"
 )
@@ -266,4 +269,145 @@ func TestAttachTargetKicksInitialMirrorPushForNonEmptyRepo(t *testing.T) {
 	if len(calls) != 2 || calls[1].url != "https://gitlab.com/acme/seeded.git" || calls[1].branch != "main" {
 		t.Fatalf("EnsureMirror initial push = %+v", calls)
 	}
+}
+
+func downstreamTagRefs(t *testing.T, bare string) map[string]string {
+	t.Helper()
+	out := gitOut(t, bare, "for-each-ref", "--format=%(refname) %(objectname)", "refs/tags/")
+	refs := map[string]string{}
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+		if sp := strings.IndexByte(line, ' '); sp > 0 {
+			refs[line[:sp]] = line[sp+1:]
+		}
+	}
+	return refs
+}
+
+func TestPushTagToMirrorRejectsInvalidTagName(t *testing.T) {
+	target := MirrorTarget{ID: "mir_bad", Org: "acme", Repo: "code", Host: "github.com", URL: "https://github.com/acme/code.git"}
+	for _, bad := range []string{"", "../evil", "-flag", "v1..v2", "refs/tags/v1"} {
+		if err := pushTagToMirror(context.Background(), "acme", t.TempDir(), target, bad); err == nil {
+			t.Errorf("pushTagToMirror(%q) = nil, want invalid tag error", bad)
+		}
+	}
+}
+
+// mirrorOutbound replicates newly pushed tags additively (non-force
+// refs/tags/<tag>:refs/tags/<tag>) to downstream mirrors, supports both
+// lightweight and annotated tags, never overwrites an existing downstream tag,
+// respects Origin loop-prevention, and fires automatically on smart-HTTP tag push.
+func TestMirrorOutboundPushesTagsAdditivelyWithoutOverwriting(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app := mountApp(t)
+		base := liveServer(t, app)
+		if code, b := do(t, app, http.MethodPost, "/v1/git/repos", "acme", map[string]any{"name": "tags-demo"}); code != 201 {
+			t.Fatalf("create repo: %d %s", code, b)
+		}
+
+		// Seed source repo with two commits, lightweight tag v1.0.0, annotated tag v1.1.0,
+		// and a loop-test tag v1.3.0.
+		work := t.TempDir()
+		gitRun(t, work, "init", "-q", "-b", "main")
+		writeFile(t, work, "a.txt", "one")
+		gitRun(t, work, "add", "-A")
+		gitRun(t, work, "commit", "-q", "-m", "first")
+		c1 := gitOut(t, work, "rev-parse", "HEAD")
+		gitRun(t, work, "tag", "v1.0.0", c1)
+
+		writeFile(t, work, "b.txt", "two")
+		gitRun(t, work, "add", "-A")
+		gitRun(t, work, "commit", "-q", "-m", "second")
+		c2 := gitOut(t, work, "rev-parse", "HEAD")
+		gitRun(t, work, "tag", "-a", "v1.1.0", "-m", "release v1.1.0", c2)
+		annOID := gitOut(t, work, "rev-parse", "refs/tags/v1.1.0")
+		gitRun(t, work, "tag", "v1.2.0", c2)
+		gitRun(t, work, "tag", "v1.3.0", c2)
+		seeded(t, "acme", "tags-demo", work)
+
+		// Writable downstream bare repo served over HTTP.
+		downRoot := t.TempDir()
+		downBare := filepath.Join(downRoot, "down.git")
+		gitRun(t, "", "init", "-q", "--bare", downBare)
+		gitRun(t, downBare, "config", "http.receivepack", "true")
+		downBase := serveGitHTTP(t, downRoot)
+		downURL := downBase + "/down.git"
+
+		store, err := storeFor(mounted.Load(), "acme")
+		if err != nil {
+			t.Fatalf("store: %v", err)
+		}
+		if err := store.CreateMirror(context.Background(), MirrorTarget{
+			ID: "mir_tags", Org: "acme", Repo: "tags-demo", Host: "127.0.0.1", URL: downURL, CreatedAt: time.Now().Unix(),
+		}); err != nil {
+			t.Fatalf("create mirror: %v", err)
+		}
+		accepted("mir_tags")
+
+		// 1. Lightweight tag via LifecycleEvent.Tag pushes additively.
+		mirrorOutbound(mounted.Load(), context.Background(), cloud.LifecycleEvent{
+			Kind: cloud.LifecyclePushLanded, Org: "acme", Repo: "tags-demo", Tag: "v1.0.0", After: c1,
+		})
+		tags := downstreamTagRefs(t, downBare)
+		if tags["refs/tags/v1.0.0"] != c1 {
+			t.Fatalf("downstream v1.0.0 = %q, want %q", tags["refs/tags/v1.0.0"], c1)
+		}
+		if _, ok := tags["refs/tags/v1.1.0"]; ok {
+			t.Fatalf("downstream unexpectedly received unrequested tag v1.1.0")
+		}
+
+		// 2. Annotated tag via refs/tags/ prefix in Branch also pushes additively.
+		mirrorOutbound(mounted.Load(), context.Background(), cloud.LifecycleEvent{
+			Kind: cloud.LifecyclePushLanded, Org: "acme", Repo: "tags-demo", Branch: "refs/tags/v1.1.0", After: annOID,
+		})
+		tags = downstreamTagRefs(t, downBare)
+		if tags["refs/tags/v1.1.0"] != annOID {
+			t.Fatalf("downstream annotated v1.1.0 = %q, want %q", tags["refs/tags/v1.1.0"], annOID)
+		}
+
+		// 3. Non-force safety: even if v1.0.0 is moved locally to c2, downstream v1.0.0
+		// MUST stay at c1 and NOT be overwritten — and the mirror target must NOT be paused.
+		gitRun(t, work, "tag", "-f", "v1.0.0", c2)
+		seeded(t, "acme", "tags-demo", work)
+		mirrorOutbound(mounted.Load(), context.Background(), cloud.LifecycleEvent{
+			Kind: cloud.LifecyclePushLanded, Org: "acme", Repo: "tags-demo", Tag: "v1.0.0", After: c2,
+		})
+		tags = downstreamTagRefs(t, downBare)
+		if tags["refs/tags/v1.0.0"] != c1 {
+			t.Fatalf("non-force violated: downstream v1.0.0 overwritten to %q, want original %q", tags["refs/tags/v1.0.0"], c1)
+		}
+		if paused("mir_tags", time.Now()) {
+			t.Fatalf("existing-tag rejection must not put mirror target into refusal backoff")
+		}
+
+		// 4. Subsequent new tag push (v1.2.0) succeeds immediately after skipped duplicate.
+		mirrorOutbound(mounted.Load(), context.Background(), cloud.LifecycleEvent{
+			Kind: cloud.LifecyclePushLanded, Org: "acme", Repo: "tags-demo", Tag: "v1.2.0", After: c2,
+		})
+		if got := downstreamTagRefs(t, downBare)["refs/tags/v1.2.0"]; got != c2 {
+			t.Fatalf("downstream v1.2.0 = %q, want %q", got, c2)
+		}
+
+		// 5. Loop prevention: tag event with Origin == target.Host is suppressed.
+		mirrorOutbound(mounted.Load(), context.Background(), cloud.LifecycleEvent{
+			Kind: cloud.LifecyclePushLanded, Org: "acme", Repo: "tags-demo", Tag: "v1.3.0", After: c2, Origin: "127.0.0.1",
+		})
+		if _, ok := downstreamTagRefs(t, downBare)["refs/tags/v1.3.0"]; ok {
+			t.Fatalf("loop-prevention failed: v1.3.0 mirrored back to origin host")
+		}
+
+		// 6. End-to-end smart-HTTP push of a brand-new tag emits LifecyclePushLanded{Tag: "v2.0.0"}
+		// and mirrors it automatically to downstream.
+		gitRun(t, work, "remote", "add", "cloud", base+"/v1/git/acme/tags-demo.git")
+		gitRun(t, work, "tag", "v2.0.0", c2)
+		gitRun(t, work, append(orgHeaderArgs("acme"), "push", "-q", "cloud", "refs/tags/v2.0.0")...)
+
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if downstreamTagRefs(t, downBare)["refs/tags/v2.0.0"] == c2 {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("end-to-end smart-HTTP tag push did not mirror refs/tags/v2.0.0 to downstream; got %v", downstreamTagRefs(t, downBare))
+	})
 }

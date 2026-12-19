@@ -111,11 +111,26 @@ func indexPack(ctx context.Context, repo *objects.Repo, dir string, oids []plumb
 // errNoBranch is a branch the repository no longer has.
 var errNoBranch = errors.New("git: no such branch")
 
+// errNoTag is a tag the repository no longer has.
+var errNoTag = errors.New("git: no such tag")
+
 // exportBranch is exportDir for one branch, the one a mirror push sends.
 func exportBranch(ctx context.Context, repo *objects.Repo, branch string) (string, func(), error) {
 	tip, err := repo.Reference(plumbing.NewBranchReferenceName(branch))
 	if errors.Is(err, plumbing.ErrReferenceNotFound) {
 		return "", nil, errNoBranch
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	return exportDir(ctx, repo, []*plumbing.Reference{tip}, headBranch(repo))
+}
+
+// exportTag is exportDir for one tag, the one a mirror tag push sends.
+func exportTag(ctx context.Context, repo *objects.Repo, tag string) (string, func(), error) {
+	tip, err := repo.Reference(plumbing.NewTagReferenceName(tag))
+	if errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return "", nil, errNoTag
 	}
 	if err != nil {
 		return "", nil, err

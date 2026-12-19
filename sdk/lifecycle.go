@@ -338,11 +338,11 @@ const (
 
 // LifecycleEvent is one git lifecycle fact fanned out to every registered
 // subscriber. A plain data value — values, not places:
-//   - Org/Project/Repo    the tenant + repo the fact happened in (the routing key).
-//   - Branch/Before/After  the ref that moved and its old→new tip (a push).
-//   - Pusher              who pushed (best-effort; "" for a client-less push).
-//   - DeployID/Detail     the deployment id + a human one-liner (a deploy transition).
-//   - Origin              "" for a native push; the source host when the refs
+//   - Org/Project/Repo        the tenant + repo the fact happened in (the routing key).
+//   - Branch/Tag/Before/After the branch or tag that moved and its old→new tip (a push).
+//   - Pusher                  who pushed (best-effort; "" for a client-less push).
+//   - DeployID/Detail         the deployment id + a human one-liner (a deploy transition).
+//   - Origin                  "" for a native push; the source host when the refs
 //     arrived via an inbound mirror sync — the loop-prevention client that lets the
 //     outbound mirror subscriber suppress a re-mirror of refs it just pulled in.
 type LifecycleEvent struct {
@@ -351,6 +351,7 @@ type LifecycleEvent struct {
 	Project string
 	Repo    string
 	Branch  string
+	Tag     string
 	Before  string
 	After   string
 	Pusher  string

@@ -348,6 +348,7 @@ func receivePack(s *cloud.Service[state], c *zip.Ctx) error {
 
 	body := bytes.NewReader(raw)
 	before := branchTips(c.Context(), bareDir)
+	beforeTags := tagTips(c.Context(), bareDir)
 
 	cmd, err := gitCmd(c.Context(), gitProtocolEnv(gitProtocol(c)),
 		append(packConfigArgs(svcReceivePack), packSubcommand(svcReceivePack), "--stateless-rpc", bareDir)...)
@@ -365,6 +366,7 @@ func receivePack(s *cloud.Service[state], c *zip.Ctx) error {
 	bg := context.WithoutCancel(c.Context())
 	recordUsage(s, bg, org, project, name)
 	fireBranchBuilds(s, bg, org, project, name, c.User(), before, branchTips(bg, bareDir))
+	fireTagPushes(s, bg, org, project, name, c.User(), beforeTags, tagTips(bg, bareDir))
 	// Keep clones fast: opportunistic housekeeping (a no-op until git's own
 	// thresholds trigger a repack). Detached + slot-yielding, never blocks push.
 	s.State.arriving.Go(func() { autoMaintain(s.Log, bareDir) })
@@ -509,6 +511,29 @@ func fireBranchBuilds(s *cloud.Service[state], ctx context.Context, org, project
 	}
 }
 
+// fireTagPushes emits LifecyclePushLanded for every newly created tag
+// (refs/tags/*) so outbound mirrors replicate new tags additively without
+// triggering branch-only deploy builds or ever overwriting existing tags.
+func fireTagPushes(_ *cloud.Service[state], ctx context.Context, org, project, name, pusher string, before, after map[string]string) {
+	org, project, name = strings.Clone(org), strings.Clone(project), strings.Clone(name)
+	pusher = strings.Clone(pusher)
+	for tag, newHash := range after {
+		if newHash == "" || before[tag] != "" {
+			continue // unchanged or existing tag: tags are strictly additive
+		}
+		cloud.EmitLifecycle(ctx, cloud.LifecycleEvent{
+			Kind:    cloud.LifecyclePushLanded,
+			Org:     org,
+			Project: project,
+			Repo:    name,
+			Tag:     strings.Clone(tag),
+			After:   strings.Clone(newHash),
+			Pusher:  pusher,
+			Payer:   cloud.PayerOf(ctx).Wallet,
+		})
+	}
+}
+
 // fireBranchBuild fires the reactions for ONE advanced branch — the ONE place both
 // cloud.OnGitPush (the single-registrant deploy trigger, UNCHANGED) and
 // cloud.EmitLifecycle (the many-subscriber stream: mirror-out, Slack-notify) are
@@ -612,19 +637,30 @@ func receiveIntoStore(s *cloud.Service[state], c *zip.Ctx, who packCaller, objs 
 }
 
 // afterReceive is what a push that landed causes, whichever transport carried it:
-// usage is metered and a build is fired for every branch that advanced.
+// usage is metered, a build is fired for every branch that advanced, and newly
+// created tags are emitted for additive outbound mirror replication.
 func afterReceive(s *cloud.Service[state], ctx context.Context, org, project, name, pusher string, landed []refCommand) {
 	before, after := map[string]string{}, map[string]string{}
+	beforeTags, afterTags := map[string]string{}, map[string]string{}
 	for _, cmd := range landed {
-		if branch, ok := strings.CutPrefix(cmd.Ref, "refs/heads/"); ok && !cmd.Deletes() {
+		if cmd.Deletes() {
+			continue
+		}
+		if branch, ok := strings.CutPrefix(cmd.Ref, "refs/heads/"); ok {
 			if !cmd.Creates() {
 				before[branch] = cmd.Old
 			}
 			after[branch] = cmd.New
+		} else if tag, ok := strings.CutPrefix(cmd.Ref, "refs/tags/"); ok {
+			if !cmd.Creates() {
+				beforeTags[tag] = cmd.Old
+			}
+			afterTags[tag] = cmd.New
 		}
 	}
 	if len(landed) > 0 {
 		recordUsage(s, ctx, org, project, name)
 		fireBranchBuilds(s, ctx, org, project, name, pusher, before, after)
+		fireTagPushes(s, ctx, org, project, name, pusher, beforeTags, afterTags)
 	}
 }
