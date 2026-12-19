@@ -83,22 +83,23 @@ func TestASealIsWorthNothingOnAnotherJob(t *testing.T) {
 	for name, c := range map[string]struct {
 		org, typ, queue string
 		input           json.RawMessage
+		want            error
 	}{
-		"another sender":         {"acme", "hanzod.run", "queue:alice-box.p3", with("_submitter", `"u-eve"`)},
-		"another org":            {"other", "hanzod.run", "queue:alice-box.p3", good},
-		"another type":           {"acme", "coding.run", "queue:alice-box.p3", good},
-		"another queue":          {"acme", "hanzod.run", "queue:bob-box.p3", good},
-		"another input":          {"acme", "hanzod.run", "queue:alice-box.p3", with("command", `"rm -rf /"`)},
-		"an added field":         {"acme", "hanzod.run", "queue:alice-box.p3", with("sandbox", `"workspace"`)},
-		"a case variant":         {"acme", "hanzod.run", "queue:alice-box.p3", with("_Stamp", `"00"`)},
-		"no seal":                {"acme", "hanzod.run", "queue:alice-box.p3", with("_stamp", ``)},
-		"no sender":              {"acme", "hanzod.run", "queue:alice-box.p3", with("_submitter", ``)},
-		"a forged seal":          {"acme", "hanzod.run", "queue:alice-box.p3", with("_stamp", `"`+strings.Repeat("ab", 32)+`"`)},
-		"a seal that is not hex": {"acme", "hanzod.run", "queue:alice-box.p3", with("_stamp", `"zz"`)},
-		"not an object":          {"acme", "hanzod.run", "queue:alice-box.p3", json.RawMessage(`[1]`)},
+		"another sender":         {"acme", "hanzod.run", "queue:alice-box.p3", with("_submitter", `"u-eve"`), errBadSeal},
+		"another org":            {"other", "hanzod.run", "queue:alice-box.p3", good, errBadSeal},
+		"another type":           {"acme", "coding.run", "queue:alice-box.p3", good, errBadSeal},
+		"another queue":          {"acme", "hanzod.run", "queue:bob-box.p3", good, errBadSeal},
+		"another input":          {"acme", "hanzod.run", "queue:alice-box.p3", with("command", `"rm -rf /"`), errBadSeal},
+		"an added field":         {"acme", "hanzod.run", "queue:alice-box.p3", with("sandbox", `"workspace"`), errBadSeal},
+		"a case variant":         {"acme", "hanzod.run", "queue:alice-box.p3", with("_Stamp", `"00"`), errBadSeal},
+		"no seal":                {"acme", "hanzod.run", "queue:alice-box.p3", with("_stamp", ``), errUnsealed},
+		"no sender":              {"acme", "hanzod.run", "queue:alice-box.p3", with("_submitter", ``), errBadSeal},
+		"a forged seal":          {"acme", "hanzod.run", "queue:alice-box.p3", with("_stamp", `"`+strings.Repeat("ab", 32)+`"`), errBadSeal},
+		"a seal that is not hex": {"acme", "hanzod.run", "queue:alice-box.p3", with("_stamp", `"zz"`), errBadSeal},
+		"not an object":          {"acme", "hanzod.run", "queue:alice-box.p3", json.RawMessage(`[1]`), errUnsealed},
 	} {
-		if got, err := vouch(c.org, c.typ, c.queue, c.input); !errors.Is(err, errUnsealed) || got != "" {
-			t.Errorf("%s: vouch = %q, %v, want it refused", name, got, err)
+		if got, err := vouch(c.org, c.typ, c.queue, c.input); !errors.Is(err, c.want) || got != "" {
+			t.Errorf("%s: vouch = %q, %v, want %v", name, got, err, c.want)
 		}
 	}
 	if got, err := vouch("acme", "hanzod.run", " QUEUE:alice-box.p3 ", good); err != nil || got != "u-alice" {
@@ -106,8 +107,8 @@ func TestASealIsWorthNothingOnAnotherJob(t *testing.T) {
 	}
 	// Another key is another gate: a seal made under it is not this one's.
 	sealKey = sealKeyOf([]byte("another deployment's master key!!"))
-	if _, err := vouch("acme", "hanzod.run", "queue:alice-box.p3", good); !errors.Is(err, errUnsealed) {
-		t.Errorf("a seal under another key: %v, want it refused", err)
+	if _, err := vouch("acme", "hanzod.run", "queue:alice-box.p3", good); !errors.Is(err, errBadSeal) {
+		t.Errorf("a seal under another key: %v, want errBadSeal: a stamp that does not check, not no stamp", err)
 	}
 	sealKey = nil
 	if _, err := vouch("acme", "hanzod.run", "queue:alice-box.p3", good); !errors.Is(err, errNoSeal) {

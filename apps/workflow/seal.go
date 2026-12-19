@@ -5,6 +5,7 @@ package workflow
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
@@ -13,6 +14,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+
+	luxlog "lux.network/log"
 )
 
 // A job's sender is a fact the gate signs, not a field a client writes.
@@ -58,8 +61,11 @@ func sealKeyOf(master []byte) []byte {
 var (
 	// errNoSeal: the deployment has no key, so no seal can be made or checked.
 	errNoSeal = errors.New("workflow: no key to seal a job's sender with")
-	// errUnsealed: the job carries no seal this gate made.
-	errUnsealed = errors.New("workflow: the job carries no seal the gate made")
+	// errUnsealed: the job carries no `_stamp` at all, so no gate sealed it.
+	errUnsealed = errors.New("workflow: the job carries no seal")
+	// errBadSeal: the job carries a `_stamp` and it does not check: another deployment's
+	// key, a master that rotated, or a forgery. The three look alike from here.
+	errBadSeal = errors.New("workflow: the job's seal does not check")
 )
 
 // essence is the input a seal covers: an object read the way the engine reads it (into
@@ -163,30 +169,42 @@ func scrub(input json.RawMessage) (json.RawMessage, bool) {
 }
 
 // vouch is the sender of a job whose seal checks: the one the gate admitted it for. A
-// deployment with no key answers errNoSeal, a job it did not seal errUnsealed.
+// deployment with no key answers errNoSeal, a job with no `_stamp` errUnsealed, and a job
+// whose `_stamp` does not check errBadSeal.
 func vouch(org, typ, queue string, input json.RawMessage) (string, error) {
 	if sealKey == nil {
 		return "", errNoSeal
 	}
 	var m map[string]json.RawMessage
-	if json.Unmarshal(input, &m) != nil {
+	if json.Unmarshal(input, &m) != nil || len(m[sealed]) == 0 {
 		return "", errUnsealed
 	}
 	var sub, sig string
 	if json.Unmarshal(m[submitter], &sub) != nil || json.Unmarshal(m[sealed], &sig) != nil || sub == "" || sig == "" {
-		return "", errUnsealed
+		return "", errBadSeal
 	}
 	got, err := hex.DecodeString(sig)
 	ess, ok := essence(input)
 	if err != nil || !ok {
-		return "", errUnsealed
+		return "", errBadSeal
 	}
 	want, err := tagOf(org, sub, typ, queue, ess)
 	if err != nil {
 		return "", err
 	}
 	if !hmac.Equal(got, want) {
-		return "", errUnsealed
+		return "", errBadSeal
 	}
 	return sub, nil
+}
+
+// alarm says in the log and in the audit trail that a job's seal does not check. The job
+// is put back and not cancelled: a seal that fails is as likely to be a replica holding
+// another key, or a master that rotated, as a forgery, and cancelling is the one answer
+// that cannot be taken back, so a mismatched key must never empty a queue. A job that
+// carries no `_stamp` at all is not in doubt, and is cancelled.
+func alarm(ctx context.Context, c who, queue, typ, why string) {
+	luxlog.Default().New("subsystem", "workflow").Error("a job's seal does not check: it was put back, not run",
+		"org", c.org, "queue", queue, "type", typ)
+	record(ctx, c, "claim.seal", queue, named(typ), grant{}, nil, refused(http.StatusConflict, why))
 }

@@ -81,8 +81,10 @@ type queue struct {
 }
 
 // classify reads a queue name as a worker would. It answers false for a name that
-// claims the `queue:` prefix and is not one a worker writes: that is refused rather
-// than treated as an app's own queue, because the prefix is what a worker polls by.
+// claims a prefix a worker polls by (`queue:`, `gpu:`, `hanzod:`) and is not one a worker
+// writes: that is refused rather than treated as an app's own queue. A machine whose name
+// has a character outside a-z, 0-9 and `-` would otherwise queue its work where nobody
+// asks who it is for, and the worker would refuse even its owner's jobs.
 func classify(raw string) (queue, bool) {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	switch {
@@ -99,6 +101,8 @@ func classify(raw string) (queue, bool) {
 		return queue{shape: shapeHost, host: legacyQueue.FindStringSubmatch(s)[1]}, true
 	case sharedLane.MatchString(s):
 		return queue{shape: shapeLane}, true
+	case strings.HasPrefix(s, "gpu:") || strings.HasPrefix(s, "hanzod:"):
+		return queue{}, false
 	}
 	return queue{}, true
 }
@@ -269,6 +273,10 @@ func mayAddress(ctx context.Context, w who, q queue, types ...string) (grant, *r
 	return g, nil
 }
 
+// notAQueue is the answer for a name that claims a worker's prefix and is not one a worker
+// writes, and says what a host's name is made of.
+const notAQueue = "that is not a queue name a worker polls: a machine's name in one has only a-z, 0-9 and -"
+
 // noHost is the one answer for a host nobody linked and a host that is somebody
 // else's, so a refusal does not tell a caller which names the org's machines have.
 const noHost = "no host of this org that you may use answers to that name"
@@ -358,6 +366,9 @@ const (
 	// void: nobody may run it, because its sender holds no authority over the machine now
 	// (the share, the membership or the device that admitted it is gone): it is cancelled.
 	void
+	// suspect: it carries a seal that does not check. It goes back like a job that is not
+	// for this claimer, and the claim raises an alarm: it is not known to be nobody's.
+	suspect
 )
 
 // mayRun decides whether c, who has just claimed a job of type typ off rawQueue
@@ -375,7 +386,7 @@ const (
 func mayRun(ctx context.Context, c who, rawQueue, typ string, input json.RawMessage) (ruling, string, string) {
 	q, ok := classify(rawQueue)
 	if !ok {
-		return notHere, "that is not a queue name a worker polls", ""
+		return notHere, notAQueue, ""
 	}
 	if q.shape == shapeOpen || harmless(typ) {
 		return allowed, "", ""
@@ -384,6 +395,8 @@ func mayRun(ctx context.Context, c who, rawQueue, typ string, input json.RawMess
 	switch {
 	case errors.Is(err, errNoSeal):
 		return notHere, "the gate has no key to check the job's sender with", ""
+	case errors.Is(err, errBadSeal):
+		return suspect, "the job's seal does not check: another key, or a forgery", ""
 	case err != nil:
 		return void, "the job carries no seal the gate made", ""
 	}
@@ -497,12 +510,15 @@ func admit(ctx context.Context, w who, op, rawQueue string, input json.RawMessag
 	var ref *refusal
 	switch {
 	case !ok:
-		ref = refused(http.StatusForbidden, "that is not a queue name a worker polls")
+		ref = refused(http.StatusForbidden, notAQueue)
 	default:
 		g, ref = mayAddress(ctx, w, q, types...)
 	}
-	if ref == nil && ok && q.shape == shapeLane && !harmlessAll(types) && !laneTally.take(w.org+"\x00"+w.user) {
+	if ref == nil && ok && q.shape == shapeLane && !harmlessAll(types) && !laneTally.take(w.org+"\x00"+w.user, laneCap) {
 		ref = refused(http.StatusTooManyRequests, "too many jobs for the shared lane: wait, or address a host")
+	}
+	if ref == nil && ok && q.shape != shapeOpen && harmlessAll(types) && !echoTally.take(w.org+"\x00"+w.user, echoCap) {
+		ref = refused(http.StatusTooManyRequests, "too many echoes: wait")
 	}
 	addressed := ok && (q.shape != shapeOpen || slices.ContainsFunc(types, runsShell))
 	if ref != nil {
@@ -530,13 +546,16 @@ func admit(ctx context.Context, w who, op, rawQueue string, input json.RawMessag
 // laneCap is how many jobs one person may put on the shared lane in laneWindow. A job
 // on the lane waits for a machine it may run on, and every claim that meets one it
 // cannot run sets it back and looks at the next: one sender's pile of them is the
-// head of the queue every other worker reads through.
+// head of the queue every other worker reads through. echoCap is the same bound for the
+// echoes one person sends to any machine's queue or the lane, which run nothing and
+// still fill a queue.
 var (
 	laneCap    = 32
+	echoCap    = 256
 	laneWindow = time.Minute
 )
 
-// tally counts what each sender put on the lane in the window it is in.
+// tally counts what each sender put on a queue in the window it is in.
 type tally struct {
 	mu   sync.Mutex
 	seen map[string]*count
@@ -547,10 +566,13 @@ type count struct {
 	since time.Time
 }
 
-var laneTally = &tally{seen: map[string]*count{}}
+var (
+	laneTally = &tally{seen: map[string]*count{}}
+	echoTally = &tally{seen: map[string]*count{}}
+)
 
-// take counts one more for key, and says whether it was within laneCap.
-func (t *tally) take(key string) bool {
+// take counts one more for key, and says whether it was within limit.
+func (t *tally) take(key string, limit int) bool {
 	now := time.Now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -567,7 +589,7 @@ func (t *tally) take(key string) bool {
 		t.seen[key] = c
 	}
 	c.n++
-	return c.n <= laneCap
+	return c.n <= limit
 }
 
 // record appends one `workflow.dispatch` row: who, the host and its owners, the basis

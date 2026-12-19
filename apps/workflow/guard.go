@@ -309,6 +309,9 @@ func (g guard) bridge(ctx context.Context, c who, ns string, in activityStart) (
 	switch {
 	case errors.Is(err, errNoSeal):
 		return deny(http.StatusServiceUnavailable, "the gate has no key to check the workflow's sender with")
+	case errors.Is(err, errBadSeal):
+		alarm(ctx, c, wf.TaskQueue, wf.Type.Name, "that workflow's seal does not check: another key, or a forgery")
+		return deny(http.StatusForbidden, "that workflow carries a seal that does not check")
 	case err != nil:
 		return deny(http.StatusForbidden, "that workflow carries no seal the gate made")
 	}
@@ -455,16 +458,19 @@ func (g guard) claim(w http.ResponseWriter, r *http.Request, next http.Handler, 
 		forward(cp, r, next, out)
 		var got tasks.StandaloneActivity
 		if cp.status != http.StatusOK || json.Unmarshal(cp.buf.Bytes(), &got) != nil || got.Execution.WorkflowId == "" {
-			g.relay(w, cp, "")
+			g.relay(w, cp, "", "")
 			return
 		}
 		verdict, why, sent := mayRun(r.Context(), c, cmp.Or(got.TaskQueue, in.TaskQueue), got.Type.Name, inputOf(got.Input))
 		if verdict == allowed {
-			g.relay(w, cp, sent)
+			g.relay(w, cp, sent, c.org)
 			return
 		}
-		if verdict == void {
+		switch verdict {
+		case void:
 			record(r.Context(), c, "claim.void", got.TaskQueue, named(got.Type.Name), grant{}, nil, refused(http.StatusForbidden, why))
+		case suspect:
+			alarm(r.Context(), c, got.TaskQueue, got.Type.Name, why)
 		}
 		if !g.putBack(c, p.ns, got, verdict, why) {
 			refuse(w, refused(http.StatusServiceUnavailable, "a job this worker may not run could not be put back"))
@@ -482,15 +488,15 @@ const claimTries = 8
 var deferFor = 30 * time.Second
 
 // relay sends the engine's captured answer on. When the gate checked a sender's seal
-// the answer carries that sender as a field of its own, `vouched`, beside the engine's:
-// a worker that takes a job's sender from anywhere else is taking a field any client
-// could have written.
-func (g guard) relay(w http.ResponseWriter, cp *capture, sent string) {
+// the answer carries that sender, and the org the job was claimed in, as a field of its
+// own, `vouched`, beside the engine's: a worker that takes either from anywhere else is
+// taking a field any client could have written.
+func (g guard) relay(w http.ResponseWriter, cp *capture, sent, org string) {
 	out := cp.buf.Bytes()
 	if sent != "" {
 		m := map[string]json.RawMessage{}
 		if json.Unmarshal(out, &m) == nil && m != nil {
-			m[vouched], _ = marshal(map[string]string{submitterKey: sent})
+			m[vouched], _ = marshal(map[string]string{submitterKey: sent, orgKey: org})
 			if b, err := marshal(m); err == nil {
 				out = b
 			}
@@ -504,8 +510,12 @@ func (g guard) relay(w http.ResponseWriter, cp *capture, sent string) {
 	_, _ = w.Write(out)
 }
 
-// submitterKey is the name of the sender inside `vouched`.
-const submitterKey = "submitter"
+// submitterKey and orgKey name the sender and the org the job was claimed in, inside
+// `vouched`.
+const (
+	submitterKey = "submitter"
+	orgKey       = "org"
+)
 
 // putBack returns a claimed job the claimer may not run to the queue, or cancels it
 // when nobody may run it. It answers whether that was done. A job that has been put
@@ -525,7 +535,7 @@ func serveQueue(ctx context.Context, c who, op, rawQueue string) *refusal {
 	q, ok := classify(rawQueue)
 	var ref *refusal
 	if !ok {
-		ref = refused(http.StatusForbidden, "that is not a queue name a worker polls")
+		ref = refused(http.StatusForbidden, notAQueue)
 	} else {
 		ref = mayServe(ctx, c, q)
 	}
@@ -569,7 +579,7 @@ func (v *viewer) may(rawQueue, typ string, input json.RawMessage) *refusal {
 		if v.w.admin() {
 			return nil
 		}
-		return refused(http.StatusForbidden, "that is not a queue name a worker polls")
+		return refused(http.StatusForbidden, notAQueue)
 	}
 	if q.shape == shapeOpen || harmless(typ) {
 		return nil

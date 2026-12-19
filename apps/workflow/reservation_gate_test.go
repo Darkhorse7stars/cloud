@@ -61,9 +61,11 @@ func TestReservationGateBlocksWorkerClaimAndDirectEnqueue(t *testing.T) {
 	}
 
 	srv := linked(t)
-	// Pre-queue one background job on the shared gpu-jobs lane BEFORE reservation.
+	// Pre-queue one background job on the shared gpu-jobs lane BEFORE reservation. It is an
+	// echo: the dispatch gate seals and checks the sender of every other type, and what
+	// this test pins is the reservation, not who sent the job.
 	if _, err := srv.View(tasks.Org("acme")).StartActivity("gpu-jobs", "bg-job-1", "bg-job-1",
-		tasks.TypeRef{Name: "research.bench"}, "gpu-jobs", json.RawMessage(`{"class":"p3"}`),
+		tasks.TypeRef{Name: "echo"}, "gpu-jobs", json.RawMessage(`{"class":"p3"}`),
 		&tasks.RetryPolicy{MaximumAttempts: 1}, "", "1h", "10m", "2m", "u-bob", "bg-job-1"); err != nil {
 		t.Fatalf("pre-queue bg-job-1: %v", err)
 	}
@@ -104,7 +106,7 @@ func TestReservationGateBlocksWorkerClaimAndDirectEnqueue(t *testing.T) {
 
 	// 4. Pre-queue a job pinned to gpu:dgx; worker dgx WITHOUT reservation_id gets 204, WITH reservation_id gets 200.
 	if _, err := srv.View(tasks.Org("acme")).StartActivity("gpu-jobs", "pinned-1", "pinned-1",
-		tasks.TypeRef{Name: "research.bench"}, "gpu:dgx", json.RawMessage(`{"class":"p1"}`),
+		tasks.TypeRef{Name: "echo"}, "gpu:dgx", json.RawMessage(`{"class":"p1"}`),
 		&tasks.RetryPolicy{MaximumAttempts: 1}, "", "1h", "10m", "2m", "u-alice", "pinned-1"); err != nil {
 		t.Fatalf("queue pinned-1: %v", err)
 	}
@@ -126,7 +128,7 @@ func TestReservationGateBlocksWorkerClaimAndDirectEnqueue(t *testing.T) {
 
 	// 5. Once reservation releases, worker dgx claims queued work normally without reservation_id.
 	if _, err := srv.View(tasks.Org("acme")).StartActivity("gpu-jobs", "after-1", "after-1",
-		tasks.TypeRef{Name: "research.bench"}, "gpu:dgx", json.RawMessage(`{}`),
+		tasks.TypeRef{Name: "echo"}, "gpu:dgx", json.RawMessage(`{}`),
 		&tasks.RetryPolicy{MaximumAttempts: 1}, "", "1h", "10m", "2m", "u-bob", "after-1"); err != nil {
 		t.Fatalf("queue after-1: %v", err)
 	}

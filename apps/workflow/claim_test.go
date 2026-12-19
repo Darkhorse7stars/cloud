@@ -244,6 +244,9 @@ func TestAJobWhoseSenderLostAuthorityIsCancelledNotRun(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &vouched); err != nil || vouched.Vouched["submitter"] != bob.user {
 		t.Errorf("the claim says %v (%v), want the gate's word that bob sent it", vouched.Vouched, err)
 	}
+	if vouched.Vouched["org"] != "acme" {
+		t.Errorf("the claim names org %q, want the org the job was claimed in", vouched.Vouched["org"])
+	}
 	send(carol, "admin-kept", "gpu-jobs", "hanzod.run")
 	if code, body := take(t, h, grid, "gpu-jobs"); code != http.StatusOK || !strings.Contains(body, "admin-kept") {
 		t.Fatalf("the fleet's claim while the admin holds: %d %s", code, body)
@@ -336,15 +339,76 @@ func TestAJobTheGateDidNotSealIsCancelledNotRun(t *testing.T) {
 			t.Fatalf("%s's claim over unsealed jobs: %d %s, want 204", c.who.user, code, body)
 		}
 	}
-	for _, id := range []string{"forged-host", "forged-lane", "forged-seal", "moved-seal", "no-sender"} {
+	// A job with no `_stamp` at all is nobody's and is cancelled. One whose `_stamp` does
+	// not check may be another key's: it goes back (see the test below).
+	for _, id := range []string{"forged-host", "forged-lane", "no-sender"} {
 		if s := state(t, srv, id); s != canceled {
 			t.Errorf("%s is %s, want cancelled", id, s)
+		}
+	}
+	for _, id := range []string{"forged-seal", "moved-seal"} {
+		if s := state(t, srv, id); s == canceled || s == running {
+			t.Errorf("%s is %s, want put back", id, s)
 		}
 	}
 	// What the gate sealed for alice-box's queue runs there.
 	plant(t, srv, "sealed-here", "queue:alice-box.p3", "hanzod.run", json.RawMessage(sealed1(t, `{"command":"echo hi"}`)))
 	if code, body := take(t, h, alice, "queue:alice-box.p3"); code != http.StatusOK || !strings.Contains(body, "sealed-here") {
 		t.Errorf("the owner's claim of the job the gate sealed for them: %d %s", code, body)
+	}
+}
+
+// A seal that does not check is not the same as no seal. A replica holding another key,
+// or a master that rotated, reads every job its neighbour sealed this way, and cancelling
+// them would empty the queue: they go back, the claim raises an alarm that is audited,
+// and a gate that holds the key they were sealed with takes them.
+func TestAJobWhoseSealDoesNotCheckIsPutBackAndAlarmed(t *testing.T) {
+	srv, h, _ := fleetWorld(t)
+	mine := sealKey
+	sealKey = sealKeyOf([]byte("another deployment's master key!!"))
+	other, ref := seal("acme", alice.user, "hanzod.run", "queue:alice-box.p3", json.RawMessage(`{"command":"echo from the other replica"}`))
+	otherLane, ref2 := seal("acme", carol.user, "research.bench", "gpu-jobs", json.RawMessage(`{"n":1}`))
+	sealKey = mine
+	if ref != nil || ref2 != nil {
+		t.Fatal(ref, ref2)
+	}
+	plant(t, srv, "other-host", "queue:alice-box.p3", "hanzod.run", json.RawMessage(other))
+	plant(t, srv, "other-lane", "gpu-jobs", "research.bench", json.RawMessage(otherLane))
+	plant(t, srv, "bogus", "queue:alice-box.p3", "hanzod.run", map[string]any{"command": "x", "_submitter": alice.user, "_stamp": "not hex"})
+	plant(t, srv, "stampless", "queue:alice-box.p3", "hanzod.run", map[string]any{"command": "x", "_submitter": alice.user})
+
+	for _, c := range []struct {
+		who   actor
+		queue string
+	}{{alice, "queue:alice-box.p3"}, {grid, "gpu-jobs"}} {
+		if code, body := take(t, h, c.who, c.queue); code != http.StatusNoContent {
+			t.Fatalf("%s's claim over jobs another key sealed: %d %s, want 204", c.who.user, code, body)
+		}
+	}
+	for _, id := range []string{"other-host", "other-lane", "bogus"} {
+		a := held(t, srv, id)
+		if a == nil || a.Status == canceled || a.Status == running || a.NotBefore == "" {
+			t.Errorf("%s is %+v, want put back and waiting", id, a)
+		}
+	}
+	if s := state(t, srv, "stampless"); s != canceled {
+		t.Errorf("a job with no stamp is %s, want cancelled", s)
+	}
+	alarms := 0
+	for _, d := range dispatches(t) {
+		if d.op == "claim.seal" && d.result == "deny" {
+			alarms++
+		}
+	}
+	if alarms != 3 {
+		t.Errorf("%d audited alarms, want one for each of the three jobs whose seal did not check", alarms)
+	}
+
+	// The replica that holds the key they were sealed with takes them.
+	sealKey = sealKeyOf([]byte("another deployment's master key!!"))
+	until(t, srv, "other-host")
+	if code, body := take(t, h, alice, "queue:alice-box.p3"); code != http.StatusOK || !strings.Contains(body, "other-host") {
+		t.Errorf("the gate that holds the key: %d %s, want the job", code, body)
 	}
 }
 
@@ -549,6 +613,28 @@ func TestOneSenderCannotFillTheLane(t *testing.T) {
 	}
 	if code, body := call(t, h, carol, http.MethodPost, lane, start("f-host", "queue:carol-box.p3", "research.bench", map[string]any{"n": 1})); code != http.StatusOK {
 		t.Errorf("work for a host is not the lane's: %d %s, want 200", code, body)
+	}
+}
+
+// An echo runs nothing and still fills a queue: one sender's echoes to a machine, or to
+// the lane, are capped as the lane's jobs are.
+func TestOneSenderCannotFloodAQueueWithEchoes(t *testing.T) {
+	_, h, _ := fleetWorld(t)
+	prev, prevTally := echoCap, echoTally
+	echoCap, echoTally = 3, &tally{seen: map[string]*count{}}
+	t.Cleanup(func() { echoCap, echoTally = prev, prevTally })
+	for i := range 3 {
+		if code, body := call(t, h, alice, http.MethodPost, lane, start("e"+string(rune('a'+i)), "queue:alice-box.p3", "echo", map[string]any{"n": 1})); code != http.StatusOK {
+			t.Fatalf("echo %d: %d %s", i, code, body)
+		}
+	}
+	for _, queue := range []string{"queue:alice-box.p3", "gpu-jobs"} {
+		if code, body := call(t, h, alice, http.MethodPost, lane, start("e-over-"+queue, queue, "echo", map[string]any{"n": 1})); code != http.StatusTooManyRequests {
+			t.Errorf("an echo to %s over the cap: %d %s, want 429", queue, code, body)
+		}
+	}
+	if code, body := call(t, h, bob, http.MethodPost, lane, start("e-bob", "queue:team-box.p3", "echo", map[string]any{"n": 1})); code != http.StatusOK {
+		t.Errorf("another sender's echo: %d %s, want 200", code, body)
 	}
 }
 

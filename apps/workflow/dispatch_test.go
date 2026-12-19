@@ -154,10 +154,12 @@ func (r *registry) fail(down bool) {
 func install(t *testing.T, ms ...machine) *registry {
 	t.Helper()
 	r := &registry{machines: ms, gone: map[string]bool{}, demoted: map[string]bool{}}
-	prev, prevStanding, prevKey, prevTally := hostsOf, standing, sealKey, laneTally
+	prev, prevStanding, prevKey, prevTally, prevEchoes := hostsOf, standing, sealKey, laneTally, echoTally
 	hostsOf, standing, sealKey = r.answer, r.roles, sealKeyOf([]byte("test master key, thirty-two bytes!"))
-	laneTally = &tally{seen: map[string]*count{}}
-	t.Cleanup(func() { hostsOf, standing, sealKey, laneTally = prev, prevStanding, prevKey, prevTally })
+	laneTally, echoTally = &tally{seen: map[string]*count{}}, &tally{seen: map[string]*count{}}
+	t.Cleanup(func() {
+		hostsOf, standing, sealKey, laneTally, echoTally = prev, prevStanding, prevKey, prevTally, prevEchoes
+	})
 	return r
 }
 
@@ -1041,7 +1043,11 @@ func TestClassifyReadsQueuesAsWorkersPollThem(t *testing.T) {
 		"my-app":            {queue{}, true},
 		"default":           {queue{}, true},
 		"":                  {queue{}, true},
-		"gpu:dgx.p3":        {queue{}, true},
+		"gpu:dgx.p3":        {queue{}, false},
+		"gpu:dg_x":          {queue{}, false},
+		"gpu:My Mac.local":  {queue{}, false},
+		"hanzod:dgx_1":      {queue{}, false},
+		"gpu:":              {queue{}, false},
 		"queue:":            {queue{}, false},
 		"queue:dgx":         {queue{}, false},
 		"queue:dgx.p9":      {queue{}, false},
