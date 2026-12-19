@@ -77,7 +77,7 @@ func TestEnqueuedJobIsTheOneTheFleetClaims(t *testing.T) {
 		t.Fatalf("after the claim the plane reads %s", got)
 	}
 	code, body = req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities/"+in.ID+"/"+in.ID+"/complete", "acme",
-		map[string]any{"result": map[string]any{"gallery": []string{"studio/r/j_00001_.mp4"}}, "identity": "dgx"})
+		map[string]any{"result": map[string]any{"gallery": []string{"studio/r/j_00001_.mp4"}}, "identity": "dgx", "leaseToken": claimed.LeaseToken})
 	if code != http.StatusOK {
 		t.Fatalf("complete = %d %s", code, body)
 	}

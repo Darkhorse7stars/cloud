@@ -3,7 +3,8 @@ package workflow
 // A job's authority is decided when it is sent and again when a machine takes it. The
 // first is dispatch_test.go. These tests drive the second: the engine hands a claiming
 // worker the head of the queue, and the gate decides whether that worker's machine may
-// run what it was handed, puts it back if another may, and cancels it if nobody may.
+// run what it was handed, puts it back if another may, and cancels it if nobody may. The
+// sender it decides on is the one the gate sealed, never one a row says of itself.
 
 import (
 	"context"
@@ -22,12 +23,16 @@ const (
 	canceled = "ACTIVITY_TASK_STATE_CANCELED"
 )
 
-// dana owns one machine, and has turned teammates' jobs on for it.
-var dana = actor{user: "u-dana", org: "acme"}
+var (
+	// dana owns one machine, and has turned teammates' jobs on for it.
+	dana = actor{user: "u-dana", org: "acme"}
+	// grid2 is a second application that linked a second fleet node.
+	grid2 = actor{user: "app:acme/hanzo-grid-two", org: "acme", app: true}
+)
 
 // fleetWorld is the org the tests ask of: alice has a private machine and one open to
-// teammates' jobs, bob has a private one, dana an open one, and the org's application
-// owns the fleet node dgx.
+// teammates' jobs, bob has a private one, dana an open one, carol (an org admin) one, and
+// the org's applications own the fleet nodes dgx and dgx2.
 func fleetWorld(t *testing.T) (*tasks.Embedded, http.Handler, *registry) {
 	t.Helper()
 	srv, h, _ := world(t)
@@ -36,7 +41,9 @@ func fleetWorld(t *testing.T) (*tasks.Embedded, http.Handler, *registry) {
 		machine{org: "acme", host: "team-box", owner: alice.user, open: true},
 		machine{org: "acme", host: "bob-box", owner: bob.user},
 		machine{org: "acme", host: "open-box", owner: dana.user, open: true},
+		machine{org: "acme", host: "carol-box", owner: carol.user},
 		machine{org: "acme", host: "dgx", owner: grid.user, fleet: true},
+		machine{org: "acme", host: "dgx2", owner: grid2.user, fleet: true},
 	)
 	prev := deferFor
 	deferFor = 100 * time.Millisecond
@@ -50,6 +57,16 @@ func take(t *testing.T, h http.Handler, a actor, queue string) (int, string) {
 	return call(t, h, a, http.MethodPost, lane+"/claim", map[string]any{"taskQueue": queue, "identity": a.user, "leaseSeconds": 60})
 }
 
+// handed is the activity a 200 claim answers with.
+func handed(t *testing.T, body string) tasks.StandaloneActivity {
+	t.Helper()
+	var got tasks.StandaloneActivity
+	if err := json.Unmarshal([]byte(body), &got); err != nil {
+		t.Fatalf("a claim's answer %s: %v", body, err)
+	}
+	return got
+}
+
 func state(t *testing.T, srv *tasks.Embedded, id string) string {
 	t.Helper()
 	a := held(t, srv, id)
@@ -59,43 +76,56 @@ func state(t *testing.T, srv *tasks.Embedded, id string) string {
 	return a.Status
 }
 
+// plant puts a job in the engine as a writer that never passed the gate would: with
+// whatever input it likes, and no seal unless the input carries one.
+func plant(t *testing.T, srv *tasks.Embedded, id, queue, typ string, input any) {
+	t.Helper()
+	if _, err := srv.View(tasks.Org("acme")).StartActivity("gpu-jobs", id, id, tasks.TypeRef{Name: typ}, queue,
+		input, nil, "", "", "", "", "planted", id); err != nil {
+		t.Fatalf("planting %s: %v", id, err)
+	}
+}
+
 // asWho is an actor as the gate reads a caller.
 func asWho(a actor) who {
 	return who{org: a.org, user: a.user, app: a.app, orgAdmin: a.admin}
 }
 
-// waitOut is longer than a job put back stays off the head of the queue.
-func waitOut() { time.Sleep(2 * deferFor) }
+// until waits for a job that was put back to be at the head of the queue again.
+func until(t *testing.T, srv *tasks.Embedded, id string) {
+	t.Helper()
+	a := held(t, srv, id)
+	if a == nil || a.NotBefore == "" {
+		return
+	}
+	if nb, err := time.Parse(time.RFC3339Nano, a.NotBefore); err == nil {
+		time.Sleep(time.Until(nb) + 20*time.Millisecond)
+	}
+}
 
 // A machine takes a job only where its sender's authority reaches it. The lane runs on
-// whichever machine of the org claims, so a teammate's job must not reach a private
-// machine, and a command for any host must reach only the org's fleet.
+// whichever machine of the org claims, and every job on it but an echo is host
+// execution, so it is an org admin's to send and runs only on the admin's own machine or
+// the org's fleet: not on a teammate's, and not on one whose owner opened it to
+// teammates' jobs, which are addressed to it by name.
 func TestTheLaneRunsAJobOnlyWhereItsSenderMayRunIt(t *testing.T) {
 	srv, h, _ := fleetWorld(t)
 	for i, c := range []struct {
 		name    string
 		sender  actor
 		typ     string
-		legacy  bool // put in the engine with no sender, as an enqueuer that stamped nothing
 		refused []actor
 		served  actor
 	}{
-		{"a teammate's job on an open machine", bob, "coding.run", false, []actor{alice}, dana},
-		{"a teammate's job on the fleet", bob, "coding.run", false, []actor{alice}, grid},
-		{"a person's job on their own machine", bob, "research.bench", false, []actor{alice}, bob},
-		{"a render graph is not an echo", bob, "studio.render", false, []actor{alice}, grid},
-		{"a function's script", alice, "fn.run", false, []actor{bob}, alice},
-		{"an admin's command for any host", carol, "hanzod.run", false, []actor{alice, bob, dana}, grid},
-		{"work with no sender", bob, "research.bench", true, []actor{alice, dana, bob}, grid},
-		{"an echo runs anywhere", bob, "echo", false, nil, alice},
+		{"an admin's coding job on their own machine", carol, "coding.run", []actor{alice, bob, dana}, carol},
+		{"an admin's job on the fleet", carol, "research.bench", []actor{alice, dana, bob}, grid},
+		{"a render graph is not an echo", carol, "studio.render", []actor{alice, dana}, grid2},
+		{"a function's script", carol, "fn.run", []actor{bob, dana}, grid},
+		{"an admin's command for any host", carol, "hanzod.run", []actor{alice, bob, dana}, grid},
+		{"an echo runs anywhere", bob, "echo", nil, alice},
 	} {
 		id := "lane-" + string(rune('a'+i))
-		if c.legacy {
-			if _, err := srv.View(tasks.Org("acme")).StartActivity("gpu-jobs", id, id, tasks.TypeRef{Name: c.typ}, "gpu-jobs",
-				map[string]any{"n": 1}, nil, "", "", "", "", "legacy", id); err != nil {
-				t.Fatalf("%s: %v", c.name, err)
-			}
-		} else if code, body := call(t, h, c.sender, http.MethodPost, lane, start(id, "gpu-jobs", c.typ, map[string]any{"command": "echo " + sentinel})); code != http.StatusOK {
+		if code, body := call(t, h, c.sender, http.MethodPost, lane, start(id, "gpu-jobs", c.typ, map[string]any{"command": "echo " + sentinel})); code != http.StatusOK {
 			t.Fatalf("%s: sending: %d %s", c.name, code, body)
 		}
 		for _, a := range c.refused {
@@ -106,33 +136,87 @@ func TestTheLaneRunsAJobOnlyWhereItsSenderMayRunIt(t *testing.T) {
 			if got := state(t, srv, id); got == running || got == canceled {
 				t.Fatalf("%s: after %s's claim the job is %s, want it back on the queue", c.name, a.user, got)
 			}
+			until(t, srv, id)
 		}
-		waitOut()
 		code, body := take(t, h, c.served, "gpu-jobs")
-		var got tasks.StandaloneActivity
-		if code != http.StatusOK || json.Unmarshal([]byte(body), &got) != nil || got.Execution.WorkflowId != id || got.LeaseToken == "" {
+		if code != http.StatusOK {
 			t.Errorf("%s: %s was not handed the job: %d %s", c.name, c.served.user, code, body)
+			continue
+		}
+		if got := handed(t, body); got.Execution.WorkflowId != id || got.LeaseToken == "" {
+			t.Errorf("%s: %s was handed %s: %s", c.name, c.served.user, got.Execution.WorkflowId, body)
 		}
 	}
 }
 
+// Everything on the lane but an echo is an org admin's to send, whatever the type is
+// called: a teammate's coding job, render graph, benchmark or function never reaches a
+// queue a machine polls.
+func TestEveryTypeButAnEchoIsAnAdminsOnTheLane(t *testing.T) {
+	srv, h, _ := fleetWorld(t)
+	for _, typ := range []string{"hanzod.run", "gen.run", "coding.run", "bot.run", "team.task", "studio.render",
+		"research.bench", "research.tick", "fn.run", "anything.else", "FleetDispatchWorkflow"} {
+		for _, a := range []actor{alice, grid} {
+			if code, body := call(t, h, a, http.MethodPost, lane, start("m-"+typ, "gpu-jobs", typ, map[string]any{"n": 1})); code != http.StatusForbidden {
+				t.Errorf("%s sending %s to the lane: %d %s, want 403", a.user, typ, code, body)
+			}
+		}
+		if code, body := call(t, h, carol, http.MethodPost, lane, start("a-"+typ, "gpu-jobs", typ, map[string]any{"n": 1})); code != http.StatusOK {
+			t.Errorf("an admin sending %s to the lane: %d %s", typ, code, body)
+		}
+	}
+	if held(t, srv, "m-coding.run") != nil {
+		t.Error("a refused job is in the engine")
+	}
+	if code, body := call(t, h, alice, http.MethodPost, lane, start("e-1", "gpu-jobs", "echo", map[string]any{"n": 1})); code != http.StatusOK {
+		t.Errorf("an echo to the lane: %d %s", code, body)
+	}
+}
+
 // A job a worker may not run is put back and the claim goes on to the next, so one
-// teammate's job at the head of the lane does not starve the work behind it.
+// admin's job at the head of the lane does not starve the work behind it.
 func TestAClaimPassesWhatItMayNotRun(t *testing.T) {
 	srv, h, _ := fleetWorld(t)
-	for id, a := range map[string]actor{"first": bob, "second": alice} {
-		if code, body := call(t, h, a, http.MethodPost, lane, start(id, "gpu-jobs", "research.bench", map[string]any{"n": 1})); code != http.StatusOK {
+	for id, c := range map[string]struct {
+		a   actor
+		typ string
+	}{"first": {carol, "research.bench"}, "second": {bob, "echo"}} {
+		if code, body := call(t, h, c.a, http.MethodPost, lane, start(id, "gpu-jobs", c.typ, map[string]any{"n": 1})); code != http.StatusOK {
 			t.Fatalf("%s: %d %s", id, code, body)
 		}
 		time.Sleep(5 * time.Millisecond) // the lane hands out oldest first
 	}
 	code, body := take(t, h, alice, "gpu-jobs")
-	var got tasks.StandaloneActivity
-	if code != http.StatusOK || json.Unmarshal([]byte(body), &got) != nil || got.Execution.WorkflowId != "second" {
-		t.Fatalf("alice's claim: %d %s, want her own job behind a teammate's", code, body)
+	if got := handed(t, body); code != http.StatusOK || got.Execution.WorkflowId != "second" {
+		t.Fatalf("alice's claim: %d %s, want the echo behind the admin's job", code, body)
 	}
 	if s := state(t, srv, "first"); s == running || s == canceled {
-		t.Errorf("the teammate's job is %s, want it back on the queue", s)
+		t.Errorf("the admin's job is %s, want it back on the queue", s)
+	}
+}
+
+// A job put back waits longer each time it is, so one nobody here may run leaves the head
+// of the queue instead of coming round every thirty seconds.
+func TestAJobPutBackWaitsLongerEachTime(t *testing.T) {
+	srv, h, _ := fleetWorld(t)
+	if code, body := call(t, h, carol, http.MethodPost, lane, start("slow", "gpu-jobs", "research.bench", map[string]any{"n": 1})); code != http.StatusOK {
+		t.Fatalf("sending: %d %s", code, body)
+	}
+	var first, second time.Duration
+	for i, into := range []*time.Duration{&first, &second} {
+		if code, body := take(t, h, alice, "gpu-jobs"); code != http.StatusNoContent {
+			t.Fatalf("claim %d: %d %s", i, code, body)
+		}
+		a := held(t, srv, "slow")
+		nb, err := time.Parse(time.RFC3339Nano, a.NotBefore)
+		if err != nil {
+			t.Fatalf("claim %d: not before %q: %v", i, a.NotBefore, err)
+		}
+		*into = time.Until(nb)
+		time.Sleep(*into + 20*time.Millisecond)
+	}
+	if second < first+deferFor/2 {
+		t.Errorf("the job waits %v the second time and %v the first, want it longer", second, first)
 	}
 }
 
@@ -147,18 +231,26 @@ func TestAJobWhoseSenderLostAuthorityIsCancelledNotRun(t *testing.T) {
 			t.Fatalf("%s: sending: %d %s", id, code, body)
 		}
 	}
-	// While the authority holds, the worker is handed what it may run.
+	// While the authority holds, the worker is handed what it may run, and the answer says
+	// whose job it is.
 	send(bob, "kept", "queue:team-box.p3", "hanzod.run")
-	if code, body := take(t, h, alice, "queue:team-box.p3"); code != http.StatusOK || !strings.Contains(body, `"kept"`) {
+	code, body := take(t, h, alice, "queue:team-box.p3")
+	if code != http.StatusOK || !strings.Contains(body, `"kept"`) {
 		t.Fatalf("the owner's claim while teammates' jobs are on: %d %s", code, body)
+	}
+	var vouched struct {
+		Vouched map[string]string `json:"vouched"`
+	}
+	if err := json.Unmarshal([]byte(body), &vouched); err != nil || vouched.Vouched["submitter"] != bob.user {
+		t.Errorf("the claim says %v (%v), want the gate's word that bob sent it", vouched.Vouched, err)
 	}
 	send(carol, "admin-kept", "gpu-jobs", "hanzod.run")
 	if code, body := take(t, h, grid, "gpu-jobs"); code != http.StatusOK || !strings.Contains(body, "admin-kept") {
 		t.Fatalf("the fleet's claim while the admin holds: %d %s", code, body)
 	}
 
-	send(bob, "unshared", "queue:team-box.p3", "hanzod.run")
-	send(bob, "left", "gpu-jobs", "research.bench")
+	send(dana, "unshared", "queue:team-box.p3", "hanzod.run")
+	send(bob, "left", "queue:open-box.p3", "hanzod.run")
 	send(carol, "demoted", "gpu-jobs", "hanzod.run")
 	reg.closeJobs("team-box") // alice turns the switch off
 	reg.revoke(bob.user)      // bob leaves the org
@@ -167,7 +259,7 @@ func TestAJobWhoseSenderLostAuthorityIsCancelledNotRun(t *testing.T) {
 	for _, c := range []struct {
 		who   actor
 		queue string
-	}{{alice, "queue:team-box.p3"}, {grid, "gpu-jobs"}} {
+	}{{alice, "queue:team-box.p3"}, {dana, "queue:open-box.p3"}, {grid, "gpu-jobs"}} {
 		if code, body := take(t, h, c.who, c.queue); code != http.StatusNoContent {
 			t.Fatalf("%s's claim after the senders lost authority: %d %s, want 204", c.who.user, code, body)
 		}
@@ -204,7 +296,7 @@ func TestAJobWhoseSenderStillHoldsAuthorityRuns(t *testing.T) {
 // back, and is neither run nor cancelled.
 func TestAnUnreadableSenderStandingPutsTheJobBack(t *testing.T) {
 	srv, h, _ := fleetWorld(t)
-	if code, body := call(t, h, bob, http.MethodPost, lane, start("st-1", "gpu-jobs", "research.bench", map[string]any{"n": 1})); code != http.StatusOK {
+	if code, body := call(t, h, carol, http.MethodPost, lane, start("st-1", "gpu-jobs", "research.bench", map[string]any{"n": 1})); code != http.StatusOK {
 		t.Fatalf("sending: %d %s", code, body)
 	}
 	prev := standing
@@ -218,54 +310,245 @@ func TestAnUnreadableSenderStandingPutsTheJobBack(t *testing.T) {
 	}
 }
 
-// A worker that bridges a workflow it found on its queue starts an activity from it,
-// and the activity is the workflow's: its sender, its input, its type. A bridge that
-// stamped the worker would hand the machine's owner the authority of whoever sent it,
-// and the owner of any machine could write the command.
+// A job the gate did not seal is nobody's to run, whatever its input says of its sender:
+// a row sent before the gate was deployed, or by a writer that never went through it,
+// can name anyone. It is cancelled where it is found, wherever it is addressed.
+func TestAJobTheGateDidNotSealIsCancelledNotRun(t *testing.T) {
+	srv, h, _ := fleetWorld(t)
+	good := sealed1(t, `{"command":"echo sealed"}`) // sealed for alice-box's queue, as alice
+	var forgedSeal map[string]any
+	_ = json.Unmarshal(good, &forgedSeal)
+	moved := map[string]any{}
+	for k, v := range forgedSeal {
+		moved[k] = v
+	}
+	moved["command"] = "echo something else" // a seal taken off one job and put on another
+	plant(t, srv, "forged-host", "queue:alice-box.p3", "hanzod.run", map[string]any{"command": "echo " + sentinel, "_submitter": alice.user})
+	plant(t, srv, "forged-lane", "gpu-jobs", "coding.run", map[string]any{"command": "x", "_submitter": carol.user})
+	plant(t, srv, "forged-seal", "gpu-jobs", "research.bench", map[string]any{"_submitter": carol.user, "_stamp": strings.Repeat("ab", 32)})
+	plant(t, srv, "moved-seal", "queue:alice-box.p3", "hanzod.run", moved)
+	plant(t, srv, "no-sender", "gpu-jobs", "research.bench", map[string]any{"n": 1})
+	for _, c := range []struct {
+		who   actor
+		queue string
+	}{{alice, "queue:alice-box.p3"}, {grid, "gpu-jobs"}} {
+		if code, body := take(t, h, c.who, c.queue); code != http.StatusNoContent {
+			t.Fatalf("%s's claim over unsealed jobs: %d %s, want 204", c.who.user, code, body)
+		}
+	}
+	for _, id := range []string{"forged-host", "forged-lane", "forged-seal", "moved-seal", "no-sender"} {
+		if s := state(t, srv, id); s != canceled {
+			t.Errorf("%s is %s, want cancelled", id, s)
+		}
+	}
+	// What the gate sealed for alice-box's queue runs there.
+	plant(t, srv, "sealed-here", "queue:alice-box.p3", "hanzod.run", json.RawMessage(sealed1(t, `{"command":"echo hi"}`)))
+	if code, body := take(t, h, alice, "queue:alice-box.p3"); code != http.StatusOK || !strings.Contains(body, "sealed-here") {
+		t.Errorf("the owner's claim of the job the gate sealed for them: %d %s", code, body)
+	}
+}
+
+// An application does not send work for any host: such a row is cancelled, not put back
+// to wait for a worker that may take it.
+func TestAnAppsJobOnTheLaneIsCancelled(t *testing.T) {
+	srv, h, _ := fleetWorld(t)
+	sealedApp, ref := seal("acme", grid.user, "hanzod.run", "gpu-jobs", json.RawMessage(`{"command":"x"}`))
+	if ref != nil {
+		t.Fatal(ref)
+	}
+	plant(t, srv, "app-1", "gpu-jobs", "hanzod.run", json.RawMessage(sealedApp))
+	if code, body := take(t, h, grid, "gpu-jobs"); code != http.StatusNoContent {
+		t.Fatalf("claim: %d %s, want 204", code, body)
+	}
+	if s := state(t, srv, "app-1"); s != canceled {
+		t.Errorf("an application's job for any host is %s, want cancelled", s)
+	}
+}
+
+// Whatever name a worker gives a claim, the job is held by the principal that took it,
+// and only that principal reports on it, holding the lease it was handed.
+func TestAReportIsTheClaimantsWithTheLease(t *testing.T) {
+	srv, h, _ := fleetWorld(t)
+	if code, body := call(t, h, carol, http.MethodPost, lane, start("rp-1", "gpu-jobs", "research.bench", map[string]any{"n": 1})); code != http.StatusOK {
+		t.Fatalf("sending: %d %s", code, body)
+	}
+	code, body := call(t, h, grid, http.MethodPost, lane+"/claim", map[string]any{"taskQueue": "gpu-jobs", "identity": "any-name-i-like", "leaseSeconds": 60})
+	got := handed(t, body)
+	if code != http.StatusOK || got.Execution.WorkflowId != "rp-1" {
+		t.Fatalf("the fleet's claim: %d %s", code, body)
+	}
+	if got.Identity != grid.user {
+		t.Errorf("the job is held by %q, want the principal that took it: %s", got.Identity, grid.user)
+	}
+	job := lane + "/rp-1/rp-1"
+	report := func(a actor, verb string, extra map[string]any) int {
+		b := map[string]any{"result": map[string]any{"ok": true}, "cause": "x", "details": map[string]any{}, "reason": "x"}
+		for k, v := range extra {
+			b[k] = v
+		}
+		code, _ := call(t, h, a, http.MethodPost, job+"/"+verb, b)
+		return code
+	}
+	for _, verb := range []string{"complete", "fail", "release", "heartbeat"} {
+		for name, c := range map[string]struct {
+			who   actor
+			extra map[string]any
+		}{
+			"a private machine's owner with the lease":     {alice, map[string]any{"leaseToken": got.LeaseToken}},
+			"another fleet machine with the lease":         {grid2, map[string]any{"leaseToken": got.LeaseToken}},
+			"the claimant with no lease":                   {grid, nil},
+			"the claimant with another lease":              {grid, map[string]any{"leaseToken": "not-the-lease"}},
+			"the claimant naming another claimant's lease": {grid, map[string]any{"leaseToken": got.LeaseToken[:len(got.LeaseToken)-1]}},
+		} {
+			if code := report(c.who, verb, c.extra); code != http.StatusForbidden {
+				t.Errorf("%s: %s: %d, want 403", name, verb, code)
+			}
+		}
+	}
+	if s := state(t, srv, "rp-1"); s != running {
+		t.Fatalf("a refused report changed the job: %s", s)
+	}
+	// The claimant, with the lease, is the engine's to answer, whatever identity it names.
+	if code := report(grid, "heartbeat", map[string]any{"leaseToken": got.LeaseToken, "identity": "someone-else"}); code != http.StatusOK {
+		t.Errorf("the claimant's heartbeat: %d, want 200", code)
+	}
+	if code := report(grid, "complete", map[string]any{"leaseToken": got.LeaseToken, "leaseEpoch": got.LeaseEpoch}); code != http.StatusOK {
+		t.Errorf("the claimant completing its job: %d, want 200", code)
+	}
+}
+
+// A worker that bridges a workflow it found on its queue starts an activity from it, and
+// the activity is the workflow's: its sender, its input, its type. A bridge that sealed
+// the worker would hand the machine's owner the authority of whoever sent it, and the
+// owner of any machine could write the command.
 func TestTheBridgeCarriesTheWorkflowsSenderAndInput(t *testing.T) {
 	srv, h, _ := fleetWorld(t)
 	const workflows = "/v1/workflow/namespaces/gpu-jobs/workflows"
-	wf := map[string]any{
-		"workflowId": "bw1", "runId": "bw1", "workflowType": map[string]string{"name": "hanzod.run"},
-		"taskQueue": map[string]string{"name": "queue:dgx.p3"}, "input": map[string]any{"command": "echo carols"},
+	send := func(id string) {
+		t.Helper()
+		wf := map[string]any{
+			"workflowId": id, "runId": id, "workflowType": map[string]string{"name": "hanzod.run"},
+			"taskQueue": map[string]string{"name": "queue:dgx.p3"}, "input": map[string]any{"command": "echo carols"},
+		}
+		if code, body := call(t, h, carol, http.MethodPost, workflows, wf); code != http.StatusOK {
+			t.Fatalf("an admin's workflow for the fleet: %d %s", code, body)
+		}
 	}
-	if code, body := call(t, h, carol, http.MethodPost, workflows, wf); code != http.StatusOK {
-		t.Fatalf("an admin's workflow for the fleet: %d %s", code, body)
-	}
-	bridge := func(a actor, id, queue, typ string, input map[string]any) (int, string) {
-		input["_bridge_wf_id"], input["_bridge_run_id"] = "bw1", "bw1"
+	send("bw1")
+	bridge := func(a actor, id, wf, queue, typ string, input map[string]any) (int, string) {
+		input["_bridge_wf_id"], input["_bridge_run_id"] = wf, wf
 		return call(t, h, a, http.MethodPost, lane, start(id, queue, typ, input))
 	}
-	if code, body := bridge(grid, "b1", "queue:dgx.p3", "hanzod.run", map[string]any{"command": "echo the-workers", "_submitter": grid.user}); code != http.StatusOK {
+	if code, body := bridge(grid, "b1", "bw1", "queue:dgx.p3", "hanzod.run", map[string]any{"command": "echo the-workers", "_submitter": grid.user, "_stamp": "00"}); code != http.StatusOK {
 		t.Fatalf("the fleet's bridge: %d %s", code, body)
 	}
-	a := held(t, srv, "b1")
-	if a == nil {
-		t.Fatal("the bridged activity was not started")
+	// The job is the workflow's run: its id is the workflow's, whatever the worker called it.
+	a := held(t, srv, "bw1")
+	if a == nil || held(t, srv, "b1") != nil {
+		t.Fatalf("the bridged activity is under its workflow's id: %v, and not the worker's: %v", a != nil, held(t, srv, "b1") == nil)
 	}
 	in := fields(t, a.Input)
 	if in["_submitter"] != carol.user || in["command"] != "echo carols" || in["_bridge_wf_id"] != "bw1" {
 		t.Errorf("the bridged activity's input is %v, want the workflow's: its sender and its command", in)
 	}
+	sent, err := vouch("acme", "hanzod.run", "queue:dgx.p3", inputOf(a.Input))
+	if err != nil || sent != carol.user {
+		t.Errorf("the bridged activity's seal: %q, %v, want the admin who sent the workflow", sent, err)
+	}
+	// A second bridge of the same run, by anyone who serves the queue, makes no second job.
+	if code, body := bridge(grid, "b1-again", "bw1", "queue:dgx.p3", "hanzod.run", map[string]any{"command": "echo again"}); code != http.StatusOK {
+		t.Errorf("a second bridge: %d %s, want the job it already made", code, body)
+	}
+	rows, _, err := srv.ActivitiesPageForOrg("acme", "gpu-jobs", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, r := range rows {
+		if r.Type.Name == "hanzod.run" && strings.HasPrefix(r.Execution.WorkflowId, "b") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d bridged jobs for one workflow run, want 1", n)
+	}
+	// The job ends and the workflow is still running: a bridge of it again is the same job,
+	// and the job does not run twice.
+	got := handed(t, func() string { _, b := take(t, h, grid, "queue:dgx.p3"); return b }())
+	if got.Execution.WorkflowId != "bw1" {
+		t.Fatalf("the fleet's claim: %+v", got)
+	}
+	if code, body := call(t, h, grid, http.MethodPost, lane+"/bw1/bw1/complete", map[string]any{"result": 1, "leaseToken": got.LeaseToken}); code != http.StatusOK {
+		t.Fatalf("complete: %d %s", code, body)
+	}
+	if code, _ := bridge(grid, "b1-late", "bw1", "queue:dgx.p3", "hanzod.run", map[string]any{}); code != http.StatusOK {
+		t.Errorf("a bridge of a finished job's run: %d, want the finished job back, not a new one", code)
+	}
+	if s := state(t, srv, "bw1"); s == running || s == "ACTIVITY_TASK_STATE_SCHEDULED" {
+		t.Errorf("the finished job is %s after a replay, want it left finished", s)
+	}
 	for name, c := range map[string]struct {
 		who        actor
+		wf         string
 		queue, typ string
 	}{
-		"a worker that does not serve the queue": {bob, "queue:dgx.p3", "hanzod.run"},
-		"another queue than the workflow's":      {grid, "queue:alice-box.p3", "hanzod.run"},
-		"another type than the workflow's":       {grid, "queue:dgx.p3", "coding.run"},
+		"a worker that does not serve the queue": {bob, "bw1", "queue:dgx.p3", "hanzod.run"},
+		"another queue than the workflow's":      {grid, "bw1", "queue:alice-box.p3", "hanzod.run"},
+		"another type than the workflow's":       {grid, "bw1", "queue:dgx.p3", "coding.run"},
+		"a workflow that does not exist":         {grid, "ghost", "queue:dgx.p3", "hanzod.run"},
 	} {
 		id := "b-" + strings.ReplaceAll(name, " ", "-")
-		if code, body := bridge(c.who, id, c.queue, c.typ, map[string]any{}); code != http.StatusForbidden {
+		if code, body := bridge(c.who, id, c.wf, c.queue, c.typ, map[string]any{}); code != http.StatusForbidden {
 			t.Errorf("%s: %d %s, want 403", name, code, body)
 		}
 		if held(t, srv, id) != nil {
 			t.Errorf("%s: an activity was started", name)
 		}
 	}
-	if code, body := call(t, h, grid, http.MethodPost, lane, start("b-none", "queue:dgx.p3", "hanzod.run",
-		map[string]any{"_bridge_wf_id": "ghost", "_bridge_run_id": "ghost", "command": "x"})); code != http.StatusForbidden {
-		t.Errorf("a bridge of a workflow that does not exist: %d %s, want 403", code, body)
+	// A workflow that is over is not bridged, however it was sent.
+	send("bw2")
+	if code, body := call(t, h, carol, http.MethodPost, workflows+"/bw2/terminate?runId=bw2", map[string]any{"reason": "done"}); code != http.StatusOK {
+		t.Fatalf("terminate: %d %s", code, body)
+	}
+	if code, body := bridge(grid, "b2", "bw2", "queue:dgx.p3", "hanzod.run", map[string]any{}); code != http.StatusConflict {
+		t.Errorf("a bridge of a finished workflow: %d %s, want 409", code, body)
+	}
+	if held(t, srv, "bw2") != nil {
+		t.Error("a finished workflow was made a job")
+	}
+	// A workflow the gate did not seal is not bridged: its input can name anyone.
+	if _, err := srv.View(tasks.Org("acme")).StartWorkflow("gpu-jobs", "fw1", "fw1", tasks.TypeRef{Name: "hanzod.run"}, "queue:dgx.p3",
+		map[string]any{"command": "echo forged", "_submitter": carol.user}); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := bridge(grid, "b3", "fw1", "queue:dgx.p3", "hanzod.run", map[string]any{}); code != http.StatusForbidden {
+		t.Errorf("a bridge of an unsealed workflow: %d %s, want 403", code, body)
+	}
+	if held(t, srv, "fw1") != nil {
+		t.Error("an unsealed workflow was made a job")
+	}
+}
+
+// One sender cannot fill the lane with work no machine may run: past laneCap in a window
+// the gate refuses, and an echo, which runs anywhere, is not counted.
+func TestOneSenderCannotFillTheLane(t *testing.T) {
+	_, h, _ := fleetWorld(t)
+	prev, prevTally := laneCap, laneTally
+	laneCap, laneTally = 3, &tally{seen: map[string]*count{}}
+	t.Cleanup(func() { laneCap, laneTally = prev, prevTally })
+	for i := range 3 {
+		if code, body := call(t, h, carol, http.MethodPost, lane, start("f"+string(rune('a'+i)), "gpu-jobs", "research.bench", map[string]any{"n": 1})); code != http.StatusOK {
+			t.Fatalf("job %d: %d %s", i, code, body)
+		}
+	}
+	if code, body := call(t, h, carol, http.MethodPost, lane, start("f-over", "gpu-jobs", "research.bench", map[string]any{"n": 1})); code != http.StatusTooManyRequests {
+		t.Errorf("a job over the cap: %d %s, want 429", code, body)
+	}
+	if code, body := call(t, h, carol, http.MethodPost, lane, start("f-echo", "gpu-jobs", "echo", map[string]any{"n": 1})); code != http.StatusOK {
+		t.Errorf("an echo over the cap: %d %s, want 200", code, body)
+	}
+	if code, body := call(t, h, carol, http.MethodPost, lane, start("f-host", "queue:carol-box.p3", "research.bench", map[string]any{"n": 1})); code != http.StatusOK {
+		t.Errorf("work for a host is not the lane's: %d %s, want 200", code, body)
 	}
 }
 
@@ -331,30 +614,41 @@ func TestEventStreamChecksOnceAndHidesWhatItCannotFind(t *testing.T) {
 	}
 }
 
-// A report on a lane job is the owner of a machine the job could have been handed to:
-// the owner of a private machine who learns a job's id cannot fail, finish or extend
-// the lease of what the fleet is running.
-func TestOnlyAMachineTheJobReachesReportsOnIt(t *testing.T) {
+// Work a schedule fires is its sender's, sealed: the engine starts it from the schedule's
+// stored action, and the seal the gate put on that action holds for the job it makes.
+func TestAScheduleFiresWorkAsItsSender(t *testing.T) {
 	srv, h, _ := fleetWorld(t)
-	if code, body := call(t, h, bob, http.MethodPost, lane, start("rp-1", "gpu-jobs", "research.bench", map[string]any{"n": 1})); code != http.StatusOK {
-		t.Fatalf("sending: %d %s", code, body)
+	const schedules = "/v1/workflow/namespaces/gpu-jobs/schedules"
+	sched := func(id string, action map[string]any) map[string]any {
+		action["taskQueue"], action["input"] = "queue:alice-box.p3", command()
+		return map[string]any{"scheduleId": id, "spec": map[string]any{"interval": []map[string]string{{"interval": "1h"}}}, "action": action}
 	}
-	code, body := take(t, h, grid, "gpu-jobs")
-	var got tasks.StandaloneActivity
-	if code != http.StatusOK || json.Unmarshal([]byte(body), &got) != nil || got.Execution.WorkflowId != "rp-1" {
-		t.Fatalf("the fleet's claim: %d %s", code, body)
-	}
-	job := lane + "/rp-1/rp-1"
-	report := map[string]any{"result": map[string]any{"ok": true}, "cause": "x", "identity": "", "details": map[string]any{}}
-	for _, verb := range []string{"complete", "fail", "release", "heartbeat"} {
-		if code, _ := call(t, h, alice, http.MethodPost, job+"/"+verb, report); code != http.StatusForbidden {
-			t.Errorf("a private machine's owner: %s on the fleet's job: %d, want 403", verb, code)
+	for id, action := range map[string]map[string]any{
+		"every-act": {"activityType": map[string]string{"name": "hanzod.run"}},
+		"every-wf":  {"workflowType": map[string]string{"name": "hanzod.run"}},
+	} {
+		if code, body := call(t, h, alice, http.MethodPost, schedules, sched(id, action)); code != http.StatusOK {
+			t.Fatalf("%s: %d %s", id, code, body)
+		}
+		if _, err := srv.View(tasks.Org("acme")).TriggerSchedule("gpu-jobs", id, "go-"+id); err != nil {
+			t.Fatalf("%s: trigger: %v", id, err)
 		}
 	}
-	if s := state(t, srv, "rp-1"); s != running {
-		t.Fatalf("a refused report changed the job: %s", s)
+	code, body := take(t, h, alice, "queue:alice-box.p3")
+	got := handed(t, body)
+	if code != http.StatusOK || !strings.HasPrefix(got.Execution.WorkflowId, "every-act") {
+		t.Fatalf("the owner's claim of what a schedule fired: %d %s", code, body)
 	}
-	if code, body := call(t, h, grid, http.MethodPost, job+"/complete", map[string]any{"result": map[string]any{"ok": true}, "identity": grid.user, "leaseEpoch": got.LeaseEpoch, "leaseToken": got.LeaseToken}); code != http.StatusOK {
-		t.Fatalf("the fleet completing its own job: %d %s", code, body)
+	if sent, err := vouch("acme", got.Type.Name, got.TaskQueue, inputOf(got.Input)); err != nil || sent != alice.user {
+		t.Errorf("the fired job's seal: %q, %v, want alice's", sent, err)
+	}
+	wfs, err := srv.View(tasks.Org("acme")).ListWorkflows("gpu-jobs")
+	if err != nil || len(wfs) == 0 {
+		t.Fatalf("the workflow a schedule fired: %v %v", wfs, err)
+	}
+	for _, wf := range wfs {
+		if sent, err := vouch("acme", wf.Type.Name, wf.TaskQueue, inputOf(wf.Input)); err != nil || sent != alice.user {
+			t.Errorf("the fired workflow's seal: %q, %v, want alice's", sent, err)
+		}
 	}
 }

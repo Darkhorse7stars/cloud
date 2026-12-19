@@ -183,6 +183,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// re-shaping a relayed answer to fit a local struct is the wire break this
 	// migration exists to avoid.
 	trail = deps.Audit
+	sealKey = sealKeyOf(deps.MasterKey)
 	h := zip.AdaptNetHTTP(&surface{})
 	g := app.Group("/v1/workflow")
 	g.Raw(zip.MethodAll, "", h)

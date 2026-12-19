@@ -154,9 +154,10 @@ func (r *registry) fail(down bool) {
 func install(t *testing.T, ms ...machine) *registry {
 	t.Helper()
 	r := &registry{machines: ms, gone: map[string]bool{}, demoted: map[string]bool{}}
-	prev, prevStanding := hostsOf, standing
-	hostsOf, standing = r.answer, r.roles
-	t.Cleanup(func() { hostsOf, standing = prev, prevStanding })
+	prev, prevStanding, prevKey, prevTally := hostsOf, standing, sealKey, laneTally
+	hostsOf, standing, sealKey = r.answer, r.roles, sealKeyOf([]byte("test master key, thirty-two bytes!"))
+	laneTally = &tally{seen: map[string]*count{}}
+	t.Cleanup(func() { hostsOf, standing, sealKey, laneTally = prev, prevStanding, prevKey, prevTally })
 	return r
 }
 
@@ -366,8 +367,11 @@ func TestOwnerDispatchesAndTheSubmitterIsTheirs(t *testing.T) {
 		t.Errorf("identity %q, want the validated caller %q", a.Identity, alice.user)
 	}
 	in := fields(t, a.Input)
-	if in["_submitter"] != alice.user || in["command"] != "echo "+sentinel || len(in) != 2 {
-		t.Errorf("input %v: want the command and one _submitter naming alice", in)
+	if in["_submitter"] != alice.user || in["command"] != "echo "+sentinel || len(in) != 3 {
+		t.Errorf("input %v: want the command, one _submitter naming alice and the gate's seal", in)
+	}
+	if sent, err := vouch("acme", "hanzod.run", "queue:alice-box.p3", inputOf(a.Input)); err != nil || sent != alice.user {
+		t.Errorf("the seal on what reached the engine: %q, %v, want alice's", sent, err)
 	}
 
 	rows := dispatches(t)
@@ -461,9 +465,9 @@ func TestAmbiguousHostNeedsEveryOwner(t *testing.T) {
 	}
 }
 
-// `queue:any` and the shared lane run on whichever machine of the org takes the job: a
-// command there is an org admin's to send. Work that runs no command a member wrote
-// stays a member's.
+// `queue:any` and the shared lane run on whichever machine of the org takes the job:
+// anything there but an echo is an org admin's to send. Work that runs nothing a member
+// wrote stays a member's.
 func TestAnyHostCommandsNeedAnOrgAdmin(t *testing.T) {
 	srv, h, _ := world(t)
 	for _, queue := range []string{"queue:any.p3", "queue:acme.any.p2", "queue:ANY.P1", "gpu-jobs", "gpu-jobs.high"} {
@@ -482,8 +486,11 @@ func TestAnyHostCommandsNeedAnOrgAdmin(t *testing.T) {
 	if a := held(t, srv, "any-1"); a == nil || fields(t, a.Input)["_submitter"] != carol.user {
 		t.Fatalf("the admin's job: %+v", a)
 	}
-	if code, body := call(t, h, bob, http.MethodPost, lane, start("bench-1", "gpu-jobs", "research.bench", map[string]any{"name": "probe"})); code != http.StatusOK {
-		t.Fatalf("a member's benchmark on the shared lane: %d %s", code, body)
+	if code, body := call(t, h, bob, http.MethodPost, lane, start("bench-1", "gpu-jobs", "research.bench", map[string]any{"name": "probe"})); code != http.StatusForbidden {
+		t.Fatalf("a member's benchmark on the shared lane: %d %s, want 403", code, body)
+	}
+	if code, body := call(t, h, bob, http.MethodPost, lane, start("echo-1", "gpu-jobs", "echo", map[string]any{"name": "probe"})); code != http.StatusOK {
+		t.Fatalf("a member's echo on the shared lane: %d %s", code, body)
 	}
 	if code, _ := call(t, h, bob, http.MethodPost, lane, start("sh-1", "my-app", "hanzod.run", command())); code != http.StatusForbidden {
 		t.Errorf("a command with no host named: %d, want 403", code)
@@ -512,30 +519,43 @@ func TestAnAppsOwnQueueIsLeftAlone(t *testing.T) {
 	}
 }
 
-// Whatever the body says, the worker reads one `_submitter`, the caller's; input that
-// cannot carry one is refused for a machine's queue.
+// Whatever the body says, the worker reads one `_submitter`, the caller's, and the
+// gate's seal on it; input that cannot carry one is refused for a machine's queue.
 func TestSubmitterIsWrittenByTheGate(t *testing.T) {
 	srv, h, _ := world(t)
-	body := map[string]any{"name": "probe", "_submitter": "u-alice", "_Submitter": "u-alice", "_SUBMITTER": "u-alice"}
-	if code, out := call(t, h, bob, http.MethodPost, lane, start("s1", "gpu-jobs", "research.bench", body)); code != http.StatusOK {
+	body := map[string]any{"name": "probe", "_submitter": "u-bob", "_Submitter": "u-bob", "_SUBMITTER": "u-bob", "_stamp": "00", "_STAMP": "00"}
+	if code, out := call(t, h, alice, http.MethodPost, lane, start("s1", "queue:alice-box.p3", "research.bench", body)); code != http.StatusOK {
 		t.Fatalf("%d %s", code, out)
 	}
 	in := fields(t, held(t, srv, "s1").Input)
-	if in["_submitter"] != bob.user || in["name"] != "probe" || len(in) != 2 {
-		t.Fatalf("input %v: want name and a single _submitter naming bob", in)
+	if in["_submitter"] != alice.user || in["name"] != "probe" || len(in) != 3 || in["_stamp"] == "00" {
+		t.Fatalf("input %v: want name, a single _submitter naming alice and the gate's own seal", in)
 	}
 	for name, input := range map[string]any{"a string": "x", "a list": []int{1}, "a number": 3} {
-		if code, out := call(t, h, bob, http.MethodPost, lane, start("n-"+name, "gpu-jobs", "research.bench", input)); code != http.StatusBadRequest {
+		if code, out := call(t, h, alice, http.MethodPost, lane, start("n-"+name, "queue:alice-box.p3", "research.bench", input)); code != http.StatusBadRequest {
 			t.Errorf("%s as input to a machine: %d %s, want 400", name, code, out)
 		}
 	}
-	// No input at all is an object of one field.
-	raw := `{"activityId":"s2","runId":"s2","activityType":{"name":"research.bench"},"taskQueue":"gpu-jobs"}`
-	if code, out := call(t, h, bob, http.MethodPost, lane, raw); code != http.StatusOK {
+	// No input at all is an object of the sender and the seal.
+	raw := `{"activityId":"s2","runId":"s2","activityType":{"name":"research.bench"},"taskQueue":"queue:alice-box.p3"}`
+	if code, out := call(t, h, alice, http.MethodPost, lane, raw); code != http.StatusOK {
 		t.Fatalf("no input: %d %s", code, out)
 	}
-	if in := fields(t, held(t, srv, "s2").Input); in["_submitter"] != bob.user || len(in) != 1 {
+	if in := fields(t, held(t, srv, "s2").Input); in["_submitter"] != alice.user || len(in) != 2 {
 		t.Errorf("input %v", in)
+	}
+}
+
+// What a client writes of the gate's fields is dropped from an app's own work too, so that
+// no row anywhere carries a sender the gate did not name.
+func TestTheGatesFieldsAreNotAClientsToWrite(t *testing.T) {
+	srv, h, _ := world(t)
+	body := `{"activityId":"app-2","runId":"app-2","activityType":{"name":"app.task"},"taskQueue":"my-app","input":{"a":1,"_SUBMITTER":"u-alice","_stamp":"00"}}`
+	if code, out := call(t, h, bob, http.MethodPost, lane, body); code != http.StatusOK {
+		t.Fatalf("%d %s", code, out)
+	}
+	if in := fields(t, held(t, srv, "app-2").Input); len(in) != 1 || in["a"] != float64(1) {
+		t.Errorf("an app's input is %v, want only what the app wrote", in)
 	}
 }
 
@@ -589,6 +609,36 @@ func TestRegistryDownFailsClosed(t *testing.T) {
 	}
 }
 
+// The shared lane runs a sender's work on the sender's own machines, and on the org's
+// fleet only when the sender is an admin. mayRun asks IAM first, so this is the second
+// lock on the same door, and it is pinned apart from the first.
+func TestTheLaneServesASenderOnlyWhereItsAuthorityReaches(t *testing.T) {
+	own := client.HostDevice{Owner: "u-ann"}
+	fleet := client.HostDevice{Owner: "u-ops", Fleet: true}
+	other := client.HostDevice{Owner: "u-bob"}
+	member := who{org: "acme", user: "u-ann"}
+	admin := who{org: "acme", user: "u-ann", orgAdmin: true}
+	app := who{org: "acme", user: "app:bot", orgAdmin: true, app: true}
+	for _, c := range []struct {
+		name string
+		s    who
+		d    client.HostDevice
+		want bool
+	}{
+		{"a member on her own machine", member, own, true},
+		{"a member on the fleet", member, fleet, false},
+		{"a member on another person's machine", member, other, false},
+		{"an admin on the fleet", admin, fleet, true},
+		{"an admin on another person's machine", admin, other, false},
+		{"an app on the fleet", app, fleet, false},
+		{"nobody on her own machine", who{org: "acme"}, client.HostDevice{}, false},
+	} {
+		if got := servesLane(c.s, c.d); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // Only the machine's owner serves its queue, and a claim names one: an empty name is the
 // next job of any queue.
 func TestOnlyTheOwnerServesAMachinesQueue(t *testing.T) {
@@ -634,7 +684,7 @@ func TestOnlyTheOwnerServesAMachinesQueue(t *testing.T) {
 	}
 
 	// The shared lane is served by the owner of a live machine of the org.
-	if code, body := call(t, h, bob, http.MethodPost, lane, start("l1", "gpu-jobs", "research.bench", map[string]any{"n": 1})); code != http.StatusOK {
+	if code, body := call(t, h, carol, http.MethodPost, lane, start("l1", "gpu-jobs", "research.bench", map[string]any{"n": 1})); code != http.StatusOK {
 		t.Fatalf("lane job: %d %s", code, body)
 	}
 	for _, a := range []actor{bob, carol, root} {
@@ -651,14 +701,15 @@ func TestOnlyTheOwnerServesAMachinesQueue(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &got); err != nil || got.Execution.WorkflowId != "j1" || got.LeaseToken == "" {
 		t.Fatalf("claimed %s (%v)", body, err)
 	}
-	// Bob's benchmark is not alice's to run: one of her machines is private, so what he
-	// sent goes back and she is told there is nothing. A claim of the lane reaches the
-	// owner of a machine, and a job reaches a machine only where the lane allows.
+	// An admin's benchmark is not alice's to run: neither of her machines is the admin's or
+	// the fleet's, so what was sent goes back and she is told there is nothing. A claim of
+	// the lane reaches the owner of a machine, and a job reaches a machine only where the
+	// lane allows.
 	if code, body := claim(alice, map[string]any{"taskQueue": "gpu-jobs", "identity": "alice-box", "leaseSeconds": 60}); code != http.StatusNoContent {
-		t.Errorf("an owner of a private machine claiming a teammate's job from the shared lane: %d %s, want 204", code, body)
+		t.Errorf("an owner of a machine claiming an admin's job from the shared lane: %d %s, want 204", code, body)
 	}
 	if a := held(t, srv, "l1"); a == nil || a.Status == "ACTIVITY_TASK_STATE_STARTED" || a.LeaseToken != "" {
-		t.Fatalf("a teammate's job stayed claimed by a machine that may not run it: %+v", a)
+		t.Fatalf("an admin's job stayed claimed by a machine that may not run it: %+v", a)
 	}
 
 	// Nobody else reports on the claimed job, reads it, cancels it or lists it.
@@ -702,8 +753,8 @@ func TestOnlyTheOwnerServesAMachinesQueue(t *testing.T) {
 		}
 		return ids(t, body, "activities")
 	}
-	if got := list(bob); !slices.Equal(got, []string{"l1"}) {
-		t.Errorf("bob lists %v, want only his own submission", got)
+	if got := list(bob); len(got) != 0 {
+		t.Errorf("bob lists %v, want nothing: neither is his", got)
 	}
 	if got := list(carol); !slices.Equal(got, []string{"j1", "l1"}) {
 		t.Errorf("an org admin lists %v, want both", got)
@@ -768,6 +819,11 @@ func TestWorkflowScheduleAndMCPAreAdmittedLikeAnActivity(t *testing.T) {
 	if w, ok, err := view.DescribeWorkflow("gpu-jobs", "w3", ""); err != nil || !ok || fields(t, w.Input)["_submitter"] != alice.user {
 		t.Fatalf("the owner's workflow input: %+v %v %v", w, ok, err)
 	}
+	if w, _, _ := view.DescribeWorkflow("gpu-jobs", "w3", ""); true {
+		if sent, err := vouch("acme", "hanzod.run", "queue:alice-box.p3", inputOf(w.Input)); err != nil || sent != alice.user {
+			t.Errorf("the workflow's seal: %q, %v, want alice's", sent, err)
+		}
+	}
 
 	const schedules = "/v1/workflow/namespaces/gpu-jobs/schedules"
 	sched := func(id, queue string) map[string]any {
@@ -784,6 +840,11 @@ func TestWorkflowScheduleAndMCPAreAdmittedLikeAnActivity(t *testing.T) {
 	}
 	if s, ok, err := view.DescribeSchedule("gpu-jobs", "s2"); err != nil || !ok || fields(t, s.Action.Input)["_submitter"] != alice.user {
 		t.Fatalf("the owner's schedule input: %+v %v %v", s, ok, err)
+	}
+	if sc, _, _ := view.DescribeSchedule("gpu-jobs", "s2"); true {
+		if sent, err := vouch("acme", "hanzod.run", "queue:alice-box.p3", inputOf(sc.Action.Input)); err != nil || sent != alice.user {
+			t.Errorf("the schedule's seal: %q, %v, want alice's", sent, err)
+		}
 	}
 	// Pointing one's own schedule at another's machine is a new address, and refused.
 	if code, body := call(t, h, alice, http.MethodPost, schedules+"/s2", sched("s2", "queue:team-box.p3")); code != http.StatusOK {
@@ -818,6 +879,11 @@ func TestWorkflowScheduleAndMCPAreAdmittedLikeAnActivity(t *testing.T) {
 	}
 	if w, ok, err := view.DescribeWorkflow("gpu-jobs", "m3", ""); err != nil || !ok || fields(t, w.Input)["_submitter"] != alice.user {
 		t.Fatalf("the owner's MCP workflow input: %+v %v %v", w, ok, err)
+	}
+	if w, _, _ := view.DescribeWorkflow("gpu-jobs", "m3", ""); true {
+		if sent, err := vouch("acme", "hanzod.run", "queue:alice-box.p3", inputOf(w.Input)); err != nil || sent != alice.user {
+			t.Errorf("the MCP workflow's seal: %q, %v, want alice's", sent, err)
+		}
 	}
 	if code, _ := call(t, h, bob, http.MethodPost, mcp, rpc("terminate_workflow", map[string]any{"namespace": "gpu-jobs", "workflow_id": "m3"})); code != http.StatusForbidden {
 		t.Errorf("a member terminating work in the fleet's namespace over MCP: %d, want 403", code)
@@ -897,7 +963,7 @@ func TestPlaneWritesAreAdmittedLikeTheSurface(t *testing.T) {
 	}
 
 	// An id that names another's job is not a retry of one's own.
-	if err := enqueue(bob, "p3", "gpu-jobs", "research.bench"); httpStatus(err) != http.StatusConflict {
+	if err := enqueue(bob, "p3", "gpu-jobs", "echo"); httpStatus(err) != http.StatusConflict {
 		t.Errorf("a member re-using another's job id: %v, want 409", err)
 	}
 	if err := enqueue(alice, "p3", "queue:alice-box.p3", "hanzod.run"); err != nil {
@@ -984,33 +1050,6 @@ func TestClassifyReadsQueuesAsWorkersPollThem(t *testing.T) {
 	} {
 		if got, ok := classify(raw); got != want.q || ok != want.ok {
 			t.Errorf("classify(%q) = %+v %v, want %+v %v", raw, got, ok, want.q, want.ok)
-		}
-	}
-}
-
-// stamp keeps what the caller wrote, names who sent it, and drops every spelling of
-// the field it owns.
-func TestStampWritesOneSubmitter(t *testing.T) {
-	for name, c := range map[string]struct {
-		in, user, want string
-	}{
-		"object":     {`{"a":1}`, "u", `{"_submitter":"u","a":1}`},
-		"forged":     {`{"_submitter":"x","a":1}`, "u", `{"_submitter":"u","a":1}`},
-		"re-cased":   {`{"_SUBMITTER":"x","_Submitter":"y"}`, "u", `{"_submitter":"u"}`},
-		"none":       {``, "u", `{"_submitter":"u"}`},
-		"null":       {`null`, "u", `{"_submitter":"u"}`},
-		"no user":    {`{"_submitter":"x","a":1}`, "", `{"a":1}`},
-		"html":       {`{"command":"a<b>&c"}`, "u", `{"_submitter":"u","command":"a<b>&c"}`},
-		"nested one": {`{"a":{"_submitter":"x"}}`, "u", `{"_submitter":"u","a":{"_submitter":"x"}}`},
-	} {
-		got, ref := stamp(json.RawMessage(c.in), c.user)
-		if ref != nil || string(got) != c.want {
-			t.Errorf("%s: %s %v, want %s", name, got, ref, c.want)
-		}
-	}
-	for _, in := range []string{`"x"`, `[1]`, `3`, `true`, `{`} {
-		if _, ref := stamp(json.RawMessage(in), "u"); ref == nil || ref.status != http.StatusBadRequest {
-			t.Errorf("stamp(%s) = %v, want a 400", in, ref)
 		}
 	}
 }

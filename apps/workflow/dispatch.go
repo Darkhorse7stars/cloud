@@ -9,10 +9,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"hanzo.ai/authz"
@@ -101,17 +103,24 @@ func classify(raw string) (queue, bool) {
 	return queue{}, true
 }
 
-// runsShell is a type whose input is a command the claiming host runs.
+// runsShell is a type whose input is a command the claiming host runs. An app's own
+// queue is refused it: a command is addressed to a host.
 func runsShell(typ string) bool {
 	return typ == "hanzod.run" || typ == "FleetDispatchWorkflow"
 }
 
 // harmless is a type that runs nothing a submitter wrote: an echo. It is the whole
-// list. A render graph is not on it: the worker that takes one posts its owner's
-// token to a URL the graph names. Work of any other type, or of none, addressed to a
-// machine needs that machine's owner's say, and on the shared lane runs only where
-// servesLane says.
+// list. Every other type a machine takes is host execution on that machine, under
+// its owner's identity and token: a render graph names URLs the worker fetches from and
+// posts to, a coding job's tools run on the host, a function is user code. Work of any
+// other type, or of none, addressed to a machine needs that machine's owner's say, and
+// on the shared lane is an org admin's and runs only where servesLane says.
 func harmless(typ string) bool { return typ == "echo" }
+
+// harmlessAll is true when types names something and every one of them is harmless.
+func harmlessAll(types []string) bool {
+	return len(types) > 0 && !slices.ContainsFunc(types, func(t string) bool { return !harmless(t) })
+}
 
 // who is the caller as the gate decides on it.
 type who struct {
@@ -220,23 +229,22 @@ func authorityOver(w who, d client.HostDevice) string {
 // basis. Types is what the work runs: an activity's type, or a workflow's and a
 // schedule's.
 func mayAddress(ctx context.Context, w who, q queue, types ...string) (grant, *refusal) {
-	shell := slices.ContainsFunc(types, runsShell)
 	switch q.shape {
 	case shapeOpen:
-		if shell {
+		if slices.ContainsFunc(types, runsShell) {
 			return grant{}, refused(http.StatusForbidden, "hanzod.run runs on a host: address it to a host queue")
 		}
 		return grant{authority: "member"}, nil
 	case shapeLane:
-		if shell {
+		if !harmlessAll(types) {
 			if !w.admin() {
-				return grant{}, refused(http.StatusForbidden, "a command for any host of the org is an org admin's to send: address a host you may use")
+				return grant{}, refused(http.StatusForbidden, "work for any host of the org is an org admin's to send: address a host you may use")
 			}
 			return grant{authority: "org-admin"}, nil
 		}
 		return grant{authority: "member"}, nil
 	}
-	if len(types) > 0 && !slices.ContainsFunc(types, func(t string) bool { return !harmless(t) }) {
+	if harmlessAll(types) {
 		return grant{authority: "member", host: q.host}, nil
 	}
 	devs, ref := hostDevices(ctx, w, q.host, "")
@@ -316,18 +324,17 @@ func mayTouch(ctx context.Context, w who, q queue, sent string) *refusal {
 }
 
 // servesLane says whether device d may run lane work that s sent: it is s's own
-// machine, or the org's fleet (a command there only at an org admin's say), or its
-// owner turned on teammates' jobs (never a command: that is addressed to a host).
-// The lane runs on whichever machine takes the job, so this is what stands between a
-// member's job and a colleague's laptop.
-func servesLane(s who, d client.HostDevice, shell bool) bool {
+// machine, or the org's fleet, and then only for a sender who is an org admin now. The
+// lane runs on whichever machine takes the job, and a job on it is host execution (see
+// harmless), so this is what stands between an admin's job and a colleague's laptop. A
+// machine whose owner opted in to teammates' jobs (`run_jobs`) takes them addressed to
+// it by name and is not a lane machine for anyone else.
+func servesLane(s who, d client.HostDevice) bool {
 	switch {
 	case s.user != "" && s.user == d.Owner:
 		return true
 	case d.Fleet:
-		return !shell || s.admin()
-	case d.Open && !s.app && s.user != "":
-		return !shell
+		return s.admin()
 	}
 	return false
 }
@@ -354,44 +361,56 @@ const (
 )
 
 // mayRun decides whether c, who has just claimed a job of type typ off rawQueue
-// carrying input, may run it. Authority was decided when the job was sent; it is
-// decided again here, on the stamped sender and on what the registry and IAM say now,
-// because a job can wait in a queue for as long as it likes and the world moves.
+// carrying input, may run it, and answers the sender the job's seal vouches for.
+// Authority was decided when the job was sent; it is decided again here, on the sealed
+// sender and on what the registry and IAM say now, because a job can wait in a queue for
+// as long as it likes and the world moves.
 //
-// A job that runs nothing its sender wrote runs anywhere. Work for a host runs only on
-// that host's owner's worker and only while its sender still has authority over every
-// device that answers to the host. Work for the lane runs only where servesLane says,
-// for a sender who still may act in the org; one with no sender (work an application
-// enqueued for the org) runs on the org's fleet alone.
-func mayRun(ctx context.Context, c who, rawQueue, typ string, input json.RawMessage) (ruling, string) {
+// A job that runs nothing its sender wrote runs anywhere. Anything else runs only if the
+// gate sealed it: a job with no seal, or one that does not check, is not one the gate
+// admitted and is cancelled, whatever its input says of its sender. Work for a host runs
+// only on that host's owner's worker and only while its sender still has authority over
+// every device that answers to the host. Work for the lane runs only where servesLane
+// says, for an org admin who still is one; an application never sends it.
+func mayRun(ctx context.Context, c who, rawQueue, typ string, input json.RawMessage) (ruling, string, string) {
 	q, ok := classify(rawQueue)
 	if !ok {
-		return notHere, "that is not a queue name a worker polls"
+		return notHere, "that is not a queue name a worker polls", ""
 	}
 	if q.shape == shapeOpen || harmless(typ) {
-		return allowed, ""
+		return allowed, "", ""
 	}
-	sent := sender(input)
+	sent, err := vouch(c.org, typ, rawQueue, input)
+	switch {
+	case errors.Is(err, errNoSeal):
+		return notHere, "the gate has no key to check the job's sender with", ""
+	case err != nil:
+		return void, "the job carries no seal the gate made", ""
+	}
 	s := who{org: c.org, user: sent, app: strings.HasPrefix(sent, "app:")}
-	if sent != "" && !s.app {
+	if s.app && q.shape == shapeLane {
+		return void, "an application does not send work for any host", ""
+	}
+	if !s.app {
 		got, err := standing(ctx, c.org, sent)
 		if err != nil || got == nil {
-			return notHere, "the sender's standing could not be read"
+			return notHere, "the sender's standing could not be read", ""
 		}
 		if !got.Member {
-			return void, "the sender may no longer act in this org"
+			return void, "the sender may no longer act in this org", ""
 		}
 		s.orgAdmin = got.Admin
-		if q.shape == shapeLane && runsShell(typ) && !s.admin() {
-			return void, "a command for any host is an org admin's to send, and the sender is not one now"
+		if q.shape == shapeLane && !s.admin() {
+			return void, "work for any host is an org admin's to send, and the sender is not one now", ""
 		}
 	}
-	return placed(ctx, c, q, typ, s)
+	v, why := placed(ctx, c, q, s)
+	return v, why, sent
 }
 
 // placed decides whether the machines c owns are ones sender s's authority reaches:
 // every device that answers to the host, or every device c owns for the lane.
-func placed(ctx context.Context, c who, q queue, typ string, s who) (ruling, string) {
+func placed(ctx context.Context, c who, q queue, s who) (ruling, string) {
 	host, owner := q.host, ""
 	if q.shape == shapeLane {
 		host, owner = "", c.user
@@ -400,12 +419,11 @@ func placed(ctx context.Context, c who, q queue, typ string, s who) (ruling, str
 	if ref != nil {
 		return notHere, ref.msg
 	}
-	shell := runsShell(typ)
 	for _, d := range devs {
 		if q.shape == shapeHost && authorityOver(s, d) == "" {
 			return void, "the sender holds no authority over this machine now"
 		}
-		if q.shape == shapeLane && !servesLane(s, d, shell) {
+		if q.shape == shapeLane && !servesLane(s, d) {
 			return notHere, "this machine is not one the sender's work may run on"
 		}
 	}
@@ -417,15 +435,22 @@ func placed(ctx context.Context, c who, q queue, typ string, s who) (ruling, str
 // machine half of mayRun, asked without IAM and for every report, so a report is
 // refused to the owner of a machine the job could not have been handed to, and the
 // sender is taken to be an admin where that is all that stands between a command and
-// the org's fleet (mayRun asked IAM when the job was handed out).
+// the org's fleet (mayRun asked IAM when the job was handed out). A job the gate did not
+// seal is nobody's to report on.
 func entitled(ctx context.Context, c who, rawQueue, typ string, input json.RawMessage) *refusal {
 	q, ok := classify(rawQueue)
 	if !ok || q.shape == shapeOpen || harmless(typ) {
 		return nil
 	}
-	sent := sender(input)
+	sent, err := vouch(c.org, typ, rawQueue, input)
+	switch {
+	case errors.Is(err, errNoSeal):
+		return refused(http.StatusServiceUnavailable, "the gate has no key to check the job's sender with")
+	case err != nil:
+		return refused(http.StatusForbidden, "the job carries no seal the gate made")
+	}
 	s := who{org: c.org, user: sent, app: strings.HasPrefix(sent, "app:"), orgAdmin: true}
-	if v, why := placed(ctx, c, q, typ, s); v != allowed {
+	if v, why := placed(ctx, c, q, s); v != allowed {
 		return refused(http.StatusForbidden, why)
 	}
 	return nil
@@ -442,31 +467,6 @@ func sender(input json.RawMessage) string {
 		return ""
 	}
 	return s
-}
-
-// stamp is input as the worker will read it: an object whose `_submitter` is user,
-// whatever the body said, and with none when there is no user to name. Input that is
-// not an object cannot carry a stamp, so work for a machine may not be.
-func stamp(input json.RawMessage, user string) (json.RawMessage, *refusal) {
-	m := map[string]json.RawMessage{}
-	if t := bytes.TrimSpace(input); len(t) > 0 && !bytes.Equal(t, []byte("null")) {
-		if err := json.Unmarshal(t, &m); err != nil || m == nil {
-			return nil, refused(http.StatusBadRequest, "input must be a JSON object for work addressed to a host")
-		}
-	}
-	for k := range m {
-		if strings.EqualFold(k, submitter) {
-			delete(m, k)
-		}
-	}
-	if user != "" {
-		m[submitter], _ = marshal(user)
-	}
-	b, err := marshal(m)
-	if err != nil {
-		return nil, refused(http.StatusBadRequest, "input is not JSON")
-	}
-	return b, nil
 }
 
 // marshal is json.Marshal without rewriting `<`, `>` and `&`, so a command the
@@ -488,7 +488,9 @@ var trail *audit.Recorder
 // admit decides whether w may put work of types, carrying input, on rawQueue, and
 // records the decision. It answers the queue read, the input as the worker will read
 // it, and whether that differs from what was sent: an app's own work on an app's own
-// queue passes untouched, and what is addressed to a machine is stamped.
+// queue passes with only the gate's own fields taken out, and what is addressed to a
+// machine is sealed with who sent it. The seal is over the last type named, which is
+// the activity's, or the workflow's where there is no activity.
 func admit(ctx context.Context, w who, op, rawQueue string, input json.RawMessage, types ...string) (json.RawMessage, bool, *refusal) {
 	q, ok := classify(rawQueue)
 	var g grant
@@ -499,15 +501,23 @@ func admit(ctx context.Context, w who, op, rawQueue string, input json.RawMessag
 	default:
 		g, ref = mayAddress(ctx, w, q, types...)
 	}
+	if ref == nil && ok && q.shape == shapeLane && !harmlessAll(types) && !laneTally.take(w.org+"\x00"+w.user) {
+		ref = refused(http.StatusTooManyRequests, "too many jobs for the shared lane: wait, or address a host")
+	}
 	addressed := ok && (q.shape != shapeOpen || slices.ContainsFunc(types, runsShell))
 	if ref != nil {
 		record(ctx, w, op, rawQueue, types, g, input, ref)
 		return nil, false, ref
 	}
 	if !addressed {
-		return input, false, nil
+		out, changed := scrub(input)
+		return out, changed, nil
 	}
-	out, ref := stamp(input, w.user)
+	typ := ""
+	if len(types) > 0 {
+		typ = types[len(types)-1]
+	}
+	out, ref := seal(w.org, w.user, typ, rawQueue, input)
 	if ref != nil {
 		return nil, false, ref
 	}
@@ -515,6 +525,49 @@ func admit(ctx context.Context, w who, op, rawQueue string, input json.RawMessag
 		return nil, false, ref
 	}
 	return out, true, nil
+}
+
+// laneCap is how many jobs one person may put on the shared lane in laneWindow. A job
+// on the lane waits for a machine it may run on, and every claim that meets one it
+// cannot run sets it back and looks at the next: one sender's pile of them is the
+// head of the queue every other worker reads through.
+var (
+	laneCap    = 32
+	laneWindow = time.Minute
+)
+
+// tally counts what each sender put on the lane in the window it is in.
+type tally struct {
+	mu   sync.Mutex
+	seen map[string]*count
+}
+
+type count struct {
+	n     int
+	since time.Time
+}
+
+var laneTally = &tally{seen: map[string]*count{}}
+
+// take counts one more for key, and says whether it was within laneCap.
+func (t *tally) take(key string) bool {
+	now := time.Now()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.seen) > 4096 {
+		for k, c := range t.seen {
+			if now.Sub(c.since) >= laneWindow {
+				delete(t.seen, k)
+			}
+		}
+	}
+	c := t.seen[key]
+	if c == nil || now.Sub(c.since) >= laneWindow {
+		c = &count{since: now}
+		t.seen[key] = c
+	}
+	c.n++
+	return c.n <= laneCap
 }
 
 // record appends one `workflow.dispatch` row: who, the host and its owners, the basis

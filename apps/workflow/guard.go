@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -229,7 +230,7 @@ func (g guard) startActivity(w http.ResponseWriter, r *http.Request, next http.H
 		forward(w, r, next, b) // the engine refuses it and starts nothing
 		return
 	}
-	input, changed, ref := g.bridge(r.Context(), c, p.ns, in)
+	input, from, changed, ref := g.bridge(r.Context(), c, p.ns, in)
 	if ref == nil && !changed {
 		input, changed, ref = admit(r.Context(), c, "activity.start", in.TaskQueue, in.Input, in.ActivityType.Name)
 	}
@@ -238,10 +239,17 @@ func (g guard) startActivity(w http.ResponseWriter, r *http.Request, next http.H
 		return
 	}
 	if changed {
-		out, err := rebuild(b, map[string]any{
+		set := map[string]any{
 			"activityType": tasks.TypeRef{Name: in.ActivityType.Name},
 			"taskQueue":    in.TaskQueue, "input": input, "identity": c.user,
-		})
+		}
+		if from != nil {
+			// A bridged job is the workflow's run, once: its id is the workflow's id and its run
+			// the workflow's run, and the run is its request id, so the engine hands back the
+			// job it already made for that run and a second bridge, by anyone, makes none.
+			set["activityId"], set["runId"], set["requestId"] = from.Workflow, from.Run, from.Run
+		}
+		out, err := rebuild(b, set)
 		var back activityStart
 		if err != nil || json.Unmarshal(out, &back) != nil || back.TaskQueue != in.TaskQueue ||
 			back.ActivityType.Name != in.ActivityType.Name || sender(back.Input) != sender(input) {
@@ -262,53 +270,74 @@ var bridged = map[string]string{
 }
 
 // bridge reads an activity start that a worker makes of a workflow already on a queue
-// it serves, and answers its input carrying the workflow's sender, not the worker.
-// The sender decided what the work may do, and a worker that bridged it under its own
-// name would hand every machine's owner the authority of whoever sent it. Anything
-// that is not a bridge is left to admit.
-func (g guard) bridge(ctx context.Context, c who, ns string, in activityStart) (json.RawMessage, bool, *refusal) {
+// it serves, and answers an input carrying the workflow's sender, sealed anew, and not
+// the worker's. The sender decided what the work may do, and a worker that bridged it
+// under its own name would hand every machine's owner the authority of whoever sent it.
+// The workflow must be running and must have been sealed by the gate, and it answers the
+// ids that make the job the run's once. Anything that is not a bridge is left to admit.
+func (g guard) bridge(ctx context.Context, c who, ns string, in activityStart) (json.RawMessage, *bridgeOf, bool, *refusal) {
 	var from struct {
 		Workflow string `json:"_bridge_wf_id"`
 		Run      string `json:"_bridge_run_id"`
 	}
 	q, ok := classify(in.TaskQueue)
 	if json.Unmarshal(in.Input, &from) != nil || (from.Workflow == "" && from.Run == "") || !ok || q.shape == shapeOpen {
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
-	deny := func(status int, msg string) (json.RawMessage, bool, *refusal) {
+	deny := func(status int, msg string) (json.RawMessage, *bridgeOf, bool, *refusal) {
 		ref := refused(status, msg)
 		record(ctx, c, "activity.bridge", in.TaskQueue, named(in.ActivityType.Name), grant{}, nil, ref)
-		return nil, false, ref
+		return nil, nil, false, ref
 	}
 	if ref := mayServe(ctx, c, q); ref != nil {
 		return deny(ref.status, ref.msg)
+	}
+	if from.Workflow == "" || from.Run == "" {
+		return deny(http.StatusBadRequest, "a bridge names the workflow and its run")
 	}
 	wf, found, err := g.srv.View(tasks.Org(c.org)).DescribeWorkflow(ns, from.Workflow, from.Run)
 	switch {
 	case err != nil:
 		return deny(http.StatusServiceUnavailable, "the engine cannot be read")
-	case !found, !strings.EqualFold(strings.TrimSpace(wf.TaskQueue), strings.TrimSpace(in.TaskQueue)), bridged[wf.Type.Name] != in.ActivityType.Name:
+	case !found, !strings.EqualFold(strings.TrimSpace(wf.TaskQueue), strings.TrimSpace(in.TaskQueue)), bridged[wf.Type.Name] != in.ActivityType.Name,
+		wf.Execution.WorkflowId != from.Workflow, wf.Execution.RunId != from.Run:
 		return deny(http.StatusForbidden, "that is not a workflow to bridge onto this queue")
+	case wf.Status != "WORKFLOW_EXECUTION_STATUS_RUNNING":
+		return deny(http.StatusConflict, "that workflow is not running")
+	}
+	sent, err := vouch(c.org, wf.Type.Name, wf.TaskQueue, inputOf(wf.Input))
+	switch {
+	case errors.Is(err, errNoSeal):
+		return deny(http.StatusServiceUnavailable, "the gate has no key to check the workflow's sender with")
+	case err != nil:
+		return deny(http.StatusForbidden, "that workflow carries no seal the gate made")
 	}
 	// What the worker sent is not what runs: the activity is the workflow's own input, as
-	// the gate stamped it when the workflow was sent, and the two ids that say where it
-	// came from. Otherwise the owner of any machine could write the command and borrow the
-	// name of whoever sent the workflow.
+	// the gate sealed it when the workflow was sent, and the two ids that say where it came
+	// from. Otherwise the owner of any machine could write the command and borrow the name
+	// of whoever sent the workflow.
 	m := map[string]json.RawMessage{}
 	if json.Unmarshal(inputOf(wf.Input), &m) != nil || m == nil {
 		m = map[string]json.RawMessage{}
 	}
-	m["_bridge_wf_id"], _ = marshal(from.Workflow)
-	m["_bridge_run_id"], _ = marshal(from.Run)
-	out, err := marshal(m)
+	m["_bridge_wf_id"], _ = marshal(wf.Execution.WorkflowId)
+	m["_bridge_run_id"], _ = marshal(wf.Execution.RunId)
+	raw, err := marshal(m)
 	if err != nil {
 		return deny(http.StatusBadRequest, "the workflow's input is not JSON")
 	}
-	if ref := record(ctx, c, "activity.bridge", in.TaskQueue, named(in.ActivityType.Name), grant{host: q.host}, out, nil); ref != nil {
-		return nil, false, ref
+	out, ref := seal(c.org, sent, in.ActivityType.Name, in.TaskQueue, raw)
+	if ref != nil {
+		return deny(ref.status, ref.msg)
 	}
-	return out, true, nil
+	if ref := record(ctx, c, "activity.bridge", in.TaskQueue, named(in.ActivityType.Name), grant{host: q.host}, out, nil); ref != nil {
+		return nil, nil, false, ref
+	}
+	return out, &bridgeOf{Workflow: wf.Execution.WorkflowId, Run: wf.Execution.RunId}, true, nil
 }
+
+// bridgeOf is the run of a workflow that a bridged job stands for.
+type bridgeOf struct{ Workflow, Run string }
 
 // startWorkflow admits a workflow start or a signal-with-start.
 func (g guard) startWorkflow(w http.ResponseWriter, r *http.Request, next http.Handler, c who) {
@@ -334,7 +363,7 @@ func (g guard) startWorkflow(w http.ResponseWriter, r *http.Request, next http.H
 		})
 		var back workflowStart
 		if err != nil || json.Unmarshal(out, &back) != nil || back.TaskQueue.Name != in.TaskQueue.Name ||
-			back.WorkflowType.Name != in.WorkflowType.Name || sender(back.Input) != c.user {
+			back.WorkflowType.Name != in.WorkflowType.Name || sender(back.Input) != sender(input) {
 			refuse(w, errAmbiguous)
 			return
 		}
@@ -376,7 +405,7 @@ func (g guard) startSchedule(w http.ResponseWriter, r *http.Request, next http.H
 		var back scheduleAction
 		if err != nil || json.Unmarshal(out, &backBody) != nil || json.Unmarshal(backBody.Action, &back) != nil ||
 			back.TaskQueue != act.TaskQueue || back.WorkflowType.Name != act.WorkflowType.Name ||
-			back.ActivityType.Name != act.ActivityType.Name || sender(back.Input) != c.user {
+			back.ActivityType.Name != act.ActivityType.Name || sender(back.Input) != sender(input) {
 			refuse(w, errAmbiguous)
 			return
 		}
@@ -408,7 +437,9 @@ func (g guard) claim(w http.ResponseWriter, r *http.Request, next http.Handler, 
 		return
 	}
 	for try := 0; try < claimTries; try++ {
-		set := map[string]any{"taskQueue": in.TaskQueue}
+		// The claimant is the caller, whatever name its worker gave: a job is held by the
+		// principal that took it, and a report on it is checked against that.
+		set := map[string]any{"taskQueue": in.TaskQueue, "identity": c.user}
 		if try > 0 {
 			set["waitSeconds"] = 0
 		}
@@ -424,12 +455,12 @@ func (g guard) claim(w http.ResponseWriter, r *http.Request, next http.Handler, 
 		forward(cp, r, next, out)
 		var got tasks.StandaloneActivity
 		if cp.status != http.StatusOK || json.Unmarshal(cp.buf.Bytes(), &got) != nil || got.Execution.WorkflowId == "" {
-			g.relay(w, cp)
+			g.relay(w, cp, "")
 			return
 		}
-		verdict, why := mayRun(r.Context(), c, cmp.Or(got.TaskQueue, in.TaskQueue), got.Type.Name, inputOf(got.Input))
+		verdict, why, sent := mayRun(r.Context(), c, cmp.Or(got.TaskQueue, in.TaskQueue), got.Type.Name, inputOf(got.Input))
 		if verdict == allowed {
-			g.relay(w, cp)
+			g.relay(w, cp, sent)
 			return
 		}
 		if verdict == void {
@@ -450,24 +481,43 @@ const claimTries = 8
 // the workers who may run it reach it and this one does not meet it again at once.
 var deferFor = 30 * time.Second
 
-// relay sends the engine's captured answer on.
-func (g guard) relay(w http.ResponseWriter, cp *capture) {
+// relay sends the engine's captured answer on. When the gate checked a sender's seal
+// the answer carries that sender as a field of its own, `vouched`, beside the engine's:
+// a worker that takes a job's sender from anywhere else is taking a field any client
+// could have written.
+func (g guard) relay(w http.ResponseWriter, cp *capture, sent string) {
+	out := cp.buf.Bytes()
+	if sent != "" {
+		m := map[string]json.RawMessage{}
+		if json.Unmarshal(out, &m) == nil && m != nil {
+			m[vouched], _ = marshal(map[string]string{submitterKey: sent})
+			if b, err := marshal(m); err == nil {
+				out = b
+			}
+		}
+	}
 	for k, v := range cp.h {
 		w.Header()[k] = v
 	}
-	w.Header().Set("Content-Length", strconv.Itoa(cp.buf.Len()))
+	w.Header().Set("Content-Length", strconv.Itoa(len(out)))
 	w.WriteHeader(cmp.Or(cp.status, http.StatusOK))
-	_, _ = w.Write(cp.buf.Bytes())
+	_, _ = w.Write(out)
 }
 
+// submitterKey is the name of the sender inside `vouched`.
+const submitterKey = "submitter"
+
 // putBack returns a claimed job the claimer may not run to the queue, or cancels it
-// when nobody may run it. It answers whether that was done.
+// when nobody may run it. It answers whether that was done. A job that has been put
+// back before waits longer each time, so a job no worker here may run leaves the head
+// of the queue for good measure rather than for thirty seconds.
 func (g guard) putBack(c who, ns string, a tasks.StandaloneActivity, v ruling, why string) bool {
 	id, run := a.Execution.WorkflowId, a.Execution.RunId
 	if v == void {
 		return g.srv.CancelActivityForOrg(c.org, ns, id, run, why, "gate") == nil
 	}
-	return g.srv.View(tasks.Org(c.org)).ReleaseActivity(ns, id, run, why, a.Identity, deferFor) == nil
+	delay := deferFor << min(max(a.DeferCount, 0), 6)
+	return g.srv.View(tasks.Org(c.org)).ReleaseActivity(ns, id, run, why, a.Identity, delay) == nil
 }
 
 // serveQueue decides that c may serve rawQueue, and records a refusal.
@@ -562,6 +612,9 @@ func (v *viewer) fleetOwner() *refusal {
 type object struct {
 	queue, typ string
 	input      any
+	// held is the lease a worker holds on an activity and the identity it took it under;
+	// empty for work no worker holds.
+	lease, claimant string
 }
 
 func (o object) raw() json.RawMessage {
@@ -592,7 +645,11 @@ func (g guard) look(c who, p path, run string) (object, bool, *refusal) {
 		if !ok {
 			return object{}, false, nil
 		}
-		return object{queue: a.TaskQueue, typ: a.Type.Name, input: a.Input}, true, nil
+		o := object{queue: a.TaskQueue, typ: a.Type.Name, input: a.Input}
+		if a.Status == "ACTIVITY_TASK_STATE_STARTED" {
+			o.lease, o.claimant = a.LeaseToken, a.Identity
+		}
+		return o, true, nil
 	case "workflows":
 		wf, ok, err := v.DescribeWorkflow(p.ns, id, run)
 		if err != nil {
@@ -673,7 +730,12 @@ func (g guard) touch(w http.ResponseWriter, r *http.Request, c who, p path) bool
 }
 
 // serve lets a worker's report on work it claimed through, and nobody else's. It
-// answers whether to go on.
+// answers whether to go on. A report on a job for a machine is the claimant's: the
+// principal that took the job, holding its lease. The engine checks a lease token only
+// when one is sent, so a report that sends none would pass it, and a report that names a
+// different identity than the claimant's is the engine's to refuse only on a job it is
+// told is leased; the gate asks for both, here, and writes the claimant's identity into
+// the report it forwards.
 func (g guard) serve(w http.ResponseWriter, r *http.Request, c who, p path) bool {
 	o, found, ref := g.look(c, p, "")
 	if ref == nil && found {
@@ -681,12 +743,51 @@ func (g guard) serve(w http.ResponseWriter, r *http.Request, c who, p path) bool
 		if ref == nil {
 			ref = entitled(r.Context(), c, o.queue, o.typ, o.raw())
 		}
+		if ref == nil {
+			ref = g.claimant(w, r, c, o)
+		}
 	}
 	if ref != nil {
 		refuse(w, ref)
 		return false
 	}
 	return true
+}
+
+// claimant checks that the report in r is the claimant's, on a job a machine's queue
+// holds: the job is held, by the caller, and the report carries its lease. Work on an
+// app's own queue, and a presence record, are the engine's own.
+func (g guard) claimant(w http.ResponseWriter, r *http.Request, c who, o object) *refusal {
+	if q, ok := classify(o.queue); !ok || q.shape == shapeOpen {
+		return nil
+	}
+	b, ref := body(w, r)
+	if ref != nil {
+		return ref
+	}
+	var in struct {
+		LeaseToken string `json:"leaseToken"`
+	}
+	if json.Unmarshal(b, &in) != nil {
+		return refused(http.StatusBadRequest, "the report is not JSON")
+	}
+	switch {
+	case o.lease == "":
+		return refused(http.StatusConflict, "no worker holds that job")
+	case o.claimant != c.user:
+		return refused(http.StatusForbidden, "that job is held by another worker")
+	case subtle.ConstantTimeCompare([]byte(in.LeaseToken), []byte(o.lease)) != 1:
+		return refused(http.StatusForbidden, "a report on a job carries the lease it was taken under")
+	}
+	out, err := rebuild(b, map[string]any{"identity": c.user, "leaseToken": o.lease})
+	if err != nil {
+		return refused(http.StatusBadRequest, "the report is not JSON")
+	}
+	r.Body = io.NopCloser(bytes.NewReader(out))
+	r.ContentLength = int64(len(out))
+	r.TransferEncoding = nil
+	r.Header.Set("Content-Length", strconv.Itoa(len(out)))
+	return nil
 }
 
 // activities decides every verb on /activities.
