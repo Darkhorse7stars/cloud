@@ -273,7 +273,15 @@ func (o ops) record(ctx context.Context, c *zip.Ctx, p principal.Principal, org 
 
 	kept := errors.New("no audit trail")
 	if chain := o.s.State.audit; chain != nil {
-		_, kept = chain.Append(ctx, rec)
+		// Critical security mutations (secret/key writes and cryptographic signing)
+		// flush synchronously to the hash-chained audit database; high-frequency
+		// secret reads and list/authz decisions enqueue through the durable WAL
+		// batcher (<= 5ms flush) while preserving AU-5 fail-closed behavior.
+		if v == Write || v == Sign {
+			_, kept = chain.AppendSync(ctx, rec)
+		} else {
+			kept = chain.AppendAsync(ctx, rec)
+		}
 	}
 	o.s.State.trailed.set(kept)
 	if kept == nil {

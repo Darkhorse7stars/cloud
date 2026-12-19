@@ -315,7 +315,7 @@ func shareAudit(rec *audit.Recorder) func(c *zip.Ctx, action, conversation, shar
 		if after, err := json.Marshal(map[string]string{"conversation": conversation, "share": share}); err == nil {
 			entry.After = after
 		}
-		if _, err := rec.Append(c.Context(), entry); err != nil {
+		if err := rec.AppendAsync(c.Context(), entry); err != nil {
 			luxlog.Default().Warn("audit append failed", "err", err, "action", action)
 		}
 	}

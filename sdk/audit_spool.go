@@ -148,11 +148,19 @@ func AuditAppendActivity(ctx context.Context, rec audit.Record) error {
 }
 
 // appendRecord is the trail write of every audited request: the chain first, and the
-// spool when the chain cannot take the record. The error is the chain's, returned only
-// when the record is durable nowhere.
-func appendRecord(ctx context.Context, rec *audit.Recorder, r audit.Record) error {
+// spool when the chain cannot take the record. Critical security mutations pass
+// sync=true to force an immediate synchronous database commit; high-frequency
+// read/authz/non-critical audit events pass sync=false to enqueue through the
+// durable WAL batcher (<100 µs hot path, <= 5ms flush). The error is the chain's,
+// returned only when the record is durable nowhere.
+func appendRecord(ctx context.Context, rec *audit.Recorder, r audit.Record, sync bool) error {
 	r.Time = time.Now().UTC()
-	_, err := rec.Append(ctx, r)
+	var err error
+	if sync {
+		_, err = rec.AppendSync(ctx, r)
+	} else {
+		err = rec.AppendAsync(ctx, r)
+	}
 	if err == nil {
 		return nil
 	}

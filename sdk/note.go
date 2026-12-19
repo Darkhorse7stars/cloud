@@ -150,7 +150,7 @@ func Trail(rec *audit.Recorder) func(context.Context, zip.Op, error) {
 		// handler on a path with no response to fail closed into, so there is
 		// nothing to refuse — the operation has already run. The alternative is
 		// silence, which is what this exists to end.
-		if _, aerr := rec.Append(ctx, audit.Record{
+		entry := audit.Record{
 			Actor: audit.Actor{Org: who.Org, Sub: who.User, Email: who.Email},
 			// The door is named because it is the one fact a reader cannot
 			// recover: every other record in the trail came off a request, and
@@ -161,7 +161,14 @@ func Trail(rec *audit.Recorder) func(context.Context, zip.Op, error) {
 			Outcome:  outcomeOf(status, err),
 			Method:   op.Method,
 			Path:     scrubCredentialSegments(op.Path),
-		}); aerr != nil {
+		}
+		var aerr error
+		if isCriticalSecurityMutation(op.Method, op.Path) {
+			_, aerr = rec.AppendSync(ctx, entry)
+		} else {
+			aerr = rec.AppendAsync(ctx, entry)
+		}
+		if aerr != nil {
 			log.Printf("cloud: audit append failed for in-process %s: %v", op.OperationID, aerr)
 		}
 	}

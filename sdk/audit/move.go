@@ -56,6 +56,11 @@ func (r *Recorder) online() locus.Online {
 // freeze holds the chain still and runs fn on the connection that holds the file's
 // write lock. No append lands while it runs: Append commits under r.mu, which is held.
 func (r *Recorder) freeze(ctx context.Context, fn func(locus.Querier) error) error {
+	if r.batcher.hasPending() {
+		if err := r.Flush(ctx); err != nil {
+			return err
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	tx, err := r.d.BeginWrite(ctx, r.db)

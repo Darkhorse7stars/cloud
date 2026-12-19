@@ -141,7 +141,7 @@ func AuditTrail(rec *audit.Recorder) zip.Handler {
 				Method:    method,
 				Path:      scrubCredentialSegments(path),
 			}
-			if err := appendRecord(c.Context(), rec, r); err != nil {
+			if err := appendRecord(c.Context(), rec, r, isCriticalSecurityMutation(did, didPath)); err != nil {
 				c.Log().Error("audit record not durable before the change — refused, nothing applied",
 					"path", path, "method", did, "err", err)
 				return errUnrecorded
@@ -212,7 +212,7 @@ func AuditTrail(rec *audit.Recorder) zip.Handler {
 			Path: scrubCredentialSegments(path),
 		}
 
-		if aerr := appendRecord(c.Context(), rec, record); aerr != nil {
+		if aerr := appendRecord(c.Context(), rec, record, isCriticalSecurityMutation(did, didPath)); aerr != nil {
 			if ahead {
 				// The change was recorded as begun before it ran, so the trail
 				// already names who did what. Answering 503 now would tell the
@@ -356,6 +356,24 @@ func isMutation(method string) bool {
 	default:
 		return false
 	}
+}
+
+// isCriticalSecurityMutation reports whether a request is a high-impact
+// security mutation (KMS key/secret writes & signing, SuperAdmin /v1/admin/*
+// policy/org/role changes, IAM, security, or principals mutations) that must
+// flush synchronously to the hash-chained audit database before returning.
+// High-frequency non-critical mutations, reads, authz checks, and denials
+// enqueue through the durable WAL batcher (<= 5ms flush) to reclaim request
+// latency without sacrificing tamper-evidence or crash durability.
+func isCriticalSecurityMutation(method, path string) bool {
+	if !isMutation(method) {
+		return false
+	}
+	return strings.HasPrefix(path, "/v1/kms/") ||
+		strings.HasPrefix(path, "/v1/admin/") ||
+		strings.HasPrefix(path, "/v1/iam/") ||
+		strings.HasPrefix(path, "/v1/security/") ||
+		strings.HasPrefix(path, "/v1/principals/")
 }
 
 // actorFromCtx builds the Actor from the sanitized identity headers, gating

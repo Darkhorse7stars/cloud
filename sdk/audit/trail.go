@@ -123,6 +123,11 @@ func (r *Recorder) Trail(ctx context.Context) (Trail, error) {
 	if r.owner != nil {
 		return Trail{}, r.held()
 	}
+	if r.batcher.hasPending() {
+		if err := r.Flush(ctx); err != nil {
+			return Trail{}, err
+		}
+	}
 	names, err := r.family()
 	if err != nil {
 		return Trail{}, err

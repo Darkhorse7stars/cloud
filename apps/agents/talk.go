@@ -651,7 +651,7 @@ func overheard(ctx context.Context, x Session) error {
 		return zip.Errorf(http.StatusInternalServerError, "audit: %v", err)
 	}
 	entry.After = after
-	if _, err := mounted.State.audit.Append(ctx, entry); err != nil {
+	if err := mounted.State.audit.AppendAsync(ctx, entry); err != nil {
 		mounted.Log.Warn("agents: a SuperAdmin's read of a conversation was not audited", "session", x.ID, "err", err)
 		return zip.Errorf(http.StatusServiceUnavailable, "a read of another person's conversation is audited, and the audit could not be written")
 	}

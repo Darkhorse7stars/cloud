@@ -257,7 +257,7 @@ func folderAudit(ctx context.Context, action, org, target, folder, run string, r
 	if err == nil {
 		entry.After = after
 	}
-	if _, err := mounted.State.audit.Append(ctx, entry); err != nil {
+	if err := mounted.State.audit.AppendAsync(ctx, entry); err != nil {
 		mounted.Log.Warn("agents: a folder grant event was not audited", "action", action, "org", org, "machine", target, "err", err)
 	}
 }

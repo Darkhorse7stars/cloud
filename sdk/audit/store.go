@@ -131,6 +131,10 @@ type Recorder struct {
 	qmu   sync.Mutex
 	queue []*waiter
 
+	// batcher owns the single-writer async WAL batcher goroutine (nil on Remote
+	// or zero-value test Recorders).
+	batcher *asyncBatcher
+
 	// Bounded concurrency for best-effort OLAP mirror goroutines.
 	mirrorOnce sync.Once
 	mirrorSem  chan struct{}
@@ -214,6 +218,13 @@ type CheckpointFunc func(cp Checkpoint)
 // (verifyChain says the same of a sibling chain) and reads share the writer's. On
 // hanzo-sql the pool is several connections already and reads share it.
 func Open(dir, subsystem string, mirror Mirror) (*Recorder, error) {
+	return OpenWithConfig(dir, subsystem, mirror, BatchConfig{})
+}
+
+// OpenWithConfig opens (creating if needed) the append-only audit chain named by
+// subsystem under dir with explicit async WAL batcher configuration, recovering
+// any uncommitted WAL segments from a prior crash before serving new appends.
+func OpenWithConfig(dir, subsystem string, mirror Mirror, cfg BatchConfig) (*Recorder, error) {
 	db, err := locus.Open(namespace.System(), subsystem, dir)
 	if err != nil {
 		return nil, err
@@ -230,6 +241,25 @@ func Open(dir, subsystem string, mirror Mirror) (*Recorder, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	var (
+		walPrefix string
+		nextSegID uint64 = 1
+		recovered uint64
+	)
+	if !cfg.DisableWAL && dir != "" && !r.d.Postgres() {
+		if p, perr := namespace.Path(dir, namespace.System(), subsystem); perr == nil {
+			walPrefix = p
+		}
+	}
+	if walPrefix != "" {
+		rctx, rcancel := context.WithTimeout(context.Background(), time.Minute)
+		nextSegID, recovered, err = r.recoverWAL(rctx, walPrefix)
+		rcancel()
+		if err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+	}
 	if !r.d.Postgres() && sqlitedrv.CodecLinked() {
 		read, err := locus.Open(namespace.System(), subsystem, dir)
 		if err != nil {
@@ -239,6 +269,7 @@ func Open(dir, subsystem string, mirror Mirror) (*Recorder, error) {
 		read.SetMaxOpenConns(readers)
 		r.read = read
 	}
+	r.batcher = newAsyncBatcher(r, walPrefix, nextSegID, recovered, cfg)
 	return r, nil
 }
 
@@ -414,6 +445,16 @@ func (r *Recorder) Append(ctx context.Context, rec Record) (Record, error) {
 	if r.owner != nil {
 		return r.owner.Append(ctx, rec)
 	}
+	if r.batcher != nil {
+		if r.batcher.isClosed() {
+			return Record{}, ErrClosed
+		}
+		if r.batcher.hasPending() {
+			if err := r.Flush(ctx); err != nil {
+				return Record{}, err
+			}
+		}
+	}
 
 	w := &waiter{rec: rec, at: time.Now(), done: make(chan written, 1)}
 	r.qmu.Lock()
@@ -470,11 +511,15 @@ type waiter struct {
 // the trail's health route reads (apps/admin/audit). Zero on a Remote recorder.
 func (r *Recorder) Behind() time.Duration {
 	r.qmu.Lock()
-	defer r.qmu.Unlock()
-	if len(r.queue) == 0 {
-		return 0
+	var d time.Duration
+	if len(r.queue) > 0 {
+		d = time.Since(r.queue[0].at)
 	}
-	return time.Since(r.queue[0].at)
+	r.qmu.Unlock()
+	if ad := r.batcher.behind(); ad > d {
+		return ad
+	}
+	return d
 }
 
 // written is an append's answer: the sealed record, or why it did not land.
@@ -510,32 +555,35 @@ func (r *Recorder) commit(ctx context.Context, batch []*waiter) {
 	for i, w := range kept {
 		w.done <- written{rec: sealed[i]}
 	}
+	r.dispatchMirror(sealed)
+}
 
-	// Best-effort OLAP mirror, detached and bounded so a slow/failed mirror never
-	// blocks the request, corrupts the reply, or leaks unbounded goroutines. The
-	// local chain is already durable and is the authority; a lost mirror row is a
-	// query-completeness gap, not an integrity one.
-	if r.mirror != nil && len(sealed) > 0 {
-		m := r.mirror
-		r.mirrorOnce.Do(func() {
-			r.mirrorSem = make(chan struct{}, maxMirrorInFlight)
-		})
-		select {
-		case r.mirrorSem <- struct{}{}:
-			go func() {
-				defer func() { <-r.mirrorSem }()
-				mctx, cancel := context.WithTimeout(context.Background(), mirrorCallTimeout)
-				defer cancel()
-				for _, out := range sealed {
-					if mctx.Err() != nil {
-						return
-					}
-					_ = m.Append(mctx, out)
+// dispatchMirror forwards sealed records to the optional best-effort OLAP
+// mirror with bounded goroutine concurrency so a slow/failed mirror never
+// blocks commits or leaks goroutines.
+func (r *Recorder) dispatchMirror(sealed []Record) {
+	if r.mirror == nil || len(sealed) == 0 {
+		return
+	}
+	m := r.mirror
+	r.mirrorOnce.Do(func() {
+		r.mirrorSem = make(chan struct{}, maxMirrorInFlight)
+	})
+	select {
+	case r.mirrorSem <- struct{}{}:
+		go func() {
+			defer func() { <-r.mirrorSem }()
+			mctx, cancel := context.WithTimeout(context.Background(), mirrorCallTimeout)
+			defer cancel()
+			for _, out := range sealed {
+				if mctx.Err() != nil {
+					return
 				}
-			}()
-		default:
-			// Mirror workers saturated; drop best-effort projection batch.
-		}
+				_ = m.Append(mctx, out)
+			}
+		}()
+	default:
+		// Mirror workers saturated; drop best-effort projection batch.
 	}
 }
 
@@ -656,6 +704,9 @@ func (r *Recorder) Close() error {
 	if r == nil || r.db == nil {
 		return nil
 	}
+	// Drain and stop the async WAL batcher before checkpointing or closing DB
+	// handles so zero buffered records are lost on graceful shutdown.
+	flushErr := r.batcher.close()
 	if r.stopCh != nil {
 		close(r.stopCh)
 		r.wg.Wait()
@@ -672,7 +723,7 @@ func (r *Recorder) Close() error {
 	if r.read != nil && r.read != r.db {
 		_ = r.read.Close()
 	}
-	return r.db.Close()
+	return errors.Join(flushErr, r.db.Close())
 }
 
 // StartCheckpoints begins periodic head-digest emission every `every` (no ticker
@@ -774,6 +825,11 @@ func (r *Recorder) Head() (count uint64, headHash string) {
 func (r *Recorder) chainHead(ctx context.Context) (uint64, string, error) {
 	if r.db == nil { // a Remote recorder keeps no chain
 		return 0, "", nil
+	}
+	if r.batcher.hasPending() {
+		if err := r.Flush(ctx); err != nil {
+			return 0, "", err
+		}
 	}
 	read, _ := r.view()
 	return r.head(ctx, read)

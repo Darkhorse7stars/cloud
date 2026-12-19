@@ -64,6 +64,11 @@ func (r *Recorder) Query(ctx context.Context, f Filter) (rows []Record, total in
 	if r.owner != nil {
 		return r.owner.Query(ctx, f)
 	}
+	if r.batcher.hasPending() {
+		if err := r.Flush(ctx); err != nil {
+			return nil, 0, err
+		}
+	}
 	var a dialect.Args
 	where := f.build(&a)
 	limit := f.Limit
@@ -269,6 +274,11 @@ type Integrity struct {
 func (r *Recorder) Verify(ctx context.Context) (Integrity, error) {
 	if r.owner != nil {
 		return Integrity{}, r.held()
+	}
+	if r.batcher.hasPending() {
+		if err := r.Flush(ctx); err != nil {
+			return Integrity{}, err
+		}
 	}
 	read, _ := r.view()
 	return walk(ctx, read, r.name)
