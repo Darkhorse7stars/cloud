@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -280,6 +281,11 @@ type Provider struct {
 	AuthorizeReady func() bool
 	// Exchange trades the OAuth code for tokens + account metadata.
 	Exchange func(ctx context.Context, creds OAuthConfig, redirectURI, code string) (*ExchangeResult, error)
+	// ExchangeQuery trades the OAuth code together with the full callback query
+	// string (e.g. Intuit QuickBooks Online's realmId) for tokens + account
+	// metadata. When set, callbackFor invokes ExchangeQuery before falling back
+	// to Exchange.
+	ExchangeQuery func(ctx context.Context, creds OAuthConfig, redirectURI, code string, query url.Values) (*ExchangeResult, error)
 	// Install completes an APP installation instead: the callback carries the
 	// installing person's authorization code beside the installation the provider
 	// just created, and Install returns that installation as the account to bind
@@ -626,7 +632,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// serves — otherwise its OAuth callback would 404 silently. One route, one truth.
 	for id, p := range providers {
 		if p.Scope == userScope {
-			if p.Authorize != nil || p.Exchange != nil || p.Revoke != nil ||
+			if p.Authorize != nil || p.Exchange != nil || p.ExchangeQuery != nil || p.Revoke != nil ||
 				p.RedirectPath != "" || p.Configured != nil || p.Creds != nil {
 				_ = store.Close()
 				return fmt.Errorf("provider.Use:  user-scoped provider %q must not declare org OAuth/config fields", id)
@@ -650,7 +656,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		if (len(p.Actions) > 0 || len(p.Triggers) > 0) &&
 			p.Kind == "" && p.RedirectPath == "" && len(p.Secrets) == 0 &&
 			p.Configured == nil && p.Creds == nil && p.Authorize == nil &&
-			p.Exchange == nil && p.Revoke == nil && p.Verify == nil &&
+			p.Exchange == nil && p.ExchangeQuery == nil && p.Revoke == nil && p.Verify == nil &&
 			p.Device == nil && p.Adopt == nil && p.Refresh == nil {
 			continue
 		}
@@ -1338,6 +1344,9 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	// caller asks this package to read GitLab, the way the GitHub routes above
 	// already work, rather than asking for the credential.
 	g.Get("/gitlab/projects", o.gitlabProjects)
+	// Native QuickBooks Online multi-company reads (quickbooks.go). Literal
+	// paths registered before the /:provider wildcards below.
+	mountQuickBooksRoutes(app, o)
 	// The per-user connector plane (connection.go) answers under the app's other
 	// declared prefix, so it takes the grant and opens its own group.
 	connectionRoutes(app, o)
@@ -1805,7 +1814,7 @@ func callbackFor(s *cloud.Service[state], c *zip.Ctx, pid string) error {
 	// resolves proves only that the App is installed somewhere, never that it is
 	// installed for THIS org. What proves it is the installer's own authorization,
 	// which Install checks the id against.
-	if p.Exchange == nil && p.Install == nil {
+	if p.Exchange == nil && p.ExchangeQuery == nil && p.Install == nil {
 		return failRedirect(s, c, back, p.ID, "this install must be bound by an operator",
 			fmt.Errorf("org %s: %s returns no grant this org can prove (installation %q)",
 				payload.Org, p.ID, truncate(strings.TrimSpace(c.Query("installation_id")), 32)))
@@ -1839,6 +1848,11 @@ func callbackFor(s *cloud.Service[state], c *zip.Ctx, pid string) error {
 		res, err = p.Install(c.Context(), creds, code, installation)
 		if err != nil || res == nil {
 			return failRedirect(s, c, back, p.ID, "the installation could not be verified", fmt.Errorf("org %s: %w", payload.Org, err))
+		}
+	} else if p.ExchangeQuery != nil {
+		res, err = p.ExchangeQuery(c.Context(), creds, redirectURI(s, p), code, queryValues(c))
+		if err != nil || res == nil {
+			return failRedirect(s, c, back, p.ID, "token exchange failed", fmt.Errorf("org %s: %w", payload.Org, err))
 		}
 	} else {
 		res, err = p.Exchange(c.Context(), creds, redirectURI(s, p), code)
@@ -2897,6 +2911,22 @@ func Connections(org, provider string) []Connection {
 // ── helpers ────────────────────────────────────────────────────────────────────
 
 func providerParam(c *zip.Ctx) string { return strings.TrimSpace(c.Param("provider")) }
+
+// queryValues returns an owned copy of the request's parsed query parameters.
+func queryValues(c *zip.Ctx) url.Values {
+	out := url.Values{}
+	if c == nil || c.Fiber() == nil {
+		return out
+	}
+	raw := string(c.Fiber().Request().URI().QueryString())
+	if raw == "" {
+		return out
+	}
+	if parsed, err := url.ParseQuery(raw); err == nil {
+		return parsed
+	}
+	return out
+}
 
 // orgProvider / userProvider keep the two custody planes disjoint: the org
 // surface (/v1/provider) never resolves a user-scoped provider and vice

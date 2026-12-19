@@ -678,6 +678,28 @@ struct providerView {
     Note        text        @128
 }
 
+struct quickbooksAccountsIn {
+    RealmID text @0
+}
+
+struct quickbooksCompaniesOut {
+    Companies list<bytes> @0
+}
+
+struct quickbooksReportIn {
+    Report           text @0
+    RealmID          text @8
+    StartDate        text @16
+    EndDate          text @24
+    AccountingMethod text @32
+}
+
+struct quickbooksTransactionsIn {
+    RealmID text @0
+    Entity  text @8
+    Max     i64  @16
+}
+
 struct refreshOut {
     Refreshed  bool  @0
     Connection bytes @8
@@ -928,6 +950,10 @@ interface provider {
     # Workspace account in the org they act in, as whom, and which capabilities
     # (Drive, Gmail read/send, Calendar) are granted.
     get_provider_google_user() returns (rep: googleUserOut)
+    # Lists every QuickBooks Online company connected for the caller's
+    # org, including each company's Intuit realmId, display label, connection timestamp, and
+    # access-token expiry. Tokens stay sealed in KMS and never appear in the response.
+    get_provider_quickbooks_companies() returns (rep: quickbooksCompaniesOut)
     # Lists Slack conversations for the caller's connected workspace.
     # Read next_cursor until empty to discover channels, including private channels
     # or group DMs when types requests them and the bot has their read scopes.
@@ -1188,14 +1214,17 @@ interface provider {
 }
 
 # ---------------------------------------------------------------------
-# 69 op(s) here. What follows is what this schema does not carry.
+# 70 op(s) here. What follows is what this schema does not carry.
 #
-# blocked (3) — the op is absent; the field has no wire form:
+# blocked (6) — the op is absent; the field has no wire form:
+#   get_provider_quickbooks_accounts  quickbooksQueryOut.Response  map[string]interface {}  (map)
+#   get_provider_quickbooks_reports_by_report  quickbooksReportOut.Response  map[string]interface {}  (map)
+#   get_provider_quickbooks_transactions  quickbooksQueryOut  provider.quickbooksQueryOut  (reaches one)
 #   post_provider_by_provider_connect  connectIn.Fields  map[string]string  (map)
 #   post_provider_by_provider_run  runIn.Input  map[string]interface {}  (map)
 #   post_provider_by_provider_run  runOut.Output  interface {}  (any)
 #
-# opaque (29) — crosses, arrives without its name:
+# opaque (30) — crosses, arrives without its name:
 #   connectionsOut.Connections  provider.connectionView (list element)
 #   credentialIn.OAuth  provider.oauthBundleIn
 #   credentialOut.Connection  provider.connectionView
@@ -1219,6 +1248,7 @@ interface provider {
 #   providerView.Connection  provider.connectionView
 #   providerView.Fields  provider.Field (list element)
 #   providerView.Triggers  provider.opView (list element)
+#   quickbooksCompaniesOut.Companies  provider.quickbooksCompanyView (list element)
 #   refreshOut.Connection  provider.connectionView
 #   slackChannelsOut.Channels  provider.slackConversation (list element)
 #   slackJoinOut.Failed  provider.joinFailure (list element)

@@ -321,6 +321,24 @@ struct ScheduleListResponse {
     Schedules list<bytes> @0
 }
 
+struct SyncQuickBooksRequest {
+    Sandbox  bool @0
+    RealmID  text @8
+    EntityID text @16
+    From     text @24
+    To       text @32
+    SyncAll  bool @40
+}
+
+struct SyncQuickBooksResponse {
+    SyncedCompanies   list<bytes> @0
+    AccountsSynced    i64         @8
+    VouchersPosted    i64         @16
+    SkippedDuplicates i64         @24
+    Entities          list<bytes> @32
+    Consolidated      bytes       @40
+}
+
 struct TrialBalance {
     From        text        @0
     To          text        @8
@@ -601,6 +619,13 @@ interface finance {
     # it never mints a deposit, a credit or a payout, only the accounting twin of money that
     # already moved.
     post_finance_sync() returns (rep: syncTally)
+    # Pulls live Chart of Accounts, Trial Balance reports, and recent Journal
+    # Entries from connected QuickBooks Online companies for the caller's org, resolves or
+    # registers each company's ASC 810 Legal Entity, maps QuickBooks accounts onto Hanzo's
+    # fixed GAAP chart of accounts, posts idempotent balanced double-entry vouchers tagged
+    # `qbo:{realmId}:...`, and recomputes the full ASC 810 consolidated package. Repeated
+    # calls are 100% idempotent and skip previously posted vouchers without double-posting.
+    post_finance_sync_quickbooks(req: SyncQuickBooksRequest) returns (rep: SyncQuickBooksResponse)
     # Creates or updates one vendor in the org's vendor book, keyed by its
     # canonical name — writing a canonical name that already exists REPLACES that row's
     # aliases and default category. A category given as a slug ("software") is normalized to
@@ -612,9 +637,9 @@ interface finance {
 }
 
 # ---------------------------------------------------------------------
-# 33 op(s) here. What follows is what this schema does not carry.
+# 34 op(s) here. What follows is what this schema does not carry.
 #
-# opaque (53) — crosses, arrives without its name:
+# opaque (56) — crosses, arrives without its name:
 #   AskResponse.Figures  books.Figure (list element)
 #   BalanceSheet.Assets  books.BalanceLine (list element)
 #   BalanceSheet.Equity  books.BalanceLine (list element)
@@ -661,6 +686,9 @@ interface finance {
 #   QuickBooksImportRequest.Entries  books.QuickBooksImportEntry (list element)
 #   RunSchedulesResponse.Entries  books.ScheduleRunEntry (list element)
 #   ScheduleListResponse.Schedules  books.Schedule (list element)
+#   SyncQuickBooksResponse.Consolidated  books.ConsolidatedReport
+#   SyncQuickBooksResponse.Entities  books.Entity (list element)
+#   SyncQuickBooksResponse.SyncedCompanies  books.QuickBooksSyncedCompany (list element)
 #   TrialBalance.Rows  books.TrialBalanceRow (list element)
 #   inboxOut.Items  books.InboxItem (list element)
 #   rulesOut.Rules  books.Rule (list element)

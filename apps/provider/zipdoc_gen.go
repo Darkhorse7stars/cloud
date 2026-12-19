@@ -581,6 +581,57 @@ func init() {
 	zip.Describe("hanzo.ai/cloud/apps/provider GET /v1/provider/google/user/callback", zip.Doc{
 		Description: "Is where Google returns the person. It verifies the state,\nburns its nonce, and parks the code for the return page to complete; it\nexchanges nothing. PUBLIC and state-authed, like every OAuth return, and raw\nbecause it answers a browser with a redirect.",
 	})
+	zip.Describe("hanzo.ai/cloud/apps/provider GET /v1/provider/quickbooks/accounts", zip.Doc{
+		Description: "Queries the connected QuickBooks Online company's Chart of Accounts\n(`SELECT * FROM Account MAXRESULTS 1000`) using the org's KMS-custodied OAuth credential,\nautomatically rotating expiring access tokens before calling Intuit.",
+		Fields: map[string]string{
+			"quickbooksAccountsIn.realmId":    "RealmID selects which connected QuickBooks company to query; optional when only one company is connected.",
+			"quickbooksQueryOut.accountLabel": "AccountLabel is the display name of the queried QuickBooks company.",
+			"quickbooksQueryOut.query":        "Query is the Intuit QBO query executed against the company.",
+			"quickbooksQueryOut.realmId":      "RealmID is the QuickBooks company realmId that was queried.",
+			"quickbooksQueryOut.response":     "Response is the decoded QuickBooks Online Query API JSON envelope.",
+		},
+		Example: json.RawMessage(`{"realmId":"934145001"}`),
+	})
+	zip.Describe("hanzo.ai/cloud/apps/provider GET /v1/provider/quickbooks/companies", zip.Doc{
+		Description: "Lists every QuickBooks Online company connected for the caller's\norg, including each company's Intuit realmId, display label, connection timestamp, and\naccess-token expiry. Tokens stay sealed in KMS and never appear in the response.",
+		Fields: map[string]string{
+			"quickbooksCompaniesOut.companies":   "Companies are the connected QuickBooks Online companies, sorted by realmId. Never null.",
+			"quickbooksCompanyView.accountLabel": "AccountLabel is the QuickBooks company display name (e.g. \"Hanzo Industries, Inc.\").",
+			"quickbooksCompanyView.connectedAt":  "ConnectedAt is when the company was last connected, RFC 3339 UTC.",
+			"quickbooksCompanyView.expiresAt":    "ExpiresAt is when the cached access token expires, RFC 3339 UTC.",
+			"quickbooksCompanyView.realmId":      "RealmID is Intuit's QuickBooks Online company identifier (realmId).",
+		},
+		Example:  json.RawMessage(`{}`),
+		Response: json.RawMessage(`{"companies":[{"realmId":"934145001","accountLabel":"Hanzo Industries, Inc.","connectedAt":"2026-12-19T01:00:00Z"}]}`),
+	})
+	zip.Describe("hanzo.ai/cloud/apps/provider GET /v1/provider/quickbooks/reports/:report", zip.Doc{
+		Description: "Fetches a live financial report (`ProfitAndLoss`, `BalanceSheet`,\n`TrialBalance`, or `GeneralLedger`) from QuickBooks Online for a connected company over\nan optional `start_date`..`end_date` window under `Accrual` (default) or `Cash` basis.",
+		Fields: map[string]string{
+			"quickbooksReportIn.accounting_method": "AccountingMethod selects \"Accrual\" (default) or \"Cash\" accounting basis.",
+			"quickbooksReportIn.end_date":          "EndDate is the optional report end date in YYYY-MM-DD format.",
+			"quickbooksReportIn.realmId":           "RealmID selects which connected QuickBooks company to query; optional when only one company is connected.",
+			"quickbooksReportIn.report":            "Report is the QuickBooks Online report name from the :report path parameter:\nProfitAndLoss, BalanceSheet, TrialBalance, or GeneralLedger.",
+			"quickbooksReportIn.start_date":        "StartDate is the optional report start date in YYYY-MM-DD format.",
+			"quickbooksReportOut.accountLabel":     "AccountLabel is the display name of the queried QuickBooks company.",
+			"quickbooksReportOut.realmId":          "RealmID is the QuickBooks company realmId that was queried.",
+			"quickbooksReportOut.report":           "Report is the canonical QuickBooks Online report name fetched.",
+			"quickbooksReportOut.response":         "Response is the decoded QuickBooks Online Reports API JSON payload.",
+		},
+		Example: json.RawMessage(`{"report":"TrialBalance","realmId":"934145001","start_date":"2026-01-01","end_date":"2026-12-31","accounting_method":"Accrual"}`),
+	})
+	zip.Describe("hanzo.ai/cloud/apps/provider GET /v1/provider/quickbooks/transactions", zip.Doc{
+		Description: "Queries live transaction records (`JournalEntry`, `Purchase`,\n`Invoice`, `Bill`, or `Deposit`) from a connected QuickBooks Online company.",
+		Fields: map[string]string{
+			"quickbooksQueryOut.accountLabel":  "AccountLabel is the display name of the queried QuickBooks company.",
+			"quickbooksQueryOut.query":         "Query is the Intuit QBO query executed against the company.",
+			"quickbooksQueryOut.realmId":       "RealmID is the QuickBooks company realmId that was queried.",
+			"quickbooksQueryOut.response":      "Response is the decoded QuickBooks Online Query API JSON envelope.",
+			"quickbooksTransactionsIn.entity":  "Entity selects the QuickBooks transaction entity: JournalEntry (default), Purchase, Invoice, Bill, or Deposit.",
+			"quickbooksTransactionsIn.max":     "Max caps the maximum number of records returned (1..1000, default 200).",
+			"quickbooksTransactionsIn.realmId": "RealmID selects which connected QuickBooks company to query; optional when only one company is connected.",
+		},
+		Example: json.RawMessage(`{"realmId":"934145001","entity":"JournalEntry","max":200}`),
+	})
 	zip.Describe("hanzo.ai/cloud/apps/provider GET /v1/provider/slack/channels", zip.Doc{
 		Description: "Lists Slack conversations for the caller's connected workspace.\nRead next_cursor until empty to discover channels, including private channels\nor group DMs when types requests them and the bot has their read scopes.",
 		Fields: map[string]string{

@@ -69,6 +69,7 @@ var typedBooksOps = []booksOp{
 	{http.MethodGet, "/v1/finance/entities", "get_finance_entities", "entities-list"},
 	{http.MethodGet, "/v1/finance/consolidated", "get_finance_consolidated", "consolidated-get"},
 	{http.MethodPost, "/v1/finance/sync", "post_finance_sync", "sync-create"},
+	{http.MethodPost, "/v1/finance/sync/quickbooks", "post_finance_sync_quickbooks", "sync-quickbooks-create"},
 	{http.MethodPost, "/v1/finance/ask", "post_finance_ask", "ask-create"},
 	{http.MethodPost, "/v1/finance/scan/book", "post_finance_scan_book", "scan-book-create"},
 	{http.MethodPost, "/v1/finance/vendors", "post_finance_vendors", "vendors-create"},
@@ -241,8 +242,8 @@ func TestTheUntypedBooksRoutesAreLiveButProjectNothing(t *testing.T) {
 		}
 
 		// Exhaustive and mutually exclusive: every /v1/finance route is in exactly one ledger.
-		if n := len(typedBooksOps) + len(untypedBooksRoutes); n != 36 {
-			t.Errorf("the two ledgers cover %d routes, the /v1/finance surface has 36 — a route was added without being declared in either", n)
+		if n := len(typedBooksOps) + len(untypedBooksRoutes); n != 37 {
+			t.Errorf("the two ledgers cover %d routes, the /v1/finance surface has 37 — a route was added without being declared in either", n)
 		}
 	})
 }

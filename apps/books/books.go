@@ -41,7 +41,10 @@ type state struct {
 	// drive is the injectable Google Drive reader for POST /v1/finance/import/gdrive.
 	// nil defaults to providerDriveReader calling /v1/provider/google/drive/files.
 	drive driveReader
-	log   luxlog.Logger
+	// qbo is the injectable QuickBooks Online API source for POST /v1/finance/sync/quickbooks.
+	// nil defaults to providerQBOSource calling apps/provider in-process.
+	qbo qboSyncSource
+	log luxlog.Logger
 }
 
 // mounted is the process-wide handle the in-process ingestion client reaches the stores
@@ -131,6 +134,9 @@ func routes(app cloud.Router, s *cloud.Service[*state]) {
 	// The customer-triggered ingestion of the caller's OWN org: reads commerce's
 	// transactions and posts the accounting twin. Idempotent, so a repeat is safe.
 	g.Post("/sync", o.sync)
+	// Multi-company QuickBooks Online live API sync into ASC 810 entity ledgers
+	// and consolidation (quickbooks_sync.go).
+	g.Post("/sync/quickbooks", o.syncQuickBooks)
 	// The AI Ask brain: a plain-language question answered from the org's real
 	// figures. Its body IS its In; the ?sandbox selector stays on the URL (query,
 	// typed.go), so typing described the route without moving it.

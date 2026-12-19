@@ -3740,6 +3740,248 @@
         "x-public": true
       }
     },
+    "/v1/provider/quickbooks/accounts": {
+      "get": {
+        "operationId": "get_provider_quickbooks_accounts",
+        "summary": "Queries the connected QuickBooks Online company's Chart of Accounts (`SELECT * FROM Account MAXRESULTS 1000`) using the org's KMS-custodied OAuth credential, automatically rotating expiring access tokens before calling Intuit.",
+        "description": "Queries the connected QuickBooks Online company's Chart of Accounts\n(`SELECT * FROM Account MAXRESULTS 1000`) using the org's KMS-custodied OAuth credential,\nautomatically rotating expiring access tokens before calling Intuit.",
+        "tags": [
+          "provider"
+        ],
+        "parameters": [
+          {
+            "name": "realmId",
+            "in": "query",
+            "required": false,
+            "description": "RealmID selects which connected QuickBooks company to query; optional when only one company is connected.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "934145001"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/provider.quickbooksQueryOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/provider/quickbooks/companies": {
+      "get": {
+        "operationId": "get_provider_quickbooks_companies",
+        "summary": "Lists every QuickBooks Online company connected for the caller's org, including each company's Intuit realmId, display label, connection timestamp, and access-token expiry.",
+        "description": "Lists every QuickBooks Online company connected for the caller's\norg, including each company's Intuit realmId, display label, connection timestamp, and\naccess-token expiry. Tokens stay sealed in KMS and never appear in the response.",
+        "tags": [
+          "provider"
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "companies": [
+                    {
+                      "accountLabel": "Hanzo Industries, Inc.",
+                      "connectedAt": "2026-12-19T01:00:00Z",
+                      "realmId": "934145001"
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/provider.quickbooksCompaniesOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/provider/quickbooks/reports/{report}": {
+      "get": {
+        "operationId": "get_provider_quickbooks_reports_by_report",
+        "summary": "Fetches a live financial report (`ProfitAndLoss`, `BalanceSheet`, `TrialBalance`, or `GeneralLedger`) from QuickBooks Online for a connected company over an optional `start_date`..`end_date` window under `Accrual` (default) or `Cash` basis.",
+        "description": "Fetches a live financial report (`ProfitAndLoss`, `BalanceSheet`,\n`TrialBalance`, or `GeneralLedger`) from QuickBooks Online for a connected company over\nan optional `start_date`..`end_date` window under `Accrual` (default) or `Cash` basis.",
+        "tags": [
+          "provider"
+        ],
+        "parameters": [
+          {
+            "name": "report",
+            "in": "path",
+            "required": true,
+            "description": "Report is the QuickBooks Online report name from the :report path parameter:\nProfitAndLoss, BalanceSheet, TrialBalance, or GeneralLedger.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "TrialBalance"
+          },
+          {
+            "name": "realmId",
+            "in": "query",
+            "required": false,
+            "description": "RealmID selects which connected QuickBooks company to query; optional when only one company is connected.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "934145001"
+          },
+          {
+            "name": "start_date",
+            "in": "query",
+            "required": false,
+            "description": "StartDate is the optional report start date in YYYY-MM-DD format.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "2026-01-01"
+          },
+          {
+            "name": "end_date",
+            "in": "query",
+            "required": false,
+            "description": "EndDate is the optional report end date in YYYY-MM-DD format.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "2026-12-31"
+          },
+          {
+            "name": "accounting_method",
+            "in": "query",
+            "required": false,
+            "description": "AccountingMethod selects \"Accrual\" (default) or \"Cash\" accounting basis.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "Accrual"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/provider.quickbooksReportOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/provider/quickbooks/transactions": {
+      "get": {
+        "operationId": "get_provider_quickbooks_transactions",
+        "summary": "Queries live transaction records (`JournalEntry`, `Purchase`, `Invoice`, `Bill`, or `Deposit`) from a connected QuickBooks Online company.",
+        "description": "Queries live transaction records (`JournalEntry`, `Purchase`,\n`Invoice`, `Bill`, or `Deposit`) from a connected QuickBooks Online company.",
+        "tags": [
+          "provider"
+        ],
+        "parameters": [
+          {
+            "name": "realmId",
+            "in": "query",
+            "required": false,
+            "description": "RealmID selects which connected QuickBooks company to query; optional when only one company is connected.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "934145001"
+          },
+          {
+            "name": "entity",
+            "in": "query",
+            "required": false,
+            "description": "Entity selects the QuickBooks transaction entity: JournalEntry (default), Purchase, Invoice, Bill, or Deposit.",
+            "schema": {
+              "type": "string"
+            },
+            "example": "JournalEntry"
+          },
+          {
+            "name": "max",
+            "in": "query",
+            "required": false,
+            "description": "Max caps the maximum number of records returned (1..1000, default 200).",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "example": 200
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/provider.quickbooksQueryOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
     "/v1/provider/slack/channels": {
       "get": {
         "operationId": "get_provider_slack_channels",
@@ -7326,6 +7568,83 @@
               "$ref": "#/components/schemas/provider.opView"
             },
             "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "provider.quickbooksCompaniesOut": {
+        "properties": {
+          "companies": {
+            "description": "Companies are the connected QuickBooks Online companies, sorted by realmId. Never null.",
+            "items": {
+              "$ref": "#/components/schemas/provider.quickbooksCompanyView"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "provider.quickbooksCompanyView": {
+        "properties": {
+          "accountLabel": {
+            "description": "AccountLabel is the QuickBooks company display name (e.g. \"Hanzo Industries, Inc.\").",
+            "type": "string"
+          },
+          "connectedAt": {
+            "description": "ConnectedAt is when the company was last connected, RFC 3339 UTC.",
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "ExpiresAt is when the cached access token expires, RFC 3339 UTC.",
+            "type": "string"
+          },
+          "realmId": {
+            "description": "RealmID is Intuit's QuickBooks Online company identifier (realmId).",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "provider.quickbooksQueryOut": {
+        "properties": {
+          "accountLabel": {
+            "description": "AccountLabel is the display name of the queried QuickBooks company.",
+            "type": "string"
+          },
+          "query": {
+            "description": "Query is the Intuit QBO query executed against the company.",
+            "type": "string"
+          },
+          "realmId": {
+            "description": "RealmID is the QuickBooks company realmId that was queried.",
+            "type": "string"
+          },
+          "response": {
+            "additionalProperties": {},
+            "description": "Response is the decoded QuickBooks Online Query API JSON envelope.",
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "provider.quickbooksReportOut": {
+        "properties": {
+          "accountLabel": {
+            "description": "AccountLabel is the display name of the queried QuickBooks company.",
+            "type": "string"
+          },
+          "realmId": {
+            "description": "RealmID is the QuickBooks company realmId that was queried.",
+            "type": "string"
+          },
+          "report": {
+            "description": "Report is the canonical QuickBooks Online report name fetched.",
+            "type": "string"
+          },
+          "response": {
+            "additionalProperties": {},
+            "description": "Response is the decoded QuickBooks Online Reports API JSON payload.",
+            "type": "object"
           }
         },
         "type": "object"

@@ -1758,6 +1758,55 @@
         "x-tool": true
       }
     },
+    "/v1/finance/sync/quickbooks": {
+      "post": {
+        "operationId": "post_finance_sync_quickbooks",
+        "summary": "Pulls live Chart of Accounts, Trial Balance reports, and recent Journal Entries from connected QuickBooks Online companies for the caller's org, resolves or registers each company's ASC 810 Legal Entity, maps QuickBooks accounts onto Hanzo's fixed GAAP chart of accounts, posts idempotent balanced double-entry vouchers tagged `qbo:{realmId}:...`, and recomputes the full ASC 810 consolidated package.",
+        "description": "Pulls live Chart of Accounts, Trial Balance reports, and recent Journal\nEntries from connected QuickBooks Online companies for the caller's org, resolves or\nregisters each company's ASC 810 Legal Entity, maps QuickBooks accounts onto Hanzo's\nfixed GAAP chart of accounts, posts idempotent balanced double-entry vouchers tagged\n`qbo:{realmId}:...`, and recomputes the full ASC 810 consolidated package. Repeated\ncalls are 100% idempotent and skip previously posted vouchers without double-posting.",
+        "tags": [
+          "finance"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "from": "2026-01-01",
+                "syncAll": true,
+                "to": "2026-12-31"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/finance.SyncQuickBooksRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/finance.SyncQuickBooksResponse"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
     "/v1/finance/transactions": {
       "get": {
         "operationId": "get_finance_transactions",
@@ -3835,6 +3884,45 @@
         },
         "type": "object"
       },
+      "finance.QuickBooksSyncedCompany": {
+        "properties": {
+          "accountsSynced": {
+            "description": "AccountsSynced is the count of QuickBooks Chart of Accounts records fetched and mapped.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "companyName": {
+            "description": "CompanyName is the connected QuickBooks company display name.",
+            "type": "string"
+          },
+          "entityId": {
+            "description": "EntityID is the resolved ASC 810 legal entity slug whose ledger received this company's entries.",
+            "type": "string"
+          },
+          "realmId": {
+            "description": "RealmID is Intuit's QuickBooks Online company identifier (realmId).",
+            "type": "string"
+          },
+          "skippedDuplicates": {
+            "description": "SkippedDuplicates is the count of already-synced vouchers skipped idempotently.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "vouchersPosted": {
+            "description": "VouchersPosted is the count of newly posted balanced double-entry vouchers written for this company.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "warnings": {
+            "description": "Warnings lists non-fatal account mapping or journal notices recorded while syncing this company.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "finance.Rule": {
         "properties": {
           "category": {
@@ -3988,6 +4076,73 @@
           "sourceId": {
             "description": "SourceID is the idempotent voucher key (\"\u003cscheduleId\u003e:\u003cYYYY-MM\u003e\") posted under sourceKind \"schedule\".",
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "finance.SyncQuickBooksRequest": {
+        "properties": {
+          "entityId": {
+            "description": "EntityID explicitly assigns the synced QuickBooks company to a specific ASC 810 legal entity\nslug (e.g. \"hanzo-industries\" or \"hanzo-ai\"). Only valid when syncing a single company; when\nomitted, the entity slug and ASC 810 ownership are resolved automatically from the company name.",
+            "type": "string"
+          },
+          "from": {
+            "description": "From is the optional inclusive start date of the QuickBooks Trial Balance and journal sync\nwindow in YYYY-MM-DD or RFC3339 format.",
+            "type": "string"
+          },
+          "realmId": {
+            "description": "RealmID restricts syncing to a single connected QuickBooks Online company realmId.\nWhen omitted (or when syncAll is true), every connected QuickBooks company for the org is synced.",
+            "type": "string"
+          },
+          "sandbox": {
+            "description": "Sandbox targets the org's sandbox entity registry and ledgers when true; false writes live books.",
+            "type": "boolean"
+          },
+          "syncAll": {
+            "description": "SyncAll syncs every connected QuickBooks Online company for the org in a single pass when true.",
+            "type": "boolean"
+          },
+          "to": {
+            "description": "To is the optional inclusive end date of the QuickBooks Trial Balance and journal sync window\nin YYYY-MM-DD or RFC3339 format.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "finance.SyncQuickBooksResponse": {
+        "properties": {
+          "accountsSynced": {
+            "description": "AccountsSynced is the total count of QuickBooks accounts inspected across all synced companies.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "consolidated": {
+            "$ref": "#/components/schemas/finance.ConsolidatedReport",
+            "description": "Consolidated is the recomputed ASC 810 consolidated financial report across all controlled entities."
+          },
+          "entities": {
+            "description": "Entities lists every registered legal entity in the org's ASC 810 corporate hierarchy after sync.",
+            "items": {
+              "$ref": "#/components/schemas/finance.Entity"
+            },
+            "type": "array"
+          },
+          "skippedDuplicates": {
+            "description": "SkippedDuplicates is the total count of already-posted vouchers skipped idempotently.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "syncedCompanies": {
+            "description": "SyncedCompanies lists each QuickBooks Online company synced during this run.",
+            "items": {
+              "$ref": "#/components/schemas/finance.QuickBooksSyncedCompany"
+            },
+            "type": "array"
+          },
+          "vouchersPosted": {
+            "description": "VouchersPosted is the total count of newly posted balanced vouchers across all synced companies.",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
