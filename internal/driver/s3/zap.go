@@ -20,7 +20,6 @@ import (
 	"sync"
 	"time"
 
-	"hanzo.ai/cloud/internal/driver/pq"
 	"hanzo.ai/cloud/sdk/object"
 	cloudzt "hanzo.ai/cloud/sdk/zt"
 	objectwire "hanzo.ai/s3/s3/wire/object"
@@ -33,6 +32,8 @@ const (
 	zapSchemePQ     = "zap+pq://"
 	zapSchemePurePQ = "zap+purepq://"
 
+	zapDialTimeout = 15 * time.Second
+
 	envS3ZAPTLSCert       = "S3_ZAP_TLS_CERT"
 	envS3ZAPTLSKey        = "S3_ZAP_TLS_KEY"
 	envS3ZAPTLSCA         = "S3_ZAP_TLS_CA"
@@ -43,14 +44,6 @@ const (
 	envHanzoZAPTLSCA         = "HANZO_ZAP_TLS_CA"
 	envHanzoZAPTLSServerName = "HANZO_ZAP_TLS_SERVER_NAME"
 	envHanzoPQTLSDIR         = "HANZO_PQ_TLS_DIR"
-)
-
-type zapMode uint8
-
-const (
-	zapModePlain zapMode = iota
-	zapModePQTLS
-	zapModePurePQ
 )
 
 // zapError is a structured S3 error decoded from a ZAP HanzoS3Object RPCError
@@ -103,50 +96,46 @@ func hasZAPScheme(raw string) bool {
 		strings.HasPrefix(s, zapSchemePlain)
 }
 
-func parseZAPEndpoint(raw string, secure, hasTLSEnv bool) (addr, ztService string, mode zapMode, err error) {
+// parseZAPEndpoint validates and normalizes a native ZAP S3 endpoint.
+// Pure-PQ mTLS 1.3 (ML-KEM-1024 + ML-DSA-65) is enforced unconditionally;
+// plaintext (zap://, http://) and non-Pure-PQ (zap+tls://, https://)
+// downgrade schemes are refused fail-closed with transport.ErrPurePQRequired.
+func parseZAPEndpoint(raw string) (addr, ztService string, err error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return "", "", zapModePlain, errors.New("s3 zap: empty endpoint")
+		return "", "", errors.New("s3 zap: empty endpoint")
 	}
 	lower := strings.ToLower(s)
+	switch {
+	case strings.HasPrefix(lower, zapSchemePlain), strings.HasPrefix(lower, "http://"):
+		return "", "", fmt.Errorf("s3 zap: plaintext endpoint %q refused: %w", s, transport.ErrPurePQRequired)
+	case strings.HasPrefix(lower, zapSchemeTLS), strings.HasPrefix(lower, "https://"):
+		return "", "", fmt.Errorf("s3 zap: non-pure-PQ endpoint %q refused: %w", s, transport.ErrPurePQRequired)
+	}
 	if svc, ok := cloudzt.ServiceName(s); ok {
-		switch {
-		case strings.HasPrefix(lower, zapSchemeTLS):
-			mode = zapModePQTLS
-		case strings.HasPrefix(lower, zapSchemePlain):
-			mode = zapModePlain
-		default:
-			// zt://s3, zap+pq+zt://s3, zap+purepq+zt://s3, zap+zt://s3,
-			// zap+pq://s3.zt, zap+purepq://s3.zt, and s3.zt all enforce Pure-PQ mTLS.
-			mode = zapModePurePQ
-		}
-		return "zt://" + svc, svc, mode, nil
+		// zt://s3, zap+pq+zt://s3, zap+purepq+zt://s3, zap+zt://s3,
+		// zap+pq://s3.zt, zap+purepq://s3.zt, and s3.zt all enforce Pure-PQ mTLS.
+		return "zt://" + svc, svc, nil
 	}
 	switch {
 	case strings.HasPrefix(lower, zapSchemePurePQ):
 		addr = strings.TrimRight(s[len(zapSchemePurePQ):], "/")
-		mode = zapModePurePQ
 	case strings.HasPrefix(lower, zapSchemePQ):
 		addr = strings.TrimRight(s[len(zapSchemePQ):], "/")
-		mode = zapModePurePQ
-	case strings.HasPrefix(lower, zapSchemeTLS):
-		addr = strings.TrimRight(s[len(zapSchemeTLS):], "/")
-		mode = zapModePQTLS
-	case strings.HasPrefix(lower, zapSchemePlain):
-		addr = strings.TrimRight(s[len(zapSchemePlain):], "/")
-		mode = zapModePlain
 	default:
 		addr = strings.TrimRight(s, "/")
-		if hasTLSEnv || secure || pq.RequirePQ() {
-			mode = zapModePurePQ
-		} else {
-			mode = zapModePlain
-		}
 	}
 	if addr == "" {
-		return "", "", zapModePlain, fmt.Errorf("s3 zap: missing host:port in %q", raw)
+		return "", "", fmt.Errorf("s3 zap: missing host:port in %q", raw)
 	}
-	return addr, "", mode, nil
+	if _, _, splitErr := net.SplitHostPort(addr); splitErr != nil {
+		port := "18901"
+		if strings.HasPrefix(strings.ToLower(addr), "s3-archive.") || strings.EqualFold(addr, "s3-archive") {
+			port = "18911"
+		}
+		addr = net.JoinHostPort(addr, port)
+	}
+	return addr, "", nil
 }
 
 func firstEnv(keys ...string) string {
@@ -187,14 +176,7 @@ func resolveZAPTLSEnv() (certFile, keyFile, caFile, serverName string, err error
 	return certFile, keyFile, caFile, serverName, nil
 }
 
-func loadZAPTLSConfig(mode zapMode, addr, ztService, certFile, keyFile, caFile, serverName string) (*tls.Config, error) {
-	if mode == zapModePlain {
-		if pq.RequirePQ() {
-			return nil, fmt.Errorf("s3 zap: plaintext endpoint %q refused: %w", addr, pq.ErrPQRequired)
-		}
-		return nil, nil
-	}
-
+func loadZAPTLSConfig(addr, ztService, certFile, keyFile, caFile, serverName string) (*tls.Config, error) {
 	base := &tls.Config{}
 
 	if caFile != "" {
@@ -216,16 +198,14 @@ func loadZAPTLSConfig(mode zapMode, addr, ztService, certFile, keyFile, caFile, 
 		if err != nil {
 			return nil, fmt.Errorf("s3 zap: load client keypair (%s, %s): %w", certFile, keyFile, err)
 		}
-		if mode == zapModePurePQ {
-			for i, der := range pair.Certificate {
-				parsed, err := x509.ParseCertificate(der)
-				if err != nil {
-					return nil, fmt.Errorf("%w: s3 zap parse client cert[%d]: %v", transport.ErrPurePQRequired, i, err)
-				}
-				if !transport.IsPQCert(parsed) {
-					return nil, fmt.Errorf("%w: s3 zap client cert[%d] uses %v/%v, want FIPS 204 ML-DSA",
-						transport.ErrPurePQRequired, i, parsed.PublicKeyAlgorithm, parsed.SignatureAlgorithm)
-				}
+		for i, der := range pair.Certificate {
+			parsed, err := x509.ParseCertificate(der)
+			if err != nil {
+				return nil, fmt.Errorf("%w: s3 zap parse client cert[%d]: %v", transport.ErrPurePQRequired, i, err)
+			}
+			if !transport.IsPQCert(parsed) {
+				return nil, fmt.Errorf("%w: s3 zap client cert[%d] uses %v/%v, want FIPS 204 ML-DSA",
+					transport.ErrPurePQRequired, i, parsed.PublicKeyAlgorithm, parsed.SignatureAlgorithm)
 			}
 		}
 		base.Certificates = []tls.Certificate{pair}
@@ -240,28 +220,25 @@ func loadZAPTLSConfig(mode zapMode, addr, ztService, certFile, keyFile, caFile, 
 	}
 	base.ServerName = serverName
 
-	if mode == zapModePurePQ {
-		return transport.PurePQTLSConfig(base), nil
-	}
-	return transport.PQTLSConfig(base), nil
+	return transport.PurePQTLSConfig(base), nil
 }
 
 // zapStore implements sdk/object.Store natively over the 14-RPC HanzoS3Object
-// ZAP binary protocol (:18901), eliminating internal HTTP JSON/XML hops.
-// Connections are dialed lazily on first RPC and multiplexed safely across
-// concurrent callers via zap-proto.io/go/transport.Conn.
+// Pure-PQ mTLS 1.3 ZAP binary protocol (:18901 / :18911), eliminating internal
+// HTTP JSON/XML hops. Connections are dialed lazily on first RPC and pooled
+// across multi-lane striped Pure-PQ connections via zap-proto.io/go/transport.
 type zapStore struct {
 	admin     Admin
 	addr      string
 	ztService string
 	ztDial    func(context.Context, string) (net.Conn, error)
-	mode      zapMode
 	tlsCfg    *tls.Config
 	cap       []byte
+	lanes     int
+	pool      *transport.Pool
 
 	mu   sync.RWMutex
-	conn transport.Conn
-	rpc  *objectwire.HanzoS3ObjectClient
+	last transport.Conn
 }
 
 var (
@@ -278,12 +255,11 @@ func openZAP(a Admin) (*zapStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	hasTLSEnv := certFile != "" || caFile != ""
-	addr, ztService, mode, err := parseZAPEndpoint(a.zapEndpoint, a.secure, hasTLSEnv)
+	addr, ztService, err := parseZAPEndpoint(a.zapEndpoint)
 	if err != nil {
 		return nil, err
 	}
-	tlsCfg, err := loadZAPTLSConfig(mode, addr, ztService, certFile, keyFile, caFile, serverName)
+	tlsCfg, err := loadZAPTLSConfig(addr, ztService, certFile, keyFile, caFile, serverName)
 	if err != nil {
 		return nil, err
 	}
@@ -291,14 +267,16 @@ func openZAP(a Admin) (*zapStore, error) {
 		AccessKey: a.ak,
 		SecretKey: a.sk,
 	})
-	return &zapStore{
+	zs := &zapStore{
 		admin:     a,
 		addr:      addr,
 		ztService: ztService,
-		mode:      mode,
 		tlsCfg:    tlsCfg,
 		cap:       capBytes,
-	}, nil
+		lanes:     transport.DefaultLanes(),
+	}
+	zs.pool = transport.NewPool(zs.dialPooled)
+	return zs, nil
 }
 
 func (s *zapStore) dialZT(ctx context.Context, service string) (net.Conn, error) {
@@ -308,107 +286,99 @@ func (s *zapStore) dialZT(ctx context.Context, service string) (net.Conn, error)
 	return cloudzt.DialContext(ctx, service)
 }
 
+func (s *zapStore) dialPooled(addr string) (transport.Conn, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), zapDialTimeout)
+	defer cancel()
+	if s.ztService != "" {
+		return s.dialStripedZT(ctx)
+	}
+	conn, err := transport.DialContextStripedPurePQ(ctx, "tcp", addr, s.tlsCfg, s.lanes)
+	if err != nil {
+		return nil, fmt.Errorf("s3 zap pure-pq dial %s: %w", addr, err)
+	}
+	if err := transport.VerifyPurePQTLSState(conn.TLS()); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("s3 zap pure-pq verify %s: %w", addr, err)
+	}
+	return conn, nil
+}
+
+func (s *zapStore) dialOneZT(ctx context.Context) (transport.Conn, error) {
+	rawConn, err := s.dialZT(ctx, s.ztService)
+	if err != nil {
+		return nil, fmt.Errorf("s3 zap zt dial %s: %w", s.ztService, err)
+	}
+	tc := tls.Client(rawConn, s.tlsCfg)
+	if err := tc.HandshakeContext(ctx); err != nil {
+		_ = rawConn.Close()
+		return nil, fmt.Errorf("s3 zap zt pure-pq handshake %s: %w", s.addr, err)
+	}
+	cs := tc.ConnectionState()
+	if err := transport.VerifyPurePQTLSState(&cs); err != nil {
+		_ = tc.Close()
+		return nil, fmt.Errorf("s3 zap zt pure-pq verify %s: %w", s.addr, err)
+	}
+	return transport.NewConn(tc, nil), nil
+}
+
+func (s *zapStore) dialStripedZT(ctx context.Context) (transport.Conn, error) {
+	n := max(1, s.lanes)
+	if n == 1 {
+		return s.dialOneZT(ctx)
+	}
+	conns := make([]transport.Conn, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	wg.Add(n)
+	for i := 0; i < n; i++ {
+		go func(i int) {
+			defer wg.Done()
+			conns[i], errs[i] = s.dialOneZT(ctx)
+		}(i)
+	}
+	wg.Wait()
+	var firstErr error
+	for _, err := range errs {
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if firstErr != nil {
+		for _, c := range conns {
+			if c != nil {
+				_ = c.Close()
+			}
+		}
+		return nil, firstErr
+	}
+	return transport.NewStripedConn(conns...), nil
+}
+
 func (s *zapStore) acquire(ctx context.Context) (transport.Conn, *objectwire.HanzoS3ObjectClient, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	s.mu.RLock()
-	if s.conn != nil && !s.conn.IsClosed() {
-		c, r := s.conn, s.rpc
-		s.mu.RUnlock()
-		return c, r, nil
-	}
-	s.mu.RUnlock()
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.conn != nil && !s.conn.IsClosed() {
-		return s.conn, s.rpc, nil
-	}
-	conn, err := s.dialLocked(ctx)
+	conn, err := s.pool.Get(s.addr)
 	if err != nil {
 		return nil, nil, err
 	}
-	s.conn = conn
-	s.rpc = objectwire.NewHanzoS3ObjectClient(conn, s.cap)
-	return s.conn, s.rpc, nil
-}
-
-func (s *zapStore) dialLocked(ctx context.Context) (transport.Conn, error) {
-	if s.ztService != "" {
-		rawConn, err := s.dialZT(ctx, s.ztService)
-		if err != nil {
-			return nil, fmt.Errorf("s3 zap zt dial %s: %w", s.ztService, err)
-		}
-		switch s.mode {
-		case zapModePurePQ:
-			tc := tls.Client(rawConn, s.tlsCfg)
-			if err := tc.HandshakeContext(ctx); err != nil {
-				_ = rawConn.Close()
-				return nil, fmt.Errorf("s3 zap zt pure-pq handshake %s: %w", s.addr, err)
-			}
-			cs := tc.ConnectionState()
-			if err := transport.VerifyPurePQTLSState(&cs); err != nil {
-				_ = tc.Close()
-				return nil, fmt.Errorf("s3 zap zt pure-pq verify %s: %w", s.addr, err)
-			}
-			return transport.NewConn(tc, nil), nil
-		case zapModePQTLS:
-			tc := tls.Client(rawConn, s.tlsCfg)
-			if err := tc.HandshakeContext(ctx); err != nil {
-				_ = rawConn.Close()
-				return nil, fmt.Errorf("s3 zap zt tls handshake %s: %w", s.addr, err)
-			}
-			cs := tc.ConnectionState()
-			if err := transport.VerifyPQTLSState(&cs); err != nil {
-				_ = tc.Close()
-				return nil, fmt.Errorf("s3 zap zt pq verify %s: %w", s.addr, err)
-			}
-			return transport.NewConn(tc, nil), nil
-		default:
-			return transport.NewConn(rawConn, nil), nil
-		}
-	}
-	switch s.mode {
-	case zapModePurePQ:
-		conn, err := transport.DialContextPurePQ(ctx, "tcp", s.addr, s.tlsCfg)
-		if err != nil {
-			return nil, fmt.Errorf("s3 zap pure-pq dial %s: %w", s.addr, err)
-		}
-		if err := transport.VerifyPurePQTLSState(conn.TLS()); err != nil {
-			_ = conn.Close()
-			return nil, fmt.Errorf("s3 zap pure-pq verify %s: %w", s.addr, err)
-		}
-		return conn, nil
-	case zapModePQTLS:
-		conn, err := transport.DialContextTLS(ctx, "tcp", s.addr, s.tlsCfg)
-		if err != nil {
-			return nil, fmt.Errorf("s3 zap tls dial %s: %w", s.addr, err)
-		}
-		if err := transport.VerifyPQTLSState(conn.TLS()); err != nil {
-			_ = conn.Close()
-			return nil, fmt.Errorf("s3 zap pq verify %s: %w", s.addr, err)
-		}
-		return conn, nil
-	default:
-		conn, err := transport.Dial("tcp", s.addr)
-		if err != nil {
-			return nil, fmt.Errorf("s3 zap dial %s: %w", s.addr, err)
-		}
-		return conn, nil
-	}
+	s.mu.Lock()
+	s.last = conn
+	s.mu.Unlock()
+	return conn, objectwire.NewHanzoS3ObjectClient(conn, s.cap), nil
 }
 
 func (s *zapStore) dropConn(conn transport.Conn) {
+	if conn == nil {
+		return
+	}
+	s.pool.Evict(s.addr, conn)
 	s.mu.Lock()
-	if s.conn == conn {
-		s.conn = nil
-		s.rpc = nil
+	if s.last == conn {
+		s.last = nil
 	}
 	s.mu.Unlock()
-	if conn != nil {
-		_ = conn.Close()
-	}
+	_ = conn.Close()
 }
 
 func (s *zapStore) finishErr(conn transport.Conn, err error) error {
@@ -421,30 +391,29 @@ func (s *zapStore) finishErr(conn transport.Conn, err error) error {
 	return wrap(decodeZAPError(err))
 }
 
-// Close closes the underlying multiplexed ZAP connection if open.
+// Close closes every pooled Pure-PQ ZAP lane.
 func (s *zapStore) Close() error {
 	s.mu.Lock()
-	conn := s.conn
-	s.conn = nil
-	s.rpc = nil
+	s.last = nil
 	s.mu.Unlock()
-	if conn != nil {
-		return conn.Close()
-	}
+	s.pool.Close()
 	return nil
 }
 
-// TLSState returns the active connection's TLS state, or nil if not connected
-// or plaintext.
+// TLSState returns the active striped pool's Pure-PQ TLS state, or nil if not
+// yet connected.
 func (s *zapStore) TLSState() *tls.ConnectionState {
 	s.mu.RLock()
-	conn := s.conn
+	conn := s.last
 	s.mu.RUnlock()
-	if conn == nil {
+	if conn == nil || conn.IsClosed() {
 		return nil
 	}
 	return conn.TLS()
 }
+
+// Lanes returns the configured multi-lane Pure-PQ striping width.
+func (s *zapStore) Lanes() int { return s.lanes }
 
 func (s *zapStore) Delegate() (object.Delegation, bool) { return s.admin.Delegate() }
 

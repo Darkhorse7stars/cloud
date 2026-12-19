@@ -104,7 +104,7 @@ func newAppBehind(t *testing.T, endpoint, public string, front func(*zip.App)) *
 	// KMS on the pod; here one constant serves the whole binary.
 	t.Setenv(account.KeyEnv, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 	// Clear any ambient S3 env; set creds only when requested.
-	for _, k := range []string{"S3_ADMIN_ACCESS_KEY", "S3_ADMIN_SECRET_KEY", "S3_ADMIN_ENDPOINT", "S3_PUBLIC_ENDPOINT"} {
+	for _, k := range []string{"S3_ADMIN_ACCESS_KEY", "S3_ADMIN_SECRET_KEY", "S3_ADMIN_ENDPOINT", "S3_ZAP_ENDPOINT", "S3_ZAP_ADDR", "S3_PUBLIC_ENDPOINT"} {
 		t.Setenv(k, "")
 	}
 	if endpoint != "" {

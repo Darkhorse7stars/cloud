@@ -42,7 +42,6 @@ import (
 	"hanzo.ai/cloud/internal/fare"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/principal"
-	s3 "github.com/hanzos3/go"
 	"zap-proto.io/zip"
 )
 
@@ -57,13 +56,28 @@ import (
 // returned by a factory is a call expression with no doc comment to read.
 type ops struct{ s *cloud.Service[state] }
 
-// client is the admin S3 client, or the honest 503 every op answers without one.
-func (o ops) client() (*s3.Client, error) {
-	cli, err := o.s.State.admin.Client()
+// store returns the cached object.Store (native Pure-PQ ZAP :18901 for internal
+// Hanzo S3, or external BYO HTTP S3 adapter), or the honest 503 every op answers
+// without one.
+func (o ops) store() (object.Store, error) {
+	if o.s.State.stores == nil {
+		st, err := s3driver.Open(o.s.State.admin)
+		if err != nil {
+			return nil, zip.Errorf(http.StatusServiceUnavailable, "object storage unavailable")
+		}
+		return st, nil
+	}
+	o.s.State.stores.mu.Lock()
+	defer o.s.State.stores.mu.Unlock()
+	if o.s.State.stores.store != nil {
+		return o.s.State.stores.store, nil
+	}
+	st, err := s3driver.Open(o.s.State.admin)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusServiceUnavailable, "object storage unavailable")
 	}
-	return cli, nil
+	o.s.State.stores.store = st
+	return st, nil
 }
 
 // ── health ──────────────────────────────────────────────────────────────────
@@ -159,11 +173,11 @@ func (o ops) listBuckets(ctx context.Context, _ *cloud.Unit) (*bucketList, error
 	if err != nil {
 		return nil, err
 	}
-	cli, err := o.client()
+	st, err := o.store()
 	if err != nil {
 		return nil, err
 	}
-	all, err := cli.ListBuckets(ctx)
+	all, err := st.Buckets(ctx)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusBadGateway, "list buckets: %v", err)
 	}
@@ -173,7 +187,7 @@ func (o ops) listBuckets(ctx context.Context, _ *cloud.Unit) (*bucketList, error
 		if !ok {
 			continue // another tenant's bucket — invisible
 		}
-		out = append(out, bucketItem{Name: name, CreatedAt: b.CreationDate.Unix()})
+		out = append(out, bucketItem{Name: name, CreatedAt: b.Created.Unix()})
 	}
 	return &bucketList{Buckets: out, Total: len(out)}, nil
 }
@@ -213,7 +227,7 @@ func (o ops) createBucket(ctx context.Context, in *bucketIn) (*bucketItem, error
 	if !object.Friendly(name) {
 		return nil, zip.ErrBadRequest("name must match ^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$")
 	}
-	cli, err := o.client()
+	st, err := o.store()
 	if err != nil {
 		return nil, err
 	}
@@ -226,14 +240,14 @@ func (o ops) createBucket(ctx context.Context, in *bucketIn) (*bucketItem, error
 		}
 	}
 	physical := physicalBucket(org, name)
-	exists, err := cli.BucketExists(ctx, physical)
+	exists, err := st.Has(ctx, physical)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusBadGateway, "bucket check: %v", err)
 	}
 	if exists {
 		return nil, zip.ErrConflict("bucket already exists")
 	}
-	if err := cli.MakeBucket(ctx, physical, s3.MakeBucketOptions{Region: o.s.State.admin.Region()}); err != nil {
+	if err := st.Ensure(ctx, physical); err != nil {
 		return nil, zip.Errorf(http.StatusBadGateway, "create bucket: %v", err)
 	}
 	return &bucketItem{Name: name, CreatedAt: time.Now().Unix()}, nil
@@ -270,15 +284,15 @@ func (o ops) deleteBucket(ctx context.Context, in *bucketRef) (*cloud.Unit, erro
 	if !ok {
 		return nil, zip.ErrBadRequest("invalid bucket name")
 	}
-	cli, err := o.client()
+	st, err := o.store()
 	if err != nil {
 		return nil, err
 	}
-	if err := cli.RemoveBucket(ctx, physicalBucket(org, name)); err != nil {
-		if s3driver.NoSuchBucket(err) {
+	if err := st.Drop(ctx, physicalBucket(org, name)); err != nil {
+		if object.NoBucket(err) || s3driver.NoSuchBucket(err) {
 			return nil, zip.ErrNotFound("bucket not found")
 		}
-		if s3driver.BucketNotEmpty(err) {
+		if object.NotEmpty(err) || s3driver.BucketNotEmpty(err) {
 			return nil, zip.ErrConflict("bucket is not empty")
 		}
 		return nil, zip.Errorf(http.StatusBadGateway, "delete bucket: %v", err)
@@ -365,19 +379,19 @@ func (o ops) listObjects(ctx context.Context, in *listIn) (*objectList, error) {
 	if !ok {
 		return nil, zip.ErrBadRequest("invalid bucket name")
 	}
-	cli, err := o.client()
+	st, err := o.store()
 	if err != nil {
 		return nil, err
 	}
 	prefix := cleanPrefix(in.Prefix)
 	out := make([]objectItem, 0, 64)
-	opts := s3.ListObjectsOptions{Prefix: prefix, Recursive: in.Recursive == "true", MaxKeys: maxListKeys}
-	for obj := range cli.ListObjects(ctx, physicalBucket(org, bname), opts) {
-		if obj.Err != nil {
-			if s3driver.NoSuchBucket(obj.Err) {
+	opts := object.List{Prefix: prefix, Shallow: in.Recursive != "true", Max: maxListKeys + 1}
+	for obj, err := range st.List(ctx, physicalBucket(org, bname), opts) {
+		if err != nil {
+			if object.NoBucket(err) || s3driver.NoSuchBucket(err) {
 				return nil, zip.ErrNotFound("bucket not found")
 			}
-			return nil, zip.Errorf(http.StatusBadGateway, "list objects: %v", obj.Err)
+			return nil, zip.Errorf(http.StatusBadGateway, "list objects: %v", err)
 		}
 		rel := strings.TrimPrefix(obj.Key, prefix)
 		if rel == "" {
@@ -385,9 +399,9 @@ func (o ops) listObjects(ctx context.Context, in *listIn) (*objectList, error) {
 		}
 		out = append(out, objectItem{
 			Key:          rel,
-			IsDir:        strings.HasSuffix(obj.Key, "/"),
+			IsDir:        obj.Dir || strings.HasSuffix(obj.Key, "/"),
 			Size:         obj.Size,
-			LastModified: modTime(obj.LastModified),
+			LastModified: modTime(obj.Modified),
 			ETag:         strings.Trim(obj.ETag, `"`),
 		})
 		if len(out) >= maxListKeys {
@@ -551,12 +565,12 @@ func (o ops) deleteObject(ctx context.Context, in *objectRef) (*cloud.Unit, erro
 	if !ok {
 		return nil, zip.ErrBadRequest("object key is required and must be a clean path")
 	}
-	cli, err := o.client()
+	st, err := o.store()
 	if err != nil {
 		return nil, err
 	}
-	if err := cli.RemoveObject(ctx, physicalBucket(org, bname), key, s3.RemoveObjectOptions{}); err != nil {
-		if s3driver.NoSuchBucket(err) {
+	if err := st.Remove(ctx, physicalBucket(org, bname), key); err != nil {
+		if object.NoBucket(err) || s3driver.NoSuchBucket(err) {
 			return nil, zip.ErrNotFound("bucket not found")
 		}
 		return nil, zip.Errorf(http.StatusBadGateway, "delete object: %v", err)

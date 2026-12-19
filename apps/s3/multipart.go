@@ -23,7 +23,6 @@ package s3
 
 import (
 	"context"
-	s3driver "hanzo.ai/cloud/internal/driver/s3"
 	"net/http"
 	"net/url"
 	"sort"
@@ -31,7 +30,7 @@ import (
 	"strings"
 
 	"hanzo.ai/cloud/internal/fare"
-	s3 "github.com/hanzos3/go"
+	"hanzo.ai/cloud/sdk/object"
 	"zap-proto.io/zip"
 )
 
@@ -163,14 +162,6 @@ func (o ops) target(ctx context.Context, bucket, key string) (string, string, st
 	return org, bname, k, nil
 }
 
-func (o ops) core() (s3.Core, error) {
-	cli, err := o.client()
-	if err != nil {
-		return s3.Core{}, err
-	}
-	return s3.Core{Client: cli}, nil
-}
-
 func uploadID(raw string) (string, error) {
 	id := strings.TrimSpace(raw)
 	if id == "" || len(id) > 1024 || strings.ContainsAny(id, "/?#&\x00") {
@@ -197,7 +188,7 @@ func (o ops) startUpload(ctx context.Context, in *uploadStart) (*uploadStarted, 
 	if !o.s.State.admin.PresignConfigured() {
 		return nil, zip.Errorf(http.StatusServiceUnavailable, "multipart upload needs a public object store to sign against; use POST /v1/s3/buckets/{bucket}/objects")
 	}
-	c, err := o.core()
+	st, err := o.store()
 	if err != nil {
 		return nil, err
 	}
@@ -205,9 +196,9 @@ func (o ops) startUpload(ctx context.Context, in *uploadStart) (*uploadStarted, 
 	if typ == "" {
 		typ = "application/octet-stream"
 	}
-	id, err := c.NewMultipartUpload(ctx, physicalBucket(org, bname), key, s3.PutObjectOptions{ContentType: typ})
+	id, err := st.Begin(ctx, physicalBucket(org, bname), key, object.Put{ContentType: typ})
 	if err != nil {
-		if s3driver.NoSuchBucket(err) {
+		if object.NoBucket(err) {
 			return nil, zip.ErrNotFound("bucket not found")
 		}
 		return nil, zip.Errorf(http.StatusBadGateway, "start upload: %v", err)
@@ -251,28 +242,19 @@ func (o ops) mintParts(ctx context.Context, in *uploadParts) (*partURLs, error) 
 }
 
 // listed reads every part an upload holds, in order.
-func (o ops) listed(ctx context.Context, bucket, key, id string) ([]s3.ObjectPart, error) {
-	c, err := o.core()
+func (o ops) listed(ctx context.Context, bucket, key, id string) ([]object.Part, error) {
+	st, err := o.store()
 	if err != nil {
 		return nil, err
 	}
-	var parts []s3.ObjectPart
-	marker := 0
-	for {
-		res, err := c.ListObjectParts(ctx, bucket, key, id, marker, 1000)
-		if err != nil {
-			if s3driver.NoSuchUpload(err) {
-				return nil, zip.ErrNotFound("no such upload")
-			}
-			return nil, zip.Errorf(http.StatusBadGateway, "list parts: %v", err)
+	parts, err := st.Parts(ctx, bucket, key, id)
+	if err != nil {
+		if object.NoUpload(err) {
+			return nil, zip.ErrNotFound("no such upload")
 		}
-		parts = append(parts, res.ObjectParts...)
-		if !res.IsTruncated || res.NextPartNumberMarker <= marker {
-			break
-		}
-		marker = res.NextPartNumberMarker
+		return nil, zip.Errorf(http.StatusBadGateway, "list parts: %v", err)
 	}
-	sort.Slice(parts, func(i, j int) bool { return parts[i].PartNumber < parts[j].PartNumber })
+	sort.Slice(parts, func(i, j int) bool { return parts[i].Number < parts[j].Number })
 	return parts, nil
 }
 
@@ -293,7 +275,7 @@ func (o ops) uploadParts(ctx context.Context, in *uploadRef) (*storedParts, erro
 	}
 	out := &storedParts{Upload: id, Key: key, Parts: make([]storedPart, 0, len(parts))}
 	for _, p := range parts {
-		out.Parts = append(out.Parts, storedPart{Part: p.PartNumber, Size: p.Size, ETag: strings.Trim(p.ETag, `"`)})
+		out.Parts = append(out.Parts, storedPart{Part: p.Number, Size: p.Size, ETag: strings.Trim(p.ETag, `"`)})
 	}
 	return out, nil
 }
@@ -318,24 +300,22 @@ func (o ops) completeUpload(ctx context.Context, in *uploadRef) (*uploadDone, er
 	if len(parts) == 0 {
 		return nil, zip.Errorf(http.StatusConflict, "the upload holds no parts")
 	}
-	done := make([]s3.CompletePart, len(parts))
 	var size int64
 	for i, p := range parts {
-		if p.PartNumber != i+1 {
+		if p.Number != i+1 {
 			return nil, zip.Errorf(http.StatusConflict, "part %d is missing", i+1)
 		}
-		done[i] = s3.CompletePart{PartNumber: p.PartNumber, ETag: p.ETag}
 		size += p.Size
 	}
-	c, err := o.core()
+	st, err := o.store()
 	if err != nil {
 		return nil, err
 	}
-	if err := o.withinQuota(ctx, c.Client, org, bucket, size); err != nil {
-		_ = c.AbortMultipartUpload(ctx, bucket, key, id)
+	if err := o.withinQuota(ctx, st, org, bucket, size); err != nil {
+		_ = st.Abort(ctx, bucket, key, id)
 		return nil, err
 	}
-	info, err := c.CompleteMultipartUpload(ctx, bucket, key, id, done, s3.PutObjectOptions{})
+	info, err := st.Join(ctx, bucket, key, id, parts)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusBadGateway, "complete upload: %v", err)
 	}
@@ -353,12 +333,12 @@ func (o ops) abandonUpload(ctx context.Context, in *uploadRef) (*uploadGone, err
 	if err != nil {
 		return nil, err
 	}
-	c, err := o.core()
+	st, err := o.store()
 	if err != nil {
 		return nil, err
 	}
-	if err := c.AbortMultipartUpload(ctx, physicalBucket(org, bname), key, id); err != nil {
-		if s3driver.NoSuchUpload(err) {
+	if err := st.Abort(ctx, physicalBucket(org, bname), key, id); err != nil {
+		if object.NoUpload(err) {
 			return nil, zip.ErrNotFound("no such upload")
 		}
 		return nil, zip.Errorf(http.StatusBadGateway, "abandon upload: %v", err)

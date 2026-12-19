@@ -23,7 +23,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "s3 tests: data dir:", err)
 		os.Exit(1)
 	}
-	for _, k := range []string{"S3_ADMIN_ACCESS_KEY", "S3_ADMIN_SECRET_KEY", "S3_ADMIN_ENDPOINT"} {
+	for _, k := range []string{"S3_ADMIN_ACCESS_KEY", "S3_ADMIN_SECRET_KEY", "S3_ADMIN_ENDPOINT", "S3_ZAP_ENDPOINT", "S3_ZAP_ADDR"} {
 		os.Unsetenv(k)
 	}
 	cloud.BootMaster(dir)

@@ -6,6 +6,7 @@ package s3
 
 import (
 	"context"
+	"errors"
 	"hanzo.ai/cloud/sdk/object"
 	"maps"
 	"net/http"
@@ -17,7 +18,6 @@ import (
 
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk"
-	s3 "github.com/hanzos3/go"
 	"zap-proto.io/zip"
 )
 
@@ -37,41 +37,34 @@ func (o ops) uploadForm(ctx context.Context, in *client.UploadFormIn) (*client.U
 	if !o.s.State.admin.PresignConfigured() {
 		return nil, zip.Errorf(http.StatusServiceUnavailable, "s3: no public endpoint to sign a form against")
 	}
-	cli, err := o.client()
+	st, err := o.store()
 	if err != nil {
 		return nil, err
 	}
 	physical := physicalBucket(org, in.Bucket)
-	if err := o.withinQuota(ctx, cli, org, physical, in.MaxBytes); err != nil {
+	if err := o.withinQuota(ctx, st, org, physical, in.MaxBytes); err != nil {
 		return nil, err
 	}
-	if ok, err := cli.BucketExists(ctx, physical); err != nil {
-		return nil, zip.Errorf(http.StatusBadGateway, "bucket check: %v", err)
-	} else if !ok {
-		if err := cli.MakeBucket(ctx, physical, s3.MakeBucketOptions{Region: o.s.State.admin.Region()}); err != nil {
-			return nil, zip.Errorf(http.StatusBadGateway, "create bucket: %v", err)
-		}
+	if err := st.Ensure(ctx, physical); err != nil {
+		return nil, zip.Errorf(http.StatusBadGateway, "create bucket: %v", err)
 	}
-	pub, err := o.s.State.admin.PublicClient()
+	form, err := st.Form(ctx, object.Form{
+		Bucket:      physical,
+		Key:         key,
+		ContentType: in.ContentType,
+		MinBytes:    1,
+		MaxBytes:    in.MaxBytes,
+		TTL:         presignTTL,
+	})
 	if err != nil {
-		return nil, zip.Errorf(http.StatusServiceUnavailable, "object storage unavailable")
-	}
-	p := s3.NewPostPolicy()
-	for _, err := range []error{
-		p.SetBucket(physical), p.SetKey(key), p.SetExpires(time.Now().UTC().Add(presignTTL)),
-		p.SetContentType(in.ContentType), p.SetContentLengthRange(1, in.MaxBytes),
-	} {
-		if err != nil {
-			return nil, zip.ErrBadRequest("s3 upload form: " + err.Error())
+		if errors.Is(err, object.ErrNoPresign) {
+			return nil, zip.Errorf(http.StatusServiceUnavailable, "object storage unavailable")
 		}
-	}
-	u, fields, err := pub.PresignedPostPolicy(ctx, p)
-	if err != nil {
 		return nil, zip.Errorf(http.StatusBadGateway, "presign form: %v", err)
 	}
-	out := &client.UploadForm{URL: u.String(), Key: key, Expiry: int64(presignTTL.Seconds())}
-	for _, k := range slices.Sorted(maps.Keys(fields)) {
-		out.Fields = append(out.Fields, client.FormField{Name: k, Value: fields[k]})
+	out := &client.UploadForm{URL: form.URL, Key: key, Expiry: int64(presignTTL.Seconds())}
+	for _, k := range slices.Sorted(maps.Keys(form.Fields)) {
+		out.Fields = append(out.Fields, client.FormField{Name: k, Value: form.Fields[k]})
 	}
 	return out, nil
 }

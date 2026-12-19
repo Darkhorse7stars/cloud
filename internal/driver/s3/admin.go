@@ -2,6 +2,7 @@ package s3
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -52,15 +53,20 @@ func publicHost() string {
 // New reads the shared S3 admin configuration from the environment.
 //
 //	S3_ADMIN_ENDPOINT      internal admin host:port (default s3.hanzo.svc:9000);
-//	                       a zt://, zap+pq+zt://, zap+purepq+zt://, zap+pq://,
-//	                       zap+purepq://, zap+tls://, or zap:// scheme selects
-//	                       the native ZAP S3 transport directly
-//	S3_ZAP_ENDPOINT        native ZAP S3 endpoint (e.g. zt://s3 or
-//	                       zap+pq://s3.hanzo.svc:18901); when set, Open dials
-//	                       native ZAP instead of HTTP
+//	                       internal Hanzo S3 hosts (s3.hanzo.svc*, s3-ha.hanzo.svc*,
+//	                       s3-archive.hanzo.svc*), ZAP ports (:18901/:18911), and
+//	                       zt:// / zap+pq:// / zap+purepq:// schemes unconditionally
+//	                       select Pure-PQ mTLS 1.3 ZAP (:18901 / :18911). External
+//	                       BYO S3 hosts (e.g. s3.amazonaws.com) stay on the HTTP
+//	                       S3 adapter.
+//	S3_ZAP_ENDPOINT        native Pure-PQ ZAP S3 endpoint (e.g. zt://s3 or
+//	                       zap+pq://s3.hanzo.svc.cluster.local:18901); takes
+//	                       precedence over S3_ZAP_ADDR and S3_ADMIN_ENDPOINT.
+//	S3_ZAP_ADDR            alias for S3_ZAP_ENDPOINT (e.g.
+//	                       s3.hanzo.svc.cluster.local:18901).
 //	S3_ADMIN_ACCESS_KEY    access key (no default; absence = not configured)
 //	S3_ADMIN_SECRET_KEY    secret key (no default; absence = not configured)
-//	S3_SECURE              TLS to the internal endpoint (default false)
+//	S3_SECURE              TLS to an external BYO HTTP endpoint (default false)
 //	S3_REGION              signing region (default us-east-1)
 //	S3_PUBLIC_ENDPOINT     browser-routable host for presigned URLs
 //	                       (default s3.hanzo.ai; strips any scheme; SET AND EMPTY
@@ -68,9 +74,13 @@ func publicHost() string {
 //	S3_PUBLIC_SECURE       TLS for the public host (default true)
 func New() Admin {
 	ep := env.Or("S3_ADMIN_ENDPOINT", "s3.hanzo.svc:9000")
-	zapEP := strings.TrimSpace(env.Or("S3_ZAP_ENDPOINT", ""))
-	if zapEP == "" && hasZAPScheme(ep) {
-		zapEP = strings.TrimSpace(ep)
+	zapEP := firstEnv("S3_ZAP_ENDPOINT", "S3_ZAP_ADDR")
+	if zapEP == "" {
+		if hasZAPScheme(ep) {
+			zapEP = strings.TrimSpace(ep)
+		} else if derived, ok := internalHanzoZAPEndpoint(ep); ok {
+			zapEP = derived
+		}
 	}
 	return Admin{
 		endpoint:       ep,
@@ -82,6 +92,46 @@ func New() Admin {
 		publicSecure:   boolEnv("S3_PUBLIC_SECURE", true),
 		region:         env.Or("S3_REGION", "us-east-1"),
 	}
+}
+
+// internalHanzoZAPEndpoint maps internal Hanzo S3 service endpoints and ZAP
+// object ports (:18901/:18911) unconditionally to Pure-PQ mTLS 1.3 ZAP.
+// External BYO S3 hosts (e.g. s3.amazonaws.com, customer MinIO/S3, or local
+// HTTP test fixtures on arbitrary ports) return ("", false) and preserve the
+// HTTP S3 adapter cleanly.
+func internalHanzoZAPEndpoint(raw string) (string, bool) {
+	s := hostOnly(raw)
+	if s == "" {
+		return "", false
+	}
+	host, port, err := net.SplitHostPort(s)
+	if err != nil {
+		host, port = s, ""
+	}
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if h == "" {
+		return "", false
+	}
+	switch h {
+	case "s3.hanzo.svc", "s3.hanzo.svc.cluster.local":
+		if port == "" || port == "9000" {
+			port = "18901"
+		}
+		return zapSchemePQ + net.JoinHostPort(h, port), true
+	case "s3-ha.hanzo.svc", "s3-ha.hanzo.svc.cluster.local":
+		// svc/s3-ha proxies HTTP :9005 -> :9000 only; Pure-PQ ZAP :18901 lives on svc/s3.
+		target := "s3." + strings.TrimPrefix(h, "s3-ha.")
+		return zapSchemePQ + net.JoinHostPort(target, "18901"), true
+	case "s3-archive.hanzo.svc", "s3-archive.hanzo.svc.cluster.local":
+		if port == "" || port == "9000" {
+			port = "18911"
+		}
+		return zapSchemePQ + net.JoinHostPort(h, port), true
+	}
+	if port == "18901" || port == "18911" {
+		return zapSchemePQ + net.JoinHostPort(h, port), true
+	}
+	return "", false
 }
 
 // Configured reports whether admin credentials are present.

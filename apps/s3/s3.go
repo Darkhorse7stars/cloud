@@ -7,6 +7,7 @@ import (
 	"hanzo.ai/cloud/sdk/object"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"hanzo.ai/cloud/client"
@@ -52,9 +53,15 @@ const opFeeEnvPrefix = "CLOUD_S3_FEE_CENTS"
 // means no credentials are present; the subsystem then mounts health/config only
 // and every op fails closed 503. A nil Bill makes Authorize allow and Record a
 // no-op.
+type storeSlot struct {
+	mu    sync.Mutex
+	store object.Store
+}
+
 type state struct {
-	admin s3driver.Admin
-	lab   *labStore
+	admin  s3driver.Admin
+	stores *storeSlot
+	lab    *labStore
 }
 
 // Mount wires /v1/s3/* onto app. The unconditional route set, each operation
@@ -68,7 +75,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	if err != nil {
 		return err
 	}
-	s := &cloud.Service[state]{Base: cloud.NewBase(deps, "s3"), State: state{admin: s3driver.New(), lab: lab}}
+	s := &cloud.Service[state]{Base: cloud.NewBase(deps, "s3"), State: state{admin: s3driver.New(), stores: &storeSlot{}, lab: lab}}
 
 	// Register the FULL surface unconditionally — even when S3 is unconfigured.
 	// admit fails each operation closed with 503 (s.State.admin.Configured() is
@@ -171,6 +178,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	}
 	s.Log.Info("s3 subsystem mounted",
 		"prefix", "/v1/s3",
+		"zap", s.State.admin.ZAPConfigured(),
 		"presign", s.State.admin.PresignConfigured(),
 		"brand", cloud.Brand(),
 		"env", cloud.Env(),

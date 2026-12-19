@@ -29,8 +29,8 @@ import (
 	"strings"
 
 	"hanzo.ai/cloud/internal/fare"
+	"hanzo.ai/cloud/sdk/object"
 	"hanzo.ai/cloud/sdk/spec"
-	s3 "github.com/hanzos3/go"
 	"zap-proto.io/zip"
 )
 
@@ -64,9 +64,9 @@ func (o ops) putBlob(c *zip.Ctx) error {
 	if err != nil {
 		return err
 	}
-	cl, err := o.s.State.admin.Client()
+	st, err := o.store()
 	if err != nil {
-		return zip.Errorf(http.StatusServiceUnavailable, "object storage unavailable")
+		return err
 	}
 	// The BODY is what gets stored, so the bound is measured on it rather than on
 	// Content-Length, which is the client's claim about it.
@@ -78,16 +78,16 @@ func (o ops) putBlob(c *zip.Ctx) error {
 		return zip.ErrBadRequest("empty upload")
 	}
 	physical := physicalBucket(org, bucket)
-	if err := o.withinQuota(c.Context(), cl, org, physical, int64(len(data))); err != nil {
+	if err := o.withinQuota(c.Context(), st, org, physical, int64(len(data))); err != nil {
 		return err
 	}
 	kind := strings.TrimSpace(c.Header("Content-Type"))
 	if kind == "" {
 		kind = "application/octet-stream"
 	}
-	if _, err := cl.PutObject(c.Context(), physical, key,
+	if _, err := st.Put(c.Context(), physical, key,
 		bytes.NewReader(data), int64(len(data)),
-		s3.PutObjectOptions{ContentType: kind}); err != nil {
+		object.Put{ContentType: kind}); err != nil {
 		return zip.Errorf(http.StatusBadGateway, "object storage unavailable")
 	}
 	return c.JSON(http.StatusOK, map[string]any{"key": key, "size": len(data)})
@@ -104,18 +104,19 @@ func (o ops) getBlob(c *zip.Ctx) error {
 	if err != nil {
 		return err
 	}
-	cl, err := o.s.State.admin.Client()
+	st, err := o.store()
 	if err != nil {
-		return zip.Errorf(http.StatusServiceUnavailable, "object storage unavailable")
+		return err
 	}
-	obj, err := cl.GetObject(c.Context(), physicalBucket(org, bucket), key, s3.GetObjectOptions{})
+	body, err := st.Open(c.Context(), physicalBucket(org, bucket), key, object.Get{})
 	if err != nil {
+		if object.Absent(err) {
+			return zip.ErrNotFound("object not found")
+		}
 		return zip.Errorf(http.StatusBadGateway, "object storage unavailable")
 	}
-	defer func() { _ = obj.Close() }()
-	// A miss is only known on the READ with this client — GetObject is lazy — so
-	// the 404 is here rather than on a stat that would double the round trips.
-	data, err := io.ReadAll(io.LimitReader(obj, maxBlob+1))
+	defer func() { _ = body.Close() }()
+	data, err := io.ReadAll(io.LimitReader(body, maxBlob+1))
 	if err != nil {
 		return zip.ErrNotFound("object not found")
 	}

@@ -546,6 +546,7 @@ func clearZAPEnv(t *testing.T) {
 	t.Helper()
 	for _, k := range []string{
 		"S3_ZAP_ENDPOINT",
+		"S3_ZAP_ADDR",
 		envS3ZAPTLSCert, envS3ZAPTLSKey, envS3ZAPTLSCA, envS3ZAPTLSServerName,
 		envHanzoZAPTLSCert, envHanzoZAPTLSKey, envHanzoZAPTLSCA, envHanzoZAPTLSServerName,
 		envHanzoPQTLSDIR, pq.RequirePQEnv,
@@ -798,15 +799,94 @@ func TestZAPStore_FailClosedSecurityAndHTTPFallback(t *testing.T) {
 		}
 	})
 
-	t.Run("plaintext_zap_refused_when_require_pq", func(t *testing.T) {
+	t.Run("plaintext_and_classical_downgrade_refused_unconditionally", func(t *testing.T) {
+		for _, ep := range []string{
+			"zap://127.0.0.1:18901",
+			"zap://s3.hanzo.svc:18901",
+			"zap://s3.zt",
+			"zap+tls://127.0.0.1:18901",
+			"zap+tls://s3.zt",
+			"http://s3.hanzo.svc:9000",
+			"https://s3.hanzo.svc:9000",
+		} {
+			clearZAPEnv(t)
+			t.Setenv("S3_ZAP_ENDPOINT", ep)
+			t.Setenv("S3_ADMIN_ACCESS_KEY", "id")
+			t.Setenv("S3_ADMIN_SECRET_KEY", "secret")
+
+			_, err := Open(New())
+			if !errors.Is(err, transport.ErrPurePQRequired) || !errors.Is(err, pq.ErrPQRequired) {
+				t.Fatalf("Open(%q) without any toggle: err=%v, want ErrPurePQRequired/ErrPQRequired", ep, err)
+			}
+		}
+	})
+
+	t.Run("internal_hanzo_s3_defaults_to_pure_pq_zap_and_byo_stays_http", func(t *testing.T) {
+		internalCases := []struct {
+			adminEP string
+			wantZAP string
+		}{
+			{"", "zap+pq://s3.hanzo.svc:18901"},
+			{"s3.hanzo.svc:9000", "zap+pq://s3.hanzo.svc:18901"},
+			{"http://s3.hanzo.svc.cluster.local:9000", "zap+pq://s3.hanzo.svc.cluster.local:18901"},
+			{"s3-ha.hanzo.svc.cluster.local:9005", "zap+pq://s3.hanzo.svc.cluster.local:18901"},
+			{"s3-archive.hanzo.svc:9000", "zap+pq://s3-archive.hanzo.svc:18911"},
+			{"127.0.0.1:18901", "zap+pq://127.0.0.1:18901"},
+		}
+		for _, tc := range internalCases {
+			clearZAPEnv(t)
+			t.Setenv("S3_ADMIN_ENDPOINT", tc.adminEP)
+			t.Setenv("S3_ADMIN_ACCESS_KEY", "id")
+			t.Setenv("S3_ADMIN_SECRET_KEY", "secret")
+
+			a := New()
+			if !a.ZAPConfigured() || a.ZAPEndpoint() != tc.wantZAP {
+				t.Fatalf("S3_ADMIN_ENDPOINT=%q => ZAPConfigured=%t ZAPEndpoint=%q, want true %q",
+					tc.adminEP, a.ZAPConfigured(), a.ZAPEndpoint(), tc.wantZAP)
+			}
+			st, err := Open(a)
+			if err != nil {
+				t.Fatalf("Open(%q): %v", tc.adminEP, err)
+			}
+			zs, ok := st.(*zapStore)
+			if !ok {
+				t.Fatalf("Open(%q) returned %T, want *zapStore", tc.adminEP, st)
+			}
+			if zs.Lanes() != transport.DefaultLanes() {
+				t.Fatalf("Lanes() = %d, want %d", zs.Lanes(), transport.DefaultLanes())
+			}
+			_ = zs.Close()
+		}
+
+		// S3_ZAP_ADDR alias selects Pure-PQ ZAP unconditionally.
 		clearZAPEnv(t)
-		t.Setenv("S3_ZAP_ENDPOINT", "zap://127.0.0.1:18901")
+		t.Setenv("S3_ADMIN_ENDPOINT", "s3.amazonaws.com")
+		t.Setenv("S3_ZAP_ADDR", "s3.hanzo.svc.cluster.local:18901")
 		t.Setenv("S3_ADMIN_ACCESS_KEY", "id")
 		t.Setenv("S3_ADMIN_SECRET_KEY", "secret")
-		t.Setenv(pq.RequirePQEnv, "true")
+		a := New()
+		if !a.ZAPConfigured() || a.ZAPEndpoint() != "s3.hanzo.svc.cluster.local:18901" {
+			t.Fatalf("S3_ZAP_ADDR => ZAPConfigured=%t ZAPEndpoint=%q", a.ZAPConfigured(), a.ZAPEndpoint())
+		}
+		st, err := Open(a)
+		if err != nil {
+			t.Fatalf("Open(S3_ZAP_ADDR): %v", err)
+		}
+		if _, ok := st.(*zapStore); !ok {
+			t.Fatalf("Open(S3_ZAP_ADDR) returned %T, want *zapStore", st)
+		}
+		_ = st.(*zapStore).Close()
 
-		if _, err := Open(New()); !errors.Is(err, pq.ErrPQRequired) {
-			t.Fatalf("Open plaintext zap with RequirePQ=true: err=%v, want ErrPQRequired", err)
+		// External BYO S3 endpoints preserve external HTTP S3 adapter cleanly.
+		for _, byo := range []string{"s3.amazonaws.com", "s3.us-west-2.amazonaws.com", "minio.customer.internal:9000"} {
+			clearZAPEnv(t)
+			t.Setenv("S3_ADMIN_ENDPOINT", byo)
+			t.Setenv("S3_ADMIN_ACCESS_KEY", "id")
+			t.Setenv("S3_ADMIN_SECRET_KEY", "secret")
+			a := New()
+			if a.ZAPConfigured() {
+				t.Fatalf("BYO S3 endpoint %q must stay on external HTTP S3 adapter, got ZAPEndpoint=%q", byo, a.ZAPEndpoint())
+			}
 		}
 	})
 
@@ -823,6 +903,83 @@ func TestZAPStore_FailClosedSecurityAndHTTPFallback(t *testing.T) {
 
 		if _, err := Open(New()); !errors.Is(err, transport.ErrPurePQRequired) {
 			t.Fatalf("Open zap+pq with P-256 client cert: err=%v, want ErrPurePQRequired", err)
+		}
+	})
+
+	t.Run("pure_pq_rejects_plaintext_tcp_server", func(t *testing.T) {
+		clearZAPEnv(t)
+		dir := t.TempDir()
+		caFile, cliCert, cliKey, _, _ := mintMLDSA65Files(t, dir)
+
+		// Spin up a plaintext (non-TLS) ZAP object server.
+		mem := newMemObjectStore()
+		plainSrv, err := s3obj.Serve("tcp", "127.0.0.1:0", mem)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer plainSrv.Close()
+
+		t.Setenv("S3_ZAP_ADDR", plainSrv.Addr().String())
+		t.Setenv("S3_ADMIN_ACCESS_KEY", "id")
+		t.Setenv("S3_ADMIN_SECRET_KEY", "secret")
+		t.Setenv(envS3ZAPTLSCA, caFile)
+		t.Setenv(envS3ZAPTLSCert, cliCert)
+		t.Setenv(envS3ZAPTLSKey, cliKey)
+
+		st, err := Open(New())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.(*zapStore).Close()
+		if _, err := st.Has(context.Background(), "bkt"); err == nil {
+			t.Fatal("Pure-PQ ZAP client MUST reject plaintext TCP ZAP server")
+		}
+	})
+
+	t.Run("pure_pq_rejects_hybrid_x25519mlkem768_server", func(t *testing.T) {
+		clearZAPEnv(t)
+		dir := t.TempDir()
+		caFile, cliCert, cliKey, caPool, srvCert := mintMLDSA65Files(t, dir)
+
+		rawLn, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		hybridLn := tls.NewListener(rawLn, &tls.Config{
+			Certificates:     []tls.Certificate{srvCert},
+			ClientCAs:        caPool,
+			ClientAuth:       tls.RequireAndVerifyClientCert,
+			MinVersion:       tls.VersionTLS13,
+			CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+		})
+		defer hybridLn.Close()
+		go func() {
+			for {
+				c, err := hybridLn.Accept()
+				if err != nil {
+					return
+				}
+				go func(nc net.Conn) {
+					defer nc.Close()
+					_, _ = io.Copy(io.Discard, nc)
+				}(c)
+			}
+		}()
+
+		t.Setenv("S3_ZAP_ENDPOINT", "zap+pq://"+rawLn.Addr().String())
+		t.Setenv("S3_ADMIN_ACCESS_KEY", "id")
+		t.Setenv("S3_ADMIN_SECRET_KEY", "secret")
+		t.Setenv(envS3ZAPTLSCA, caFile)
+		t.Setenv(envS3ZAPTLSCert, cliCert)
+		t.Setenv(envS3ZAPTLSKey, cliKey)
+
+		st, err := Open(New())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.(*zapStore).Close()
+		if _, err := st.Has(context.Background(), "bkt"); err == nil {
+			t.Fatal("Pure-PQ ZAP client MUST reject hybrid X25519MLKEM768-only server")
 		}
 	})
 
@@ -877,32 +1034,35 @@ func TestZAPStore_FailClosedSecurityAndHTTPFallback(t *testing.T) {
 func TestS3ZAP_ZTServiceParsingAndPurePQDial(t *testing.T) {
 	t.Run("uri_parsing", func(t *testing.T) {
 		cases := []struct {
-			raw     string
-			wantZT  string
-			wantMod zapMode
+			raw      string
+			wantAddr string
+			wantZT   string
 		}{
-			{"zt://s3", "s3", zapModePurePQ},
-			{"zt://s3.zt", "s3", zapModePurePQ},
-			{"zap+pq+zt://s3", "s3", zapModePurePQ},
-			{"zap+purepq+zt://s3", "s3", zapModePurePQ},
-			{"zap+zt://s3", "s3", zapModePurePQ},
-			{"zap+pq://s3.zt", "s3", zapModePurePQ},
-			{"zap+pq://s3.zt:18901", "s3", zapModePurePQ},
-			{"zap+tls://s3.zt", "s3", zapModePQTLS},
-			{"zap://s3.zt", "s3", zapModePlain},
-			{"zap+pq://s3.hanzo.svc.cluster.local:18901", "", zapModePurePQ},
+			{"zt://s3", "zt://s3", "s3"},
+			{"zt://s3.zt", "zt://s3", "s3"},
+			{"zap+pq+zt://s3", "zt://s3", "s3"},
+			{"zap+purepq+zt://s3", "zt://s3", "s3"},
+			{"zap+zt://s3", "zt://s3", "s3"},
+			{"zap+pq://s3.zt", "zt://s3", "s3"},
+			{"zap+pq://s3.zt:18901", "zt://s3", "s3"},
+			{"zap+pq://s3.hanzo.svc.cluster.local:18901", "s3.hanzo.svc.cluster.local:18901", ""},
+			{"s3.hanzo.svc.cluster.local:18901", "s3.hanzo.svc.cluster.local:18901", ""},
+			{"s3.hanzo.svc.cluster.local", "s3.hanzo.svc.cluster.local:18901", ""},
+			{"s3-archive.hanzo.svc.cluster.local", "s3-archive.hanzo.svc.cluster.local:18911", ""},
 		}
 		for _, tc := range cases {
-			_, ztSvc, mode, err := parseZAPEndpoint(tc.raw, false, true)
+			addr, ztSvc, err := parseZAPEndpoint(tc.raw)
 			if err != nil {
 				t.Errorf("parseZAPEndpoint(%q) unexpected err: %v", tc.raw, err)
 				continue
 			}
-			if ztSvc != tc.wantZT || mode != tc.wantMod {
-				t.Errorf("parseZAPEndpoint(%q) = (zt=%q, mode=%v), want (zt=%q, mode=%v)", tc.raw, ztSvc, mode, tc.wantZT, tc.wantMod)
+			if addr != tc.wantAddr || ztSvc != tc.wantZT {
+				t.Errorf("parseZAPEndpoint(%q) = (addr=%q, zt=%q), want (addr=%q, zt=%q)", tc.raw, addr, ztSvc, tc.wantAddr, tc.wantZT)
 			}
-			if !hasZAPScheme(tc.raw) {
-				t.Errorf("hasZAPScheme(%q) = false, want true", tc.raw)
+		}
+		for _, bad := range []string{"zap+tls://s3.zt", "zap://s3.zt", "zap://127.0.0.1:18901", "zap+tls://127.0.0.1:18901"} {
+			if _, _, err := parseZAPEndpoint(bad); !errors.Is(err, transport.ErrPurePQRequired) {
+				t.Errorf("parseZAPEndpoint(%q) err=%v, want ErrPurePQRequired", bad, err)
 			}
 		}
 	})
@@ -1028,8 +1188,13 @@ func TestS3ZAP_ZTServiceParsingAndPurePQDial(t *testing.T) {
 		mu.Lock()
 		gotDialed := append([]string(nil), dialed...)
 		mu.Unlock()
-		if len(gotDialed) != 1 || gotDialed[0] != "s3" {
-			t.Fatalf("ztDial services = %v, want [s3]", gotDialed)
+		if len(gotDialed) != zs.Lanes() {
+			t.Fatalf("ztDial count = %d (%v), want %d striped lanes reused across RPCs", len(gotDialed), gotDialed, zs.Lanes())
+		}
+		for i, svc := range gotDialed {
+			if svc != "s3" {
+				t.Fatalf("ztDial[%d] = %q, want %q", i, svc, "s3")
+			}
 		}
 	})
 

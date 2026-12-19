@@ -3,13 +3,14 @@
 // admin credential (S3_ADMIN_*) then selects it, and without that credential a
 // process keeps its files on local disk where the SDK allows it.
 //
-// The store is the S3 gateway (s3.hanzo.svc:9000), which speaks the S3 API, so
-// hanzos3/go is the client. Control and data go to the internal admin endpoint; a
-// SEPARATE public-host client only signs the links a browser follows, since a
-// signature is pure arithmetic over the client's endpoint and the signed host must
-// be the one the browser can reach.
+// Internal Hanzo S3 endpoints (s3.hanzo.svc*, s3-ha.hanzo.svc*,
+// s3-archive.hanzo.svc*, zt://s3, zap+pq://*, and S3_ZAP_ENDPOINT /
+// S3_ZAP_ADDR) unconditionally dial hanzoai/s3's 14-RPC Pure-PQ mTLS 1.3 ZAP
+// binary protocol (:18901 / :18911, ML-KEM-1024 + ML-DSA-65) over a striped
+// zap-proto.io/go/transport pool. External BYO S3 endpoints (such as
+// s3.amazonaws.com) stay on the HTTP S3 adapter (hanzos3/go).
 //
-// Admin is also exported for the one consumer whose job IS the S3 surface
-// (apps/s3, the /v1/s3 product) and for the few that hand the credential to
-// another process; everything else goes through sdk/object.
+// A SEPARATE public-host client only signs the presigned links a browser
+// follows over HTTPS, since a signature is pure arithmetic over the public
+// endpoint and makes no network call.
 package s3

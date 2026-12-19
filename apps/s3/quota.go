@@ -16,7 +16,6 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/principal"
-	s3 "github.com/hanzos3/go"
 	"zap-proto.io/zip"
 )
 
@@ -103,7 +102,7 @@ func effectiveMaxObjectBytes(ctx context.Context) int64 {
 // would push the organization's total stored bytes across its S3 buckets
 // (`o<orghash>-*`) past its organization limit (100 GiB on monthly plans, or
 // the Enterprise / custom plan / org override configured in admin.hanzo.ai).
-func (o ops) withinQuota(ctx context.Context, cli *s3.Client, org, targetBucket string, more int64) error {
+func (o ops) withinQuota(ctx context.Context, st object.Store, org, targetBucket string, more int64) error {
 	maxFile := effectiveMaxObjectBytes(ctx)
 	if more > maxFile {
 		return zip.Errorf(http.StatusRequestEntityTooLarge, "s3: file exceeds the %d GiB per-file limit", max(1, maxFile>>30))
@@ -115,9 +114,12 @@ func (o ops) withinQuota(ctx context.Context, cli *s3.Client, org, targetBucket 
 	if more > limit {
 		return zip.Errorf(http.StatusInsufficientStorage, "s3: this would keep more than your organization's %d GiB limit; delete something first", max(1, limit>>30))
 	}
+	if st == nil {
+		return nil
+	}
 	prefix := object.BucketPrefix(org)
 	var buckets []string
-	if all, err := cli.ListBuckets(ctx); err == nil {
+	if all, err := st.Buckets(ctx); err == nil {
 		for _, b := range all {
 			if strings.HasPrefix(b.Name, prefix) {
 				buckets = append(buckets, b.Name)
@@ -128,8 +130,8 @@ func (o ops) withinQuota(ctx context.Context, cli *s3.Client, org, targetBucket 
 	}
 	var held int64
 	for _, b := range buckets {
-		for obj := range cli.ListObjects(ctx, b, s3.ListObjectsOptions{Recursive: true}) {
-			if obj.Err != nil {
+		for obj, err := range st.List(ctx, b, object.List{}) {
+			if err != nil {
 				break
 			}
 			held += obj.Size
