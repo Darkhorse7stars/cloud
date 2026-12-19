@@ -137,8 +137,8 @@ var Apps = []App{
 	// and a long poll are one address in two protocols. The public status
 	// document was the third, and it is cloud's own route at /v1/o11y/summary —
 	// apps/o11y/summary.go.
-	// Eager: owns persistent OTLP/ZAP ingest listeners (:4317-:4319) and event-sentinel consumer.
-	{Name: "o11y", Prefixes: []string{"/v1/o11y"}, Eager: true},
+	// Eager (Embedded in-process): owns persistent OTLP/ZAP ingest listeners (:4317-:4319) and event-sentinel consumer.
+	{Name: "o11y", Prefixes: []string{"/v1/o11y"}, Eager: true, Embedded: true},
 	{Name: "authz", Prefixes: []string{"/v1/authz/check", "/v1/authz/health", "/v1/authz/policies", "/v1/authz/readyz"}},
 	// ONE ROOT. As "/v1" this row was the fleet's route of last resort: every path
 	// no app named deeper — the whole OpenAI-compatible surface among them — landed
@@ -202,8 +202,8 @@ var Apps = []App{
 	// route it has ever served is under /v1/s3, s3 is a word HIP-0139 §2.5 admits
 	// and the one every client already speaks, and a package called one thing
 	// while its whole surface says another is the pair §7.3 closes by rename.
-	// Eager: owns persistent S3_ADMIN_ENDPOINT object-store listener dialed directly by ingress.
-	{Name: "s3", Prefixes: []string{"/v1/s3/buckets", "/v1/s3/health", "/v1/s3/lab-nodes", "/v1/s3/lab-backups"}, Eager: true},
+	// Eager (Embedded in-process): control-plane surface (/v1/s3/*) over S3_ADMIN_ENDPOINT / S3_ZAP_ENDPOINT; opt out via CLOUD_S3_BIN for standalone embedded object store.
+	{Name: "s3", Prefixes: []string{"/v1/s3/buckets", "/v1/s3/health", "/v1/s3/lab-nodes", "/v1/s3/lab-backups"}, Eager: true, Embedded: true},
 	// space is where work lives: drives, folders and the files in them. It is the
 	// PRODUCT over the same backend s3 is the raw plane for — one bucket per
 	// (org, space), a drive as the first key segment inside it — so the two are
@@ -272,15 +272,15 @@ var Apps = []App{
 	// (hz.MountAt), and the round answers at a sub-path because POST /v1/agent is
 	// already the typed create. One name, one root (HIP-1210).
 	//
-	// Eager+Turn: owns parked coding-run wake timers and credit-added bus listener (apps/coding/park.go), plus turn execution.
-	{Name: "agent", Pkg: "agents", Prefixes: []string{"/v1/agent"}, Turn: true, Eager: true, Grace: 150 * time.Second},
+	// Eager+Turn (Embedded in-process): owns parked coding-run wake timers and credit-added bus listener (apps/coding/park.go), plus turn execution.
+	{Name: "agent", Pkg: "agents", Prefixes: []string{"/v1/agent"}, Turn: true, Eager: true, Embedded: true, Grace: 150 * time.Second},
 	// A codebase's environment: its install script, its start command and the
 	// secrets it exports, applied by a sandbox coding run after its clone and
 	// before its agent. Its own row because it is its own store and its own name
 	// (HIP-0139 §3); the run asks it over the plane.
 	//
 	// Turn because every sandbox coding run asks it before its agent starts.
-	{Name: "environment", Prefixes: []string{"/v1/environment"}, Turn: true},
+	{Name: "environment", Prefixes: []string{"/v1/environment"}, Turn: true, Embedded: true},
 	{Name: "link", Prefixes: []string{"/v1/link"}},
 	{Name: "wallet", Prefixes: []string{"/v1/wallet"}},
 	{Name: "x402", Prefixes: []string{"/v1/x402"}},
@@ -432,7 +432,7 @@ var Apps = []App{
 	// meeting none of the principal middleware. Same app, because a run and the
 	// daemon that executes it are one subsystem and one store; separate roots,
 	// because a poll loop must not sit behind a gate designed for a session.
-	{Name: "git", Prefixes: []string{"/v1/git", "/v1/runner", "/v1/admin/git"}},
+	{Name: "git", Prefixes: []string{"/v1/git", "/v1/runner", "/v1/admin/git"}, Embedded: true},
 	// Lazy: periodic reconcile scheduler is disabled by default (CLOUD_SYNC_RECONCILE_INTERVAL); webhook and manual triggers wake on demand.
 	{Name: "sync", Prefixes: []string{"/v1/sync"}},
 	{Name: "compute", Prefixes: []string{"/v1/compute"}},
@@ -544,7 +544,7 @@ var Apps = []App{
 	{Name: "email", Prefixes: []string{"/v1/email"}},
 	// Turn because every chat turn runs here, and it is reached only over the
 	// plane, which the host never sees.
-	{Name: "transport", Prefixes: []string{"/v1/transport"}, Turn: true},
+	{Name: "transport", Prefixes: []string{"/v1/transport"}, Turn: true, Embedded: true},
 	{Name: "gateway", Prefixes: []string{"/v1/gateway"}},
 	{Name: "entitlement", Prefixes: []string{"/v1/entitlement"}, Embedded: true},
 	// The three file addresses used to be roots of their own — /v1/upload,
@@ -558,10 +558,10 @@ var Apps = []App{
 	// searching and then reading the pages that come back.
 	// /v1/dev is a person's Dev server in a sandbox cell: the sandbox's own, not an app.
 	{Name: "sandbox", Prefixes: []string{"/v1/sandbox", "/v1/dev"}, Turn: true},
-	{Name: "websearch", Prefixes: []string{"/v1/websearch"}, Turn: true},
+	{Name: "websearch", Prefixes: []string{"/v1/websearch"}, Turn: true, Embedded: true},
 	// The Web Bot Auth key directory is named exactly, as iam's documents are: crawl
 	// signs every page it fetches and publishes the keys it signs with (#423).
-	{Name: "crawl", Prefixes: []string{"/.well-known/http-message-signatures-directory", "/v1/crawl"}, Turn: true},
+	{Name: "crawl", Prefixes: []string{"/.well-known/http-message-signatures-directory", "/v1/crawl"}, Turn: true, Embedded: true},
 	// Beside the two surfaces that read the web, because it measures the same web
 	// one layer up: websearch asks what a query returns, crawl reads one page, and
 	// seo asks what a phrase is worth and where a domain places for it.
@@ -608,15 +608,15 @@ var Apps = []App{
 	{Name: "search", Prefixes: []string{"/v1/search", "/v1/admin/search"}},
 	{Name: "eval", Prefixes: []string{"/v1/eval"}},
 	{Name: "benchmark", Prefixes: []string{"/v1/benchmark"}},
-	{Name: "research", Prefixes: []string{"/v1/research"}},
-	{Name: "science", Prefixes: []string{"/v1/science"}},
+	{Name: "research", Prefixes: []string{"/v1/research"}, Embedded: true},
+	{Name: "science", Prefixes: []string{"/v1/science"}, Embedded: true},
 	// train is ga for every org: a job on Hanzo's devices needs funds and a budget
 	// and is stopped by the clock inside them (apps/train/money.go); the engine's
 	// clients are a SuperAdmin's by their own check, not by a stage.
 	// Capabilities (/v1/capabilities) are train's: an org's capability is taught
 	// over train's store, kept in its bucket under its org key and installed in its
 	// published set, and a store has one owner.
-	{Name: "train", Prefixes: []string{"/v1/train", "/v1/capabilities"}},
+	{Name: "train", Prefixes: []string{"/v1/train", "/v1/capabilities"}, Embedded: true},
 	{Name: "experiment", Prefixes: []string{"/v1/experiment"}},
 	{Name: "finance", Pkg: "books", Prefixes: []string{"/v1/finance"}},
 	{Name: "treasury", Prefixes: []string{"/v1/admin/treasury", "/v1/treasury"}},
@@ -673,8 +673,8 @@ var Apps = []App{
 	// app opens and no other does, so each folded under the plane rather than
 	// splitting off an app that would share a store. The last fold vacates the
 	// /v1/mcp root entirely: that address is the host's agent MCP server.
-	// Turn: resolves org skills and external MCP servers before every coding run harness starts.
-	{Name: "tool", Pkg: "tools", Prefixes: []string{"/v1/tool"}, Turn: true},
+	// Turn (Embedded in-process): resolves org skills and external MCP servers before every coding run harness starts.
+	{Name: "tool", Pkg: "tools", Prefixes: []string{"/v1/tool"}, Turn: true, Embedded: true},
 	{Name: "marketplace", Prefixes: []string{"/v1/marketplace"}},
 	{Name: "referral", Prefixes: []string{"/v1/admin/referral/bonuses", "/v1/admin/referral/sweep", "/v1/referral"}},
 	{Name: "guide", Prefixes: []string{"/v1/guide"}},
@@ -729,8 +729,8 @@ var Apps = []App{
 	// Turn because every completion lands here, a turn's included.
 	// ai answers "/v1", and the operator's view of it at "/v1/admin/ai" (HIP-0139 §3),
 	// which outranks admin's "/v1/admin".
-	// Vital+Turn: owns the /v1 inference remainder and gates host /readyz readiness.
-	{Name: "ai", Prefixes: []string{"/v1", "/v1/admin/ai"}, Vital: true, Turn: true},
+	// Vital+Turn (Embedded in-process): owns the /v1 inference remainder and gates host /readyz readiness.
+	{Name: "ai", Prefixes: []string{"/v1", "/v1/admin/ai"}, Vital: true, Turn: true, Embedded: true},
 	// zen serves only CO-RESIDENT: its mount is a Claim middleware on ai's router
 	// (apps/zen), routing zen-SKU requests and Next()ing the rest. It therefore
 	// routes NO prefix of its own — see App.Coresident. The row exists because

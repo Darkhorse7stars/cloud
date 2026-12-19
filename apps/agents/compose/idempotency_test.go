@@ -1,4 +1,4 @@
-package main
+package compose
 
 // idempotency_test.go — the Idempotency-Key header is the request id: one value, read
 // from the body's `requestId` or the header, on every op that can be retried.

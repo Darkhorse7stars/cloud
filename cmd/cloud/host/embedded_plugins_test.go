@@ -116,6 +116,8 @@ func TestEmbeddedDNSAndSkillsMountInProcessWithZeroChildren(t *testing.T) {
 	t.Setenv("CLOUD_BRAND", "hanzo")
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	t.Setenv("ZIP_RUNTIME_DIR", kit.Sockets(t))
+	t.Setenv("O11Y_PROBES", "false")
+	t.Setenv("O11Y_UPSTREAM", "http://127.0.0.1:1")
 	key := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
 	t.Setenv("CLOUD_MASTER_KEY", key)
 
@@ -126,6 +128,8 @@ func TestEmbeddedDNSAndSkillsMountInProcessWithZeroChildren(t *testing.T) {
 		"event", "auto", "flow", "base", "flag", "settings", "allowance",
 		"prompt", "webhook", "usage", "destination", "pref", "devices",
 		"notify", "entitlement", "registry", "compliance", "reward", "triage",
+		"o11y", "s3", "agent", "environment", "git", "transport",
+		"websearch", "crawl", "research", "science", "train", "tool", "ai",
 	}
 	for _, want := range composed {
 		if !embeddedSet[want] {
@@ -274,6 +278,43 @@ func TestEmbeddedDNSAndSkillsMountInProcessWithZeroChildren(t *testing.T) {
 		}
 		if !started.Known || started.Addr != zip.SocketPath(name) {
 			t.Fatalf("POST /host/start %s = %+v, want Known=true Addr=%q", name, started, zip.SocketPath(name))
+		}
+	}
+
+	// 7b. Verify critical routes for newly embedded heavy plugins answer directly
+	// in-process (never console HTML, never 404/503 mount-missing errors).
+	for _, tc := range []struct {
+		method string
+		path   string
+		allow  map[int]bool
+	}{
+		{http.MethodGet, "/v1/science/health", map[int]bool{http.StatusOK: true}},
+		{http.MethodGet, "/v1/science/topology", map[int]bool{http.StatusOK: true, http.StatusUnauthorized: true}},
+		{http.MethodGet, "/v1/research/correlate", map[int]bool{http.StatusOK: true, http.StatusUnauthorized: true, http.StatusForbidden: true, http.StatusBadRequest: true}},
+		{http.MethodGet, "/v1/s3/health", map[int]bool{http.StatusOK: true, http.StatusServiceUnavailable: true}},
+		{http.MethodGet, "/v1/o11y/health", map[int]bool{http.StatusOK: true, http.StatusBadGateway: true, http.StatusServiceUnavailable: true}},
+		{http.MethodGet, "/v1/o11y/summary", map[int]bool{http.StatusOK: true, http.StatusServiceUnavailable: true}},
+		{http.MethodGet, "/v1/models", map[int]bool{http.StatusOK: true, http.StatusUnauthorized: true}},
+		{http.MethodPost, "/v1/chat/completions", map[int]bool{http.StatusUnauthorized: true, http.StatusForbidden: true, http.StatusBadRequest: true, http.StatusPaymentRequired: true}},
+		{http.MethodGet, "/v1/git/health", map[int]bool{http.StatusOK: true}},
+		{http.MethodGet, "/v1/agent/health", map[int]bool{http.StatusOK: true}},
+		{http.MethodGet, "/v1/train/health", map[int]bool{http.StatusOK: true}},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", tc.method, tc.path, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if !tc.allow[resp.StatusCode] {
+			t.Fatalf("%s %s = %d, want one of %v: %s", tc.method, tc.path, resp.StatusCode, tc.allow, string(body))
+		}
+		if strings.Contains(string(body), "<html") {
+			t.Fatalf("%s %s fell through to console HTML: %s", tc.method, tc.path, string(body))
+		}
+		if strings.Contains(string(body), "no instance running") {
+			t.Fatalf("%s %s hit unmounted plugin 503: %s", tc.method, tc.path, string(body))
 		}
 	}
 

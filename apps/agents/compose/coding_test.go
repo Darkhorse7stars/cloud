@@ -1,4 +1,4 @@
-package main
+package compose
 
 // coding_test.go — the coding op AS A MODEL MEETS IT.
 //

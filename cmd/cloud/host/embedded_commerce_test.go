@@ -78,6 +78,7 @@ func TestEmbeddedCommerceMountsOnceServesAllOrgsInProcess(t *testing.T) {
 	t.Setenv("CLOUD_BRAND", "hanzo")
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	t.Setenv("ZIP_RUNTIME_DIR", kit.Sockets(t))
+	t.Setenv("O11Y_PROBES", "false")
 	// Deterministic 32-byte test master key so encrypted SQLite stores boot cleanly.
 	key := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
 	t.Setenv("CLOUD_MASTER_KEY", key)

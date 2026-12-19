@@ -805,3 +805,37 @@ func TestRuntimeConcurrentAcquireEvictAndCancellationRace(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimePostEvictionEnsureRunningRefreshesIdleTimer(t *testing.T) {
+	clk := newFakeClock(time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC))
+	apps := []manifest.App{{Name: "worker", Prefixes: []string{"/v1/worker"}}}
+	backend := newFakeBackend("worker")
+	rt := newPluginRuntime(backend, apps, nil, runtimeOptions{
+		Warm: 8,
+		Now:  clk.Now,
+	})
+
+	if _, err := rt.EnsureRunning(context.Background(), "worker"); err != nil {
+		t.Fatalf("initial EnsureRunning: %v", err)
+	}
+	clk.Advance(manifest.IdleOneOff + time.Second)
+	if n := rt.EvictPass(); n != 1 {
+		t.Fatalf("expected worker evicted after IdleOneOff, got %d", n)
+	}
+
+	// Restart later via EnsureRunning (e.g. /host/start); lastActivity must refresh
+	// so the very next reaper pass does not immediately re-evict the freshly started worker.
+	clk.Advance(10 * time.Minute)
+	if _, err := rt.EnsureRunning(context.Background(), "worker"); err != nil {
+		t.Fatalf("post-eviction EnsureRunning: %v", err)
+	}
+	clk.Advance(30 * time.Second)
+	if n := rt.EvictPass(); n != 0 {
+		t.Fatalf("freshly restarted worker was evicted after 30s (want 0, got %d)", n)
+	}
+	// Once IdleOneOff elapses from restart time, it must be reclaimed cleanly.
+	clk.Advance(manifest.IdleOneOff)
+	if n := rt.EvictPass(); n != 1 {
+		t.Fatalf("expected restarted worker evicted after IdleOneOff, got %d", n)
+	}
+}

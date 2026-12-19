@@ -106,10 +106,10 @@ func TestCapabilityRuntimeLifecycleAndPSSAudit(t *testing.T) {
 		t.Fatalf("expected >= 27 default embedded OSS capabilities, got %d", len(embeddedPlugins))
 	}
 
-	// Verify Tier-1 execution classification invariants:
-	//   - Isolated security/infrastructure boundaries remain Embedded=false.
+	// Verify execution classification invariants:
+	//   - Security/custody/untrusted-exec/infrastructure boundaries remain Embedded=false.
 	//   - Background-worker capabilities retain Eager=true even when embedded.
-	for _, iso := range []string{"pubsub", "kms", "o11y", "s3", "sandbox", "function", "ai", "engine"} {
+	for _, iso := range []string{"pubsub", "kms", "sandbox", "function", "engine"} {
 		a, ok := manifest.Named(iso)
 		if !ok {
 			t.Fatalf("missing manifest row %q", iso)
@@ -118,7 +118,7 @@ func TestCapabilityRuntimeLifecycleAndPSSAudit(t *testing.T) {
 			t.Errorf("isolated capability %q must remain Embedded=false", iso)
 		}
 	}
-	for _, bg := range []string{"reward", "webhook", "destination", "notify"} {
+	for _, bg := range []string{"o11y", "s3", "agent", "reward", "webhook", "destination", "notify"} {
 		a, ok := manifest.Named(bg)
 		if !ok {
 			t.Fatalf("missing manifest row %q", bg)

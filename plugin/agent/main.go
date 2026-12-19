@@ -4,17 +4,11 @@ import (
 	"fmt"
 	"os"
 
-	"hanzo.ai/cloud/apps/agents"
+	agentcompose "hanzo.ai/cloud/apps/agents/compose"
 	_ "hanzo.ai/cloud/internal/driver"
 	_ "hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk"
 )
-
-// agentsMount is the subsystem's own Mount, named here so coding.go can compose
-// it. The indirection exists because this process serves TWO things — the agents
-// subsystem and the coding engine — and only a composition root may hold both
-// (apps/coding imports apps/agents, so the reverse can never be an import).
-var agentsMount = agents.Use
 
 // Standalone entry for the agents app.
 //
@@ -27,8 +21,8 @@ func main() {
 	if err := cloud.Listen([]cloud.Plugin{{
 		Name:     "agent",
 		Price:    cloud.Metered,
-		Use:      mountAgents,
-		Shutdown: shutdownAgents,
+		Use:      agentcompose.Use,
+		Shutdown: agentcompose.Shutdown,
 	}}, []string{"agent"}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
