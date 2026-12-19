@@ -190,9 +190,15 @@ func (w wrapRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func TestHTTPTransportHandlesWrappedDefaultTransport(t *testing.T) {
 	prev := http.DefaultTransport
-	http.DefaultTransport = wrapRoundTripper{base: prev}
 	t.Cleanup(func() { http.DefaultTransport = prev })
-	if tr := HTTPTransport(nil); tr == nil {
-		t.Fatal("HTTPTransport(nil) returned nil with wrapped http.DefaultTransport")
+
+	http.DefaultTransport = wrapRoundTripper{base: prev}
+	if tr := HTTPTransport(nil); tr == nil || tr.DialContext == nil {
+		t.Fatalf("HTTPTransport(nil) returned invalid transport with wrapped http.DefaultTransport: %#v", tr)
+	}
+
+	http.DefaultTransport = (*http.Transport)(nil)
+	if tr := HTTPTransport(nil); tr == nil || tr.DialContext == nil {
+		t.Fatalf("HTTPTransport(nil) returned invalid transport with typed-nil http.DefaultTransport: %#v", tr)
 	}
 }

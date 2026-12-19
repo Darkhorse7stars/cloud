@@ -245,15 +245,23 @@ func (e *egressRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	if req != nil && req.URL != nil && strings.EqualFold(req.URL.Scheme, "https") {
 		e.once.Do(func() {
 			if tlsCfg, err := egressHTTPTLSConfig(); err == nil && tlsCfg != nil {
-				if bt, ok := e.base.(*http.Transport); ok {
-					tr := bt.Clone()
-					tr.TLSClientConfig = tlsCfg
-					e.pq = tr
+				var tr *http.Transport
+				if bt, ok := e.base.(*http.Transport); ok && bt != nil {
+					tr = bt.Clone()
+				} else if dt, ok := http.DefaultTransport.(*http.Transport); ok && dt != nil {
+					tr = dt.Clone()
 				} else {
-					tr := http.DefaultTransport.(*http.Transport).Clone()
-					tr.TLSClientConfig = tlsCfg
-					e.pq = tr
+					tr = &http.Transport{
+						Proxy:                 http.ProxyFromEnvironment,
+						ForceAttemptHTTP2:     true,
+						MaxIdleConns:          100,
+						IdleConnTimeout:       90 * time.Second,
+						TLSHandshakeTimeout:   10 * time.Second,
+						ExpectContinueTimeout: 1 * time.Second,
+					}
 				}
+				tr.TLSClientConfig = tlsCfg
+				e.pq = tr
 			}
 		})
 		if e.pq != nil {

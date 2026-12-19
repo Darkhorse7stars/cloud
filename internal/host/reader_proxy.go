@@ -146,8 +146,21 @@ func newRetryTransport(budget time.Duration, log luxlog.Logger) *retryTransport 
 	if budget <= 0 {
 		budget = 25 * time.Second
 	}
+	var base http.RoundTripper
+	if dt, ok := http.DefaultTransport.(*http.Transport); ok && dt != nil {
+		base = dt.Clone()
+	} else {
+		base = &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          100,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+		}
+	}
 	return &retryTransport{
-		base:            http.DefaultTransport.(*http.Transport).Clone(),
+		base:            base,
 		budget:          budget,
 		maxBufferedBody: 8 << 20, // 8 MiB — above this a request is a single attempt (never buffered)
 		log:             log,

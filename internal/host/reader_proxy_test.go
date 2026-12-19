@@ -166,3 +166,26 @@ func TestReaderProxy_EndToEndTransparent(t *testing.T) {
 		t.Fatalf("edge returned status=%d body=%q — response not passed through", resp.StatusCode, body)
 	}
 }
+
+type wrappedDefaultRT struct{ base http.RoundTripper }
+
+func (w wrappedDefaultRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	return w.base.RoundTrip(r)
+}
+
+func TestRetryTransportHandlesWrappedDefaultTransport(t *testing.T) {
+	prev := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = prev })
+
+	http.DefaultTransport = wrappedDefaultRT{base: prev}
+	rt := newRetryTransport(time.Second, luxlog.NewNoOpLogger())
+	if rt == nil || rt.base == nil {
+		t.Fatalf("newRetryTransport with wrapped DefaultTransport returned invalid transport: %#v", rt)
+	}
+
+	http.DefaultTransport = (*http.Transport)(nil)
+	rt2 := newRetryTransport(time.Second, luxlog.NewNoOpLogger())
+	if rt2 == nil || rt2.base == nil {
+		t.Fatalf("newRetryTransport with typed-nil DefaultTransport returned invalid transport: %#v", rt2)
+	}
+}

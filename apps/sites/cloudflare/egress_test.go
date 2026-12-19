@@ -412,3 +412,46 @@ func TestCloudflareEgress_ZTServiceParsingAndPurePQDial(t *testing.T) {
 		t.Fatalf("ztDial services = %v, want [egress]", gotDialed)
 	}
 }
+
+type wrappedRT struct{ base http.RoundTripper }
+
+func (w wrappedRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	return w.base.RoundTrip(r)
+}
+
+func TestEgressRoundTripper_WrappedDefaultTransportNoPanic(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	caFile := filepath.Join(t.TempDir(), "ca.crt")
+	if err := os.WriteFile(caFile, caPEM, 0o600); err != nil {
+		t.Fatalf("write ca: %v", err)
+	}
+	t.Setenv("EGRESS_TLS_CA", caFile)
+	t.Setenv("EGRESS_TLS_CERT", "")
+	t.Setenv("EGRESS_TLS_KEY", "")
+	t.Setenv("HANZO_ZAP_TLS_CA", "")
+	t.Setenv("HANZO_ZAP_TLS_CERT", "")
+	t.Setenv("HANZO_ZAP_TLS_KEY", "")
+
+	prev := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = prev })
+	http.DefaultTransport = wrappedRT{base: prev}
+
+	rt := newEgressRoundTripper(nil)
+	req, err := http.NewRequest(http.MethodGet, srv.URL, nil)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	resp, err := rt.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip with wrapped http.DefaultTransport failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+}

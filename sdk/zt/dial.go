@@ -353,7 +353,7 @@ func HTTPTransport(base *http.Transport) *http.Transport {
 	var tr *http.Transport
 	if base != nil {
 		tr = base.Clone()
-	} else if def, ok := http.DefaultTransport.(*http.Transport); ok {
+	} else if def, ok := http.DefaultTransport.(*http.Transport); ok && def != nil {
 		tr = def.Clone()
 	} else {
 		tr = &http.Transport{
