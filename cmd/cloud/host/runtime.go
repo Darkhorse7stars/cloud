@@ -85,6 +85,7 @@ type pluginState struct {
 	lastPID        int
 	evictions      int64
 	drainCh        chan struct{}
+	hostDrainCh    chan struct{}
 }
 
 func (s *pluginState) evictableLocked() bool {
@@ -120,12 +121,21 @@ func (s *pluginState) addActiveLocked(kind plane.ActivityKind, delta int64) int6
 	default:
 		clamp(&s.planeInFlight)
 	}
-	total := s.activeCountLocked()
-	if total == 0 && s.drainCh != nil {
+	s.notifyDrainsLocked()
+	return s.activeCountLocked()
+}
+
+// Host shutdown waits for requests and jobs. Eviction also waits for open
+// wires and streams. Notify each waiter only when its predicate is satisfied.
+func (s *pluginState) notifyDrainsLocked() {
+	if s.hostDrainCh != nil && s.drainableCountLocked() == 0 {
+		close(s.hostDrainCh)
+		s.hostDrainCh = nil
+	}
+	if s.drainCh != nil && s.activeCountLocked() == 0 {
 		close(s.drainCh)
 		s.drainCh = nil
 	}
-	return total
 }
 
 func (s *pluginState) drainWaitLocked() <-chan struct{} {
@@ -649,6 +659,7 @@ func (rt *pluginRuntime) syncFromBackend() int {
 			if st.lastPID != 0 && s.PID != 0 && st.lastPID != s.PID {
 				st.activeStreams = 0
 				st.activeJobs = 0
+				st.notifyDrainsLocked()
 			}
 			if s.PID != 0 {
 				st.lastPID = s.PID
@@ -931,7 +942,10 @@ func (rt *pluginRuntime) Drain(ctx context.Context) error {
 		for _, st := range rt.plugins {
 			st.mu.Lock()
 			if st.drainableCountLocked() > 0 {
-				waitCh = st.drainWaitLocked()
+				if st.hostDrainCh == nil {
+					st.hostDrainCh = make(chan struct{})
+				}
+				waitCh = st.hostDrainCh
 				st.mu.Unlock()
 				break
 			}
