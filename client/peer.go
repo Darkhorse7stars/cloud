@@ -6334,6 +6334,10 @@ type SessionOpenIn struct {
 	// Conversation is the app conversation the run is part of: the session is born
 	// in its tree, its person's alone. It must be Actor's own; empty is a root.
 	Conversation string `json:"conversation,omitempty"`
+	// BudgetMicroUSD caps what this session may spend, integer micro-USD. Zero
+	// inherits the resolved agent's MaxTaskMicroUSD when present, or leaves the
+	// session uncapped for bare labels.
+	BudgetMicroUSD int64 `json:"budget_micro_usd,omitempty"`
 }
 
 // SessionOpened is the new session's id — the branch suffix, the PR body's link,

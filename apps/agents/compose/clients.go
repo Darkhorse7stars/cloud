@@ -85,7 +85,7 @@ func planeSessionOpen(ctx context.Context, in *client.SessionOpenIn) (*client.Se
 	// actor who opened it is answered "session not found" by its own events.
 	// Normalize at this boundary, the way the in-process paths already do; an
 	// empty actor is left to OpenSessionOn, which makes it the org's own work.
-	id, err := agents.OpenSessionOn(ctx, org, sessionActor(org, in.Actor), in.Agent, in.Title, in.Target, in.Conversation)
+	id, err := agents.OpenSessionWithBudget(ctx, org, sessionActor(org, in.Actor), in.Agent, in.Title, in.Target, in.Conversation, in.BudgetMicroUSD)
 	if err != nil {
 		return nil, err
 	}

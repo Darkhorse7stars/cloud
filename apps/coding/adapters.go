@@ -122,10 +122,16 @@ func (planeSessions) Open(ctx context.Context, org, actor, agent, title string) 
 // target and not a different question. A run in an app conversation is opened in
 // its tree (agents.OpenSessionOn).
 func (planeSessions) OpenOn(ctx context.Context, org, actor, agent, title, target, conversation string) (string, error) {
+	return planeSessions{}.OpenOnWithBudget(ctx, org, actor, agent, title, target, conversation, 0)
+}
+
+// OpenOnWithBudget opens the session with an explicit per-session spending
+// ceiling in micro-USD (0 inherits the resolved agent's MaxTaskMicroUSD).
+func (planeSessions) OpenOnWithBudget(ctx context.Context, org, actor, agent, title, target, conversation string, budgetMicroUSD int64) (string, error) {
 	ctx, cancel := bounded(ctx)
 	defer cancel()
 	out, err := agentsApp.Call[client.SessionOpenIn, client.SessionOpened](ctx, client.AgentsSessionOpen,
-		&client.SessionOpenIn{Org: org, Actor: actor, Agent: agent, Title: title, Target: target, Conversation: conversation})
+		&client.SessionOpenIn{Org: org, Actor: actor, Agent: agent, Title: title, Target: target, Conversation: conversation, BudgetMicroUSD: budgetMicroUSD})
 	if err != nil {
 		return "", err
 	}

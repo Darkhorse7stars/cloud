@@ -224,10 +224,11 @@ func init() {
 	zip.Describe("hanzo.ai/cloud/apps/agents/compose POST /agents/session/open", zip.Doc{
 		Description: "Opens the session. Target is a VALUE of the request, not a\nsecond op: \"no machine\" is what an ordinary sandbox run says, and splitting it\nin two would be two ops onto one OpenSessionOn.",
 		Fields: map[string]string{
-			"SessionOpenIn.actor":        "the linked Hanzo subject the run is attributed to",
-			"SessionOpenIn.agent":        "agent label, e.g. \"hanzo\"",
-			"SessionOpenIn.conversation": "Conversation is the app conversation the run is part of: the session is born\nin its tree, its person's alone. It must be Actor's own; empty is a root.",
-			"SessionOpenIn.target":       "Target tags the session with the machine a ROUTED run was sent to. Empty is\nthe ordinary cloud-sandbox session.",
+			"SessionOpenIn.actor":            "the linked Hanzo subject the run is attributed to",
+			"SessionOpenIn.agent":            "agent label, e.g. \"hanzo\"",
+			"SessionOpenIn.budget_micro_usd": "BudgetMicroUSD caps what this session may spend, integer micro-USD. Zero\ninherits the resolved agent's MaxTaskMicroUSD when present, or leaves the\nsession uncapped for bare labels.",
+			"SessionOpenIn.conversation":     "Conversation is the app conversation the run is part of: the session is born\nin its tree, its person's alone. It must be Actor's own; empty is a root.",
+			"SessionOpenIn.target":           "Target tags the session with the machine a ROUTED run was sent to. Empty is\nthe ordinary cloud-sandbox session.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/agents/compose POST /agents/session/tag", zip.Doc{

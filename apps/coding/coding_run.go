@@ -73,7 +73,11 @@ func (d Dispatcher) Run(ctx context.Context, req Req) Result {
 	sessionID := strings.TrimSpace(req.SessionID)
 	if sessionID == "" {
 		var err error
-		sessionID, err = d.Sessions.Open(ctx, org, actor, agentRef, codingTitle(repo, prompt))
+		if bs, ok := d.Sessions.(budgetedSessions); ok {
+			sessionID, err = bs.OpenOnWithBudget(ctx, org, actor, agentRef, codingTitle(repo, prompt), "", "", req.BudgetMicroUSD)
+		} else {
+			sessionID, err = d.Sessions.Open(ctx, org, actor, agentRef, codingTitle(repo, prompt))
+		}
 		if err != nil {
 			res.Error = "could not start a session: " + err.Error()
 			return res
