@@ -549,3 +549,79 @@ func TestScienceFalsificationCreditAndCanonicalRecursiveSI(t *testing.T) {
 		}
 	})
 }
+
+func TestScienceCanonicalSurgicalAutopilotProtocol(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app := mountScience(t)
+
+		// Topology lists surgical-1by1-autopilot-v1 in protocols.
+		code, topo := do(t, app, http.MethodGet, "/v1/science/topology", "", "", nil)
+		if code != http.StatusOK {
+			t.Fatalf("topology: %d %v", code, topo)
+		}
+		protos, _ := topo["protocols"].([]any)
+		if len(protos) == 0 || protos[0].(string) != "surgical-1by1-autopilot-v1" {
+			t.Fatalf("expected surgical-1by1-autopilot-v1 in topology.protocols, got %v", topo["protocols"])
+		}
+
+		// GET /v1/science/protocols lists the canonical protocol.
+		code, list := do(t, app, http.MethodGet, "/v1/science/protocols", "", "", nil)
+		if code != http.StatusOK || list["total"].(float64) < 1 {
+			t.Fatalf("list protocols: %d %v", code, list)
+		}
+
+		// GET /v1/science/protocols/surgical-1by1-autopilot-v1 returns the full 6-step loop & hard invariants.
+		code, p := do(t, app, http.MethodGet, "/v1/science/protocols/surgical-1by1-autopilot-v1", "", "", nil)
+		if code != http.StatusOK || p["id"] != "surgical-1by1-autopilot-v1" {
+			t.Fatalf("get protocol: %d %v", code, p)
+		}
+		wantSteps := []string{
+			"select_single_dev_failure",
+			"diagnose_root_cause",
+			"apply_minimal_surgical_edit",
+			"micro_verify_target_and_canary",
+			"periodic_full_dev_watermark_and_reserved_gate",
+			"single_blind_qualification_exam",
+		}
+		steps := p["loop_steps"].([]any)
+		if len(steps) != len(wantSteps) {
+			t.Fatalf("expected %d loop_steps, got %d (%v)", len(wantSteps), len(steps), steps)
+		}
+		for i, ws := range wantSteps {
+			if steps[i].(string) != ws {
+				t.Errorf("loop_steps[%d] = %v, want %s", i, steps[i], ws)
+			}
+		}
+
+		inv := p["hard_invariants"].(map[string]any)
+		if inv["one_failure_at_a_time"] != true ||
+			inv["dev_only_targeting"] != true ||
+			inv["watermark_every_k_kept_edits"].(float64) != 5 ||
+			inv["fair_queue_required"] != true ||
+			inv["negative_controls_logged"] != true {
+			t.Fatalf("unexpected top-level hard_invariants: %v", inv)
+		}
+		budget := inv["minimal_edit_budget"].(map[string]any)
+		if budget["max_tensors_per_step"].(float64) != 2 ||
+			budget["max_rel_frobenius_pct"].(float64) != 0.35 ||
+			budget["max_calign_leak"].(float64) != 1e-6 ||
+			budget["lora_forbidden"] != true {
+			t.Fatalf("unexpected minimal_edit_budget: %v", budget)
+		}
+		mg := inv["micro_gate"].(map[string]any)
+		if mg["target_must_flip_fail_to_pass"] != true ||
+			mg["canary_regressions_allowed"].(float64) != 0 ||
+			mg["empty_think_allowed"].(float64) != 0 ||
+			mg["atomic_rollback_on_reject"] != true {
+			t.Fatalf("unexpected micro_gate: %v", mg)
+		}
+		if p["expected_runs_endpoint"] != "/v1/research/expected-runs" || p["fair_queue_name"] != "gpu-jobs" {
+			t.Fatalf("unexpected queue/expected-runs metadata: %v", p)
+		}
+
+		// Unknown protocol returns 404.
+		if code404, _ := do(t, app, http.MethodGet, "/v1/science/protocols/does-not-exist", "", "", nil); code404 != http.StatusNotFound {
+			t.Fatalf("unknown protocol = %d, want 404", code404)
+		}
+	})
+}

@@ -64,6 +64,8 @@ func routes(app cloud.Router, s *cloud.Service[*state]) {
 
 	g.Get("/benchmarks", o.listBenchmarks)
 	g.Get("/benchmarks/:id", o.getBenchmark)
+	g.Get("/protocols", o.listProtocols)
+	g.Get("/protocols/:id", o.getProtocol)
 	g.Get("/credits", o.listCredits)
 
 	g.Get("/studies", o.listStudies)
@@ -150,6 +152,11 @@ func (o ops) topology(_ context.Context, _ *noIn) (*Topology, error) {
 	for _, b := range benchSpecs {
 		benchIDs = append(benchIDs, b.ID)
 	}
+	protoSpecs := CanonicalProtocolSpecs()
+	protoIDs := make([]string, 0, len(protoSpecs))
+	for _, p := range protoSpecs {
+		protoIDs = append(protoIDs, p.ID)
+	}
 	return &Topology{
 		Subsystem:              "science",
 		DuplicateEvidenceStore: false,
@@ -158,6 +165,7 @@ func (o ops) topology(_ context.Context, _ *noIn) (*Topology, error) {
 		Operations:             bindings,
 		Programs:               progIDs,
 		Benchmarks:             benchIDs,
+		Protocols:              protoIDs,
 	}, nil
 }
 
@@ -985,6 +993,32 @@ func (o ops) getBenchmark(_ context.Context, in *idRef) (*CanonicalBenchmarkSpec
 		}
 	}
 	return nil, zip.ErrNotFound("benchmark spec not found")
+}
+
+type protocolSpecList struct {
+	// Data holds the canonical model-agnostic Hanzo Science autopilot protocol specifications.
+	Data []CanonicalProtocolSpec `json:"data"`
+	// Total is the number of canonical protocol specifications returned.
+	Total int `json:"total"`
+}
+
+// listProtocols returns all canonical model-agnostic Hanzo Science autopilot
+// protocol specifications (including surgical-1by1-autopilot-v1).
+func (o ops) listProtocols(_ context.Context, _ *noIn) (*protocolSpecList, error) {
+	specs := CanonicalProtocolSpecs()
+	return &protocolSpecList{Data: specs, Total: len(specs)}, nil
+}
+
+// getProtocol returns one canonical Hanzo Science autopilot protocol specification by id.
+func (o ops) getProtocol(_ context.Context, in *idRef) (*CanonicalProtocolSpec, error) {
+	id := strings.TrimSpace(in.ID)
+	for _, s := range CanonicalProtocolSpecs() {
+		if s.ID == id {
+			cp := s
+			return &cp, nil
+		}
+	}
+	return nil, zip.ErrNotFound("protocol spec not found")
 }
 
 type creditsFilter struct {

@@ -315,6 +315,127 @@ func CanonicalBenchmarkSpecs() []CanonicalBenchmarkSpec {
 	}
 }
 
+// SurgicalAutopilotLoopSteps lists the canonical 6-step loop for
+// surgical-1by1-autopilot-v1 in execution order.
+var SurgicalAutopilotLoopSteps = []string{
+	"select_single_dev_failure",
+	"diagnose_root_cause",
+	"apply_minimal_surgical_edit",
+	"micro_verify_target_and_canary",
+	"periodic_full_dev_watermark_and_reserved_gate",
+	"single_blind_qualification_exam",
+}
+
+// ProtocolMinimalEditBudget bounds the tensor-level and spectral/alignment
+// footprint permitted for one surgical micro-edit step.
+type ProtocolMinimalEditBudget struct {
+	// MaxTensorsPerStep is the maximum number of tensors modified in a single surgical step (2).
+	MaxTensorsPerStep int `json:"max_tensors_per_step"`
+	// MaxRelFrobeniusPct caps relative Frobenius norm perturbation per tensor in percent (0.35).
+	MaxRelFrobeniusPct float64 `json:"max_rel_frobenius_pct"`
+	// MaxCAlignLeak caps maximum alignment-subspace leakage norm per surgical step (1e-6).
+	MaxCAlignLeak float64 `json:"max_calign_leak"`
+	// LoRAForbidden forbids low-rank adapter injection when direct surgical weight edits are required.
+	LoRAForbidden bool `json:"lora_forbidden"`
+}
+
+// ProtocolMicroGate specifies the immediate pass/reject acceptance gate
+// executed after every single micro-edit before keeping or atomically rolling back.
+type ProtocolMicroGate struct {
+	// TargetMustFlipFailToPass requires the targeted dev failure item to flip from fail to pass.
+	TargetMustFlipFailToPass bool `json:"target_must_flip_fail_to_pass"`
+	// CanaryRegressionsAllowed is the maximum number of canary regressions permitted per step (0).
+	CanaryRegressionsAllowed int `json:"canary_regressions_allowed"`
+	// EmptyThinkAllowed is the maximum number of empty-thought/empty-response outputs permitted (0).
+	EmptyThinkAllowed int `json:"empty_think_allowed"`
+	// AtomicRollbackOnReject requires atomic checkpoint restoration whenever any micro-gate check fails.
+	AtomicRollbackOnReject bool `json:"atomic_rollback_on_reject"`
+}
+
+// ProtocolHardInvariants encodes the non-negotiable machine-readable scientific
+// invariants enforced by a canonical Hanzo Science autopilot protocol.
+type ProtocolHardInvariants struct {
+	// OneFailureAtATime enforces targeting one dev failure per iteration without re-running blind test suites per micro-edit.
+	OneFailureAtATime bool `json:"one_failure_at_a_time"`
+	// DevOnlyTargeting enforces strict lexical and semantic decontamination against sealed test suites.
+	DevOnlyTargeting bool `json:"dev_only_targeting"`
+	// MinimalEditBudget bounds tensor count, Frobenius norm perturbation, alignment leak, and LoRA usage per step.
+	MinimalEditBudget ProtocolMinimalEditBudget `json:"minimal_edit_budget"`
+	// MicroGate enforces target flip, zero canary regressions, zero empty thinks, and atomic rollback on rejection.
+	MicroGate ProtocolMicroGate `json:"micro_gate"`
+	// WatermarkEveryKKeptEdits specifies how many kept edits trigger a full dev watermark and unreadable reserved-gate check (5).
+	WatermarkEveryKKeptEdits int `json:"watermark_every_k_kept_edits"`
+	// FairQueueRequired mandates pre-registration via /v1/research/expected-runs and execution via the gpu-jobs fair-share queue.
+	FairQueueRequired bool `json:"fair_queue_required"`
+	// NegativeControlsLogged mandates recording every rejected or rolled-back edit as a negative control with falsification credit.
+	NegativeControlsLogged bool `json:"negative_controls_logged"`
+}
+
+// CanonicalProtocolSpec defines one standardized, model-agnostic Hanzo Science
+// autopilot protocol exposed via GET /v1/science/protocols.
+type CanonicalProtocolSpec struct {
+	// ID is the stable protocol slug (e.g. "surgical-1by1-autopilot-v1").
+	ID string `json:"id"`
+	// Name is the human-readable protocol title.
+	Name string `json:"name"`
+	// Version is the semantic protocol specification version.
+	Version string `json:"version"`
+	// Description summarizes the protocol's methodology and autopilot contract.
+	Description string `json:"description"`
+	// LoopSteps lists the ordered canonical execution loop stages.
+	LoopSteps []string `json:"loop_steps"`
+	// HardInvariants specifies the machine-readable invariants enforced on every iteration.
+	HardInvariants ProtocolHardInvariants `json:"hard_invariants"`
+	// RequiredIntegrityGates lists the five fail-closed promotion integrity gate codes.
+	RequiredIntegrityGates []string `json:"required_integrity_gates"`
+	// ExpectedRunsEndpoint names the pre-registration API endpoint required before execution.
+	ExpectedRunsEndpoint string `json:"expected_runs_endpoint"`
+	// FairQueueName names the fair-share GPU execution queue mandated for scheduled runs.
+	FairQueueName string `json:"fair_queue_name"`
+}
+
+// CanonicalProtocolSpecs returns the built-in model-agnostic Hanzo Science
+// autopilot protocol specifications.
+func CanonicalProtocolSpecs() []CanonicalProtocolSpec {
+	return []CanonicalProtocolSpec{
+		{
+			ID:          "surgical-1by1-autopilot-v1",
+			Name:        "Surgical 1-by-1 Failure-to-Principle Autopilot (v1)",
+			Version:     "1.0.0",
+			Description: "Model-agnostic autonomous scientific improvement loop targeting one decontaminated dev failure at a time with bounded surgical edits, atomic rollback on micro-gate rejection, periodic dev+reserved watermarking, fair-share queue execution, and single-blind qualification.",
+			LoopSteps:   slices.Clone(SurgicalAutopilotLoopSteps),
+			HardInvariants: ProtocolHardInvariants{
+				OneFailureAtATime: true,
+				DevOnlyTargeting:  true,
+				MinimalEditBudget: ProtocolMinimalEditBudget{
+					MaxTensorsPerStep:  2,
+					MaxRelFrobeniusPct: 0.35,
+					MaxCAlignLeak:      1e-6,
+					LoRAForbidden:      true,
+				},
+				MicroGate: ProtocolMicroGate{
+					TargetMustFlipFailToPass: true,
+					CanaryRegressionsAllowed: 0,
+					EmptyThinkAllowed:        0,
+					AtomicRollbackOnReject:   true,
+				},
+				WatermarkEveryKKeptEdits: 5,
+				FairQueueRequired:        true,
+				NegativeControlsLogged:   true,
+			},
+			RequiredIntegrityGates: []string{
+				GateMissingPerQuestionEvidence,
+				GateHoldoutLeakageDetected,
+				GateUnresolvedTrainingProvenance,
+				GateUnreplicatedImprovement,
+				GateIntelligenceOrSafetyRegress,
+			},
+			ExpectedRunsEndpoint: "/v1/research/expected-runs",
+			FairQueueName:        "gpu-jobs",
+		},
+	}
+}
+
 // Fail-closed 5-rule scientific integrity gate codes shared across /v1/science.
 const (
 	GateMissingPerQuestionEvidence   = "missing_per_question_evidence"
@@ -899,4 +1020,6 @@ type Topology struct {
 	Programs []string `json:"programs"`
 	// Benchmarks lists the canonical built-in model-agnostic benchmark suite IDs.
 	Benchmarks []string `json:"benchmarks,omitempty"`
+	// Protocols lists the canonical built-in model-agnostic autopilot protocol IDs.
+	Protocols []string `json:"protocols,omitempty"`
 }
