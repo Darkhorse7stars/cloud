@@ -325,7 +325,7 @@ func (s *service) deliver(ctx context.Context, in *notifySend, pinned string) (*
 	}
 	facts := once.Facts(channel, req.Provider, strings.Join(req.To, "\x00"), subject, body)
 	return s.keyed(ctx, org, key, facts, func() *notifyDelivery {
-		return s.fanout(ctx, org, channel, req.Provider, req.To, subject, body)
+		return s.fanout(ctx, org, channel, s.single(ctx, org, channel, req.Provider, key), req.To, subject, body)
 	})
 }
 

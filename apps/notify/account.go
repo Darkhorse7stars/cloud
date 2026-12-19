@@ -59,6 +59,22 @@ func accounts(channel ntypes.Channel) []string {
 	return out
 }
 
+// single is the one account a keyed send uses. A provider that fails without answering
+// may still have delivered, and a key's single claim cannot tell, so a send under an
+// Idempotency-Key must never reach a second account. With no key, or a provider already
+// named, it is the provider as given. With a key and none named, it is the first account
+// the org has configured, which is where sendNext would have begun; when none is
+// configured it stays empty and the send words that refusal.
+func (s *service) single(ctx context.Context, org, channel, provider, key string) string {
+	if key == "" || provider != "" {
+		return provider
+	}
+	if addr, err := s.pick(ctx, org, channel); err == nil {
+		return addr
+	}
+	return provider
+}
+
 // sendNext delivers one message to one recipient through the first of the org's
 // accounts that takes it. Accounts missing a required credential are passed over, and
 // one is read only once every account before it has refused.
