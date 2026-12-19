@@ -204,6 +204,10 @@ func New(host, token string) (*Client, error) {
 	if strings.TrimSpace(token) == "" {
 		return nil, ErrNoToken
 	}
+	hc := &http.Client{Timeout: 30 * time.Second}
+	if isZAPScheme(u.Scheme) {
+		hc.Transport = defaultZAPTransport
+	}
 	return &Client{
 		base:  u.String() + API,
 		host:  u.Host,
@@ -212,7 +216,7 @@ func New(host, token string) (*Client, error) {
 		// binds the call tighter than this and is what actually bounds a
 		// request; this only stops a call made WITHOUT one (a CLI invoke, a
 		// background refresh whose budget is longer) from hanging forever.
-		http:  &http.Client{Timeout: 30 * time.Second},
+		http:  hc,
 		repos: newCache[[]Repo](),
 	}, nil
 }
@@ -233,7 +237,7 @@ func origin(host string) (*url.URL, error) {
 	if err != nil {
 		return nil, fmt.Errorf("forge: bad host: %w", err)
 	}
-	if u.Scheme != "https" && u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1" {
+	if u.Scheme != "https" && !isZAPScheme(u.Scheme) && u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1" {
 		return nil, fmt.Errorf("forge: refusing non-https host %q", u.Host)
 	}
 	return &url.URL{Scheme: u.Scheme, Host: u.Host}, nil

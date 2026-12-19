@@ -62,6 +62,9 @@ func Discover(ctx context.Context, h *http.Client, host, issuer string) (Authori
 	dial.Host = strings.ToLower(dial.Host)
 	if h == nil {
 		h = &http.Client{Timeout: 15 * time.Second}
+		if isZAPScheme(dial.Scheme) {
+			h.Transport = defaultZAPTransport
+		}
 	}
 	got, err := ask(ctx, h, dial, issuer)
 	if err != nil {

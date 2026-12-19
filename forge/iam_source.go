@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -43,7 +44,7 @@ var ErrNoIdentity = errors.New("forge: this process has no workload identity")
 // resource); [secret.WorkloadToken] refuses one IAM did not grant every scope of.
 // There is no other credential to fall back to. The forge's answer is returned
 // with the credential minted under it.
-func (s *Source) iamToken(ctx context.Context, domain string) (string, Authority, time.Duration, error) {
+func (s *Source) iamToken(ctx context.Context, domain string, hc *http.Client) (string, Authority, time.Duration, error) {
 	issuer := strings.TrimRight(strings.TrimSpace(os.Getenv("HANZO_IAM_ISSUER")), "/")
 	if issuer == "" {
 		issuer = brand.IssuerFor(brand.Default)
@@ -60,7 +61,7 @@ func (s *Source) iamToken(ctx context.Context, domain string) (string, Authority
 		}
 		mint = secret.WorkloadToken
 	}
-	authority, err := Discover(ctx, s.HTTPClient, s.host(domain), issuer)
+	authority, err := Discover(ctx, hc, s.host(domain), issuer)
 	if err != nil {
 		return "", Authority{}, 0, err
 	}

@@ -79,6 +79,12 @@ type Source struct {
 	// Host overrides the derived forge host. Empty — every production
 	// deployment — derives it, and cannot then drift per brand.
 	Host string
+	// ZAPEndpoint optionally routes all forge API calls (including Discover)
+	// over Pure-PQ mTLS 1.3 ZAP to this internal endpoint (e.g.
+	// "zap+pq://git.hanzo.svc.cluster.local:9653") while preserving the public
+	// forge origin (Host/Origin/Audience). When empty, CLOUD_FORGE_ZAP_ENDPOINT
+	// is consulted. Empty leaves the standard HTTPS transport active.
+	ZAPEndpoint string
 	// HTTPClient is optional transport configuration (e.g. a private CA).
 	HTTPClient *http.Client
 	// WorkloadToken overrides the native projected-identity exchange for an
@@ -150,17 +156,22 @@ func (s *Source) Client(ctx context.Context, kms Secrets, domain string) (*Clien
 	rctx, cancel := context.WithCancel(plane.For(context.Background(), cluster.Platform))
 	defer cancel()
 	defer context.AfterFunc(ctx, cancel)()
-	token, authority, ttl, err := s.iamToken(rctx, domain)
+	forgeHost := s.host(domain)
+	hc, err := s.httpClient(forgeHost)
 	if err != nil {
 		return nil, err
 	}
-	c, err := New(s.host(domain), token)
+	token, authority, ttl, err := s.iamToken(rctx, domain, hc)
+	if err != nil {
+		return nil, err
+	}
+	c, err := New(forgeHost, token)
 	if err != nil {
 		return nil, err
 	}
 	c.old = !authority.Advertised
-	if s.HTTPClient != nil {
-		c.http = s.HTTPClient
+	if hc != nil {
+		c.http = hc
 	}
 	// The configured pin, read beside the credential it travels with.
 	//
@@ -228,6 +239,37 @@ func (s *Source) host(domain string) string {
 		return h
 	}
 	return Host(domain)
+}
+
+// httpClient returns the transport client for this Source: explicit HTTPClient
+// if configured, a pooled Pure-PQ mTLS 1.3 ZAP client when ZAPEndpoint /
+// CLOUD_FORGE_ZAP_ENDPOINT (or a zap+pq:// / zap:// host) is configured, or nil
+// for standard HTTPS fallback.
+func (s *Source) httpClient(host string) (*http.Client, error) {
+	if s.HTTPClient != nil {
+		return s.HTTPClient, nil
+	}
+	ep := strings.TrimSpace(s.ZAPEndpoint)
+	if ep == "" {
+		ep = strings.TrimSpace(os.Getenv(ZAPEndpointEnv))
+	}
+	if ep != "" {
+		addr, err := parseZAPEndpoint(ep)
+		if err != nil {
+			return nil, err
+		}
+		return &http.Client{
+			Timeout:   30 * time.Second,
+			Transport: defaultZAPTransport.forTarget(addr),
+		}, nil
+	}
+	if u, err := origin(host); err == nil && isZAPScheme(u.Scheme) {
+		return &http.Client{
+			Timeout:   30 * time.Second,
+			Transport: defaultZAPTransport,
+		}, nil
+	}
+	return nil, nil
 }
 
 // Invalidate drops a held credential the forge has just rejected, so the next
