@@ -38,10 +38,10 @@ func linked(t *testing.T) *tasks.Embedded {
 	return srv
 }
 
-// job is a well-formed render job.
+// job is a well-formed lane job.
 func job(id string) *client.EnqueueIn {
 	return &client.EnqueueIn{
-		Namespace: "gpu-jobs", ID: id, Type: "studio.render", Queue: "gpu:dgx",
+		Namespace: "gpu-jobs", ID: id, Type: "echo", Queue: "gpu:dgx",
 		Input:    []byte(`{"prompt":{"1":{"class_type":"SaveImage","inputs":{}}},"org":"acme"}`),
 		Attempts: 1, Heartbeat: "1h0m0s", Start: "168h0m0s", Close: "4h0m0s",
 	}

@@ -202,7 +202,7 @@ func TestUsageRevokedAndIsolated(t *testing.T) {
 		r := mount(t)
 		d, e := newDevice(t), newDevice(t)
 		a := r.link("alice", "acme", d)
-		b := r.link("bob", "acme", e)
+		b := r.linkNamed("bob", "acme", e, "Bob's ThinkPad")
 		r.report("alice", "acme", d, a, report(a, nil))
 		r.report("bob", "acme", e, b, report(b, func(m map[string]any) {
 			m["cost"] = []any{map[string]any{"day": "2026-11-20", "provider": "xai", "model": "grok", "inputTokens": 1000, "outputTokens": 0, "cacheTokens": 0}}

@@ -27736,6 +27736,11 @@ components:
           description: Routable is true when the device is online and advertises an
             https/wss ZAP endpoint.
           type: boolean
+        run_jobs:
+          description: |-
+            RunJobs is true when the owner lets teammates' jobs run on this device. Off at
+            link, separate from share_scope, and shown to the owner only.
+          type: boolean
         share_scope:
           description: 'ShareScope controls opt-in visibility and dispatch sharing:
             `private` (default, owner only), `devices`, `team`, or `org`.'
@@ -27752,6 +27757,16 @@ components:
           description: Zap is the device's reachable ZAP endpoint, when routable over
             Hanzo ZAP.
           type: string
+      type: object
+    devices.DeviceJobs:
+      properties:
+        id:
+          description: ID is the device identifier, from the path.
+          type: string
+        run_jobs:
+          description: RunJobs is whether jobs a teammate sent may run on this device.
+            Off at link.
+          type: boolean
       type: object
     devices.DeviceLink:
       properties:
@@ -131639,6 +131654,52 @@ paths:
           description: refused
       summary: Records that a device is alive and what its providers can do, and answers
         the interval and usage level.
+      tags:
+      - devices
+      x-app: devices
+      x-public: true
+      x-tool: true
+  /v1/devices/{id}/jobs:
+    patch:
+      description: |-
+        Turns on or off teammates' jobs running on one of the signed-in person's
+        own active devices. It is the one switch for that: a job a teammate sent runs on a
+        person's machine only when its owner turned this on, and sharing a model or a scope
+        does not. Off at link. Owner-only (another person's device answers 404), refused for
+        the org's fleet, whose devices the org owns, and audited.
+      operationId: patch_devices_by_id_jobs
+      parameters:
+      - description: ID is the device identifier, from the path.
+        example: dev_0123456789abcdef0123456789abcdef
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            example:
+              id: dev_0123456789abcdef0123456789abcdef
+              run_jobs: true
+            schema:
+              $ref: '#/components/schemas/devices.DeviceJobs'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/devices.Device'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Turns on or off teammates' jobs running on one of the signed-in person's
+        own active devices.
       tags:
       - devices
       x-app: devices

@@ -1,9 +1,12 @@
 package functions
 
 // Fleet executor — target=fleet runs the function as an fn.run job on the org's
-// OWN linked GPU fleet (hanzo link), through the ONE embedded tasks engine: the
-// same org-scoped gpu-jobs queue, the same claim loop, the same result shape a
-// direct tasks-API submit gets. No loopback HTTP, no second protocol.
+// GPU lane (hanzo link): enqueued through the workflow app as the person who invoked
+// it, so the job is admitted, stamped with who sent it and recorded like any other,
+// and claimed by a machine only where the lane allows (the org's fleet, the sender's
+// own machine, or a machine whose owner turned on teammates' jobs). The result is
+// awaited in the ONE embedded tasks engine, in the same result shape a direct
+// tasks-API submit gets.
 //
 // Synchronous by design: invoke blocks until the job completes, bounded by the
 // function's TimeoutSec (900s ceiling, matching the sandbox). Longer training
@@ -19,6 +22,8 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/cloud/client"
+	"hanzo.ai/cloud/client/workflow"
 	"hanzo.ai/cloud/sdk"
 	tasksengine "hanzo.ai/tasks/pkg/tasks"
 )
@@ -46,11 +51,29 @@ var engineView = func(org string) (fleetView, error) {
 	return eng.View(tasksengine.Org(org)), nil
 }
 
-// fleetView is the slice of tasksengine.View fleetRun needs.
+// fleetView is the slice of tasksengine.View fleetRun needs to wait on a job.
 type fleetView interface {
-	RegisterNamespace(ns tasksengine.Namespace) error
-	StartActivity(ns, activityID, runID string, typ tasksengine.TypeRef, taskQueue string, input any, retry *tasksengine.RetryPolicy, scheduleToClose, scheduleToStart, startToClose, heartbeat string, identity, requestID string) (*tasksengine.StandaloneActivity, error)
 	WaitActivity(ctx context.Context, ns, activityID, runID string) (*tasksengine.StandaloneActivity, error)
+}
+
+// enqueue puts a job on the org's GPU lane through the workflow app, as the person who
+// invoked the function: the app decides whether that person may put work on a machine,
+// stamps who sent it and records the dispatch. A job written straight into the engine
+// would carry no sender, and no machine's owner could tell whose script it was. A
+// test replaces it.
+var enqueue = func(ctx context.Context, org string, in *client.EnqueueIn) error {
+	_, err := workflow.WorkflowEnqueue(asCaller(ctx, org), in)
+	return err
+}
+
+// asCaller is the context a call to the workflow app is made in: the request's own
+// caller when a request is behind ctx, so the app decides on who actually asked; the
+// org alone otherwise.
+func asCaller(ctx context.Context, org string) context.Context {
+	if c, ok := cloud.Request(ctx); ok {
+		return cloud.As(c, org)
+	}
+	return cloud.For(ctx, org)
 }
 
 // fleetRun executes one fleet-targeted function invocation and maps the job
@@ -61,10 +84,6 @@ func fleetRun(ctx context.Context, org string, f Function, input string) (execRe
 	if err != nil {
 		return execResult{}, err
 	}
-	// Idempotent: the worker's register() creates the same namespace for claims.
-	_ = v.RegisterNamespace(tasksengine.Namespace{
-		NamespaceInfo: tasksengine.NamespaceInfo{Name: fleetNamespace},
-	})
 
 	timeout := f.TimeoutSec
 	if timeout <= 0 {
@@ -73,15 +92,20 @@ func fleetRun(ctx context.Context, org string, f Function, input string) (execRe
 		timeout = 900
 	}
 	id := fleetJobID(f.Name)
-	payload := map[string]any{
+	payload, err := json.Marshal(map[string]any{
 		"name":           f.Name,
 		"script":         f.Code,
 		"input":          input,
 		"timeoutSeconds": timeout,
+	})
+	if err != nil {
+		return execResult{}, fmt.Errorf("fleet enqueue: %w", err)
 	}
-	if _, err := v.StartActivity(fleetNamespace, id, id,
-		tasksengine.TypeRef{Name: fleetJobType}, fleetNamespace, payload,
-		nil, "", fmt.Sprintf("%ds", timeout), "", "120s", "functions", id); err != nil {
+	span := (time.Duration(timeout) * time.Second).String()
+	if err := enqueue(ctx, org, &client.EnqueueIn{
+		Namespace: fleetNamespace, ID: id, Type: fleetJobType, Queue: fleetNamespace, Input: payload,
+		Attempts: 1, Heartbeat: "120s", Start: span, Close: span,
+	}); err != nil {
 		return execResult{}, fmt.Errorf("fleet enqueue: %w", err)
 	}
 

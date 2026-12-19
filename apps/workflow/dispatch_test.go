@@ -91,19 +91,46 @@ func call(t *testing.T, h http.Handler, a actor, method, path string, body any) 
 // machine is one device in the registry.
 type machine struct {
 	org, host, owner string
-	fleet, shared    bool
+	fleet, open      bool
 }
 
-// registry is the device registry as the gate asks it.
+// registry is the device registry and IAM as the gate asks them: which machines the
+// org holds, who may still act in it and who still administers it.
 type registry struct {
 	mu       sync.Mutex
 	machines []machine
 	down     bool
+	asked    int             // questions put to the device registry
+	gone     map[string]bool // people IAM no longer lets act in acme
+	demoted  map[string]bool // org admins IAM no longer holds as admins
+}
+
+// roles is IAM's answer for a stored sender: carol administers acme, everyone else who
+// has not gone is a member.
+func (r *registry) roles(_ context.Context, _, subject string) (*client.Roles, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return &client.Roles{Member: !r.gone[subject], Admin: subject == carol.user && !r.gone[subject] && !r.demoted[subject]}, nil
+}
+
+// revoke takes the person out of the org; demote takes their admin grant; close turns
+// the machine's switch for teammates' jobs off; drop unlinks the machine.
+func (r *registry) revoke(user string) { r.mu.Lock(); r.gone[user] = true; r.mu.Unlock() }
+func (r *registry) demote(user string) { r.mu.Lock(); r.demoted[user] = true; r.mu.Unlock() }
+func (r *registry) closeJobs(host string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.machines {
+		if r.machines[i].host == host {
+			r.machines[i].open = false
+		}
+	}
 }
 
 func (r *registry) answer(_ context.Context, org, _, host, subject string) ([]client.HostDevice, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.asked++
 	if r.down {
 		return nil, errors.New("registry unreachable")
 	}
@@ -112,7 +139,7 @@ func (r *registry) answer(_ context.Context, org, _, host, subject string) ([]cl
 		if m.org != org || (host != "" && m.host != host) || (subject != "" && m.owner != subject) {
 			continue
 		}
-		out = append(out, client.HostDevice{ID: "dev_" + m.host + "_" + m.owner, Owner: m.owner, Fleet: m.fleet, Shared: m.shared})
+		out = append(out, client.HostDevice{ID: "dev_" + m.host + "_" + m.owner, Owner: m.owner, Fleet: m.fleet, Open: m.open})
 	}
 	return out, nil
 }
@@ -126,10 +153,10 @@ func (r *registry) fail(down bool) {
 // install makes ms the device registry for the test.
 func install(t *testing.T, ms ...machine) *registry {
 	t.Helper()
-	r := &registry{machines: ms}
-	prev := hostsOf
-	hostsOf = r.answer
-	t.Cleanup(func() { hostsOf = prev })
+	r := &registry{machines: ms, gone: map[string]bool{}, demoted: map[string]bool{}}
+	prev, prevStanding := hostsOf, standing
+	hostsOf, standing = r.answer, r.roles
+	t.Cleanup(func() { hostsOf, standing = prev, prevStanding })
 	return r
 }
 
@@ -143,7 +170,7 @@ func world(t *testing.T) (*tasks.Embedded, http.Handler, *registry) {
 	}
 	reg := install(t,
 		machine{org: "acme", host: "alice-box", owner: alice.user},
-		machine{org: "acme", host: "team-box", owner: alice.user, shared: true},
+		machine{org: "acme", host: "team-box", owner: alice.user, open: true},
 		machine{org: "acme", host: "dgx", owner: grid.user, fleet: true},
 		machine{org: "other", host: "eve-box", owner: eve.user},
 	)
@@ -547,9 +574,15 @@ func TestRegistryDownFailsClosed(t *testing.T) {
 		t.Errorf("a claim while the registry is down: %d, want 503", code)
 	}
 	nothingStarted(t, srv)
-	render := start("d2", "queue:alice-box.p3", "studio.render", map[string]any{"prompt": map[string]any{}})
-	if code, body := call(t, h, bob, http.MethodPost, lane, render); code != http.StatusOK {
-		t.Errorf("a render job needs no machine's say: %d %s", code, body)
+	echo := start("d2", "queue:alice-box.p3", "echo", map[string]any{"say": "hi"})
+	if code, body := call(t, h, bob, http.MethodPost, lane, echo); code != http.StatusOK {
+		t.Errorf("an echo needs no machine's say: %d %s", code, body)
+	}
+	// A render graph is not an echo: the worker that takes it posts its owner's token to
+	// a URL the graph names, so it needs the machine's owner's say like a command.
+	render := start("d2r", "queue:alice-box.p3", "studio.render", map[string]any{"prompt": map[string]any{}})
+	if code, body := call(t, h, bob, http.MethodPost, lane, render); code != http.StatusServiceUnavailable {
+		t.Errorf("a render job for another's machine with the registry down: %d %s, want 503", code, body)
 	}
 	if code, body := call(t, h, bob, http.MethodPost, lane, start("d3", "my-app", "app.task", map[string]any{})); code != http.StatusOK {
 		t.Errorf("an app's own queue: %d %s", code, body)
@@ -618,8 +651,14 @@ func TestOnlyTheOwnerServesAMachinesQueue(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &got); err != nil || got.Execution.WorkflowId != "j1" || got.LeaseToken == "" {
 		t.Fatalf("claimed %s (%v)", body, err)
 	}
-	if code, body := claim(alice, map[string]any{"taskQueue": "gpu-jobs", "identity": "alice-box", "leaseSeconds": 60}); code != http.StatusOK {
-		t.Errorf("an owner of a live machine claiming the shared lane: %d %s", code, body)
+	// Bob's benchmark is not alice's to run: one of her machines is private, so what he
+	// sent goes back and she is told there is nothing. A claim of the lane reaches the
+	// owner of a machine, and a job reaches a machine only where the lane allows.
+	if code, body := claim(alice, map[string]any{"taskQueue": "gpu-jobs", "identity": "alice-box", "leaseSeconds": 60}); code != http.StatusNoContent {
+		t.Errorf("an owner of a private machine claiming a teammate's job from the shared lane: %d %s, want 204", code, body)
+	}
+	if a := held(t, srv, "l1"); a == nil || a.Status == "ACTIVITY_TASK_STATE_STARTED" || a.LeaseToken != "" {
+		t.Fatalf("a teammate's job stayed claimed by a machine that may not run it: %+v", a)
 	}
 
 	// Nobody else reports on the claimed job, reads it, cancels it or lists it.
@@ -669,8 +708,8 @@ func TestOnlyTheOwnerServesAMachinesQueue(t *testing.T) {
 	if got := list(carol); !slices.Equal(got, []string{"j1", "l1"}) {
 		t.Errorf("an org admin lists %v, want both", got)
 	}
-	if got := list(alice); !slices.Equal(got, []string{"j1", "l1"}) {
-		t.Errorf("the machine's owner lists %v, want what is on their queues", got)
+	if got := list(alice); !slices.Equal(got, []string{"j1"}) {
+		t.Errorf("the machine's owner lists %v, want what is on their own queue and not the lane's", got)
 	}
 
 	// And the worker completes what it claimed.
@@ -904,8 +943,8 @@ func TestPlaneWritesAreAdmittedLikeTheSurface(t *testing.T) {
 	if got := page(bob); len(got) != 0 {
 		t.Errorf("a member's page holds %v", got)
 	}
-	if got := page(alice); !slices.Equal(got, []string{"p3", "p4"}) {
-		t.Errorf("the owner's page holds %v, want their queue and the shared lane they serve", got)
+	if got := page(alice); !slices.Equal(got, []string{"p3"}) {
+		t.Errorf("the owner's page holds %v, want their queue and not the lane's", got)
 	}
 	if got := page(carol); !slices.Equal(got, []string{"p3", "p4"}) {
 		t.Errorf("an org admin's page holds %v", got)

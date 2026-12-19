@@ -42,7 +42,7 @@ func key(n int) string { return fmt.Sprintf("key-%d", n) }
 
 func link(t *testing.T, s *Store, subject string, n int, at time.Time) (row, bool, error) {
 	t.Helper()
-	return s.Link(context.Background(), "acme", row{Subject: subject, Kind: "desktop", Name: "mac", OS: "darwin", Arch: "arm64", Version: "1", Key: key(n)},
+	return s.Link(context.Background(), "acme", row{Subject: subject, Kind: "desktop", Name: "mac-" + subject, OS: "darwin", Arch: "arm64", Version: "1", Key: key(n)},
 		mint.ID("src"), at)
 }
 

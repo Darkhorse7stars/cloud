@@ -10,9 +10,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"hanzo.ai/cloud/client"
 	tasks "hanzo.ai/tasks/pkg/tasks"
 )
 
@@ -215,7 +218,7 @@ func named(types ...string) []string {
 }
 
 // startActivity admits an activity start.
-func (g guard) startActivity(w http.ResponseWriter, r *http.Request, next http.Handler, c who) {
+func (g guard) startActivity(w http.ResponseWriter, r *http.Request, next http.Handler, c who, p path) {
 	b, ref := body(w, r)
 	if ref != nil {
 		refuse(w, ref)
@@ -226,7 +229,10 @@ func (g guard) startActivity(w http.ResponseWriter, r *http.Request, next http.H
 		forward(w, r, next, b) // the engine refuses it and starts nothing
 		return
 	}
-	input, changed, ref := admit(r.Context(), c, "activity.start", in.TaskQueue, in.Input, in.ActivityType.Name)
+	input, changed, ref := g.bridge(r.Context(), c, p.ns, in)
+	if ref == nil && !changed {
+		input, changed, ref = admit(r.Context(), c, "activity.start", in.TaskQueue, in.Input, in.ActivityType.Name)
+	}
 	if ref != nil {
 		refuse(w, ref)
 		return
@@ -238,13 +244,70 @@ func (g guard) startActivity(w http.ResponseWriter, r *http.Request, next http.H
 		})
 		var back activityStart
 		if err != nil || json.Unmarshal(out, &back) != nil || back.TaskQueue != in.TaskQueue ||
-			back.ActivityType.Name != in.ActivityType.Name || sender(back.Input) != c.user {
+			back.ActivityType.Name != in.ActivityType.Name || sender(back.Input) != sender(input) {
 			refuse(w, errAmbiguous)
 			return
 		}
 		b = out
 	}
 	forward(w, r, next, b)
+}
+
+// bridged is the activity a worker makes of each kind of running workflow it finds on
+// its queues (hanzod tasks_worker bridge_running_schedule_workflows).
+var bridged = map[string]string{
+	"research.bench": "research.bench", "research.tick": "research.tick", "hanzod.run": "hanzod.run",
+	"gen.run": "gen.run", "coding.run": "coding.run", "bot.run": "bot.run", "team.task": "team.task",
+	"fn.run": "fn.run", "ResearchCampaignTickWorkflow": "research.tick", "FleetDispatchWorkflow": "hanzod.run",
+}
+
+// bridge reads an activity start that a worker makes of a workflow already on a queue
+// it serves, and answers its input carrying the workflow's sender, not the worker.
+// The sender decided what the work may do, and a worker that bridged it under its own
+// name would hand every machine's owner the authority of whoever sent it. Anything
+// that is not a bridge is left to admit.
+func (g guard) bridge(ctx context.Context, c who, ns string, in activityStart) (json.RawMessage, bool, *refusal) {
+	var from struct {
+		Workflow string `json:"_bridge_wf_id"`
+		Run      string `json:"_bridge_run_id"`
+	}
+	q, ok := classify(in.TaskQueue)
+	if json.Unmarshal(in.Input, &from) != nil || (from.Workflow == "" && from.Run == "") || !ok || q.shape == shapeOpen {
+		return nil, false, nil
+	}
+	deny := func(status int, msg string) (json.RawMessage, bool, *refusal) {
+		ref := refused(status, msg)
+		record(ctx, c, "activity.bridge", in.TaskQueue, named(in.ActivityType.Name), grant{}, nil, ref)
+		return nil, false, ref
+	}
+	if ref := mayServe(ctx, c, q); ref != nil {
+		return deny(ref.status, ref.msg)
+	}
+	wf, found, err := g.srv.View(tasks.Org(c.org)).DescribeWorkflow(ns, from.Workflow, from.Run)
+	switch {
+	case err != nil:
+		return deny(http.StatusServiceUnavailable, "the engine cannot be read")
+	case !found, !strings.EqualFold(strings.TrimSpace(wf.TaskQueue), strings.TrimSpace(in.TaskQueue)), bridged[wf.Type.Name] != in.ActivityType.Name:
+		return deny(http.StatusForbidden, "that is not a workflow to bridge onto this queue")
+	}
+	// What the worker sent is not what runs: the activity is the workflow's own input, as
+	// the gate stamped it when the workflow was sent, and the two ids that say where it
+	// came from. Otherwise the owner of any machine could write the command and borrow the
+	// name of whoever sent the workflow.
+	m := map[string]json.RawMessage{}
+	if json.Unmarshal(inputOf(wf.Input), &m) != nil || m == nil {
+		m = map[string]json.RawMessage{}
+	}
+	m["_bridge_wf_id"], _ = marshal(from.Workflow)
+	m["_bridge_run_id"], _ = marshal(from.Run)
+	out, err := marshal(m)
+	if err != nil {
+		return deny(http.StatusBadRequest, "the workflow's input is not JSON")
+	}
+	if ref := record(ctx, c, "activity.bridge", in.TaskQueue, named(in.ActivityType.Name), grant{host: q.host}, out, nil); ref != nil {
+		return nil, false, ref
+	}
+	return out, true, nil
 }
 
 // startWorkflow admits a workflow start or a signal-with-start.
@@ -322,8 +385,12 @@ func (g guard) startSchedule(w http.ResponseWriter, r *http.Request, next http.H
 	forward(w, r, next, b)
 }
 
-// claim admits a worker's claim: the queue it names is one it serves.
-func (g guard) claim(w http.ResponseWriter, r *http.Request, next http.Handler, c who) {
+// claim admits a worker's claim: the queue it names is one it serves. The engine hands
+// out the head of the queue and has no way to be asked for one kind of job, so what it
+// handed out is decided on here, and a job this worker may not run goes back (or is
+// cancelled) and the next is claimed: a worker is never given work its machine's owner
+// did not allow, and a job nobody may run does not wait at the head of the queue.
+func (g guard) claim(w http.ResponseWriter, r *http.Request, next http.Handler, c who, p path) {
 	b, ref := body(w, r)
 	if ref != nil {
 		refuse(w, ref)
@@ -340,15 +407,67 @@ func (g guard) claim(w http.ResponseWriter, r *http.Request, next http.Handler, 
 		refuse(w, ref)
 		return
 	}
-	out, err := rebuild(b, map[string]any{"taskQueue": in.TaskQueue})
-	var back struct {
-		TaskQueue string `json:"taskQueue"`
+	for try := 0; try < claimTries; try++ {
+		set := map[string]any{"taskQueue": in.TaskQueue}
+		if try > 0 {
+			set["waitSeconds"] = 0
+		}
+		out, err := rebuild(b, set)
+		var back struct {
+			TaskQueue string `json:"taskQueue"`
+		}
+		if err != nil || json.Unmarshal(out, &back) != nil || back.TaskQueue != in.TaskQueue {
+			refuse(w, errAmbiguous)
+			return
+		}
+		cp := &capture{h: http.Header{}}
+		forward(cp, r, next, out)
+		var got tasks.StandaloneActivity
+		if cp.status != http.StatusOK || json.Unmarshal(cp.buf.Bytes(), &got) != nil || got.Execution.WorkflowId == "" {
+			g.relay(w, cp)
+			return
+		}
+		verdict, why := mayRun(r.Context(), c, cmp.Or(got.TaskQueue, in.TaskQueue), got.Type.Name, inputOf(got.Input))
+		if verdict == allowed {
+			g.relay(w, cp)
+			return
+		}
+		if verdict == void {
+			record(r.Context(), c, "claim.void", got.TaskQueue, named(got.Type.Name), grant{}, nil, refused(http.StatusForbidden, why))
+		}
+		if !g.putBack(c, p.ns, got, verdict, why) {
+			refuse(w, refused(http.StatusServiceUnavailable, "a job this worker may not run could not be put back"))
+			return
+		}
 	}
-	if err != nil || json.Unmarshal(out, &back) != nil || back.TaskQueue != in.TaskQueue {
-		refuse(w, errAmbiguous)
-		return
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// claimTries bounds the jobs one claim looks at before it says there is none.
+const claimTries = 8
+
+// deferFor is how long a job a worker may not run stays off the queue's head, so that
+// the workers who may run it reach it and this one does not meet it again at once.
+var deferFor = 30 * time.Second
+
+// relay sends the engine's captured answer on.
+func (g guard) relay(w http.ResponseWriter, cp *capture) {
+	for k, v := range cp.h {
+		w.Header()[k] = v
 	}
-	forward(w, r, next, out)
+	w.Header().Set("Content-Length", strconv.Itoa(cp.buf.Len()))
+	w.WriteHeader(cmp.Or(cp.status, http.StatusOK))
+	_, _ = w.Write(cp.buf.Bytes())
+}
+
+// putBack returns a claimed job the claimer may not run to the queue, or cancels it
+// when nobody may run it. It answers whether that was done.
+func (g guard) putBack(c who, ns string, a tasks.StandaloneActivity, v ruling, why string) bool {
+	id, run := a.Execution.WorkflowId, a.Execution.RunId
+	if v == void {
+		return g.srv.CancelActivityForOrg(c.org, ns, id, run, why, "gate") == nil
+	}
+	return g.srv.View(tasks.Org(c.org)).ReleaseActivity(ns, id, run, why, a.Identity, deferFor) == nil
 }
 
 // serveQueue decides that c may serve rawQueue, and records a refusal.
@@ -366,21 +485,34 @@ func serveQueue(ctx context.Context, c who, op, rawQueue string) *refusal {
 	return ref
 }
 
-// viewer decides, for one caller and one request, which work on a machine's queue
-// the caller may read, cancel or signal. It asks the device registry once per queue.
+// viewer decides, for one caller, which work on a machine's queue the caller may read,
+// cancel or signal. It asks the device registry once per queue and keeps the answer
+// viewerFor, so that a stream which asks for every event it carries asks as often as
+// a person's rights can change and no oftener.
 type viewer struct {
 	ctx    context.Context
 	w      who
-	served map[string]*refusal
+	served map[string]answered
 }
 
+type answered struct {
+	ref *refusal
+	at  time.Time
+}
+
+// viewerFor is how long an answer of the registry is kept.
+const viewerFor = 10 * time.Second
+
 func newViewer(ctx context.Context, w who) *viewer {
-	return &viewer{ctx: ctx, w: w, served: map[string]*refusal{}}
+	return &viewer{ctx: ctx, w: w, served: map[string]answered{}}
 }
 
 // may is nil when the caller may touch work on rawQueue of type typ that input says
 // who sent. Work for no machine in particular is the org's, as it always was, and so
-// is work that runs nothing its sender wrote.
+// is work that runs nothing its sender wrote. Work for a host is its machine's owner's
+// to read. Work for the lane is not any machine owner's: a worker is handed a job by
+// claiming it, and a job's row carries its input and its lease, so the lane is read
+// only by its sender, an org admin and the owner of the org's fleet.
 func (v *viewer) may(rawQueue, typ string, input json.RawMessage) *refusal {
 	q, ok := classify(rawQueue)
 	if !ok {
@@ -396,12 +528,33 @@ func (v *viewer) may(rawQueue, typ string, input json.RawMessage) *refusal {
 		return nil
 	}
 	key := strings.ToLower(strings.TrimSpace(rawQueue))
-	ref, seen := v.served[key]
-	if !seen {
-		ref = mayServe(v.ctx, v.w, q)
-		v.served[key] = ref
+	if got, kept := v.served[key]; kept && time.Since(got.at) < viewerFor {
+		return got.ref
 	}
+	var ref *refusal
+	if q.shape == shapeLane {
+		ref = v.fleetOwner()
+	} else {
+		ref = mayServe(v.ctx, v.w, q)
+	}
+	v.served[key] = answered{ref: ref, at: time.Now()}
 	return ref
+}
+
+// fleetOwner is nil when every device the caller owns is the org's fleet, and there is
+// one.
+func (v *viewer) fleetOwner() *refusal {
+	if v.w.user == "" {
+		return refused(http.StatusForbidden, noHost)
+	}
+	devs, ref := hostDevices(v.ctx, v.w, "", v.w.user)
+	if ref != nil {
+		return ref
+	}
+	if slices.ContainsFunc(devs, func(d client.HostDevice) bool { return !d.Fleet }) {
+		return refused(http.StatusForbidden, noHost)
+	}
+	return nil
 }
 
 // object is work already in the engine: the queue it is on, what it runs, and what
@@ -525,6 +678,9 @@ func (g guard) serve(w http.ResponseWriter, r *http.Request, c who, p path) bool
 	o, found, ref := g.look(c, p, "")
 	if ref == nil && found {
 		ref = serveQueue(r.Context(), c, p.kind+"."+p.rest[2], o.queue)
+		if ref == nil {
+			ref = entitled(r.Context(), c, o.queue, o.typ, o.raw())
+		}
 	}
 	if ref != nil {
 		refuse(w, ref)
@@ -538,7 +694,7 @@ func (g guard) activities(w http.ResponseWriter, r *http.Request, next http.Hand
 	sub := p.rest
 	switch {
 	case len(sub) == 0 && r.Method == http.MethodPost:
-		g.startActivity(w, r, next, c)
+		g.startActivity(w, r, next, c, p)
 	case len(sub) == 0 && r.Method == http.MethodGet:
 		g.list(w, r, next, c, "activities", func(row json.RawMessage) (string, string, json.RawMessage) {
 			var a struct {
@@ -550,7 +706,7 @@ func (g guard) activities(w http.ResponseWriter, r *http.Request, next http.Hand
 			return a.TaskQueue, a.Type.Name, a.Input
 		})
 	case len(sub) == 1 && sub[0] == "claim" && r.Method == http.MethodPost:
-		g.claim(w, r, next, c)
+		g.claim(w, r, next, c, p)
 	case len(sub) == 2 && r.Method == http.MethodGet,
 		len(sub) == 3 && r.Method == http.MethodGet && sub[2] == "history",
 		len(sub) == 3 && r.Method == http.MethodPost && sub[2] == "cancel":
@@ -757,13 +913,17 @@ func (f *frames) Write(p []byte) (int, error) {
 // An activity's event carries its whole row, input and lease included, so a member who
 // watched the stream would read every other member's commands.
 func (g guard) events(w http.ResponseWriter, r *http.Request, next http.Handler, c who) {
-	next.ServeHTTP(&frames{w: w, keep: func(frame []byte) bool { return g.seen(r.Context(), c, frame) }}, r)
+	v := newViewer(r.Context(), c)
+	next.ServeHTTP(&frames{w: w, keep: func(frame []byte) bool { return g.seen(v, frame) }}, r)
 }
 
-// seen is whether c may be shown one frame of the stream. A frame that is not an event
-// (the hello line), and an event about nothing a worker serves, is shown; an event
-// that cannot be read, or whose subject cannot be looked up, is not.
-func (g guard) seen(ctx context.Context, c who, frame []byte) bool {
+// seen is whether v's caller may be shown one frame of the stream. A frame that is not
+// an event (the hello line), and an event that is not about a job, is shown; an event
+// that cannot be read, or whose job cannot be found, is not: a frame about work the
+// engine no longer holds, or holds under a name the stream did not give, says what it
+// carried to nobody it could not be checked for. An org admin sees all.
+func (g guard) seen(v *viewer, frame []byte) bool {
+	c := v.w
 	var data []byte
 	for _, line := range bytes.Split(frame, []byte("\n")) {
 		if d, ok := bytes.CutPrefix(line, []byte("data: ")); ok {
@@ -817,10 +977,12 @@ func (g guard) seen(ctx context.Context, c who, frame []byte) bool {
 			}
 		}
 		if o.queue == "" {
-			return true
+			// An event that is not about a job is shown; one about a job the engine cannot
+			// show is not.
+			return len(looks) == 0 || c.admin()
 		}
 	}
-	return newViewer(ctx, c).may(o.queue, o.typ, o.raw()) == nil
+	return v.may(o.queue, o.typ, o.raw()) == nil
 }
 
 // mcp admits the two tools that start work, and keeps the rest out of the fleet's

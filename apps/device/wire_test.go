@@ -122,7 +122,13 @@ func (d device) beat(id string, at time.Time, ps []SourceProvider) *SourceBeat {
 
 func (r *rig) link(user, org string, d device) string {
 	r.t.Helper()
-	code, body := r.as("POST", "/v1/devices", user, org, d.link("Zach's MacBook"))
+	return r.linkNamed(user, org, d, "Zach's MacBook")
+}
+
+// linkNamed links d under name; two people in one org cannot hold one name.
+func (r *rig) linkNamed(user, org string, d device, name string) string {
+	r.t.Helper()
+	code, body := r.as("POST", "/v1/devices", user, org, d.link(name))
 	if code != 201 {
 		r.t.Fatalf("link: %d %s", code, body)
 	}
@@ -410,7 +416,7 @@ func TestEveryRouteIsTypedOrNamed(t *testing.T) {
 			}
 		}
 	}
-	if served != 16 {
-		t.Errorf("served %d operations, want 16", served)
+	if served != 17 {
+		t.Errorf("served %d operations, want 17", served)
 	}
 }

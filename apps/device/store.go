@@ -37,6 +37,7 @@ type Store struct {
 var (
 	errKind       = errors.New("source: kind cannot change after link")
 	errKeyRevoked = errors.New("source: key revoked")
+	errNameTaken  = errors.New("source: another person's device in this org answers to that name")
 	errNotFound   = errors.New("source: not found")
 	errRevoked    = errors.New("source: revoked")
 	errCap        = errors.New("source: too many linked sources")
@@ -133,7 +134,10 @@ type row struct {
 	ExecutionClasses []string
 	Accelerator      string
 	MemoryGB         int
-	Providers        []prov
+	// RunJobs is the owner's opt-in to teammates' jobs running on this machine: a
+	// separate choice from sharing a model provider, off at link, never set for a fleet device.
+	RunJobs   bool
+	Providers []prov
 }
 
 // prov is the reported state of one provider instance on a source.
@@ -184,7 +188,8 @@ CREATE TABLE IF NOT EXISTS sources (
   share_scope            TEXT NOT NULL DEFAULT 'private',
   execution_classes_json TEXT NOT NULL DEFAULT '[]',
   accelerator            TEXT NOT NULL DEFAULT '',
-  memory_gb              BIGINT NOT NULL DEFAULT 0
+  memory_gb              BIGINT NOT NULL DEFAULT 0,
+  run_jobs               BIGINT NOT NULL DEFAULT 0
 )`, `
 CREATE INDEX IF NOT EXISTS ix_sources_subject ON sources(subject, last_seen)`, `
 CREATE INDEX IF NOT EXISTS ix_sources_key ON sources(key)`, `
@@ -254,6 +259,7 @@ CREATE INDEX IF NOT EXISTS ix_provider_accounts_subject ON provider_accounts(sub
 			{"sources", "execution_classes_json", `ALTER TABLE sources ADD COLUMN execution_classes_json TEXT NOT NULL DEFAULT '[]'`},
 			{"sources", "accelerator", `ALTER TABLE sources ADD COLUMN accelerator TEXT NOT NULL DEFAULT ''`},
 			{"sources", "memory_gb", `ALTER TABLE sources ADD COLUMN memory_gb BIGINT NOT NULL DEFAULT 0`},
+			{"sources", "run_jobs", `ALTER TABLE sources ADD COLUMN run_jobs BIGINT NOT NULL DEFAULT 0`},
 			{"source_providers", "shared", `ALTER TABLE source_providers ADD COLUMN shared BIGINT NOT NULL DEFAULT 0`},
 			{"source_providers", "models_json", `ALTER TABLE source_providers ADD COLUMN models_json TEXT NOT NULL DEFAULT '[]'`},
 			{"source_providers", "share_scope", `ALTER TABLE source_providers ADD COLUMN share_scope TEXT NOT NULL DEFAULT ''`},
@@ -281,15 +287,17 @@ CREATE INDEX IF NOT EXISTS ix_provider_accounts_subject ON provider_accounts(sub
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
-const cols = `id, subject, kind, name, os, arch, version, key, zap, last_seen, beat_at, linked_at, revoked_at, share_scope, execution_classes_json, accelerator, memory_gb`
+const cols = `id, subject, kind, name, os, arch, version, key, zap, last_seen, beat_at, linked_at, revoked_at, share_scope, execution_classes_json, accelerator, memory_gb, run_jobs`
 
 type scanner interface{ Scan(...any) error }
 
 func scan(r scanner) (row, error) {
 	var d row
 	var execClassesJSON string
+	var runJobs int64
 	err := r.Scan(&d.ID, &d.Subject, &d.Kind, &d.Name, &d.OS, &d.Arch, &d.Version, &d.Key, &d.Zap,
-		&d.LastSeen, &d.BeatAt, &d.LinkedAt, &d.RevokedAt, &d.ShareScope, &execClassesJSON, &d.Accelerator, &d.MemoryGB)
+		&d.LastSeen, &d.BeatAt, &d.LinkedAt, &d.RevokedAt, &d.ShareScope, &execClassesJSON, &d.Accelerator, &d.MemoryGB, &runJobs)
+	d.RunJobs = runJobs != 0
 	d.ShareScope = normalizeShareScope(d.ShareScope)
 	if execClassesJSON != "" && execClassesJSON != "[]" {
 		var ecs []string
@@ -343,6 +351,29 @@ func encodeExecutionClasses(ecs []string) (string, error) {
 	return string(b), nil
 }
 
+// nameFree is errNameTaken when an active device of another subject in this org
+// already answers to name (hostName): a worker queues its work under that name, so a
+// second holder of it would be handed, or hand out, the first one's work. Several
+// devices of one subject may share a name, as reinstalls do. q is the write transaction.
+func nameFree(ctx context.Context, q query, subject, name string) error {
+	rows, err := q.QueryContext(ctx, `SELECT name FROM sources WHERE revoked_at=0 AND subject<>$1`, subject)
+	if err != nil {
+		return fmt.Errorf("name: %w", err)
+	}
+	defer rows.Close()
+	want := hostName(name)
+	for rows.Next() {
+		var held string
+		if err := rows.Scan(&held); err != nil {
+			return fmt.Errorf("name: %w", err)
+		}
+		if hostName(held) == want {
+			return errNameTaken
+		}
+	}
+	return rows.Err()
+}
+
 // Link registers d for its subject, or refreshes the subject's active source that
 // already holds the same device key (idempotent on subject+key) and reports
 // created=false. A banned key (banned) is errKeyRevoked either way: a row linked
@@ -370,6 +401,11 @@ func (s *Store) Link(ctx context.Context, owner string, d row, id string, now ti
 	case err == nil:
 		if got.Kind != d.Kind {
 			return row{}, false, errKind
+		}
+		if hostName(d.Name) != hostName(got.Name) {
+			if err := nameFree(ctx, tx, d.Subject, d.Name); err != nil {
+				return row{}, false, err
+			}
 		}
 		ecs := got.ExecutionClasses
 		if d.ExecutionClasses != nil {
@@ -405,6 +441,9 @@ func (s *Store) Link(ctx context.Context, owner string, d row, id string, now ti
 		return row{}, false, fmt.Errorf("lookup: %w", err)
 	}
 
+	if err := nameFree(ctx, tx, d.Subject, d.Name); err != nil {
+		return row{}, false, err
+	}
 	capActive, capHourly := limits(d.Subject)
 	var active, recent int
 	if err := tx.QueryRowContext(ctx,
@@ -638,6 +677,47 @@ func (s *Store) SetShareScope(ctx context.Context, subject, id, scope string) (r
 		return row{}, fmt.Errorf("commit: %w", err)
 	}
 	d.ShareScope = scope
+	return d, nil
+}
+
+// SetRunJobs records whether the owner of source id lets teammates' jobs run on it.
+// Another person's source is errNotFound; a revoked source is errRevoked.
+func (s *Store) SetRunJobs(ctx context.Context, subject, id string, on bool) (row, error) {
+	if !deviceID(id) {
+		return row{}, errNotFound
+	}
+	if err := dialect.Text(subject); err != nil {
+		return row{}, fmt.Errorf("source: %w", err)
+	}
+	tx, err := s.d.BeginWrite(ctx, s.db)
+	if err != nil {
+		return row{}, fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	d, err := scan(tx.QueryRowContext(ctx, `SELECT `+cols+` FROM sources WHERE subject=$1 AND id=$2`, subject, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return row{}, errNotFound
+	}
+	if err != nil {
+		return row{}, fmt.Errorf("get: %w", err)
+	}
+	if d.RevokedAt != 0 {
+		return row{}, errRevoked
+	}
+	v := 0
+	if on {
+		v = 1
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sources SET run_jobs=$1 WHERE id=$2 AND subject=$3`, v, id, subject); err != nil {
+		return row{}, fmt.Errorf("jobs: %w", err)
+	}
+	if err := providers(ctx, tx, &d); err != nil {
+		return row{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return row{}, fmt.Errorf("commit: %w", err)
+	}
+	d.RunJobs = on
 	return d, nil
 }
 

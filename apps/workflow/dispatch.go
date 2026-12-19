@@ -18,6 +18,7 @@ import (
 	"hanzo.ai/authz"
 	"hanzo.ai/cloud/client"
 	devicespeer "hanzo.ai/cloud/client/devices"
+	iampeer "hanzo.ai/cloud/client/iam"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/cloud/sdk/principal"
@@ -33,9 +34,11 @@ import (
 // another: work addressed to a machine goes through here, and it reaches the engine
 // only when the caller is the one the machine's owner has made it so.
 //
-// The decision is made where the request is validated and nowhere else. The engine
-// is a dependency this binary wraps, never forks, and a worker's own checks are a
-// second wall rather than a replacement for this one.
+// The decision is made where the request is validated, and again where a machine
+// takes the job (mayRun): a job can wait in a queue as long as it likes, and the share,
+// the membership or the device that admitted it may be gone by then. The engine is a
+// dependency this binary wraps, never forks, and a worker's own checks are a second
+// wall rather than a replacement for this one.
 
 const (
 	// submitter is the input field a worker reads to learn who sent a job. The
@@ -103,10 +106,12 @@ func runsShell(typ string) bool {
 	return typ == "hanzod.run" || typ == "FleetDispatchWorkflow"
 }
 
-// harmless is a type that runs nothing a submitter wrote: a render graph a renderer
-// reads, and an echo. Work of any other type, or of none, addressed to a machine
-// needs that machine's owner's say; this is the whole list of those that do not.
-func harmless(typ string) bool { return typ == "studio.render" || typ == "echo" }
+// harmless is a type that runs nothing a submitter wrote: an echo. It is the whole
+// list. A render graph is not on it: the worker that takes one posts its owner's
+// token to a URL the graph names. Work of any other type, or of none, addressed to a
+// machine needs that machine's owner's say, and on the shared lane runs only where
+// servesLane says.
+func harmless(typ string) bool { return typ == "echo" }
 
 // who is the caller as the gate decides on it.
 type who struct {
@@ -194,8 +199,8 @@ type grant struct {
 //	owner      the device is w's: the person's own, or the org's fleet to the
 //	           application identity that linked it
 //	org-admin  the device is the org's fleet, and w is an admin of the org
-//	team       the device's owner shared it with the team AND offered a provider of
-//	           it, by their own choice; never an application
+//	team       the device's owner turned on running teammates' jobs on it (the
+//	           device's `run_jobs`, off at link); never an application
 //
 // A person's private device is nobody else's, an org admin's included: the org's
 // fleet is the org's to administer and a member's machine is the member's.
@@ -205,7 +210,7 @@ func authorityOver(w who, d client.HostDevice) string {
 		return "owner"
 	case d.Fleet && w.admin():
 		return "org-admin"
-	case !d.Fleet && d.Shared && !w.app:
+	case !d.Fleet && d.Open && !w.app:
 		return "team"
 	}
 	return ""
@@ -308,6 +313,122 @@ func mayTouch(ctx context.Context, w who, q queue, sent string) *refusal {
 		return nil
 	}
 	return mayServe(ctx, w, q)
+}
+
+// servesLane says whether device d may run lane work that s sent: it is s's own
+// machine, or the org's fleet (a command there only at an org admin's say), or its
+// owner turned on teammates' jobs (never a command: that is addressed to a host).
+// The lane runs on whichever machine takes the job, so this is what stands between a
+// member's job and a colleague's laptop.
+func servesLane(s who, d client.HostDevice, shell bool) bool {
+	switch {
+	case s.user != "" && s.user == d.Owner:
+		return true
+	case d.Fleet:
+		return !shell || s.admin()
+	case d.Open && !s.app && s.user != "":
+		return !shell
+	}
+	return false
+}
+
+// standing is IAM's answer, asked of the stored sender as an automation's run asks it,
+// to whether a person may still act in an org and administer it. A test replaces it.
+var standing = func(ctx context.Context, org, subject string) (*client.Roles, error) {
+	ctx, cancel := context.WithTimeout(zip.WithCaller(cloud.For(ctx, org), zip.Caller{Org: org, User: subject}), registryWithin)
+	defer cancel()
+	return iampeer.IAMRoles(ctx)
+}
+
+// ruling is what a claim decides about a job it took off a queue.
+type ruling int
+
+const (
+	// allowed: the claimer may run it.
+	allowed ruling = iota
+	// notHere: it is not for this claimer, and may be for another: it goes back.
+	notHere
+	// void: nobody may run it, because its sender holds no authority over the machine now
+	// (the share, the membership or the device that admitted it is gone): it is cancelled.
+	void
+)
+
+// mayRun decides whether c, who has just claimed a job of type typ off rawQueue
+// carrying input, may run it. Authority was decided when the job was sent; it is
+// decided again here, on the stamped sender and on what the registry and IAM say now,
+// because a job can wait in a queue for as long as it likes and the world moves.
+//
+// A job that runs nothing its sender wrote runs anywhere. Work for a host runs only on
+// that host's owner's worker and only while its sender still has authority over every
+// device that answers to the host. Work for the lane runs only where servesLane says,
+// for a sender who still may act in the org; one with no sender (work an application
+// enqueued for the org) runs on the org's fleet alone.
+func mayRun(ctx context.Context, c who, rawQueue, typ string, input json.RawMessage) (ruling, string) {
+	q, ok := classify(rawQueue)
+	if !ok {
+		return notHere, "that is not a queue name a worker polls"
+	}
+	if q.shape == shapeOpen || harmless(typ) {
+		return allowed, ""
+	}
+	sent := sender(input)
+	s := who{org: c.org, user: sent, app: strings.HasPrefix(sent, "app:")}
+	if sent != "" && !s.app {
+		got, err := standing(ctx, c.org, sent)
+		if err != nil || got == nil {
+			return notHere, "the sender's standing could not be read"
+		}
+		if !got.Member {
+			return void, "the sender may no longer act in this org"
+		}
+		s.orgAdmin = got.Admin
+		if q.shape == shapeLane && runsShell(typ) && !s.admin() {
+			return void, "a command for any host is an org admin's to send, and the sender is not one now"
+		}
+	}
+	return placed(ctx, c, q, typ, s)
+}
+
+// placed decides whether the machines c owns are ones sender s's authority reaches:
+// every device that answers to the host, or every device c owns for the lane.
+func placed(ctx context.Context, c who, q queue, typ string, s who) (ruling, string) {
+	host, owner := q.host, ""
+	if q.shape == shapeLane {
+		host, owner = "", c.user
+	}
+	devs, ref := hostDevices(ctx, c, host, owner)
+	if ref != nil {
+		return notHere, ref.msg
+	}
+	shell := runsShell(typ)
+	for _, d := range devs {
+		if q.shape == shapeHost && authorityOver(s, d) == "" {
+			return void, "the sender holds no authority over this machine now"
+		}
+		if q.shape == shapeLane && !servesLane(s, d, shell) {
+			return notHere, "this machine is not one the sender's work may run on"
+		}
+	}
+	return allowed, ""
+}
+
+// entitled is nil when c, who serves rawQueue, may report on a job of type typ that
+// input says who sent: complete it, fail it, give it up, keep its lease. It is the
+// machine half of mayRun, asked without IAM and for every report, so a report is
+// refused to the owner of a machine the job could not have been handed to, and the
+// sender is taken to be an admin where that is all that stands between a command and
+// the org's fleet (mayRun asked IAM when the job was handed out).
+func entitled(ctx context.Context, c who, rawQueue, typ string, input json.RawMessage) *refusal {
+	q, ok := classify(rawQueue)
+	if !ok || q.shape == shapeOpen || harmless(typ) {
+		return nil
+	}
+	sent := sender(input)
+	s := who{org: c.org, user: sent, app: strings.HasPrefix(sent, "app:"), orgAdmin: true}
+	if v, why := placed(ctx, c, q, typ, s); v != allowed {
+		return refused(http.StatusForbidden, why)
+	}
+	return nil
 }
 
 // sender is who the gate stamped on an input.

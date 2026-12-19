@@ -141,23 +141,12 @@ func isProviderTeamShared(deviceScope string, p prov) bool {
 	return p.Kind == "local_ai" || p.Shared
 }
 
-// execShared reports that the owner of r opted in to teammates running work on it
-// (HIP-1350, opt-in team intelligence sharing): the device is shared with the team
-// or the org AND one of its providers was explicitly offered, by the person's own
-// choice (Shared, default off) and not by a scope the device merely inherits. A
-// local engine alone does not count: offering teammates a model is not permission to
-// run commands on the machine. A fleet device is the org's, never a person's to share.
-func execShared(r row) bool {
-	if fleet(r.Subject) || !isTeamShareScope(normalizeShareScope(r.ShareScope)) {
-		return false
-	}
-	for _, p := range r.Providers {
-		if p.Shared && isProviderTeamShared(r.ShareScope, p) {
-			return true
-		}
-	}
-	return false
-}
+// opened reports that the owner of r lets teammates' jobs run on it: the one switch
+// for that (PATCH /v1/devices/:id/jobs), off at link, the owner's alone to turn on, and
+// audited. Offering a model to the team is not permission to run commands on the
+// machine, so sharing a provider or a scope moves nothing here. A fleet device is the
+// org's, never a person's to open.
+func opened(r row) bool { return r.RunJobs && !fleet(r.Subject) }
 
 // hostName is the name work is queued under for a device named raw: the first DNS
 // label, lowercased to ASCII letters and digits, with runs of `-` and `_` folded to

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,6 +59,9 @@ type Device struct {
 	Zap string `json:"zap,omitempty"`
 	// ShareScope controls opt-in visibility and dispatch sharing: `private` (default, owner only), `devices`, `team`, or `org`.
 	ShareScope string `json:"share_scope,omitempty"`
+	// RunJobs is true when the owner lets teammates' jobs run on this device. Off at
+	// link, separate from share_scope, and shown to the owner only.
+	RunJobs bool `json:"run_jobs,omitempty"`
 	// Owned is true when the signed-in caller owns this device and false for org-shared team devices.
 	Owned bool `json:"owned"`
 	// OwnerLabel is a safe non-secret display handle identifying the teammate who owns a shared device.
@@ -127,6 +131,14 @@ type DeviceShare struct {
 	ID string `json:"id"`
 	// ShareScope is the new sharing scope: `private`, `devices`, `team`, or `org`.
 	ShareScope string `json:"share_scope"`
+}
+
+// DeviceJobs turns on or off teammates' jobs running on a linked device.
+type DeviceJobs struct {
+	// ID is the device identifier, from the path.
+	ID string `json:"id"`
+	// RunJobs is whether jobs a teammate sent may run on this device. Off at link.
+	RunJobs bool `json:"run_jobs"`
 }
 
 // DeviceList is the caller's linked devices.
@@ -205,6 +217,7 @@ func deviceRoutes(app cloud.Router, s *service) {
 	d.Post("/revoke", o.revokeFleet)
 	d.Get("/:id", o.getDevice)
 	d.Patch("/:id/share", o.shareDevice)
+	d.Patch("/:id/jobs", o.jobsDevice)
 	d.Delete("/:id", o.revokeDevice)
 	d.Post("/:id/heartbeat", o.heartbeat)
 	d.Post("/:id/dispatch", o.dispatch)
@@ -222,7 +235,7 @@ func (o ops) deviceView(r row, callerSubject string) Device {
 	d := Device{
 		ID: r.ID, Kind: r.Kind, Name: r.Name, OS: r.OS, Arch: r.Arch, Version: r.Version,
 		LastSeen: stamp(r.LastSeen), LinkedAt: stamp(r.LinkedAt), Zap: r.Zap,
-		ShareScope: normalizeShareScope(r.ShareScope), Owned: owned, Fleet: fleet(r.Subject),
+		ShareScope: normalizeShareScope(r.ShareScope), RunJobs: owned && opened(r), Owned: owned, Fleet: fleet(r.Subject),
 		ExecutionClasses: slices.Clone(r.ExecutionClasses), Accelerator: r.Accelerator, MemoryGB: r.MemoryGB,
 		Providers: []SourceProvider{}, State: "offline",
 	}
@@ -307,6 +320,8 @@ func (o ops) linkDevice(ctx context.Context, in *DeviceLink) (*DeviceLinked, err
 		return nil, zip.Errorf(http.StatusConflict, "this key is already linked as another device kind")
 	case errors.Is(err, errKeyRevoked):
 		return nil, keyGone()
+	case errors.Is(err, errNameTaken):
+		return nil, zip.Errorf(http.StatusConflict, "another device of this org already answers to that name: name this one differently")
 	case errors.Is(err, errCap):
 		active, _ := limits(subject)
 		return nil, zip.Errorf(http.StatusConflict, "at most %d devices can be linked: revoke one first", active)
@@ -429,6 +444,35 @@ func (o ops) shareDevice(ctx context.Context, in *DeviceShare) (*Device, error) 
 		return nil, o.failed(err)
 	}
 	o.recordWith(ctx, "device.share", r.ID, "success", "", map[string]string{"share_scope": r.ShareScope})
+	dev := o.deviceView(r, subject)
+	return &dev, nil
+}
+
+// JobsDevice turns on or off teammates' jobs running on one of the signed-in person's
+// own active devices. It is the one switch for that: a job a teammate sent runs on a
+// person's machine only when its owner turned this on, and sharing a model or a scope
+// does not. Off at link. Owner-only (another person's device answers 404), refused for
+// the org's fleet, whose devices the org owns, and audited.
+//
+// Example: {"id": "dev_0123456789abcdef0123456789abcdef", "run_jobs": true}
+func (o ops) jobsDevice(ctx context.Context, in *DeviceJobs) (*Device, error) {
+	sto, _, subject, err := o.store(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if fleet(subject) {
+		return nil, zip.ErrForbidden("a fleet device is the org's: its jobs are not an application's to open")
+	}
+	r, err := sto.SetRunJobs(ctx, subject, in.ID, in.RunJobs)
+	switch {
+	case errors.Is(err, errNotFound):
+		return nil, zip.ErrNotFound("device not found")
+	case errors.Is(err, errRevoked):
+		return nil, zip.Errorf(http.StatusGone, "device revoked")
+	case err != nil:
+		return nil, o.failed(err)
+	}
+	o.recordWith(ctx, "device.jobs", r.ID, "success", "", map[string]string{"run_jobs": strconv.FormatBool(r.RunJobs)})
 	dev := o.deviceView(r, subject)
 	return &dev, nil
 }

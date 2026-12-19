@@ -2181,10 +2181,10 @@ type HostIn struct {
 // HostDevice is one active device, as much of it as a decision about who may put
 // work on it needs.
 type HostDevice struct {
-	ID     string `json:"id"`
-	Owner  string `json:"owner"`  // the subject that linked it
-	Fleet  bool   `json:"fleet"`  // the org's application identity linked it: the org owns it
-	Shared bool   `json:"shared"` // its owner opted in to teammates running work on it
+	ID    string `json:"id"`
+	Owner string `json:"owner"` // the subject that linked it
+	Fleet bool   `json:"fleet"` // the org's application identity linked it: the org owns it
+	Open  bool   `json:"open"`  // its owner let teammates' jobs run on it: a switch of its own, off at link
 }
 
 // HostDevices is the answer to DevicesHosts.
