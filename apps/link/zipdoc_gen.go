@@ -86,6 +86,20 @@ func init() {
 			"linkView.user":        "User is the owning subject — the validated caller who registered the link.",
 		},
 	})
+	zip.Describe("hanzo.ai/cloud/apps/link GET /v1/link/activity/summary", zip.Doc{
+		Description: "Reads the caller's own pilot counters at a fixed watermark.\nA missing feed is labeled as missing coverage, never inferred from billing.",
+		Fields: map[string]string{
+			"activityQuery.end":           "End is the exclusive UTC Unix millisecond upper bound (at most 366 days after start).",
+			"activityQuery.start":         "Start is the inclusive UTC Unix millisecond lower bound.",
+			"activityQuery.watermark":     "Watermark fixes the snapshot. Omit to take the current cutoff.",
+			"activitySummary.devices":     "Devices counts devices that reported at least one included event.",
+			"activitySummary.events":      "Events counts distinct native Muse events.",
+			"activitySummary.hasCoverage": "HasCoverage is false when no event is known for this range; this is not proof of no activity.",
+			"activitySummary.sessions":    "Sessions counts distinct original Muse sessions.",
+			"activitySummary.start":       "Start and End are inclusive and exclusive Unix millisecond bounds.",
+			"activitySummary.watermark":   "Watermark is the immutable cutoff used for these counters.",
+		},
+	})
 	zip.Describe("hanzo.ai/cloud/apps/link GET /v1/link/devices/:machine", zip.Doc{
 		Description: "Shows one machine: its accounts, usage and live sessions.\n\nIt answers one device — its host and OS labels, every account the caller has\nsigned in on that machine with its latest usage, and how many agent sessions\nthe caller currently has running on it. The device labels come from the\nmost-recently-seen account, since a device is a projection of its links rather\nthan a row of its own. A machine with none of the caller's accounts is 404,\nwhich is also the answer when the machine belongs to someone else — the scope\nmakes the two indistinguishable, deliberately. The session count reports 0\nwhere the agent plane is not mounted rather than failing the read.",
 		Fields: map[string]string{
@@ -275,6 +289,20 @@ func init() {
 			"linkView.updatedAt":    "UpdatedAt is when the link was last refreshed, RFC 3339 UTC.",
 			"linkView.usage":        "Usage is the last good usage snapshot, clamped and re-serialized to known\nfields at ingest.",
 			"linkView.user":         "User is the owning subject — the validated caller who registered the link.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/link POST /v1/link/activity", zip.Doc{
+		Description: "Imports explicitly opted-in metadata from an active Muse\nlink in a configured pilot org. Device observations affect source coverage,\nnot event or session identity. No prompts, logs or usage counters are accepted.",
+		Fields: map[string]string{
+			"activityBatch.consent":     "Consent must be true for every explicit metadata sync batch.",
+			"activityBatch.events":      "Events contains at most 100 metadata-only events; other fields are refused.",
+			"activityBatch.linkId":      "LinkID selects the caller's existing active Muse provider account and device.",
+			"activityEvent.eventId":     "EventID is the stable original Muse run record ID, not a copied envelope ID.",
+			"activityEvent.occurredMs":  "OccurredMS is the original event time in UTC Unix milliseconds.",
+			"activityEvent.sessionId":   "SessionID is the original session ID, even when resumed on another device.",
+			"activityReceipt.duplicate": "Duplicate counts already committed events whose identity and time match.",
+			"activityReceipt.inserted":  "Inserted counts new event IDs committed by this batch.",
+			"activityReceipt.watermark": "Watermark is an immutable read cutoff for this subject.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/link POST /v1/link/devices/:machine/revoke", zip.Doc{

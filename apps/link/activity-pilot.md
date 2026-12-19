@@ -11,6 +11,10 @@ Reserve a synthetic identity and two ordinary active Muse links with the same
 provider account label on separate logical devices. Account and machine labels
 are registered by that identity; they are not provider- or device-attested.
 The server authorizes ownership of the link, never payload-supplied identity.
+The pilot joins only exact registered account labels (under the same provider and
+subject). Different aliases for one account remain separate; identical labels
+for distinct accounts are ambiguous. Use a single confirmed provider-account ID
+across pilot devices and never treat this join as reconciliation of all accounts.
 
 * `POST /v1/link/activity` is an explicit one-batch import with
   `{"linkId":"…","consent":true,"events":[{"eventId":"…","sessionId":"…","occurredMs":0}]}`.
