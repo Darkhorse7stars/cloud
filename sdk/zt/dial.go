@@ -16,6 +16,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -35,10 +36,36 @@ import (
 // than a public or cluster DNS name (e.g. "mpc.zt", "k3s.acme.zt").
 const Suffix = ".zt"
 
+// MeshInternalSNI is the shared CN/SAN on Hanzo's internal Pure-PQ ML-DSA-65
+// mesh certificate bundle (Secret/hanzo-pq-zap-tls).
+const MeshInternalSNI = "hanzo-pq-zap.internal"
+
 // IsHost reports whether host addresses the Hanzo Zero Trust namespace.
 func IsHost(host string) bool {
 	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
 	return len(h) > len(Suffix) && strings.HasSuffix(h, Suffix)
+}
+
+// MeshServerName selects the TLS SNI/verification hostname for a dial target
+// authenticated with clientCert. Logical hanzozt service names (e.g. "s3",
+// "egress", "mpc.zt") and cross-namespace cluster services sharing the internal
+// hanzo-pq-zap.internal ML-DSA-65 mesh cert verify against MeshInternalSNI when
+// clientCert itself carries that CN, leaving test and external certs untouched.
+func MeshServerName(dialHost string, clientCert tls.Certificate) string {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(dialHost), "."))
+	if h == "" {
+		return ""
+	}
+	isCrossNamespaceSvc := (strings.HasSuffix(h, ".svc.cluster.local") || strings.HasSuffix(h, ".svc")) &&
+		!strings.HasSuffix(h, ".hanzo.svc.cluster.local") &&
+		!strings.HasSuffix(h, ".hanzo.svc")
+	isMeshLogical := IsHost(h) || !strings.Contains(h, ".")
+	if (isCrossNamespaceSvc || isMeshLogical) && len(clientCert.Certificate) > 0 {
+		if leaf, err := x509.ParseCertificate(clientCert.Certificate[0]); err == nil && leaf.Subject.CommonName == MeshInternalSNI {
+			return MeshInternalSNI
+		}
+	}
+	return dialHost
 }
 
 // ServiceName extracts the logical hanzozt service name from an endpoint or
@@ -62,6 +89,9 @@ func ServiceName(endpoint string) (string, bool) {
 	case strings.HasPrefix(lower, "zt://"):
 		s = s[len("zt://"):]
 		explicitZT = true
+	case strings.HasPrefix(lower, "zap+purepq+zt://"):
+		s = s[len("zap+purepq+zt://"):]
+		explicitZT = true
 	case strings.HasPrefix(lower, "zap+pq+zt://"):
 		s = s[len("zap+pq+zt://"):]
 		explicitZT = true
@@ -75,6 +105,9 @@ func ServiceName(endpoint string) (string, bool) {
 	}
 	if i := strings.IndexByte(s, '/'); i >= 0 {
 		s = s[:i]
+	}
+	if at := strings.LastIndexByte(s, '@'); at >= 0 {
+		s = s[at+1:]
 	}
 	if host, _, err := net.SplitHostPort(s); err == nil {
 		s = host
@@ -230,4 +263,56 @@ func DialAddr(ctx context.Context, _ string, addr string) (net.Conn, error) {
 		host = addr
 	}
 	return DialContext(ctx, host)
+}
+
+// HTTPTransport returns a cloned *http.Transport whose DialContext routes *.zt
+// hosts through the shared hanzozt fabric (and registers the "zt" scheme so
+// zt://<service>/... URLs dial over the fabric too), while all non-ZT hosts
+// continue dialing through base.
+func HTTPTransport(base *http.Transport) *http.Transport {
+	var tr *http.Transport
+	if base != nil {
+		tr = base.Clone()
+	} else {
+		tr = http.DefaultTransport.(*http.Transport).Clone()
+	}
+	fallback := tr.DialContext
+	if fallback == nil {
+		d := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+		fallback = d.DialContext
+	}
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			host = addr
+		}
+		if IsHost(host) {
+			return DialContext(ctx, host)
+		}
+		return fallback(ctx, network, addr)
+	}
+	tr.RegisterProtocol("zt", ztHTTPRoundTripper{tr: tr})
+	return tr
+}
+
+type ztHTTPRoundTripper struct {
+	tr *http.Transport
+}
+
+func (z ztHTTPRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	u := *req.URL
+	u.Scheme = "http"
+	if !IsHost(u.Hostname()) && u.Hostname() != "" {
+		if port := u.Port(); port != "" {
+			u.Host = net.JoinHostPort(u.Hostname()+Suffix, port)
+		} else {
+			u.Host = u.Hostname() + Suffix
+		}
+	}
+	clone.URL = &u
+	if clone.Host == "" {
+		clone.Host = u.Host
+	}
+	return z.tr.RoundTrip(clone)
 }

@@ -22,8 +22,8 @@ type Admin struct {
 	// exposed to a tenant.
 	endpoint string
 	// zapEndpoint is the optional internal native ZAP S3 endpoint (:18901, e.g.
-	// zap+pq://s3.hanzo.svc:18901). When set, Open dials native ZAP instead of
-	// HTTP, eliminating internal HTTP JSON/XML hops.
+	// zt://s3 or zap+pq://s3.hanzo.svc:18901). When set, Open dials native ZAP
+	// instead of HTTP, eliminating internal HTTP JSON/XML hops.
 	zapEndpoint string
 	// publicEndpoint is the browser-routable host used ONLY to sign presigned URLs.
 	// Empty means presigning is disabled.
@@ -51,10 +51,12 @@ func publicHost() string {
 // New reads the shared S3 admin configuration from the environment.
 //
 //	S3_ADMIN_ENDPOINT      internal admin host:port (default s3.hanzo.svc:9000);
-//	                       a zap+pq://, zap+purepq://, zap+tls://, or zap://
-//	                       scheme selects the native ZAP S3 transport directly
-//	S3_ZAP_ENDPOINT        native ZAP S3 endpoint (e.g. zap+pq://s3.hanzo.svc:18901);
-//	                       when set, Open dials native ZAP instead of HTTP
+//	                       a zt://, zap+pq+zt://, zap+purepq+zt://, zap+pq://,
+//	                       zap+purepq://, zap+tls://, or zap:// scheme selects
+//	                       the native ZAP S3 transport directly
+//	S3_ZAP_ENDPOINT        native ZAP S3 endpoint (e.g. zt://s3 or
+//	                       zap+pq://s3.hanzo.svc:18901); when set, Open dials
+//	                       native ZAP instead of HTTP
 //	S3_ADMIN_ACCESS_KEY    access key (no default; absence = not configured)
 //	S3_ADMIN_SECRET_KEY    secret key (no default; absence = not configured)
 //	S3_SECURE              TLS to the internal endpoint (default false)

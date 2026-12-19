@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/valyala/fasthttp"
+	cloudzt "hanzo.ai/cloud/sdk/zt"
 	luxlog "lux.network/log"
 	"zap-proto.io/go/transport"
 	zaphttp "zap-proto.io/http"
@@ -102,7 +103,7 @@ func newEgressClientFromEnv() *egressClient {
 		appKey:   firstEnv("EGRESS_CLIENT_SECRET", "IAM_CLIENT_SECRET"),
 		audience: aud,
 		static:   firstEnv("EGRESS_TOKEN"),
-		http:     &http.Client{Timeout: 10 * time.Second},
+		http:     &http.Client{Timeout: 10 * time.Second, Transport: cloudzt.HTTPTransport(nil)},
 		now:      time.Now,
 	}
 }
@@ -193,7 +194,7 @@ func parseEgressBaseURL(raw string) (*url.URL, error) {
 
 func isZAPScheme(scheme string) bool {
 	switch strings.ToLower(strings.TrimSpace(scheme)) {
-	case "zap", "zaps", "zap+pq":
+	case "zap", "zaps", "zap+pq", "zap+purepq", "zt", "zap+pq+zt", "zap+purepq+zt", "zap+zt":
 		return true
 	default:
 		return false
@@ -298,24 +299,40 @@ func egressHTTPTLSConfig() (*tls.Config, error) {
 	return cfg, nil
 }
 
-// purePQZAPTransport dials zap://, zaps://, and zap+pq:// hanzo-egress
-// endpoints strictly over Pure-PQ mTLS 1.3 (MLKEM1024 + ML-DSA-65/87).
+// purePQZAPTransport dials zap://, zaps://, zap+pq://, zap+purepq://, zt://,
+// zap+pq+zt://, zap+purepq+zt://, and zap+zt:// hanzo-egress endpoints strictly
+// over Pure-PQ mTLS 1.3 (MLKEM1024 + ML-DSA-65/87). Logical ZT services (e.g.
+// zt://egress) dial through the shared hanzo.ai/cloud/sdk/zt fabric dialer.
 // Fails closed if client cert, key, or CA are missing or invalid.
 type purePQZAPTransport struct {
-	mu    sync.Mutex
-	pools map[string]*zaphttp.Transport
+	mu     sync.Mutex
+	pools  map[string]*zaphttp.Transport
+	ztDial func(context.Context, string) (net.Conn, error)
 }
 
-func (z *purePQZAPTransport) poolFor(addr string) *zaphttp.Transport {
+func (z *purePQZAPTransport) dialZT(ctx context.Context, service string) (net.Conn, error) {
+	if z.ztDial != nil {
+		return z.ztDial(ctx, service)
+	}
+	return cloudzt.DialContext(ctx, service)
+}
+
+func (z *purePQZAPTransport) poolFor(addr, ztSvc string) *zaphttp.Transport {
+	key := addr
+	if ztSvc != "" {
+		key = "zt://" + ztSvc
+	}
 	z.mu.Lock()
 	defer z.mu.Unlock()
-	if tr, ok := z.pools[addr]; ok {
+	if tr, ok := z.pools[key]; ok {
 		return tr
 	}
-	tr := zaphttp.Dial("tcp", addr)
+	tr := zaphttp.Dial("tcp", key)
 	tr.SetReadTimeout(0)
-	tr.SetDialContext(z.dialPurePQZAP)
-	z.pools[addr] = tr
+	tr.SetDialContext(func(ctx context.Context, network, dialAddr string) (net.Conn, error) {
+		return z.dialPurePQZAP(ctx, network, dialAddr, ztSvc)
+	})
+	z.pools[key] = tr
 	return tr
 }
 
@@ -327,6 +344,7 @@ func (z *purePQZAPTransport) RoundTrip(req *http.Request) (*http.Response, error
 	if addr == "" {
 		return nil, fmt.Errorf("cloudflare zap transport: empty host in %q", req.URL.String())
 	}
+	ztSvc, _ := cloudzt.ServiceName(req.URL.Scheme + "://" + addr)
 
 	freq := fasthttp.AcquireRequest()
 	defer fasthttp.ReleaseRequest(freq)
@@ -363,7 +381,7 @@ func (z *purePQZAPTransport) RoundTrip(req *http.Request) (*http.Response, error
 	}
 
 	fresp := fasthttp.AcquireResponse()
-	if err := z.poolFor(addr).DoContext(req.Context(), freq, fresp); err != nil {
+	if err := z.poolFor(addr, ztSvc).DoContext(req.Context(), freq, fresp); err != nil {
 		fasthttp.ReleaseResponse(fresp)
 		return nil, err
 	}
@@ -389,7 +407,7 @@ func (z *purePQZAPTransport) RoundTrip(req *http.Request) (*http.Response, error
 	}, nil
 }
 
-func (z *purePQZAPTransport) dialPurePQZAP(ctx context.Context, network, addr string) (net.Conn, error) {
+func (z *purePQZAPTransport) dialPurePQZAP(ctx context.Context, network, addr, ztSvc string) (net.Conn, error) {
 	certFile := pqTLSFile("tls.crt", "EGRESS_TLS_CERT", "HANZO_ZAP_TLS_CERT")
 	keyFile := pqTLSFile("tls.key", "EGRESS_TLS_KEY", "HANZO_ZAP_TLS_KEY")
 	caFile := pqTLSFile("ca.crt", "EGRESS_TLS_CA", "HANZO_ZAP_TLS_CA")
@@ -408,31 +426,53 @@ func (z *purePQZAPTransport) dialPurePQZAP(ctx context.Context, network, addr st
 	if !pool.AppendCertsFromPEM(caPEM) {
 		return nil, fmt.Errorf("cloudflare zap transport: parse CA %q: no certificates found", caFile)
 	}
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		host = addr
+	serverName := firstEnv("EGRESS_TLS_SERVER_NAME", "HANZO_ZAP_TLS_SERVER_NAME")
+	if serverName == "" {
+		if ztSvc != "" {
+			serverName = cloudzt.MeshServerName(ztSvc, cert)
+		} else {
+			host, _, err := net.SplitHostPort(addr)
+			if err != nil {
+				host = addr
+			}
+			serverName = host
+		}
 	}
 	tlsCfg := transport.PurePQTLSConfig(&tls.Config{
 		Certificates: []tls.Certificate{cert},
 		RootCAs:      pool,
-		ServerName:   host,
+		ServerName:   serverName,
 	})
-	dialer := &tls.Dialer{
-		NetDialer: &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second},
-		Config:    tlsCfg,
-	}
-	conn, err := dialer.DialContext(ctx, network, addr)
-	if err != nil {
-		return nil, err
-	}
-	tc, ok := conn.(*tls.Conn)
-	if !ok {
-		_ = conn.Close()
-		return nil, fmt.Errorf("cloudflare zap transport: expected *tls.Conn")
+	var tc *tls.Conn
+	if ztSvc != "" {
+		rawConn, err := z.dialZT(ctx, ztSvc)
+		if err != nil {
+			return nil, fmt.Errorf("cloudflare zap transport: zt dial %s: %w", ztSvc, err)
+		}
+		tc = tls.Client(rawConn, tlsCfg)
+		if err := tc.HandshakeContext(ctx); err != nil {
+			_ = rawConn.Close()
+			return nil, err
+		}
+	} else {
+		dialer := &tls.Dialer{
+			NetDialer: &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second},
+			Config:    tlsCfg,
+		}
+		conn, err := dialer.DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		var ok bool
+		tc, ok = conn.(*tls.Conn)
+		if !ok {
+			_ = conn.Close()
+			return nil, fmt.Errorf("cloudflare zap transport: expected *tls.Conn")
+		}
 	}
 	cs := tc.ConnectionState()
 	if err := transport.VerifyPurePQTLSState(&cs); err != nil {
-		_ = conn.Close()
+		_ = tc.Close()
 		return nil, fmt.Errorf("cloudflare zap transport: pure-pq verification failed: %w", err)
 	}
 	return tc, nil

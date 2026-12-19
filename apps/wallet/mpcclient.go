@@ -74,7 +74,7 @@ const (
 	envMPCZAPTLSCA         = "HANZO_ZAP_TLS_CA"
 	envMPCZAPTLSServerName = "HANZO_ZAP_TLS_SERVER_NAME"
 	envMPCPQTLSDir         = "HANZO_PQ_TLS_DIR"
-	meshInternalSNI        = "hanzo-pq-zap.internal"
+	meshInternalSNI        = cloudzt.MeshInternalSNI
 
 	// Canonical luxfi/mpc ZAP object layout (status byte @0, JSON bytes @8, size 16).
 	zapFieldStatus  = 0
@@ -813,26 +813,9 @@ func loadMPCZAPClientTLS(dialHost string) (*tls.Config, error) {
 	}, nil
 }
 
-// resolveMPCZAPServerName selects the TLS SNI/verification hostname. Cross-
-// namespace cluster services (e.g. mpc-api-svc.hanzo-mpc.svc.cluster.local) and
-// Hanzo Zero Trust logical services (e.g. mpc.zt / mpc) sharing the internal
-// hanzo-pq-zap.internal ML-DSA-65 mesh cert verify against hanzo-pq-zap.internal
-// when our mesh cert carries that CN and dialHost is not covered by *.hanzo.svc*.
+// resolveMPCZAPServerName delegates to the shared sdk/zt MeshServerName helper.
 func resolveMPCZAPServerName(dialHost string, cert tls.Certificate) string {
-	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(dialHost), "."))
-	if h == "" {
-		return ""
-	}
-	isCrossNamespaceSvc := (strings.HasSuffix(h, ".svc.cluster.local") || strings.HasSuffix(h, ".svc")) &&
-		!strings.HasSuffix(h, ".hanzo.svc.cluster.local") &&
-		!strings.HasSuffix(h, ".hanzo.svc")
-	isMeshLogical := cloudzt.IsHost(h) || !strings.Contains(h, ".")
-	if (isCrossNamespaceSvc || isMeshLogical) && len(cert.Certificate) > 0 {
-		if leaf, err := x509.ParseCertificate(cert.Certificate[0]); err == nil && leaf.Subject.CommonName == meshInternalSNI {
-			return meshInternalSNI
-		}
-	}
-	return dialHost
+	return cloudzt.MeshServerName(dialHost, cert)
 }
 
 func (m *mpcClient) localPQIdentity() (*handshake.Identity, error) {

@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -234,5 +235,180 @@ func TestEdgeEgressPurePQZAPTransport(t *testing.T) {
 	}
 	if gotAuth != "Bearer pq-jwt-cf" {
 		t.Fatalf("ZAP Authorization = %q, want Bearer pq-jwt-cf", gotAuth)
+	}
+}
+
+func TestCloudflareEgress_ZTServiceParsingAndPurePQDial(t *testing.T) {
+	for _, raw := range []string{
+		"zt://egress",
+		"zt://egress.zt",
+		"zap+pq+zt://egress",
+		"zap+purepq+zt://egress",
+		"zap+zt://egress",
+		"zap+pq://egress.zt",
+		"zap+pq://egress.zt:9653",
+	} {
+		u, err := parseEgressBaseURL(raw)
+		if err != nil {
+			t.Errorf("parseEgressBaseURL(%q) unexpected error: %v", raw, err)
+			continue
+		}
+		if !isZAPScheme(u.Scheme) {
+			t.Errorf("isZAPScheme(%q) = false for %q", u.Scheme, raw)
+		}
+	}
+
+	// Mint ML-DSA-65 mesh cert matching Secret/hanzo-pq-zap-tls (CN=hanzo-pq-zap.internal).
+	caKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	caTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "hanzo-pq-ca"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, caKey.Public(), caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caCert, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
+
+	leafKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: "hanzo-pq-zap.internal"},
+		DNSNames:     []string{"hanzo-pq-zap.internal", "cloud"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, leafKey.Public(), caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafKeyBytes, err := x509.MarshalPKCS8PrivateKey(leafKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: leafKeyBytes})
+	meshPair, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ca.crt"), caPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tls.crt"), certPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tls.key"), keyPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(caPEM)
+	srvTLS := transport.PurePQTLSConfig(&tls.Config{
+		Certificates: []tls.Certificate{meshPair},
+		ClientCAs:    pool,
+		ClientAuth:   tls.RequireAndVerifyClientCert,
+	})
+
+	rawLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pqLn := tls.NewListener(rawLn, srvTLS)
+	var mu sync.Mutex
+	var gotPath, gotAuth string
+	zapSrv := &zaphttp.Server{
+		Handler: func(ctx *fasthttp.RequestCtx) {
+			mu.Lock()
+			gotPath = string(ctx.Path())
+			gotAuth = string(ctx.Request.Header.Peek("Authorization"))
+			mu.Unlock()
+			ctx.SetContentType("application/json")
+			ctx.SetStatusCode(http.StatusOK)
+			_, _ = ctx.WriteString(`{"success":true,"result":{"id":"zt-purge-1"}}`)
+		},
+	}
+	go func() { _ = zapSrv.Serve(pqLn) }()
+	defer func() {
+		_ = zapSrv.Close()
+		_ = pqLn.Close()
+	}()
+
+	t.Setenv("CF_API_TOKEN", "")
+	t.Setenv("CF_ZONE_ID", "zone-zt")
+	t.Setenv("HANZO_EGRESS_URL", "zt://egress")
+	t.Setenv("HANZO_EGRESS_ENFORCE", "true")
+	t.Setenv("EGRESS_TOKEN", "zt-jwt-cf")
+	t.Setenv("EGRESS_CLIENT_ID", "")
+	t.Setenv("EGRESS_CLIENT_SECRET", "")
+	t.Setenv("IAM_CLIENT_ID", "")
+	t.Setenv("IAM_CLIENT_SECRET", "")
+	t.Setenv("EGRESS_TLS_CERT", "")
+	t.Setenv("EGRESS_TLS_KEY", "")
+	t.Setenv("EGRESS_TLS_CA", "")
+	t.Setenv("HANZO_ZAP_TLS_CERT", "")
+	t.Setenv("HANZO_ZAP_TLS_KEY", "")
+	t.Setenv("HANZO_ZAP_TLS_CA", "")
+	t.Setenv("HANZO_PQ_TLS_DIR", dir)
+
+	if !EgressConfigured() || !EgressEnforced() {
+		t.Fatalf("EgressConfigured=%v EgressEnforced=%v, want true/true for zt://egress", EgressConfigured(), EgressEnforced())
+	}
+
+	edge := New(luxlog.New("test"))
+	defer edge.Stop()
+
+	// Inject the mock ZT circuit dialer onto the Edge's egressRoundTripper.
+	var dialMu sync.Mutex
+	var dialed []string
+	rt := edge.client.Transport.(*egressRoundTripper)
+	rt.zapOnce.Do(func() {
+		rt.zap = &purePQZAPTransport{
+			pools: make(map[string]*zaphttp.Transport),
+			ztDial: func(ctx context.Context, service string) (net.Conn, error) {
+				dialMu.Lock()
+				dialed = append(dialed, service)
+				dialMu.Unlock()
+				return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", rawLn.Addr().String())
+			},
+		}
+	})
+
+	if err := edge.PurgeTags(context.Background(), "site-hanzo-zt"); err != nil {
+		t.Fatalf("PurgeTags over zt://egress failed: %v", err)
+	}
+	mu.Lock()
+	p, a := gotPath, gotAuth
+	mu.Unlock()
+	if p != "/v1/route/cloudflare/client/v4/zones/zone-zt/purge_cache" {
+		t.Fatalf("ZAP path = %q, want /v1/route/cloudflare/client/v4/zones/zone-zt/purge_cache", p)
+	}
+	if a != "Bearer zt-jwt-cf" {
+		t.Fatalf("ZAP Authorization = %q, want Bearer zt-jwt-cf", a)
+	}
+	dialMu.Lock()
+	gotDialed := append([]string(nil), dialed...)
+	dialMu.Unlock()
+	if len(gotDialed) != 1 || gotDialed[0] != "egress" {
+		t.Fatalf("ztDial services = %v, want [egress]", gotDialed)
 	}
 }

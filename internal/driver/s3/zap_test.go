@@ -94,7 +94,7 @@ func cloneMeta(m map[string]string) map[string]string {
 	}
 	out := make(map[string]string, len(m))
 	for k, v := range m {
-		out[strings.ToLower(k)] = v
+		out[strings.ToLower(strings.Clone(k))] = strings.Clone(v)
 	}
 	return out
 }
@@ -112,7 +112,7 @@ func (m *memObjectStore) MakeBucket(_ context.Context, bucket, _ string) error {
 	if _, ok := m.buckets[bucket]; ok {
 		return s3obj.ErrBucketAlreadyOwnedByYou
 	}
-	m.buckets[bucket] = &memBucket{created: time.Now().UTC(), objects: map[string]*memObj{}}
+	m.buckets[strings.Clone(bucket)] = &memBucket{created: time.Now().UTC(), objects: map[string]*memObj{}}
 	return nil
 }
 
@@ -233,11 +233,11 @@ func (m *memObjectStore) Put(_ context.Context, bucket, key string, data []byte,
 	cp := append([]byte(nil), data...)
 	etag := md5Hex(cp)
 	now := time.Now().UTC()
-	b.objects[key] = &memObj{
+	b.objects[strings.Clone(key)] = &memObj{
 		data:         cp,
 		etag:         etag,
-		contentType:  opts.ContentType,
-		cacheControl: opts.CacheControl,
+		contentType:  strings.Clone(opts.ContentType),
+		cacheControl: strings.Clone(opts.CacheControl),
 		meta:         cloneMeta(opts.Metadata),
 		mod:          now,
 	}
@@ -324,10 +324,10 @@ func (m *memObjectStore) CreateMultipartUpload(_ context.Context, bucket, key st
 	m.nextID++
 	id := "u-" + strconv.Itoa(m.nextID)
 	m.uploads[id] = &memUpload{
-		bucket:       bucket,
-		key:          key,
-		contentType:  opts.ContentType,
-		cacheControl: opts.CacheControl,
+		bucket:       strings.Clone(bucket),
+		key:          strings.Clone(key),
+		contentType:  strings.Clone(opts.ContentType),
+		cacheControl: strings.Clone(opts.CacheControl),
 		meta:         cloneMeta(opts.Metadata),
 		parts:        map[uint32]memPart{},
 	}
@@ -372,7 +372,7 @@ func (m *memObjectStore) CompleteMultipartUpload(_ context.Context, bucket, key,
 	}
 	etag := fmt.Sprintf("%s-%d", md5Hex(etagHash.Bytes()), len(parts))
 	now := time.Now().UTC()
-	b.objects[key] = &memObj{
+	b.objects[strings.Clone(key)] = &memObj{
 		data:         buf.Bytes(),
 		etag:         etag,
 		contentType:  u.contentType,
@@ -870,6 +870,216 @@ func TestZAPStore_FailClosedSecurityAndHTTPFallback(t *testing.T) {
 		defer st.(*zapStore).Close()
 		if _, err := st.Has(context.Background(), "bkt"); err == nil {
 			t.Fatal("zap+pq:// MUST reject classical P-256 server")
+		}
+	})
+}
+
+func TestS3ZAP_ZTServiceParsingAndPurePQDial(t *testing.T) {
+	t.Run("uri_parsing", func(t *testing.T) {
+		cases := []struct {
+			raw     string
+			wantZT  string
+			wantMod zapMode
+		}{
+			{"zt://s3", "s3", zapModePurePQ},
+			{"zt://s3.zt", "s3", zapModePurePQ},
+			{"zap+pq+zt://s3", "s3", zapModePurePQ},
+			{"zap+purepq+zt://s3", "s3", zapModePurePQ},
+			{"zap+zt://s3", "s3", zapModePurePQ},
+			{"zap+pq://s3.zt", "s3", zapModePurePQ},
+			{"zap+pq://s3.zt:18901", "s3", zapModePurePQ},
+			{"zap+tls://s3.zt", "s3", zapModePQTLS},
+			{"zap://s3.zt", "s3", zapModePlain},
+			{"zap+pq://s3.hanzo.svc.cluster.local:18901", "", zapModePurePQ},
+		}
+		for _, tc := range cases {
+			_, ztSvc, mode, err := parseZAPEndpoint(tc.raw, false, true)
+			if err != nil {
+				t.Errorf("parseZAPEndpoint(%q) unexpected err: %v", tc.raw, err)
+				continue
+			}
+			if ztSvc != tc.wantZT || mode != tc.wantMod {
+				t.Errorf("parseZAPEndpoint(%q) = (zt=%q, mode=%v), want (zt=%q, mode=%v)", tc.raw, ztSvc, mode, tc.wantZT, tc.wantMod)
+			}
+			if !hasZAPScheme(tc.raw) {
+				t.Errorf("hasZAPScheme(%q) = false, want true", tc.raw)
+			}
+		}
+	})
+
+	t.Run("end_to_end_zt_s3_pure_pq_mtls", func(t *testing.T) {
+		clearZAPEnv(t)
+		dir := t.TempDir()
+
+		// Mint ML-DSA-65 mesh cert matching Secret/hanzo-pq-zap-tls (CN=hanzo-pq-zap.internal).
+		caKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
+		if err != nil {
+			t.Fatal(err)
+		}
+		caTmpl := &x509.Certificate{
+			SerialNumber:          big.NewInt(1),
+			Subject:               pkix.Name{CommonName: "hanzo-pq-ca"},
+			NotBefore:             time.Now().Add(-time.Hour),
+			NotAfter:              time.Now().Add(time.Hour),
+			KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+			BasicConstraintsValid: true,
+			IsCA:                  true,
+		}
+		caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, caKey.Public(), caKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		caCert, err := x509.ParseCertificate(caDER)
+		if err != nil {
+			t.Fatal(err)
+		}
+		caPool := x509.NewCertPool()
+		caPool.AddCert(caCert)
+		caFile := filepath.Join(dir, "ca.crt")
+		if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		leafKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
+		if err != nil {
+			t.Fatal(err)
+		}
+		leafTmpl := &x509.Certificate{
+			SerialNumber: big.NewInt(2),
+			Subject:      pkix.Name{CommonName: "hanzo-pq-zap.internal"},
+			NotBefore:    time.Now().Add(-time.Hour),
+			NotAfter:     time.Now().Add(time.Hour),
+			KeyUsage:     x509.KeyUsageDigitalSignature,
+			ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+			DNSNames:     []string{"hanzo-pq-zap.internal", "s3"},
+		}
+		leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, leafKey.Public(), caKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leafKeyDER, err := x509.MarshalPKCS8PrivateKey(leafKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		certFile := filepath.Join(dir, "tls.crt")
+		keyFile := filepath.Join(dir, "tls.key")
+		if err := os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: leafKeyDER}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		meshCert, err := tls.LoadX509KeyPair(certFile, keyFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		mem := newMemObjectStore()
+		srv, err := s3obj.ServePurePQ("tcp", "127.0.0.1:0", mem, &tls.Config{
+			Certificates: []tls.Certificate{meshCert},
+			ClientCAs:    caPool,
+		})
+		if err != nil {
+			t.Fatalf("ServePurePQ: %v", err)
+		}
+		defer srv.Close()
+
+		t.Setenv("S3_ZAP_ENDPOINT", "zt://s3")
+		t.Setenv("S3_ADMIN_ACCESS_KEY", "ak-zt")
+		t.Setenv("S3_ADMIN_SECRET_KEY", "sk-zt")
+		t.Setenv(envHanzoPQTLSDIR, dir)
+
+		st, err := Open(New())
+		if err != nil {
+			t.Fatalf("Open(zt://s3): %v", err)
+		}
+		zs := st.(*zapStore)
+		defer zs.Close()
+
+		var mu sync.Mutex
+		var dialed []string
+		zs.ztDial = func(ctx context.Context, service string) (net.Conn, error) {
+			mu.Lock()
+			dialed = append(dialed, service)
+			mu.Unlock()
+			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", srv.Addr().String())
+		}
+
+		ctx := context.Background()
+		if err := st.Ensure(ctx, "zt-bucket"); err != nil {
+			t.Fatalf("Ensure over zt://s3: %v", err)
+		}
+		payload := []byte("zero-trust-pq-s3-payload")
+		if _, err := st.Put(ctx, "zt-bucket", "hello.txt", bytes.NewReader(payload), int64(len(payload)), object.Put{ContentType: "text/plain"}); err != nil {
+			t.Fatalf("Put over zt://s3: %v", err)
+		}
+		body, err := st.Open(ctx, "zt-bucket", "hello.txt", object.Get{})
+		if err != nil {
+			t.Fatalf("Open over zt://s3: %v", err)
+		}
+		got, err := io.ReadAll(body)
+		_ = body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, payload) {
+			t.Fatalf("Open got %q, want %q", got, payload)
+		}
+		mu.Lock()
+		gotDialed := append([]string(nil), dialed...)
+		mu.Unlock()
+		if len(gotDialed) != 1 || gotDialed[0] != "s3" {
+			t.Fatalf("ztDial services = %v, want [s3]", gotDialed)
+		}
+	})
+
+	t.Run("zt_s3_rejects_classical_server", func(t *testing.T) {
+		clearZAPEnv(t)
+		dir := t.TempDir()
+		caFile, cliCert, cliKey, _, _ := mintMLDSA65Files(t, dir)
+		_, _, _, p256SrvCert := mintP256Files(t, dir)
+
+		rawLn, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		classicalLn := tls.NewListener(rawLn, &tls.Config{
+			Certificates:     []tls.Certificate{p256SrvCert},
+			MinVersion:       tls.VersionTLS13,
+			CurvePreferences: []tls.CurveID{tls.CurveP256},
+		})
+		defer classicalLn.Close()
+		go func() {
+			for {
+				c, err := classicalLn.Accept()
+				if err != nil {
+					return
+				}
+				go func(nc net.Conn) {
+					defer nc.Close()
+					_, _ = io.Copy(io.Discard, nc)
+				}(c)
+			}
+		}()
+
+		t.Setenv("S3_ZAP_ENDPOINT", "zt://s3")
+		t.Setenv("S3_ADMIN_ACCESS_KEY", "ak-zt")
+		t.Setenv("S3_ADMIN_SECRET_KEY", "sk-zt")
+		t.Setenv(envS3ZAPTLSCA, caFile)
+		t.Setenv(envS3ZAPTLSCert, cliCert)
+		t.Setenv(envS3ZAPTLSKey, cliKey)
+
+		st, err := Open(New())
+		if err != nil {
+			t.Fatal(err)
+		}
+		zs := st.(*zapStore)
+		defer zs.Close()
+		zs.ztDial = func(ctx context.Context, _ string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", rawLn.Addr().String())
+		}
+		if _, err := st.Has(context.Background(), "bkt"); err == nil {
+			t.Fatal("zt://s3 MUST reject classical P-256 server")
 		}
 	})
 }

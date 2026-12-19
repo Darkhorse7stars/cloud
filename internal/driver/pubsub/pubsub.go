@@ -93,7 +93,11 @@ func newNATSBus(url, name string) (*natsBus, error) {
 	if tlsCfg != nil {
 		opts = append(opts, nats.Secure(tlsCfg))
 	}
-	nc, err := nats.Connect(url, opts...)
+	dialURL, ztOpt := prepareZTURL(url, tlsCfg)
+	if ztOpt != nil {
+		opts = append(opts, ztOpt)
+	}
+	nc, err := nats.Connect(dialURL, opts...)
 	if err != nil {
 		return nil, err
 	}

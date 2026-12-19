@@ -22,6 +22,7 @@ import (
 
 	"hanzo.ai/cloud/internal/driver/pq"
 	"hanzo.ai/cloud/sdk/object"
+	cloudzt "hanzo.ai/cloud/sdk/zt"
 	objectwire "hanzo.ai/s3/s3/wire/object"
 	"zap-proto.io/go/transport"
 )
@@ -89,6 +90,9 @@ func decodeZAPError(err error) error {
 }
 
 func hasZAPScheme(raw string) bool {
+	if _, ok := cloudzt.ServiceName(raw); ok {
+		return true
+	}
 	s := strings.ToLower(strings.TrimSpace(raw))
 	return strings.HasPrefix(s, zapSchemePurePQ) ||
 		strings.HasPrefix(s, zapSchemePQ) ||
@@ -96,12 +100,25 @@ func hasZAPScheme(raw string) bool {
 		strings.HasPrefix(s, zapSchemePlain)
 }
 
-func parseZAPEndpoint(raw string, secure, hasTLSEnv bool) (addr string, mode zapMode, err error) {
+func parseZAPEndpoint(raw string, secure, hasTLSEnv bool) (addr, ztService string, mode zapMode, err error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return "", zapModePlain, errors.New("s3 zap: empty endpoint")
+		return "", "", zapModePlain, errors.New("s3 zap: empty endpoint")
 	}
 	lower := strings.ToLower(s)
+	if svc, ok := cloudzt.ServiceName(s); ok {
+		switch {
+		case strings.HasPrefix(lower, zapSchemeTLS):
+			mode = zapModePQTLS
+		case strings.HasPrefix(lower, zapSchemePlain):
+			mode = zapModePlain
+		default:
+			// zt://s3, zap+pq+zt://s3, zap+purepq+zt://s3, zap+zt://s3,
+			// zap+pq://s3.zt, zap+purepq://s3.zt, and s3.zt all enforce Pure-PQ mTLS.
+			mode = zapModePurePQ
+		}
+		return "zt://" + svc, svc, mode, nil
+	}
 	switch {
 	case strings.HasPrefix(lower, zapSchemePurePQ):
 		addr = strings.TrimRight(s[len(zapSchemePurePQ):], "/")
@@ -124,9 +141,9 @@ func parseZAPEndpoint(raw string, secure, hasTLSEnv bool) (addr string, mode zap
 		}
 	}
 	if addr == "" {
-		return "", zapModePlain, fmt.Errorf("s3 zap: missing host:port in %q", raw)
+		return "", "", zapModePlain, fmt.Errorf("s3 zap: missing host:port in %q", raw)
 	}
-	return addr, mode, nil
+	return addr, "", mode, nil
 }
 
 func firstEnv(keys ...string) string {
@@ -167,7 +184,7 @@ func resolveZAPTLSEnv() (certFile, keyFile, caFile, serverName string, err error
 	return certFile, keyFile, caFile, serverName, nil
 }
 
-func loadZAPTLSConfig(mode zapMode, addr, certFile, keyFile, caFile, serverName string) (*tls.Config, error) {
+func loadZAPTLSConfig(mode zapMode, addr, ztService, certFile, keyFile, caFile, serverName string) (*tls.Config, error) {
 	if mode == zapModePlain {
 		if pq.RequirePQ() {
 			return nil, fmt.Errorf("s3 zap: plaintext endpoint %q refused: %w", addr, pq.ErrPQRequired)
@@ -176,12 +193,6 @@ func loadZAPTLSConfig(mode zapMode, addr, certFile, keyFile, caFile, serverName 
 	}
 
 	base := &tls.Config{}
-	if serverName == "" {
-		if host, _, err := net.SplitHostPort(addr); err == nil && host != "" {
-			serverName = host
-		}
-	}
-	base.ServerName = serverName
 
 	if caFile != "" {
 		pemBytes, err := os.ReadFile(caFile)
@@ -195,8 +206,10 @@ func loadZAPTLSConfig(mode zapMode, addr, certFile, keyFile, caFile, serverName 
 		base.RootCAs = pool
 	}
 
+	var pair tls.Certificate
 	if certFile != "" {
-		pair, err := tls.LoadX509KeyPair(certFile, keyFile)
+		var err error
+		pair, err = tls.LoadX509KeyPair(certFile, keyFile)
 		if err != nil {
 			return nil, fmt.Errorf("s3 zap: load client keypair (%s, %s): %w", certFile, keyFile, err)
 		}
@@ -215,6 +228,15 @@ func loadZAPTLSConfig(mode zapMode, addr, certFile, keyFile, caFile, serverName 
 		base.Certificates = []tls.Certificate{pair}
 	}
 
+	if serverName == "" {
+		if ztService != "" {
+			serverName = cloudzt.MeshServerName(ztService, pair)
+		} else if host, _, err := net.SplitHostPort(addr); err == nil && host != "" {
+			serverName = host
+		}
+	}
+	base.ServerName = serverName
+
 	if mode == zapModePurePQ {
 		return transport.PurePQTLSConfig(base), nil
 	}
@@ -226,11 +248,13 @@ func loadZAPTLSConfig(mode zapMode, addr, certFile, keyFile, caFile, serverName 
 // Connections are dialed lazily on first RPC and multiplexed safely across
 // concurrent callers via zap-proto.io/go/transport.Conn.
 type zapStore struct {
-	admin  Admin
-	addr   string
-	mode   zapMode
-	tlsCfg *tls.Config
-	cap    []byte
+	admin     Admin
+	addr      string
+	ztService string
+	ztDial    func(context.Context, string) (net.Conn, error)
+	mode      zapMode
+	tlsCfg    *tls.Config
+	cap       []byte
 
 	mu   sync.RWMutex
 	conn transport.Conn
@@ -252,11 +276,11 @@ func openZAP(a Admin) (*zapStore, error) {
 		return nil, err
 	}
 	hasTLSEnv := certFile != "" || caFile != ""
-	addr, mode, err := parseZAPEndpoint(a.zapEndpoint, a.secure, hasTLSEnv)
+	addr, ztService, mode, err := parseZAPEndpoint(a.zapEndpoint, a.secure, hasTLSEnv)
 	if err != nil {
 		return nil, err
 	}
-	tlsCfg, err := loadZAPTLSConfig(mode, addr, certFile, keyFile, caFile, serverName)
+	tlsCfg, err := loadZAPTLSConfig(mode, addr, ztService, certFile, keyFile, caFile, serverName)
 	if err != nil {
 		return nil, err
 	}
@@ -265,12 +289,20 @@ func openZAP(a Admin) (*zapStore, error) {
 		SecretKey: a.sk,
 	})
 	return &zapStore{
-		admin:  a,
-		addr:   addr,
-		mode:   mode,
-		tlsCfg: tlsCfg,
-		cap:    capBytes,
+		admin:     a,
+		addr:      addr,
+		ztService: ztService,
+		mode:      mode,
+		tlsCfg:    tlsCfg,
+		cap:       capBytes,
 	}, nil
+}
+
+func (s *zapStore) dialZT(ctx context.Context, service string) (net.Conn, error) {
+	if s.ztDial != nil {
+		return s.ztDial(ctx, service)
+	}
+	return cloudzt.DialContext(ctx, service)
 }
 
 func (s *zapStore) acquire(ctx context.Context) (transport.Conn, *objectwire.HanzoS3ObjectClient, error) {
@@ -300,6 +332,40 @@ func (s *zapStore) acquire(ctx context.Context) (transport.Conn, *objectwire.Han
 }
 
 func (s *zapStore) dialLocked(ctx context.Context) (transport.Conn, error) {
+	if s.ztService != "" {
+		rawConn, err := s.dialZT(ctx, s.ztService)
+		if err != nil {
+			return nil, fmt.Errorf("s3 zap zt dial %s: %w", s.ztService, err)
+		}
+		switch s.mode {
+		case zapModePurePQ:
+			tc := tls.Client(rawConn, s.tlsCfg)
+			if err := tc.HandshakeContext(ctx); err != nil {
+				_ = rawConn.Close()
+				return nil, fmt.Errorf("s3 zap zt pure-pq handshake %s: %w", s.addr, err)
+			}
+			cs := tc.ConnectionState()
+			if err := transport.VerifyPurePQTLSState(&cs); err != nil {
+				_ = tc.Close()
+				return nil, fmt.Errorf("s3 zap zt pure-pq verify %s: %w", s.addr, err)
+			}
+			return transport.NewConn(tc, nil), nil
+		case zapModePQTLS:
+			tc := tls.Client(rawConn, s.tlsCfg)
+			if err := tc.HandshakeContext(ctx); err != nil {
+				_ = rawConn.Close()
+				return nil, fmt.Errorf("s3 zap zt tls handshake %s: %w", s.addr, err)
+			}
+			cs := tc.ConnectionState()
+			if err := transport.VerifyPQTLSState(&cs); err != nil {
+				_ = tc.Close()
+				return nil, fmt.Errorf("s3 zap zt pq verify %s: %w", s.addr, err)
+			}
+			return transport.NewConn(tc, nil), nil
+		default:
+			return transport.NewConn(rawConn, nil), nil
+		}
+	}
 	switch s.mode {
 	case zapModePurePQ:
 		conn, err := transport.DialContextPurePQ(ctx, "tcp", s.addr, s.tlsCfg)

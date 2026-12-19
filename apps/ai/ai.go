@@ -25,14 +25,20 @@ import (
 	"hanzo.ai/cloud/sdk/secret"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/spec"
+	cloudzt "hanzo.ai/cloud/sdk/zt"
 	"hanzo.ai/cloud/tenant"
 	aimod "hanzo.ai/ai"
 	webtools "hanzo.ai/ai/agent/builtin_tool/web"
 	aictl "hanzo.ai/ai/controllers"
 	aiobject "hanzo.ai/ai/object"
+	aiupstream "hanzo.ai/ai/upstream"
 	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
+
+func init() {
+	aiupstream.RegisterZTDialer(cloudzt.DialContext)
+}
 
 // The MODEL API IS THE RELAY'S REGISTRY, and it is asked rather than described.
 //

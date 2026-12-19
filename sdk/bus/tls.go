@@ -44,7 +44,7 @@ func URLRequiresTLS(rawURL string) bool {
 			continue
 		}
 		switch strings.ToLower(u.Scheme) {
-		case "tls", "nats+tls", "wss":
+		case "tls", "nats+tls", "wss", "zt":
 			return true
 		}
 	}
