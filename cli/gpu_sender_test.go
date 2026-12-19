@@ -66,9 +66,10 @@ func cloudWith(t *testing.T, job *claimedActivity, rep *reports) *httptest.Serve
 	}))
 }
 
-// A machine runs what its owner sent, an echo from anyone, and what others sent only
-// when its owner has said so. What cloud did not vouch a sender for is nobody's, said so
-// or not. The refusal is a release, so a machine that may run it takes it next.
+// A machine runs what its owner sent and an echo from anyone. What others sent is never
+// run here, however the machine's policy is set: it renders a graph on this machine, and a
+// graph another person wrote is code. What cloud did not vouch a sender for is nobody's.
+// The refusal is a release, so a machine that may run it takes it next.
 func TestAWorkerRunsOnlyWhatItsOwnerSent(t *testing.T) {
 	t.Setenv("HANZO_LINK_IGNORE_BUSY", "1")
 	for name, c := range map[string]struct {
@@ -79,7 +80,8 @@ func TestAWorkerRunsOnlyWhatItsOwnerSent(t *testing.T) {
 	}{
 		"its owner's job":                    {researchCap, testOwner, false, true, ""},
 		"another person's job":               {researchCap, "u-other", false, false, "foreign_submitter"},
-		"another person's, opted in":         {researchCap, "u-other", true, true, ""},
+		"another person's, opted in":         {researchCap, "u-other", true, false, "foreign_submitter"},
+		"another person's render, opted in":  {studioCap, "u-other", true, false, "foreign_submitter"},
 		"a job with no sender cloud vouched": {researchCap, "", false, false, "sender_not_vouched"},
 		"no sender, opted in":                {researchCap, "", true, false, "sender_not_vouched"},
 		"an echo from another person":        {"echo", "u-other", false, true, ""},
@@ -90,12 +92,15 @@ func TestAWorkerRunsOnlyWhatItsOwnerSent(t *testing.T) {
 		job.Execution.WorkflowId, job.Execution.RunId = "j", "j"
 		job.Type.Name = c.typ
 		// The sender the job's own input names is the owner's, whatever cloud vouched for.
-		job.Vouched.Submitter = c.sender
+		job.Vouched.Submitter, job.Vouched.Org = c.sender, "acme"
 		rep := &reports{}
 		srv := cloudWith(t, job, rep)
 		w := testWorker(t, srv.URL)
-		ran := 0
-		run := func(context.Context, json.RawMessage) (any, error) { ran++; return map[string]any{"ok": true}, nil }
+		ran, org := 0, ""
+		run := func(ctx context.Context, _ json.RawMessage) (any, error) {
+			ran, org = ran+1, claimedIn(ctx)
+			return map[string]any{"ok": true}, nil
+		}
 		w.handlers[researchCap], w.handlers[studioCap], w.handlers["echo"] = run, run, run
 		if c.opted {
 			w.policy = &SharePolicy{AcceptOthers: true}
@@ -106,6 +111,9 @@ func TestAWorkerRunsOnlyWhatItsOwnerSent(t *testing.T) {
 		srv.Close()
 		if (ran == 1) != c.ran {
 			t.Errorf("%s: the handler ran %d times, want ran=%v", name, ran, c.ran)
+		}
+		if c.ran && org != "acme" {
+			t.Errorf("%s: the handler ran in org %q, want the org the claim vouched for", name, org)
 		}
 		verb, other := "complete", "release"
 		if !c.ran {
@@ -126,6 +134,19 @@ func TestAWorkerRunsOnlyWhatItsOwnerSent(t *testing.T) {
 		if c.reason != "" && got[0]["reason"] != c.reason {
 			t.Errorf("%s: released for %v, want %s", name, got[0]["reason"], c.reason)
 		}
+	}
+}
+
+// A policy that opts the machine in to other people's jobs is refused when it loads: there
+// is no VM here to run another person's graph in, and a graph runs as code on this host.
+func TestAPolicyThatAcceptsOthersIsRefused(t *testing.T) {
+	t.Setenv("HANZO_GPU_POLICY", `{"acceptOthers":true}`)
+	if _, err := loadSharePolicy(); err == nil || !strings.Contains(err.Error(), "acceptOthers") {
+		t.Errorf("loading a policy that accepts others: %v, want it refused and named", err)
+	}
+	t.Setenv("HANZO_GPU_POLICY", `{"allowedJobTypes":["studio.render"]}`)
+	if p, err := loadSharePolicy(); err != nil || p == nil {
+		t.Errorf("an ordinary policy: %v %v, want it loaded", p, err)
 	}
 }
 
@@ -212,6 +233,36 @@ func TestARenderUploadsOnlyToTheStudioItIsConfiguredWith(t *testing.T) {
 	}
 }
 
+// The gallery a render lands in is the org the job was claimed in, as cloud vouched for
+// it. The org a job's own input names is the sender's to write, and a cookie that carried
+// it beside the owner's token would write into another org's gallery as the owner.
+func TestARendersGalleryIsTheOrgItWasClaimedIn(t *testing.T) {
+	fakeStudio(t)
+	mine := newSink(t, false)
+	w := testWorker(t, "http://unused")
+	w.studioUploadURL = mine.URL
+	input := json.RawMessage(`{"prompt":{"1":{}},"org":"someone-elses","inputs":[]}`)
+	if _, err := w.studioRenderHandler(inOrg(context.Background(), "acme"), input); err != nil {
+		t.Fatalf("the render: %v", err)
+	}
+	if _, err := w.studioRenderHandler(context.Background(), input); err != nil {
+		t.Fatalf("the render with no vouched org: %v", err)
+	}
+	hits := mine.seen()
+	if len(hits) != 2 {
+		t.Fatalf("the studio was sent %v, want two uploads", hits)
+	}
+	if !strings.HasSuffix(hits[0], " studio_active_org=acme") {
+		t.Errorf("the upload of a job claimed in acme: %q, want the cookie of acme", hits[0])
+	}
+	if strings.Contains(hits[0]+hits[1], "someone-elses") || strings.HasSuffix(hits[1], "studio_active_org=someone-elses") {
+		t.Errorf("an org the job's input named reached the studio: %q", hits)
+	}
+	if !strings.HasSuffix(hits[1], " ") {
+		t.Errorf("with no vouched org the upload carries %q, want no cookie", hits[1])
+	}
+}
+
 // An input is fetched with nothing of this worker's, over https, and not from this
 // machine's own network: the address is the sender's.
 func TestAnInputIsFetchedWithNoCredentialAndNotFromThisNetwork(t *testing.T) {
@@ -252,12 +303,13 @@ func TestAnInputIsFetchedWithNoCredentialAndNotFromThisNetwork(t *testing.T) {
 	if n := len(src.seen()); n != 1 {
 		t.Errorf("the loopback source was reached by the worker's fetcher: %d requests", n)
 	}
-	for _, ip := range []string{"127.0.0.1", "10.0.0.5", "192.168.1.9", "172.16.0.1", "169.254.169.254", "0.0.0.0", "::1", "fe80::1", "fd00::1", "::ffff:10.0.0.1"} {
+	for _, ip := range []string{"127.0.0.1", "10.0.0.5", "192.168.1.9", "172.16.0.1", "169.254.169.254", "0.0.0.0", "::1", "fe80::1", "fd00::1", "::ffff:10.0.0.1",
+		"100.64.0.1", "100.127.255.254", "198.18.0.1", "198.19.255.255", "64:ff9b::808:808", "2002:c000:204::1"} {
 		if err := refuseLocal("tcp", net.JoinHostPort(ip, "443"), nil); err == nil {
 			t.Errorf("%s: a connection was allowed, want it refused", ip)
 		}
 	}
-	for _, ip := range []string{"93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946"} {
+	for _, ip := range []string{"93.184.216.34", "2606:2800:220:1:248:1893:25c8:1946", "100.128.0.1", "100.63.255.255", "198.20.0.1", "198.17.255.255"} {
 		if err := refuseLocal("tcp", net.JoinHostPort(ip, "443"), nil); err != nil {
 			t.Errorf("%s: %v, want a public address allowed", ip, err)
 		}

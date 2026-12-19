@@ -262,10 +262,8 @@ type SharePolicy struct {
 	AllowedJobTypes []string `json:"allowedJobTypes,omitempty"` // e.g. ["studio.render"] (empty = any this worker handles)
 	AllowedModels   []string `json:"allowedModels,omitempty"`   // model ids allowed (empty = any)
 	MaxConcurrent   int      `json:"maxConcurrent,omitempty"`   // 0 = unbounded (the worker is serial today)
-	// AcceptOthers lets this machine run jobs its owner did not send: an org admin's job
-	// for the fleet, on a machine the org owns. Off, it runs only what its owner sent
-	// (and an echo), whatever the lane hands it. A machine that belongs to a person is
-	// not opted in by anyone but that person.
+	// AcceptOthers is refused (see loadSharePolicy). It once let this machine run jobs its
+	// owner did not send.
 	AcceptOthers bool `json:"acceptOthers,omitempty"`
 }
 
@@ -290,6 +288,11 @@ func loadSharePolicy() (*SharePolicy, error) {
 	if err := json.Unmarshal([]byte(raw), &p); err != nil {
 		return nil, fmt.Errorf("parse share policy: %w", err)
 	}
+	if p.AcceptOthers {
+		return nil, fmt.Errorf("share policy: acceptOthers is refused: this worker renders a ComfyUI graph " +
+			"on this machine, and a graph another person wrote runs here as code under your token; " +
+			"it runs another person's jobs only where the graph runs in a VM, and this worker has none")
+	}
 	return &p, nil
 }
 
@@ -309,8 +312,9 @@ func (w *worker) owner(ctx context.Context) string {
 
 // foreign is the reason this machine does not run a job, or "" when it does. A job it
 // takes runs here under its owner's identity and token, so it must come from a sender
-// cloud vouched for in the claim, and from the owner unless the policy opts the machine
-// in to running others'. An echo runs nothing the sender wrote and runs for anyone.
+// cloud vouched for in the claim, and that sender must be the owner: another person's
+// graph is code on this machine, and this worker has no VM to run it in. An echo runs
+// nothing the sender wrote and runs for anyone.
 func (w *worker) foreign(ctx context.Context, act claimedActivity) string {
 	if act.Type.Name == "echo" {
 		return ""
@@ -319,9 +323,7 @@ func (w *worker) foreign(ctx context.Context, act claimedActivity) string {
 	switch {
 	case sent == "":
 		return "sender_not_vouched"
-	case w.policy != nil && w.policy.AcceptOthers:
-		return ""
-	case sent == w.owner(ctx) && sent != "":
+	case sent == w.owner(ctx):
 		return ""
 	}
 	return "foreign_submitter"
@@ -2028,7 +2030,7 @@ func (w *worker) claimAndRun(ctx context.Context, out io.Writer) error {
 			}
 		}
 	}()
-	result, herr := h(ctx, act.Input)
+	result, herr := h(inOrg(ctx, act.Vouched.Org), act.Input)
 	stopHB()
 	if herr != nil {
 		_, _ = w.report(ctx, act, "fail", map[string]any{"cause": herr.Error()})
@@ -2047,6 +2049,20 @@ func (w *worker) claimAndRun(ctx context.Context, out io.Writer) error {
 
 func (w *worker) actPath(wf, run, verb string) string {
 	return fmt.Sprintf("%s/namespaces/%s/activities/%s/%s/%s", engineAPI, w.jobsNS, wf, run, verb)
+}
+
+// orgKey carries the org a job was claimed in to the handler that runs it.
+type orgKey struct{}
+
+// inOrg is ctx for a job claimed in org, and claimedIn reads it back. The org is the claim's,
+// as cloud vouched for it, and never a field of the job.
+func inOrg(ctx context.Context, org string) context.Context {
+	return context.WithValue(ctx, orgKey{}, org)
+}
+
+func claimedIn(ctx context.Context) string {
+	org, _ := ctx.Value(orgKey{}).(string)
+	return org
 }
 
 // report is one verb on a job this worker claimed: complete, fail, release or
@@ -2074,11 +2090,13 @@ type claimedActivity struct {
 	// LeaseToken is the lease this claim holds: every report on the job carries it, and
 	// cloud answers a report that does not with a refusal.
 	LeaseToken string `json:"leaseToken"`
-	// Vouched is the sender cloud's gate checked the job's seal for. It is a field of the
-	// answer and not of the job's input, so nothing a client sends can write it: a job's
-	// own `_submitter` is only a field of what the sender wrote.
+	// Vouched is what cloud's gate says of the job: the sender whose seal it checked, and
+	// the org the job was claimed in. It is a field of the answer and not of the job's
+	// input, so nothing a client sends can write it: a job's own `_submitter` or `org` is
+	// only a field of what the sender wrote.
 	Vouched struct {
 		Submitter string `json:"submitter"`
+		Org       string `json:"org"`
 	} `json:"vouched"`
 }
 
@@ -2960,7 +2978,6 @@ func authLocal(req *http.Request) {
 func (w *worker) studioRenderHandler(ctx context.Context, input json.RawMessage) (any, error) {
 	var req struct {
 		Prompt json.RawMessage `json:"prompt"`
-		Org    string          `json:"org"`
 		Inputs []inputImage    `json:"inputs"`
 	}
 	if err := json.Unmarshal(input, &req); err != nil || len(req.Prompt) == 0 {
@@ -3029,7 +3046,7 @@ func (w *worker) studioRenderHandler(ctx context.Context, input json.RawMessage)
 				return nil, fmt.Errorf("studio.render: prompt %s failed in the studio: %s", pr.PromptID, why)
 			}
 			outputs := collectOutputs(entry)
-			gallery, uerr := w.uploadOutputs(ctx, outputs, req.Org)
+			gallery, uerr := w.uploadOutputs(ctx, outputs)
 			if uerr != nil {
 				return nil, fmt.Errorf("studio.render: prompt %s rendered but gallery upload failed: %w", pr.PromptID, uerr)
 			}
@@ -3047,12 +3064,12 @@ func (w *worker) studioRenderHandler(ctx context.Context, input json.RawMessage)
 // uploadOutputs fetches each finished render from the LOCAL studio (GET /view) and
 // POSTs it to the org studio's /upload/output with the user's IAM bearer. The remote
 // studio writes to orgs/{org}/output for the ACTIVE org — persisted to the gallery.
-// org is the job's active org (from the browser's org switcher); it is forwarded as
-// the studio_active_org cookie so a worker whose token home-org differs from the
-// active org still lands the output in the right gallery. Returns the stored gallery
+// The org is the one the job was claimed in, as cloud vouched for it (see inOrg); it is
+// forwarded as the studio_active_org cookie so a worker whose token home-org differs
+// still lands the output in the right gallery, and a job cannot name another org's. Returns the stored gallery
 // paths. The base is w.studioUploadURL, this machine's own configuration: a job does not
 // get to name where the owner's token is sent.
-func (w *worker) uploadOutputs(ctx context.Context, outputs []string, org string) ([]string, error) {
+func (w *worker) uploadOutputs(ctx context.Context, outputs []string) ([]string, error) {
 	if len(outputs) == 0 {
 		return nil, nil
 	}
@@ -3072,7 +3089,7 @@ func (w *worker) uploadOutputs(ctx context.Context, outputs []string, org string
 		if err != nil {
 			return stored, fmt.Errorf("fetch %s: %w", o, err)
 		}
-		path, err := w.postGalleryOutput(ctx, base, tok, org, name, sub, data)
+		path, err := w.postGalleryOutput(ctx, base, tok, claimedIn(ctx), name, sub, data)
 		if err != nil {
 			return stored, fmt.Errorf("upload %s: %w", o, err)
 		}
@@ -3342,6 +3359,19 @@ func fetcher() *http.Client {
 	}
 }
 
+// notPublic is what a public host's address is not, beyond what netip names: the shared
+// address space carriers use (100.64.0.0/10, where a mesh or a CGNAT puts this machine's
+// neighbours), the benchmarking range, and the IPv6 forms that carry an IPv4 address
+// through a translator or a tunnel (NAT64 and 6to4), which reach the IPv4 network they
+// were built for.
+var notPublic = []netip.Prefix{
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2002::/16"),
+}
+
 // refuseLocal is a dial Control that refuses any address a sender's URL must not reach.
 func refuseLocal(_, address string, _ syscall.RawConn) error {
 	host, _, err := net.SplitHostPort(address)
@@ -3354,7 +3384,8 @@ func refuseLocal(_, address string, _ syscall.RawConn) error {
 	}
 	ip = ip.Unmap()
 	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsMulticast() || ip.IsUnspecified() || !ip.IsValid() {
+		ip.IsMulticast() || ip.IsUnspecified() || !ip.IsValid() ||
+		slices.ContainsFunc(notPublic, func(p netip.Prefix) bool { return p.Contains(ip) }) {
 		return fmt.Errorf("an input is not fetched from %s: it is on this machine's own network", ip)
 	}
 	return nil
