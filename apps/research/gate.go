@@ -104,6 +104,7 @@ func gate(ctx context.Context, tx orm.DB, cur candidateRecord, approver []string
 	}
 
 	var out []ReceiptEvidence
+	var pairs []countedRunPair
 	for _, s := range canonical(studyRecs) {
 		if s.Project != cur.Project || s.Improvement == nil {
 			continue
@@ -133,11 +134,27 @@ func gate(ctx context.Context, tx orm.DB, cur candidateRecord, approver []string
 				}
 			}
 			out = append(out, ReceiptEvidence{Review: id, ReviewHash: got.ContentHash, Study: s.ID, BaselineHash: want.BaselineHash, RunHash: want.CandidateHash, Verdict: want.Status, RunFiledBy: r.FiledBy, BaselineFiledBy: base.FiledBy})
+			pairs = append(pairs, countedRunPair{study: s, baseline: base, run: r})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Review < out[j].Review })
 	if len(out) == 0 {
 		return nil, refusal("no_improvement_review", "no run naming this candidate is reviewed by a study's ImprovementPolicy; record runs with candidate set to its candidate_id under such a study first")
+	}
+	// Fail-closed 5-rule scientific integrity promotion gate: check all five
+	// invariants (per-question evidence, holdout blindness, training provenance,
+	// independent replication, and safety/protected-intelligence regression).
+	reasons, primaryCode, err := evaluatePromotionIntegrityInTx(ctx, tx, cur, pairs)
+	if err != nil {
+		return nil, err
+	}
+	if len(reasons) > 0 {
+		return nil, refusal(primaryCode,
+			"promotion blocked by scientific integrity gate ("+primaryCode+"): "+reasons[0].Detail).(*zip.HTTPError).With(map[string]any{
+			"reasons":      reasons,
+			"failed_codes": failedCodesOf(reasons),
+			"evidence":     out,
+		})
 	}
 	for _, e := range out {
 		switch e.Verdict {

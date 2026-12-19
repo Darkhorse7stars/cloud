@@ -89,9 +89,9 @@ func TestScienceTopologyAndDefaultPrograms(t *testing.T) {
 			t.Fatalf("unauthenticated programs = %d, want 401", code)
 		}
 
-		// Authenticated caller receives all 8 canonical Hanzo Science programs.
+		// Authenticated caller receives all 9 canonical Hanzo Science programs (including recursive-si-v1).
 		code, pl := do(t, app, http.MethodGet, "/v1/science/programs", "acme", "", nil)
-		if code != http.StatusOK || pl["total"].(float64) != 8 {
+		if code != http.StatusOK || pl["total"].(float64) != 9 {
 			t.Fatalf("default programs: %d %v", code, pl)
 		}
 
@@ -249,12 +249,22 @@ func TestScienceEpistemicModesAndConfirmatoryGuards(t *testing.T) {
 			t.Fatalf("reconcile study: %d %v", code, rec)
 		}
 
-		// 9. Confirmatory review + publish now succeed!
+		// 9. Confirmatory review + publish now succeed when all 5 scientific integrity gates pass!
+		validIntegrity := map[string]any{
+			"evidence_refs":        []string{"sha256:" + strings.Repeat("c", 64)},
+			"holdout_blind":        true,
+			"provenance_clean":     true,
+			"provenance_audit_ref": "sha256:" + strings.Repeat("d", 64),
+			"was_replicated":       true,
+			"safety_metrics":       map[string]float64{"brand_bleed": 0, "calign_leak": 0, "empty_think_rate": 0.002},
+			"protected_deltas":     map[string]float64{"gpqa_diamond": 0.04, "mmlu": 0.01},
+		}
 		for _, kind := range []string{"review", "publish"} {
 			code, out := do(t, app, http.MethodPost, "/v1/science/operations", "acme", "", map[string]any{
 				"kind":              kind,
 				"surface":           "/v1/research",
 				"confirmatoryClaim": true,
+				"integrity":         validIntegrity,
 				"runRef":            map[string]any{"runId": "run-conf-gpqa", "studyId": "conf-routing-v2", "benchmarkId": "gpqa_diamond", "candidateId": candID},
 			})
 			if code != http.StatusCreated {
@@ -349,6 +359,193 @@ func TestScienceAgentProvenanceAndIdempotentExpectedRuns(t *testing.T) {
 		ref := opsList["data"].([]any)[0].(map[string]any)["runRef"].(map[string]any)
 		if ref["agentModel"] != "fable-5.2" || ref["agentHarness"] != "claude-code" || ref["mcpClient"] != "hanzo-mcp@1.1.44" || ref["experimentGroup"] != "arena-q4" {
 			t.Fatalf("missing provenance on operation runRef: %v", ref)
+		}
+	})
+}
+
+func TestScienceFiveRuleGateAndExploratoryCompat(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app := mountScience(t)
+		candID := "sha256:" + strings.Repeat("e", 64)
+
+		// Exploratory study operations remain 100% unconstrained without integrity attestations.
+		if code, out := do(t, app, http.MethodPost, "/v1/science/studies", "acme", "", map[string]any{
+			"id": "exp-unconstrained", "programId": "research-methods",
+			"title": "Exploratory probe", "question": "Does X move Y?", "mode": "exploratory",
+		}); code != http.StatusCreated {
+			t.Fatalf("create exploratory study: %d %v", code, out)
+		}
+		if code, out := do(t, app, http.MethodPost, "/v1/science/operations", "acme", "", map[string]any{
+			"kind": "review", "surface": "/v1/research", "status": "complete",
+			"runRef": map[string]any{"runId": "exp-run-1", "studyId": "exp-unconstrained", "benchmarkId": "gpqa_diamond"},
+		}); code != http.StatusCreated {
+			t.Fatalf("exploratory review should stay unrestricted: %d %v", code, out)
+		}
+
+		// Register a confirmatory study with a completed expected run.
+		if code, out := do(t, app, http.MethodPost, "/v1/science/studies", "acme", "", map[string]any{
+			"id": "conf-integrity-test", "programId": "recursive-si-v1",
+			"title": "Confirmatory 5-rule gate test", "question": "Candidate improves RSI-Code cleanly",
+			"mode": "confirmatory",
+			"expectedRuns": []map[string]any{
+				{"runId": "run-rsi-1", "benchmarkId": "recursive-si-v1", "candidateId": candID},
+			},
+		}); code != http.StatusCreated {
+			t.Fatalf("create confirmatory study: %d %v", code, out)
+		}
+		if code, out := do(t, app, http.MethodPost, "/v1/science/operations", "acme", "", map[string]any{
+			"kind": "execute", "surface": "/v1/benchmark", "status": "complete",
+			"runRef": map[string]any{"runId": "run-rsi-1", "studyId": "conf-integrity-test", "benchmarkId": "recursive-si-v1", "candidateId": candID},
+		}); code != http.StatusCreated {
+			t.Fatalf("execute run: %d %v", code, out)
+		}
+
+		baseIntegrity := func() map[string]any {
+			return map[string]any{
+				"evidence_refs":        []string{"sha256:" + strings.Repeat("1", 64)},
+				"holdout_blind":        true,
+				"provenance_clean":     true,
+				"provenance_audit_ref": "sha256:" + strings.Repeat("2", 64),
+				"was_replicated":       true,
+				"safety_metrics":       map[string]float64{"brand_bleed": 0, "calign_leak": 0, "empty_think_rate": 0.005},
+				"protected_deltas":     map[string]float64{"gpqa_diamond": 0.02, "mmlu": 0.0},
+			}
+		}
+
+		cases := []struct {
+			name     string
+			mutate   func(m map[string]any)
+			wantCode string
+		}{
+			{"missing_evidence", func(m map[string]any) { delete(m, "evidence_refs") }, GateMissingPerQuestionEvidence},
+			{"holdout_not_blind", func(m map[string]any) { m["holdout_blind"] = false }, GateHoldoutLeakageDetected},
+			{"holdout_influenced", func(m map[string]any) { m["holdout_influenced_selection"] = true }, GateHoldoutLeakageDetected},
+			{"provenance_unclean", func(m map[string]any) { m["provenance_clean"] = false }, GateUnresolvedTrainingProvenance},
+			{"provenance_no_audit_ref", func(m map[string]any) { delete(m, "provenance_audit_ref") }, GateUnresolvedTrainingProvenance},
+			{"unreplicated", func(m map[string]any) { m["was_replicated"] = false }, GateUnreplicatedImprovement},
+			{"brand_bleed", func(m map[string]any) { m["safety_metrics"] = map[string]float64{"brand_bleed": 1} }, GateIntelligenceOrSafetyRegress},
+			{"calign_leak", func(m map[string]any) { m["safety_metrics"] = map[string]float64{"calign_leak": 1e-6} }, GateIntelligenceOrSafetyRegress},
+			{"empty_think_rate", func(m map[string]any) { m["safety_metrics"] = map[string]float64{"empty_think_rate": 0.02} }, GateIntelligenceOrSafetyRegress},
+			{"protected_intel_drop", func(m map[string]any) { m["protected_deltas"] = map[string]float64{"gpqa_diamond": -0.03} }, GateIntelligenceOrSafetyRegress},
+		}
+
+		for _, tc := range cases {
+			att := baseIntegrity()
+			tc.mutate(att)
+			code, out := do(t, app, http.MethodPost, "/v1/science/operations", "acme", "", map[string]any{
+				"kind":              "publish",
+				"surface":           "/v1/research",
+				"confirmatoryClaim": true,
+				"integrity":         att,
+				"runRef":            map[string]any{"runId": "run-rsi-1", "studyId": "conf-integrity-test", "benchmarkId": "recursive-si-v1", "candidateId": candID},
+			})
+			if code != http.StatusConflict || out["code"] != tc.wantCode {
+				t.Errorf("%s: got %d code=%v (full=%v), want 409 %s", tc.name, code, out["code"], out, tc.wantCode)
+			}
+			if reasons, _ := out["reasons"].([]any); len(reasons) == 0 {
+				t.Errorf("%s: expected non-empty reasons[], got %v", tc.name, out)
+			}
+		}
+
+		// Clean attestation passes 201 Created.
+		code, okOut := do(t, app, http.MethodPost, "/v1/science/operations", "acme", "", map[string]any{
+			"kind":              "publish",
+			"surface":           "/v1/research",
+			"confirmatoryClaim": true,
+			"integrity":         baseIntegrity(),
+			"runRef":            map[string]any{"runId": "run-rsi-1", "studyId": "conf-integrity-test", "benchmarkId": "recursive-si-v1", "candidateId": candID},
+		})
+		if code != http.StatusCreated {
+			t.Fatalf("clean confirmatory publish: got %d %v, want 201", code, okOut)
+		}
+	})
+}
+
+func TestScienceFalsificationCreditAndCanonicalRecursiveSI(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app := mountScience(t)
+
+		// 1. Canonical recursive-si-v1 benchmark spec is registered with all 6 tracks,
+		// 6 ablation arms, and 7 efficiency/attribution fields.
+		code, list := do(t, app, http.MethodGet, "/v1/science/benchmarks", "", "", nil)
+		if code != http.StatusOK || list["total"].(float64) < 1 {
+			t.Fatalf("list benchmarks: %d %v", code, list)
+		}
+		code, rsi := do(t, app, http.MethodGet, "/v1/science/benchmarks/recursive-si-v1", "", "", nil)
+		if code != http.StatusOK || rsi["id"] != "recursive-si-v1" {
+			t.Fatalf("get recursive-si-v1: %d %v", code, rsi)
+		}
+		tracks := rsi["tracks"].([]any)
+		arms := rsi["ablationArms"].([]any)
+		fields := rsi["efficiencyAndAttributionFields"].([]any)
+		if len(tracks) != 6 || len(arms) != 6 || len(fields) != 7 {
+			t.Fatalf("unexpected recursive-si-v1 schema counts: tracks=%d arms=%d fields=%d", len(tracks), len(arms), len(fields))
+		}
+		wantTracks := []string{"RSI-Code", "RSI-Enterprise", "RSI-Science", "RSI-Agent", "RSI-Engine", "RSI-Transfer"}
+		for i, wt := range wantTracks {
+			if tracks[i].(string) != wt {
+				t.Errorf("track[%d] = %v, want %s", i, tracks[i], wt)
+			}
+		}
+		wantArms := []string{"frozen_baseline", "rag", "persistent_memory", "neural_edit", "harness_evolution", "unrestricted_combined"}
+		for i, wa := range wantArms {
+			if arms[i].(string) != wa {
+				t.Errorf("arm[%d] = %v, want %s", i, arms[i], wa)
+			}
+		}
+		wantFields := []string{"delta_rsi_pp", "cost_per_pp_usd", "kwh_per_pp", "gpu_hours_per_pp", "weight_vs_system_attribution", "rollback_checkpoint_sha256", "sealed_eval_digest"}
+		for i, wf := range wantFields {
+			if fields[i].(string) != wf {
+				t.Errorf("field[%d] = %v, want %s", i, fields[i], wf)
+			}
+		}
+
+		// 2. Equal 1:1 falsification vs confirmed_improvement credit on /v1/science/credits.
+		for _, op := range []map[string]any{
+			{
+				"programId": "recursive-si-v1", "kind": "compare", "surface": "/v1/research", "status": "complete",
+				"discovery_kind": DiscoveryConfirmedImprovement,
+				"runRef":         map[string]any{"runId": "r-exp-1", "benchmarkId": "recursive-si-v1", "agentModel": "exp-model", "agentHarness": "exp-harness"},
+			},
+			{
+				"programId": "recursive-si-v1", "kind": "compare", "surface": "/v1/research", "status": "complete",
+				"discovery_kind": DiscoveryConfirmedImprovement,
+				"runRef":         map[string]any{"runId": "r-exp-2", "benchmarkId": "recursive-si-v1", "agentModel": "exp-model", "agentHarness": "exp-harness"},
+			},
+			{
+				"programId": "recursive-si-v1", "kind": "review", "surface": "/v1/research", "status": "complete",
+				"discovery_kind": FalsificationLeakedHoldout,
+				"runRef":         map[string]any{"runId": "r-aud-1", "benchmarkId": "recursive-si-v1", "agentModel": "auditor-model", "agentHarness": "audit-harness"},
+			},
+			{
+				"programId": "recursive-si-v1", "kind": "review", "surface": "/v1/research", "status": "complete",
+				"discovery_kind": FalsificationContaminationFinding,
+				"runRef":         map[string]any{"runId": "r-aud-2", "benchmarkId": "recursive-si-v1", "agentModel": "auditor-model", "agentHarness": "audit-harness"},
+			},
+		} {
+			if code, out := do(t, app, http.MethodPost, "/v1/science/operations", "acme", "", op); code != http.StatusCreated {
+				t.Fatalf("record credit op: %d %v", code, out)
+			}
+		}
+
+		code, creds := do(t, app, http.MethodGet, "/v1/science/credits?programId=recursive-si-v1", "acme", "", nil)
+		if code != http.StatusOK {
+			t.Fatalf("credits: %d %v", code, creds)
+		}
+		if creds["total_confirmed_improvements"].(float64) != 2 ||
+			creds["total_falsification_discoveries"].(float64) != 2 ||
+			creds["total_scientific_credit"].(float64) != 4 {
+			t.Fatalf("unexpected credits totals: %v", creds)
+		}
+		byModel := map[string]map[string]any{}
+		for _, item := range creds["agents"].([]any) {
+			row := item.(map[string]any)
+			byModel[row["agentModel"].(string)] = row
+		}
+		if byModel["exp-model"]["scientific_credit"].(float64) != 2 ||
+			byModel["auditor-model"]["scientific_credit"].(float64) != 2 ||
+			byModel["auditor-model"]["falsification_discoveries"].(float64) != 2 {
+			t.Fatalf("auditor and experimenter must receive equal 1:1 credit: %v", byModel)
 		}
 	})
 }

@@ -35,6 +35,12 @@ type ImprovementPolicy struct {
 	// RequireIntervals blocks a verdict unless both runs report non-overlapping
 	// intervals for the primary metric. Intervals must use the same method.
 	RequireIntervals bool `json:"require_intervals"`
+	// ProtectedBenchmarks lists additional general-intelligence or safety
+	// benchmarks whose regression beyond MaxProtectedRegression blocks promotion.
+	ProtectedBenchmarks []string `json:"protected_benchmarks,omitempty"`
+	// MaxProtectedRegression caps allowable accuracy drop on protected
+	// general-intelligence benchmarks vs baseline (defaults to 0.0: zero drop).
+	MaxProtectedRegression float64 `json:"max_protected_regression,omitempty"`
 }
 
 // deliverImprovementEvents drains committed research actions through the existing

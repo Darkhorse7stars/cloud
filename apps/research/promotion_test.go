@@ -53,6 +53,28 @@ func idOf(who, art, surface string) string {
 	return id
 }
 
+const (
+	fixturePerQuestionURI = "evidence://fixture/per-question-log"
+	fixtureProvenanceURI  = "evidence://fixture/decontamination-audit"
+)
+
+func boolPtr(v bool) *bool { return &v }
+
+// seedFixtureEvidence files real per-question evidence and decontamination
+// audit artifacts in the research evidence store so fixture promotions pass
+// the fail-closed 5-rule scientific integrity gate.
+func seedFixtureEvidence(t *testing.T, app *zip.App) {
+	t.Helper()
+	for _, ev := range []map[string]any{
+		{"uri": fixturePerQuestionURI, "kind": "document", "content": map[string]any{"items": 100, "type": "per_question_scores"}},
+		{"uri": fixtureProvenanceURI, "kind": "document", "content": map[string]any{"contamination_rate": 0.0, "clean": true}},
+	} {
+		if code, out := asWith(t, app, "harness", "POST", "/v1/research/evidence", ev, inProject); code != http.StatusOK {
+			t.Fatalf("seed evidence %v: %d %v", ev["uri"], code, out)
+		}
+	}
+}
+
 // runOf is a run of the fixture study evaluating the application's
 // harness.policy candidate of the named artifact, measuring accuracy (higher is
 // better, min gain 1 over 70) and latency (lower is better, at most 5 worse
@@ -61,24 +83,52 @@ func runOf(id, art string, accuracy, latency float64) Run {
 	_, _, r := improvementFixture()
 	r.ID, r.Version, r.Commit, r.Candidate = id, "v-"+id, "rev-"+id, idOf("app", art, "harness.policy")
 	r.Measures = []Measure{{Category: "all", Metric: "accuracy", Value: accuracy}, {Category: "all", Metric: "latency_ms", Value: latency}}
+	r.EvidenceRefs = []string{fixturePerQuestionURI}
+	r.HoldoutBlind = boolPtr(true)
+	r.ProvenanceClean = boolPtr(true)
 	return r
 }
 
 // The harness files runs with its own key: neither a candidate's filer nor its
-// approver in these tests.
+// approver in these tests. Replicator is a distinct independent agent key.
 func init() {
 	credentials["harness"] = principal.Principal{Org: "acme", User: "acme/harness", Subject: "acme/harness", Stable: true, Kind: principal.Key, Key: "k2"}
 	credentials["mallory"] = principal.Principal{Org: "acme", User: "acme/mallory", Subject: "acme/mallory", Stable: true, Kind: principal.Key, Key: "k3"}
+	credentials["replicator"] = principal.Principal{Org: "acme", User: "acme/replicator", Subject: "acme/replicator", Stable: true, Kind: principal.Key, Key: "k4"}
 }
 
-// studyAndRuns files the fixture study, its baseline and runs.
+// studyAndRuns files the fixture study, its baseline, runs, and an independent
+// replication run for each candidate run so fixture promotions satisfy the
+// 5-rule fail-closed scientific integrity gate.
 func studyAndRuns(t *testing.T, app *zip.App, runs ...Run) {
 	t.Helper()
+	seedFixtureEvidence(t, app)
 	s, a, _ := improvementFixture()
 	if code, out := asWith(t, app, "harness", "POST", "/v1/research/studies", studyBatch{Studies: []Study{s}}, inProject); code != http.StatusOK {
 		t.Fatalf("study: %d %v", code, out)
 	}
 	fileRuns(t, app, append([]Run{a}, runs...)...)
+	fileReplications(t, app, runs...)
+}
+
+// fileReplications files an independent replication run as "replicator" for each run.
+func fileReplications(t *testing.T, app *zip.App, runs ...Run) {
+	t.Helper()
+	if len(runs) == 0 {
+		return
+	}
+	repls := make([]Run, 0, len(runs))
+	for _, r := range runs {
+		cp := r
+		cp.ID = r.ID + "-repl"
+		cp.Version = "v-" + cp.ID
+		cp.Commit = "rev-" + cp.ID
+		cp.ReplicatedFrom = r.ID
+		repls = append(repls, cp)
+	}
+	if code, out := asWith(t, app, "replicator", "POST", "/v1/research/runs", runBatch{Runs: repls}, inProject); code != http.StatusOK {
+		t.Fatalf("replication runs: %d %v", code, out)
+	}
 }
 
 // fileRuns records runs as the harness's key.
@@ -134,8 +184,12 @@ func propose(t *testing.T, app *zip.App, who, art string) string {
 func qualify(t *testing.T, app *zip.App, who, id string) {
 	t.Helper()
 	code, out := asWith(t, app, who, "POST", "/v1/research/candidates/"+id+"/qualify", qualifyCandidateIn{
-		EvidenceRefs:   []string{"sha256:" + strings.Repeat("a", 64)},
-		ProductFitness: &ProductFitness{VerifiedSuccess: 0.8, Robustness: 0.8, Safety: 1},
+		EvidenceRefs:       []string{fixturePerQuestionURI},
+		HoldoutBlind:       boolPtr(true),
+		ProvenanceClean:    boolPtr(true),
+		ProvenanceAuditRef: fixtureProvenanceURI,
+		WasReplicated:      boolPtr(true),
+		ProductFitness:     &ProductFitness{VerifiedSuccess: 0.8, Robustness: 0.8, Safety: 1},
 	}, inProject)
 	if code != http.StatusOK {
 		t.Fatalf("qualify: %d %v", code, out)
@@ -228,8 +282,18 @@ func TestPromotionIsAnOrgAdminsActBoundToWhatTheyRead(t *testing.T) {
 			t.Errorf("receipt = %v", r)
 		}
 		ev, _ := r["evidence"].([]any)
-		if len(ev) != 1 || ev[0].(map[string]any)["run_hash"] != runHash || ev[0].(map[string]any)["verdict"] != "improved" || !isDigest(ev[0].(map[string]any)["review_hash"].(string)) {
-			t.Errorf("receipt evidence = %v", ev)
+		foundPrimary := false
+		for _, item := range ev {
+			em := item.(map[string]any)
+			if em["verdict"] != "improved" || !isDigest(em["review_hash"].(string)) {
+				t.Errorf("receipt evidence entry invalid = %v", em)
+			}
+			if em["run_hash"] == runHash {
+				foundPrimary = true
+			}
+		}
+		if len(ev) != 2 || !foundPrimary {
+			t.Errorf("receipt evidence = %v, want primary run_hash %s plus independent replication", ev, runHash)
 		}
 		if r["signature"] != nil {
 			t.Errorf("receipt claims a signature this deployment cannot make: %v", r["signature"])
@@ -459,6 +523,12 @@ func TestTheGateReadsTheCanonicalRuns(t *testing.T) {
 		retracted := good
 		retracted.Revision = "retracted"
 		fileRuns(t, app, retracted)
+		retractedRepl := good
+		retractedRepl.ID = good.ID + "-repl"
+		retractedRepl.Revision = "retracted"
+		if code, out := asWith(t, app, "replicator", "POST", "/v1/research/runs", runBatch{Runs: []Run{retractedRepl}}, inProject); code != http.StatusOK {
+			t.Fatalf("retract repl: %d %v", code, out)
+		}
 		if code, m := promote(t, app, "person", id); code != http.StatusConflict || m["code"] != "no_improvement_review" {
 			t.Errorf("promote on a retracted run: %d %v, want 409 no_improvement_review", code, m)
 		}
@@ -515,7 +585,8 @@ func TestRollbackRestoresThePreviousPromotion(t *testing.T) {
 		// A qualifier's rollback_target is not read: the target is the server's own
 		// supersession record.
 		if code, out := asWith(t, app, "agent", "POST", "/v1/research/candidates/"+d+"/qualify", map[string]any{
-			"evidence_refs": []string{"sha256:" + strings.Repeat("d", 64)}, "rollback_target": second,
+			"evidence_refs": []string{fixturePerQuestionURI}, "rollback_target": second,
+			"holdout_blind": true, "provenance_clean": true, "provenance_audit_ref": fixtureProvenanceURI, "was_replicated": true,
 			"product_fitness": ProductFitness{VerifiedSuccess: 0.8, Robustness: 0.8, Safety: 1},
 		}, inProject); code != http.StatusOK {
 			t.Fatalf("qualify d: %d %v", code, out)

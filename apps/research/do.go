@@ -1083,6 +1083,16 @@ type EvolutionCandidate struct {
 	// EvidenceRefs lists content-addressed Evidence or Run digests produced by
 	// evaluating this candidate.
 	EvidenceRefs []string `json:"evidence_refs"`
+	// HoldoutBlind attests that candidate selection was blind to holdout items.
+	HoldoutBlind *bool `json:"holdout_blind,omitempty"`
+	// HoldoutInfluencedSelection flags holdout leakage on selection (fails gate).
+	HoldoutInfluencedSelection bool `json:"holdout_influenced_selection,omitempty"`
+	// ProvenanceClean attests that training data passed decontamination checks.
+	ProvenanceClean *bool `json:"provenance_clean,omitempty"`
+	// ProvenanceAuditRef names the decontamination audit artifact ref in store.
+	ProvenanceAuditRef string `json:"provenance_audit_ref,omitempty"`
+	// WasReplicated attests that the improvement claim was independently replicated.
+	WasReplicated *bool `json:"was_replicated,omitempty"`
 	// Signature is the proposer's optional cryptographic signature over candidate_id.
 	Signature string `json:"signature,omitempty"`
 	// Attestations lists independent verification and qualification attestations.
@@ -1127,8 +1137,13 @@ type candidateRecord struct {
 	Contributors     []AttributionShare     `json:"contributors"`
 	CreatedAt        string                 `json:"created_at"`
 	GateRef          string                 `json:"gate_ref"`
-	EvidenceRefs     []string               `json:"evidence_refs"`
-	Signature        string                 `json:"signature,omitempty"`
+	EvidenceRefs               []string               `json:"evidence_refs"`
+	HoldoutBlind               *bool                  `json:"holdout_blind,omitempty"`
+	HoldoutInfluencedSelection bool                   `json:"holdout_influenced_selection,omitempty"`
+	ProvenanceClean            *bool                  `json:"provenance_clean,omitempty"`
+	ProvenanceAuditRef         string                 `json:"provenance_audit_ref,omitempty"`
+	WasReplicated              *bool                  `json:"was_replicated,omitempty"`
+	Signature                  string                 `json:"signature,omitempty"`
 	Attestations     []CandidateAttestation `json:"attestations"`
 	ProductFitness   *ProductFitness        `json:"product_fitness,omitempty"`
 	EvolutionFitness *EvolutionFitness      `json:"evolution_fitness,omitempty"`
@@ -1152,9 +1167,14 @@ func (r candidateRecord) gone() bool   { return false }
 
 func (r *candidateRecord) seal() error {
 	raw, err := json.Marshal(struct {
-		CandidateID      string                 `json:"candidate_id"`
-		EvidenceRefs     []string               `json:"evidence_refs"`
-		Attestations     []CandidateAttestation `json:"attestations"`
+		CandidateID                string                 `json:"candidate_id"`
+		EvidenceRefs               []string               `json:"evidence_refs"`
+		HoldoutBlind               *bool                  `json:"holdout_blind,omitempty"`
+		HoldoutInfluencedSelection bool                   `json:"holdout_influenced_selection,omitempty"`
+		ProvenanceClean            *bool                  `json:"provenance_clean,omitempty"`
+		ProvenanceAuditRef         string                 `json:"provenance_audit_ref,omitempty"`
+		WasReplicated              *bool                  `json:"was_replicated,omitempty"`
+		Attestations               []CandidateAttestation `json:"attestations"`
 		ProductFitness   *ProductFitness        `json:"product_fitness,omitempty"`
 		EvolutionFitness *EvolutionFitness      `json:"evolution_fitness,omitempty"`
 		Status           string                 `json:"status"`
@@ -1163,9 +1183,14 @@ func (r *candidateRecord) seal() error {
 		RollbackTarget   string                 `json:"rollback_target,omitempty"`
 		RetractedBy      string                 `json:"retracted_by,omitempty"`
 	}{
-		CandidateID:      r.CandidateID,
-		EvidenceRefs:     r.EvidenceRefs,
-		Attestations:     r.Attestations,
+		CandidateID:                r.CandidateID,
+		EvidenceRefs:               r.EvidenceRefs,
+		HoldoutBlind:               r.HoldoutBlind,
+		HoldoutInfluencedSelection: r.HoldoutInfluencedSelection,
+		ProvenanceClean:            r.ProvenanceClean,
+		ProvenanceAuditRef:         r.ProvenanceAuditRef,
+		WasReplicated:              r.WasReplicated,
+		Attestations:               r.Attestations,
 		ProductFitness:   r.ProductFitness,
 		EvolutionFitness: r.EvolutionFitness,
 		Status:           r.Status,
@@ -1210,8 +1235,13 @@ func (r candidateRecord) wire() EvolutionCandidate {
 		Contributors:     contribs,
 		CreatedAt:        r.CreatedAt,
 		GateRef:          r.GateRef,
-		EvidenceRefs:     evs,
-		Signature:        r.Signature,
+		EvidenceRefs:               evs,
+		HoldoutBlind:               r.HoldoutBlind,
+		HoldoutInfluencedSelection: r.HoldoutInfluencedSelection,
+		ProvenanceClean:            r.ProvenanceClean,
+		ProvenanceAuditRef:         r.ProvenanceAuditRef,
+		WasReplicated:              r.WasReplicated,
+		Signature:                  r.Signature,
 		Attestations:     atts,
 		ProductFitness:   r.ProductFitness,
 		EvolutionFitness: r.EvolutionFitness,
@@ -1312,8 +1342,13 @@ func (o ops) postCandidate(ctx context.Context, in *EvolutionCandidate) (*Evolut
 		Contributors:     contribs,
 		CreatedAt:        now(),
 		GateRef:          gateRef,
-		EvidenceRefs:     cleanStrings(in.EvidenceRefs),
-		Signature:        strings.TrimSpace(in.Signature),
+		EvidenceRefs:               cleanStrings(in.EvidenceRefs),
+		HoldoutBlind:               in.HoldoutBlind,
+		HoldoutInfluencedSelection: in.HoldoutInfluencedSelection,
+		ProvenanceClean:            in.ProvenanceClean,
+		ProvenanceAuditRef:         strings.TrimSpace(in.ProvenanceAuditRef),
+		WasReplicated:              in.WasReplicated,
+		Signature:                  strings.TrimSpace(in.Signature),
 		Attestations:     []CandidateAttestation{},
 		ProductFitness:   in.ProductFitness,
 		EvolutionFitness: in.EvolutionFitness,

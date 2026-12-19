@@ -411,6 +411,16 @@ type AgentCorrelationGroup struct {
 	CompleteCount int `json:"complete_count"`
 	// PassRate is CompleteCount / RunCount (0..1).
 	PassRate float64 `json:"pass_rate"`
+	// ConfirmedImprovements counts verified improvement runs/experiments credited to this agent.
+	ConfirmedImprovements int `json:"confirmed_improvements"`
+	// FalsificationDiscoveries counts first-class falsification and audit discoveries
+	// (contradicted claims, leaked holdouts, contamination findings, negative controls,
+	// verified audit runs) credited 1:1 alongside confirmed improvements.
+	FalsificationDiscoveries int `json:"falsification_discoveries"`
+	// FalsificationBreakdown breaks down FalsificationDiscoveries by discovery kind.
+	FalsificationBreakdown map[string]int `json:"falsification_breakdown,omitempty"`
+	// ScientificCredit is the equal-weight sum ConfirmedImprovements + FalsificationDiscoveries.
+	ScientificCredit int `json:"scientific_credit"`
 	// MeanScore is the arithmetic mean of the selected primary metric across this group's records.
 	MeanScore *float64 `json:"mean_score,omitempty"`
 	// MinScore is the lowest primary metric score observed in this group.
@@ -453,6 +463,10 @@ type correlateOut struct {
 	TotalRuns int `json:"total_runs"`
 	// TotalGroups is len(groups).
 	TotalGroups int `json:"total_groups"`
+	// TotalConfirmedImprovements is the total confirmed improvements across all groups.
+	TotalConfirmedImprovements int `json:"total_confirmed_improvements"`
+	// TotalFalsificationDiscoveries is the total falsification/audit discoveries across all groups.
+	TotalFalsificationDiscoveries int `json:"total_falsification_discoveries"`
 	// Groups are the ranked (agent_model, agent_harness) cohorts, ordered by rank ascending.
 	Groups []AgentCorrelationGroup `json:"groups"`
 }
@@ -468,9 +482,11 @@ type corrSample struct {
 	baseline        bool
 	costUSD         float64
 	hasCost         bool
-	durationMS      int64
-	hasDuration     bool
-	metrics         map[string][]float64
+	durationMS        int64
+	hasDuration       bool
+	confirmedImp      bool
+	falsificationKind string
+	metrics           map[string][]float64
 }
 
 func runDurationMS(r Run) (int64, bool) {
@@ -618,6 +634,7 @@ func (o ops) correlateAgents(ctx context.Context, in *correlateIn) (*correlateOu
 				baseline:        r.Baseline,
 				metrics:         map[string][]float64{},
 			}
+			s.confirmedImp, s.falsificationKind = classifyRunDiscovery(r)
 			s.costUSD, s.hasCost = runCostUSD(r)
 			s.durationMS, s.hasDuration = runDurationMS(r)
 
@@ -715,6 +732,7 @@ func (o ops) correlateAgents(ctx context.Context, in *correlateIn) (*correlateOu
 				hasDuration:     e.DurationMS > 0,
 				metrics:         map[string][]float64{},
 			}
+			s.confirmedImp, s.falsificationKind = classifyExperimentDiscovery(e)
 			metricName := e.Metric
 			if metricName == "" {
 				metricName = "value"
@@ -764,9 +782,12 @@ func (o ops) correlateAgents(ctx context.Context, in *correlateIn) (*correlateOu
 		expGroups      map[string]bool
 		benchmarks     map[string]bool
 		runIDs         []string
-		runCount       int
-		completeCount  int
-		hasBaseline    bool
+		runCount         int
+		completeCount    int
+		confirmedImps    int
+		falsifications   int
+		falsifBreakdown  map[string]int
+		hasBaseline      bool
 		totalCost      float64
 		costCount      int
 		totalDur       int64
@@ -791,14 +812,22 @@ func (o ops) correlateAgents(ctx context.Context, in *correlateIn) (*correlateOu
 				harness:    h,
 				mcpClients: map[string]bool{},
 				expGroups:  map[string]bool{},
-				benchmarks: map[string]bool{},
-				metrics:    map[string][]float64{},
+				benchmarks:      map[string]bool{},
+				falsifBreakdown: map[string]int{},
+				metrics:         map[string][]float64{},
 			}
 			accums[k] = a
 		}
 		a.runCount++
 		if s.complete {
 			a.completeCount++
+		}
+		if s.confirmedImp {
+			a.confirmedImps++
+		}
+		if s.falsificationKind != "" {
+			a.falsifications++
+			a.falsifBreakdown[s.falsificationKind]++
 		}
 		if s.baseline {
 			a.hasBaseline = true
@@ -846,18 +875,24 @@ func (o ops) correlateAgents(ctx context.Context, in *correlateIn) (*correlateOu
 	for _, a := range accums {
 		sort.Strings(a.runIDs)
 		g := AgentCorrelationGroup{
-			AgentModel:       a.model,
-			AgentHarness:     a.harness,
-			IsBaseline:       a.hasBaseline,
-			MCPClients:       sortedKeys(a.mcpClients),
-			ExperimentGroups: sortedKeys(a.expGroups),
-			Benchmarks:       sortedKeys(a.benchmarks),
-			RunCount:         a.runCount,
-			CompleteCount:    a.completeCount,
-			PassRate:         float64(a.completeCount) / float64(a.runCount),
-			TotalCostUSD:     a.totalCost,
-			TotalDurationMS:  a.totalDur,
-			RunIDs:           a.runIDs,
+			AgentModel:               a.model,
+			AgentHarness:             a.harness,
+			IsBaseline:               a.hasBaseline,
+			MCPClients:               sortedKeys(a.mcpClients),
+			ExperimentGroups:         sortedKeys(a.expGroups),
+			Benchmarks:               sortedKeys(a.benchmarks),
+			RunCount:                 a.runCount,
+			CompleteCount:            a.completeCount,
+			PassRate:                 float64(a.completeCount) / float64(a.runCount),
+			ConfirmedImprovements:    a.confirmedImps,
+			FalsificationDiscoveries: a.falsifications,
+			ScientificCredit:         a.confirmedImps + a.falsifications,
+			TotalCostUSD:             a.totalCost,
+			TotalDurationMS:          a.totalDur,
+			RunIDs:                   a.runIDs,
+		}
+		if len(a.falsifBreakdown) > 0 {
+			g.FalsificationBreakdown = a.falsifBreakdown
 		}
 		if a.costCount > 0 {
 			g.MeanCostUSD = a.totalCost / float64(a.costCount)
@@ -979,15 +1014,23 @@ func (o ops) correlateAgents(ctx context.Context, in *correlateIn) (*correlateOu
 		}
 	}
 
+	totalConfirmed := 0
+	totalFalsif := 0
+	for _, g := range groups {
+		totalConfirmed += g.ConfirmedImprovements
+		totalFalsif += g.FalsificationDiscoveries
+	}
 	return &correlateOut{
-		Project:         in.Project,
-		ExperimentGroup: wantGroup,
-		Benchmark:       in.Benchmark,
-		Study:           in.Study,
-		Metric:          primaryMetric,
-		Baseline:        baselineLabel,
-		TotalRuns:       len(samples),
-		TotalGroups:     len(groups),
-		Groups:          groups,
+		Project:                       in.Project,
+		ExperimentGroup:               wantGroup,
+		Benchmark:                     in.Benchmark,
+		Study:                         in.Study,
+		Metric:                        primaryMetric,
+		Baseline:                      baselineLabel,
+		TotalRuns:                     len(samples),
+		TotalGroups:                   len(groups),
+		TotalConfirmedImprovements:    totalConfirmed,
+		TotalFalsificationDiscoveries: totalFalsif,
+		Groups:                        groups,
 	}, nil
 }

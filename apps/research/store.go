@@ -1782,9 +1782,16 @@ type runRecord struct {
 	AgentHarness    string    `json:"agent_harness,omitempty"`
 	MCPClient       string    `json:"mcp_client,omitempty"`
 	ExperimentGroup string    `json:"experiment_group,omitempty"`
-	CostUSD         *float64  `json:"cost_usd,omitempty"`
-	DurationMS      *int64    `json:"duration_ms,omitempty"`
-	Measures        []Measure `json:"measures"`
+	CostUSD                    *float64  `json:"cost_usd,omitempty"`
+	DurationMS                 *int64    `json:"duration_ms,omitempty"`
+	EvidenceRefs               []string  `json:"evidence_refs,omitempty"`
+	HoldoutBlind               *bool     `json:"holdout_blind,omitempty"`
+	HoldoutInfluencedSelection bool      `json:"holdout_influenced_selection,omitempty"`
+	ProvenanceClean            *bool     `json:"provenance_clean,omitempty"`
+	ProvenanceAuditRef         string    `json:"provenance_audit_ref,omitempty"`
+	ReplicatedFrom             string    `json:"replicated_from,omitempty"`
+	DiscoveryKind              string    `json:"discovery_kind,omitempty"`
+	Measures                   []Measure `json:"measures"`
 	Notes         string    `json:"notes"`
 	Visibility    string    `json:"visibility"`
 	Trainable     bool      `json:"trainable"`
@@ -1943,6 +1950,13 @@ func (s *store) putRunsBy(ctx context.Context, project string, in []Run, by stri
 			AgentModel: strings.TrimSpace(r.AgentModel), AgentHarness: strings.TrimSpace(r.AgentHarness),
 			MCPClient: strings.TrimSpace(r.MCPClient), ExperimentGroup: strings.TrimSpace(r.ExperimentGroup),
 			CostUSD: r.CostUSD, DurationMS: r.DurationMS,
+			EvidenceRefs:               cleanStrings(r.EvidenceRefs),
+			HoldoutBlind:               r.HoldoutBlind,
+			HoldoutInfluencedSelection: r.HoldoutInfluencedSelection,
+			ProvenanceClean:            r.ProvenanceClean,
+			ProvenanceAuditRef:         strings.TrimSpace(r.ProvenanceAuditRef),
+			ReplicatedFrom:             strings.TrimSpace(r.ReplicatedFrom),
+			DiscoveryKind:              strings.TrimSpace(r.DiscoveryKind),
 			Measures: r.Measures, Notes: r.Notes,
 			Visibility: "private", Trainable: false, Publishable: false,
 			FiledBy: by, FiledAs: as,
@@ -2097,6 +2111,13 @@ func (r runRecord) toRun() Run {
 		AgentModel: r.AgentModel, AgentHarness: r.AgentHarness,
 		MCPClient: r.MCPClient, ExperimentGroup: r.ExperimentGroup,
 		CostUSD: r.CostUSD, DurationMS: r.DurationMS,
+		EvidenceRefs:               r.EvidenceRefs,
+		HoldoutBlind:               r.HoldoutBlind,
+		HoldoutInfluencedSelection: r.HoldoutInfluencedSelection,
+		ProvenanceClean:            r.ProvenanceClean,
+		ProvenanceAuditRef:         r.ProvenanceAuditRef,
+		ReplicatedFrom:             r.ReplicatedFrom,
+		DiscoveryKind:              r.DiscoveryKind,
 		Completion: completionOf(r.Questions, r.Answered, r.Ended),
 		Measures:   r.Measures, Notes: r.Notes,
 		Revision: r.Revision, Canonical: true,

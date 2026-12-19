@@ -62,6 +62,10 @@ func routes(app cloud.Router, s *cloud.Service[*state]) {
 	g.Post("/programs", o.putProgram, zip.WithStatus(http.StatusCreated))
 	g.Get("/programs/:id", o.getProgram)
 
+	g.Get("/benchmarks", o.listBenchmarks)
+	g.Get("/benchmarks/:id", o.getBenchmark)
+	g.Get("/credits", o.listCredits)
+
 	g.Get("/studies", o.listStudies)
 	g.Post("/studies", o.putStudy, zip.WithStatus(http.StatusCreated))
 	g.Get("/studies/:id", o.getStudy)
@@ -141,6 +145,11 @@ func (o ops) topology(_ context.Context, _ *noIn) (*Topology, error) {
 	for _, p := range defaults {
 		progIDs = append(progIDs, p.ID)
 	}
+	benchSpecs := CanonicalBenchmarkSpecs()
+	benchIDs := make([]string, 0, len(benchSpecs))
+	for _, b := range benchSpecs {
+		benchIDs = append(benchIDs, b.ID)
+	}
 	return &Topology{
 		Subsystem:              "science",
 		DuplicateEvidenceStore: false,
@@ -148,6 +157,7 @@ func (o ops) topology(_ context.Context, _ *noIn) (*Topology, error) {
 		StudyModes:             []StudyMode{ModeExploratory, ModeConfirmatory, ModeReplication, ModeQualification, ModeMonitoring},
 		Operations:             bindings,
 		Programs:               progIDs,
+		Benchmarks:             benchIDs,
 	}, nil
 }
 
@@ -608,7 +618,14 @@ func computeStudyReconciliation(study Study, opsList []Operation) StudyReconcili
 		if op.Status.IsFailureOrPartial() {
 			rec.FailedOrPartial++
 		}
+		confirmed, falsKind := ClassifyOperationDiscovery(op)
+		if confirmed {
+			rec.ConfirmedImprovements++
+		} else if falsKind != "" {
+			rec.FalsificationDiscoveries++
+		}
 	}
+	rec.ScientificCredit = rec.ConfirmedImprovements + rec.FalsificationDiscoveries
 	if !study.Mode.IsConfirmatoryClass() {
 		rec.Blocks = append(rec.Blocks, fmt.Sprintf("study mode is %q; exploratory or monitoring results cannot support confirmatory claims", study.Mode))
 	}
@@ -668,6 +685,14 @@ type operationIn struct {
 	// ConfirmatoryClaim marks a review or publish operation as making a confirmatory
 	// or qualification claim. Refused on exploratory studies or incomplete expected runs.
 	ConfirmatoryClaim bool `json:"confirmatoryClaim,omitempty"`
+	// DiscoveryKind optionally tags this operation as a confirmed_improvement or a
+	// first-class falsification/audit discovery (contradicted_claim, leaked_holdout,
+	// contamination_finding, negative_control, verified_audit) for equal 1:1 credit.
+	DiscoveryKind string `json:"discovery_kind,omitempty"`
+	// Integrity supplies the 5-rule promotion integrity attestation evaluated
+	// fail-closed on confirmatory review/publish claims (per-question evidence,
+	// holdout blindness, training provenance, independent replication, safety/intelligence).
+	Integrity *IntegrityAttestation `json:"integrity,omitempty"`
 	// Summary is a concise description of this operation's outcome or failure reason.
 	Summary string `json:"summary,omitempty"`
 	// Metadata carries optional lightweight JSON pointers (never raw evidence rows).
@@ -784,10 +809,27 @@ func (o ops) recordOperation(ctx context.Context, in *operationIn) (*Operation, 
 				return nil, refusal("incomplete_study_evidence",
 					fmt.Sprintf("cannot certify confirmatory %s for study %q: %s", in.Kind, study.ID, strings.Join(rec.Blocks, "; ")))
 			}
+			// Fail-closed 5-rule scientific integrity promotion gate on confirmatory claims.
+			reasons, primaryCode := EvaluateFiveRuleGate(in.Integrity, ref.RunID)
+			if len(reasons) > 0 {
+				return nil, (&zip.HTTPError{
+					Status: http.StatusConflict,
+					Code:   primaryCode,
+					Msg:    fmt.Sprintf("confirmatory %s blocked by scientific integrity gate (%s): %s", in.Kind, primaryCode, reasons[0].Detail),
+				}).With(map[string]any{
+					"reasons":      reasons,
+					"failed_codes": FailedCodesOf(reasons),
+				})
+			}
 		}
 	} else if in.ConfirmatoryClaim && (in.Kind == OpPublish || in.Kind == OpReview) {
 		return nil, refusal("exploratory_cannot_confirm",
 			"confirmatory review or publish requires a registered confirmatory, replication, or qualification studyId")
+	}
+
+	discoveryKind := NormalizeDiscoveryKind(in.DiscoveryKind)
+	if strings.TrimSpace(in.DiscoveryKind) != "" && discoveryKind == "" {
+		return nil, zip.Errorf(http.StatusUnprocessableEntity, "invalid discovery_kind %q", in.DiscoveryKind)
 	}
 
 	op := Operation{
@@ -800,6 +842,8 @@ func (o ops) recordOperation(ctx context.Context, in *operationIn) (*Operation, 
 		Ref:               ref,
 		Status:            status,
 		ConfirmatoryClaim: in.ConfirmatoryClaim,
+		DiscoveryKind:     discoveryKind,
+		Integrity:         in.Integrity,
 		Summary:           strings.TrimSpace(in.Summary),
 		Metadata:          in.Metadata,
 		RecordedBy:        actorOf(ctx),
@@ -912,4 +956,134 @@ func (o ops) getRunLineage(ctx context.Context, in *runIDRef) (*RunLineage, erro
 	sort.Strings(lin.TraceIDs)
 	sort.Strings(lin.SurfacesTouched)
 	return lin, nil
+}
+
+// ── canonical benchmark suites & scientific discovery credits ─────────────────
+
+type benchmarkSpecList struct {
+	// Data holds the canonical model-agnostic scientific benchmark specifications.
+	Data []CanonicalBenchmarkSpec `json:"data"`
+	// Total is the number of canonical benchmark specifications returned.
+	Total int `json:"total"`
+}
+
+// listBenchmarks returns the canonical model-agnostic Hanzo Science benchmark
+// specifications (including recursive-si-v1 with its 6 tracks, 6 ablation arms,
+// and efficiency/attribution schema).
+func (o ops) listBenchmarks(_ context.Context, _ *noIn) (*benchmarkSpecList, error) {
+	specs := CanonicalBenchmarkSpecs()
+	return &benchmarkSpecList{Data: specs, Total: len(specs)}, nil
+}
+
+// getBenchmark returns one canonical Hanzo Science benchmark specification by id.
+func (o ops) getBenchmark(_ context.Context, in *idRef) (*CanonicalBenchmarkSpec, error) {
+	id := strings.TrimSpace(in.ID)
+	for _, s := range CanonicalBenchmarkSpecs() {
+		if s.ID == id {
+			cp := s
+			return &cp, nil
+		}
+	}
+	return nil, zip.ErrNotFound("benchmark spec not found")
+}
+
+type creditsFilter struct {
+	// ProgramID narrows credit scoring to operations under one governing program.
+	ProgramID string `json:"programId"`
+	// StudyID narrows credit scoring to operations under one study.
+	StudyID string `json:"studyId"`
+	// ExperimentGroup narrows credit scoring to one head-to-head experiment group.
+	ExperimentGroup string `json:"experimentGroup"`
+}
+
+// listCredits returns the symmetric scientific discovery credit leaderboard,
+// awarding equal 1:1 weight to confirmed_improvements and falsification_discoveries
+// (contradicted_claim, leaked_holdout, contamination_finding, negative_control,
+// verified_audit) so auditor and experimenter agents are rewarded symmetrically.
+func (o ops) listCredits(ctx context.Context, in *creditsFilter) (*ScientificCreditsOut, error) {
+	org, project, err := tenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	st, err := storeFor(o.s, org, project)
+	if err != nil {
+		return nil, err
+	}
+	opsList, err := st.listOperations(ctx, opQuery{
+		project:         project,
+		programID:       strings.TrimSpace(in.ProgramID),
+		studyID:         strings.TrimSpace(in.StudyID),
+		experimentGroup: strings.TrimSpace(in.ExperimentGroup),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	type acc struct {
+		row AgentCreditRow
+	}
+	byAgent := map[string]*acc{}
+	var totalConfirmed, totalFalsified int
+	for _, op := range opsList {
+		model := strings.TrimSpace(op.Ref.AgentModel)
+		harness := strings.TrimSpace(op.Ref.AgentHarness)
+		if model == "" && harness == "" {
+			if rb := strings.TrimSpace(op.RecordedBy); rb != "" {
+				model = rb
+			} else {
+				model = "unattributed"
+			}
+		}
+		key := strings.ToLower(model) + "\x00" + strings.ToLower(harness)
+		a := byAgent[key]
+		if a == nil {
+			a = &acc{row: AgentCreditRow{
+				AgentModel:             model,
+				AgentHarness:           harness,
+				FalsificationBreakdown: map[string]int{},
+			}}
+			byAgent[key] = a
+		}
+		a.row.OperationsCount++
+		confirmed, falsKind := ClassifyOperationDiscovery(op)
+		if confirmed {
+			a.row.ConfirmedImprovements++
+			totalConfirmed++
+		} else if falsKind != "" {
+			a.row.FalsificationDiscoveries++
+			a.row.FalsificationBreakdown[falsKind]++
+			totalFalsified++
+		}
+	}
+
+	agents := make([]AgentCreditRow, 0, len(byAgent))
+	for _, a := range byAgent {
+		a.row.ScientificCredit = a.row.ConfirmedImprovements + a.row.FalsificationDiscoveries
+		if len(a.row.FalsificationBreakdown) == 0 {
+			a.row.FalsificationBreakdown = nil
+		}
+		agents = append(agents, a.row)
+	}
+	sort.Slice(agents, func(i, j int) bool {
+		if agents[i].ScientificCredit != agents[j].ScientificCredit {
+			return agents[i].ScientificCredit > agents[j].ScientificCredit
+		}
+		if agents[i].FalsificationDiscoveries != agents[j].FalsificationDiscoveries {
+			return agents[i].FalsificationDiscoveries > agents[j].FalsificationDiscoveries
+		}
+		if agents[i].AgentModel != agents[j].AgentModel {
+			return agents[i].AgentModel < agents[j].AgentModel
+		}
+		return agents[i].AgentHarness < agents[j].AgentHarness
+	})
+	for i := range agents {
+		agents[i].Rank = i + 1
+	}
+
+	return &ScientificCreditsOut{
+		TotalConfirmedImprovements:    totalConfirmed,
+		TotalFalsificationDiscoveries: totalFalsified,
+		TotalScientificCredit:         totalConfirmed + totalFalsified,
+		Agents:                        agents,
+	}, nil
 }

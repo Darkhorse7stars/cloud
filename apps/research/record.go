@@ -320,6 +320,24 @@ type Run struct {
 	CostUSD *float64 `json:"cost_usd,omitempty"`
 	// DurationMS is the wall-clock execution duration in milliseconds, when recorded.
 	DurationMS *int64 `json:"duration_ms,omitempty"`
+	// EvidenceRefs lists per-question/per-item evidence artifact digests or URIs
+	// verified in the research artifact/evidence store. Required for promotion.
+	EvidenceRefs []string `json:"evidence_refs,omitempty"`
+	// HoldoutBlind attests that candidate selection was blind to holdout items.
+	HoldoutBlind *bool `json:"holdout_blind,omitempty"`
+	// HoldoutInfluencedSelection flags that holdout data influenced selection,
+	// failing the promotion gate closed with holdout_leakage_detected.
+	HoldoutInfluencedSelection bool `json:"holdout_influenced_selection,omitempty"`
+	// ProvenanceClean attests that training data passed decontamination checks.
+	ProvenanceClean *bool `json:"provenance_clean,omitempty"`
+	// ProvenanceAuditRef names the decontamination audit artifact in the store.
+	ProvenanceAuditRef string `json:"provenance_audit_ref,omitempty"`
+	// ReplicatedFrom names a prior run ID independently replicated by this run.
+	ReplicatedFrom string `json:"replicated_from,omitempty"`
+	// DiscoveryKind classifies first-class scientific outcomes (confirmed_improvement,
+	// contradicted_claim, leaked_holdout, contamination_finding, negative_control,
+	// verified_audit) for equal 1:1 experimenter and auditor credit.
+	DiscoveryKind string `json:"discovery_kind,omitempty"`
 	// Completion is DERIVED on read from Questions, Answered and Ended, and is
 	// never stored or taken from a write: complete, partial, inconsistent or
 	// unknown. It is the field a published number must be checked against.

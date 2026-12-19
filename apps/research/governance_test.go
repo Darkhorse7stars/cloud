@@ -36,7 +36,8 @@ func TestRollbackRestoresOnlyWhatItSuperseded(t *testing.T) {
 
 		b := propose(t, app, "app", "b")
 		if code, out := asWith(t, app, "agent", "POST", "/v1/research/candidates/"+b+"/qualify", map[string]any{
-			"evidence_refs": []string{"sha256:" + strings.Repeat("b", 64)}, "rollback_target": a,
+			"evidence_refs": []string{fixturePerQuestionURI}, "rollback_target": a,
+			"holdout_blind": true, "provenance_clean": true, "provenance_audit_ref": fixtureProvenanceURI, "was_replicated": true,
 			"product_fitness": ProductFitness{VerifiedSuccess: 0.8, Robustness: 0.8, Safety: 1},
 		}, inProject); code != http.StatusOK {
 			t.Fatalf("qualify b: %d %v", code, out)
@@ -51,7 +52,9 @@ func TestRollbackRestoresOnlyWhatItSuperseded(t *testing.T) {
 
 		// Even the candidate a promotion superseded stays down once its last
 		// retirement is a rollback's.
-		fileRuns(t, app, runOf("c-run", "c", 76, 90), runOf("e-run", "e", 77, 90))
+		cRun, eRun := runOf("c-run", "c", 76, 90), runOf("e-run", "e", 77, 90)
+		fileRuns(t, app, cRun, eRun)
+		fileReplications(t, app, cRun, eRun)
 		c := propose(t, app, "app", "c")
 		qualify(t, app, "agent", c)
 		promote(t, app, "person", c)
@@ -179,9 +182,19 @@ func TestTheGateCountsOnlyIndependentRuns(t *testing.T) {
 		if code, m := promote(t, app, "person", i); code != http.StatusOK {
 			t.Fatalf("promote i: %d %v", code, m)
 		}
-		ev := receipts(t, app)[0]["evidence"].([]any)[0].(map[string]any)
-		if ev["run_filed_by"] != "acme/harness" || ev["baseline_filed_by"] != "acme/harness" {
-			t.Errorf("receipt evidence = %v, want the key that filed the runs", ev)
+		evs := receipts(t, app)[0]["evidence"].([]any)
+		sawHarness := false
+		for _, item := range evs {
+			ev := item.(map[string]any)
+			if ev["baseline_filed_by"] != "acme/harness" {
+				t.Errorf("receipt evidence = %v, want baseline filed by acme/harness", ev)
+			}
+			if ev["run_filed_by"] == "acme/harness" {
+				sawHarness = true
+			}
+		}
+		if !sawHarness {
+			t.Errorf("receipt evidence = %v, want acme/harness run attribution", evs)
 		}
 	})
 }

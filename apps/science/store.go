@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS science_operation (
   experiment_group   TEXT NOT NULL DEFAULT '',
   status             TEXT NOT NULL DEFAULT 'complete',
   confirmatory_claim INTEGER NOT NULL DEFAULT 0,
+  discovery_kind     TEXT NOT NULL DEFAULT '',
   summary            TEXT NOT NULL DEFAULT '',
   metadata           TEXT NOT NULL DEFAULT '',
   recorded_by        TEXT NOT NULL DEFAULT '',
@@ -107,6 +108,7 @@ CREATE INDEX IF NOT EXISTS idx_science_op_study ON science_operation (project, s
 			{"agent_harness", "TEXT NOT NULL DEFAULT ''"},
 			{"mcp_client", "TEXT NOT NULL DEFAULT ''"},
 			{"experiment_group", "TEXT NOT NULL DEFAULT ''"},
+			{"discovery_kind", "TEXT NOT NULL DEFAULT ''"},
 		} {
 			has, err := d.HasColumn(ctx, tx, "science_operation", c.name)
 			if err != nil {
@@ -284,7 +286,7 @@ func (s *store) appendOperation(ctx context.Context, op Operation) error {
 	if err := dialect.Text(op.ID, op.Project, op.ProgramID, string(op.Kind), op.Surface, op.UpstreamRef,
 		op.Ref.RunID, op.Ref.StudyID, op.Ref.BenchmarkID, op.Ref.CandidateID, op.Ref.ItemID, op.Ref.TraceID,
 		op.Ref.AgentModel, op.Ref.AgentHarness, op.Ref.MCPClient, op.Ref.ExperimentGroup,
-		string(op.Status), op.Summary, string(op.Metadata), op.RecordedBy, op.RecordedAt); err != nil {
+		string(op.Status), op.DiscoveryKind, op.Summary, string(op.Metadata), op.RecordedBy, op.RecordedAt); err != nil {
 		return fmt.Errorf("science append operation: %w", err)
 	}
 	claim := 0
@@ -296,12 +298,12 @@ INSERT INTO science_operation (
   id, project, program_id, kind, surface, upstream_ref,
   run_id, study_id, benchmark_id, candidate_id, item_id, trace_id,
   agent_model, agent_harness, mcp_client, experiment_group,
-  status, confirmatory_claim, summary, metadata, recorded_by, recorded_at
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
+  status, confirmatory_claim, discovery_kind, summary, metadata, recorded_by, recorded_at
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
 		op.ID, op.Project, op.ProgramID, string(op.Kind), op.Surface, op.UpstreamRef,
 		op.Ref.RunID, op.Ref.StudyID, op.Ref.BenchmarkID, op.Ref.CandidateID, op.Ref.ItemID, op.Ref.TraceID,
 		op.Ref.AgentModel, op.Ref.AgentHarness, op.Ref.MCPClient, op.Ref.ExperimentGroup,
-		string(op.Status), claim, op.Summary, string(op.Metadata), op.RecordedBy, op.RecordedAt)
+		string(op.Status), claim, op.DiscoveryKind, op.Summary, string(op.Metadata), op.RecordedBy, op.RecordedAt)
 	if err != nil {
 		return fmt.Errorf("science append operation: %w", err)
 	}
@@ -327,7 +329,7 @@ func (s *store) listOperations(ctx context.Context, f opQuery) ([]Operation, err
 	q := `SELECT id, project, program_id, kind, surface, upstream_ref,
   run_id, study_id, benchmark_id, candidate_id, item_id, trace_id,
   agent_model, agent_harness, mcp_client, experiment_group,
-  status, confirmatory_claim, summary, metadata, recorded_by, recorded_at
+  status, confirmatory_claim, discovery_kind, summary, metadata, recorded_by, recorded_at
 FROM science_operation WHERE 1=1`
 	var args []any
 	add := func(col string, val any) {
@@ -430,7 +432,7 @@ func scanOperation(sc scanner) (Operation, error) {
 	if err := sc.Scan(&op.ID, &op.Project, &op.ProgramID, &kind, &op.Surface, &op.UpstreamRef,
 		&op.Ref.RunID, &op.Ref.StudyID, &op.Ref.BenchmarkID, &op.Ref.CandidateID, &op.Ref.ItemID, &op.Ref.TraceID,
 		&op.Ref.AgentModel, &op.Ref.AgentHarness, &op.Ref.MCPClient, &op.Ref.ExperimentGroup,
-		&status, &claim, &op.Summary, &meta, &op.RecordedBy, &op.RecordedAt); err != nil {
+		&status, &claim, &op.DiscoveryKind, &op.Summary, &meta, &op.RecordedBy, &op.RecordedAt); err != nil {
 		return Operation{}, err
 	}
 	op.Kind = OperationKind(kind)

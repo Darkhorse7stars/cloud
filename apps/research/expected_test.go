@@ -44,6 +44,7 @@ func TestPromotionGateReconcilesExpectedRuns(t *testing.T) {
 		quietDelivery(t)
 		app := mountThread(t)
 
+		seedFixtureEvidence(t, app)
 		s, base, _ := improvementFixture()
 		if code, out := asWith(t, app, "harness", "POST", "/v1/research/studies", studyBatch{Studies: []Study{s}}, inProject); code != http.StatusOK {
 			t.Fatalf("study: %d %v", code, out)
@@ -93,8 +94,12 @@ func TestPromotionGateReconcilesExpectedRuns(t *testing.T) {
 			t.Fatalf("promote with untagged expected run: got %d %v, want 409 missing_expected_run", code, prom)
 		}
 
-		// Now file exp-run-2 properly tagged and improved.
-		fileRuns(t, app, runOf("exp-run-2", "a-exp", 76, 94))
+		// Now file exp-run-2 properly tagged and improved as an independent replicator.
+		exp2 := runOf("exp-run-2", "a-exp", 76, 94)
+		exp2.ReplicatedFrom = "exp-run-1"
+		if code, out := asWith(t, app, "replicator", "POST", "/v1/research/runs", runBatch{Runs: []Run{exp2}}, inProject); code != http.StatusOK {
+			t.Fatalf("replicator exp-run-2: %d %v", code, out)
+		}
 
 		// Reconciliation now shows 2 complete, 0 missing, 0 unresolved.
 		code, listed = asWith(t, app, "key", "GET", "/v1/research/expected-runs?candidate="+id, nil, inProject)

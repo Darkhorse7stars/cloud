@@ -86,6 +86,15 @@ type ResearchSummary struct {
 	CostUSD float64 `json:"cost_usd"`
 	// Verdicts is the epistemic verdict breakdown across canonical experiments.
 	Verdicts SummaryVerdicts `json:"verdicts"`
+	// ConfirmedImprovements counts verified improvement runs and experiments.
+	ConfirmedImprovements int `json:"confirmed_improvements"`
+	// FalsificationDiscoveries counts contradicted claims, leaked holdouts,
+	// contamination findings, negative controls, and verified audit runs (1:1 equal credit).
+	FalsificationDiscoveries int `json:"falsification_discoveries"`
+	// FalsificationBreakdown breaks down FalsificationDiscoveries by discovery kind.
+	FalsificationBreakdown map[string]int `json:"falsification_breakdown,omitempty"`
+	// ScientificCredit is the equal-weight total ConfirmedImprovements + FalsificationDiscoveries.
+	ScientificCredit int `json:"scientific_credit"`
 	// RecentVerdicts lists up to 10 most recent canonical experiments ordered newest-first with classified verdicts.
 	RecentVerdicts []RecentVerdict `json:"recent_verdicts"`
 }
@@ -170,6 +179,9 @@ func (s *store) summary(ctx context.Context, project string) (ResearchSummary, e
 
 	var verdicts SummaryVerdicts
 	activeRuns := 0
+	confirmedImps := 0
+	falsifications := 0
+	falsifBreakdown := map[string]int{}
 	for _, e := range exps {
 		if e.Status == "running" || e.Status == "planning" {
 			activeRuns++
@@ -184,10 +196,22 @@ func (s *store) summary(ctx context.Context, project string) (ResearchSummary, e
 		default:
 			verdicts.Inconclusive++
 		}
+		if ok, fKind := classifyExperimentDiscovery(e); ok {
+			confirmedImps++
+		} else if fKind != "" {
+			falsifications++
+			falsifBreakdown[fKind]++
+		}
 	}
 	for _, r := range runs {
 		if r.Completion == "partial" {
 			activeRuns++
+		}
+		if ok, fKind := classifyRunDiscovery(r); ok {
+			confirmedImps++
+		} else if fKind != "" {
+			falsifications++
+			falsifBreakdown[fKind]++
 		}
 	}
 
@@ -224,21 +248,28 @@ func (s *store) summary(ctx context.Context, project string) (ResearchSummary, e
 		})
 	}
 
+	if len(falsifBreakdown) == 0 {
+		falsifBreakdown = nil
+	}
 	return ResearchSummary{
-		Project:             project,
-		Projects:            projects,
-		Experiments:         totals.Experiments,
-		TotalExperiments:    len(exps),
-		ExperimentsRetained: totals.ExperimentsRetained,
-		Evidence:            len(evByURI),
-		EvidenceVersions:    evVersions,
-		Studies:             len(studies),
-		Runs:                len(runs),
-		ActiveRuns:          activeRuns,
-		Benchmarks:          benchCount,
-		CostUSD:             totals.CostUSD,
-		Verdicts:            verdicts,
-		RecentVerdicts:      recent,
+		Project:                  project,
+		Projects:                 projects,
+		Experiments:              totals.Experiments,
+		TotalExperiments:         len(exps),
+		ExperimentsRetained:      totals.ExperimentsRetained,
+		Evidence:                 len(evByURI),
+		EvidenceVersions:         evVersions,
+		Studies:                  len(studies),
+		Runs:                     len(runs),
+		ActiveRuns:               activeRuns,
+		Benchmarks:               benchCount,
+		CostUSD:                  totals.CostUSD,
+		Verdicts:                 verdicts,
+		ConfirmedImprovements:    confirmedImps,
+		FalsificationDiscoveries: falsifications,
+		FalsificationBreakdown:   falsifBreakdown,
+		ScientificCredit:         confirmedImps + falsifications,
+		RecentVerdicts:           recent,
 	}, nil
 }
 
