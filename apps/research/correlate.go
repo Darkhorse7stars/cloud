@@ -7,6 +7,7 @@ package research
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"net/http"
 	"slices"
@@ -16,6 +17,142 @@ import (
 
 	"zap-proto.io/zip"
 )
+
+// byScientist is the structured scientist/v1 provenance envelope persisted in
+// Run.By when runners record attribution inside the by column rather than
+// top-level agent_model / agent_harness columns.
+type byScientist struct {
+	Schema        string `json:"schema"`
+	AgentID       string `json:"agent_id"`
+	Model         string `json:"model"`
+	ModelRevision string `json:"model_revision"`
+	AgentModel    string `json:"agent_model"`
+	Harness       string `json:"harness"`
+	AgentHarness  string `json:"agent_harness"`
+}
+
+// knownPlainHarnesses maps recognized plain-string agent harness names and
+// aliases stored in Run.By to their canonical lowercase harness identifier.
+// Non-matching plain strings (humans, emails, cron/ci/system jobs) remain
+// unattributed rather than being misclassified as agents.
+var knownPlainHarnesses = map[string]string{
+	"antigravity": "antigravity",
+	"codex":       "codex",
+	"codex-cli":   "codex",
+	"claude-code": "claude-code",
+	"claude_code": "claude-code",
+	"claudecode":  "claude-code",
+	"hanzo-dev":   "hanzo-dev",
+	"hanzo_dev":   "hanzo-dev",
+	"hanzo-code":  "hanzo-dev",
+	"cursor":      "cursor",
+	"aider":       "aider",
+	"opencode":    "opencode",
+	"windsurf":    "windsurf",
+	"gemini-cli":  "gemini-cli",
+	"gemini_cli":  "gemini-cli",
+	"gen":         "gen",
+}
+
+// cleanAttribution trims whitespace and treats sentinel placeholders
+// ("unknown", "unattributed") as absent so fallback attribution can resolve.
+func cleanAttribution(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.EqualFold(s, "unknown") || strings.EqualFold(s, "unattributed") {
+		return ""
+	}
+	return s
+}
+
+func firstAttribution(vals ...string) string {
+	for _, v := range vals {
+		if c := cleanAttribution(v); c != "" {
+			return c
+		}
+	}
+	return ""
+}
+
+func normalizeKnownHarness(s string) string {
+	s = cleanAttribution(s)
+	if s == "" {
+		return ""
+	}
+	if canonical, ok := knownPlainHarnesses[strings.ToLower(s)]; ok {
+		return canonical
+	}
+	return s
+}
+
+// parseByAttribution extracts fallback (agent_model, agent_harness) attribution
+// from a Run.By value. JSON objects (e.g. scientist/v1 envelopes) are parsed for
+// model/model_revision/agent_model and harness/agent_harness/agent_id. Known
+// plain-string harness values (and safe "<harness>/<model>", "<model>/<harness>",
+// or "<harness>@<version>" forms) are normalized; empty, malformed, human, and
+// system values return ("", "").
+func parseByAttribution(by string) (model, harness string) {
+	raw := strings.TrimSpace(by)
+	if raw == "" {
+		return "", ""
+	}
+	if strings.HasPrefix(raw, "{") {
+		var doc byScientist
+		if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+			return "", ""
+		}
+		return firstAttribution(doc.Model, doc.ModelRevision, doc.AgentModel),
+			normalizeKnownHarness(firstAttribution(doc.Harness, doc.AgentHarness, doc.AgentID))
+	}
+	if strings.ContainsAny(raw, " \t\r\n[]{}\"'") {
+		return "", ""
+	}
+	if canonical, ok := knownPlainHarnesses[strings.ToLower(raw)]; ok {
+		return "", canonical
+	}
+	if left, _, ok := strings.Cut(raw, "@"); ok {
+		if canonical, ok := knownPlainHarnesses[strings.ToLower(left)]; ok {
+			return "", canonical
+		}
+		return "", ""
+	}
+	if left, right, ok := strings.Cut(raw, "/"); ok && !strings.Contains(right, "/") {
+		if canonical, ok := knownPlainHarnesses[strings.ToLower(left)]; ok {
+			return cleanAttribution(right), canonical
+		}
+		if canonical, ok := knownPlainHarnesses[strings.ToLower(right)]; ok {
+			return cleanAttribution(left), canonical
+		}
+	}
+	return "", ""
+}
+
+// resolveAgentAttribution returns the effective (agent_model, agent_harness)
+// for correlation. Explicit non-empty values (other than "unknown"/"unattributed")
+// take precedence; missing fields independently fall back to Run.By.
+func resolveAgentAttribution(explicitModel, explicitHarness, by string) (string, string) {
+	model := cleanAttribution(explicitModel)
+	harness := cleanAttribution(explicitHarness)
+	if model != "" && harness != "" {
+		return model, harness
+	}
+	byModel, byHarness := parseByAttribution(by)
+	if model == "" {
+		model = byModel
+	}
+	if harness == "" {
+		harness = byHarness
+	}
+	return model, harness
+}
+
+func matchesAnyFold(want []string, got string) bool {
+	for _, w := range want {
+		if strings.EqualFold(w, got) {
+			return true
+		}
+	}
+	return false
+}
 
 // agentIdentityKey returns the normalized (agent_model, agent_harness) identity
 // of a run or experiment. Both empty means legacy/unattributed provenance.
@@ -228,6 +365,12 @@ type correlateIn struct {
 	BaselineHarness string `json:"baseline_harness"`
 	// Source restricts input records to "runs", "experiments", or "all" (default "all").
 	Source string `json:"source"`
+	// Since bounds correlation to runs/experiments timestamped at or after this RFC3339 instant.
+	Since string `json:"since"`
+	// SinceHours bounds correlation to runs/experiments within the trailing N hours (positive number).
+	SinceHours float64 `json:"since_hours"`
+	// Visibility narrows to one or more comma-separated visibility levels (private, org, public).
+	Visibility string `json:"visibility"`
 }
 
 // MetricStats summarizes one metric across a grouped (agent_model, agent_harness) cohort.
@@ -358,9 +501,12 @@ func runCostUSD(r Run) (float64, bool) {
 
 // CorrelateResearchAgents aggregates and ranks research runs and experiments by
 // (agent_model, agent_harness), computing mean/min/max score, delta and percent
-// improvement vs baseline, pass rate, count, cost, and duration. Filterable by
-// ?experiment_group=, ?benchmark=, ?study=, ?project=, ?metric=, ?agent_model=,
-// ?agent_harness=, ?mcp_client=, and ?completion=.
+// improvement vs baseline, pass rate, count, cost, and duration. When top-level
+// agent_model or agent_harness is empty or "unknown", attribution falls back to
+// structured scientist/v1 JSON or recognized plain-string harness values in the
+// run's by column. Filterable by ?experiment_group=, ?benchmark=, ?study=,
+// ?project=, ?metric=, ?agent_model=, ?agent_harness=, ?mcp_client=,
+// ?completion=, ?since=, ?since_hours=, and ?visibility=.
 func (o ops) correlateAgents(ctx context.Context, in *correlateIn) (*correlateOut, error) {
 	st, org, err := o.orgStore(ctx)
 	if err != nil {
@@ -376,6 +522,42 @@ func (o ops) correlateAgents(ctx context.Context, in *correlateIn) (*correlateOu
 	}
 	if src != "all" && src != "runs" && src != "experiments" {
 		return nil, zip.Errorf(http.StatusUnprocessableEntity, "source must be all, runs, or experiments")
+	}
+
+	var (
+		hasSince    bool
+		sinceCutoff time.Time
+	)
+	if raw := strings.TrimSpace(in.Since); raw != "" {
+		t, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return nil, zip.Errorf(http.StatusUnprocessableEntity, "since must be RFC3339")
+		}
+		sinceCutoff = t.UTC()
+		hasSince = true
+	}
+	if math.IsNaN(in.SinceHours) || math.IsInf(in.SinceHours, 0) || in.SinceHours < 0 {
+		return nil, zip.Errorf(http.StatusUnprocessableEntity, "since_hours must be non-negative")
+	}
+	if in.SinceHours > 0 {
+		cutoff := time.Now().UTC().Add(-time.Duration(in.SinceHours * float64(time.Hour)))
+		if !hasSince || cutoff.After(sinceCutoff) {
+			sinceCutoff = cutoff
+			hasSince = true
+		}
+	}
+	sinceFilter := ""
+	if hasSince {
+		sinceFilter = sinceCutoff.Format(time.RFC3339Nano)
+	}
+
+	wantVisibilities := items(in.Visibility)
+	for i, v := range wantVisibilities {
+		v = strings.ToLower(v)
+		if !visibilities[v] {
+			return nil, zip.Errorf(http.StatusUnprocessableEntity, "visibility must be private, org, or public")
+		}
+		wantVisibilities[i] = v
 	}
 
 	benches := items(in.Benchmark)
@@ -394,8 +576,7 @@ func (o ops) correlateAgents(ctx context.Context, in *correlateIn) (*correlateOu
 			Benchmarks:      benches,
 			Study:           in.Study,
 			Completion:      in.Completion,
-			AgentModels:     wantModels,
-			AgentHarnesses:  wantHarnesses,
+			Since:           sinceFilter,
 			MCPClient:       wantMCP,
 			ExperimentGroup: wantGroup,
 		})
@@ -404,11 +585,33 @@ func (o ops) correlateAgents(ctx context.Context, in *correlateIn) (*correlateOu
 			return nil, zip.Errorf(http.StatusInternalServerError, "research correlate failed")
 		}
 		for _, r := range rs {
+			vis := r.Visibility
+			if vis == "" {
+				vis = "private"
+			}
+			if len(wantVisibilities) > 0 && !slices.Contains(wantVisibilities, vis) {
+				continue
+			}
+			effModel, effHarness := resolveAgentAttribution(r.AgentModel, r.AgentHarness, r.By)
+			matchModel := effModel
+			if matchModel == "" {
+				matchModel = "unattributed"
+			}
+			matchHarness := effHarness
+			if matchHarness == "" {
+				matchHarness = "unattributed"
+			}
+			if len(wantModels) > 0 && !matchesAnyFold(wantModels, matchModel) {
+				continue
+			}
+			if len(wantHarnesses) > 0 && !matchesAnyFold(wantHarnesses, matchHarness) {
+				continue
+			}
 			s := corrSample{
 				id:              r.ID,
 				benchmark:       r.Benchmark,
-				agentModel:      r.AgentModel,
-				agentHarness:    r.AgentHarness,
+				agentModel:      effModel,
+				agentHarness:    effHarness,
 				mcpClient:       r.MCPClient,
 				experimentGroup: r.ExperimentGroup,
 				complete:        r.Completion == completionComplete,
@@ -449,8 +652,6 @@ func (o ops) correlateAgents(ctx context.Context, in *correlateIn) (*correlateOu
 	if (src == "all" || src == "experiments") && in.Study == "" {
 		exps, err := st.listExperimentsFiltered(ctx, expFilter{
 			Project:         in.Project,
-			AgentModels:     wantModels,
-			AgentHarnesses:  wantHarnesses,
 			MCPClient:       wantMCP,
 			ExperimentGroup: wantGroup,
 		})
@@ -460,6 +661,37 @@ func (o ops) correlateAgents(ctx context.Context, in *correlateIn) (*correlateOu
 		}
 		for _, e := range exps {
 			if len(benches) > 0 && !slices.Contains(benches, e.Task) {
+				continue
+			}
+			vis := e.Visibility
+			if vis == "" {
+				vis = "private"
+			}
+			if len(wantVisibilities) > 0 && !slices.Contains(wantVisibilities, vis) {
+				continue
+			}
+			if hasSince {
+				ts := e.TS
+				if ts == 0 {
+					ts = e.ReceivedAt
+				}
+				if ts <= 0 || time.Unix(ts, 0).UTC().Before(sinceCutoff) {
+					continue
+				}
+			}
+			effModel, effHarness := resolveAgentAttribution(e.AgentModel, e.AgentHarness, "")
+			matchModel := effModel
+			if matchModel == "" {
+				matchModel = "unattributed"
+			}
+			matchHarness := effHarness
+			if matchHarness == "" {
+				matchHarness = "unattributed"
+			}
+			if len(wantModels) > 0 && !matchesAnyFold(wantModels, matchModel) {
+				continue
+			}
+			if len(wantHarnesses) > 0 && !matchesAnyFold(wantHarnesses, matchHarness) {
 				continue
 			}
 			comp := completionComplete
@@ -472,8 +704,8 @@ func (o ops) correlateAgents(ctx context.Context, in *correlateIn) (*correlateOu
 			s := corrSample{
 				id:              e.ID,
 				benchmark:       e.Task,
-				agentModel:      e.AgentModel,
-				agentHarness:    e.AgentHarness,
+				agentModel:      effModel,
+				agentHarness:    effHarness,
 				mcpClient:       e.MCPClient,
 				experimentGroup: e.ExperimentGroup,
 				complete:        answered(e.Status),

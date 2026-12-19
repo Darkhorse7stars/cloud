@@ -1,6 +1,6 @@
 {
-  "paths": 2322,
-  "operations": 3209,
+  "paths": 2327,
+  "operations": 3214,
   "products": {
     "account": 11,
     "ad": 7,
@@ -51,7 +51,7 @@
     "exec": 4,
     "experiment": 7,
     "explorer": 2,
-    "finance": 36,
+    "finance": 37,
     "flag": 12,
     "flow": 11,
     "form": 29,
@@ -93,7 +93,7 @@
     "principal": 10,
     "project": 31,
     "prompt": 6,
-    "provider": 103,
+    "provider": 107,
     "provisioning": 30,
     "pubsub": 2,
     "reference": 6,

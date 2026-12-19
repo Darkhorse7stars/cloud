@@ -329,7 +329,7 @@ func init() {
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/research GET /v1/research/correlate", zip.Doc{
-		Description: "Aggregates and ranks research runs and experiments by\n(agent_model, agent_harness), computing mean/min/max score, delta and percent\nimprovement vs baseline, pass rate, count, cost, and duration. Filterable by\n?experiment_group=, ?benchmark=, ?study=, ?project=, ?metric=, ?agent_model=,\n?agent_harness=, ?mcp_client=, and ?completion=.",
+		Description: "Aggregates and ranks research runs and experiments by\n(agent_model, agent_harness), computing mean/min/max score, delta and percent\nimprovement vs baseline, pass rate, count, cost, and duration. When top-level\nagent_model or agent_harness is empty or \"unknown\", attribution falls back to\nstructured scientist/v1 JSON or recognized plain-string harness values in the\nrun's by column. Filterable by ?experiment_group=, ?benchmark=, ?study=,\n?project=, ?metric=, ?agent_model=, ?agent_harness=, ?mcp_client=,\n?completion=, ?since=, ?since_hours=, and ?visibility=.",
 		Fields: map[string]string{
 			"AgentCorrelationGroup.agent_harness":     "AgentHarness is the agent harness identifier for this group (\"unattributed\" when empty).",
 			"AgentCorrelationGroup.agent_model":       "AgentModel is the agent model identifier for this group (\"unattributed\" when empty).",
@@ -369,8 +369,11 @@ func init() {
 			"correlateIn.mcp_client":                  "MCPClient narrows to records submitted by a specific mcp_client identifier.",
 			"correlateIn.metric":                      "Metric selects the primary metric used for scoring, delta, and ranking.\nWhen omitted, all matched metrics are aggregated and the primary metric is inferred.",
 			"correlateIn.project":                     "Project narrows to one project within the org. Empty correlates across all projects.",
+			"correlateIn.since":                       "Since bounds correlation to runs/experiments timestamped at or after this RFC3339 instant.",
+			"correlateIn.since_hours":                 "SinceHours bounds correlation to runs/experiments within the trailing N hours (positive number).",
 			"correlateIn.source":                      "Source restricts input records to \"runs\", \"experiments\", or \"all\" (default \"all\").",
 			"correlateIn.study":                       "Study narrows to runs belonging to one study ID.",
+			"correlateIn.visibility":                  "Visibility narrows to one or more comma-separated visibility levels (private, org, public).",
 			"correlateOut.baseline":                   "Baseline identifies the (agent_model, agent_harness) baseline group used for delta calculation, if any.",
 			"correlateOut.benchmark":                  "Benchmark is the benchmark filter applied, if any.",
 			"correlateOut.experiment_group":           "ExperimentGroup is the experiment_group filter applied, if any.",

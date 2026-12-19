@@ -1247,7 +1247,7 @@
       "get": {
         "operationId": "get_research_correlate",
         "summary": "Aggregates and ranks research runs and experiments by (agent_model, agent_harness), computing mean/min/max score, delta and percent improvement vs baseline, pass rate, count, cost, and duration.",
-        "description": "Aggregates and ranks research runs and experiments by\n(agent_model, agent_harness), computing mean/min/max score, delta and percent\nimprovement vs baseline, pass rate, count, cost, and duration. Filterable by\n?experiment_group=, ?benchmark=, ?study=, ?project=, ?metric=, ?agent_model=,\n?agent_harness=, ?mcp_client=, and ?completion=.",
+        "description": "Aggregates and ranks research runs and experiments by\n(agent_model, agent_harness), computing mean/min/max score, delta and percent\nimprovement vs baseline, pass rate, count, cost, and duration. When top-level\nagent_model or agent_harness is empty or \"unknown\", attribution falls back to\nstructured scientist/v1 JSON or recognized plain-string harness values in the\nrun's by column. Filterable by ?experiment_group=, ?benchmark=, ?study=,\n?project=, ?metric=, ?agent_model=, ?agent_harness=, ?mcp_client=,\n?completion=, ?since=, ?since_hours=, and ?visibility=.",
         "tags": [
           "research"
         ],
@@ -1365,6 +1365,34 @@
             "in": "query",
             "required": false,
             "description": "Source restricts input records to \"runs\", \"experiments\", or \"all\" (default \"all\").",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Since bounds correlation to runs/experiments timestamped at or after this RFC3339 instant.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since_hours",
+            "in": "query",
+            "required": false,
+            "description": "SinceHours bounds correlation to runs/experiments within the trailing N hours (positive number).",
+            "schema": {
+              "format": "double",
+              "type": "number"
+            }
+          },
+          {
+            "name": "visibility",
+            "in": "query",
+            "required": false,
+            "description": "Visibility narrows to one or more comma-separated visibility levels (private, org, public).",
             "schema": {
               "type": "string"
             }

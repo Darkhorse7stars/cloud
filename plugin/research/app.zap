@@ -338,6 +338,9 @@ struct correlateIn {
     BaselineModel   text @80
     BaselineHarness text @88
     Source          text @96
+    Since           text @104
+    SinceHours      f64  @112
+    Visibility      text @120
 }
 
 struct decisionsIn {

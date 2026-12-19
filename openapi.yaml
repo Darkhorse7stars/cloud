@@ -33314,6 +33314,40 @@ components:
             type: string
           type: array
       type: object
+    finance.QuickBooksSyncedCompany:
+      properties:
+        accountsSynced:
+          description: AccountsSynced is the count of QuickBooks Chart of Accounts
+            records fetched and mapped.
+          format: int64
+          type: integer
+        companyName:
+          description: CompanyName is the connected QuickBooks company display name.
+          type: string
+        entityId:
+          description: EntityID is the resolved ASC 810 legal entity slug whose ledger
+            received this company's entries.
+          type: string
+        realmId:
+          description: RealmID is Intuit's QuickBooks Online company identifier (realmId).
+          type: string
+        skippedDuplicates:
+          description: SkippedDuplicates is the count of already-synced vouchers skipped
+            idempotently.
+          format: int64
+          type: integer
+        vouchersPosted:
+          description: VouchersPosted is the count of newly posted balanced double-entry
+            vouchers written for this company.
+          format: int64
+          type: integer
+        warnings:
+          description: Warnings lists non-fatal account mapping or journal notices
+            recorded while syncing this company.
+          items:
+            type: string
+          type: array
+      type: object
     finance.Rule:
       properties:
         category:
@@ -33453,6 +33487,72 @@ components:
           description: SourceID is the idempotent voucher key ("<scheduleId>:<YYYY-MM>")
             posted under sourceKind "schedule".
           type: string
+      type: object
+    finance.SyncQuickBooksRequest:
+      properties:
+        entityId:
+          description: |-
+            EntityID explicitly assigns the synced QuickBooks company to a specific ASC 810 legal entity
+            slug (e.g. "hanzo-industries" or "hanzo-ai"). Only valid when syncing a single company; when
+            omitted, the entity slug and ASC 810 ownership are resolved automatically from the company name.
+          type: string
+        from:
+          description: |-
+            From is the optional inclusive start date of the QuickBooks Trial Balance and journal sync
+            window in YYYY-MM-DD or RFC3339 format.
+          type: string
+        realmId:
+          description: |-
+            RealmID restricts syncing to a single connected QuickBooks Online company realmId.
+            When omitted (or when syncAll is true), every connected QuickBooks company for the org is synced.
+          type: string
+        sandbox:
+          description: Sandbox targets the org's sandbox entity registry and ledgers
+            when true; false writes live books.
+          type: boolean
+        syncAll:
+          description: SyncAll syncs every connected QuickBooks Online company for
+            the org in a single pass when true.
+          type: boolean
+        to:
+          description: |-
+            To is the optional inclusive end date of the QuickBooks Trial Balance and journal sync window
+            in YYYY-MM-DD or RFC3339 format.
+          type: string
+      type: object
+    finance.SyncQuickBooksResponse:
+      properties:
+        accountsSynced:
+          description: AccountsSynced is the total count of QuickBooks accounts inspected
+            across all synced companies.
+          format: int64
+          type: integer
+        consolidated:
+          $ref: '#/components/schemas/finance.ConsolidatedReport'
+          description: Consolidated is the recomputed ASC 810 consolidated financial
+            report across all controlled entities.
+        entities:
+          description: Entities lists every registered legal entity in the org's ASC
+            810 corporate hierarchy after sync.
+          items:
+            $ref: '#/components/schemas/finance.Entity'
+          type: array
+        skippedDuplicates:
+          description: SkippedDuplicates is the total count of already-posted vouchers
+            skipped idempotently.
+          format: int64
+          type: integer
+        syncedCompanies:
+          description: SyncedCompanies lists each QuickBooks Online company synced
+            during this run.
+          items:
+            $ref: '#/components/schemas/finance.QuickBooksSyncedCompany'
+          type: array
+        vouchersPosted:
+          description: VouchersPosted is the total count of newly posted balanced
+            vouchers across all synced companies.
+          format: int64
+          type: integer
       type: object
     finance.TrialBalance:
       properties:
@@ -71366,6 +71466,68 @@ components:
           items:
             $ref: '#/components/schemas/provider.opView'
           type: array
+      type: object
+    provider.quickbooksCompaniesOut:
+      properties:
+        companies:
+          description: Companies are the connected QuickBooks Online companies, sorted
+            by realmId. Never null.
+          items:
+            $ref: '#/components/schemas/provider.quickbooksCompanyView'
+          type: array
+      type: object
+    provider.quickbooksCompanyView:
+      properties:
+        accountLabel:
+          description: AccountLabel is the QuickBooks company display name (e.g. "Hanzo
+            Industries, Inc.").
+          type: string
+        connectedAt:
+          description: ConnectedAt is when the company was last connected, RFC 3339
+            UTC.
+          type: string
+        expiresAt:
+          description: ExpiresAt is when the cached access token expires, RFC 3339
+            UTC.
+          type: string
+        realmId:
+          description: RealmID is Intuit's QuickBooks Online company identifier (realmId).
+          type: string
+      type: object
+    provider.quickbooksQueryOut:
+      properties:
+        accountLabel:
+          description: AccountLabel is the display name of the queried QuickBooks
+            company.
+          type: string
+        query:
+          description: Query is the Intuit QBO query executed against the company.
+          type: string
+        realmId:
+          description: RealmID is the QuickBooks company realmId that was queried.
+          type: string
+        response:
+          additionalProperties: {}
+          description: Response is the decoded QuickBooks Online Query API JSON envelope.
+          type: object
+      type: object
+    provider.quickbooksReportOut:
+      properties:
+        accountLabel:
+          description: AccountLabel is the display name of the queried QuickBooks
+            company.
+          type: string
+        realmId:
+          description: RealmID is the QuickBooks company realmId that was queried.
+          type: string
+        report:
+          description: Report is the canonical QuickBooks Online report name fetched.
+          type: string
+        response:
+          additionalProperties: {}
+          description: Response is the decoded QuickBooks Online Reports API JSON
+            payload.
+          type: object
       type: object
     provider.refreshOut:
       properties:
@@ -137644,6 +137806,50 @@ paths:
       x-app: finance
       x-public: true
       x-tool: true
+  /v1/finance/sync/quickbooks:
+    post:
+      description: |-
+        Pulls live Chart of Accounts, Trial Balance reports, and recent Journal
+        Entries from connected QuickBooks Online companies for the caller's org, resolves or
+        registers each company's ASC 810 Legal Entity, maps QuickBooks accounts onto Hanzo's
+        fixed GAAP chart of accounts, posts idempotent balanced double-entry vouchers tagged
+        `qbo:{realmId}:...`, and recomputes the full ASC 810 consolidated package. Repeated
+        calls are 100% idempotent and skip previously posted vouchers without double-posting.
+      operationId: post_finance_sync_quickbooks
+      requestBody:
+        content:
+          application/json:
+            example:
+              from: "2026-01-01"
+              syncAll: true
+              to: "2026-12-31"
+            schema:
+              $ref: '#/components/schemas/finance.SyncQuickBooksRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/finance.SyncQuickBooksResponse'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Pulls live Chart of Accounts, Trial Balance reports, and recent Journal
+        Entries from connected QuickBooks Online companies for the caller's org, resolves
+        or registers each company's ASC 810 Legal Entity, maps QuickBooks accounts
+        onto Hanzo's fixed GAAP chart of accounts, posts idempotent balanced double-entry
+        vouchers tagged `qbo:{realmId}:...`, and recomputes the full ASC 810 consolidated
+        package.
+      tags:
+      - finance
+      x-app: finance
+      x-public: true
+      x-tool: true
   /v1/finance/transactions:
     get:
       description: |-
@@ -184520,6 +184726,197 @@ paths:
       - provider
       x-app: provider
       x-public: true
+  /v1/provider/quickbooks/accounts:
+    get:
+      description: |-
+        Queries the connected QuickBooks Online company's Chart of Accounts
+        (`SELECT * FROM Account MAXRESULTS 1000`) using the org's KMS-custodied OAuth credential,
+        automatically rotating expiring access tokens before calling Intuit.
+      operationId: get_provider_quickbooks_accounts
+      parameters:
+      - description: RealmID selects which connected QuickBooks company to query;
+          optional when only one company is connected.
+        example: "934145001"
+        in: query
+        name: realmId
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/provider.quickbooksQueryOut'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Queries the connected QuickBooks Online company's Chart of Accounts
+        (`SELECT * FROM Account MAXRESULTS 1000`) using the org's KMS-custodied OAuth
+        credential, automatically rotating expiring access tokens before calling Intuit.
+      tags:
+      - provider
+      x-app: provider
+      x-public: true
+      x-tool: true
+  /v1/provider/quickbooks/companies:
+    get:
+      description: |-
+        Lists every QuickBooks Online company connected for the caller's
+        org, including each company's Intuit realmId, display label, connection timestamp, and
+        access-token expiry. Tokens stay sealed in KMS and never appear in the response.
+      operationId: get_provider_quickbooks_companies
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                companies:
+                - accountLabel: Hanzo Industries, Inc.
+                  connectedAt: "2026-12-19T01:00:00Z"
+                  realmId: "934145001"
+              schema:
+                $ref: '#/components/schemas/provider.quickbooksCompaniesOut'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Lists every QuickBooks Online company connected for the caller's org,
+        including each company's Intuit realmId, display label, connection timestamp,
+        and access-token expiry.
+      tags:
+      - provider
+      x-app: provider
+      x-public: true
+      x-tool: true
+  /v1/provider/quickbooks/reports/{report}:
+    get:
+      description: |-
+        Fetches a live financial report (`ProfitAndLoss`, `BalanceSheet`,
+        `TrialBalance`, or `GeneralLedger`) from QuickBooks Online for a connected company over
+        an optional `start_date`..`end_date` window under `Accrual` (default) or `Cash` basis.
+      operationId: get_provider_quickbooks_reports_by_report
+      parameters:
+      - description: |-
+          Report is the QuickBooks Online report name from the :report path parameter:
+          ProfitAndLoss, BalanceSheet, TrialBalance, or GeneralLedger.
+        example: TrialBalance
+        in: path
+        name: report
+        required: true
+        schema:
+          type: string
+      - description: RealmID selects which connected QuickBooks company to query;
+          optional when only one company is connected.
+        example: "934145001"
+        in: query
+        name: realmId
+        required: false
+        schema:
+          type: string
+      - description: StartDate is the optional report start date in YYYY-MM-DD format.
+        example: "2026-01-01"
+        in: query
+        name: start_date
+        required: false
+        schema:
+          type: string
+      - description: EndDate is the optional report end date in YYYY-MM-DD format.
+        example: "2026-12-31"
+        in: query
+        name: end_date
+        required: false
+        schema:
+          type: string
+      - description: AccountingMethod selects "Accrual" (default) or "Cash" accounting
+          basis.
+        example: Accrual
+        in: query
+        name: accounting_method
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/provider.quickbooksReportOut'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Fetches a live financial report (`ProfitAndLoss`, `BalanceSheet`, `TrialBalance`,
+        or `GeneralLedger`) from QuickBooks Online for a connected company over an
+        optional `start_date`..`end_date` window under `Accrual` (default) or `Cash`
+        basis.
+      tags:
+      - provider
+      x-app: provider
+      x-public: true
+      x-tool: true
+  /v1/provider/quickbooks/transactions:
+    get:
+      description: |-
+        Queries live transaction records (`JournalEntry`, `Purchase`,
+        `Invoice`, `Bill`, or `Deposit`) from a connected QuickBooks Online company.
+      operationId: get_provider_quickbooks_transactions
+      parameters:
+      - description: RealmID selects which connected QuickBooks company to query;
+          optional when only one company is connected.
+        example: "934145001"
+        in: query
+        name: realmId
+        required: false
+        schema:
+          type: string
+      - description: 'Entity selects the QuickBooks transaction entity: JournalEntry
+          (default), Purchase, Invoice, Bill, or Deposit.'
+        example: JournalEntry
+        in: query
+        name: entity
+        required: false
+        schema:
+          type: string
+      - description: Max caps the maximum number of records returned (1..1000, default
+          200).
+        example: 200
+        in: query
+        name: max
+        required: false
+        schema:
+          format: int64
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/provider.quickbooksQueryOut'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Queries live transaction records (`JournalEntry`, `Purchase`, `Invoice`,
+        `Bill`, or `Deposit`) from a connected QuickBooks Online company.
+      tags:
+      - provider
+      x-app: provider
+      x-public: true
+      x-tool: true
   /v1/provider/slack/channels:
     get:
       description: |-
@@ -187705,9 +188102,12 @@ paths:
       description: |-
         Aggregates and ranks research runs and experiments by
         (agent_model, agent_harness), computing mean/min/max score, delta and percent
-        improvement vs baseline, pass rate, count, cost, and duration. Filterable by
-        ?experiment_group=, ?benchmark=, ?study=, ?project=, ?metric=, ?agent_model=,
-        ?agent_harness=, ?mcp_client=, and ?completion=.
+        improvement vs baseline, pass rate, count, cost, and duration. When top-level
+        agent_model or agent_harness is empty or "unknown", attribution falls back to
+        structured scientist/v1 JSON or recognized plain-string harness values in the
+        run's by column. Filterable by ?experiment_group=, ?benchmark=, ?study=,
+        ?project=, ?metric=, ?agent_model=, ?agent_harness=, ?mcp_client=,
+        ?completion=, ?since=, ?since_hours=, and ?visibility=.
       operationId: get_research_correlate
       parameters:
       - description: Project narrows to one project within the org. Empty correlates
@@ -187798,6 +188198,28 @@ paths:
           (default "all").
         in: query
         name: source
+        required: false
+        schema:
+          type: string
+      - description: Since bounds correlation to runs/experiments timestamped at or
+          after this RFC3339 instant.
+        in: query
+        name: since
+        required: false
+        schema:
+          type: string
+      - description: SinceHours bounds correlation to runs/experiments within the
+          trailing N hours (positive number).
+        in: query
+        name: since_hours
+        required: false
+        schema:
+          format: double
+          type: number
+      - description: Visibility narrows to one or more comma-separated visibility
+          levels (private, org, public).
+        in: query
+        name: visibility
         required: false
         schema:
           type: string
