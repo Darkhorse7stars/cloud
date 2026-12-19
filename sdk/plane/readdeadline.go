@@ -69,6 +69,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/valyala/fasthttp"
 	zaphttp "zap-proto.io/http"
 	"zap-proto.io/zip"
 )
