@@ -13,6 +13,7 @@ import (
 	kv "github.com/hanzokv/go/v9"
 	"golang.org/x/sync/singleflight"
 
+	kvdriver "hanzo.ai/cloud/internal/driver/kv"
 	cloudzt "hanzo.ai/cloud/sdk/zt"
 )
 
@@ -47,9 +48,11 @@ type KVStatus struct {
 	Error string `json:"error,omitempty"`
 }
 
-// HanzoKV implements KVStore over github.com/hanzokv/go/v9.
+// HanzoKV implements KVStore over Pure-PQ mTLS 1.3 ZAP (when KV_URL uses zap://
+// or zap+pq://) or github.com/hanzokv/go/v9 RESP (when KV_URL uses redis:// or kv://).
 type HanzoKV struct {
 	client *kv.Client
+	zap    *kvdriver.ZAPClient
 }
 
 // NewHanzoKV connects to Hanzo KV at rawURL; an empty or invalid URL returns nil
@@ -57,6 +60,13 @@ type HanzoKV struct {
 func NewHanzoKV(rawURL string) *HanzoKV {
 	if rawURL == "" {
 		return nil
+	}
+	if kvdriver.IsZAPURL(rawURL) {
+		zc, err := kvdriver.OpenZAP(rawURL)
+		if err != nil {
+			return nil
+		}
+		return &HanzoKV{zap: zc}
 	}
 	normURL, _, isZT := cloudzt.NormalizeURL(rawURL, "kv", "6381")
 	opt, err := kv.ParseURL(normURL)
@@ -74,26 +84,49 @@ func NewHanzoKV(rawURL string) *HanzoKV {
 
 // Get fetches raw bytes from Hanzo KV.
 func (h *HanzoKV) Get(ctx context.Context, key string) ([]byte, error) {
-	if h == nil || h.client == nil {
+	if h == nil || (h.zap == nil && h.client == nil) {
 		return nil, errors.New("kv not configured")
+	}
+	if h.zap != nil {
+		return h.zap.Get(ctx, key)
 	}
 	return h.client.Get(ctx, key).Bytes()
 }
 
 // Set stores raw bytes in Hanzo KV with ttl.
 func (h *HanzoKV) Set(ctx context.Context, key string, val []byte, ttl time.Duration) error {
-	if h == nil || h.client == nil {
+	if h == nil || (h.zap == nil && h.client == nil) {
 		return errors.New("kv not configured")
+	}
+	if h.zap != nil {
+		return h.zap.Set(ctx, key, val, ttl)
 	}
 	return h.client.Set(ctx, key, val, ttl).Err()
 }
 
 // Ping verifies Hanzo KV reachability.
 func (h *HanzoKV) Ping(ctx context.Context) error {
-	if h == nil || h.client == nil {
+	if h == nil || (h.zap == nil && h.client == nil) {
 		return errors.New("kv not configured")
 	}
+	if h.zap != nil {
+		return h.zap.Ping(ctx)
+	}
 	return h.client.Ping(ctx).Err()
+}
+
+// Close releases underlying KV connections.
+func (h *HanzoKV) Close() error {
+	if h == nil {
+		return nil
+	}
+	if h.zap != nil {
+		return h.zap.Close()
+	}
+	if h.client != nil {
+		return h.client.Close()
+	}
+	return nil
 }
 
 // Cache is the Hanzo KV acceleration layer with versioned keys, in-process

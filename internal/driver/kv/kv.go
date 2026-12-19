@@ -37,8 +37,13 @@ type kv struct {
 }
 
 // A process that links this package answers across pods when KV_URL names a KV.
+// zap:// / zap+pq:// / zap+purepq:// URLs unconditionally speak Pure-PQ mTLS 1.3
+// ZAP (:9653); redis:// / rediss:// / kv:// / kvs:// keep the RESP driver.
 func init() {
 	coord.Register(coord.Driver{Backend: func(url string, p coord.Periods) (coord.Backend, error) {
+		if IsZAPURL(url) {
+			return newZAPCoordBackend(url, p.OpenFor())
+		}
 		return newKV(url, p.OpenFor())
 	}})
 }

@@ -972,10 +972,24 @@ func attrString(v any) string {
 // creates itself.
 type datastoreSink struct {
 	conn ds.Conn
+	zap  *dsdriver.ZAPClient
 }
 
-// newDatastoreSink opens (and pings) the native Datastore connection from the DSN.
+// newDatastoreSink opens (and pings) the Datastore connection from the DSN.
+// zap:// / zap+pq:// / zap+purepq:// DSNs unconditionally speak Pure-PQ mTLS 1.3
+// ZAP (:9996); clickhouse:// / http:// / tcp:// DSNs keep github.com/hanzo-ds/go.
 func newDatastoreSink(ctx context.Context, dsn string) (*datastoreSink, error) {
+	if dsdriver.IsZAPURL(dsn) {
+		zc, err := dsdriver.OpenZAP(dsn)
+		if err != nil {
+			return nil, fmt.Errorf("open datastore zap: %w", err)
+		}
+		if err := zc.Ping(ctx); err != nil {
+			_ = zc.Close()
+			return nil, fmt.Errorf("ping datastore zap: %w", err)
+		}
+		return &datastoreSink{conn: zc.DriverConn(), zap: zc}, nil
+	}
 	opt, err := dsdriver.ParseDSN(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("parse datastore dsn: %w", err)
@@ -991,10 +1005,17 @@ func newDatastoreSink(ctx context.Context, dsn string) (*datastoreSink, error) {
 	return &datastoreSink{conn: conn}, nil
 }
 
-// Insert writes rows to a table as ONE prepared native batch. table is stated
+// Insert writes rows to a table as ONE prepared batch. table is stated
 // FULLY QUALIFIED by every caller (event.span, event.log): the DSN names no
 // database, so an unqualified name would silently address `default`.
 func (s *datastoreSink) Insert(ctx context.Context, table string, columns []string, rows [][]any) error {
+	if s.zap != nil {
+		if _, err := s.zap.InsertRows(ctx, table, columns, rows); err != nil {
+			return err
+		}
+		host.ObserveRows(table, len(rows))
+		return nil
+	}
 	query := "INSERT INTO " + table + " (" + strings.Join(columns, ", ") + ")"
 	batch, err := s.conn.PrepareBatch(ctx, query)
 	if err != nil {
@@ -1022,8 +1043,11 @@ func (s *datastoreSink) Insert(ctx context.Context, table string, columns []stri
 	return nil
 }
 
-// Close releases the native connection.
+// Close releases the underlying connection.
 func (s *datastoreSink) Close() error {
+	if s.zap != nil {
+		return s.zap.Close()
+	}
 	if s.conn != nil {
 		return s.conn.Close()
 	}

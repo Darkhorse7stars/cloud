@@ -94,31 +94,57 @@ func New(log luxlog.Logger) (audit.Mirror, error) {
 	db := auditEnvOr("DB", "hanzo")
 	table := auditEnvOr("TABLE", "audit_log")
 
-	var baseTLS *tls.Config
-	if v := strings.TrimSpace(auditEnv("TLS")); v != "" {
-		if b, err := strconv.ParseBool(v); err == nil && b {
-			baseTLS = &tls.Config{}
+	var (
+		conn datastore.Conn
+		err  error
+	)
+	if IsZAPURL(addr) {
+		opts, parseErr := ParseZAPURL(addr)
+		if parseErr != nil {
+			return nil, fmt.Errorf("audit mirror: %w", parseErr)
 		}
-	}
-	tlsCfg, err := pq.EnforceTLS(baseTLS)
-	if err != nil {
-		return nil, fmt.Errorf("audit mirror: %w", err)
-	}
+		if opts.Auth.Database == "" {
+			opts.Auth.Database = db
+		}
+		if opts.Auth.User == "" {
+			opts.Auth.User = auditEnv("USER")
+		}
+		if opts.Auth.Password == "" {
+			opts.Auth.Password = auditEnv("PASSWORD")
+		}
+		opts.DialTimeout = 5 * time.Second
+		zc, zerr := NewZAPClient(opts)
+		if zerr != nil {
+			return nil, fmt.Errorf("audit mirror: %w", zerr)
+		}
+		conn = zc.DriverConn()
+	} else {
+		var baseTLS *tls.Config
+		if v := strings.TrimSpace(auditEnv("TLS")); v != "" {
+			if b, err := strconv.ParseBool(v); err == nil && b {
+				baseTLS = &tls.Config{}
+			}
+		}
+		tlsCfg, terr := pq.EnforceTLS(baseTLS)
+		if terr != nil {
+			return nil, fmt.Errorf("audit mirror: %w", terr)
+		}
 
-	dialAddr, ztDial := PrepareAddr(addr)
-	conn, err := datastore.Open(&datastore.Options{
-		Addr: []string{dialAddr},
-		Auth: datastore.Auth{
-			Database: db,
-			Username: auditEnv("USER"),
-			Password: auditEnv("PASSWORD"),
-		},
-		TLS:         tlsCfg,
-		DialContext: ztDial,
-		DialTimeout: 5 * time.Second,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("audit mirror: open: %w", err)
+		dialAddr, ztDial := PrepareAddr(addr)
+		conn, err = datastore.Open(&datastore.Options{
+			Addr: []string{dialAddr},
+			Auth: datastore.Auth{
+				Database: db,
+				Username: auditEnv("USER"),
+				Password: auditEnv("PASSWORD"),
+			},
+			TLS:         tlsCfg,
+			DialContext: ztDial,
+			DialTimeout: 5 * time.Second,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("audit mirror: open: %w", err)
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -134,7 +160,7 @@ func New(log luxlog.Logger) (audit.Mirror, error) {
 		return nil, err
 	}
 	if log != nil {
-		log.Info("audit OLAP mirror connected", "addr", addr, "table", qualified)
+		log.Info("audit OLAP mirror connected", "addr", addr, "table", qualified, "zap", IsZAPURL(addr))
 	}
 	return m, nil
 }
