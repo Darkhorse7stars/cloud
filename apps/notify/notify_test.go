@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	ntypes "github.com/hanzoai/notify/pkg/types"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/secret"
-	ntypes "github.com/hanzoai/notify/pkg/types"
 )
 
 // fakeKMS is a cloud.Store backed by a ref→value map. It models cloud's

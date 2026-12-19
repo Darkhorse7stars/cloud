@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kevinburke/rest/resterror"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/spec"
 	luxlog "lux.network/log"
@@ -279,11 +281,11 @@ func TestChannelPinnedRoutesOverrideTheBody(t *testing.T) {
 }
 
 // TestTerminalFailureIsA200WithStatusFailed pins the notifyd contract IAM
-// decodes: a provider failure is a 200 whose status is failed with the reason in
+// decodes: a provider's refusal is a 200 whose status is failed with the reason in
 // error, never a transport error.
 func TestTerminalFailureIsA200WithStatusFailed(t *testing.T) {
 	app := sendApp(t, func(context.Context, string, string, string, []string, string, string) (string, error) {
-		return "twilio", errors.New("number unreachable")
+		return "twilio", &resterror.Error{Title: "number unreachable", Status: http.StatusUnprocessableEntity}
 	})
 	code, raw := post(t, app, "/v1/notify/send?sync=true", "acme", "u_acme",
 		map[string]any{"to": []string{"+15550001"}, "channel": "sms", "body": "hi"})
@@ -348,5 +350,67 @@ func TestSendIsCallableByName(t *testing.T) {
 	}
 	if len(out.Items) != 1 || out.Items[0].Status != "sent" {
 		t.Fatalf("delivery = %+v, want one sent outcome", out)
+	}
+}
+
+// A provider that was reached and did not answer may have delivered: the recipient's
+// status says so, in the same 200, and is never the "failed" of a refusal.
+func TestAProviderThatDidNotAnswerIsStatusUnknown(t *testing.T) {
+	app := sendApp(t, func(_ context.Context, _, _, _ string, to []string, _, _ string) (string, error) {
+		switch to[0] {
+		case "+15550001":
+			return "twilio", nil
+		case "+15550002":
+			return "twilio", errors.New("read tcp: i/o timeout")
+		}
+		return "twilio", &resterror.Error{Title: "number unreachable", Status: http.StatusUnprocessableEntity}
+	})
+	code, raw := post(t, app, "/v1/notify/send?sync=true", "acme", "u_acme",
+		map[string]any{"to": []string{"+15550001", "+15550002", "+15550003"}, "channel": "sms", "body": "hi"})
+	if code != http.StatusOK {
+		t.Fatalf("a batch: %d (%s), want 200", code, raw)
+	}
+	var got struct {
+		Items []notifyOutcome `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil || len(got.Items) != 3 {
+		t.Fatalf("decode: %v (%s)", err, raw)
+	}
+	for i, want := range []string{"sent", "unknown", "failed"} {
+		if got.Items[i].Status != want {
+			t.Fatalf("recipient %d is %q, want %q (%s)", i, got.Items[i].Status, want, raw)
+		}
+	}
+	if got.Items[1].Error != "read tcp: i/o timeout" {
+		t.Fatalf("the unknown recipient's reason = %q", got.Items[1].Error)
+	}
+}
+
+// What a failure says of the message is decided from every error it joins: one
+// account refusing says nothing of another that timed out.
+func TestDeclinedNeedsEveryJoinedFailureDeclined(t *testing.T) {
+	refusal := &resterror.Error{Title: "forbidden", Status: http.StatusForbidden}
+	timeout := errors.New("read tcp: i/o timeout")
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"a refusal":                        {refusal, true},
+		"a server error":                   {&resterror.Error{Title: "bad gateway", Status: http.StatusBadGateway}, false},
+		"a timeout":                        {timeout, false},
+		"a wrapped refusal":                {fmt.Errorf("twilio: %w", refusal), true},
+		"never asked":                      {unsent{timeout}, true},
+		"credentials unread":               {errCredentials, true},
+		"the email refusal":                {errors.New("twilio email endpoint returned status 403: no"), true},
+		"the email server error":           {errors.New("twilio email endpoint returned status 502: no"), false},
+		"two refusals":                     {errors.Join(refusal, refusal), true},
+		"a refusal and a timeout":          {errors.Join(refusal, timeout), false},
+		"a timeout and a refusal":          {errors.Join(timeout, refusal), false},
+		"a wrapped join with a timeout":    {fmt.Errorf("sending: %w", errors.Join(refusal, timeout)), false},
+		"a refusal and credentials unread": {errors.Join(refusal, errCredentials), true},
+	} {
+		if got := declined(tc.err); got != tc.want {
+			t.Errorf("%s: declined = %v, want %v", name, got, tc.want)
+		}
 	}
 }

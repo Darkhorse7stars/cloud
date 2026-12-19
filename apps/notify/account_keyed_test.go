@@ -9,13 +9,13 @@ import (
 	"sync/atomic"
 	"testing"
 
-	luxlog "lux.network/log"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk"
 	_ "hanzo.ai/cloud/sdk/kit/master"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/cloud/sdk/once"
 	"hanzo.ai/cloud/sdk/secret"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

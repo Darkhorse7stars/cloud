@@ -19,11 +19,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kevinburke/rest/resterror"
 	"hanzo.ai/cloud/sdk"
 	_ "hanzo.ai/cloud/sdk/kit/master"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/cloud/sdk/once"
-	"github.com/kevinburke/rest/resterror"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
@@ -242,13 +242,16 @@ func TestAProviderThatDidNotAnswerKeepsTheKey(t *testing.T) {
 	if c1 != http.StatusOK || c2 != http.StatusOK || !bytes.Equal(b1, b2) || !strings.Contains(string(b1), `"status":"sent"`) {
 		t.Fatalf("a batch with one sent: %d %s, repeat %d %s, want the same 200 twice", c1, b1, c2, b2)
 	}
+	if !strings.Contains(string(b1), `"status":"unknown"`) || strings.Contains(string(b1), `"status":"failed"`) {
+		t.Fatalf("the recipient that timed out: %s, want it unknown and not failed", b1)
+	}
 	if n := calls.Load(); n != 2 {
 		t.Fatalf("the provider was asked %d times, want 2: one per recipient, once", n)
 	}
 
-	// With no key a timeout is the failed outcome it always was, never a conflict.
-	if c, b := post("", "b@acme.test"); c != http.StatusOK || !strings.Contains(string(b), `"status":"failed"`) {
-		t.Fatalf("a timeout without a key: %d %s, want 200 failed", c, b)
+	// With no key a timeout is a 200, never a conflict, and as unknown as it is under one.
+	if c, b := post("", "b@acme.test"); c != http.StatusOK || !strings.Contains(string(b), `"status":"unknown"`) {
+		t.Fatalf("a timeout without a key: %d %s, want 200 unknown", c, b)
 	}
 }
 

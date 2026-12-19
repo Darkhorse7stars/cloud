@@ -7,9 +7,9 @@ import (
 	"slices"
 	"testing"
 
-	"hanzo.ai/cloud/client"
 	ntypes "github.com/hanzoai/notify/pkg/types"
 	"github.com/kevinburke/rest/resterror"
+	"hanzo.ai/cloud/client"
 )
 
 // ── a fifth provider, added the way a real one would be ──────────────────────────

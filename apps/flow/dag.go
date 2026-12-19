@@ -1944,7 +1944,8 @@ func capNotifyReasons(reply any) {
 
 // notifyFailure reads Notify's send answer per recipient. One recipient is
 // answered bare ({message_id,status,error}), several as {items:[...]}. A
-// provider failure is a 200 with status "failed", so the first such item is
+// provider failure is a 200 with status "failed" (the message did not leave) or
+// "unknown" (the provider did not answer, and it may have), so the first such item is
 // returned as an error carrying its reason, capped like any service detail.
 func notifyFailure(raw []byte) error {
 	type outcome struct {
@@ -1963,8 +1964,11 @@ func notifyFailure(raw []byte) error {
 		items = []outcome{reply.outcome}
 	}
 	for i, it := range items {
-		if it.Status == "failed" {
+		switch it.Status {
+		case "failed":
 			return fmt.Errorf("recipient %d failed: %s", i, sanitizeDetail([]byte(cmp.Or(it.Error, "no reason given"))))
+		case "unknown":
+			return fmt.Errorf("recipient %d may or may not have been sent: %s", i, sanitizeDetail([]byte(cmp.Or(it.Error, "no reason given"))))
 		}
 	}
 	return nil

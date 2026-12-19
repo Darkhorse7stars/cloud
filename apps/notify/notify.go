@@ -15,11 +15,11 @@ import (
 	"sync"
 	"text/template"
 
+	ntypes "github.com/hanzoai/notify/pkg/types"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/once"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/secret"
-	ntypes "github.com/hanzoai/notify/pkg/types"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
@@ -178,11 +178,13 @@ type notifySend struct {
 type notifyOutcome struct {
 	// MessageID is the opaque per-recipient message handle this service minted.
 	MessageID string `json:"message_id"`
-	// Status is "sent" on success and "failed" on a terminal provider failure —
-	// which is still a 200, never a transport error, so a batch reports every
+	// Status is "sent" on success, "failed" when the message provably did not leave
+	// (no account, no credentials, or the provider refused the request), and
+	// "unknown" when a provider was reached and did not answer, so the message may
+	// have. All are a 200, never a transport error, so a batch reports every
 	// recipient's outcome instead of dying on the first.
 	Status string `json:"status"`
-	// Error carries the provider's failure reason when Status is "failed".
+	// Error carries the failure reason when Status is "failed" or "unknown".
 	Error string `json:"error,omitempty"`
 }
 
@@ -218,8 +220,9 @@ func (d *notifyDelivery) MarshalJSON() ([]byte, error) {
 // (Twilio, then Plivo for SMS; Twilio Email, then SMTP for email) and fails closed
 // when none is. Delivery is synchronous and per recipient: one recipient answers
 // the bare {message_id,status} outcome, several answer the {items:[…]} envelope. A
-// terminal provider failure is a 200 whose status is failed with the reason in
-// error, never a transport error. sync=true is REQUIRED — an async dispatch
+// provider failure is a 200 whose status is failed, when the message provably did
+// not leave, or unknown, when the provider was reached and did not answer and may
+// have delivered, with the reason in error; never a transport error. sync=true is REQUIRED — an async dispatch
 // answers 503, because the queue plane that would run it is owned elsewhere. The
 // message body wins verbatim when present; otherwise template_id (or the event
 // name) selects a built-in template rendered against template_vars.
@@ -231,8 +234,10 @@ func (d *notifyDelivery) MarshalJSON() ([]byte, error) {
 // it can send again, when no provider was asked or the provider refused the request
 // (a 4xx). A key whose provider did not answer (a timeout, a dropped connection, a
 // 5xx) stays claimed, as does one whose first send stopped before it finished: both
-// answer 409 with code idempotency_key_stuck. Find out whether the message arrived
-// before sending it again under a new key. A key is at most 128 characters.
+// answer 409 with code idempotency_key_stuck, unless another recipient was sent, and
+// then the answer is the batch's, with the status unknown on the recipient that may
+// have received it. Find out whether the message arrived before sending it again
+// under a new key. A key is at most 128 characters.
 func (s *service) sendAny(ctx context.Context, in *notifySend) (*notifyDelivery, error) {
 	return s.deliver(ctx, in, "")
 }
@@ -335,34 +340,36 @@ func (s *service) deliver(ctx context.Context, in *notifySend, pinned string) (*
 			// Nothing is configured: the refusal is the answer, and no other account is tried.
 			return attempt{out: refused(req.To, err)}, nil
 		}
-		out, unsure := s.fanout(ctx, org, channel, account, req.To, subject, body)
-		return attempt{out: out, account: account, unsure: unsure}, nil
+		return attempt{out: s.fanout(ctx, org, channel, account, req.To, subject, body), account: account}, nil
 	})
 }
 
-// fanout sends to each recipient in turn and answers every recipient's outcome, and
-// whether a recipient that failed may have received the message all the same.
-func (s *service) fanout(ctx context.Context, org, channel, provider string, recipients []string, subject, body string) (*notifyDelivery, bool) {
+// fanout sends to each recipient in turn and answers every recipient's outcome. A
+// recipient whose provider refused, or was never asked, is "failed": the message did
+// not leave. One whose provider was reached and did not answer is "unknown": it may
+// have.
+func (s *service) fanout(ctx context.Context, org, channel, provider string, recipients []string, subject, body string) *notifyDelivery {
 	out := make([]notifyOutcome, 0, len(recipients))
-	var unsure bool
 	for _, to := range recipients {
 		resp := notifyOutcome{MessageID: newMessageID()}
 		usedProvider, sendErr := s.send(ctx, org, channel, provider, []string{to}, subject, body)
 		if sendErr != nil {
-			// Sync terminal failure is a 200 body with status "failed" (the
-			// notifyd contract IAM decodes), not a transport error.
-			resp.Status = "failed"
+			// A failure is a 200 body with its status (the notifyd contract IAM
+			// decodes), not a transport error.
+			resp.Status = statusFailed
+			if !declined(sendErr) {
+				resp.Status = statusUnknown
+			}
 			resp.Error = sendErr.Error()
-			unsure = unsure || !declined(sendErr)
 			if s.log != nil {
-				s.log.Warn("notify send failed", "org", org, "channel", channel, "provider", usedProvider, "err", sendErr)
+				s.log.Warn("notify send failed", "org", org, "channel", channel, "provider", usedProvider, "status", resp.Status, "err", sendErr)
 			}
 		} else {
-			resp.Status = "sent"
+			resp.Status = statusSent
 		}
 		out = append(out, resp)
 	}
-	return &notifyDelivery{Items: out}, unsure
+	return &notifyDelivery{Items: out}
 }
 
 // openProvider resolves and opens the delivery provider from the org's KMS

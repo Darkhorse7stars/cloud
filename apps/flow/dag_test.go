@@ -815,6 +815,25 @@ func TestNotifyStepFailedItemFails(t *testing.T) {
 	}
 }
 
+// TestNotifyStepUnknownItemFails proves a recipient whose status is "unknown" (the
+// provider did not answer, and the message may have gone) is not passed as sent: the
+// step fails and says that it may have been.
+func TestNotifyStepUnknownItemFails(t *testing.T) {
+	for name, reply := range map[string]string{
+		"single": `{"message_id":"m1","status":"unknown","error":"read tcp: i/o timeout"}`,
+		"items":  `{"items":[{"message_id":"m1","status":"sent"},{"message_id":"m2","status":"unknown","error":"read tcp: i/o timeout"}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got ntypes.SendRequest
+			e, _ := platformStub(t, reply, notifyRequest(&got))
+			_, err := e.runHTTPOrAction("notify", notifyNode("sms", "+15550001", "+15550002"))
+			if err == nil || !strings.Contains(err.Error(), "may or may not have been sent") || !strings.Contains(err.Error(), "i/o timeout") {
+				t.Fatalf("notify step err = %v, want a failure that says the message may have gone", err)
+			}
+		})
+	}
+}
+
 // TestNotifyStepCapsProviderReason proves a failed recipient's provider text
 // enters the step error capped, as a non-2xx answer's detail is.
 func TestNotifyStepCapsProviderReason(t *testing.T) {
