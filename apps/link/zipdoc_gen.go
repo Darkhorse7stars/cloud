@@ -91,7 +91,7 @@ func init() {
 		Fields: map[string]string{
 			"activityQuery.end":           "End is the exclusive UTC Unix millisecond upper bound (at most 366 days after start).",
 			"activityQuery.start":         "Start is the inclusive UTC Unix millisecond lower bound.",
-			"activityQuery.watermark":     "Watermark fixes the snapshot. Omit to take the current cutoff.",
+			"activityQuery.watermark":     "Watermark is the decimal snapshot cutoff returned by an earlier read; omit to take the current cutoff.",
 			"activitySummary.devices":     "Devices counts devices that reported at least one included event.",
 			"activitySummary.events":      "Events counts distinct native Muse events.",
 			"activitySummary.hasCoverage": "HasCoverage is false when no event is known for this range; this is not proof of no activity.",

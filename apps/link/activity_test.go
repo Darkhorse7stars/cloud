@@ -77,6 +77,14 @@ func TestActivityPilotTwoDevices(t *testing.T) {
 		}
 		fixed := fmt.Sprintf("%s&watermark=%d", path, b.Watermark)
 		sync(batch(second, "inference-2", "session-1"), "acme", "alice", http.StatusCreated)
+		zero := summary(path+"&watermark=0", "alice")
+		if zero.HasCoverage || zero.Watermark != 0 || zero.Events != 0 {
+			t.Fatalf("explicit zero is not the current watermark: %+v", zero)
+		}
+		code, body := req(t, app, http.MethodGet, path+"&watermark=not-a-number", "acme", "alice", nil)
+		if code != http.StatusBadRequest {
+			t.Fatalf("malformed watermark status=%d body=%s", code, body)
+		}
 		before := summary(fixed, "alice")
 		if !before.HasCoverage || before.Watermark != b.Watermark || before.Events != 1 || before.Sessions != 1 || before.Devices != 2 {
 			t.Fatalf("snapshot before second event: %+v", before)
@@ -88,7 +96,7 @@ func TestActivityPilotTwoDevices(t *testing.T) {
 		sync(batch(second, "inference-1", "not-the-original-session"), "acme", "alice", http.StatusConflict)
 		sync(batch(first, "inference-1", "session-1"), "acme", "bob", http.StatusNotFound)
 		sync(batch(first, "inference-1", "session-1"), "other-org", "alice", http.StatusNotFound)
-		code, body := req(t, app, http.MethodGet, path, "other-org", "alice", nil)
+		code, body = req(t, app, http.MethodGet, path, "other-org", "alice", nil)
 		if code != http.StatusNotFound {
 			t.Fatalf("other org read %d %s", code, body)
 		}

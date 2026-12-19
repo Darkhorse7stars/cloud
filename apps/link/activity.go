@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"strconv"
 	"time"
 
 	"hanzo.ai/cloud/sdk"
@@ -49,8 +50,8 @@ type activityQuery struct {
 	Start int64 `query:"start" json:"start"`
 	// End is the exclusive UTC Unix millisecond upper bound (at most 366 days after start).
 	End int64 `query:"end" json:"end"`
-	// Watermark fixes the snapshot. Omit to take the current cutoff.
-	Watermark *int64 `query:"watermark" json:"watermark,omitempty"`
+	// Watermark is the decimal snapshot cutoff returned by an earlier read; omit to take the current cutoff.
+	Watermark string `query:"watermark" json:"watermark,omitempty"`
 }
 
 type activitySummary struct {
@@ -145,7 +146,17 @@ func (o ops) activitySummary(ctx context.Context, in *activityQuery) (*activityS
 	if in.Start < 0 || in.End <= in.Start || in.End-in.Start > (366*24*time.Hour).Milliseconds() {
 		return nil, zip.ErrBadRequest("provide a positive range of at most 366 days in UTC Unix milliseconds")
 	}
-	out, err := o.s.State.store.readActivity(ctx, org, subject, time.UnixMilli(in.Start), time.UnixMilli(in.End), in.Watermark)
+	// The typed query binder does not populate optional integer pointers.
+	// A string preserves the distinction between omission and "0".
+	var requested *int64
+	if in.Watermark != "" {
+		n, err := strconv.ParseInt(in.Watermark, 10, 64)
+		if err != nil || n < 0 {
+			return nil, zip.ErrBadRequest(errActivityWatermark.Error())
+		}
+		requested = &n
+	}
+	out, err := o.s.State.store.readActivity(ctx, org, subject, time.UnixMilli(in.Start), time.UnixMilli(in.End), requested)
 	if errors.Is(err, errActivityWatermark) {
 		return nil, zip.ErrBadRequest(errActivityWatermark.Error())
 	}
