@@ -24,6 +24,23 @@ func init() {
 		},
 		Response: json.RawMessage(`{"detached":"lab"}`),
 	})
+	zip.Describe("hanzo.ai/cloud/apps/compute DELETE /v1/compute/fleet/reservations/:id", zip.Doc{
+		Description: "Immediately releases an active fleet machine reservation.\n\nOnly the authenticated holder who acquired the reservation or a platform SuperAdmin\nmay release it; other callers receive 403 Forbidden. Releasing an already-released\nor expired reservation is idempotent.",
+		Fields: map[string]string{
+			"FleetReservation.created_at":  "CreatedAt is the RFC3339 UTC timestamp when the lease was created.",
+			"FleetReservation.exclusive":   "Exclusive is true when this lease blocks contending exclusive leases and unheld jobs on these targets.",
+			"FleetReservation.expires_at":  "ExpiresAt is the RFC3339 UTC timestamp when the lease automatically expires.",
+			"FleetReservation.holder":      "Holder is the authenticated IAM caller (email or user id) holding this lease.",
+			"FleetReservation.id":          "ID is the unique reservation identifier (res-...).",
+			"FleetReservation.org":         "Org is the owning IAM organization slug.",
+			"FleetReservation.reason":      "Reason is the optional caller-supplied purpose for the reservation.",
+			"FleetReservation.released_at": "ReleasedAt is the RFC3339 UTC timestamp when the lease was released early, omitted otherwise.",
+			"FleetReservation.status":      "Status is the current lifecycle state of the lease: active, released, or expired.",
+			"FleetReservation.targets":     "Targets is the canonically sorted unique list of reserved fleet machine names.",
+			"reservationRef.id":            "ID is the reservation identifier bound from the URL path.",
+		},
+		Response: json.RawMessage(`{"id":"res-a1b2c3d4e5f60708","org":"hanzo","holder":"z@hanzo.ai","targets":["dgx","evo"],"exclusive":true,"created_at":"2026-12-19T09:00:00Z","expires_at":"2026-12-19T09:15:00Z","released_at":"2026-12-19T09:04:00Z","status":"released"}`),
+	})
 	zip.Describe("hanzo.ai/cloud/apps/compute DELETE /v1/compute/k8s/clusters/:id", zip.Doc{
 		Description: "Destroys a DOKS cluster by id and answers 204. ADMIN-GATED, like\ncreate. Visor scopes the delete to the org (refuses a foreign id), so this can\nonly ever remove the caller org's own cluster.",
 		Fields: map[string]string{
@@ -143,6 +160,31 @@ func init() {
 			"jobRef.id":            "ID is the job (activity) id on the gpu-jobs namespace, bound from the URL path.",
 		},
 		Response: json.RawMessage(`{"id":"job-1","runId":"job-1","type":"research.bench","status":"completed","gpu":"dgx","worker":"dgx","attempt":1,"result":{"exitCode":0}}`),
+	})
+	zip.Describe("hanzo.ai/cloud/apps/compute GET /v1/compute/fleet/reservations", zip.Doc{
+		Description: "Returns the caller org's active fleet machine reservations\n(or full history when include_expired=true) alongside computed per-target\navailability and next_free_at timestamps.",
+		Fields: map[string]string{
+			"FleetReservation.created_at":                "CreatedAt is the RFC3339 UTC timestamp when the lease was created.",
+			"FleetReservation.exclusive":                 "Exclusive is true when this lease blocks contending exclusive leases and unheld jobs on these targets.",
+			"FleetReservation.expires_at":                "ExpiresAt is the RFC3339 UTC timestamp when the lease automatically expires.",
+			"FleetReservation.holder":                    "Holder is the authenticated IAM caller (email or user id) holding this lease.",
+			"FleetReservation.id":                        "ID is the unique reservation identifier (res-...).",
+			"FleetReservation.org":                       "Org is the owning IAM organization slug.",
+			"FleetReservation.reason":                    "Reason is the optional caller-supplied purpose for the reservation.",
+			"FleetReservation.released_at":               "ReleasedAt is the RFC3339 UTC timestamp when the lease was released early, omitted otherwise.",
+			"FleetReservation.status":                    "Status is the current lifecycle state of the lease: active, released, or expired.",
+			"FleetReservation.targets":                   "Targets is the canonically sorted unique list of reserved fleet machine names.",
+			"TargetAvailability.available_now":           "AvailableNow is true when no active exclusive reservation currently holds this machine.",
+			"TargetAvailability.blocking_reservation_id": "BlockingReservationID is the active exclusive reservation holding this machine; omitted when available now.",
+			"TargetAvailability.next_free_at":            "NextFreeAt is the RFC3339 UTC timestamp when the active exclusive lease expires; omitted when available now.",
+			"TargetAvailability.target":                  "Target is the normalized fleet machine name.",
+			"listReservationsIn.include_expired":         "IncludeExpired includes released and expired reservations alongside active ones when true.",
+			"listReservationsIn.target":                  "Target narrows results and availability to one sanitized fleet machine name.",
+			"reservationList.availability":               "Availability reports per-target availability computed from active exclusive leases.",
+			"reservationList.reservations":               "Reservations lists matching fleet leases ordered newest-first.",
+			"reservationList.total":                      "Total is the number of reservations returned.",
+		},
+		Response: json.RawMessage(`{"reservations":[{"id":"res-a1b2c3d4e5f60708","org":"hanzo","holder":"z@hanzo.ai","targets":["dgx","evo"],"exclusive":true,"created_at":"2026-12-19T09:00:00Z","expires_at":"2026-12-19T09:15:00Z","status":"active"}],"availability":[{"target":"dgx","available_now":false,"next_free_at":"2026-12-19T09:15:00Z","blocking_reservation_id":"res-a1b2c3d4e5f60708"}],"total":1}`),
 	})
 	zip.Describe("hanzo.ai/cloud/apps/compute GET /v1/compute/fleet/samples", zip.Doc{
 		Description: "Returns the caller org's utilization series, oldest first.\n\nA rejected narrower is a 400 carrying its own reason (the vocabulary is ours and\nsafe to echo); a warehouse failure is logged and answered 503 \"unavailable\",\nbecause a chart that silently reads \"no load\" when the truth is \"we cannot tell\"\nis worse than one that says so. An ABSENT warehouse is different again: it returns\nan empty series, which renders honestly as \"no samples yet\".",
@@ -489,6 +531,21 @@ func init() {
 	zip.Describe("hanzo.ai/cloud/apps/compute GET /v1/compute/sizes", zip.Doc{
 		Description: "Lists the machine sizes available to launch, with their specifications.\n\nGlobal and org-gated, exactly as the region catalog is, and for the same reasons.",
 	})
+	zip.Describe("hanzo.ai/cloud/apps/compute POST /compute/reservation-check", zip.Doc{
+		Description: "Answers whether a fleet machine (or shared lane under\nwhen_idle_only) is currently held by an active exclusive reservation in the\ncaller's org. It uses the same checkJobAdmission predicate as submitFleetJob so\njob submission and worker claim never disagree.",
+		Fields: map[string]string{
+			"FleetReservationCheckIn.caller_user":               "CallerUser is the authenticated caller's user id for holder verification.",
+			"FleetReservationCheckIn.is_super":                  "IsSuper reports whether the caller holds platform SuperAdmin privileges.",
+			"FleetReservationCheckIn.reservation_id":            "ReservationID is an optional reservation id supplied by the caller or worker.",
+			"FleetReservationCheckIn.target":                    "Target is the normalized machine name, or empty for shared-lane checks.",
+			"FleetReservationCheckIn.when_idle_only":            "WhenIdleOnly reports whether the workload defers whenever any exclusive reservation is active.",
+			"FleetReservationCheckOut.blocking_reservation_ids": "BlockingIDs lists the active exclusive reservation ids blocking this request.",
+			"FleetReservationCheckOut.conflicting_targets":      "Targets lists the conflicting reserved machine names.",
+			"FleetReservationCheckOut.earliest_available_at":    "EarliestAvailableAt is the RFC3339 UTC timestamp when conflicting leases expire.",
+			"FleetReservationCheckOut.reserved":                 "Reserved is true when an active exclusive reservation blocks this request.",
+			"FleetReservationCheckOut.retry_after_seconds":      "RetryAfterSeconds is the minimum seconds until the earliest available slot.",
+		},
+	})
 	zip.Describe("hanzo.ai/cloud/apps/compute POST /v1/compute/clusters", zip.Doc{
 		Description: "Attaches a BYO cluster to the caller's org — the kubeconfig is\nvalidated, KMS-sealed and added to the fleet — and answers 201 with the cluster\nas it now appears on GET /v1/compute/clusters. Billed the nominal management fee: the\ncustomer brings the compute, Hanzo meters the management plane.",
 		Fields: map[string]string{
@@ -566,8 +623,10 @@ func init() {
 			"jobSubmit.gpu":            "GPU targets one linked BYO node by its sanitized hostname (routing to \"gpu:<node>\").\nOmit or pass \"shared\" to broadcast on the shared \"gpu-jobs\" lane.",
 			"jobSubmit.id":             "ID is an optional caller-chosen job id for idempotent submission; re-submitting\nan existing id returns the existing job unchanged. Generated when omitted.",
 			"jobSubmit.input":          "Input is the handler-specific JSON payload handed verbatim to the claiming worker\n(at most 1 MiB; defaults to {} when empty).",
+			"jobSubmit.reservation_id": "ReservationID authorizes this job to run on a machine held under an active exclusive\nfleet reservation owned by the caller.",
 			"jobSubmit.timeoutSeconds": "TimeoutSeconds bounds one execution attempt in seconds (default 3600, max 14400).",
 			"jobSubmit.type":           "Type is the worker handler to invoke: \"research.bench\", \"studio.render\",\n\"fn.run\", or \"echo\". Defaults to \"research.bench\" when omitted.",
+			"jobSubmit.when_idle_only": "WhenIdleOnly refuses or defers submission with 409 Conflict when the target machine\n(or any machine on the shared lane) currently has an active exclusive reservation.",
 			"jobSubmitted.gpu":         "GPU is the targeted node id when pinned to \"gpu:<node>\", or omitted for the shared lane.",
 			"jobSubmitted.id":          "ID is the job's activity id on the gpu-jobs namespace, used to poll or cancel it.",
 			"jobSubmitted.runId":       "RunID identifies this execution of the job in the durable engine.",
@@ -588,6 +647,28 @@ func init() {
 		},
 		Example:  json.RawMessage(`{"reason":"superseded"}`),
 		Response: json.RawMessage(`{"canceled":"job-1","run":"job-1"}`),
+	})
+	zip.Describe("hanzo.ai/cloud/apps/compute POST /v1/compute/fleet/reservations", zip.Doc{
+		Description: "Atomically acquires a timeboxed reservation across 1 to 16\nfleet machines in the caller's org.\n\nTargets are normalized and sorted canonically before lock acquisition inside a\nsingle serialized transaction, so contending multi-node requests (e.g. [\"dgx\",\"evo\"]\nvs [\"evo\",\"dgx\"]) never deadlock: one receives 201 Created and the other receives\n409 Conflict carrying blocking_reservation_ids, conflicting_targets,\nearliest_available_at, and retry_after_seconds. Expired leases auto-evict on access.",
+		Fields: map[string]string{
+			"FleetReservation.created_at":          "CreatedAt is the RFC3339 UTC timestamp when the lease was created.",
+			"FleetReservation.exclusive":           "Exclusive is true when this lease blocks contending exclusive leases and unheld jobs on these targets.",
+			"FleetReservation.expires_at":          "ExpiresAt is the RFC3339 UTC timestamp when the lease automatically expires.",
+			"FleetReservation.holder":              "Holder is the authenticated IAM caller (email or user id) holding this lease.",
+			"FleetReservation.id":                  "ID is the unique reservation identifier (res-...).",
+			"FleetReservation.org":                 "Org is the owning IAM organization slug.",
+			"FleetReservation.reason":              "Reason is the optional caller-supplied purpose for the reservation.",
+			"FleetReservation.released_at":         "ReleasedAt is the RFC3339 UTC timestamp when the lease was released early, omitted otherwise.",
+			"FleetReservation.status":              "Status is the current lifecycle state of the lease: active, released, or expired.",
+			"FleetReservation.targets":             "Targets is the canonically sorted unique list of reserved fleet machine names.",
+			"createReservationIn.duration_seconds": "DurationSeconds bounds the lease window in seconds (default 900, min 60, max 3600).",
+			"createReservationIn.exclusive":        "Exclusive requests exclusive machine access when true (default true).",
+			"createReservationIn.idempotency_key":  "IdempotencyKey makes duplicate acquire requests by the same caller return the existing active lease instead of 409.",
+			"createReservationIn.reason":           "Reason is an optional human-readable note explaining why the machines are reserved.",
+			"createReservationIn.targets":          "Targets lists 1 to 16 fleet machine names to lock atomically (normalized and sorted canonically).",
+		},
+		Example:  json.RawMessage(`{"targets":["dgx","evo"],"duration_seconds":900,"exclusive":true,"reason":"15m benchmark window"}`),
+		Response: json.RawMessage(`{"id":"res-a1b2c3d4e5f60708","org":"hanzo","holder":"z@hanzo.ai","targets":["dgx","evo"],"exclusive":true,"reason":"15m benchmark window","created_at":"2026-12-19T09:00:00Z","expires_at":"2026-12-19T09:15:00Z","status":"active"}`),
 	})
 	zip.Describe("hanzo.ai/cloud/apps/compute POST /v1/compute/fleet/samples", zip.Doc{
 		Description: "Records a BYO worker's live GPU utilization into the SAME series the\nfleet board overlays. The org is the validated principal and source/kind are fixed\nserver-side, so a worker names only its own metrics — never another tenant or\nanother source. Answers 202: the warehouse write is DETACHED (its own bounded\ncontext, never in the response path), so a slow or absent warehouse cannot stall a\nheartbeat.",

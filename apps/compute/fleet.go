@@ -39,6 +39,7 @@ import (
 	"hanzo.ai/cloud/client/workflow"
 	"hanzo.ai/cloud/samples"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/principal"
 	tasks "hanzo.ai/tasks/pkg/tasks"
 	"zap-proto.io/zip"
 )
@@ -710,6 +711,9 @@ func filterGPUJobs(jobs []gpuJob, gpu, status string) []gpuJob {
 	// Node ids are lower-case (sanitized hostnames), so match the filter
 	// case-insensitively — ?gpu=Spark must find spark, like ?status= is normalized.
 	gpu = strings.ToLower(strings.TrimSpace(gpu))
+	if node, ok := strings.CutPrefix(gpu, gpuQueuePrefix); ok && node != "" {
+		gpu = node
+	}
 	status = strings.ToLower(strings.TrimSpace(status))
 	sharedOnly := gpu == "shared" || gpu == jobsNamespace
 	out := make([]gpuJob, 0, len(jobs))
@@ -803,21 +807,23 @@ const (
 )
 
 var (
-	fleetNodeRE = regexp.MustCompile(`[^a-z0-9-]+`)
+	fleetNodeRE = regexp.MustCompile(`^[a-z0-9]+(-+[a-z0-9]+)*$`)
 	fleetJobRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 )
 
-// sanitizeFleetNode normalizes a target GPU node name to the [a-z0-9-] alphabet
-// `hanzo link` registers under. Empty, "shared", or "gpu-jobs" selects the shared lane.
-func sanitizeFleetNode(s string) string {
-	s = strings.ToLower(strings.TrimSpace(s))
-	s = strings.TrimPrefix(s, gpuQueuePrefix)
-	s = fleetNodeRE.ReplaceAllString(s, "-")
-	s = strings.Trim(s, "-")
-	if s == "" || s == "shared" || s == jobsNamespace {
-		return ""
+// fleetTarget accepts linked node IDs and explicit shared-lane aliases.
+// Never turn a malformed pin into a different node or a shared job.
+func fleetTarget(raw string) (string, error) {
+	node := strings.ToLower(strings.TrimSpace(raw))
+	switch node {
+	case "", "shared", jobsNamespace:
+		return "", nil
 	}
-	return s
+	node = strings.TrimPrefix(node, gpuQueuePrefix)
+	if node == "shared" || node == jobsNamespace || !fleetNodeRE.MatchString(node) {
+		return "", zip.ErrBadRequest("invalid gpu: use a linked node ID or shared")
+	}
+	return node, nil
 }
 
 func mintFleetJobID() string {
@@ -844,6 +850,12 @@ type jobSubmit struct {
 	TimeoutSeconds int `json:"timeoutSeconds,omitempty"`
 	// Attempts is the maximum number of claim attempts before permanent failure (default 1, max 10).
 	Attempts int `json:"attempts,omitempty"`
+	// ReservationID authorizes this job to run on a machine held under an active exclusive
+	// fleet reservation owned by the caller.
+	ReservationID string `json:"reservation_id,omitempty"`
+	// WhenIdleOnly refuses or defers submission with 409 Conflict when the target machine
+	// (or any machine on the shared lane) currently has an active exclusive reservation.
+	WhenIdleOnly bool `json:"when_idle_only,omitempty"`
 }
 
 // jobSubmitted is the acknowledgement returned when a fleet job is enqueued.
@@ -869,7 +881,7 @@ type jobSubmitted struct {
 // Example: {"gpu":"dgx","type":"research.bench","input":{"name":"gb10-probe","command":["nvidia-smi"]}}
 // Response: {"id":"job-1","runId":"job-1","type":"research.bench","status":"queued","gpu":"dgx"}
 func (o ops) submitFleetJob(ctx context.Context, in *jobSubmit) (*jobSubmitted, error) {
-	_, org, err := scope(ctx)
+	c, org, err := scope(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -880,7 +892,10 @@ func (o ops) submitFleetJob(ctx context.Context, in *jobSubmit) (*jobSubmitted, 
 		return nil, zip.ErrBadRequest("invalid job id")
 	}
 	jobType := cmp.Or(strings.TrimSpace(in.Type), "research.bench")
-	target := sanitizeFleetNode(in.GPU)
+	target, err := fleetTarget(in.GPU)
+	if err != nil {
+		return nil, err
+	}
 	queue := jobsNamespace
 	if target != "" {
 		queue = gpuQueuePrefix + target
@@ -905,6 +920,22 @@ func (o ops) submitFleetJob(ctx context.Context, in *jobSubmit) (*jobSubmitted, 
 	}
 	if attempts > maxJobAttempts {
 		attempts = maxJobAttempts
+	}
+	if o.State.reservations != nil {
+		st, err := o.reservationsFor(org)
+		if err != nil {
+			return nil, err
+		}
+		resID, whenIdle := fleetJobLeaseHints(in, rawInput)
+		callerUser, _ := reservationHolder(c)
+		if err := st.checkJobAdmission(ctx, target, resID, callerUser, principal.Super(c), whenIdle, o.now()); err != nil {
+			var conflict *ReservationConflictError
+			if errors.As(err, &conflict) {
+				c.SetHeader("Retry-After", strconv.Itoa(conflict.RetryAfterSeconds))
+				return nil, conflict.HTTPError()
+			}
+			return nil, err
+		}
 	}
 	act, err := workflow.WorkflowEnqueue(cloud.For(ctx, org), &client.EnqueueIn{
 		Namespace: jobsNamespace,
@@ -931,6 +962,13 @@ func (o ops) submitFleetJob(ctx context.Context, in *jobSubmit) (*jobSubmitted, 
 	if act != nil && len(act.Row) > 0 {
 		var row tasks.StandaloneActivity
 		if json.Unmarshal(act.Row, &row) == nil {
+			// Idempotent retries can return a job created with a different target or type.
+			if row.TaskQueue != "" {
+				target = gpuTarget(row.TaskQueue)
+			}
+			if row.Type.Name != "" {
+				jobType = row.Type.Name
+			}
 			if row.Execution.RunId != "" {
 				runID = row.Execution.RunId
 			}

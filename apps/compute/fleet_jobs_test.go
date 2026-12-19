@@ -66,12 +66,23 @@ func TestRenderLabel(t *testing.T) {
 	}
 }
 
+func TestFleetTarget(t *testing.T) {
+	for raw, want := range map[string]string{"": "", "shared": "", "GPU-JOBS": "", " DGX ": "dgx", "GPU:Evo-2": "evo-2"} {
+		if got, err := fleetTarget(raw); err != nil || got != want {
+			t.Errorf("fleetTarget(%q) = %q, %v, want %q", raw, got, err, want)
+		}
+	}
+}
+
 func TestFilterGPUJobs(t *testing.T) {
 	jobs := []gpuJob{
 		{ID: "a", GPU: "spark", Status: "queued"},
 		{ID: "b", Worker: "spark", Status: "running"}, // shared lane, spark claimed it
 		{ID: "c", GPU: "evo", Status: "queued"},
 		{ID: "d", Status: "queued"}, // shared, unclaimed
+	}
+	if got := gpuJobIDs(filterGPUJobs(jobs, "GPU:Spark", "")); !sliceEqStr(got, []string{"a", "b"}) {
+		t.Fatalf("qualified GPU filter = %v, want [a b]", got)
 	}
 	// "spark's queue" = targeted at spark OR claimed by spark.
 	if got := gpuJobIDs(filterGPUJobs(jobs, "spark", "")); !sliceEqStr(got, []string{"a", "b"}) {
@@ -181,6 +192,11 @@ func TestFleetJobsFailSoftAndIngest(t *testing.T) {
 	if code, _ := do(t, app, http.MethodPost, "/v1/compute/fleet/jobs/j1/cancel", "acme", nil); code != http.StatusServiceUnavailable {
 		t.Fatalf("cancel with unwired engine want 503, got %d", code)
 	}
+	for _, gpu := range []string{"gpu:", "---", "!!!", "gpu:shared", "dgx,evo", "gpu:gpu:dgx", "dgx/2"} {
+		if code, _ := do(t, app, http.MethodPost, "/v1/compute/fleet/jobs", "acme", map[string]any{"gpu": gpu}); code != http.StatusBadRequest {
+			t.Errorf("gpu=%q want 400, got %d", gpu, code)
+		}
+	}
 	// Submit + Get with no workflow peer wired are clean 503s.
 	sockDir, _ := os.MkdirTemp("", "nowf")
 	defer os.RemoveAll(sockDir)
@@ -208,11 +224,13 @@ func TestSubmitAndGetFleetJobRoundTrip(t *testing.T) {
 	var lastEnq client.EnqueueIn
 	peer := zip.New(zip.Config{Logger: luxlog.New("test")})
 	peer.Post("/workflow/enqueue", func(_ context.Context, in *client.EnqueueIn) (*client.Activity, error) {
-		lastEnq = *in
+		if lastEnq.ID != in.ID {
+			lastEnq = *in
+		}
 		row, _ := json.Marshal(tasks.StandaloneActivity{
 			Execution: tasks.ExecutionRef{WorkflowId: in.ID, RunId: in.ID},
-			Type:      tasks.TypeRef{Name: in.Type},
-			TaskQueue: in.Queue,
+			Type:      tasks.TypeRef{Name: lastEnq.Type},
+			TaskQueue: lastEnq.Queue,
 			Status:    "ACTIVITY_TASK_STATE_SCHEDULED",
 		})
 		return &client.Activity{Row: row}, nil
@@ -267,6 +285,15 @@ func TestSubmitAndGetFleetJobRoundTrip(t *testing.T) {
 	}
 	if lastEnq.Namespace != "gpu-jobs" || lastEnq.Queue != "gpu:dgx" || lastEnq.Type != "research.bench" || lastEnq.Close != "10m0s" {
 		t.Fatalf("enqueued payload = %+v", lastEnq)
+	}
+
+	// A repeated ID must describe the existing job even if the request changes.
+	code, body = do(t, app, http.MethodPost, "/v1/compute/fleet/jobs", "acme", map[string]any{
+		"id": sub.ID, "gpu": "evo", "type": "echo",
+	})
+	var replay jobSubmitted
+	if code != http.StatusOK || json.Unmarshal(body, &replay) != nil || replay != sub {
+		t.Fatalf("replay want %+v, got %d: %s", sub, code, body)
 	}
 
 	// Poll result via GET /v1/compute/fleet/jobs/:id.

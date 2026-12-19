@@ -58,6 +58,7 @@ var SQLStores = map[string]string{
 	"commerce-base-data": "commerce",
 	"company":            "company",
 	"compliance":         "compliance",
+	"compute":            "compute",
 	"dataroom":           "dataroom",
 	"destinations":       "destination",
 	"dev":                "sandbox",

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	luxlog "lux.network/log"
 
@@ -28,8 +29,10 @@ type state struct {
 	// fleet is the shared per-org BYO-cluster registry (KMS-sealed kubeconfigs);
 	// bill meters the nominal management fee. BYO clusters are MERGED into the
 	// managed clusters on /v1/compute/clusters — one fleet surface, two sources.
-	fleet *fleet.Registry
-	bill  *cloud.Meter
+	fleet        *fleet.Registry
+	bill         *cloud.Meter
+	reservations *cloud.OrgStore[*reservationStore]
+	clock        func() time.Time
 }
 
 // ops carries the mounted Service into a TYPED op. zip fixes a typed handler's
@@ -82,12 +85,14 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	if app == nil {
 		return errors.New("compute: nil app")
 	}
+	b := cloud.NewBase(deps, "visor")
 	s := &cloud.Service[state]{
-		Base: cloud.NewBase(deps, "visor"),
+		Base: b,
 		State: state{
-			cl:    newClient(),
-			fleet: fleet.New(deps.KMS, luxlog.Default().New("subsystem", "fleet")),
-			bill:  cloud.NewMeter(deps, "compute"),
+			cl:           newClient(),
+			fleet:        fleet.New(deps.KMS, luxlog.Default().New("subsystem", "fleet")),
+			bill:         cloud.NewMeter(deps, "compute"),
+			reservations: cloud.NewOrgStore[*reservationStore](b, "compute", openReservationStore),
 		},
 	}
 	o := ops{s}
@@ -128,6 +133,16 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		zip.WithOperationID("getFleetJob"), zip.WithTags("fleet"))
 	g.Post("/fleet/jobs/:id/cancel", o.cancelFleetJob,
 		zip.WithOperationID("cancelFleetJob"), zip.WithTags("fleet"))
+	// Atomic multi-node exclusive fleet machine reservations (flat canonical alias:
+	// /v1/fleet/reservations). Enforced by submitFleetJob above.
+	g.Get("/fleet/reservations", o.listFleetReservations,
+		zip.WithOperationID("listFleetReservations"), zip.WithTags("fleet"))
+	g.Post("/fleet/reservations", o.createFleetReservation,
+		zip.WithStatus(http.StatusCreated),
+		zip.WithOperationID("createFleetReservation"), zip.WithTags("fleet"))
+	g.Delete("/fleet/reservations/:id", o.deleteFleetReservation,
+		zip.WithOperationID("deleteFleetReservation"), zip.WithTags("fleet"))
+	exposeReservationCheck(s.State.reservations)
 	// BYO workers self-report GPU utilization here (POST); the GET on the same path
 	// (listFleetSamples, below) reads the org's series back.
 	g.Post("/fleet/samples", o.ingestSample,

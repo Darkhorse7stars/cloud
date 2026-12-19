@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -161,6 +162,9 @@ func mountApp(t *testing.T, f *fakeVisor) *zip.App {
 // REQUEST cloud sends rather than the answer it gets back.
 func mountAt(t *testing.T, upstream string) *zip.App {
 	t.Helper()
+	if os.Getenv("CLOUD_DATA_DIR") == "" {
+		t.Setenv("CLOUD_DATA_DIR", t.TempDir())
+	}
 	t.Setenv("COMPUTE_URL", upstream)
 	t.Setenv("COMPUTE_CLIENT_ID", "")     // force bearer-forward path (fake ignores auth)
 	t.Setenv("COMPUTE_CLIENT_SECRET", "") //

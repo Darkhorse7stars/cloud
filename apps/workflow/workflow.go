@@ -278,7 +278,7 @@ func httpMux(srv *tasks.Embedded) http.Handler {
 	mux.Handle("/v1/workflow/cluster/health", rebased(srv.ClusterHandler()))
 	mux.Handle("/v1/workflow/mcp", gate(rebased(srv.MCPHandler())))
 	mux.Handle("/v1/workflow/events", gate(rebased(srv.EventsHandler())))
-	mux.Handle(subtree, gate(rebasedForOrg(srv, srv.HTTPHandler())))
+	mux.Handle(subtree, gate(reservationGate(rebasedForOrg(srv, srv.HTTPHandler()))))
 	return mux
 }
 

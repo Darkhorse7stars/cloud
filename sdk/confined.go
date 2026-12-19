@@ -139,6 +139,17 @@ func confinedAllowed(scope, path, method string) error {
 		if strings.HasPrefix(path, "/v1/compute/fleet/") {
 			return nil
 		}
+		if path == "/v1/fleet" && (method == http.MethodGet || method == http.MethodHead) {
+			return nil
+		}
+		if strings.HasPrefix(path, "/v1/fleet/") {
+			return nil
+		}
+	}
+	if hasConfinedSubscope(scope, workflowGPUScope) && method == http.MethodDelete {
+		if strings.HasPrefix(path, "/v1/compute/fleet/reservations/") || strings.HasPrefix(path, "/v1/fleet/reservations/") {
+			return nil
+		}
 	}
 	return zip.Errorf(http.StatusForbidden, "this token was delegated for model calls only; it may not reach %s %s", method, path)
 }

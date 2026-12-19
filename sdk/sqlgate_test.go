@@ -76,6 +76,7 @@ var portedDirs = []string{
 	"apps/commerce/planlink_store.go",
 	"apps/company",
 	"apps/compliance",
+	"apps/compute/reservations.go",
 	"apps/cyber/store.go",
 	"apps/dataroom/index.go",
 	"apps/dataroom",

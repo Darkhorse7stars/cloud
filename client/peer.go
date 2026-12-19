@@ -481,6 +481,12 @@ const (
 	WorkflowActivity = "workflow_activity"
 	WorkflowCancel   = "workflow_cancel"
 
+	// ComputeReservationCheck asks compute whether a fleet machine (or shared lane
+	// under when_idle_only) is currently held by an active exclusive reservation.
+	// Called by workflow's gpu-jobs enqueue and worker claim gates so pre-queued
+	// background jobs cannot start on a reserved machine.
+	ComputeReservationCheck = "compute_reservation_check"
+
 	// The lexical index's read, across the process boundary. Same shape of bug as
 	// the engine above, and it shipped as a 503 nobody could act on: `catalog`
 	// guards its browse on index.Ready(), which reports whether the index is
@@ -3537,6 +3543,37 @@ type ActivitiesIn struct {
 type Activities struct {
 	Rows []byte `json:"rows"`
 	Next string `json:"next,omitempty"`
+}
+
+// FleetReservationCheckIn asks compute whether a fleet machine (or shared lane
+// under when_idle_only) is currently blocked by an active exclusive reservation
+// for the caller's org.
+type FleetReservationCheckIn struct {
+	// Target is the normalized machine name, or empty for shared-lane checks.
+	Target string `json:"target,omitempty"`
+	// ReservationID is an optional reservation id supplied by the caller or worker.
+	ReservationID string `json:"reservation_id,omitempty"`
+	// CallerUser is the authenticated caller's user id for holder verification.
+	CallerUser string `json:"caller_user,omitempty"`
+	// IsSuper reports whether the caller holds platform SuperAdmin privileges.
+	IsSuper bool `json:"is_super,omitempty"`
+	// WhenIdleOnly reports whether the workload defers whenever any exclusive reservation is active.
+	WhenIdleOnly bool `json:"when_idle_only,omitempty"`
+}
+
+// FleetReservationCheckOut reports whether a fleet target is blocked by an active
+// exclusive reservation and when the slot next opens.
+type FleetReservationCheckOut struct {
+	// Reserved is true when an active exclusive reservation blocks this request.
+	Reserved bool `json:"reserved"`
+	// BlockingIDs lists the active exclusive reservation ids blocking this request.
+	BlockingIDs []string `json:"blocking_reservation_ids,omitempty"`
+	// Targets lists the conflicting reserved machine names.
+	Targets []string `json:"conflicting_targets,omitempty"`
+	// EarliestAvailableAt is the RFC3339 UTC timestamp when conflicting leases expire.
+	EarliestAvailableAt string `json:"earliest_available_at,omitempty"`
+	// RetryAfterSeconds is the minimum seconds until the earliest available slot.
+	RetryAfterSeconds int `json:"retry_after_seconds,omitempty"`
 }
 
 // EnqueueIn puts one render job on the caller's org's GPU lane. Idempotent on ID:
