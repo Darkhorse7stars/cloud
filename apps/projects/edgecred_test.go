@@ -429,3 +429,25 @@ func TestEdgeMissingCredentialEmitsDeduplicatedTodoAndAutoResolves(t *testing.T)
 		t.Fatalf("openCard = %q after resolve, want empty", openCard)
 	}
 }
+
+func TestEdgeResolvesViaHanzoEgressWithoutCFToken(t *testing.T) {
+	t.Setenv("CF_API_TOKEN", "")
+	t.Setenv("CF_ZONE_ID", "zone-egress")
+	t.Setenv("HANZO_EGRESS_URL", "zap+pq://hanzo-egress.hanzo.svc.cluster.local:9653")
+	t.Setenv("HANZO_EGRESS_ENFORCE", "true")
+	t.Setenv("EGRESS_TOKEN", "egress-jwt-edge")
+
+	stubProviderTokenFor(t, func(context.Context, string, string, string) ([]byte, error) {
+		return nil, errors.New("integrations: not mounted")
+	})
+
+	tok, src := resolveEdgeToken(context.Background(), kmstest.New())
+	if tok != edgeEgressSentinel || src != "egress" {
+		t.Fatalf("resolveEdgeToken() = (%q, %q), want (egress sentinel, egress)", tok, src)
+	}
+
+	edge := newEdge(context.Background(), kmstest.New(), luxlog.New("test"))
+	if !edge.Configured() {
+		t.Fatal("edge.Configured() = false under HANZO_EGRESS_ENFORCE=true with empty CF_API_TOKEN")
+	}
+}

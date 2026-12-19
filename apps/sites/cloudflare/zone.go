@@ -84,7 +84,7 @@ func (p *Edge) zones(ctx context.Context) []string {
 	if p.zoneID != "" {
 		return []string{p.zoneID}
 	}
-	if p.token == "" || p.zoneTried {
+	if !p.Configured() || p.zoneTried {
 		return p.zoneIDs
 	}
 	p.zoneTried = true
@@ -159,7 +159,7 @@ func (p *Edge) zoneForHost(ctx context.Context, host string) string {
 			return id
 		}
 	}
-	if p.token == "" {
+	if !p.Configured() {
 		return ""
 	}
 	// Discover the host's owning zone: try candidate apexes from shortest
@@ -218,7 +218,9 @@ func (p *Edge) lookupZone(ctx context.Context, name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("cf zones: request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+p.token)
+	if err := p.authorize(ctx, req); err != nil {
+		return "", fmt.Errorf("cf zones: auth: %w", err)
+	}
 
 	resp, err := p.client.Do(req)
 	if err != nil {

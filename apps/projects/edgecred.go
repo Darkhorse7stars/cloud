@@ -84,16 +84,26 @@ func defaultSyncEdgeInboxTodo(ctx context.Context, in client.InboxTodoSyncIn) er
 // package global.
 var providerTokenFor = provider.TokenFor
 
+// edgeEgressSentinel marks an edge whose Cloudflare credential is custodied in
+// hanzo-egress (/v1/route/cloudflare); never sent on the wire.
+const edgeEgressSentinel = "\x00egress"
+
 // resolveEdgeToken resolves the Cloudflare API token in priority order:
+//  0. hanzo-egress when HANZO_EGRESS_ENFORCE=true (zero local CF_API_TOKEN).
 //  1. Canonical KMS client (deps.KMS: cloud.KMSPeer over ZAP in split-plugin
 //     mode, or the embedded *kms.Client when co-resident), acting as edgeOrg.
 //  2. Co-resident in-process provider.TokenFor when integrations shares a process.
 //  3. Process environment fallback (CF_API_TOKEN).
+//  4. hanzo-egress when HANZO_EGRESS_URL is configured without enforce.
 //
 // The KMS lookup uses a fresh context stamped with edgeOrg (mirroring
 // forge/source.go) so a caller request from another tenant cannot override the
 // acting org on the peer call, while still honouring ctx cancellation.
 func resolveEdgeToken(ctx context.Context, kms secret.Store) (token, source string) {
+	if cloudflare.EgressEnforced() {
+		return edgeEgressSentinel, "egress"
+	}
+
 	rctx, cancel := context.WithTimeout(plane.For(context.Background(), edgeOrg), edgeResolveTimeout)
 	defer cancel()
 	if ctx != nil {
@@ -116,6 +126,10 @@ func resolveEdgeToken(ctx context.Context, kms secret.Store) (token, source stri
 
 	if t := strings.TrimSpace(env.Or("CF_API_TOKEN", "")); t != "" {
 		return t, "env"
+	}
+
+	if cloudflare.EgressConfigured() {
+		return edgeEgressSentinel, "egress"
 	}
 	return "", ""
 }
@@ -278,6 +292,11 @@ func newEdge(ctx context.Context, kms secret.Store, log luxlog.Logger) sites.Edg
 		zone,
 		log,
 		func(c context.Context) (string, string) { return resolveEdgeToken(c, kms) },
-		func(tok, z string) sites.Edge { return cloudflare.With(tok, z, log) },
+		func(tok, z string) sites.Edge {
+			if tok == edgeEgressSentinel {
+				return cloudflare.WithEgress(z, log)
+			}
+			return cloudflare.With(tok, z, log)
+		},
 	)
 }

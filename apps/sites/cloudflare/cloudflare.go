@@ -54,6 +54,7 @@ type Edge struct {
 	zoneID string
 	api    string // purge endpoint base (override in tests); default Cloudflare v4
 	client *http.Client
+	egress *egressClient // non-nil when routing via hanzo-egress /v1/route/cloudflare
 	log    luxlog.Logger
 
 	window  time.Duration // per-tag coalescing window
@@ -88,7 +89,12 @@ const maxPendingTags = 4096
 // it holds a credential. The coalescing window and the deployment-wide ceiling
 // are operator knobs with honest defaults.
 func New(log luxlog.Logger) *Edge {
-	return With(env.Or("CF_API_TOKEN", ""), env.Or("CF_ZONE_ID", ""), log)
+	tok := env.Or("CF_API_TOKEN", "")
+	zone := env.Or("CF_ZONE_ID", "")
+	if EgressEnforced() || (strings.TrimSpace(tok) == "" && EgressConfigured()) {
+		return WithEgress(zone, log)
+	}
+	return With(tok, zone, log)
 }
 
 // With builds an edge on credentials the CALLER resolved, which is the
@@ -106,6 +112,9 @@ func New(log luxlog.Logger) *Edge {
 // where it can ask KMS, and this package stays what it should be: pure, importing
 // nothing from the repo, holding no opinion about where a secret lives.
 func With(token, zoneID string, log luxlog.Logger) *Edge {
+	if EgressEnforced() || (strings.TrimSpace(token) == "" && EgressConfigured()) {
+		return WithEgress(zoneID, log)
+	}
 	return WithEndpoint(token, zoneID, "https://api.cloudflare.com/client/v4", nil, log)
 }
 
@@ -159,11 +168,25 @@ func (p *Edge) Stop() {
 // Name identifies the provider on a status page.
 func (p *Edge) Name() string { return "cloudflare" }
 
-// Configured reports whether this edge can act. It asks for a TOKEN only: the
-// zone is discovered on first use from that same token, so requiring one here
-// would report "unconfigured" for an edge that is one lookup away from working —
-// and that report is what an operator reads to decide whether a publish is live.
-func (p *Edge) Configured() bool { return p.token != "" }
+// Configured reports whether this edge can act (via a raw token or hanzo-egress).
+// It asks for a credential only: the zone is discovered on first use, so requiring
+// one here would report "unconfigured" for an edge that is one lookup away from
+// working — and that report is what an operator reads to decide whether a publish
+// is live.
+func (p *Edge) Configured() bool { return p.token != "" || p.egress != nil }
+
+func (p *Edge) authorize(ctx context.Context, req *http.Request) error {
+	if p.egress != nil {
+		tok, err := p.egress.bearer(ctx)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		return nil
+	}
+	req.Header.Set("Authorization", "Bearer "+p.token)
+	return nil
+}
 
 // PurgeTags purges every listed cache-tag. A no-op (warn-only) when unconfigured,
 // so callers invoke it unconditionally after a publish. A purge failure is
@@ -738,7 +761,10 @@ func (p *Edge) purgeZoneDetailed(ctx context.Context, zone, by string, items []s
 			rc.Err = fmt.Errorf("cf purge: request: %w", err)
 			return rc
 		}
-		req.Header.Set("Authorization", "Bearer "+p.token)
+		if err := p.authorize(ctx, req); err != nil {
+			rc.Err = fmt.Errorf("cf purge: auth: %w", err)
+			return rc
+		}
 		req.Header.Set("Content-Type", "application/json")
 
 		resp, err := p.client.Do(req)
@@ -868,7 +894,9 @@ func (p *Edge) zoneSetting(ctx context.Context, zone, method, id, value string) 
 	if err != nil {
 		return "", fmt.Errorf("cf setting %s: request: %w", id, err)
 	}
-	req.Header.Set("Authorization", "Bearer "+p.token)
+	if err := p.authorize(ctx, req); err != nil {
+		return "", fmt.Errorf("cf setting %s: auth: %w", id, err)
+	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := p.client.Do(req)
