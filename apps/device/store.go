@@ -481,6 +481,43 @@ func (s *Store) readRows(ctx context.Context, rows *sql.Rows) ([]row, error) {
 	return out, nil
 }
 
+// Hosts is the org's active devices that answer to host, or that subject owns;
+// either narrows and both together narrow further. host is a name as hostName
+// writes it: the one a worker queues work under, so two devices whose names
+// differ only in case, domain or punctuation answer to the same host.
+func (s *Store) Hosts(ctx context.Context, host, subject string) ([]row, error) {
+	q, args := `SELECT `+cols+` FROM sources WHERE revoked_at=0`, []any{}
+	if subject != "" {
+		q, args = q+` AND subject=$1`, append(args, subject)
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY id`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("hosts: %w", err)
+	}
+	var out []row
+	for rows.Next() {
+		d, err := scan(rows)
+		if err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("hosts: %w", err)
+		}
+		if host == "" || hostName(d.Name) == host {
+			out = append(out, d)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, fmt.Errorf("hosts: %w", err)
+	}
+	_ = rows.Close()
+	for i := range out {
+		if err := providers(ctx, s.db, &out[i]); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // Get is the subject's own source by id, revoked or not. Another person's id is
 // errNotFound, the same answer as an id that does not exist.
 func (s *Store) Get(ctx context.Context, subject, id string) (row, error) {

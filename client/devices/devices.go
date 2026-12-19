@@ -21,6 +21,7 @@ const App = "devices"
 // plane_registry_test.go.
 var Ops = []string{
 	client.DevicesDispatch,
+	client.DevicesHosts,
 	client.DevicesOwns,
 	client.DevicesRelease,
 }
@@ -30,6 +31,13 @@ var Ops = []string{
 // Calls client.DevicesDispatch on devices over the peer plane.
 func DevicesDispatch(ctx context.Context, in *client.SourceDispatchIn) (*client.SourceRouteOut, error) {
 	return plane.Call[client.SourceDispatchIn, client.SourceRouteOut](ctx, App, client.DevicesDispatch, in)
+}
+
+// DevicesHosts which live devices of the org answer to a host name or belong to a person.
+//
+// Calls client.DevicesHosts on devices over the peer plane.
+func DevicesHosts(ctx context.Context, in *client.HostIn) (*client.HostDevices, error) {
+	return plane.Call[client.HostIn, client.HostDevices](ctx, App, client.DevicesHosts, in)
 }
 
 // DevicesOwns whether a person owns a linked device.

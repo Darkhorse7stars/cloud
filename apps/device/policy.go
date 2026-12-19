@@ -140,3 +140,51 @@ func isProviderTeamShared(deviceScope string, p prov) bool {
 	}
 	return p.Kind == "local_ai" || p.Shared
 }
+
+// execShared reports that the owner of r opted in to teammates running work on it
+// (HIP-1350, opt-in team intelligence sharing): the device is shared with the team
+// or the org AND one of its providers was explicitly offered, by the person's own
+// choice (Shared, default off) and not by a scope the device merely inherits. A
+// local engine alone does not count: offering teammates a model is not permission to
+// run commands on the machine. A fleet device is the org's, never a person's to share.
+func execShared(r row) bool {
+	if fleet(r.Subject) || !isTeamShareScope(normalizeShareScope(r.ShareScope)) {
+		return false
+	}
+	for _, p := range r.Providers {
+		if p.Shared && isProviderTeamShared(r.ShareScope, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// hostName is the name work is queued under for a device named raw: the first DNS
+// label, lowercased to ASCII letters and digits, with runs of `-` and `_` folded to
+// one `-`. It is the rule a worker applies to its own hostname when it names its
+// queues (hanzod tasks_worker sanitize_hostname), so a queue and a device meet on
+// the same string whatever case or domain the machine reports.
+func hostName(raw string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.TrimSpace(raw) {
+		if r == '.' {
+			break
+		}
+		switch {
+		case r >= '0' && r <= '9', r >= 'a' && r <= 'z':
+			b.WriteRune(r)
+			dash = false
+		case r >= 'A' && r <= 'Z':
+			b.WriteRune(r + 'a' - 'A')
+			dash = false
+		case (r == '-' || r == '_') && b.Len() > 0 && !dash:
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	if name := strings.TrimRight(b.String(), "-"); name != "" {
+		return name
+	}
+	return "machine"
+}

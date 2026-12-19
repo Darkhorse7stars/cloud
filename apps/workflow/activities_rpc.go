@@ -3,10 +3,12 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"hanzo.ai/cloud/client"
@@ -80,7 +82,17 @@ func planeActivities(ctx context.Context, in *client.ActivitiesIn) (*client.Acti
 	if err != nil {
 		return nil, err
 	}
-	b, err := json.Marshal(rows)
+	// A page holds the org's rows, and a row for a machine's queue is read by the
+	// caller it concerns: the one who sent it, the machine's owner, an org admin. A
+	// background call that states no person sees only what is no machine's.
+	v := newViewer(ctx, callerPlane(ctx))
+	seen := rows[:0:0]
+	for _, a := range rows {
+		if v.may(a.TaskQueue, a.Type.Name, inputOf(a.Input)) == nil {
+			seen = append(seen, a)
+		}
+	}
+	b, err := json.Marshal(seen)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +135,10 @@ func window(name, v string) error {
 // other app's engine is work no worker will ever see; an app that renders on the
 // fleet enqueues here instead.
 //
-// The ORG is the caller's and cannot be named in the input. The job states its
+// The ORG is the caller's and cannot be named in the input. Work addressed to a
+// machine is admitted as it is on /v1/workflow (dispatch.go): the caller is the
+// machine's owner, or the org's admin for its fleet, or the owner opted in, and the
+// input leaves stamped with who sent it. The job states its
 // attempts (at least one), its lease, its run window and its wait window; its input
 // is JSON of at most 1 MiB. The lane is the one a worker creates when it links, and
 // an org with none is refused 409 rather than given one. The job's run is its id and
@@ -154,6 +169,11 @@ func planeEnqueue(ctx context.Context, in *client.EnqueueIn) (*client.Activity, 
 	if !json.Valid(in.Input) {
 		return nil, zip.ErrBadRequest("enqueue: input is not JSON")
 	}
+	caller := callerPlane(ctx)
+	input, _, ref := admit(ctx, caller, "enqueue", in.Queue, json.RawMessage(in.Input), in.Type)
+	if ref != nil {
+		return nil, ref.zipErr()
+	}
 	eng := engine()
 	if eng == nil {
 		return nil, zip.ErrInternal("enqueue: no durable engine in the process that owns it")
@@ -166,9 +186,12 @@ func planeEnqueue(ctx context.Context, in *client.EnqueueIn) (*client.Activity, 
 	if a, ok, err := v.DescribeActivity(in.Namespace, in.ID, in.ID); err != nil {
 		return nil, err
 	} else if ok {
+		if newViewer(ctx, caller).may(a.TaskQueue, a.Type.Name, inputOf(a.Input)) != nil {
+			return nil, zip.ErrConflict("enqueue: that id names another job")
+		}
 		return row(a)
 	}
-	a, err := v.StartActivity(in.Namespace, in.ID, in.ID, tasks.TypeRef{Name: in.Type}, in.Queue, json.RawMessage(in.Input),
+	a, err := v.StartActivity(in.Namespace, in.ID, in.ID, tasks.TypeRef{Name: in.Type}, in.Queue, input,
 		&tasks.RetryPolicy{MaximumAttempts: in.Attempts}, "", in.Start, in.Close, in.Heartbeat, cloud.Who(ctx).User, in.ID)
 	if err != nil && err.Error() == fmt.Sprintf("namespace %q not registered", in.Namespace) {
 		return nil, zip.ErrConflict("enqueue: this org has no GPU lane — no machine has linked in it")
@@ -199,7 +222,7 @@ func planeActivity(ctx context.Context, in *client.ActivityIn) (*client.Activity
 	if err != nil {
 		return nil, err
 	}
-	if !ok {
+	if !ok || newViewer(ctx, callerPlane(ctx)).may(a.TaskQueue, a.Type.Name, inputOf(a.Input)) != nil {
 		return nil, zip.ErrNotFound("activity: no such activity")
 	}
 	a.Input = nil
@@ -221,21 +244,31 @@ func planeCancel(ctx context.Context, in *client.CancelIn) (*client.Unit, error)
 	if eng == nil {
 		return nil, zip.ErrInternal("cancel: no durable engine in the process that owns it")
 	}
-	a, ok, err := eng.View(tasks.Org(who.Org)).DescribeActivity(in.Namespace, in.ID, in.ID)
+	run := cmp.Or(strings.TrimSpace(in.Run), in.ID)
+	a, ok, err := eng.View(tasks.Org(who.Org)).DescribeActivity(in.Namespace, in.ID, run)
 	if err != nil {
 		return nil, err
 	}
-	if !ok {
+	if !ok || newViewer(ctx, callerPlane(ctx)).may(a.TaskQueue, a.Type.Name, inputOf(a.Input)) != nil {
 		return nil, zip.ErrNotFound("cancel: no such activity")
 	}
 	switch a.Status {
 	case "ACTIVITY_TASK_STATE_COMPLETED", "ACTIVITY_TASK_STATE_FAILED", "ACTIVITY_TASK_STATE_CANCELED":
 		return nil, zip.ErrConflict("cancel: the activity already ended (" + a.Status + ")")
 	}
-	if err := eng.CancelActivityForOrg(who.Org, in.Namespace, in.ID, in.ID, in.Reason, who.User); err != nil {
+	if err := eng.CancelActivityForOrg(who.Org, in.Namespace, in.ID, run, in.Reason, who.User); err != nil {
 		return nil, err
 	}
 	return &client.Unit{}, nil
+}
+
+// inputOf is an activity's input as the gate reads it.
+func inputOf(input any) json.RawMessage {
+	b, err := json.Marshal(input)
+	if err != nil {
+		return nil
+	}
+	return b
 }
 
 // row relays one activity as the engine's own JSON.

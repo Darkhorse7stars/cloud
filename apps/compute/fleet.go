@@ -575,7 +575,7 @@ func allActivitiesForOrg(ctx context.Context, org, ns string) []tasks.Standalone
 	var out []tasks.StandaloneActivity
 	cursor := ""
 	for range maxActivityPages {
-		page, err := workflow.WorkflowActivities(cloud.For(ctx, org),
+		page, err := workflow.WorkflowActivities(asCaller(ctx, org),
 			&client.ActivitiesIn{Namespace: ns, Cursor: cursor, Size: activityPageSize})
 		if err != nil || page == nil {
 			return out
@@ -597,7 +597,7 @@ func allFleetActivitiesForOrg(ctx context.Context, org string) []fleetActivityRo
 	var out []fleetActivityRow
 	cursor := ""
 	for range maxActivityPages {
-		page, err := workflow.WorkflowActivities(cloud.For(ctx, org),
+		page, err := workflow.WorkflowActivities(asCaller(ctx, org),
 			&client.ActivitiesIn{Namespace: fleetNamespace, Cursor: cursor, Size: activityPageSize})
 		if err != nil || page == nil {
 			return out
@@ -937,7 +937,7 @@ func (o ops) submitFleetJob(ctx context.Context, in *jobSubmit) (*jobSubmitted, 
 			return nil, err
 		}
 	}
-	act, err := workflow.WorkflowEnqueue(cloud.For(ctx, org), &client.EnqueueIn{
+	act, err := workflow.WorkflowEnqueue(asCaller(ctx, org), &client.EnqueueIn{
 		Namespace: jobsNamespace,
 		ID:        id,
 		Type:      jobType,
@@ -1006,7 +1006,7 @@ func (o ops) getFleetJob(ctx context.Context, in *jobRef) (*gpuJob, error) {
 	if id == "" {
 		return nil, zip.ErrBadRequest("job id required")
 	}
-	act, err := workflow.WorkflowActivity(cloud.For(ctx, org), &client.ActivityIn{
+	act, err := workflow.WorkflowActivity(asCaller(ctx, org), &client.ActivityIn{
 		Namespace: jobsNamespace,
 		ID:        id,
 	})
@@ -1054,15 +1054,16 @@ type jobCanceled struct {
 	Run string `json:"run"`
 }
 
-// cancelFleetJob cancels a queued or running render in the caller's org. The engine
-// cancel is org-scoped, so a tenant can only ever cancel its OWN job: a job in
-// another tenant's shard is 404, exactly like one that never existed. An
-// already-finished job is 409.
+// cancelFleetJob cancels a queued or running job in the caller's org, through the
+// workflow app, which lets a caller cancel what they sent, what is on a machine they
+// own, and, for an org admin, anything on the org's queues. A job that is another
+// person's is 404, exactly like one in another tenant's shard or one that never
+// existed. An already-finished job is 409.
 //
 // Example: {"reason":"superseded"}
 // Response: {"canceled":"job-1","run":"job-1"}
 func (o ops) cancelFleetJob(ctx context.Context, in *jobCancel) (*jobCanceled, error) {
-	c, org, err := scope(ctx)
+	_, org, err := scope(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1071,39 +1072,30 @@ func (o ops) cancelFleetJob(ctx context.Context, in *jobCancel) (*jobCanceled, e
 		return nil, zip.ErrBadRequest("job id required")
 	}
 	run := cmp.Or(strings.TrimSpace(in.Run), id)
-	eng := cloud.EmbeddedTasks()
-	if eng == nil {
-		return nil, zip.Errorf(http.StatusServiceUnavailable, "tasks engine not ready")
-	}
-	who := cmp.Or(strings.TrimSpace(c.Header("X-User-Id")), org)
-	if err := eng.CancelActivityForOrg(org, jobsNamespace, id, run, cmp.Or(strings.TrimSpace(in.Reason), "canceled from console"), who); err != nil {
-		switch cancelErrStatus(err) {
-		case http.StatusNotFound:
-			return nil, zip.ErrNotFound("job not found")
-		case http.StatusConflict:
-			return nil, zip.Errorf(http.StatusConflict, "job already finished")
-		default:
-			return nil, zip.Errorf(http.StatusBadGateway, "cancel: %v", err)
+	_, err = workflow.WorkflowCancel(asCaller(ctx, org), &client.CancelIn{
+		Namespace: jobsNamespace, ID: id, Run: run,
+		Reason: cmp.Or(strings.TrimSpace(in.Reason), "canceled from console"),
+	})
+	if err != nil {
+		if errors.Is(err, cloud.ErrNoPeer) {
+			return nil, zip.Errorf(http.StatusServiceUnavailable, "tasks engine not ready")
 		}
+		if he, ok := errors.AsType[*zip.HTTPError](err); ok {
+			return nil, he
+		}
+		return nil, zip.Errorf(http.StatusBadGateway, "cancel: %v", err)
 	}
 	return &jobCanceled{Canceled: id, Run: run}, nil
 }
 
-// cancelErrStatus maps a CancelActivityForOrg result to the client HTTP status: a
-// missing job (incl. one in another tenant's shard) is 404, an already-finished one
-// 409, a live cancel 200, anything else a 502. The tasks engine's own test proves it
-// returns these error shapes; this maps them, so the two together cover the full path.
-func cancelErrStatus(err error) int {
-	switch {
-	case err == nil:
-		return http.StatusOK
-	case strings.Contains(err.Error(), "not found"):
-		return http.StatusNotFound
-	case strings.Contains(err.Error(), "terminal"):
-		return http.StatusConflict
-	default:
-		return http.StatusBadGateway
+// asCaller is the context a call to the workflow app is made in: the request's own
+// caller, org admin and all, when a request is behind ctx, so the workflow app decides
+// on who actually asked; the org alone otherwise.
+func asCaller(ctx context.Context, org string) context.Context {
+	if c, ok := cloud.Request(ctx); ok {
+		return cloud.As(c, org)
 	}
+	return cloud.For(ctx, org)
 }
 
 // ---- fleet utilization ingest ----

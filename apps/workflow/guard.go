@@ -1,0 +1,907 @@
+// Copyright © 2026 Hanzo AI. MIT License.
+
+package workflow
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+
+	tasks "hanzo.ai/tasks/pkg/tasks"
+)
+
+// guarded puts dispatch.go in front of the engine's HTTP surface. It sits behind
+// gate, so the caller is validated and the org is theirs, and in front of the
+// rebase, so it reads the address a client wrote.
+//
+// What it reads is what the engine reads, and it reads it the way the engine does.
+// encoding/json matches a key to a field without regard to case and takes the last
+// of a repeated key, so `{"TASKQUEUE":"queue:dgx.p3"}` starts work on dgx and a
+// gate that looked for `taskQueue` would see none. Every body it decides on is
+// therefore decoded into the engine's own field names, and every body it lets
+// through after addressing work is REBUILT with each such key written once, from the
+// values it decided on. A claim with no queue takes the next job of ANY queue, so a
+// claim without one is refused here.
+//
+// Three families are decided object by object, because each can start, read or
+// stop work for a machine: activities, workflows and schedules. In the namespaces a
+// worker polls, everything else that changes state is an org admin's. The MCP door
+// starts workflows and schedules too, and is read the same way, and the event stream
+// carries every job's input and lease, so it is cut to the events its caller may see.
+func guarded(srv *tasks.Embedded, next http.Handler) http.Handler {
+	g := guard{srv: srv}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, ref := callerHTTP(r)
+		if ref != nil {
+			refuse(w, ref)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/workflow/mcp":
+			g.mcp(w, r, next, c)
+			return
+		case "/v1/workflow/events":
+			g.events(w, r, next, c)
+			return
+		}
+		p, ok := route(r.URL.Path)
+		if !ok {
+			next.ServeHTTP(w, r)
+			return
+		}
+		switch p.kind {
+		case "activities":
+			g.activities(w, r, next, c, p)
+		case "workflows":
+			g.workflows(w, r, next, c, p)
+		case "schedules":
+			g.schedules(w, r, next, c, p)
+		default:
+			g.rest(w, r, next, c, p)
+		}
+	})
+}
+
+type guard struct{ srv *tasks.Embedded }
+
+// path is an engine address as the engine splits it: a namespace, a kind of thing
+// in it, and the segments below.
+type path struct {
+	ns, kind string
+	rest     []string
+}
+
+// route reads a /v1/workflow address the way rebasedForOrg and the engine do. A flat
+// resource is the org's `default` namespace. It answers false for an address that is
+// not inside a namespace, which the engine answers itself.
+func route(p string) (path, bool) {
+	tail, ok := strings.CutPrefix(p, "/v1/workflow/")
+	if !ok {
+		return path{}, false
+	}
+	if below, ok := strings.CutPrefix(tail, "namespaces/"); ok {
+		parts := strings.Split(below, "/")
+		if len(parts) == 1 {
+			return path{ns: parts[0]}, true
+		}
+		return path{ns: parts[0], kind: parts[1], rest: parts[2:]}, true
+	}
+	first, more, found := strings.Cut(tail, "/")
+	if !flatOrgResources[first] {
+		return path{}, false
+	}
+	if !found {
+		return path{ns: "default", kind: first}, true
+	}
+	return path{ns: "default", kind: first, rest: strings.Split(more, "/")}, true
+}
+
+// polled is a namespace a hanzod worker reads: it claims from gpu-jobs, bridges the
+// workflows left there, and registers in fleet.
+func polled(ns string) bool {
+	return strings.EqualFold(ns, laneNS) || strings.EqualFold(ns, "fleet")
+}
+
+func readOnly(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
+}
+
+// refuse answers in the engine's envelope, `code` a number, as gate does.
+func refuse(w http.ResponseWriter, ref *refusal) {
+	b, _ := json.Marshal(map[string]any{"error": ref.msg, "code": ref.status})
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(ref.status)
+	_, _ = w.Write(b)
+}
+
+// maxBody bounds a body the gate reads: a job's input and the envelope around it.
+const maxBody = maxInput + 64<<10
+
+func body(w http.ResponseWriter, r *http.Request) ([]byte, *refusal) {
+	if r.Body == nil {
+		return nil, nil
+	}
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		if _, big := errors.AsType[*http.MaxBytesError](err); big {
+			return nil, refused(http.StatusRequestEntityTooLarge, "the body is too large")
+		}
+		return nil, refused(http.StatusBadRequest, "the body could not be read")
+	}
+	return b, nil
+}
+
+// forward hands the engine b as the request's body.
+func forward(w http.ResponseWriter, r *http.Request, next http.Handler, b []byte) {
+	r.Body = io.NopCloser(bytes.NewReader(b))
+	r.ContentLength = int64(len(b))
+	r.TransferEncoding = nil
+	r.Header.Set("Content-Length", strconv.Itoa(len(b)))
+	next.ServeHTTP(w, r)
+}
+
+// rebuild is body with every key that names one of set, in whatever case, replaced
+// by exactly one, so that what the engine reads is what was decided on.
+func rebuild(b []byte, set map[string]any) ([]byte, error) {
+	m := map[string]json.RawMessage{}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	for k := range m {
+		for name := range set {
+			if strings.EqualFold(k, name) {
+				delete(m, k)
+			}
+		}
+	}
+	for name, v := range set {
+		raw, err := marshal(v)
+		if err != nil {
+			return nil, err
+		}
+		m[name] = raw
+	}
+	return marshal(m)
+}
+
+// errAmbiguous is the answer to a body the gate rebuilt and then read differently:
+// nothing is forwarded.
+var errAmbiguous = refused(http.StatusBadRequest, "the body names one thing two ways")
+
+// activityStart is what the engine reads of an activity start, under its names.
+type activityStart struct {
+	ActivityType tasks.TypeRef   `json:"activityType"`
+	TaskQueue    string          `json:"taskQueue"`
+	Input        json.RawMessage `json:"input"`
+	Identity     string          `json:"identity"`
+}
+
+// workflowStart is what the engine reads of a workflow start and a signal-with-start.
+type workflowStart struct {
+	WorkflowType tasks.TypeRef `json:"workflowType"`
+	TaskQueue    struct {
+		Name string `json:"name"`
+	} `json:"taskQueue"`
+	Input json.RawMessage `json:"input"`
+}
+
+// scheduleBody and scheduleAction are what the engine reads of a schedule's action.
+type scheduleBody struct {
+	Action json.RawMessage `json:"action"`
+}
+
+type scheduleAction struct {
+	WorkflowType tasks.TypeRef   `json:"workflowType"`
+	ActivityType tasks.TypeRef   `json:"activityType"`
+	TaskQueue    string          `json:"taskQueue"`
+	Input        json.RawMessage `json:"input"`
+}
+
+// named drops the types a body did not name.
+func named(types ...string) []string {
+	var out []string
+	for _, t := range types {
+		if t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// startActivity admits an activity start.
+func (g guard) startActivity(w http.ResponseWriter, r *http.Request, next http.Handler, c who) {
+	b, ref := body(w, r)
+	if ref != nil {
+		refuse(w, ref)
+		return
+	}
+	var in activityStart
+	if json.Unmarshal(b, &in) != nil {
+		forward(w, r, next, b) // the engine refuses it and starts nothing
+		return
+	}
+	input, changed, ref := admit(r.Context(), c, "activity.start", in.TaskQueue, in.Input, in.ActivityType.Name)
+	if ref != nil {
+		refuse(w, ref)
+		return
+	}
+	if changed {
+		out, err := rebuild(b, map[string]any{
+			"activityType": tasks.TypeRef{Name: in.ActivityType.Name},
+			"taskQueue":    in.TaskQueue, "input": input, "identity": c.user,
+		})
+		var back activityStart
+		if err != nil || json.Unmarshal(out, &back) != nil || back.TaskQueue != in.TaskQueue ||
+			back.ActivityType.Name != in.ActivityType.Name || sender(back.Input) != c.user {
+			refuse(w, errAmbiguous)
+			return
+		}
+		b = out
+	}
+	forward(w, r, next, b)
+}
+
+// startWorkflow admits a workflow start or a signal-with-start.
+func (g guard) startWorkflow(w http.ResponseWriter, r *http.Request, next http.Handler, c who) {
+	b, ref := body(w, r)
+	if ref != nil {
+		refuse(w, ref)
+		return
+	}
+	var in workflowStart
+	if json.Unmarshal(b, &in) != nil {
+		forward(w, r, next, b)
+		return
+	}
+	input, changed, ref := admit(r.Context(), c, "workflow.start", in.TaskQueue.Name, in.Input, in.WorkflowType.Name)
+	if ref != nil {
+		refuse(w, ref)
+		return
+	}
+	if changed {
+		out, err := rebuild(b, map[string]any{
+			"workflowType": tasks.TypeRef{Name: in.WorkflowType.Name},
+			"taskQueue":    map[string]string{"name": in.TaskQueue.Name}, "input": input,
+		})
+		var back workflowStart
+		if err != nil || json.Unmarshal(out, &back) != nil || back.TaskQueue.Name != in.TaskQueue.Name ||
+			back.WorkflowType.Name != in.WorkflowType.Name || sender(back.Input) != c.user {
+			refuse(w, errAmbiguous)
+			return
+		}
+		b = out
+	}
+	forward(w, r, next, b)
+}
+
+// startSchedule admits a schedule's action, on create and on update.
+func (g guard) startSchedule(w http.ResponseWriter, r *http.Request, next http.Handler, c who) {
+	b, ref := body(w, r)
+	if ref != nil {
+		refuse(w, ref)
+		return
+	}
+	var sb scheduleBody
+	var act scheduleAction
+	if json.Unmarshal(b, &sb) != nil || len(sb.Action) == 0 || json.Unmarshal(sb.Action, &act) != nil {
+		forward(w, r, next, b)
+		return
+	}
+	input, changed, ref := admit(r.Context(), c, "schedule.save", act.TaskQueue, act.Input,
+		named(act.WorkflowType.Name, act.ActivityType.Name)...)
+	if ref != nil {
+		refuse(w, ref)
+		return
+	}
+	if changed {
+		action, err := rebuild(sb.Action, map[string]any{
+			"workflowType": tasks.TypeRef{Name: act.WorkflowType.Name},
+			"activityType": tasks.TypeRef{Name: act.ActivityType.Name},
+			"taskQueue":    act.TaskQueue, "input": input,
+		})
+		var out []byte
+		if err == nil {
+			out, err = rebuild(b, map[string]any{"action": json.RawMessage(action)})
+		}
+		var backBody scheduleBody
+		var back scheduleAction
+		if err != nil || json.Unmarshal(out, &backBody) != nil || json.Unmarshal(backBody.Action, &back) != nil ||
+			back.TaskQueue != act.TaskQueue || back.WorkflowType.Name != act.WorkflowType.Name ||
+			back.ActivityType.Name != act.ActivityType.Name || sender(back.Input) != c.user {
+			refuse(w, errAmbiguous)
+			return
+		}
+		b = out
+	}
+	forward(w, r, next, b)
+}
+
+// claim admits a worker's claim: the queue it names is one it serves.
+func (g guard) claim(w http.ResponseWriter, r *http.Request, next http.Handler, c who) {
+	b, ref := body(w, r)
+	if ref != nil {
+		refuse(w, ref)
+		return
+	}
+	var in struct {
+		TaskQueue string `json:"taskQueue"`
+	}
+	if json.Unmarshal(b, &in) != nil || strings.TrimSpace(in.TaskQueue) == "" {
+		refuse(w, refused(http.StatusBadRequest, "taskQueue is required: a claim without one takes the next job of any queue"))
+		return
+	}
+	if ref := serveQueue(r.Context(), c, "claim", in.TaskQueue); ref != nil {
+		refuse(w, ref)
+		return
+	}
+	out, err := rebuild(b, map[string]any{"taskQueue": in.TaskQueue})
+	var back struct {
+		TaskQueue string `json:"taskQueue"`
+	}
+	if err != nil || json.Unmarshal(out, &back) != nil || back.TaskQueue != in.TaskQueue {
+		refuse(w, errAmbiguous)
+		return
+	}
+	forward(w, r, next, out)
+}
+
+// serveQueue decides that c may serve rawQueue, and records a refusal.
+func serveQueue(ctx context.Context, c who, op, rawQueue string) *refusal {
+	q, ok := classify(rawQueue)
+	var ref *refusal
+	if !ok {
+		ref = refused(http.StatusForbidden, "that is not a queue name a worker polls")
+	} else {
+		ref = mayServe(ctx, c, q)
+	}
+	if ref != nil {
+		record(ctx, c, op, rawQueue, nil, grant{}, nil, ref)
+	}
+	return ref
+}
+
+// viewer decides, for one caller and one request, which work on a machine's queue
+// the caller may read, cancel or signal. It asks the device registry once per queue.
+type viewer struct {
+	ctx    context.Context
+	w      who
+	served map[string]*refusal
+}
+
+func newViewer(ctx context.Context, w who) *viewer {
+	return &viewer{ctx: ctx, w: w, served: map[string]*refusal{}}
+}
+
+// may is nil when the caller may touch work on rawQueue of type typ that input says
+// who sent. Work for no machine in particular is the org's, as it always was, and so
+// is work that runs nothing its sender wrote.
+func (v *viewer) may(rawQueue, typ string, input json.RawMessage) *refusal {
+	q, ok := classify(rawQueue)
+	if !ok {
+		if v.w.admin() {
+			return nil
+		}
+		return refused(http.StatusForbidden, "that is not a queue name a worker polls")
+	}
+	if q.shape == shapeOpen || harmless(typ) {
+		return nil
+	}
+	if sent := sender(input); (sent != "" && sent == v.w.user) || v.w.admin() {
+		return nil
+	}
+	key := strings.ToLower(strings.TrimSpace(rawQueue))
+	ref, seen := v.served[key]
+	if !seen {
+		ref = mayServe(v.ctx, v.w, q)
+		v.served[key] = ref
+	}
+	return ref
+}
+
+// object is work already in the engine: the queue it is on, what it runs, and what
+// it was sent with.
+type object struct {
+	queue, typ string
+	input      any
+}
+
+func (o object) raw() json.RawMessage {
+	b, err := json.Marshal(o.input)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+// look fetches the object a path names, from the org's own shard. A thing the engine
+// does not hold is not the gate's to answer: the engine says 404.
+func (g guard) look(c who, p path, run string) (object, bool, *refusal) {
+	v := g.srv.View(tasks.Org(c.org))
+	id := ""
+	if len(p.rest) > 0 {
+		id = p.rest[0]
+	}
+	switch p.kind {
+	case "activities":
+		if len(p.rest) < 2 {
+			return object{}, false, nil
+		}
+		a, ok, err := v.DescribeActivity(p.ns, id, p.rest[1])
+		if err != nil {
+			return object{}, false, refused(http.StatusServiceUnavailable, "the engine cannot be read")
+		}
+		if !ok {
+			return object{}, false, nil
+		}
+		return object{queue: a.TaskQueue, typ: a.Type.Name, input: a.Input}, true, nil
+	case "workflows":
+		wf, ok, err := v.DescribeWorkflow(p.ns, id, run)
+		if err != nil {
+			return object{}, false, refused(http.StatusServiceUnavailable, "the engine cannot be read")
+		}
+		if !ok {
+			return object{}, false, nil
+		}
+		return object{queue: wf.TaskQueue, typ: wf.Type.Name, input: wf.Input}, true, nil
+	}
+	s, ok, err := v.DescribeSchedule(p.ns, id)
+	if err != nil {
+		return object{}, false, refused(http.StatusServiceUnavailable, "the engine cannot be read")
+	}
+	if !ok {
+		return object{}, false, nil
+	}
+	typ := s.Action.WorkflowType.Name
+	if s.Action.ActivityType.Name != "" {
+		typ = s.Action.ActivityType.Name
+	}
+	return object{queue: s.Action.TaskQueue, typ: typ, input: s.Action.Input}, true, nil
+}
+
+// runs are the runs of a workflow a request may mean: the latest, the one its query
+// names under either spelling, and for a reset the one its body names. Each is
+// checked, because a workflow id can be reused and its runs sit on queues of their
+// own.
+func runs(w http.ResponseWriter, r *http.Request, p path) ([]string, []byte, *refusal) {
+	out := []string{"", r.URL.Query().Get("runId"), r.URL.Query().Get("execution.runId")}
+	var b []byte
+	if p.kind == "workflows" && len(p.rest) == 2 && p.rest[1] == "reset" && r.Method == http.MethodPost {
+		var ref *refusal
+		if b, ref = body(w, r); ref != nil {
+			return nil, nil, ref
+		}
+		var in struct {
+			RunId string `json:"runId"`
+		}
+		_ = json.Unmarshal(b, &in)
+		out = append(out, in.RunId)
+	}
+	return out, b, nil
+}
+
+// touch lets a request for work already in the engine through when its caller may
+// touch that work, and answers 403 when not. A thing the engine does not hold is not
+// the gate's to answer: the engine says 404. It answers whether to go on.
+func (g guard) touch(w http.ResponseWriter, r *http.Request, c who, p path) bool {
+	op := p.kind + "." + strings.ToLower(r.Method)
+	ids, held, ref := runs(w, r, p)
+	if ref != nil {
+		refuse(w, ref)
+		return false
+	}
+	v := newViewer(r.Context(), c)
+	seen := map[string]bool{}
+	for _, run := range ids {
+		if seen[run] {
+			continue
+		}
+		seen[run] = true
+		o, found, ref := g.look(c, p, run)
+		if ref == nil && found {
+			if ref = v.may(o.queue, o.typ, o.raw()); ref != nil {
+				record(r.Context(), c, op, o.queue, named(o.typ), grant{}, nil, ref)
+			}
+		}
+		if ref != nil {
+			refuse(w, ref)
+			return false
+		}
+	}
+	if held != nil {
+		r.Body = io.NopCloser(bytes.NewReader(held))
+	}
+	return true
+}
+
+// serve lets a worker's report on work it claimed through, and nobody else's. It
+// answers whether to go on.
+func (g guard) serve(w http.ResponseWriter, r *http.Request, c who, p path) bool {
+	o, found, ref := g.look(c, p, "")
+	if ref == nil && found {
+		ref = serveQueue(r.Context(), c, p.kind+"."+p.rest[2], o.queue)
+	}
+	if ref != nil {
+		refuse(w, ref)
+		return false
+	}
+	return true
+}
+
+// activities decides every verb on /activities.
+func (g guard) activities(w http.ResponseWriter, r *http.Request, next http.Handler, c who, p path) {
+	sub := p.rest
+	switch {
+	case len(sub) == 0 && r.Method == http.MethodPost:
+		g.startActivity(w, r, next, c)
+	case len(sub) == 0 && r.Method == http.MethodGet:
+		g.list(w, r, next, c, "activities", func(row json.RawMessage) (string, string, json.RawMessage) {
+			var a struct {
+				Type      tasks.TypeRef   `json:"type"`
+				TaskQueue string          `json:"taskQueue"`
+				Input     json.RawMessage `json:"input"`
+			}
+			_ = json.Unmarshal(row, &a)
+			return a.TaskQueue, a.Type.Name, a.Input
+		})
+	case len(sub) == 1 && sub[0] == "claim" && r.Method == http.MethodPost:
+		g.claim(w, r, next, c)
+	case len(sub) == 2 && r.Method == http.MethodGet,
+		len(sub) == 3 && r.Method == http.MethodGet && sub[2] == "history",
+		len(sub) == 3 && r.Method == http.MethodPost && sub[2] == "cancel":
+		if g.touch(w, r, c, p) {
+			next.ServeHTTP(w, r)
+		}
+	case len(sub) == 3 && r.Method == http.MethodPost && workerVerbs[sub[2]]:
+		if g.serve(w, r, c, p) {
+			next.ServeHTTP(w, r)
+		}
+	default:
+		g.rest(w, r, next, c, p)
+	}
+}
+
+// workerVerbs are what a worker reports a claimed activity with.
+var workerVerbs = map[string]bool{"complete": true, "fail": true, "release": true, "heartbeat": true}
+
+// workflows decides every verb on /workflows.
+func (g guard) workflows(w http.ResponseWriter, r *http.Request, next http.Handler, c who, p path) {
+	sub := p.rest
+	switch {
+	case len(sub) == 0 && r.Method == http.MethodPost,
+		len(sub) == 1 && sub[0] == "signal-with-start" && r.Method == http.MethodPost:
+		g.startWorkflow(w, r, next, c)
+	case len(sub) == 0 && r.Method == http.MethodGet:
+		g.list(w, r, next, c, "executions", func(row json.RawMessage) (string, string, json.RawMessage) {
+			var wf struct {
+				Type      tasks.TypeRef   `json:"type"`
+				TaskQueue string          `json:"taskQueue"`
+				Input     json.RawMessage `json:"input"`
+			}
+			_ = json.Unmarshal(row, &wf)
+			return wf.TaskQueue, wf.Type.Name, wf.Input
+		})
+	case len(sub) >= 1 && sub[0] != "" && sub[0] != "signal-with-start":
+		if g.touch(w, r, c, p) {
+			next.ServeHTTP(w, r)
+		}
+	default:
+		g.rest(w, r, next, c, p)
+	}
+}
+
+// schedules decides every verb on /schedules.
+func (g guard) schedules(w http.ResponseWriter, r *http.Request, next http.Handler, c who, p path) {
+	sub := p.rest
+	switch {
+	case len(sub) == 0 && r.Method == http.MethodPost:
+		g.startSchedule(w, r, next, c)
+	case len(sub) == 0 && r.Method == http.MethodGet:
+		g.list(w, r, next, c, "schedules", func(row json.RawMessage) (string, string, json.RawMessage) {
+			var s struct {
+				Action scheduleAction `json:"action"`
+			}
+			_ = json.Unmarshal(row, &s)
+			typ := s.Action.WorkflowType.Name
+			if s.Action.ActivityType.Name != "" {
+				typ = s.Action.ActivityType.Name
+			}
+			return s.Action.TaskQueue, typ, s.Action.Input
+		})
+	case len(sub) == 1 && sub[0] != "" && r.Method == http.MethodPost:
+		// An update states a new action, and that action is admitted as a create is.
+		if g.touch(w, r, c, p) {
+			g.startSchedule(w, r, next, c)
+		}
+	case len(sub) >= 1 && sub[0] != "":
+		if g.touch(w, r, c, p) {
+			next.ServeHTTP(w, r)
+		}
+	default:
+		g.rest(w, r, next, c, p)
+	}
+}
+
+// rest is everything else under a namespace. In a namespace a worker polls, state is
+// changed by an org admin or by the verbs above, never by a verb this gate has not
+// read: a batch that terminates other people's jobs, a namespace deleted from under
+// the fleet. Reads, and every other namespace, are the engine's.
+func (g guard) rest(w http.ResponseWriter, r *http.Request, next http.Handler, c who, p path) {
+	if polled(p.ns) && !readOnly(r.Method) && !c.admin() {
+		refuse(w, refused(http.StatusForbidden, "this namespace is the fleet's: changing it is an org admin's"))
+		return
+	}
+	next.ServeHTTP(w, r)
+}
+
+// capture holds the engine's answer so a list can be cut down before it is sent.
+type capture struct {
+	h      http.Header
+	status int
+	buf    bytes.Buffer
+}
+
+func (c *capture) Header() http.Header { return c.h }
+
+func (c *capture) WriteHeader(status int) {
+	if c.status == 0 {
+		c.status = status
+	}
+}
+
+func (c *capture) Write(p []byte) (int, error) {
+	if c.status == 0 {
+		c.status = http.StatusOK
+	}
+	return c.buf.Write(p)
+}
+
+// list answers a listing with the rows the caller may see. An answer nothing was cut
+// from is the engine's bytes, untouched.
+func (g guard) list(w http.ResponseWriter, r *http.Request, next http.Handler, c who, key string,
+	read func(json.RawMessage) (rawQueue, typ string, input json.RawMessage)) {
+	cp := &capture{h: http.Header{}}
+	next.ServeHTTP(cp, r)
+	out := cp.buf.Bytes()
+	if cp.status == http.StatusOK {
+		cut, changed, err := cutRows(out, key, newViewer(r.Context(), c), read)
+		if err != nil {
+			refuse(w, refused(http.StatusBadGateway, "the listing could not be read"))
+			return
+		}
+		if changed {
+			out = cut
+		}
+	}
+	for k, v := range cp.h {
+		w.Header()[k] = v
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(out)))
+	w.WriteHeader(cp.status)
+	_, _ = w.Write(out)
+}
+
+// cutRows is out without the rows under key that v does not let its caller touch.
+func cutRows(out []byte, key string, v *viewer, read func(json.RawMessage) (string, string, json.RawMessage)) ([]byte, bool, error) {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(out, &top); err != nil {
+		return nil, false, err
+	}
+	var rows []json.RawMessage
+	if err := json.Unmarshal(top[key], &rows); err != nil {
+		return nil, false, err
+	}
+	kept := make([]json.RawMessage, 0, len(rows))
+	for _, row := range rows {
+		q, typ, input := read(row)
+		if v.may(q, typ, input) == nil {
+			kept = append(kept, row)
+		}
+	}
+	if len(kept) == len(rows) {
+		return out, false, nil
+	}
+	top[key], _ = marshal(kept)
+	cut, err := marshal(top)
+	return cut, true, err
+}
+
+// frames is an event stream passed through frame by frame: a frame is written only
+// when keep says so.
+type frames struct {
+	w    http.ResponseWriter
+	buf  []byte
+	keep func(frame []byte) bool
+}
+
+// maxFrame bounds a frame held while it is read.
+const maxFrame = 4 << 20
+
+func (f *frames) Header() http.Header { return f.w.Header() }
+
+func (f *frames) WriteHeader(status int) { f.w.WriteHeader(status) }
+
+func (f *frames) Flush() {
+	if fl, ok := f.w.(http.Flusher); ok {
+		fl.Flush()
+	}
+}
+
+func (f *frames) Write(p []byte) (int, error) {
+	f.buf = append(f.buf, p...)
+	for {
+		i := bytes.Index(f.buf, []byte("\n\n"))
+		if i < 0 {
+			break
+		}
+		frame := f.buf[:i+2]
+		if f.keep(frame) {
+			if _, err := f.w.Write(frame); err != nil {
+				return 0, err
+			}
+		}
+		f.buf = f.buf[i+2:]
+	}
+	if len(f.buf) > maxFrame {
+		return 0, errors.New("an event frame is too large")
+	}
+	return len(p), nil
+}
+
+// events is the engine's event stream with the events the caller may not see taken out.
+// An activity's event carries its whole row, input and lease included, so a member who
+// watched the stream would read every other member's commands.
+func (g guard) events(w http.ResponseWriter, r *http.Request, next http.Handler, c who) {
+	next.ServeHTTP(&frames{w: w, keep: func(frame []byte) bool { return g.seen(r.Context(), c, frame) }}, r)
+}
+
+// seen is whether c may be shown one frame of the stream. A frame that is not an event
+// (the hello line), and an event about nothing a worker serves, is shown; an event
+// that cannot be read, or whose subject cannot be looked up, is not.
+func (g guard) seen(ctx context.Context, c who, frame []byte) bool {
+	var data []byte
+	for _, line := range bytes.Split(frame, []byte("\n")) {
+		if d, ok := bytes.CutPrefix(line, []byte("data: ")); ok {
+			data = d
+		}
+	}
+	if data == nil {
+		return true
+	}
+	var ev struct {
+		Kind       string          `json:"kind"`
+		Namespace  string          `json:"namespace"`
+		WorkflowID string          `json:"workflow_id"`
+		RunID      string          `json:"run_id"`
+		ScheduleID string          `json:"schedule_id"`
+		Data       json.RawMessage `json:"data"`
+	}
+	if json.Unmarshal(data, &ev) != nil {
+		return false
+	}
+	var d struct {
+		TaskQueue string          `json:"taskQueue"`
+		Type      tasks.TypeRef   `json:"type"`
+		Input     json.RawMessage `json:"input"`
+		Action    *scheduleAction `json:"action"`
+	}
+	_ = json.Unmarshal(ev.Data, &d)
+	o := object{queue: d.TaskQueue, typ: d.Type.Name, input: d.Input}
+	if d.Action != nil && d.Action.TaskQueue != "" {
+		o = object{queue: d.Action.TaskQueue, typ: cmp.Or(d.Action.ActivityType.Name, d.Action.WorkflowType.Name), input: d.Action.Input}
+	}
+	if o.queue == "" {
+		// The event does not say what it is about; the engine does.
+		var looks []path
+		switch kind, _, _ := strings.Cut(ev.Kind, "."); kind {
+		case "activity":
+			looks = []path{{ns: ev.Namespace, kind: "activities", rest: []string{ev.WorkflowID, ev.RunID}}, {ns: ev.Namespace, kind: "workflows", rest: []string{ev.WorkflowID}}}
+		case "workflow":
+			looks = []path{{ns: ev.Namespace, kind: "workflows", rest: []string{ev.WorkflowID}}}
+		case "schedule":
+			looks = []path{{ns: ev.Namespace, kind: "schedules", rest: []string{ev.ScheduleID}}}
+		}
+		for _, p := range looks {
+			found, ok, ref := g.look(c, p, ev.RunID)
+			if ref != nil {
+				return false
+			}
+			if ok {
+				o = found
+				break
+			}
+		}
+		if o.queue == "" {
+			return true
+		}
+	}
+	return newViewer(ctx, c).may(o.queue, o.typ, o.raw()) == nil
+}
+
+// mcp admits the two tools that start work, and keeps the rest out of the fleet's
+// namespaces. The envelope is read as the engine reads it — params through a generic
+// value and back, so that a repeated or re-cased key resolves the way it does there —
+// and a call that starts work is rebuilt from what was decided on.
+func (g guard) mcp(w http.ResponseWriter, r *http.Request, next http.Handler, c who) {
+	if r.Method != http.MethodPost {
+		next.ServeHTTP(w, r)
+		return
+	}
+	b, ref := body(w, r)
+	if ref != nil {
+		refuse(w, ref)
+		return
+	}
+	var env struct {
+		JSONRPC string `json:"jsonrpc"`
+		ID      any    `json:"id,omitempty"`
+		Method  string `json:"method"`
+		Params  any    `json:"params,omitempty"`
+	}
+	if json.NewDecoder(bytes.NewReader(b)).Decode(&env) != nil || env.Method != "tools/call" {
+		forward(w, r, next, b)
+		return
+	}
+	var p struct {
+		Name      string         `json:"name"`
+		Arguments map[string]any `json:"arguments"`
+	}
+	params, _ := json.Marshal(env.Params)
+	_ = json.Unmarshal(params, &p)
+	str := func(k string) string { s, _ := p.Arguments[k].(string); return s }
+	ns := str("namespace")
+	if ns == "" {
+		ns = "default"
+	}
+	var types []string
+	switch p.Name {
+	case "start_workflow":
+		types = named(str("workflow_type"))
+	case "create_schedule":
+		types = named(str("workflow_type"), str("activity_type"))
+	default:
+		if polled(ns) && !c.admin() {
+			refuse(w, refused(http.StatusForbidden, "this namespace is the fleet's: an org admin works in it"))
+			return
+		}
+		forward(w, r, next, b)
+		return
+	}
+	queueName := str("task_queue")
+	raw, _ := json.Marshal(p.Arguments["input"])
+	if p.Arguments["input"] == nil {
+		raw = nil
+	}
+	input, changed, ref := admit(r.Context(), c, "mcp."+p.Name, queueName, raw, types...)
+	if ref != nil {
+		refuse(w, ref)
+		return
+	}
+	if changed {
+		var in any
+		if err := json.Unmarshal(input, &in); err != nil {
+			refuse(w, errAmbiguous)
+			return
+		}
+		args := map[string]any{}
+		for k, v := range p.Arguments {
+			args[k] = v
+		}
+		args["input"] = in
+		out, err := marshal(map[string]any{
+			"jsonrpc": env.JSONRPC, "id": env.ID, "method": "tools/call",
+			"params": map[string]any{"name": p.Name, "arguments": args},
+		})
+		if err != nil {
+			refuse(w, errAmbiguous)
+			return
+		}
+		b = out
+	}
+	forward(w, r, next, b)
+}

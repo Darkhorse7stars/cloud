@@ -209,11 +209,22 @@ func init() {
 			"SourceDispatchIn.subject":  "the person's IAM subject",
 		},
 	})
-	zip.Describe("hanzo.ai/cloud/apps/device POST /devices/owns", zip.Doc{
-		Description: "Answers for the caller's org: the subject owns id and it is not revoked.\nA fault reaching the registry is an error (503), never a \"not owned\".",
+	zip.Describe("hanzo.ai/cloud/apps/device POST /devices/hosts", zip.Doc{
+		Description: "Answers, for the caller's org, which active devices answer to a host\nname (the string a worker queues its work under) or belong to a subject; either\nnarrows, and neither is a refusal. Each carries its owner, whether it is the\norg's fleet, and whether its owner opted in to teammates running work on it. It is\nthe registry's half of one decision: whoever puts work on a machine's queue, or\nserves one, asks here who the machine belongs to, and decides there. A device of\nanother org is never in the answer, and a fault reaching the registry is an error\n(503), never an empty list a caller could read as \"no such host\".",
 		Fields: map[string]string{
-			"SourceOwnsIn.id":      "the source id, src_ and 32 hex digits",
-			"SourceOwnsIn.subject": "the person's IAM subject",
+			"HostDevice.fleet":  "the org's application identity linked it: the org owns it",
+			"HostDevice.owner":  "the subject that linked it",
+			"HostDevice.shared": "its owner opted in to teammates running work on it",
+			"HostIn.host":       "the name a worker queues work under: first DNS label, lowercased",
+			"HostIn.subject":    "an owner's IAM subject, `app:<owner>/<name>` for the org's fleet",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/device POST /devices/owns", zip.Doc{
+		Description: "Answers for the caller's org: the subject owns id and it is not revoked.\nWhen owned, PublicKey carries the device's registered Ed25519 public key.\nA fault reaching the registry is an error (503), never a \"not owned\".",
+		Fields: map[string]string{
+			"SourceOwned.publicKey": "PublicKey is the device's registered Ed25519 public key (unpadded base64url)\nwhen Owned is true, empty otherwise. Used by sibling apps (e.g. verified\nbenchmark submissions) to verify device signatures without crossing app boundaries.",
+			"SourceOwnsIn.id":       "the source id, src_ and 32 hex digits",
+			"SourceOwnsIn.subject":  "the person's IAM subject",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/device POST /devices/release", zip.Doc{

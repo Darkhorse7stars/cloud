@@ -1121,6 +1121,10 @@ const (
 	FlagsHold = "flags_hold"
 	// DevicesOwns answers whether a person owns a linked device that is not revoked.
 	DevicesOwns = "devices_owns"
+	// DevicesHosts answers which active devices of the caller's org answer to a host
+	// name, or belong to one person: who a machine belongs to, asked by whatever
+	// puts work on its queue or serves it.
+	DevicesHosts = "devices_hosts"
 	// DevicesDispatch resolves and leases a linked desktop login for a /v1/dev session.
 	DevicesDispatch = "devices_dispatch"
 	// DevicesRelease drops a lease taken by DevicesDispatch.
@@ -2165,6 +2169,27 @@ type SourceOwned struct {
 	// when Owned is true, empty otherwise. Used by sibling apps (e.g. verified
 	// benchmark submissions) to verify device signatures without crossing app boundaries.
 	PublicKey string `json:"publicKey,omitempty"`
+}
+
+// HostIn asks the device registry about machines of the caller's org: those that
+// answer to Host, those Subject owns, or both together. At least one is named.
+type HostIn struct {
+	Host    string `json:"host"`    // the name a worker queues work under: first DNS label, lowercased
+	Subject string `json:"subject"` // an owner's IAM subject, `app:<owner>/<name>` for the org's fleet
+}
+
+// HostDevice is one active device, as much of it as a decision about who may put
+// work on it needs.
+type HostDevice struct {
+	ID     string `json:"id"`
+	Owner  string `json:"owner"`  // the subject that linked it
+	Fleet  bool   `json:"fleet"`  // the org's application identity linked it: the org owns it
+	Shared bool   `json:"shared"` // its owner opted in to teammates running work on it
+}
+
+// HostDevices is the answer to DevicesHosts.
+type HostDevices struct {
+	Devices []HostDevice `json:"devices"`
 }
 
 // SourceDispatchIn asks the sources app to resolve and lease a linked desktop login
@@ -3617,7 +3642,10 @@ type Activity struct {
 type CancelIn struct {
 	Namespace string `json:"namespace" validate:"required"`
 	ID        string `json:"id" validate:"required"`
-	Reason    string `json:"reason,omitempty"`
+	// Run is the run to cancel; empty is the job's id, which is its run when the
+	// plane enqueued it.
+	Run    string `json:"run,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // ---- x402.settle — the payment rail ----------------------------------------

@@ -23,9 +23,11 @@ import (
 	tasks "hanzo.ai/tasks/pkg/tasks"
 )
 
-// linked is an engine where acme has a GPU lane — a worker linked and registered it.
+// linked is an engine where acme has a GPU lane — a worker linked and registered it —
+// and whose machine, dgx, belongs to the person the request helper acts as.
 func linked(t *testing.T) *tasks.Embedded {
 	t.Helper()
+	install(t, machine{org: "acme", host: "dgx", owner: "u-acme"})
 	srv := testEngine(t)
 	prev := engine
 	engine = func() *tasks.Embedded { return srv }
@@ -204,7 +206,7 @@ func TestPlaneWritesOverTheSocket(t *testing.T) {
 // The writes take the GPU lane's render jobs and nothing else, stated whole.
 func TestEnqueueTakesOnlyARenderJob(t *testing.T) {
 	linked(t)
-	ctx := cloud.For(context.Background(), "acme")
+	ctx := zip.WithCaller(context.Background(), zip.Caller{Org: "acme", User: "u-acme"})
 	for name, mod := range map[string]func(*client.EnqueueIn){
 		"another namespace": func(in *client.EnqueueIn) { in.Namespace = "fleet" },
 		"another type":      func(in *client.EnqueueIn) { in.Type = "fleet.worker" },

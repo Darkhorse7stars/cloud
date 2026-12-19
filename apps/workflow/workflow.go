@@ -182,6 +182,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// table in cloud, free to drift from the one that answers the requests — and
 	// re-shaping a relayed answer to fit a local struct is the wire break this
 	// migration exists to avoid.
+	trail = deps.Audit
 	h := zip.AdaptNetHTTP(&surface{})
 	g := app.Group("/v1/workflow")
 	g.Raw(zip.MethodAll, "", h)
@@ -271,14 +272,17 @@ func (s *surface) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 //     is gated: a request without a validated principal is refused, exactly as the
 //     rest of the cloud data plane (clients/principal.Org) and tasksd's
 //     RequireIdentity(require=true) refuse it.
+//   - the catch-all, the MCP door and the event stream are then guarded (dispatch.go,
+//     guard.go): work addressed to a machine is the machine owner's to allow, not
+//     every member's.
 func httpMux(srv *tasks.Embedded) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/v1/workflow/settings", rebased(srv.HTTPHandler()))
 	mux.Handle("/v1/workflow/cluster", rebased(srv.ClusterHandler()))
 	mux.Handle("/v1/workflow/cluster/health", rebased(srv.ClusterHandler()))
-	mux.Handle("/v1/workflow/mcp", gate(rebased(srv.MCPHandler())))
-	mux.Handle("/v1/workflow/events", gate(rebased(srv.EventsHandler())))
-	mux.Handle(subtree, gate(reservationGate(rebasedForOrg(srv, srv.HTTPHandler()))))
+	mux.Handle("/v1/workflow/mcp", gate(guarded(srv, rebased(srv.MCPHandler()))))
+	mux.Handle("/v1/workflow/events", gate(guarded(srv, rebased(srv.EventsHandler()))))
+	mux.Handle(subtree, gate(reservationGate(guarded(srv, rebasedForOrg(srv, srv.HTTPHandler())))))
 	return mux
 }
 

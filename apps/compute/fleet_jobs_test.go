@@ -487,24 +487,6 @@ func TestFilterGPUJobsCaseInsensitive(t *testing.T) {
 	}
 }
 
-// The cancel error→HTTP mapping (paired with the tasks engine's own success/terminal/
-// cross-org test) covers success (200), missing (404), finished (409), else 502.
-func TestCancelErrStatus(t *testing.T) {
-	for _, c := range []struct {
-		err  error
-		want int
-	}{
-		{nil, http.StatusOK},
-		{fmt.Errorf("activity not found"), http.StatusNotFound},
-		{fmt.Errorf("activity terminal: status=ACTIVITY_TASK_STATE_COMPLETED"), http.StatusConflict},
-		{fmt.Errorf("some other failure"), http.StatusBadGateway},
-	} {
-		if got := cancelErrStatus(c.err); got != c.want {
-			t.Fatalf("cancelErrStatus(%v) = %d, want %d", c.err, got, c.want)
-		}
-	}
-}
-
 // ---- helpers ----
 
 func containsJob(js []gpuJob, id string) bool {
