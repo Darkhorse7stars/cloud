@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/internal/lock"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
@@ -23,7 +24,6 @@ import (
 	_ "hanzo.ai/cloud/sdk/kit/master"
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/account"
 	"hanzo.ai/namespace"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"

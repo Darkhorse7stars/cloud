@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
+	"gopkg.in/yaml.v3"
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/sdk/text"
-	"gopkg.in/yaml.v3"
 )
 
 // staged reports whether path belongs to a capability the fleet has not taken to

@@ -28,11 +28,11 @@ import (
 	"hanzo.ai/cloud/internal/sqltest"
 	luxlog "lux.network/log"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/apps/kms"
 	_ "hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
-	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 	"zap-proto.io/zip/middleware"
 )

@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"hanzo.ai/cloud/apps/template"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/cloud/apps/template"
 	ns "hanzo.ai/namespace"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"

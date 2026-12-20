@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"time"
 
+	"golang.org/x/crypto/acme/autocert"
 	"hanzo.ai/cloud/sdk/tenure"
 	"hanzo.ai/namespace"
-	"golang.org/x/crypto/acme/autocert"
 )
 
 // acmeTable is the table autocert keeps its accounts, certificates and challenge

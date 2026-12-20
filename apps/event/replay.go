@@ -75,9 +75,9 @@ import (
 	"hanzo.ai/cloud/sdk/geo"
 
 	"github.com/google/uuid"
+	"github.com/twmb/franz-go/pkg/kgo"
 	"hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk"
-	"github.com/twmb/franz-go/pkg/kgo"
 	"zap-proto.io/zip"
 )
 

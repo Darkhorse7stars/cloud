@@ -19,12 +19,12 @@ import (
 	"testing"
 	"time"
 
-	"hanzo.ai/commerce/billing/depositledger"
-	"hanzo.ai/commerce/models/cryptopaymentintent"
-	luxlog "lux.network/log"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"hanzo.ai/commerce/billing/depositledger"
+	"hanzo.ai/commerce/models/cryptopaymentintent"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/cloud/sdk/bus"
@@ -66,13 +66,13 @@ type AssetHealth struct {
 
 // StalledDeposit describes a deposit intent stuck in confirming (or sighted pending) past SLA.
 type StalledDeposit struct {
-	Org       string `json:"org"`
-	IntentID  string `json:"intentId"`
-	Chain     string `json:"chain"`
-	Token     string `json:"token"`
-	Status    string `json:"status"`
-	AgeSec    int64  `json:"ageSec"`
-	Reason    string `json:"reason"`
+	Org      string `json:"org"`
+	IntentID string `json:"intentId"`
+	Chain    string `json:"chain"`
+	Token    string `json:"token"`
+	Status   string `json:"status"`
+	AgeSec   int64  `json:"ageSec"`
+	Reason   string `json:"reason"`
 }
 
 // WatcherHealthReport summarizes native deposit watcher health across all watched assets and orgs.

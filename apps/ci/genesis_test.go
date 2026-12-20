@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	luxlog "lux.network/log"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/sdk"
+	luxlog "lux.network/log"
 )
 
 func TestDependenciesTriggerOnceWaitForInflightAndRecover(t *testing.T) {

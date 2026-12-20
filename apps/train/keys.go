@@ -26,8 +26,8 @@ import (
 	"strings"
 	"sync"
 
-	"hanzo.ai/cloud/sdk/secret"
 	"golang.org/x/sync/singleflight"
+	"hanzo.ai/cloud/sdk/secret"
 )
 
 const (

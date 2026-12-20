@@ -517,9 +517,9 @@ func TestForgeClient_PurePQZAP_RejectsClassicalAndPlaintextDowngrade(t *testing.
 
 	for _, scheme := range []string{"zap+pq://", "zap://"} {
 		for name, target := range map[string]string{
-			"classical-P256":   classicalLn.Addr().String(),
-			"hybrid-MLKEM768":  hybridLn.Addr().String(),
-			"plaintext-HTTP":   plainAddr,
+			"classical-P256":  classicalLn.Addr().String(),
+			"hybrid-MLKEM768": hybridLn.Addr().String(),
+			"plaintext-HTTP":  plainAddr,
 		} {
 			t.Run(scheme+name, func(t *testing.T) {
 				tr := NewPurePQZAPTransport()

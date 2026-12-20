@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
 

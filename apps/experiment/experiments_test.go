@@ -352,8 +352,8 @@ func TestAnalyzeUsesImmutableExposuresAcrossPolicyChanges(t *testing.T) {
 
 	// Capture every internal exposure frame emitted to verify native binary ZAP (zero JSON).
 	var (
-		sinkMu  sync.Mutex
-		frames  [][]byte
+		sinkMu sync.Mutex
+		frames [][]byte
 	)
 	mounted.exposureSink = func(_ context.Context, zapFrame []byte) {
 		cp := make([]byte, len(zapFrame))

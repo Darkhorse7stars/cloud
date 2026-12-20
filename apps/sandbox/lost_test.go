@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/account"
-	"zap-proto.io/zip"
+	"hanzo.ai/cloud/internal/sqltest"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"zap-proto.io/zip"
 )
 
 // kubelet answers an exec the way the real one does: through the pod the fake

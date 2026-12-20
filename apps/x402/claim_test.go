@@ -7,9 +7,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk/dialect"
-	"hanzo.ai/account"
 	"hanzo.ai/namespace"
 )
 

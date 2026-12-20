@@ -30,11 +30,11 @@ import (
 
 	"zap-proto.io/zip"
 
-	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/client/iam"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/dialect"
+	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/orm/query"
 )
 

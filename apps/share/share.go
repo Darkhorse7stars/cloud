@@ -7,11 +7,11 @@ import (
 	"errors"
 	"net/http"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/iam"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
 

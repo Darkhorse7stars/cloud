@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	hs3 "github.com/hanzos3/go"
 	"hanzo.ai/cloud/internal/driver/pq"
 	"hanzo.ai/cloud/sdk/object"
-	hs3 "github.com/hanzos3/go"
 )
 
 func configured(t *testing.T) Admin {

@@ -44,11 +44,10 @@ import (
 	"hanzo.ai/cloud/sdk/geo"
 	"hanzo.ai/cloud/sdk/kube"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/finance"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/meter"
-	"hanzo.ai/account"
-	"zap-proto.io/zip"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -56,6 +55,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+	"zap-proto.io/zip"
 )
 
 // Resource statuses + the operator's readiness phase. A dedicated resource is

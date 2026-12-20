@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	luxlog "lux.network/log"
 	"hanzo.ai/cloud/apps/commerce/transport"
 	financeclient "hanzo.ai/cloud/finance"
 	"hanzo.ai/cloud/internal/funds"
@@ -42,6 +41,7 @@ import (
 	commercensctx "hanzo.ai/commerce/util/nscontext"
 	"hanzo.ai/commerce/util/permission"
 	"hanzo.ai/namespace"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

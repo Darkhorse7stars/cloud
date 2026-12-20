@@ -1391,10 +1391,10 @@ func TestLargeBondRewardNoUint64Overflow(t *testing.T) {
 	actors := newTestActors(t)
 
 	const (
-		price    = uint64(100_000_000_000_000_000)     // 10^17
-		provBond = uint64(1_000_000_000_000_000_000)   // 10^18 (10^18 * 5000 overflows uint64!)
-		chalBond = uint64(50_000_000_000_000_000)      // 5 * 10^16
-		wantRew  = uint64(500_000_000_000_000_000)     // exact 50% of 10^18
+		price    = uint64(100_000_000_000_000_000)   // 10^17
+		provBond = uint64(1_000_000_000_000_000_000) // 10^18 (10^18 * 5000 overflows uint64!)
+		chalBond = uint64(50_000_000_000_000_000)    // 5 * 10^16
+		wantRew  = uint64(500_000_000_000_000_000)   // exact 50% of 10^18
 	)
 	_ = eng.Mint(actors.buyer.Address(), price)
 	_ = eng.Mint(actors.provider.Address(), provBond)
@@ -1450,4 +1450,3 @@ func TestLargeBondRewardNoUint64Overflow(t *testing.T) {
 	}
 	assertConserved(t, eng)
 }
-

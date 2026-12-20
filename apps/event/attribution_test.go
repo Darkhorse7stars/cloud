@@ -11,7 +11,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"zap-proto.io/zip"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +19,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"zap-proto.io/zip"
 )
 
 // stubKeys installs an in-process key resolver over a fixed table, and clears BOTH

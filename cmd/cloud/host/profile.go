@@ -5,8 +5,8 @@ package host
 import (
 	"cmp"
 	"fmt"
-	"net/http"
 	"net"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -15,8 +15,8 @@ import (
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/manifest/profile"
 	"hanzo.ai/cloud/openapi"
-	"hanzo.ai/cloud/sdk/env"
 	cloud "hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/object"
 	"zap-proto.io/zip"
 )

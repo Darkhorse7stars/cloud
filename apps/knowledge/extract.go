@@ -19,12 +19,12 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 	"hanzo.ai/cloud/internal/pdftext"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/infer"
-	"golang.org/x/net/html"
-	"golang.org/x/net/html/atom"
 )
 
 // extract.go reads the text AND the structure out of a stored file: the words,

@@ -399,7 +399,6 @@ type RecordedPlan struct {
 	Replaced *Subscription `json:"replaced,omitempty"`
 }
 
-
 // ---- billing.invoice — an organization's order by invoice, paid by wire ----
 
 const (
@@ -619,4 +618,3 @@ type Recharge struct {
 	// still explainable. Never null.
 	Results []Recharged `json:"results"`
 }
-

@@ -26,10 +26,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"hanzo.ai/commerce/infra"
-	luxlog "lux.network/log"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"hanzo.ai/commerce/infra"
+	luxlog "lux.network/log"
 )
 
 // pageFact is one project-key pageview as it rides the bus.

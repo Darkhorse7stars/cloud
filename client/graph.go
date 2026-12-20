@@ -40,10 +40,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/valyala/fasthttp"
 	"hanzo.ai/cloud/openapi"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/spec"
-	"github.com/valyala/fasthttp"
 	"zap-proto.io/zip"
 )
 

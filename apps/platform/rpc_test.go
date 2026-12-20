@@ -39,10 +39,10 @@ import (
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/kit"
-	luxlog "lux.network/log"
-	"zap-proto.io/zip"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	luxlog "lux.network/log"
+	"zap-proto.io/zip"
 )
 
 // nsObj is a Namespace object for the fake cluster, so discoverNamespaces finds the

@@ -42,8 +42,8 @@ import (
 	// and opens it, as a schema on hanzo-sql when CLOUD_SQL_DSN is set and otherwise
 	// as the encrypted SQLite file under the key cek derives from the process master,
 	// with the single-connection cap that file's atomicity rests on.
-	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/authz"
+	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/namespace"
 )
 

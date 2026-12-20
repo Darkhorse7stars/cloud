@@ -38,6 +38,8 @@ import (
 	"sync"
 	"time"
 
+	"hanzo.ai/account"
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/apps/gateway/edge"
 	"hanzo.ai/cloud/client/commerce"
 	"hanzo.ai/cloud/manifest"
@@ -46,8 +48,6 @@ import (
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/account"
-	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
 

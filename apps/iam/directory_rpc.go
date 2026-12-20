@@ -183,7 +183,7 @@ func directoryChanges(ctx context.Context, in *client.DirectoryChangesIn) (*clie
 		}, nil
 	}
 	var docs []*dirChangeDoc
-	keys, err := q.Limit(limit + 1).GetAll(ctx, &docs)
+	keys, err := q.Limit(limit+1).GetAll(ctx, &docs)
 	if err != nil {
 		return nil, fmt.Errorf("directory: changes: %w", err)
 	}

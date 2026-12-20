@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"encoding/pem"
-	"zap-proto.io/zip"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,9 +14,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"zap-proto.io/zip"
 
-	"hanzo.ai/cloud/internal/sqltest"
 	"golang.org/x/crypto/ssh"
+	"hanzo.ai/cloud/internal/sqltest"
 )
 
 // sshKeypair makes a key, writes its private half where the git CLI can read it,

@@ -43,9 +43,9 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"strings"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/finance"
 	"hanzo.ai/cloud/manifest"
-	"hanzo.ai/account"
 )
 
 // creditUnit is the asset the prepaid wallet is denominated in. One asset ships

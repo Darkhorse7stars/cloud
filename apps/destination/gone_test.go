@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanzoai/pubsub-go/jetstream"
 	"hanzo.ai/cloud/apps/event"
 	"hanzo.ai/commerce/infra"
-	"github.com/hanzoai/pubsub-go/jetstream"
 	psembed "hanzo.ai/pubsub/embed"
 )
 

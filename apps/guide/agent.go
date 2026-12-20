@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/infer"
 	"hanzo.ai/cloud/sdk/text"
-	"hanzo.ai/account"
 )
 
 // event is one step the Business AI agent takes, streamed to the caller (SSE) or

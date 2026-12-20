@@ -8,13 +8,13 @@ import (
 	"sync"
 	"time"
 
+	nats "github.com/hanzoai/pubsub-go"
+	"github.com/hanzoai/pubsub-go/jetstream"
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/apps/event"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/bus"
-	"hanzo.ai/authz"
 	"hanzo.ai/commerce/infra"
-	nats "github.com/hanzoai/pubsub-go"
-	"github.com/hanzoai/pubsub-go/jetstream"
 )
 
 // bus.go is where destinations reads the events it forwards: a durable consumer

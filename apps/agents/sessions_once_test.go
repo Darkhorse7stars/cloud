@@ -222,7 +222,7 @@ func TestARetriedProgressTurnMovesProgressOnce(t *testing.T) {
 			return code
 		}
 		send("p1", `{"pct":60,"phase":"running"}`)
-		send("", `{"pct":80,"phase":"running"}`) // the run moved on
+		send("", `{"pct":80,"phase":"running"}`)   // the run moved on
 		send("p1", `{"pct":60,"phase":"running"}`) // the first report's retry arrives late
 		p, _ := progressInList(t, app, "acme", id)
 		if p.Pct == nil || *p.Pct != 80 {

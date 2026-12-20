@@ -63,6 +63,7 @@ import (
 //     trace to a key without the store ever holding a secret.
 //   - StartTime/EndTime — the model-under-test call window; EndTime-StartTime is
 //     the trace latency the view surfaces (LatencyMs).
+//
 // RunRef is the shared typed execution reference linking an eval trace or score
 // across the unified Hanzo Science planes (research, benchmark, eval, experiment,
 // o11y). RunID is the shared execution id; StudyID (inquiry) and BenchmarkID

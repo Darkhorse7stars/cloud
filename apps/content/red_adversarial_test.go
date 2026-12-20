@@ -667,4 +667,3 @@ func (b brokenSocial) Channels(context.Context, string) ([]client.PlaneChannel, 
 func (b brokenSocial) Create(context.Context, string, *client.PlanePostCreateIn) (*client.PlanePostCreateOut, error) {
 	return nil, socialErr(b.err)
 }
-

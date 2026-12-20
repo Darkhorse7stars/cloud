@@ -244,20 +244,20 @@ var artifactKinds = map[string]bool{
 // GET /v1/research/artifacts/:sha256 may echo back on Content-Type. HTML/SVG/JS
 // are never served inline from the blob endpoint.
 var safeArtifactMediaTypes = map[string]bool{
-	"application/json":             true,
-	"application/jsonl":            true,
-	"application/x-ndjson":         true,
-	"application/pdf":              true,
-	"application/zstd":             true,
-	"application/gzip":             true,
-	"application/octet-stream":     true,
-	"text/plain":                   true,
-	"text/markdown":                true,
-	"text/csv":                     true,
-	"text/tab-separated-values":    true,
-	"image/png":                    true,
-	"image/jpeg":                   true,
-	"image/webp":                   true,
+	"application/json":          true,
+	"application/jsonl":         true,
+	"application/x-ndjson":      true,
+	"application/pdf":           true,
+	"application/zstd":          true,
+	"application/gzip":          true,
+	"application/octet-stream":  true,
+	"text/plain":                true,
+	"text/markdown":             true,
+	"text/csv":                  true,
+	"text/tab-separated-values": true,
+	"image/png":                 true,
+	"image/jpeg":                true,
+	"image/webp":                true,
 }
 
 // ResearchArtifact is one research-diary record — a raw-artifact-class record tied to a run: a
@@ -435,28 +435,28 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	g.Get("/experiments", o.listExperiments)                    // list canonical
 	g.Get("/experiments/versions", o.listExperimentVersions)    // retained version history (?id=...)
 	g.Get("/experiments/:id/versions", o.getExperimentVersions) // retained version history (URL-escaped :id)
-	g.Get("/projects", o.getProjects)         // every project + real totals
-	g.Get("/totals", o.getTotals)             // headline aggregate + per-kind
-	g.Get("/summary", o.getSummary)           // overview summary + verdicts
-	g.Post("/grants", o.postGrant)            // visibility/consent (separate auth)
-	g.Post("/artifacts", o.postArtifact)      // record a diary artifact (content-addressed)
-	g.Get("/artifacts", o.listArtifacts)      // chronological diary feed (newest-first)
+	g.Get("/projects", o.getProjects)                           // every project + real totals
+	g.Get("/totals", o.getTotals)                               // headline aggregate + per-kind
+	g.Get("/summary", o.getSummary)                             // overview summary + verdicts
+	g.Post("/grants", o.postGrant)                              // visibility/consent (separate auth)
+	g.Post("/artifacts", o.postArtifact)                        // record a diary artifact (content-addressed)
+	g.Get("/artifacts", o.listArtifacts)                        // chronological diary feed (newest-first)
 	// The experiment record (record.go): the task, the execution, the question it
 	// answers, and the writing that cites it. One POST and one GET per kind — a
 	// listing narrowed by ?id= IS the read of one record, so there is no second
 	// address for fetching one thing — and one read that puts two runs together.
-	g.Post("/benchmarks", o.postBenchmarks) // record benchmark definitions
-	g.Get("/benchmarks", o.listBenchmarks)  // list definitions (?id= ?project=)
-	g.Post("/runs", o.postRuns)             // record executions (completion derived)
-	g.Get("/runs", o.listRuns)              // list runs (?id= ?benchmark= ?system= ?study= ?completion= ?since= ?until= ?org=)
+	g.Post("/benchmarks", o.postBenchmarks)      // record benchmark definitions
+	g.Get("/benchmarks", o.listBenchmarks)       // list definitions (?id= ?project=)
+	g.Post("/runs", o.postRuns)                  // record executions (completion derived)
+	g.Get("/runs", o.listRuns)                   // list runs (?id= ?benchmark= ?system= ?study= ?completion= ?since= ?until= ?org=)
 	g.Post("/expected-runs", o.postExpectedRuns) // pre-register planned candidate runs before execution
 	g.Get("/expected-runs", o.listExpectedRuns)  // list expected runs reconciled against canonical runs
-	g.Post("/studies", o.postStudies)       // record the questions runs answer
-	g.Get("/studies", o.listStudies)        // list studies (?id= ?project=)
-	g.Post("/papers", o.postPapers)         // record writing that cites runs
-	g.Get("/papers", o.listPapers)          // list papers (?id= ?study= ?cites=)
-	g.Get("/compare", o.compareRuns)        // two runs side by side, with what stops the comparison
-	g.Get("/correlate", o.correlateAgents)  // cross-agent correlation & leaderboard grouped by (agent_model, agent_harness)
+	g.Post("/studies", o.postStudies)            // record the questions runs answer
+	g.Get("/studies", o.listStudies)             // list studies (?id= ?project=)
+	g.Post("/papers", o.postPapers)              // record writing that cites runs
+	g.Get("/papers", o.listPapers)               // list papers (?id= ?study= ?cites=)
+	g.Get("/compare", o.compareRuns)             // two runs side by side, with what stops the comparison
+	g.Get("/correlate", o.correlateAgents)       // cross-agent correlation & leaderboard grouped by (agent_model, agent_harness)
 	// The decision thread (decision.go): evidence, and the DDT decisions,
 	// evaluations, actions and commitments that rest on it.
 	threadRoutes(app, o)

@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cek"
+	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/namespace"
 )
 

@@ -31,10 +31,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/spf13/cobra"
 	"hanzo.ai/cloud/apps/agents"
 	"hanzo.ai/cloud/apps/security/detect"
 	"hanzo.ai/cloud/internal/remote"
-	"github.com/spf13/cobra"
 )
 
 // transcriptTurn is one turn as this command understands it: who spoke, what was

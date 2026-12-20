@@ -57,10 +57,10 @@ import (
 	"context"
 	"sync"
 
-	luxlog "lux.network/log"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	luxlog "lux.network/log"
 )
 
 // outcome is how one engine's turn ended. A string rather than an int because it

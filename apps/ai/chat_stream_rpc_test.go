@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	aiobject "hanzo.ai/ai/object"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk/infer"
-	aiobject "hanzo.ai/ai/object"
 	"zap-proto.io/zip"
 )
 

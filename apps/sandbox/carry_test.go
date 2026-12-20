@@ -13,8 +13,8 @@ import (
 
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
-	luxlog "lux.network/log"
 	"k8s.io/client-go/tools/remotecommand"
+	luxlog "lux.network/log"
 )
 
 // deadlines is an exec channel that records how long the call was given.

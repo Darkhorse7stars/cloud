@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/internal/lock"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
@@ -15,7 +16,6 @@ import (
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/principal"
 	cloudzt "hanzo.ai/cloud/sdk/zt"
-	"hanzo.ai/account"
 	"zap-proto.io/zip"
 )
 

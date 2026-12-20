@@ -25,6 +25,10 @@ import (
 
 	luxlog "lux.network/log"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	"hanzo.ai/account"
 	"hanzo.ai/cloud/apps/tools"
 	"hanzo.ai/cloud/client"
@@ -37,10 +41,6 @@ import (
 	"hanzo.ai/cloud/sdk/spec"
 	iamschema "hanzo.ai/iam/pkg/schema"
 	"zap-proto.io/zip"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/trace"
 )
 
 // agentTracer emits the per-run/per-step agent spans (shipped over ZAP to

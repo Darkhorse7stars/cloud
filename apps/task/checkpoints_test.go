@@ -72,17 +72,17 @@ func TestDurableStageCheckpointsSurviveRestartAndEnforceIdempotency(t *testing.T
 		app := mountTaskOnly(t, dataDir)
 
 		cp1 := map[string]any{
-			"org_id":              "solar-acme",
-			"title":               "Solar CRM stage: qualification",
-			"stage":               "qualification",
-			"workflow_id":         "wf-acme-1",
-			"opportunity_id":      "opp-1",
-			"flow_run_id":         "run-1",
-			"idempotency_key":     "stage-qual-1",
+			"org_id":               "solar-acme",
+			"title":                "Solar CRM stage: qualification",
+			"stage":                "qualification",
+			"workflow_id":          "wf-acme-1",
+			"opportunity_id":       "opp-1",
+			"flow_run_id":          "run-1",
+			"idempotency_key":      "stage-qual-1",
 			"task_idempotency_key": "task-qual-1",
-			"payload_hash":        "hash-qual-1",
-			"checkpoint_digest":   "digest-qual-1",
-			"status":              "done",
+			"payload_hash":         "hash-qual-1",
+			"checkpoint_digest":    "digest-qual-1",
+			"status":               "done",
 		}
 
 		// 1. First create succeeds and assigns issue number 1.
@@ -131,19 +131,19 @@ func TestDurableStageCheckpointsSurviveRestartAndEnforceIdempotency(t *testing.T
 
 		// 5. Create second stage checkpoint (contract) with approval receipt.
 		cp2 := map[string]any{
-			"org_id":              "solar-acme",
-			"title":               "Solar CRM stage: contract",
-			"stage":               "contract",
-			"workflow_id":         "wf-acme-1",
-			"opportunity_id":      "opp-1",
-			"flow_run_id":         "run-2",
-			"idempotency_key":     "stage-ctr-1",
+			"org_id":               "solar-acme",
+			"title":                "Solar CRM stage: contract",
+			"stage":                "contract",
+			"workflow_id":          "wf-acme-1",
+			"opportunity_id":       "opp-1",
+			"flow_run_id":          "run-2",
+			"idempotency_key":      "stage-ctr-1",
 			"task_idempotency_key": "task-ctr-1",
-			"payload_hash":        "hash-ctr-1",
-			"checkpoint_digest":   "digest-ctr-1",
-			"approval_id":         "appr-1",
-			"approval_receipt_id": "rcpt-1",
-			"status":              "done",
+			"payload_hash":         "hash-ctr-1",
+			"checkpoint_digest":    "digest-ctr-1",
+			"approval_id":          "appr-1",
+			"approval_receipt_id":  "rcpt-1",
+			"status":               "done",
 		}
 		code, rawCtr := doTaskReq(t, app, http.MethodPost, "/v1/task/projects/SOLAR/issues", "solar-acme", "u-acme", "task-ctr-1", cp2)
 		if code != http.StatusCreated {

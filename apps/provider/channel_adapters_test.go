@@ -12,7 +12,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"hanzo.ai/cloud/internal/sqltest"
-	"zap-proto.io/zip"
 	"io"
 	"math/big"
 	"net/http"
@@ -23,6 +22,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"zap-proto.io/zip"
 )
 
 // bridge_adapters_test.go proves the per-platform INBOUND-AUTH (deliberately NOT

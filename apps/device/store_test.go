@@ -10,11 +10,11 @@ import (
 	// devmaster keys this test binary: cek opens nothing without a master.
 	_ "hanzo.ai/cloud/sdk/kit/master"
 
-	luxlog "lux.network/log"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/cloud/sdk/mint"
+	luxlog "lux.network/log"
 )
 
 // sqlite runs a test body on both engines (SQLite and PostgreSQL): "sources" is

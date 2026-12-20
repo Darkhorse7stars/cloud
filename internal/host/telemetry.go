@@ -64,10 +64,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"hanzo.ai/cloud/sdk/env"
-	luxlog "lux.network/log"
-	luxtrace "lux.network/trace"
-	"lux.network/zap"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/otlptranslator"
 	"go.opentelemetry.io/otel"
@@ -76,6 +72,10 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"hanzo.ai/cloud/sdk/env"
+	luxlog "lux.network/log"
+	luxtrace "lux.network/trace"
+	"lux.network/zap"
 )
 
 // defaultZapEndpoint is the collector's ZAP-native OTLP receiver (zapreceiver),

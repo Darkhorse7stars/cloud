@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"testing"
 
+	"hanzo.ai/cek"
 	"hanzo.ai/cloud/apps/treasury/ledger"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk/tenure"
-	"hanzo.ai/cek"
 
 	// devmaster keys this test binary: cek opens nothing without a master, and a
 	// process with no KMS mints its own. It says so ONCE for the package, which is

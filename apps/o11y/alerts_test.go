@@ -23,8 +23,8 @@ import (
 	"strings"
 	"testing"
 
-	luxlog "lux.network/log"
 	"hanzo.ai/cloud/client"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

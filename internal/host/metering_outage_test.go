@@ -9,9 +9,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"hanzo.ai/account"
 	cloud "hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/infer"
-	"hanzo.ai/account"
 	luxlog "lux.network/log"
 )
 

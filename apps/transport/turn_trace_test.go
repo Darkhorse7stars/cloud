@@ -12,12 +12,12 @@ import (
 	"context"
 	"testing"
 
-	"hanzo.ai/cloud/client"
-	"hanzo.ai/cloud/sdk"
-	luxlog "lux.network/log"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"hanzo.ai/cloud/client"
+	"hanzo.ai/cloud/sdk"
+	luxlog "lux.network/log"
 )
 
 // recordTurns rebinds the package tracer to an in-memory recorder, which is the

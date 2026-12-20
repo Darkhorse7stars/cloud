@@ -30,9 +30,9 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/oauth2"
 	"hanzo.ai/cloud/sdk/env"
 	cloudzt "hanzo.ai/cloud/sdk/zt"
-	"golang.org/x/oauth2"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/transport"
 )

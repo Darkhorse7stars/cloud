@@ -639,11 +639,11 @@ func scanReservations(ctx context.Context, q sqlRowsQuerier, query string, args 
 	var out []reservationRow
 	for rows.Next() {
 		var (
-			r                     reservationRow
-			targetsJSON, st       string
-			excl                  int
-			createdNS, expiresNS  int64
-			releasedNS            int64
+			r                    reservationRow
+			targetsJSON, st      string
+			excl                 int
+			createdNS, expiresNS int64
+			releasedNS           int64
 		)
 		if err := rows.Scan(
 			&r.id, &r.org, &r.holderUser, &r.holderLabel,

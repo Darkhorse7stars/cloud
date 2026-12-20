@@ -7,11 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	htrust "github.com/hanzoai/trust"
+	"hanzo.ai/cek"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/cek"
-	htrust "github.com/hanzoai/trust"
 )
 
 // TestRecordsListInByteOrder proves a section lists by (ord, id) in the byte order of

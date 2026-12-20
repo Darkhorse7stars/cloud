@@ -443,4 +443,3 @@ type CapVerdict struct {
 	SpentCents int64  `json:"spentCents"`
 	WarnPct    int    `json:"warnPct"`
 }
-

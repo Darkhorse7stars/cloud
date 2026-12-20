@@ -53,10 +53,10 @@ func subjectFor(c *zip.Ctx, org string) string { return meter.PayerIn(c, org).Su
 // three pay for work. due is what the account owes and limit its credit line; both
 // are nil when the ledger that answered does not report them — unknown, never zero.
 type funds struct {
-	available, cash, credit            int64
-	line, due, limit                   *int64
-	availableUSD, cashUSD, creditUSD   string
-	prepaidUSD                         string
+	available, cash, credit          int64
+	line, due, limit                 *int64
+	availableUSD, cashUSD, creditUSD string
+	prepaidUSD                       string
 }
 
 // prepaid is what pays for a third party's model: cash and the line left, in whole

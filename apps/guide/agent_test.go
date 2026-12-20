@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk/infer"
-	"hanzo.ai/account"
 )
 
 // fakeAI is a minimal cloud.AIClient: ChatCompletion echoes a fixed draft so the

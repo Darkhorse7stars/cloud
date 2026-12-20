@@ -8,8 +8,8 @@ import (
 	"slices"
 	"testing"
 
-	"hanzo.ai/cloud/client"
 	aictl "hanzo.ai/ai/controllers"
+	"hanzo.ai/cloud/client"
 )
 
 // A router id is billed at the tier that answers it, so the price list is never told

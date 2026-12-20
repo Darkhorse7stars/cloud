@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	luxlog "lux.network/log"
 	"hanzo.ai/cloud/sdk"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 
@@ -116,8 +116,10 @@ type mockSecondProvider struct {
 	calls []string
 }
 
-func (m *mockSecondProvider) Slug() string           { return "fastly" }
-func (m *mockSecondProvider) Capabilities() []string { return []string{"zones", "purge", "cache-rules"} }
+func (m *mockSecondProvider) Slug() string { return "fastly" }
+func (m *mockSecondProvider) Capabilities() []string {
+	return []string{"zones", "purge", "cache-rules"}
+}
 func (m *mockSecondProvider) Connected(ctx context.Context, org string) bool {
 	tok, err := tokenFor(ctx, org, "fastly", "api_token")
 	return err == nil && len(bytes.TrimSpace(tok)) > 0

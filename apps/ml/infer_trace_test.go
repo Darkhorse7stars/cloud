@@ -10,15 +10,15 @@ import (
 	"testing"
 	"time"
 
-	"hanzo.ai/cloud/sdk"
-	"zap-proto.io/zip"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"hanzo.ai/cloud/sdk"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"zap-proto.io/zip"
 )
 
 // GPU inference is the most expensive call this cloud makes, so it is the one that

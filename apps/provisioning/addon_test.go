@@ -18,8 +18,8 @@ import (
 
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
-	"zap-proto.io/zip"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"zap-proto.io/zip"
 )
 
 // postCreateInstance is postCreate with an instance binding in the body.

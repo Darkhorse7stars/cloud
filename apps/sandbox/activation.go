@@ -21,9 +21,9 @@ import (
 	"errors"
 	"net/http"
 
+	"go.opentelemetry.io/otel/attribute"
 	"hanzo.ai/cloud/sdk/activation"
 	"zap-proto.io/zip"
-	"go.opentelemetry.io/otel/attribute"
 )
 
 // surface is this plane's name on an activation (activation.AttrSurface).

@@ -26,13 +26,13 @@ import (
 
 	"hanzo.ai/authz"
 
+	aiobject "hanzo.ai/ai/object"
 	"hanzo.ai/cloud/apps/ai/limits"
 	"hanzo.ai/cloud/apps/flags"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/principal"
-	aiobject "hanzo.ai/ai/object"
 	"zap-proto.io/zip"
 )
 

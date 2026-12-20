@@ -12,8 +12,8 @@ import (
 
 	"hanzo.ai/cloud/sdk"
 
-	"hanzo.ai/cloud/sdk/principal"
 	"github.com/nats-io/nats.go"
+	"hanzo.ai/cloud/sdk/principal"
 )
 
 // status carries the broker client onto the health and info ops.

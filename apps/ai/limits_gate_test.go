@@ -22,10 +22,10 @@ import (
 	"testing"
 	"time"
 
+	aiobject "hanzo.ai/ai/object"
 	"hanzo.ai/cloud/apps/ai/limits"
 	"hanzo.ai/cloud/apps/flags"
 	"hanzo.ai/cloud/client"
-	aiobject "hanzo.ai/ai/object"
 
 	_ "hanzo.ai/cloud/sdk/kit/master"
 )

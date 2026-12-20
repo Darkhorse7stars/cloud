@@ -11,8 +11,8 @@ import (
 	"net/http"
 	"testing"
 
-	"hanzo.ai/cloud/manifest"
 	"github.com/valyala/fasthttp"
+	"hanzo.ai/cloud/manifest"
 	zaphttp "zap-proto.io/http"
 	zapmcp "zap-proto.io/mcp"
 	"zap-proto.io/zip"

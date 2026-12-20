@@ -20,13 +20,13 @@ import (
 
 	// Keys the test binary: cek opens no SQLite file without a master, and a test
 	// process has no KMS.
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/stdlib"
 	"hanzo.ai/cloud/internal/driver/postgres"
 	"hanzo.ai/cloud/internal/sqlcheck"
 	_ "hanzo.ai/cloud/sdk/kit/master"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/namespace"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/stdlib"
 )
 
 // Env names the PostgreSQL server the postgres leg runs on: a postgres:// URL whose

@@ -1,8 +1,8 @@
 package notify
 
 import (
-	"hanzo.ai/cloud/apps/email"
 	ntypes "github.com/hanzoai/notify/pkg/types"
+	"hanzo.ai/cloud/apps/email"
 )
 
 // SendGrid v3 carries a plain-text part beside the HTML body.

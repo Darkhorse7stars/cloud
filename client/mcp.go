@@ -11,12 +11,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/valyala/fasthttp"
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/mcp"
 	"hanzo.ai/cloud/sdk/scrub"
-	"github.com/valyala/fasthttp"
 	"zap-proto.io/zip"
 )
 

@@ -8,9 +8,9 @@ import (
 	"sync"
 	"testing"
 
+	"golang.org/x/crypto/acme/autocert"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk/locus"
-	"golang.org/x/crypto/acme/autocert"
 )
 
 var acmeMaster = bytes.Repeat([]byte{0x3c}, 32)

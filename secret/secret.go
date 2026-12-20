@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/oauth2"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/iam"
-	"golang.org/x/oauth2"
 )
 
 const (

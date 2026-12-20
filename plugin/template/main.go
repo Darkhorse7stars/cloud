@@ -8,13 +8,13 @@ import (
 
 	luxlog "lux.network/log"
 
+	"hanzo.ai/cloud/apps/template"
 	_ "hanzo.ai/cloud/internal/driver"
 	_ "hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/cloud/apps/template"
 	"hanzo.ai/namespace"
 )
 

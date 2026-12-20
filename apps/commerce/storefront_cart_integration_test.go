@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	luxlog "lux.network/log"
 	"hanzo.ai/cloud/apps/sites"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/commerce/datastore"
@@ -22,6 +21,7 @@ import (
 	storemodel "hanzo.ai/commerce/models/store"
 	"hanzo.ai/commerce/models/types/currency"
 	"hanzo.ai/commerce/util/permission"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

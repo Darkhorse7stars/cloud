@@ -236,7 +236,7 @@ func TestPromotionGateEnforcesAllFiveScientificIntegrityRules(t *testing.T) {
 				HoldoutBlind:    boolPtr(true),
 				ProvenanceClean: boolPtr(true),
 				Measures: []Measure{
-					{Category: "all", Metric: "latency_ms", Value: 80},  // improved latency
+					{Category: "all", Metric: "latency_ms", Value: 80}, // improved latency
 					{Category: "all", Metric: "accuracy", Value: 0.79}, // regressed -0.05 on protected gpqa_diamond!
 				},
 			}

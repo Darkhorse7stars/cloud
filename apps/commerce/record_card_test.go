@@ -23,12 +23,12 @@ import (
 	"hanzo.ai/commerce/util/nscontext"
 	"zap-proto.io/zip"
 
-	"hanzo.ai/commerce/models/paymentmethod"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/money"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/kit"
 	"hanzo.ai/cloud/sdk/plane"
+	"hanzo.ai/commerce/models/paymentmethod"
 )
 
 // A plan is paid by card, never from prepaid money: through the REAL record op and

@@ -2,12 +2,12 @@ package knowledge
 
 import (
 	"encoding/json"
-	"zap-proto.io/zip"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/internal/sqltest"
 )

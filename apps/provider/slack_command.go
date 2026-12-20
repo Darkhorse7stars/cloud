@@ -15,12 +15,12 @@ import (
 	"strings"
 	"sync"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/openapi"
 	"hanzo.ai/cloud/plugin"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
-	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
 

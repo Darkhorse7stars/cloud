@@ -18,11 +18,11 @@ import (
 	"context"
 	"time"
 
+	dto "github.com/prometheus/client_model/go"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/env"
 	luxlog "lux.network/log"
 	luxmetric "lux.network/metric"
-	dto "github.com/prometheus/client_model/go"
 )
 
 // metricsPushEvery is how often PushMetrics ships this process's registry.

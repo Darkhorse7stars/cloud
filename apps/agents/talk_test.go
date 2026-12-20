@@ -19,13 +19,13 @@ import (
 	"testing"
 	"time"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/cloud/sdk/infer"
 	"hanzo.ai/cloud/sdk/mint"
-	"hanzo.ai/account"
 	"zap-proto.io/zip"
 )
 

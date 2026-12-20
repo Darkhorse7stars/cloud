@@ -228,14 +228,14 @@ type ledgerTxn struct {
 	ID string `json:"id"`
 	// Kind is the LEDGER'S own classification, parsed once at the boundary with
 	// finance.ParseKind and never compared to a string literal here.
-	Kind      finance.Kind `json:"kind"`
-	Amount    int64        `json:"amount"`
+	Kind   finance.Kind `json:"kind"`
+	Amount int64        `json:"amount"`
 	// Exact carries the ledger's full-precision USD debit when populated so sub-cent
 	// rows sum cleanly before rounding to cents. Zero falls back to Amount cents.
 	Exact     decimal.Decimal `json:"-"`
-	Currency  string       `json:"currency"`
-	Unit      string       `json:"unit,omitempty"`
-	CreatedAt string       `json:"createdAt"`
+	Currency  string          `json:"currency"`
+	Unit      string          `json:"unit,omitempty"`
+	CreatedAt string          `json:"createdAt"`
 }
 
 // rollup is the ledger's month-to-date total and the wallet behind it.

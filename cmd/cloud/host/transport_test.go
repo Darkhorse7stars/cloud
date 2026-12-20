@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"hanzo.ai/cloud/sdk/plane"
 	"github.com/valyala/fasthttp"
+	"hanzo.ai/cloud/sdk/plane"
 )
 
 // BOTH halves must survive re-registration. A Transport may leave either nil,

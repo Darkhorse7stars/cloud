@@ -8,12 +8,12 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/apps/kms"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/mint"
 	"hanzo.ai/cloud/sdk/secret"
 	"hanzo.ai/cloud/sdk/text"
-	"hanzo.ai/authz"
 	"hanzo.ai/namespace"
 )
 

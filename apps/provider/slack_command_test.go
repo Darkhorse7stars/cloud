@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/secret"
-	"hanzo.ai/authz"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )

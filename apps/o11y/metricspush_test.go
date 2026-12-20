@@ -22,10 +22,10 @@ import (
 
 	dto "github.com/prometheus/client_model/go"
 
-	luxlog "lux.network/log"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/internal/host"
 	"hanzo.ai/o11y/pkg/zapmetricreceiver"

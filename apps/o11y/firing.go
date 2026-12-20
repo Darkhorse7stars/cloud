@@ -22,8 +22,8 @@ import (
 	"strings"
 	"time"
 
-	"hanzo.ai/o11y/pkg/types/alertmanagertypes"
 	amalert "github.com/prometheus/alertmanager/api/v2/restapi/operations/alert"
+	"hanzo.ai/o11y/pkg/types/alertmanagertypes"
 	"zap-proto.io/zip"
 
 	"hanzo.ai/authz"

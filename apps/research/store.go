@@ -108,27 +108,27 @@ func init() {
 // stored; Endpoint is the SSRF-gated measurement arm, not evidence, so it is not
 // stored either.
 type expRecord struct {
-	Project     string          `json:"project"`
-	ID          string          `json:"id"`
-	ContentHash string          `json:"content_hash"`
-	Seq         int64           `json:"seq"`
-	ReceivedAt  int64           `json:"received_at"`
-	Revision    string          `json:"revision"`
-	Status      string          `json:"status"`
-	Visibility  string          `json:"visibility"`
-	Trainable   bool            `json:"trainable"`
-	Publishable bool            `json:"publishable"`
-	Kind        string          `json:"kind"`
-	Subject     string          `json:"subject"`
-	Task        string          `json:"task"`
-	Metric      string          `json:"metric"`
-	Value       float64         `json:"value"`
-	N           int             `json:"n"`
-	NTotal      int             `json:"n_total"`
-	CostUSD     float64         `json:"cost_usd"`
-	Meta        json.RawMessage `json:"meta,omitempty"`
-	GitSHA      string          `json:"git_sha"`
-	GitBranch   string          `json:"git_branch"`
+	Project         string          `json:"project"`
+	ID              string          `json:"id"`
+	ContentHash     string          `json:"content_hash"`
+	Seq             int64           `json:"seq"`
+	ReceivedAt      int64           `json:"received_at"`
+	Revision        string          `json:"revision"`
+	Status          string          `json:"status"`
+	Visibility      string          `json:"visibility"`
+	Trainable       bool            `json:"trainable"`
+	Publishable     bool            `json:"publishable"`
+	Kind            string          `json:"kind"`
+	Subject         string          `json:"subject"`
+	Task            string          `json:"task"`
+	Metric          string          `json:"metric"`
+	Value           float64         `json:"value"`
+	N               int             `json:"n"`
+	NTotal          int             `json:"n_total"`
+	CostUSD         float64         `json:"cost_usd"`
+	Meta            json.RawMessage `json:"meta,omitempty"`
+	GitSHA          string          `json:"git_sha"`
+	GitBranch       string          `json:"git_branch"`
 	GitDirty        bool            `json:"git_dirty"`
 	LibVersions     json.RawMessage `json:"lib_versions,omitempty"`
 	Tags            []string        `json:"tags,omitempty"`
@@ -649,7 +649,7 @@ func (s *store) ingest(ctx context.Context, project string, exps []Experiment, a
 				Value: ex.Value, N: ex.N, NTotal: ex.NTotal, CostUSD: ex.CostUSD,
 				Meta: json.RawMessage(jsonObj(ex.Meta)), GitSHA: ex.GitSHA, GitBranch: ex.GitBranch,
 				GitDirty: ex.GitDirty, LibVersions: json.RawMessage(jsonObj(ex.LibVersions)),
-				Tags: canonTags(ex.Tags),
+				Tags:       canonTags(ex.Tags),
 				AgentModel: strings.TrimSpace(ex.AgentModel), AgentHarness: strings.TrimSpace(ex.AgentHarness),
 				MCPClient: strings.TrimSpace(ex.MCPClient), ExperimentGroup: strings.TrimSpace(ex.ExperimentGroup),
 				DurationMS: ex.DurationMS, TS: ts,
@@ -1750,38 +1750,38 @@ func (r benchRecord) clock() int64   { return r.Seq }
 func (r benchRecord) gone() bool     { return r.Revision == "retracted" }
 
 type runRecord struct {
-	Project       string    `json:"project"`
-	ID            string    `json:"id"`
-	ContentHash   string    `json:"content_hash"`
-	Seq           int64     `json:"seq"`
-	Revision      string    `json:"revision"`
-	Benchmark     string    `json:"benchmark"`
-	Split         string    `json:"split"`
-	System        string    `json:"system"`
-	Version       string    `json:"version"`
-	Baseline      bool      `json:"baseline"`
-	Study         string    `json:"study"`
-	Embedder      string    `json:"embedder"`
-	Reader        string    `json:"reader"`
-	K             *int      `json:"k"`
-	Temperature   *float64  `json:"temperature"`
-	MaxTokens     *int      `json:"max_tokens"`
-	Prompt        string    `json:"prompt"`
-	PromptDigest  string    `json:"prompt_digest"`
-	DatasetDigest string    `json:"dataset_digest"`
-	StoreDigest   string    `json:"store_digest"`
-	FactsDigest   string    `json:"facts_digest"`
-	Candidate     string    `json:"candidate,omitempty"`
-	Commit        string    `json:"commit"`
-	Questions     *int      `json:"questions"`
-	Answered      *int      `json:"answered"`
-	When            string    `json:"when"`
-	Ended           string    `json:"ended"`
-	By              string    `json:"by"`
-	AgentModel      string    `json:"agent_model,omitempty"`
-	AgentHarness    string    `json:"agent_harness,omitempty"`
-	MCPClient       string    `json:"mcp_client,omitempty"`
-	ExperimentGroup string    `json:"experiment_group,omitempty"`
+	Project                    string    `json:"project"`
+	ID                         string    `json:"id"`
+	ContentHash                string    `json:"content_hash"`
+	Seq                        int64     `json:"seq"`
+	Revision                   string    `json:"revision"`
+	Benchmark                  string    `json:"benchmark"`
+	Split                      string    `json:"split"`
+	System                     string    `json:"system"`
+	Version                    string    `json:"version"`
+	Baseline                   bool      `json:"baseline"`
+	Study                      string    `json:"study"`
+	Embedder                   string    `json:"embedder"`
+	Reader                     string    `json:"reader"`
+	K                          *int      `json:"k"`
+	Temperature                *float64  `json:"temperature"`
+	MaxTokens                  *int      `json:"max_tokens"`
+	Prompt                     string    `json:"prompt"`
+	PromptDigest               string    `json:"prompt_digest"`
+	DatasetDigest              string    `json:"dataset_digest"`
+	StoreDigest                string    `json:"store_digest"`
+	FactsDigest                string    `json:"facts_digest"`
+	Candidate                  string    `json:"candidate,omitempty"`
+	Commit                     string    `json:"commit"`
+	Questions                  *int      `json:"questions"`
+	Answered                   *int      `json:"answered"`
+	When                       string    `json:"when"`
+	Ended                      string    `json:"ended"`
+	By                         string    `json:"by"`
+	AgentModel                 string    `json:"agent_model,omitempty"`
+	AgentHarness               string    `json:"agent_harness,omitempty"`
+	MCPClient                  string    `json:"mcp_client,omitempty"`
+	ExperimentGroup            string    `json:"experiment_group,omitempty"`
 	CostUSD                    *float64  `json:"cost_usd,omitempty"`
 	DurationMS                 *int64    `json:"duration_ms,omitempty"`
 	EvidenceRefs               []string  `json:"evidence_refs,omitempty"`
@@ -1792,10 +1792,10 @@ type runRecord struct {
 	ReplicatedFrom             string    `json:"replicated_from,omitempty"`
 	DiscoveryKind              string    `json:"discovery_kind,omitempty"`
 	Measures                   []Measure `json:"measures"`
-	Notes         string    `json:"notes"`
-	Visibility    string    `json:"visibility"`
-	Trainable     bool      `json:"trainable"`
-	Publishable   bool      `json:"publishable"`
+	Notes                      string    `json:"notes"`
+	Visibility                 string    `json:"visibility"`
+	Trainable                  bool      `json:"trainable"`
+	Publishable                bool      `json:"publishable"`
 	// FiledBy and FiledAs are the validated caller who recorded this version, as
 	// a candidate's are (candidate.go); neither is part of the run's identity.
 	FiledBy string   `json:"filed_by,omitempty"`
@@ -1957,7 +1957,7 @@ func (s *store) putRunsBy(ctx context.Context, project string, in []Run, by stri
 			ProvenanceAuditRef:         strings.TrimSpace(r.ProvenanceAuditRef),
 			ReplicatedFrom:             strings.TrimSpace(r.ReplicatedFrom),
 			DiscoveryKind:              strings.TrimSpace(r.DiscoveryKind),
-			Measures: r.Measures, Notes: r.Notes,
+			Measures:                   r.Measures, Notes: r.Notes,
 			Visibility: "private", Trainable: false, Publishable: false,
 			FiledBy: by, FiledAs: as,
 		}
@@ -2118,8 +2118,8 @@ func (r runRecord) toRun() Run {
 		ProvenanceAuditRef:         r.ProvenanceAuditRef,
 		ReplicatedFrom:             r.ReplicatedFrom,
 		DiscoveryKind:              r.DiscoveryKind,
-		Completion: completionOf(r.Questions, r.Answered, r.Ended),
-		Measures:   r.Measures, Notes: r.Notes,
+		Completion:                 completionOf(r.Questions, r.Answered, r.Ended),
+		Measures:                   r.Measures, Notes: r.Notes,
 		Revision: r.Revision, Canonical: true,
 		Visibility: r.Visibility, Trainable: r.Trainable, Publishable: r.Publishable,
 	}

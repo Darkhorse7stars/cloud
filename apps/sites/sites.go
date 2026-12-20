@@ -1122,17 +1122,17 @@ func CacheControlFor(key, htmlOverride string) string {
 // and the direct-S3 path.
 //
 //   - HTML documents:
-//     • htmlOverride, when non-empty, replaces the default for a project (the
-//       per-project cacheControl knob); it applies to documents only.
-//     • when edgePurgeConfigured is true: "public, max-age=0, s-maxage=86400,
-//       must-revalidate" — browsers always revalidate against the edge (seeing
-//       redeploys immediately after purge), while Cloudflare POPs serve cached
-//       HTML fast for up to 24h and drop it instantaneously via PurgeURLs /
-//       PurgeTags on deploy.
-//     • when edgePurgeConfigured is false: fails safe to "public, max-age=0,
-//       must-revalidate" so mutable SPA entrypoints (index.html) can never stay
-//       pinned for 24h referencing deleted fingerprinted JS/CSS chunks when no
-//       edge purge is configured.
+//   - htmlOverride, when non-empty, replaces the default for a project (the
+//     per-project cacheControl knob); it applies to documents only.
+//   - when edgePurgeConfigured is true: "public, max-age=0, s-maxage=86400,
+//     must-revalidate" — browsers always revalidate against the edge (seeing
+//     redeploys immediately after purge), while Cloudflare POPs serve cached
+//     HTML fast for up to 24h and drop it instantaneously via PurgeURLs /
+//     PurgeTags on deploy.
+//   - when edgePurgeConfigured is false: fails safe to "public, max-age=0,
+//     must-revalidate" so mutable SPA entrypoints (index.html) can never stay
+//     pinned for 24h referencing deleted fingerprinted JS/CSS chunks when no
+//     edge purge is configured.
 //   - content-hashed / immutable assets → cache for a year (a new build changes
 //     the hash, so the URL is safe forever). NOT overridable — always correct.
 //   - everything else → a conservative middle TTL.

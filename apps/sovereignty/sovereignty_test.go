@@ -775,4 +775,3 @@ func TestVerifyForkBundleOfflineAuthenticatesVaultEnvelopes(t *testing.T) {
 		t.Fatalf("expected VerifyForkBundleOffline to reject operator-tampered vault envelope, got %v", err)
 	}
 }
-

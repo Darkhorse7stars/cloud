@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"testing"
 
+	"hanzo.ai/cek"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/cek"
 )
 
 // tinyBundle is a self-contained goja bundle exercising the RW-Base contract:

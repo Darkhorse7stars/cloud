@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"hanzo.ai/cloud/client"
 	"go.opentelemetry.io/otel/trace/noop"
+	"hanzo.ai/cloud/client"
 )
 
 // A run reads the documents of the skills its agent attaches, after the agent's

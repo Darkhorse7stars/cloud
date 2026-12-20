@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	addr "hanzo.ai/ai/address"
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/apps/crm"
 	"hanzo.ai/cloud/client"
 	basepeer "hanzo.ai/cloud/client/base"
@@ -25,8 +27,6 @@ import (
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/secret"
 	"hanzo.ai/cloud/sdk/spec"
-	addr "hanzo.ai/ai/address"
-	"hanzo.ai/authz"
 	forms "hanzo.ai/form"
 	"zap-proto.io/zip"
 )

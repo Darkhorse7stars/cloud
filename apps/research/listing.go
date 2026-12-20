@@ -301,7 +301,7 @@ func summarize(r Run) RunSummary {
 		Project: r.Project, ID: r.ID, Benchmark: r.Benchmark, Split: r.Split, System: r.System,
 		Version: r.Version, Baseline: r.Baseline, Study: r.Study,
 		AgentModel: r.AgentModel, AgentHarness: r.AgentHarness, MCPClient: r.MCPClient, ExperimentGroup: r.ExperimentGroup,
-		Commit: r.Commit,
+		Commit:    r.Commit,
 		Questions: r.Questions, Answered: r.Answered, Ended: r.Ended, Completion: r.Completion,
 		Measures: ms, Notes: r.Notes, Revision: r.Revision, Canonical: r.Canonical, Visibility: r.Visibility,
 	}

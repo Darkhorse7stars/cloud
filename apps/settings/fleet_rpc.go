@@ -10,10 +10,10 @@ import (
 	"net/http"
 	"time"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
-	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
 

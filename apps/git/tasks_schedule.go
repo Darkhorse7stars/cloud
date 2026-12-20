@@ -127,7 +127,6 @@ func (h RunnerHost) ReportTaskLifecycle(org string, taskID int64, status, runner
 	}
 }
 
-
 var tasksEngineOverride func() *tasksengine.Embedded
 
 func tasksEngineForGit() *tasksengine.Embedded {

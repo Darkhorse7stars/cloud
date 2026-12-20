@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"hanzo.ai/cek"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/money"
 	"hanzo.ai/cloud/sdk/locus"
-	"hanzo.ai/cek"
 	"hanzo.ai/namespace"
 )
 

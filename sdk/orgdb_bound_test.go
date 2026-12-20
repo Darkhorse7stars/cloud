@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	"hanzo.ai/cloud/sdk/principal"
 	luxlog "lux.network/log"
-	"golang.org/x/sync/errgroup"
 )
 
 // TestOpenBoundIsTheDeploymentsOwn: CLOUD_OPEN_STORES reaches every OrgStore, the

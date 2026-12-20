@@ -26,8 +26,8 @@ import (
 	"hanzo.ai/namespace"
 
 	// The ONE "sqlite" driver.
-	_ "hanzo.ai/sqlite"
 	"golang.org/x/text/unicode/norm"
+	_ "hanzo.ai/sqlite"
 )
 
 // errNoIndex is returned when a uid has never been created for the org. The

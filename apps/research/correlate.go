@@ -472,16 +472,16 @@ type correlateOut struct {
 }
 
 type corrSample struct {
-	id              string
-	benchmark       string
-	agentModel      string
-	agentHarness    string
-	mcpClient       string
-	experimentGroup string
-	complete        bool
-	baseline        bool
-	costUSD         float64
-	hasCost         bool
+	id                string
+	benchmark         string
+	agentModel        string
+	agentHarness      string
+	mcpClient         string
+	experimentGroup   string
+	complete          bool
+	baseline          bool
+	costUSD           float64
+	hasCost           bool
 	durationMS        int64
 	hasDuration       bool
 	confirmedImp      bool
@@ -777,22 +777,22 @@ func (o ops) correlateAgents(ctx context.Context, in *correlateIn) (*correlateOu
 
 	type groupKey struct{ model, harness string }
 	type accum struct {
-		model, harness string
-		mcpClients     map[string]bool
-		expGroups      map[string]bool
-		benchmarks     map[string]bool
-		runIDs         []string
-		runCount         int
-		completeCount    int
-		confirmedImps    int
-		falsifications   int
-		falsifBreakdown  map[string]int
-		hasBaseline      bool
-		totalCost      float64
-		costCount      int
-		totalDur       int64
-		durCount       int
-		metrics        map[string][]float64
+		model, harness  string
+		mcpClients      map[string]bool
+		expGroups       map[string]bool
+		benchmarks      map[string]bool
+		runIDs          []string
+		runCount        int
+		completeCount   int
+		confirmedImps   int
+		falsifications  int
+		falsifBreakdown map[string]int
+		hasBaseline     bool
+		totalCost       float64
+		costCount       int
+		totalDur        int64
+		durCount        int
+		metrics         map[string][]float64
 	}
 	accums := map[groupKey]*accum{}
 	for _, s := range samples {
@@ -808,10 +808,10 @@ func (o ops) correlateAgents(ctx context.Context, in *correlateIn) (*correlateOu
 		a := accums[k]
 		if a == nil {
 			a = &accum{
-				model:      m,
-				harness:    h,
-				mcpClients: map[string]bool{},
-				expGroups:  map[string]bool{},
+				model:           m,
+				harness:         h,
+				mcpClients:      map[string]bool{},
+				expGroups:       map[string]bool{},
 				benchmarks:      map[string]bool{},
 				falsifBreakdown: map[string]int{},
 				metrics:         map[string][]float64{},

@@ -135,18 +135,18 @@ func storefrontBridge() zip.Handler {
 			host = strings.TrimSpace(host[:i])
 		}
 		meta := storefrontHTTPMeta{
-			org:           org,
+			org: org,
 			hasAuthHeader: strings.TrimSpace(c.Header("Cookie")) != "" ||
 				strings.TrimSpace(c.Header("Authorization")) != "",
-			host:          host,
-			path:          c.Path(),
-			acceptLang:    c.Header("Accept-Language"),
-			ifNoneMatch:   strings.TrimSpace(c.Header("If-None-Match")),
-			rawIDs:        collectQueryValues(c, "id", "id[]"),
-			rawCollIDs:    collectQueryValues(c, "collection_id", "collection_id[]"),
-			rawCatIDs:     collectQueryValues(c, "category_id", "category_id[]"),
-			rawLimit:      c.Query("limit"),
-			rawOffset:     c.Query("offset"),
+			host:        host,
+			path:        c.Path(),
+			acceptLang:  c.Header("Accept-Language"),
+			ifNoneMatch: strings.TrimSpace(c.Header("If-None-Match")),
+			rawIDs:      collectQueryValues(c, "id", "id[]"),
+			rawCollIDs:  collectQueryValues(c, "collection_id", "collection_id[]"),
+			rawCatIDs:   collectQueryValues(c, "category_id", "category_id[]"),
+			rawLimit:    c.Query("limit"),
+			rawOffset:   c.Query("offset"),
 		}
 		c.SetContext(context.WithValue(c.Context(), storefrontCtxKey{}, meta))
 		if err := c.Next(); err != nil {

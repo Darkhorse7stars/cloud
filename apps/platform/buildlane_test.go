@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/internal/sqltest"
-	"zap-proto.io/zip"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"zap-proto.io/zip"
 )
 
 // buildlane_test.go pins which container of a build Job holds the registry push
@@ -391,7 +391,7 @@ func TestEstateSourceIsTheEstatesOwnRepository(t *testing.T) {
 		"https://github.com/hanzoai/console.git":      true,
 		"https://GitHub.com/HanzoAI/console":          true,
 		"https://git.hanzo.ai/hanzoai/console.git":    true,
-		"https://github.com/hanzoai/cloud":          true,
+		"https://github.com/hanzoai/cloud":            true,
 		"https://github.com/luxfi/node":               true,
 		"https://github.com/zooai/node":               true,
 		"https://github.com/someone/console":          false,

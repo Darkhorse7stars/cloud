@@ -35,13 +35,13 @@ import (
 	"os"
 	"time"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/apps/account"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/forgetest"
 	"hanzo.ai/cloud/sdk/plane"
-	"hanzo.ai/authz"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )

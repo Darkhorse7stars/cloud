@@ -37,8 +37,8 @@ import (
 
 	gojose "github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
-	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/authz"
+	"hanzo.ai/cloud/internal/sqltest"
 	model "hanzo.ai/iam/pkg/model"
 	"zap-proto.io/zip"
 )

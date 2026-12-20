@@ -58,6 +58,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	"hanzo.ai/cloud/apps/tools"
 	"hanzo.ai/cloud/client"
 	sandboxpeer "hanzo.ai/cloud/client/sandbox"
@@ -65,9 +68,6 @@ import (
 	"hanzo.ai/cloud/sdk/infer"
 	"hanzo.ai/cloud/sdk/text"
 	"zap-proto.io/zip"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
-	"go.opentelemetry.io/otel/trace"
 )
 
 // spentNote is what the model is told when its rounds are gone. Offering no

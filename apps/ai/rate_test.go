@@ -31,12 +31,12 @@ import (
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 
+	aiobject "hanzo.ai/ai/object"
 	"hanzo.ai/cloud/apps/ai/limits"
 	"hanzo.ai/cloud/apps/flags"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
-	aiobject "hanzo.ai/ai/object"
 )
 
 // rated is an app as the ai process composes one: the per-minute limit first, the

@@ -27,10 +27,10 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/client"
 	referralpeer "hanzo.ai/cloud/client/referral"
 	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
 

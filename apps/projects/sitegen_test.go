@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/apps/sites"
 	"hanzo.ai/cloud/sdk/infer"
-	"hanzo.ai/account"
 )
 
 // fakeAI is a deterministic AIClient: it returns a canned manifest (or error) and

@@ -1125,18 +1125,18 @@ type EvolutionCandidate struct {
 }
 
 type candidateRecord struct {
-	Project          string                 `json:"project"`
-	CandidateID      string                 `json:"candidate_id"`
-	ContentHash      string                 `json:"content_hash"`
-	ParentIDs        []string               `json:"parent_ids"`
-	SpecVersion      string                 `json:"spec_version"`
-	MutationSurface  string                 `json:"mutation_surface"`
-	ArtifactDigest   string                 `json:"artifact_digest"`
-	DiffRef          string                 `json:"diff_ref"`
-	Proposer         string                 `json:"proposer"`
-	Contributors     []AttributionShare     `json:"contributors"`
-	CreatedAt        string                 `json:"created_at"`
-	GateRef          string                 `json:"gate_ref"`
+	Project                    string                 `json:"project"`
+	CandidateID                string                 `json:"candidate_id"`
+	ContentHash                string                 `json:"content_hash"`
+	ParentIDs                  []string               `json:"parent_ids"`
+	SpecVersion                string                 `json:"spec_version"`
+	MutationSurface            string                 `json:"mutation_surface"`
+	ArtifactDigest             string                 `json:"artifact_digest"`
+	DiffRef                    string                 `json:"diff_ref"`
+	Proposer                   string                 `json:"proposer"`
+	Contributors               []AttributionShare     `json:"contributors"`
+	CreatedAt                  string                 `json:"created_at"`
+	GateRef                    string                 `json:"gate_ref"`
 	EvidenceRefs               []string               `json:"evidence_refs"`
 	HoldoutBlind               *bool                  `json:"holdout_blind,omitempty"`
 	HoldoutInfluencedSelection bool                   `json:"holdout_influenced_selection,omitempty"`
@@ -1144,18 +1144,18 @@ type candidateRecord struct {
 	ProvenanceAuditRef         string                 `json:"provenance_audit_ref,omitempty"`
 	WasReplicated              *bool                  `json:"was_replicated,omitempty"`
 	Signature                  string                 `json:"signature,omitempty"`
-	Attestations     []CandidateAttestation `json:"attestations"`
-	ProductFitness   *ProductFitness        `json:"product_fitness,omitempty"`
-	EvolutionFitness *EvolutionFitness      `json:"evolution_fitness,omitempty"`
-	Status           string                 `json:"status"`
-	WasQualified     bool                   `json:"was_qualified"`
-	QualifiedBy      string                 `json:"qualified_by,omitempty"`
-	QualifiedAt      string                 `json:"qualified_at,omitempty"`
-	RollbackTarget   string                 `json:"rollback_target,omitempty"`
-	RetractedBy      string                 `json:"retracted_by,omitempty"`
-	FiledBy          string                 `json:"filed_by,omitempty"`
-	FiledAs          []string               `json:"filed_as,omitempty"`
-	Seq              int64                  `json:"seq"`
+	Attestations               []CandidateAttestation `json:"attestations"`
+	ProductFitness             *ProductFitness        `json:"product_fitness,omitempty"`
+	EvolutionFitness           *EvolutionFitness      `json:"evolution_fitness,omitempty"`
+	Status                     string                 `json:"status"`
+	WasQualified               bool                   `json:"was_qualified"`
+	QualifiedBy                string                 `json:"qualified_by,omitempty"`
+	QualifiedAt                string                 `json:"qualified_at,omitempty"`
+	RollbackTarget             string                 `json:"rollback_target,omitempty"`
+	RetractedBy                string                 `json:"retracted_by,omitempty"`
+	FiledBy                    string                 `json:"filed_by,omitempty"`
+	FiledAs                    []string               `json:"filed_as,omitempty"`
+	Seq                        int64                  `json:"seq"`
 }
 
 func (r candidateRecord) stable() string { return r.Project + "\x00" + r.CandidateID }
@@ -1175,13 +1175,13 @@ func (r *candidateRecord) seal() error {
 		ProvenanceAuditRef         string                 `json:"provenance_audit_ref,omitempty"`
 		WasReplicated              *bool                  `json:"was_replicated,omitempty"`
 		Attestations               []CandidateAttestation `json:"attestations"`
-		ProductFitness   *ProductFitness        `json:"product_fitness,omitempty"`
-		EvolutionFitness *EvolutionFitness      `json:"evolution_fitness,omitempty"`
-		Status           string                 `json:"status"`
-		WasQualified     bool                   `json:"was_qualified"`
-		QualifiedBy      string                 `json:"qualified_by,omitempty"`
-		RollbackTarget   string                 `json:"rollback_target,omitempty"`
-		RetractedBy      string                 `json:"retracted_by,omitempty"`
+		ProductFitness             *ProductFitness        `json:"product_fitness,omitempty"`
+		EvolutionFitness           *EvolutionFitness      `json:"evolution_fitness,omitempty"`
+		Status                     string                 `json:"status"`
+		WasQualified               bool                   `json:"was_qualified"`
+		QualifiedBy                string                 `json:"qualified_by,omitempty"`
+		RollbackTarget             string                 `json:"rollback_target,omitempty"`
+		RetractedBy                string                 `json:"retracted_by,omitempty"`
 	}{
 		CandidateID:                r.CandidateID,
 		EvidenceRefs:               r.EvidenceRefs,
@@ -1191,13 +1191,13 @@ func (r *candidateRecord) seal() error {
 		ProvenanceAuditRef:         r.ProvenanceAuditRef,
 		WasReplicated:              r.WasReplicated,
 		Attestations:               r.Attestations,
-		ProductFitness:   r.ProductFitness,
-		EvolutionFitness: r.EvolutionFitness,
-		Status:           r.Status,
-		WasQualified:     r.WasQualified,
-		QualifiedBy:      r.QualifiedBy,
-		RollbackTarget:   r.RollbackTarget,
-		RetractedBy:      r.RetractedBy,
+		ProductFitness:             r.ProductFitness,
+		EvolutionFitness:           r.EvolutionFitness,
+		Status:                     r.Status,
+		WasQualified:               r.WasQualified,
+		QualifiedBy:                r.QualifiedBy,
+		RollbackTarget:             r.RollbackTarget,
+		RetractedBy:                r.RetractedBy,
 	})
 	if err != nil {
 		return err
@@ -1224,17 +1224,17 @@ func (r candidateRecord) wire() EvolutionCandidate {
 		contribs = []AttributionShare{{Principal: r.Proposer, Weight: 1}}
 	}
 	return EvolutionCandidate{
-		Project:          r.Project,
-		CandidateID:      r.CandidateID,
-		ParentIDs:        nonNilStrings(r.ParentIDs),
-		SpecVersion:      r.SpecVersion,
-		MutationSurface:  r.MutationSurface,
-		ArtifactDigest:   r.ArtifactDigest,
-		DiffRef:          r.DiffRef,
-		Proposer:         r.Proposer,
-		Contributors:     contribs,
-		CreatedAt:        r.CreatedAt,
-		GateRef:          r.GateRef,
+		Project:                    r.Project,
+		CandidateID:                r.CandidateID,
+		ParentIDs:                  nonNilStrings(r.ParentIDs),
+		SpecVersion:                r.SpecVersion,
+		MutationSurface:            r.MutationSurface,
+		ArtifactDigest:             r.ArtifactDigest,
+		DiffRef:                    r.DiffRef,
+		Proposer:                   r.Proposer,
+		Contributors:               contribs,
+		CreatedAt:                  r.CreatedAt,
+		GateRef:                    r.GateRef,
 		EvidenceRefs:               evs,
 		HoldoutBlind:               r.HoldoutBlind,
 		HoldoutInfluencedSelection: r.HoldoutInfluencedSelection,
@@ -1242,18 +1242,18 @@ func (r candidateRecord) wire() EvolutionCandidate {
 		ProvenanceAuditRef:         r.ProvenanceAuditRef,
 		WasReplicated:              r.WasReplicated,
 		Signature:                  r.Signature,
-		Attestations:     atts,
-		ProductFitness:   r.ProductFitness,
-		EvolutionFitness: r.EvolutionFitness,
-		Status:           r.Status,
-		WasQualified:     r.WasQualified,
-		QualifiedBy:      r.QualifiedBy,
-		QualifiedAt:      r.QualifiedAt,
-		RollbackTarget:   r.RollbackTarget,
-		RetractedBy:      r.RetractedBy,
-		ContentHash:      r.ContentHash,
-		FiledBy:          r.FiledBy,
-		Seq:              r.Seq,
+		Attestations:               atts,
+		ProductFitness:             r.ProductFitness,
+		EvolutionFitness:           r.EvolutionFitness,
+		Status:                     r.Status,
+		WasQualified:               r.WasQualified,
+		QualifiedBy:                r.QualifiedBy,
+		QualifiedAt:                r.QualifiedAt,
+		RollbackTarget:             r.RollbackTarget,
+		RetractedBy:                r.RetractedBy,
+		ContentHash:                r.ContentHash,
+		FiledBy:                    r.FiledBy,
+		Seq:                        r.Seq,
 	}
 }
 
@@ -1332,16 +1332,16 @@ func (o ops) postCandidate(ctx context.Context, in *EvolutionCandidate) (*Evolut
 	}
 
 	rec := candidateRecord{
-		Project:          proj,
-		ParentIDs:        parents,
-		SpecVersion:      specVer,
-		MutationSurface:  surface,
-		ArtifactDigest:   artDigest,
-		DiffRef:          diffRef,
-		Proposer:         proposer,
-		Contributors:     contribs,
-		CreatedAt:        now(),
-		GateRef:          gateRef,
+		Project:                    proj,
+		ParentIDs:                  parents,
+		SpecVersion:                specVer,
+		MutationSurface:            surface,
+		ArtifactDigest:             artDigest,
+		DiffRef:                    diffRef,
+		Proposer:                   proposer,
+		Contributors:               contribs,
+		CreatedAt:                  now(),
+		GateRef:                    gateRef,
 		EvidenceRefs:               cleanStrings(in.EvidenceRefs),
 		HoldoutBlind:               in.HoldoutBlind,
 		HoldoutInfluencedSelection: in.HoldoutInfluencedSelection,
@@ -1349,12 +1349,12 @@ func (o ops) postCandidate(ctx context.Context, in *EvolutionCandidate) (*Evolut
 		ProvenanceAuditRef:         strings.TrimSpace(in.ProvenanceAuditRef),
 		WasReplicated:              in.WasReplicated,
 		Signature:                  strings.TrimSpace(in.Signature),
-		Attestations:     []CandidateAttestation{},
-		ProductFitness:   in.ProductFitness,
-		EvolutionFitness: in.EvolutionFitness,
-		Status:           "proposed",
-		FiledBy:          actor,
-		FiledAs:          callerIdentities(ctx),
+		Attestations:               []CandidateAttestation{},
+		ProductFitness:             in.ProductFitness,
+		EvolutionFitness:           in.EvolutionFitness,
+		Status:                     "proposed",
+		FiledBy:                    actor,
+		FiledAs:                    callerIdentities(ctx),
 	}
 	cid, err := hashCandidateID(rec)
 	if err != nil {

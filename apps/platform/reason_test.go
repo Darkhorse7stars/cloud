@@ -13,11 +13,11 @@ import (
 
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
-	luxlog "lux.network/log"
-	"zap-proto.io/zip"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	luxlog "lux.network/log"
+	"zap-proto.io/zip"
 )
 
 // cloneFailure is the log tail buildctl leaves when the git context cannot be read:

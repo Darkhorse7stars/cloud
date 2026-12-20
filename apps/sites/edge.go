@@ -92,8 +92,8 @@ func (NoEdge) PurgePrefixes(context.Context, ...string) error { return nil }
 
 // PurgeURLs has nothing to purge either.
 func (NoEdge) PurgeURLs(context.Context, ...string) error { return nil }
-func (NoEdge) Configured() bool                               { return false }
-func (NoEdge) EnsureVerbatim(context.Context)                 {}
+func (NoEdge) Configured() bool                           { return false }
+func (NoEdge) EnsureVerbatim(context.Context)             {}
 
 // CacheTag is the ONE canonical edge cache-tag for a project's site objects:
 // `site-<namespace>-<slug>`, the two segments of the prefix the site is kept

@@ -26,6 +26,8 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
@@ -33,9 +35,7 @@ import (
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/mint"
 	"hanzo.ai/cloud/sdk/text"
-	"hanzo.ai/account"
 	"zap-proto.io/zip"
-	"go.opentelemetry.io/otel/trace"
 )
 
 // turnCeiling bounds a turn's goroutine: the tool loop, then the coding runs it

@@ -33,10 +33,10 @@ import (
 	"strings"
 	"unicode"
 
-	"hanzo.ai/cloud/client/iam"
 	"golang.org/x/text/runes"
 	"golang.org/x/text/transform"
 	"golang.org/x/text/unicode/norm"
+	"hanzo.ai/cloud/client/iam"
 )
 
 // The forge's own normalisation, spelled the same way it is over there. The

@@ -325,22 +325,22 @@ func (c checkpointInput) active() bool {
 
 func issueCreateDigest(projectKey string, in *newIssue) string {
 	b, _ := json.Marshal(struct {
-		Key                string `json:"key"`
-		Title              string `json:"title"`
-		Description        string `json:"description"`
-		Status             string `json:"status"`
-		Priority           string `json:"priority"`
-		Stage              string `json:"stage"`
-		WorkflowID         string `json:"workflow_id"`
-		OpportunityID      string `json:"opportunity_id"`
-		PersonID           string `json:"person_id"`
-		FlowRunID          string `json:"flow_run_id"`
-		PayloadHash        string `json:"payload_hash"`
-		CheckpointDigest   string `json:"checkpoint_digest"`
-		ApprovalID         string `json:"approval_id"`
-		ApprovalReceiptID  string `json:"approval_receipt_id"`
-		CommsReceiptID     string `json:"comms_receipt_id"`
-		ContractReceiptID  string `json:"contract_receipt_id"`
+		Key               string `json:"key"`
+		Title             string `json:"title"`
+		Description       string `json:"description"`
+		Status            string `json:"status"`
+		Priority          string `json:"priority"`
+		Stage             string `json:"stage"`
+		WorkflowID        string `json:"workflow_id"`
+		OpportunityID     string `json:"opportunity_id"`
+		PersonID          string `json:"person_id"`
+		FlowRunID         string `json:"flow_run_id"`
+		PayloadHash       string `json:"payload_hash"`
+		CheckpointDigest  string `json:"checkpoint_digest"`
+		ApprovalID        string `json:"approval_id"`
+		ApprovalReceiptID string `json:"approval_receipt_id"`
+		CommsReceiptID    string `json:"comms_receipt_id"`
+		ContractReceiptID string `json:"contract_receipt_id"`
 	}{
 		Key:               strings.ToUpper(strings.TrimSpace(projectKey)),
 		Title:             strings.TrimSpace(in.Title),

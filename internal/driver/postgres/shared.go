@@ -426,7 +426,7 @@ func (c *schemaConnector) Driver() driver.Driver { return stdlib.GetDefaultDrive
 // schemaConn wraps one checked-out physical *sql.Conn from server.shared scoped
 // to a single tenant schema. Because the per-schema *sql.DB sets MaxIdleConns(0),
 // database/sql calls Close() immediately after each statement or transaction,
-// resetting search_path = '' and returning the physical connection to the shared
+// resetting search_path = ” and returning the physical connection to the shared
 // bounded pool (or discarding the backend if dirty/aborted/canceled).
 type schemaConn struct {
 	conn         *sql.Conn
@@ -446,7 +446,7 @@ type schemaConn struct {
 // PgxConn and Unwrap expose the underlying *pgx.Conn / driver.Conn so
 // hanzo.ai/tasks's dedicated PG LISTEN/NOTIFY listener can extract ConnConfig
 // through Seam's multiplexed schemaConn wrapper without unwrapping credentials.
-func (c *schemaConn) PgxConn() *pgx.Conn { return c.pgx }
+func (c *schemaConn) PgxConn() *pgx.Conn  { return c.pgx }
 func (c *schemaConn) Unwrap() driver.Conn { return c.slot }
 
 func (c *schemaConn) markDirtyIfBad(ctx context.Context, err error) {
@@ -509,7 +509,7 @@ func (c *schemaConn) CheckNamedValue(nv *driver.NamedValue) error {
 // per-schema facade's freeConn list—even when a downstream engine (such as
 // hanzo.ai/base or hanzo.ai/commerce) calls SetMaxIdleConns(N > 0) on the
 // facade. database/sql invokes IsValid exclusively in putConn; returning false
-// causes putConn to call Close() immediately, resetting search_path = '' and
+// causes putConn to call Close() immediately, resetting search_path = ” and
 // returning the warm, clean physical *sql.Conn and ormpool.Lease to server.shared.
 func (c *schemaConn) IsValid() bool {
 	return false

@@ -14,10 +14,10 @@ import (
 	"strings"
 	"testing"
 
+	aiobject "hanzo.ai/ai/object"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/kit"
-	aiobject "hanzo.ai/ai/object"
 	"zap-proto.io/zip"
 )
 

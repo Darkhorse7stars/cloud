@@ -19,8 +19,8 @@ import (
 	"strings"
 	"time"
 
-	"hanzo.ai/cloud/apps/security/detect"
 	"github.com/spf13/cobra"
+	"hanzo.ai/cloud/apps/security/detect"
 )
 
 // `hanzo security scan` is the LOCAL + CI guardrail: it walks working-tree paths,

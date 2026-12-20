@@ -22,9 +22,9 @@ import (
 	"path/filepath"
 	"sync"
 
+	"hanzo.ai/base/tools/filesystem"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/locus"
-	"hanzo.ai/base/tools/filesystem"
 	cstore "hanzo.ai/commerce/store"
 	"hanzo.ai/namespace"
 	luxlog "lux.network/log"

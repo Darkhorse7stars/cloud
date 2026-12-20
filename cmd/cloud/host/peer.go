@@ -7,11 +7,11 @@ import (
 	"net"
 	"time"
 
+	"github.com/valyala/fasthttp"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/edge"
 	"hanzo.ai/cloud/sdk/env"
 	luxlog "lux.network/log"
-	"github.com/valyala/fasthttp"
 	"zap-proto.io/zip"
 )
 

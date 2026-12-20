@@ -24,11 +24,6 @@ import (
 	"testing"
 	"time"
 
-	"hanzo.ai/cloud/client"
-	"hanzo.ai/cloud/internal/planetest"
-	cloud "hanzo.ai/cloud/sdk"
-	"hanzo.ai/cloud/sdk/meter"
-	"hanzo.ai/account"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/otlptranslator"
 	"go.opentelemetry.io/otel"
@@ -36,6 +31,11 @@ import (
 	otelprom "go.opentelemetry.io/otel/exporters/prometheus"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"hanzo.ai/account"
+	"hanzo.ai/cloud/client"
+	"hanzo.ai/cloud/internal/planetest"
+	cloud "hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/meter"
 )
 
 // collectUsage installs a provider this test can read, resets the instrument Once

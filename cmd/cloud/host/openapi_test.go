@@ -37,13 +37,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/valyala/fasthttp"
 	"hanzo.ai/cloud/internal/yamldoc"
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/openapi"
 	"hanzo.ai/cloud/webui"
-	"github.com/valyala/fasthttp"
-	"zap-proto.io/zip"
 	"sigs.k8s.io/yaml"
+	"zap-proto.io/zip"
 )
 
 // golden is the artifact the SDK repos pull AND the bytes the host answers with —

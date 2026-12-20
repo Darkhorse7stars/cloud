@@ -11,9 +11,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/internal/vec"
-	"hanzo.ai/account"
 	"zap-proto.io/zip"
 )
 

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"hanzo.ai/commerce/infra"
 	"github.com/hanzoai/pubsub-go/jetstream"
+	"hanzo.ai/commerce/infra"
 )
 
 // TestAConsumerSharedByTwoReplicasHandlesEachMessageOnce is the property the shared

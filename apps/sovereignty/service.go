@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"strings"
 
-	luxlog "lux.network/log"
 	"github.com/valyala/fasthttp"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

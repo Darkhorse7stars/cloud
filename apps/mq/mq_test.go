@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	luxlog "lux.network/log"
 	natsio "github.com/nats-io/nats.go"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/sdk"

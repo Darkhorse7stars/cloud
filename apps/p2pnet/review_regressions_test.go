@@ -1494,4 +1494,3 @@ func TestMaintenanceLoopRestoresLostNATRelayReservations(t *testing.T) {
 		t.Fatalf("expected route via relay2 %s, got used=%v relay=%s", relay2.ID.PeerID, res.UsedRelay, res.RelayPeerID)
 	}
 }
-

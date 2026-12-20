@@ -19,10 +19,10 @@ import (
 
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk"
-	luxlog "lux.network/log"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	luxlog "lux.network/log"
 )
 
 // argvHas reports the value of the first `--opt <prefix>…` element, and whether

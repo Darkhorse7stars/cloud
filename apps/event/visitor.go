@@ -10,12 +10,12 @@ import (
 	"strings"
 	"sync"
 
-	"hanzo.ai/cloud/internal/consent"
-	"hanzo.ai/cloud/sdk/geo"
-	"zap-proto.io/zip"
 	"go.opentelemetry.io/otel"
 	attr "go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"hanzo.ai/cloud/internal/consent"
+	"hanzo.ai/cloud/sdk/geo"
+	"zap-proto.io/zip"
 )
 
 // visitors is the ingest stamp. The browser calls this endpoint itself, so the request's

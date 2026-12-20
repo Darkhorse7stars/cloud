@@ -23,8 +23,8 @@ type RunnerHost struct {
 	s *cloud.Service[state]
 }
 
-func (h RunnerHost) Log() luxlog.Logger                { return h.s.Log }
-func (h RunnerHost) Origin() string                    { return origin(h.s) }
+func (h RunnerHost) Log() luxlog.Logger                  { return h.s.Log }
+func (h RunnerHost) Origin() string                      { return origin(h.s) }
 func (h RunnerHost) StoreFor(org string) (*Store, error) { return storeFor(h.s, org) }
 
 // AppendLog writes lines to a task's log in the object store.

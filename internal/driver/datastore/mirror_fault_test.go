@@ -40,9 +40,9 @@ func TestMirrorFaultOutageBoundsFlushesLogsAndRecovers(t *testing.T) {
 	})
 
 	var (
-		fail      atomic.Bool
+		fail       atomic.Bool
 		flushCalls atomic.Int64
-		recovered atomic.Int64
+		recovered  atomic.Int64
 	)
 	fail.Store(true)
 

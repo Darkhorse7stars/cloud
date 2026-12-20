@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/yaml.v3"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/namespace"
 	luxlog "lux.network/log"
-	"gopkg.in/yaml.v3"
 )
 
 // ── the path decides the fence, so the path is derived ───────────────────────

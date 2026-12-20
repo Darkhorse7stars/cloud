@@ -9,8 +9,8 @@ import (
 	"runtime"
 	"strings"
 
-	"hanzo.ai/cloud/boundary"
 	"github.com/spf13/cobra"
+	"hanzo.ai/cloud/boundary"
 )
 
 // cluster.go — bring THIS machine up as a Hanzo cloud node.

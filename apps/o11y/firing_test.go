@@ -21,9 +21,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/common/model"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/o11y/pkg/types/alertmanagertypes"
-	"github.com/prometheus/common/model"
 	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/sdk"

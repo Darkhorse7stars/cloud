@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/apps/wallet"
 	"hanzo.ai/cloud/client"
 	commercepeer "hanzo.ai/cloud/client/commerce"
@@ -14,7 +15,6 @@ import (
 	walletpeer "hanzo.ai/cloud/client/wallet"
 	"hanzo.ai/cloud/money"
 	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/account"
 	"zap-proto.io/zip"
 )
 

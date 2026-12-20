@@ -21,8 +21,8 @@ import (
 	"testing"
 	"time"
 
-	luxlog "lux.network/log"
 	"github.com/valyala/fasthttp"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/internal/aimodel"

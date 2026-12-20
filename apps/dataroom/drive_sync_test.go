@@ -14,9 +14,9 @@ import (
 	"sync"
 	"testing"
 
-	"hanzo.ai/cloud/sdk/gdrive"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/gdrive"
 	"zap-proto.io/zip"
 )
 

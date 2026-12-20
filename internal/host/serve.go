@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"hanzo.ai/cek"
 	"hanzo.ai/cloud/internal/writerlease"
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/openapi"
@@ -29,7 +30,6 @@ import (
 	"hanzo.ai/cloud/webui/release"
 	"hanzo.ai/cloud/writerpin"
 	"hanzo.ai/cloud/zapface"
-	"hanzo.ai/cek"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )

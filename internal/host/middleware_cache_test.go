@@ -171,15 +171,15 @@ func TestEdgeCache_Helpers(t *testing.T) {
 func TestTheCatalogNamesThePlanAndCommerceReads(t *testing.T) {
 	pol, _ := edge.New("", "admin", edge.Policy{CachePaths: publicCatalog})
 	for path, want := range map[string]bool{
-		"/v1/plan":                    true,
-		"/v1/plan/gpu":                true,
-		"/v1/plan/health":             false,
-		"/v1/commerce/catalog":        true,
-		"/v1/billing/plans":           false,
-		"/v1/leaderboard/standing":           false,
-		"/v1/leaderboard/badge/zeekay.svg":   true,
-		"/v1/reward/badge/zeekay.svg":        true,
-		"/v1/commerce/catalog/models":        true,
+		"/v1/plan":                         true,
+		"/v1/plan/gpu":                     true,
+		"/v1/plan/health":                  false,
+		"/v1/commerce/catalog":             true,
+		"/v1/billing/plans":                false,
+		"/v1/leaderboard/standing":         false,
+		"/v1/leaderboard/badge/zeekay.svg": true,
+		"/v1/reward/badge/zeekay.svg":      true,
+		"/v1/commerce/catalog/models":      true,
 	} {
 		if got := pol.Catalog(path); got != want {
 			t.Errorf("Catalog(%q) = %v, want %v", path, got, want)

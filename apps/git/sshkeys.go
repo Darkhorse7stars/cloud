@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/crypto/ssh"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/locus"
@@ -31,7 +32,6 @@ import (
 	"hanzo.ai/cloud/sdk/text"
 	"hanzo.ai/namespace"
 	"zap-proto.io/zip"
-	"golang.org/x/crypto/ssh"
 )
 
 // keySubsystem names the store in the system namespace; manifest.SQLStores lists it.

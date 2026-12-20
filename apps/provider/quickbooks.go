@@ -119,13 +119,13 @@ func quickbooksAuthorize(creds OAuthConfig, redirectURI, state string) (string, 
 }
 
 type quickbooksTokenResponse struct {
-	AccessToken           string `json:"access_token"`
-	RefreshToken          string `json:"refresh_token"`
-	ExpiresIn             int64  `json:"expires_in"`
-	XRefreshTokenExpIn    int64  `json:"x_refresh_token_expires_in"`
-	TokenType             string `json:"token_type"`
-	Error                 string `json:"error"`
-	ErrorDescription      string `json:"error_description"`
+	AccessToken        string `json:"access_token"`
+	RefreshToken       string `json:"refresh_token"`
+	ExpiresIn          int64  `json:"expires_in"`
+	XRefreshTokenExpIn int64  `json:"x_refresh_token_expires_in"`
+	TokenType          string `json:"token_type"`
+	Error              string `json:"error"`
+	ErrorDescription   string `json:"error_description"`
 }
 
 func quickbooksExchangeQuery(ctx context.Context, creds OAuthConfig, redirectURI, code string, query url.Values) (*ExchangeResult, error) {

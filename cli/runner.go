@@ -12,8 +12,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"hanzo.ai/cloud/runner"
 	"github.com/spf13/cobra"
+	"hanzo.ai/cloud/runner"
 )
 
 func newRunnerCmd(_ func() *Env, _ *globalFlags) *cobra.Command {

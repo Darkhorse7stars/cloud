@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	luxlog "lux.network/log"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	luxlog "lux.network/log"
 )
 
 func testLogger() luxlog.Logger { return luxlog.New("cloud-test") }

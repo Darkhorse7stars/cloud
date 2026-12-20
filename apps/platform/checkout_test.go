@@ -17,7 +17,6 @@ import (
 
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
-	"zap-proto.io/zip"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -25,6 +24,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	clienttesting "k8s.io/client-go/testing"
+	"zap-proto.io/zip"
 )
 
 // testToken is the token the peer mints. It must never appear in a Job.

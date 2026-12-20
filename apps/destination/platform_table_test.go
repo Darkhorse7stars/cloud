@@ -151,7 +151,7 @@ func TestTouchKeepsEveryPlatformsClick(t *testing.T) {
 		st := testStore(t)
 		visit := Translate(event.SinkEvent{
 			Name: "signup_completed", DistinctID: "sub-9", Time: time.Now(),
-			URL:  "https://hanzo.ai/?rdt_cid=RDT9&oppref=OPP9",
+			URL:        "https://hanzo.ai/?rdt_cid=RDT9&oppref=OPP9",
 			Properties: map[string]any{"li_fat_id": "LI9", "twclid": "TW9", "ttclid": "TT9", "clicked": float64(time.Now().Unix()), "consent": "analytics,marketing,ads"},
 		})
 		if err := st.recall(ctx, "hanzo", &visit); err != nil {

@@ -7,11 +7,11 @@ import (
 
 	luxlog "lux.network/log"
 
+	"hanzo.ai/cloud/apps/blueprint"
 	_ "hanzo.ai/cloud/internal/driver"
 	_ "hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/spec"
-	"hanzo.ai/cloud/apps/blueprint"
 )
 
 // The sbom read's prose, declared HERE because blueprint is built from another

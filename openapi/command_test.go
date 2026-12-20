@@ -21,8 +21,8 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk/spec"
-	"zap-proto.io/zip"
 	"sigs.k8s.io/yaml"
+	"zap-proto.io/zip"
 )
 
 // golden is the committed fleet document. Named again here rather than shared

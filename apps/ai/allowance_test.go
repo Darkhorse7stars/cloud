@@ -22,10 +22,10 @@ import (
 	"testing"
 	"time"
 
-	"hanzo.ai/cloud/client"
-	"hanzo.ai/cloud/tenant"
 	aictl "hanzo.ai/ai/controllers"
 	aiobject "hanzo.ai/ai/object"
+	"hanzo.ai/cloud/client"
+	"hanzo.ai/cloud/tenant"
 	"zap-proto.io/zip"
 )
 

@@ -89,10 +89,12 @@ func (s *state) start() func() {
 	var wg sync.WaitGroup
 
 	type job struct {
-		name   string
-		every  time.Duration
-		next   time.Time
-		lead   interface{ Do(context.Context, func(context.Context)) error }
+		name  string
+		every time.Duration
+		next  time.Time
+		lead  interface {
+			Do(context.Context, func(context.Context)) error
+		}
 		passes []func(context.Context) error
 	}
 	now := time.Now()

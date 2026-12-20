@@ -29,6 +29,7 @@ import (
 	"sync"
 	"time"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/apps/flags"
 	"hanzo.ai/cloud/client"
 	commercepeer "hanzo.ai/cloud/client/commerce"
@@ -39,7 +40,6 @@ import (
 	"hanzo.ai/cloud/sdk/network"
 	"hanzo.ai/cloud/sdk/plane"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/account"
 )
 
 // nanosPerCent converts cents to the store's nano-dollars.

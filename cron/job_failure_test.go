@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	luxlog "lux.network/log"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	luxlog "lux.network/log"
 )
 
 // A failed backup's run says why, in the engine's own record of the failure. It
@@ -116,7 +116,7 @@ func TestAFailureNamesTheVerdictThePodAndItsLastLines(t *testing.T) {
 		want: "DeadlineExceeded: Job was active longer than specified deadline; no Job pods found",
 	}, {
 		name: "newest pod has no status but older retry failed",
-		job: failed("BackoffLimitExceeded", ""),
+		job:  failed("BackoffLimitExceeded", ""),
 		pods: []corev1.Pod{
 			{ObjectMeta: metav1.ObjectMeta{Name: "try-2", CreationTimestamp: at(2)}},
 			{ObjectMeta: metav1.ObjectMeta{Name: "try-1", CreationTimestamp: at(1)}, Status: corev1.PodStatus{
@@ -125,7 +125,7 @@ func TestAFailureNamesTheVerdictThePodAndItsLastLines(t *testing.T) {
 		want: "BackoffLimitExceeded; container backup: OOMKilled, exit 137; its last lines: try-1/backup said | ERROR: upload of x HTTP 403",
 	}, {
 		name: "a restarted container retains its previous exit",
-		job: failed("BackoffLimitExceeded", ""),
+		job:  failed("BackoffLimitExceeded", ""),
 		pods: []corev1.Pod{{ObjectMeta: metav1.ObjectMeta{Name: "p"}, Status: corev1.PodStatus{
 			ContainerStatuses: []corev1.ContainerStatus{{Name: "backup", LastTerminationState: corev1.ContainerState{
 				Terminated: &corev1.ContainerStateTerminated{Reason: "OOMKilled", ExitCode: 137}}}},
@@ -133,7 +133,7 @@ func TestAFailureNamesTheVerdictThePodAndItsLastLines(t *testing.T) {
 		want: "BackoffLimitExceeded; container backup (previous attempt): OOMKilled, exit 137",
 	}, {
 		name: "pods exist without failure evidence",
-		job: failed("BackoffLimitExceeded", ""),
+		job:  failed("BackoffLimitExceeded", ""),
 		pods: []corev1.Pod{{ObjectMeta: metav1.ObjectMeta{Name: "p"}}},
 		want: "BackoffLimitExceeded; Job pods have no recorded failure details",
 	}} {

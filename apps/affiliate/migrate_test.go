@@ -5,8 +5,8 @@ package affiliate
 import (
 	"testing"
 
-	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/cek"
+	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/namespace"
 )
 

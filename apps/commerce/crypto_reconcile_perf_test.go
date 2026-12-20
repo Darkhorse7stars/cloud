@@ -138,4 +138,3 @@ func TestHealAllWatchedCollisionsSinglePassAcrossAssets(t *testing.T) {
 	}
 	_ = depositwatch.Asset{}
 }
-
