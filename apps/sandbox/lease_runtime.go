@@ -7,18 +7,22 @@ import (
 )
 
 const (
-	preferred = "kata-fc"
-	shared    = "kata-clh"
-	kvmClass  = "kvm"
+	hanzoVMClass = "hanzo-vm"
+	kvmClass     = "kvm" // backward-compatible alias for hanzo-vm
+	preferred    = "kata-fc"
+	shared       = "kata-clh"
 )
 
-// Firecracker is opt-in for standard scratch leases. A persistent Disk or
-// a Zero Trust tunnel with a mounted identity always requires a virtio-fs
-// microVM class (kata-clh by default, or canonical kvm when selected).
-// Determine this from the resolved lease, including deployment defaults.
+func isNativeVM(name string) bool {
+	return name == hanzoVMClass || name == kvmClass
+}
+
+// Native hanzo-vm is preferred automatically when reachable (see resolveRuntime).
+// Legacy Kata classes (kata-clh / opt-in kata-fc for scratch) remain strictly as
+// cluster fallback when hanzo-vm is unavailable.
 func leaseClass(volume, network string) string {
-	if strings.TrimSpace(os.Getenv("SANDBOX_RUNTIME")) == kvmClass {
-		return kvmClass
+	if rt := strings.TrimSpace(os.Getenv("SANDBOX_RUNTIME")); isNativeVM(rt) {
+		return rt
 	}
 	if volume != "" || network != "" || os.Getenv("SANDBOX_KATA_FC") != "true" {
 		return shared
@@ -27,11 +31,11 @@ func leaseClass(volume, network string) string {
 }
 
 // resolvedLeaseClass returns the microVM class pinned for a specific sandbox
-// lease: canonical kvm when the lease selected it, otherwise the deployment's
-// resolved leaseClass for its volume and network contract.
+// lease: native hanzo-vm (or backward-compatible kvm alias) when the lease
+// selected it, otherwise the deployment's legacy fallback leaseClass.
 func resolvedLeaseClass(m Sandbox) string {
-	if m.Runtime == kvmClass {
-		return kvmClass
+	if isNativeVM(m.Runtime) {
+		return m.Runtime
 	}
 	return leaseClass(m.Volume, m.Network)
 }
@@ -42,8 +46,8 @@ func requestedClass(volume, network, want string) (string, error) {
 	if want == "" || want == required {
 		return required, nil
 	}
-	if want == kvmClass {
-		return kvmClass, nil
+	if isNativeVM(want) {
+		return want, nil
 	}
 	if want == preferred && volume != "" {
 		return "", fmt.Errorf("runtime %q cannot mount project volume %q, use %s", want, volume, shared)
@@ -52,7 +56,12 @@ func requestedClass(volume, network, want string) (string, error) {
 }
 
 func leaseSelector(required string) map[string]any {
-	selector := map[string]any{"kubernetes.io/os": "linux", "hanzo.ai/" + required: "true"}
+	labelKey := "hanzo.ai/" + required
+	if required == hanzoVMClass {
+		// Native hanzo-vm schedules onto KVM-qualified nodes carrying hanzo.ai/kvm=true.
+		labelKey = "hanzo.ai/kvm"
+	}
+	selector := map[string]any{"kubernetes.io/os": "linux", labelKey: "true"}
 	if required == preferred {
 		// Even scratch jobs need bounded writable emptyDir with fsGroup 1000.
 		// Gate FC nodes on that conformance check before scheduling any work.

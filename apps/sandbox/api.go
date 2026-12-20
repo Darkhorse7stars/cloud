@@ -224,8 +224,8 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 			if classErr != nil {
 				return Sandbox{}, zip.ErrBadRequest(classErr.Error())
 			}
-			if spec.Runtime == "" && m.Runtime == kvmClass {
-				required = kvmClass
+			if spec.Runtime == "" && isNativeVM(m.Runtime) {
+				required = m.Runtime
 			}
 			if m.Runtime != required {
 				return Sandbox{}, zip.Errorf(http.StatusConflict, "sandbox uses an obsolete runtime, end it and request a new lease")
@@ -371,10 +371,10 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 	if boundary == preferred && !rt.installed(ctx, boundary) {
 		return Sandbox{}, zip.Errorf(http.StatusServiceUnavailable, "scratch runtime requires kata-fc with certified emptyDir support")
 	}
-	if boundary == kvmClass && !rt.installed(ctx, boundary) {
-		return Sandbox{}, zip.Errorf(http.StatusServiceUnavailable, "kvm runtime requires RuntimeClass kvm with handler kvm and nodeSelector hanzo.ai/kvm=true")
+	if isNativeVM(boundary) && !rt.installed(ctx, boundary) {
+		return Sandbox{}, zip.Errorf(http.StatusServiceUnavailable, "%s runtime requires reachable hanzo-vm ZAP daemon or RuntimeClass %s with nodeSelector hanzo.ai/kvm=true", boundary, boundary)
 	}
-	if cluster != "" && boundary != preferred && boundary != kvmClass && !rt.installed(ctx, boundary) {
+	if cluster != "" && boundary != preferred && !isNativeVM(boundary) && !rt.installed(ctx, boundary) {
 		return Sandbox{}, zip.Errorf(http.StatusBadRequest, "cluster %q needs runtime class %q with a matching handler", cluster, boundary)
 	}
 

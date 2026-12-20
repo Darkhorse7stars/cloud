@@ -149,7 +149,7 @@ func parkFor(s *Service, ctx context.Context, store *Store, m Sandbox, why strin
 		// and bills no compute, so writing it over a pod still running would hand
 		// out that pod for a day, unbilled — the row stays as it was, billed and
 		// reaped as it was, and the caller is told.
-		if serr := s.State.rt.stop(ctx, was); serr != nil {
+		if serr := s.State.rt.parkVM(ctx, was); serr != nil {
 			return false, zip.Errorf(http.StatusBadGateway, "park sandbox %s: its pod did not stop: %v", m.ID, serr)
 		}
 		// From running or pending and nothing else: a lease that ended while this
@@ -297,7 +297,12 @@ func unpark(s *Service, ctx context.Context, st *Store, m Sandbox, payer account
 		return Sandbox{}, zip.Errorf(http.StatusInternalServerError, "id: %v", err)
 	}
 	now := time.Now().Unix()
-	m.Pod, m.Status, m.Payer = podName(pod), statusPending, admitted.payer.Subject()
+	nextPod := podName(pod)
+	if was.Runtime == hanzoVMClass && s.State.rt != nil && s.State.rt.vm != nil && was.Pod != "" {
+		// Native hanzo-vm preserves the microVM identity across RAM-preserving pause/restore.
+		nextPod = was.Pod
+	}
+	m.Pod, m.Status, m.Payer = nextPod, statusPending, admitted.payer.Subject()
 	m.CreatedAt, m.LastUsedAt, m.ExpiresAt = now, now, now+int64(ttl)
 	if ok, err := st.Shift(ctx, m, statusParked); err != nil {
 		return Sandbox{}, zip.Errorf(http.StatusInternalServerError, "resume sandbox: %v", err)
@@ -308,7 +313,7 @@ func unpark(s *Service, ctx context.Context, st *Store, m Sandbox, payer account
 		s.Log.Warn("the resumed sandbox's runtime clock was not moved over its park", "sandbox", m.ID, "err", err)
 	}
 	m.MeteredAt = now
-	if serr := s.State.rt.start(ctx, m, cr); serr != nil {
+	if serr := s.State.rt.resumeVM(ctx, m, cr); serr != nil {
 		// The pod is the cost and it is released; the row is the evidence and it
 		// goes back to parked as it was, so the caller can try again rather than
 		// losing the volume.

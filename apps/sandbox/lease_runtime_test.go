@@ -11,14 +11,14 @@ func TestLeaseClassPolicy(t *testing.T) {
 		{"", "zt", "kata-clh"},
 		{"project", "zt", "kata-clh"},
 	} {
-		for _, ask := range []string{"", "kata-fc", "kata-clh", "kvm", "visor", "runc", "gvisor", "kata-qemu", "KATA-FC", "unknown"} {
+		for _, ask := range []string{"", "kata-fc", "kata-clh", "hanzo-vm", "kvm", "visor", "runc", "gvisor", "kata-qemu", "KATA-FC", "unknown"} {
 			got, err := requestedClass(c.volume, c.network, ask)
 			if ask == "" || ask == c.class {
 				if got != c.class || err != nil {
 					t.Errorf("%+v %q returned %q %v", c, ask, got, err)
 				}
-			} else if ask == kvmClass {
-				if got != kvmClass || err != nil {
+			} else if isNativeVM(ask) {
+				if got != ask || err != nil {
 					t.Errorf("%+v %q returned %q %v", c, ask, got, err)
 				}
 			} else if got != "" || err == nil {

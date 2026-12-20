@@ -9,4 +9,4 @@ package boundary
 // own table — the pinning test compares the two element by element, so this is
 // not a free choice. runc sits among them rather than last; it is the only one
 // that is not a boundary at all, and the table says so in its facts instead.
-var Names = []string{"gvisor", "kata-clh", "kata-fc", "kvm", "runc", "visor"}
+var Names = []string{"gvisor", "hanzo-vm", "kata-clh", "kata-fc", "kvm", "runc", "visor"}

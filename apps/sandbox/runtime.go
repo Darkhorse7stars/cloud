@@ -175,6 +175,7 @@ type runtime struct {
 	settle       time.Duration // how long settled waits for a pod that reads alive to read ended
 	dyn          dynamic.Interface
 	str          streamer
+	vm           *HanzoVMClient
 	bound        Bound
 	initErr      string
 
@@ -223,6 +224,7 @@ func newRuntime() *runtime {
 		pullTimeout:  coldPull,
 		execTimeout:  time.Duration(atoiOr(env.Or("SANDBOX_EXEC_TIMEOUT_SEC", ""), 14400)) * time.Second,
 		settle:       5 * time.Second,
+		vm:           probeHanzoVM(),
 	}
 	// THE NAMESPACE IS CHECKED BEFORE ANYTHING ELSE IS BUILT. A sandbox namespace
 	// whose name is a system namespace is not a misconfiguration to warn about — it
@@ -242,7 +244,9 @@ func newRuntime() *runtime {
 		cc := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 			clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{})
 		if cfg, cerr = cc.ClientConfig(); cerr != nil {
-			r.initErr = fmt.Sprintf("no in-cluster config and no kubeconfig: %v", cerr)
+			if r.vm == nil {
+				r.initErr = fmt.Sprintf("no in-cluster config and no kubeconfig: %v", cerr)
+			}
 			return r
 		}
 	}
@@ -261,8 +265,14 @@ func newRuntime() *runtime {
 }
 
 func (r *runtime) ready() error {
-	if r == nil || r.dyn == nil {
-		if r != nil && r.initErr != "" {
+	if r == nil {
+		return fmt.Errorf("kubernetes client not configured")
+	}
+	if r.vm != nil {
+		return nil
+	}
+	if r.dyn == nil {
+		if r.initErr != "" {
 			return fmt.Errorf("%s", r.initErr)
 		}
 		return fmt.Errorf("kubernetes client not configured")
@@ -465,6 +475,7 @@ var runtimes = map[string]struct{ kernel, shares bool }{
 	"runc":     {shares: true},
 	"gvisor":   {kernel: true, shares: true},
 	"visor":    {kernel: true, shares: true},
+	"hanzo-vm": {kernel: true, shares: true},
 	"kvm":      {kernel: true, shares: true},
 	"kata-clh": {kernel: true, shares: true},
 	"kata-fc":  {kernel: true},
@@ -484,16 +495,24 @@ func (r *runtime) runtimeFor(m Sandbox, want, _ string) (string, error) {
 	return requestedClass(m.Volume, m.Network, want)
 }
 
-// resolveRuntime chooses the microVM RuntimeClass for a new sandbox lease on
-// this cluster. When the caller leaves want empty and the cluster has the
-// canonical hanzo-vm RuntimeClass "kvm" installed (handler=kvm, nodeSelector
-// hanzo.ai/kvm=true), it automatically prefers "kvm" (which provides a dedicated
-// kernel and shared filesystem for both scratch and volume/ZT leases). On
-// clusters without RuntimeClass "kvm" installed yet, it falls back cleanly and
-// automatically to the deployment policy (kata-clh / kata-fc).
+// resolveRuntime chooses the microVM runtime for a new sandbox lease.
+// When the caller leaves want empty:
+//  1. Prefer native hanzo-vm automatically whenever the ZAP daemon (/run/hanzo/vm.sock
+//     or zt://vm) is reachable, or when RuntimeClass/hanzo-vm is installed.
+//  2. Otherwise honor backward-compatible RuntimeClass/kvm if installed.
+//  3. Fall back cleanly to the legacy cluster policy (kata-clh / kata-fc) with
+//     zero breakage on clusters where hanzo-vm is not yet deployed.
 func (r *runtime) resolveRuntime(ctx context.Context, m Sandbox, want string) (string, error) {
-	if strings.TrimSpace(want) == "" && r.installed(ctx, kvmClass) {
-		return kvmClass, nil
+	if strings.TrimSpace(want) == "" {
+		if r.vm != nil && r.vm.Ping(ctx) == nil {
+			return hanzoVMClass, nil
+		}
+		if r.installed(ctx, hanzoVMClass) {
+			return hanzoVMClass, nil
+		}
+		if r.installed(ctx, kvmClass) {
+			return kvmClass, nil
+		}
 	}
 	return r.runtimeFor(m, want, "")
 }
@@ -509,7 +528,13 @@ func Boundaries() []string { return sorted() }
 // A class name alone says nothing about the handler it selects. Use the
 // existing list permission and fail closed on missing or unreadable data.
 func (r *runtime) installed(ctx context.Context, name string) bool {
-	if r.dyn == nil || name == "" {
+	if name == "" {
+		return false
+	}
+	if name == hanzoVMClass && r.vm != nil && r.vm.Ping(ctx) == nil {
+		return true
+	}
+	if r.dyn == nil {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -532,8 +557,8 @@ func (r *runtime) installed(ctx context.Context, name string) bool {
 				value, _, err := unstructured.NestedString(rc.Object, "scheduling", "nodeSelector", "hanzo.ai/kata-fc-emptydir")
 				return err == nil && value == "true"
 			}
-			if name == kvmClass {
-				// Canonical kvm RuntimeClass must select KVM-qualified nodes.
+			if isNativeVM(name) {
+				// Native hanzo-vm / kvm RuntimeClass must select KVM-qualified nodes.
 				value, _, err := unstructured.NestedString(rc.Object, "scheduling", "nodeSelector", "hanzo.ai/kvm")
 				return err == nil && value == "true"
 			}
@@ -693,6 +718,9 @@ func (r *runtime) start(ctx context.Context, m Sandbox, cr cred) error {
 	r, err := r.on(ctx, m)
 	if err != nil {
 		return err
+	}
+	if m.Runtime == hanzoVMClass && r.vm != nil {
+		return r.vm.StartSandbox(ctx, m)
 	}
 	err = r.place(ctx, m, cr)
 	// THE DISK'S NODE WENT WHILE THE POD WAITED FOR IT. The pod never reached a
@@ -1350,6 +1378,32 @@ func podReason(obj *unstructured.Unstructured) string {
 	return "no reason reported"
 }
 
+// parkVM suspends a native hanzo-vm sandbox with RAM-preserving Pause + Checkpoint
+// when backed by the ZAP daemon, falling back to stop() on cluster pods.
+func (r *runtime) parkVM(ctx context.Context, m Sandbox) error {
+	r, err := r.on(ctx, m)
+	if err != nil {
+		return err
+	}
+	if m.Runtime == hanzoVMClass && r.vm != nil {
+		return r.vm.ParkSandbox(ctx, m)
+	}
+	return r.stop(ctx, m)
+}
+
+// resumeVM warm-restores a parked native hanzo-vm sandbox from its memory snapshot
+// (sub-50ms warm restore), falling back to start() on cluster pods.
+func (r *runtime) resumeVM(ctx context.Context, m Sandbox, cr cred) error {
+	r, err := r.on(ctx, m)
+	if err != nil {
+		return err
+	}
+	if m.Runtime == hanzoVMClass && r.vm != nil {
+		return r.vm.ResumeSandbox(ctx, m)
+	}
+	return r.start(ctx, m, cr)
+}
+
 // stop ends the lease. The pod is DELETED, never returned to anything: a pod
 // that ran submitted code is not handed to the next tenant, and there is no pool
 // for it to be handed back to.
@@ -1357,6 +1411,9 @@ func (r *runtime) stop(ctx context.Context, m Sandbox) error {
 	r, err := r.on(ctx, m)
 	if err != nil {
 		return err
+	}
+	if m.Runtime == hanzoVMClass && r.vm != nil {
+		return r.vm.StopSandbox(ctx, m)
 	}
 	// READ, CHECK, THEN DELETE — three steps where one used to do, and the two extra
 	// are the blast radius. The row says which pod this is; the OBJECT says whether
@@ -1395,6 +1452,9 @@ func (r *runtime) lost(ctx context.Context, m Sandbox) (string, bool) {
 	r, err := r.on(ctx, m)
 	if err != nil {
 		return "", false
+	}
+	if m.Runtime == hanzoVMClass && r.vm != nil {
+		return r.vm.LostSandbox(ctx, m)
 	}
 	obj, err := r.pods().Get(ctx, m.Pod, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
@@ -1504,6 +1564,10 @@ func (r *runtime) exec(ctx context.Context, m Sandbox, argv []string, stdin io.R
 	}
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
+
+	if m.Runtime == hanzoVMClass && r.vm != nil {
+		return r.vm.ExecSandbox(ctx, m, argv, stdin, say)
+	}
 
 	var out, errb capped
 	so, se := io.Writer(&out), io.Writer(&errb)

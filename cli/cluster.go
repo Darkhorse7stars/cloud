@@ -51,6 +51,7 @@ var handlers = map[string]struct {
 	"runc":     {"runc", "", ""},
 	"visor":    {"visor", "/usr/local/bin/visor", ""},
 	"gvisor":   {"runsc", "/usr/local/bin/runsc", ""},
+	"hanzo-vm": {"hanzo-vm", "/run/hanzo/vm.sock", ""},
 	"kvm":      {"kvm", "/usr/local/bin/containerd-shim-kvm-v2", ""},
 	"kata-fc":  {"kata-fc", "/usr/local/bin/containerd-shim-kata-fc-v2", "/opt/kata/bin/firecracker"},
 	"kata-clh": {"kata-clh", "/usr/local/bin/containerd-shim-kata-clh-v2", "/opt/kata/bin/cloud-hypervisor"},

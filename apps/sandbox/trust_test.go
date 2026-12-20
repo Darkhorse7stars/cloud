@@ -55,8 +55,8 @@ func TestOnlyMatchingKataClassCanBeLeased(t *testing.T) {
 						if err != nil || got != expected {
 							t.Fatalf("org=%q fleet=%q request=%q: got %q, %v", org, fleet, want, got, err)
 						}
-					} else if want == kvmClass {
-						if err != nil || got != kvmClass {
+					} else if isNativeVM(want) {
+						if err != nil || got != want {
 							t.Fatalf("org=%q fleet=%q request=%q: got %q, %v", org, fleet, want, got, err)
 						}
 					} else if err == nil || got != "" {
@@ -85,7 +85,7 @@ func TestNoOrgReachesTheNodesKernel(t *testing.T) {
 							if err != nil {
 								continue // refused, which is the other acceptable answer
 							}
-							if (got != leaseClass(vol, "") && got != kvmClass) || !runtimes[got].kernel {
+							if (got != leaseClass(vol, "") && !isNativeVM(got)) || !runtimes[got].kernel {
 								t.Fatalf("org=%q deploy=%q ask=%q vol=%q contained=%v answered %q, "+
 									"which is the node's own kernel", org, deploy, ask, vol, contained, got)
 							}
