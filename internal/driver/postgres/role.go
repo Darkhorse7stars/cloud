@@ -120,7 +120,9 @@ func roleBefore(schema, role, verifier string) []string {
 		`REVOKE ALL ON SCHEMA ` + s + ` FROM PUBLIC`,
 		`GRANT USAGE, CREATE ON SCHEMA ` + s + ` TO ` + r,
 		// A database from before PostgreSQL 15 lets every login create in public.
-		`REVOKE CREATE ON SCHEMA public FROM PUBLIC`,
+		// Check first so concurrent provisionRole calls across replicas do not contend
+		// on the single pg_namespace row for public (SQLSTATE XX000).
+		`DO $$ BEGIN IF has_schema_privilege('public', 'public', 'CREATE') THEN REVOKE CREATE ON SCHEMA public FROM PUBLIC; END IF; END $$`,
 	}
 }
 
@@ -217,7 +219,25 @@ func (s *server) administrator() (*sql.DB, error) {
 
 // provisionRole makes the login of the store in schema, once per process. It is refused,
 // and the store with it, when the login that results is anything but a plain one.
+// Concurrent catalog DDL across replicas can transiently raise SQLSTATE XX000
+// ("tuple concurrently updated"); retry briefly so multi-replica rollouts never flake.
 func (s *server) provisionRole(ctx context.Context, schema string) error {
+	var err error
+	for attempt := 0; attempt < 5; attempt++ {
+		err = s.provisionRoleOnce(ctx, schema)
+		if err == nil || !strings.Contains(err.Error(), "tuple concurrently updated") {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(40*(attempt+1)) * time.Millisecond):
+		}
+	}
+	return err
+}
+
+func (s *server) provisionRoleOnce(ctx context.Context, schema string) error {
 	r := &s.roles
 	if _, ok := r.ready.Load(schema); ok {
 		return nil

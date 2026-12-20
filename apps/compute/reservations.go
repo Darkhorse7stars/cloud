@@ -910,7 +910,7 @@ func planeReservationCheck(ctx context.Context, in *client.FleetReservationCheck
 	if err != nil {
 		return nil, err
 	}
-	err = st.checkJobAdmission(ctx, target, strings.TrimSpace(in.ReservationID),
+	err = st.checkJobAdmission(cloud.AsSystem(ctx, "background"), target, strings.TrimSpace(in.ReservationID),
 		strings.TrimSpace(in.CallerUser), in.IsSuper, in.WhenIdleOnly, time.Now().UTC())
 	if err == nil {
 		return &client.FleetReservationCheckOut{Reserved: false}, nil
