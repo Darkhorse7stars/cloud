@@ -1,0 +1,2030 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Hanzo Cloud API",
+    "description": "Package zoo serves the canonical /v1/zoo/* unified API for the Model Zoo, Training Data, Research Runs, Open Network Social Commons, Shared Memory Banks, Federated Learning (ZIP-0410 / ZIP-0423), and live On-Chain AI Work (Zoo L1 200200, Hanzo L1 36963, and Quasar consensus).",
+    "version": "v1"
+  },
+  "servers": [
+    {
+      "url": "https://api.hanzo.ai"
+    }
+  ],
+  "security": [
+    {
+      "bearer": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "zoo"
+    }
+  ],
+  "paths": {
+    "/v1/zoo/chain": {
+      "get": {
+        "operationId": "get_zoo_chain",
+        "summary": "Returns live on-chain Zoo/Hanzo L1 and Quasar consensus state (15s TTL cached, graceful degradation on timeout), PoAI anchor receipts, and ZIP links.",
+        "description": "Returns live on-chain Zoo/Hanzo L1 and Quasar consensus state (15s TTL\ncached, graceful degradation on timeout), PoAI anchor receipts, and ZIP links.",
+        "tags": [
+          "zoo"
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/zoo.ChainOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/zoo/commons": {
+      "get": {
+        "operationId": "get_zoo_commons",
+        "summary": "Returns the unified zoo.network Open Network Social Commons feed across all shareable AI artifact kinds (weight, hmem, agent, dataset, policy, system, study).",
+        "description": "Returns the unified zoo.network Open Network Social Commons feed\nacross all shareable AI artifact kinds (weight, hmem, agent, dataset, policy,\nsystem, study).",
+        "tags": [
+          "zoo"
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "compatible_model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "org",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_private",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/zoo.CommonsOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/zoo/commons/{id}": {
+      "get": {
+        "operationId": "get_zoo_commons_by_id",
+        "summary": "Returns one Open Network Social Commons artifact by ID.",
+        "description": "Returns one Open Network Social Commons artifact by ID.",
+        "tags": [
+          "zoo"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "org",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_private",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/zoo.CommonsArtifact"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/zoo/datasets": {
+      "get": {
+        "operationId": "get_zoo_datasets",
+        "summary": "Indexes training \u0026 evaluation datasets referenced across visible research studies, benchmarks, runs, and artifacts.",
+        "description": "Indexes training \u0026 evaluation datasets referenced across visible\nresearch studies, benchmarks, runs, and artifacts.",
+        "tags": [
+          "zoo"
+        ],
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "org",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_private",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/zoo.DatasetsOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/zoo/federated": {
+      "get": {
+        "operationId": "get_zoo_federated",
+        "summary": "Returns open network federated training \u0026 DSO status (ZIP-0410 / ZIP-0423), honestly distinguishing spec_and_reference from live_rounds.",
+        "description": "Returns open network federated training \u0026 DSO status (ZIP-0410 /\nZIP-0423), honestly distinguishing spec_and_reference from live_rounds.",
+        "tags": [
+          "zoo"
+        ],
+        "parameters": [
+          {
+            "name": "org",
+            "in": "query",
+            "required": false,
+            "description": "Org optionally selects the target organization (defaults to the public org\n\"hanzo\" for public reads, or the caller's acting org when authenticated).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_private",
+            "in": "query",
+            "required": false,
+            "description": "IncludePrivate requests private lab runs, studies, datasets, and org/personal\nmemory banks. Refused 403 unless the caller is a SuperAdmin (owner==\"admin\")\nor authenticated into the target organization.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/zoo.FederatedOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/zoo/health": {
+      "get": {
+        "operationId": "get_zoo_health",
+        "summary": "Reports liveness of /v1/zoo and live readiness of its composed upstream sources (research, models, and chain).",
+        "description": "Reports liveness of /v1/zoo and live readiness of its composed\nupstream sources (research, models, and chain).",
+        "tags": [
+          "zoo"
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/zoo.HealthOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/zoo/memory-banks": {
+      "get": {
+        "operationId": "get_zoo_memory-banks",
+        "summary": "Returns cross-model Shared Memory Banks mountable across compatible Zoo models and monetizable on zoo.network.",
+        "description": "Returns cross-model Shared Memory Banks mountable across\ncompatible Zoo models and monetizable on zoo.network.",
+        "tags": [
+          "zoo"
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "compatible_model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "org",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_private",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/zoo.MemoryBanksOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/zoo/memory-banks/{id}": {
+      "get": {
+        "operationId": "get_zoo_memory-banks_by_id",
+        "summary": "Returns one Shared Memory Bank by ID, enforcing scope visibility.",
+        "description": "Returns one Shared Memory Bank by ID, enforcing scope visibility.",
+        "tags": [
+          "zoo"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "org",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_private",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/zoo.MemoryBank"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/zoo/models": {
+      "get": {
+        "operationId": "get_zoo_models",
+        "summary": "Returns every model in the Model Zoo with real benchmark scores, strictly measured 0..100 radar axes (null when unmeasured), telemetry, and compatible shared memory banks.",
+        "description": "Returns every model in the Model Zoo with real benchmark scores,\nstrictly measured 0..100 radar axes (null when unmeasured), telemetry, and\ncompatible shared memory banks.",
+        "tags": [
+          "zoo"
+        ],
+        "parameters": [
+          {
+            "name": "family",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "org",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_private",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/zoo.ModelsOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/zoo/models/{id}": {
+      "get": {
+        "operationId": "get_zoo_models_by_id",
+        "summary": "Returns one Zoo model by ID, including radar axes, benchmarks, telemetry, recent runs, and compatible shared memory bank references.",
+        "description": "Returns one Zoo model by ID, including radar axes, benchmarks,\ntelemetry, recent runs, and compatible shared memory bank references.",
+        "tags": [
+          "zoo"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "org",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_private",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/zoo.ModelDetailOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/zoo/overview": {
+      "get": {
+        "operationId": "get_zoo_overview",
+        "summary": "Returns the aggregated Zoo summary across models, studies, runs, datasets, verified discoveries, Satori milestones, federated DSO status, shared memory banks / social commons, and live chain state.",
+        "description": "Returns the aggregated Zoo summary across models, studies, runs,\ndatasets, verified discoveries, Satori milestones, federated DSO status,\nshared memory banks / social commons, and live chain state.",
+        "tags": [
+          "zoo"
+        ],
+        "parameters": [
+          {
+            "name": "org",
+            "in": "query",
+            "required": false,
+            "description": "Org optionally selects the target organization (defaults to the public org\n\"hanzo\" for public reads, or the caller's acting org when authenticated).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_private",
+            "in": "query",
+            "required": false,
+            "description": "IncludePrivate requests private lab runs, studies, datasets, and org/personal\nmemory banks. Refused 403 unless the caller is a SuperAdmin (owner==\"admin\")\nor authenticated into the target organization.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/zoo.OverviewOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/zoo/runs": {
+      "get": {
+        "operationId": "get_zoo_runs",
+        "summary": "Provides a filterable, cursor-paginated explorer across all visible training, evolution, inference, systems, memory, federated, and benchmark runs.",
+        "description": "Provides a filterable, cursor-paginated explorer across all visible\ntraining, evolution, inference, systems, memory, federated, and benchmark runs.",
+        "tags": [
+          "zoo"
+        ],
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "study",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "benchmark",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scientist",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "org",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_private",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/zoo.RunsOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "problem-details": {
+        "description": "An RFC 9457 problem document.",
+        "properties": {
+          "code": {
+            "description": "A stable token a client can branch on, when the refusal names one.",
+            "type": "string"
+          },
+          "detail": {
+            "description": "What was refused, for a person to read.",
+            "type": "string"
+          },
+          "status": {
+            "description": "The HTTP status.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "title": {
+            "description": "The status's reason phrase.",
+            "type": "string"
+          },
+          "type": {
+            "description": "about:blank",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "status",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "zoo.AggregationStatus": {
+        "properties": {
+          "algorithm": {
+            "type": "string"
+          },
+          "pending_receipts": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "rejected_receipts": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "verified_receipts": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.BenchmarkScore": {
+        "properties": {
+          "completion": {
+            "type": "string"
+          },
+          "delta_pp": {
+            "format": "double",
+            "type": "number"
+          },
+          "measured_at": {
+            "type": "string"
+          },
+          "metric": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "score": {
+            "format": "double",
+            "type": "number"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "verified": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.ChainNetworkState": {
+        "properties": {
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "brand": {
+            "type": "string"
+          },
+          "chain_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "committee_size": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "genesis_hash": {
+            "type": "string"
+          },
+          "has_quorum": {
+            "type": "boolean"
+          },
+          "height": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "key": {
+            "type": "string"
+          },
+          "network": {
+            "type": "string"
+          },
+          "network_id": {
+            "format": "uint32",
+            "type": "integer"
+          },
+          "peers_connected": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "peers_expected": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "quorum": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.ChainOut": {
+        "properties": {
+          "cached": {
+            "type": "boolean"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "fetched_at": {
+            "type": "string"
+          },
+          "governance": {
+            "$ref": "#/components/schemas/zoo.GovernanceLinks"
+          },
+          "hanzo_mainnet": {
+            "$ref": "#/components/schemas/zoo.ChainNetworkState"
+          },
+          "poai_anchors": {
+            "items": {
+              "$ref": "#/components/schemas/zoo.PoAIAnchor"
+            },
+            "type": "array"
+          },
+          "qchain": {
+            "$ref": "#/components/schemas/zoo.QChainState"
+          },
+          "quasar": {
+            "$ref": "#/components/schemas/zoo.QuasarState"
+          },
+          "status": {
+            "type": "string"
+          },
+          "zoo_mainnet": {
+            "$ref": "#/components/schemas/zoo.ChainNetworkState"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.ChainOverview": {
+        "properties": {
+          "hanzo_chain_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "hanzo_has_quorum": {
+            "type": "boolean"
+          },
+          "hanzo_height": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "qchain_height": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "quasar_has_quorum": {
+            "type": "boolean"
+          },
+          "state_root": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "zoo_chain_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "zoo_has_quorum": {
+            "type": "boolean"
+          },
+          "zoo_height": {
+            "format": "uint64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.CommonsArtifact": {
+        "properties": {
+          "artifact_sha256": {
+            "type": "string"
+          },
+          "compatible_models": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "creator": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "entry_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "linked_studies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "monetization": {
+            "$ref": "#/components/schemas/zoo.MonetizationSpec"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parent_sha256": {
+            "type": "string"
+          },
+          "privacy_guarantee": {
+            "type": "string"
+          },
+          "schema_version": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "sub_kind": {
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "verification_status": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.CommonsOut": {
+        "properties": {
+          "by_kind": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/zoo.CommonsArtifact"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.DatasetSplit": {
+        "properties": {
+          "definition": {
+            "type": "string"
+          },
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.DatasetsOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/zoo.ZooDataset"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.FederatedOut": {
+        "properties": {
+          "aggregation": {
+            "$ref": "#/components/schemas/zoo.AggregationStatus"
+          },
+          "governance_url": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "rounds": {
+            "items": {
+              "$ref": "#/components/schemas/zoo.FederatedRound"
+            },
+            "type": "array"
+          },
+          "specifications": {
+            "items": {
+              "$ref": "#/components/schemas/zoo.ZIPSpec"
+            },
+            "type": "array"
+          },
+          "total_rounds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.FederatedOverview": {
+        "properties": {
+          "governance_url": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "recorded_rounds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "specs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.FederatedRound": {
+        "properties": {
+          "artifact_hash": {
+            "type": "string"
+          },
+          "benchmark": {
+            "type": "string"
+          },
+          "completion": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "metric": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "score": {
+            "format": "double",
+            "type": "number"
+          },
+          "study": {
+            "type": "string"
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "when": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.GovernanceLinks": {
+        "properties": {
+          "key_zips": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "network_url": {
+            "type": "string"
+          },
+          "zips_url": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.HealthOut": {
+        "properties": {
+          "ok": {
+            "description": "OK is true whenever the embedded /v1/zoo plugin is mounted and serving.",
+            "type": "boolean"
+          },
+          "subsystem": {
+            "description": "Subsystem names the subsystem (\"zoo\").",
+            "type": "string"
+          },
+          "upstreams": {
+            "$ref": "#/components/schemas/zoo.HealthUpstreams",
+            "description": "Upstreams summarizes live readiness of composed sources."
+          }
+        },
+        "type": "object"
+      },
+      "zoo.HealthUpstreams": {
+        "properties": {
+          "chain": {
+            "$ref": "#/components/schemas/zoo.UpstreamStatus"
+          },
+          "models": {
+            "$ref": "#/components/schemas/zoo.UpstreamStatus"
+          },
+          "research": {
+            "$ref": "#/components/schemas/zoo.UpstreamStatus"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.MemoryBank": {
+        "properties": {
+          "artifact_sha256": {
+            "type": "string"
+          },
+          "compatible_models": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": {
+            "type": "string"
+          },
+          "entry_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "linked_studies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "monetization": {
+            "$ref": "#/components/schemas/zoo.MonetizationSpec"
+          },
+          "name": {
+            "type": "string"
+          },
+          "privacy_guarantee": {
+            "type": "string"
+          },
+          "schema_version": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "verified": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.MemoryBankOverview": {
+        "properties": {
+          "commons_endpoint": {
+            "type": "string"
+          },
+          "commons_public": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "commons_total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "marketplace_url": {
+            "type": "string"
+          },
+          "public_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.MemoryBankRef": {
+        "properties": {
+          "endpoint": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "schema_version": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "verified": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.MemoryBanksOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/zoo.MemoryBank"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.ModelDetailOut": {
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/zoo.ZooModel"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.ModelFamilySummary": {
+        "properties": {
+          "by_family": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.ModelPricing": {
+        "properties": {
+          "completion_per_1m_usd": {
+            "format": "double",
+            "type": "number"
+          },
+          "free": {
+            "type": "boolean"
+          },
+          "prompt_per_1m_usd": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.ModelRadar": {
+        "properties": {
+          "coding": {
+            "format": "double",
+            "type": "number"
+          },
+          "continual_learning": {
+            "format": "double",
+            "type": "number"
+          },
+          "efficiency": {
+            "format": "double",
+            "type": "number"
+          },
+          "math": {
+            "format": "double",
+            "type": "number"
+          },
+          "safety": {
+            "format": "double",
+            "type": "number"
+          },
+          "science": {
+            "format": "double",
+            "type": "number"
+          },
+          "speed": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.ModelTelemetry": {
+        "properties": {
+          "kv_cache_gb": {
+            "format": "double",
+            "type": "number"
+          },
+          "rss_gb": {
+            "format": "double",
+            "type": "number"
+          },
+          "tok_per_sec": {
+            "format": "double",
+            "type": "number"
+          },
+          "ttft_ms": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.ModelsOut": {
+        "properties": {
+          "by_family": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/zoo.ZooModel"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.MonetizationSpec": {
+        "properties": {
+          "asset": {
+            "type": "string"
+          },
+          "chain_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "creator_share_bps": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "marketplace_url": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "network": {
+            "type": "string"
+          },
+          "on_chain_anchor": {
+            "type": "string"
+          },
+          "protocol_share_bps": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "settlement_status": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.OverviewOut": {
+        "properties": {
+          "chain": {
+            "$ref": "#/components/schemas/zoo.ChainOverview"
+          },
+          "confirmed_improvements": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "datasets_total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "falsifications": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "federated": {
+            "$ref": "#/components/schemas/zoo.FederatedOverview"
+          },
+          "memory_banks": {
+            "$ref": "#/components/schemas/zoo.MemoryBankOverview"
+          },
+          "models": {
+            "$ref": "#/components/schemas/zoo.ModelFamilySummary"
+          },
+          "runs_total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "satori_milestones": {
+            "items": {
+              "$ref": "#/components/schemas/zoo.SatoriMilestone"
+            },
+            "type": "array"
+          },
+          "scientific_credit": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "studies_total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.PoAIAnchor": {
+        "properties": {
+          "anchor_status": {
+            "type": "string"
+          },
+          "artifact_sha256": {
+            "type": "string"
+          },
+          "chain_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "recorded_at": {
+            "type": "string"
+          },
+          "study": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.QChainState": {
+        "properties": {
+          "epoch": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "epoch_commitment_root": {
+            "type": "string"
+          },
+          "height": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "tip_hash": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.QuasarServiceLease": {
+        "properties": {
+          "epoch": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "owner_id": {
+            "type": "string"
+          },
+          "service": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.QuasarState": {
+        "properties": {
+          "committee_members_alive": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "has_quorum": {
+            "type": "boolean"
+          },
+          "head_hash": {
+            "type": "string"
+          },
+          "height": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "kv": {
+            "$ref": "#/components/schemas/zoo.QuasarServiceLease"
+          },
+          "public_state_hash": {
+            "type": "string"
+          },
+          "quorum_term": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "quorum_threshold": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "sql": {
+            "$ref": "#/components/schemas/zoo.QuasarServiceLease"
+          },
+          "state_root": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.RunRef": {
+        "properties": {
+          "benchmark": {
+            "type": "string"
+          },
+          "completion": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "study": {
+            "type": "string"
+          },
+          "when": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.RunsOut": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/zoo.ZooRun"
+            },
+            "type": "array"
+          },
+          "next_cursor": {
+            "type": "string"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.SatoriMilestone": {
+        "properties": {
+          "evidence_runs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "study_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.UpstreamStatus": {
+        "properties": {
+          "detail": {
+            "description": "Detail gives a concise diagnostic when degraded or unavailable.",
+            "type": "string"
+          },
+          "latency_ms": {
+            "description": "LatencyMS is the last probe duration in milliseconds when measured.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "description": "Status is ready, degraded, or unavailable.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.ZIPSpec": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.ZooDataset": {
+        "properties": {
+          "artifact_sha256s": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "decontamination_status": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "item_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "license": {
+            "type": "string"
+          },
+          "linked_runs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "linked_studies": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "splits": {
+            "items": {
+              "$ref": "#/components/schemas/zoo.DatasetSplit"
+            },
+            "type": "array"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.ZooMeasure": {
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "hi": {
+            "format": "double",
+            "type": "number"
+          },
+          "lo": {
+            "format": "double",
+            "type": "number"
+          },
+          "metric": {
+            "type": "string"
+          },
+          "n": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "of": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "value": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.ZooModel": {
+        "properties": {
+          "architecture": {
+            "type": "string"
+          },
+          "benchmarks": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/zoo.BenchmarkScore"
+            },
+            "type": "object"
+          },
+          "context_length": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "family": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pricing": {
+            "$ref": "#/components/schemas/zoo.ModelPricing"
+          },
+          "radar": {
+            "$ref": "#/components/schemas/zoo.ModelRadar"
+          },
+          "recent_runs": {
+            "items": {
+              "$ref": "#/components/schemas/zoo.RunRef"
+            },
+            "type": "array"
+          },
+          "shared_memory_banks": {
+            "items": {
+              "$ref": "#/components/schemas/zoo.MemoryBankRef"
+            },
+            "type": "array"
+          },
+          "status": {
+            "type": "string"
+          },
+          "telemetry": {
+            "$ref": "#/components/schemas/zoo.ModelTelemetry"
+          },
+          "tier": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "zoo.ZooRun": {
+        "properties": {
+          "baseline": {
+            "type": "boolean"
+          },
+          "benchmark": {
+            "type": "string"
+          },
+          "completion": {
+            "type": "string"
+          },
+          "dataset_digest": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "ended": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "measures": {
+            "items": {
+              "$ref": "#/components/schemas/zoo.ZooMeasure"
+            },
+            "type": "array"
+          },
+          "model": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "scientist": {
+            "type": "string"
+          },
+          "split": {
+            "type": "string"
+          },
+          "study": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string"
+          },
+          "when": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The caller's credential, sent as `Authorization: Bearer \u003ctoken\u003e`. It is either an access token minted by Hanzo IAM or an API key (pk-/sk-). X-Authorization, and HTTP Basic carrying the token as the password, are accepted spellings of the same header for clients that cannot set Authorization; a browser presents the session cookie instead. Every operation requires it unless it says `security: []`."
+      }
+    }
+  }
+}

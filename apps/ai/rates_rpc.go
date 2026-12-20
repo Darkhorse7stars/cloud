@@ -16,6 +16,7 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
@@ -26,11 +27,32 @@ import (
 	"zap-proto.io/zip"
 )
 
-// exposeRates publishes the prices on the internal plane. Use calls it.
+// exposeRates publishes the prices and public model catalog on the internal plane. Use calls it.
 func exposeRates() {
 	cloud.Plane().Post("/ai/rates", planeRates,
 		zip.WithOperationID(client.AIRates),
 		zip.WithSummary("What each Enso model costs: one fixed price a model"))
+	cloud.Plane().Post("/ai/catalog", planeCatalog,
+		zip.WithOperationID(client.AICatalog),
+		zip.WithSummary("The visible public model catalog as GET /v1/models lists it"))
+}
+
+// planeCatalog returns the visible public model catalog rows as JSON, excluding
+// hidden routes and upstream credentials.
+func planeCatalog(_ context.Context, _ *client.AICatalogIn) (*client.AICatalogOut, error) {
+	mc := aictl.GetModelConfig()
+	if mc == nil {
+		return &client.AICatalogOut{Models: json.RawMessage("[]")}, nil
+	}
+	models := mc.ListModels()
+	if len(models) == 0 {
+		return &client.AICatalogOut{Models: json.RawMessage("[]")}, nil
+	}
+	raw, err := json.Marshal(models)
+	if err != nil {
+		return &client.AICatalogOut{Models: json.RawMessage("[]")}, nil
+	}
+	return &client.AICatalogOut{Models: json.RawMessage(raw)}, nil
 }
 
 // Answers each Enso tier's one price, dollars a million tokens by class, and the

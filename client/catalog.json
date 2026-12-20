@@ -1903,7 +1903,11 @@
   },
   {
    "id": "cancelFleetJob",
-   "doc": "Cancels a queued or running render in the caller's org. The engine\ncancel is org-scoped, so a tenant can only ever cancel its OWN job: a job in\nanother tenant's shard is 404, exactly like one that never existed. An\nalready-finished job is 409."
+   "doc": "Cancels a queued or running job in the caller's org, through the\nworkflow app, which lets a caller cancel what they sent, what is on a machine they\nown, and, for an org admin, anything on the org's queues. A job that is another\nperson's is 404, exactly like one in another tenant's shard or one that never\nexisted. An already-finished job is 409."
+  },
+  {
+   "id": "createFleetReservation",
+   "doc": "Atomically acquires a timeboxed reservation across 1 to 16\nfleet machines in the caller's org, each named by its device id. The caller must own\neach machine, or be an admin of the org for a machine of the org's fleet; a machine\nof another person is refused 403 and an id the org does not hold 400.\n\nTargets are sorted canonically before lock acquisition inside a\nsingle serialized transaction, so contending multi-node requests (the same ids in\neither order) never deadlock: one receives 201 Created and the other receives\n409 Conflict carrying blocking_reservation_ids, conflicting_targets,\nearliest_available_at, and retry_after_seconds. Expired leases auto-evict on access."
   },
   {
    "id": "createKubernetesCluster",
@@ -1912,6 +1916,10 @@
   {
    "id": "createNodePool",
    "doc": "Adds a node pool to one of the caller org's clusters and answers 201\nwith the created pool. Only the CreateNodePoolSpec fields are forwarded;\nowner/provider/clusterId ride in the query exactly as Visor expects them."
+  },
+  {
+   "id": "deleteFleetReservation",
+   "doc": "Immediately releases an active fleet machine reservation.\n\nOnly the authenticated holder who acquired the reservation or a platform SuperAdmin\nmay release it; other callers receive 403 Forbidden. Releasing an already-released\nor expired reservation is idempotent."
   },
   {
    "id": "deleteKubernetesCluster",
@@ -1975,6 +1983,11 @@
    "read": true
   },
   {
+   "id": "listFleetReservations",
+   "doc": "Returns the caller org's active fleet machine reservations\n(or full history when include_expired=true) alongside computed per-target\navailability and next_free_at timestamps.",
+   "read": true
+  },
+  {
    "id": "listFleetSamples",
    "doc": "Returns the caller org's utilization series, oldest first.\n\nA rejected narrower is a 400 carrying its own reason (the vocabulary is ours and\nsafe to echo); a warehouse failure is logged and answered 503 \"unavailable\",\nbecause a chart that silently reads \"no load\" when the truth is \"we cannot tell\"\nis worse than one that says so. An ABSENT warehouse is different again: it returns\nan empty series, which renders honestly as \"no samples yet\".",
    "read": true
@@ -2024,7 +2037,7 @@
   },
   {
    "id": "submitFleetJob",
-   "doc": "Enqueues a job onto the caller org's `gpu-jobs` fleet queue —\ntargeting a specific linked node (`gpu: \"dgx\"` → queue `gpu:dgx`) or broadcasting\non `gpu-jobs` when `gpu` is omitted. `type` defaults to `research.bench` when\nomitted. Idempotent on `id`: re-submitting an existing job id returns that job\nwithout duplicating or resetting an active claim."
+   "doc": "Enqueues a job onto the caller org's `gpu-jobs` fleet queue —\ntargeting a specific linked machine (`gpu: \"dev_…\"` → queue `gpu:dev_…`) or broadcasting\non `gpu-jobs` when `gpu` is omitted. `type` defaults to `research.bench` when\nomitted. Idempotent on `id`: re-submitting an existing job id returns that job\nwithout duplicating or resetting an active claim."
   },
   {
    "id": "unbindMachineAgent",
@@ -2450,6 +2463,10 @@
   {
    "id": "patch_devices_accounts_by_id_share",
    "doc": "Updates the opt-in sharing scope (`private`, `devices`, `team`, or\n`org`) of one of the signed-in person's own KMS-sealed API key accounts. Strictly\nowner-only: another person's account answers 404. Never exposes key values. Audited."
+  },
+  {
+   "id": "patch_devices_by_id_jobs",
+   "doc": "Turns on or off teammates' jobs running on one of the signed-in person's\nown active devices. It is the one switch for that: a job a teammate sent runs on a\nperson's machine only when its owner turned this on, and sharing a model or a scope\ndoes not. Off at link. Owner-only (another person's device answers 404), refused for\nthe org's fleet, whose devices the org owns, and audited."
   },
   {
    "id": "patch_devices_by_id_share",
@@ -2928,8 +2945,28 @@
    "read": true
   },
   {
+   "id": "get_finance_close",
+   "doc": "Computes the live Agentic Month-End Close Readiness Checklist for a\nYYYY-MM period: Trial Balance proof, Balance Sheet equation proof, 5900 Uncategorized\nbalance and count, unreconciled bank transactions, open inbox documents, ledger\nanomalies, due active schedules, and current period-lock status.",
+   "read": true
+  },
+  {
+   "id": "get_finance_consolidated",
+   "doc": "Executes full ASC 810 multi-entity holding-company consolidation for\nthe caller's org over an optional (from, to] window: reads standalone P\u0026L and Balance\nSheet for the parent and every \u003e= 51%-owned subsidiary (explicitly excluding \u003c 51%\nminority affiliates into excludedEntities), automatically eliminates matching\nintercompany receivables/payables and revenue/expense tagged with party prefix\n\"intercompany:\" or \"ic:\", attributes Noncontrolling Interest (NCI) for every \u003c 100%\ncontrolled subsidiary, proves Assets == Liabilities + Equity and TotalDebit == TotalCredit,\nand emits a deterministic SHA-256 packageHash.",
+   "read": true
+  },
+  {
    "id": "get_finance_contribution",
    "doc": "Returns what one reference earned and cost in the caller's own books:\nrevenue, refunds, cloud cost and any other cost actually posted under it, summed in\nwhole cents from the vouchers already in the ledger, each component naming the\nvouchers it came from. It posts nothing. Shipping, payment fees, supplier cost and ad\nspend are not in it because the commerce ledger carries none; attribution is\n\"unknown\" because no consented attribution input exists. An unknown reference is 404.\nIt gives NO figure (409) when the ledger holds commerce vouchers that carry no reference\n(posted before references were kept; `incomplete_references`) and when the reference\nnames more than one act, such as a usage row and a payment row (`ambiguous_ref`).",
+   "read": true
+  },
+  {
+   "id": "get_finance_diligence",
+   "doc": "Assembles a single atomic Republic Reg CF financial diligence bundle\nover the caller's own ledger: Trial Balance, accrual P\u0026L, Balance Sheet, deterministic\nSaaS metrics, Asset/Liability/Equity registers, Month-End Close status \u0026 certificate,\nfull GL audit-trail count and SHA-256 digest, a deterministic packageHash, and\nstructured cross-checks tying ledger balances to /v1/captable, /v1/dataroom, and /v1/esign.",
+   "read": true
+  },
+  {
+   "id": "get_finance_entities",
+   "doc": "Returns every legal entity registered in the caller's holding-company\nhierarchy, including ownership percentage in basis points, ASC 810 consolidation\neligibility (parent or \u003e= 51% ownership), and accounting source tags.",
    "read": true
   },
   {
@@ -2973,6 +3010,11 @@
    "read": true
   },
   {
+   "id": "get_finance_schedules",
+   "doc": "Returns all automated accrual, prepaid amortization, depreciation, and\ndeferred-revenue schedules persisted for the caller's org.",
+   "read": true
+  },
+  {
    "id": "get_finance_transactions",
    "doc": "Returns the org's booked ledger as a single-line register, newest\nfirst: one row per voucher, with its date, description, vendor, category, source and\namount in exact cents. It is the double-entry ledger projected to the register a human\nreads, filterable by posting-time window, category and vendor. Strictly read-only — it\nrestates the books, it never moves them.",
    "read": true
@@ -2996,6 +3038,26 @@
    "doc": "Pulls every connected bank (Plaid/Teller) for the caller's org, maps each\nfetched transaction to a posting and books it idempotently, then advances that\nconnector's cursor so the next sync resumes where this one stopped. One connector's\noutage is skipped rather than failing the whole sync. It reports the batch: how many\ntransactions were seen, how many vouchers posted, how many inflows reconciled against\nthe processor clearing account, how many raised a question, how many were own-account\ntransfers, and how many were already-processed no-ops. It is READ-ONLY against the\nbank — it ingests, it never sends money."
   },
   {
+   "id": "post_finance_close",
+   "doc": "Executes the Agentic Month-End Close for a YYYY-MM period: optionally runs\nall due active schedules (`runSchedules: true`), verifies the Trial Balance and\nBalance Sheet accounting equation (always failing closed 409 if unbalanced, or 409\n`close_blocked` when `strict: true` and open blockers remain), locks the period in\nclosed_period, ships the ledger, and returns the deterministic SHA-256 Close Certificate."
+  },
+  {
+   "id": "post_finance_entities",
+   "doc": "Registers or updates a legal entity (parent holding company, subsidiary,\nor minority affiliate) in the caller's org registry for ASC 810 consolidation. Validates\nownershipBps in 0..10000 and role in parent|subsidiary|affiliate, computes consolidation\neligibility (role == \"parent\" || ownershipBps \u003e= 5100), and ships the ledger durably."
+  },
+  {
+   "id": "post_finance_entries",
+   "doc": "Posts a strictly balanced manual or AI/MCP double-entry journal voucher to\nthe caller's own ledger. It enforces at least two legs, valid chart-of-accounts numbers,\nnon-negative integer cents, exact Σdebit == Σcredit \u003e 0 (zero round-off plug), and\nrefuses 409 (`period_closed`) when effectiveAt falls on or before a locked closed\nperiod. Idempotent on (\"manual\", sourceId) and ships the ledger durably on write."
+  },
+  {
+   "id": "post_finance_import_gdrive",
+   "doc": "Fetches QuickBooks CSV exports, Google Sheets (exported as CSV), and\nBank CSV/OFX statements from the caller's connected Google Drive via\n`/v1/provider/google/drive/files` and `/v1/provider/google/drive/files/:id?includeContent=true`\nand routes each file idempotently into the QuickBooks or Bank importer. Returns 403\n(`google_not_connected`) with a connect hint (`POST /v1/provider/google/user/connect`)\nwhen the caller has not connected Google Drive."
+  },
+  {
+   "id": "post_finance_import_quickbooks",
+   "doc": "Imports QuickBooks Online financial exports into the caller's own\ndouble-entry ledger. Supports both QuickBooks CSV exports (General Ledger, Trial\nBalance, or Journal CSV with Date, Account, Split/Name, Memo/Description, Debit,\nCredit, or Amount columns) and structured JSON journal entries. QuickBooks account\nnames are auto-mapped onto Hanzo's fixed GAAP chart of accounts (falling back to 5900\nUncategorizedExpense for unknown accounts and 1000 Bank for single-sided CSV offsets),\nbalanced multi-line entries are grouped by Date+Reference, period locks are enforced\n(409 `period_closed`), postings are idempotent on (\"qbo\", sourceId), and writes ship\ndurably."
+  },
+  {
    "id": "post_finance_rules",
    "doc": "Creates or updates one auto-categorization rule, keyed by its pattern —\nwriting a pattern that already exists REPLACES that row's category and priority. The\ncategory is normalized to a real COA expense account, and anything unrecognized becomes\n5900 Uncategorized rather than a guessed real account. It answers the row exactly as\nstored, so the caller sees the normalization. A rule overrides a vendor's default\ncategory, so this is the standing instruction that decides how a future bill classifies."
   },
@@ -3004,8 +3066,20 @@
    "doc": "Posts a reviewed scanned bill to the ledger. It is the scanner's ONLY write:\nthe voucher goes through the same post() choke point every other source uses, so it is\nchecked to balance (Σdebit == Σcredit) and is idempotent by (scan, scanId) — re-booking\nthe same scan answers posted=false and writes nothing. A bill whose economic identity\n(vendor, total, issue date) already posted under a DIFFERENT scan is refused 409 unless\noverride is set, which is what stops the same receipt re-scanned into a new file hash\nfrom double-booking. An unbalanced voucher is refused 400."
   },
   {
+   "id": "post_finance_schedules",
+   "doc": "Creates a recurring monthly prepaid amortization, depreciation, accrual,\nor deferred-revenue recognition schedule in the caller's own ledger. Running schedules\nfor a month posts balanced double-entry vouchers idempotently under sourceKind \"schedule\"."
+  },
+  {
+   "id": "post_finance_schedules_run",
+   "doc": "Evaluates every active schedule covering the requested YYYY-MM month and\nposts balanced monthly journal entries idempotently under sourceKind \"schedule\" and\nsourceId \"\u003cscheduleId\u003e:\u003cmonth\u003e\". Refuses 409 (`period_closed`) if the target month falls\non or before a locked closed period."
+  },
+  {
    "id": "post_finance_sync",
    "doc": "Ingests the caller's OWN org from commerce into BOTH ledgers (live and sandbox)\nand reports how many new vouchers posted to each. It is idempotent — money that has\nalready been booked posts nothing on a repeat — and it is read-only against commerce:\nit never mints a deposit, a credit or a payout, only the accounting twin of money that\nalready moved."
+  },
+  {
+   "id": "post_finance_sync_quickbooks",
+   "doc": "Pulls live Chart of Accounts, Trial Balance reports, and recent Journal\nEntries from connected QuickBooks Online companies for the caller's org, resolves or\nregisters each company's ASC 810 Legal Entity, maps QuickBooks accounts onto Hanzo's\nfixed GAAP chart of accounts, posts idempotent balanced double-entry vouchers tagged\n`qbo:{realmId}:...`, and recomputes the full ASC 810 consolidated package. Repeated\ncalls are 100% idempotent and skip previously posted vouchers without double-posting."
   },
   {
    "id": "post_finance_vendors",
@@ -4077,6 +4151,10 @@
    "doc": "Adds a signing certificate your applications can verify tokens against\n— the call you make to stage the next one before a rotation. A name already\nused in your organization is refused.\n\nIt registers the certificate's IDENTITY: its name (which is the JWKS `kid`),\nits algorithm, its expiry. Key material does not travel this way and cannot:\nthe private key is not part of the Cert's JSON, so it is neither served here\nnor accepted here. It is supplied to the process by the deployment, under the\nname registered here (internal/keyring). Staging a rotation is therefore two\nhalves — this call names the key, and the deployment provides it.\n\nA cert created with scope \"tenant\" is the one exception, and it is the\norganization's own: IAM generates its key pair, keeps the private half in the\ndeployment's tenant key vault and stores the public half, so the organization's\napplications can sign with a key no platform verifier trusts. It is published\nonly in the organization's own key set, under the organization's own issuer.\nSend a lowercase name and, optionally, expireInYears; any key material in the\nrequest is refused. Its name may not be one a platform signing cert holds."
   },
   {
+   "id": "post_iam_charter",
+   "doc": "Founds the org of one account that never reached it: it moves the\naccount into the org it owns already, or into one founded for it, and answers\nwhich. With dryRun it answers and writes nothing.\n\nThe account keeps its identity — the same stored id, username and address — and\nbrings its keys, passkeys, grants and seats in other orgs with it. Only a\nplatform operator may, and the attempt is recorded whether or not it succeeds."
+  },
+  {
    "id": "post_iam_invitations",
    "doc": "Issues an invitation to join your organization — the code or link a new\nmember redeems, with the role they arrive holding and the date it stops\nworking. A name already used in the organization is refused."
   },
@@ -4091,6 +4169,10 @@
   {
    "id": "post_iam_keys",
    "doc": "Issues an API key. A standard key comes back as a publishable half you\nmay ship in client code and a secret half you must not — the secret is shown\nonce, at creation, and cannot be retrieved afterwards. A publish-scoped key is\nissued with the publishable half only, so there is no secret to leak.\n\nA name already used in your organization is refused rather than reissued, so\ncreating twice never silently invalidates a key that is in production.\n\nA key you create is yours: it names you as its holder and speaks for you in the\norganization it is filed in. Naming anyone else as its holder is refused; a\nSuperAdmin names the person a key is for."
+  },
+  {
+   "id": "post_iam_keys_by_owner_by_name_revocation",
+   "doc": "Atomically transitions one API key into the terminal Revoked state\nwithout touching any editable policy fields (display name, scope, expiration).\nIf the key is already revoked, it returns the authoritative row untouched so\nthe first revoker and revoke timestamp are always preserved."
   },
   {
    "id": "post_iam_permissions",
@@ -7290,6 +7372,26 @@
    "read": true
   },
   {
+   "id": "get_provider_quickbooks_accounts",
+   "doc": "Queries the connected QuickBooks Online company's Chart of Accounts\n(`SELECT * FROM Account MAXRESULTS 1000`) using the org's KMS-custodied OAuth credential,\nautomatically rotating expiring access tokens before calling Intuit.",
+   "read": true
+  },
+  {
+   "id": "get_provider_quickbooks_companies",
+   "doc": "Lists every QuickBooks Online company connected for the caller's\norg, including each company's Intuit realmId, display label, connection timestamp, and\naccess-token expiry. Tokens stay sealed in KMS and never appear in the response.",
+   "read": true
+  },
+  {
+   "id": "get_provider_quickbooks_reports_by_report",
+   "doc": "Fetches a live financial report (`ProfitAndLoss`, `BalanceSheet`,\n`TrialBalance`, or `GeneralLedger`) from QuickBooks Online for a connected company over\nan optional `start_date`..`end_date` window under `Accrual` (default) or `Cash` basis.",
+   "read": true
+  },
+  {
+   "id": "get_provider_quickbooks_transactions",
+   "doc": "Queries live transaction records (`JournalEntry`, `Purchase`,\n`Invoice`, `Bill`, or `Deposit`) from a connected QuickBooks Online company.",
+   "read": true
+  },
+  {
    "id": "get_provider_slack_channels",
    "doc": "Lists Slack conversations for the caller's connected workspace.\nRead next_cursor until empty to discover channels, including private channels\nor group DMs when types requests them and the bot has their read scopes.",
    "read": true
@@ -7397,6 +7499,10 @@
    "doc": "Forgets the caller's GitHub connection in this org: the\ntoken is revoked at GitHub, and the sealed secrets and the row go. It says\nwhether GitHub confirmed the revocation rather than reporting a success it did\nnot see. Disconnecting what is not connected succeeds."
   },
   {
+   "id": "post_provider_gitlab_projects",
+   "doc": "Creates a project on GitLab under the org's connected\nGitLab personal namespace (when group is omitted) or under a GitLab group\n(when group is set).\n\nThe credential is read from the org's KMS-custodied GitLab OAuth token\n(/v1/provider/gitlab/connect) and is never echoed in responses or logs. If a\nproject with the same path already exists in the target namespace (HTTP 400\n\"has already been taken\"), the existing project is fetched and returned\nidempotently with existing:true. When link_repo is set, the project's HTTPS\nclone URL is registered as an outbound mirror target on that Hanzo Git\nrepository; when sync_webhook is true (or link_repo is set with a configured\nsync secret), a GitLab push/tag webhook to https://git.hanzo.ai/v1/sync is\nensured idempotently."
+  },
+  {
    "id": "post_provider_google_calendar_events",
    "doc": "Creates a new event on the signed-in caller's\nGoogle Calendar and records the mutation in the audit trail."
   },
@@ -7443,6 +7549,10 @@
   {
    "id": "post_provider_linear_issues_backfill",
    "doc": "Seeds the native todo with the EXISTING Linear issues the\ncaller's key can see (default state=open); the webhook keeps them live\nthereafter. Synchronous and bounded, idempotent by ExtRef."
+  },
+  {
+   "id": "post_provider_mirrors_setup",
+   "doc": "Creates (or idempotently resolves) and links GitHub and/or GitLab\noutbound mirrors for a Hanzo Factory repository in one call.\n\nAt least one of github.enabled or gitlab.enabled must be true. Each enabled\nprovider is invoked independently with link_repo set to the Factory\nrepository, and per-provider outcomes are returned so partial success (for\nexample GitHub created and linked while GitLab requires OAuth connect) is\nclearly reported without losing the successful mirror."
   },
   {
    "id": "post_provider_slack_join",
@@ -7727,6 +7837,11 @@
    "read": true
   },
   {
+   "id": "get_research_correlate",
+   "doc": "Aggregates and ranks research runs and experiments by\n(agent_model, agent_harness), computing mean/min/max score, delta and percent\nimprovement vs baseline, pass rate, count, cost, and duration. When top-level\nagent_model or agent_harness is empty or \"unknown\", attribution falls back to\nstructured scientist/v1 JSON or recognized plain-string harness values in the\nrun's by column. Filterable by ?experiment_group=, ?benchmark=, ?study=,\n?project=, ?metric=, ?agent_model=, ?agent_harness=, ?mcp_client=,\n?completion=, ?since=, ?since_hours=, and ?visibility=.",
+   "read": true
+  },
+  {
    "id": "get_research_decisions",
    "doc": "Answers every version of the org's decisions, newest first, each\nwith its ordinal and the version it supersedes. ?decision= narrows to one DDT\ndecision and ?id= to one version. A caller with no org of its own reads the\ndecisions the org ?org= names granted public, and the 404 an unserved address\ngets until that org has granted one.",
    "read": true
@@ -7752,8 +7867,13 @@
    "read": true
   },
   {
+   "id": "get_research_expected-runs",
+   "doc": "Returns registered expected runs reconciled against the\norg's canonical runs, reporting which expected runs are complete, missing,\npartial, inconsistent, unknown, mismatched, or untagged.",
+   "read": true
+  },
+  {
    "id": "get_research_experiments",
-   "doc": "Returns the caller org's CANONICAL experiments — the deterministic\ndeduped view over the versioned history. With no ?project= it reads the org's\nwhole set across projects (the ops board's cross-project view, since a project is\na sub-scope of the one tenant); ?project= narrows to one, ?kind= to one\ndiscriminator, and ?tag= to one label.",
+   "doc": "Returns the caller org's CANONICAL experiments — the deterministic\ndeduped view over the versioned history. With no ?project= it reads the org's\nwhole set across projects (the ops board's cross-project view, since a project is\na sub-scope of the one tenant); ?project= narrows to one, ?kind= to one\ndiscriminator, ?tag= to one label, and ?agent_model=, ?agent_harness=,\n?mcp_client=, and ?experiment_group= narrow by cross-agent provenance.",
    "read": true
   },
   {
@@ -7888,6 +8008,10 @@
   {
    "id": "post_research_evidence_sysml",
    "doc": "FileSysML files a SysML v2 model's elements as evidence, in one write. Each\nelement that is not a relationship becomes one `element` record, uri\nsysml://\u003cproject\u003e@\u003ccommit\u003e#\u003c@id\u003e, hashed over its canonical JSON, the element\nitself its content. A Satisfy, Verify, Derive, Refine or Dependency\nrelationship becomes a link on its source element's record (satisfies,\nverifies, derives, refines, dependsOn) to its target's uri; other\nrelationships file nothing. The project may not hold `@` or `#` and the commit\nis lowercase hex, so a uri names one element of one import. Every element that\nchanged publishes, together, one research.reconsider. The answer is the\nrecords filed, without content."
+  },
+  {
+   "id": "post_research_expected-runs",
+   "doc": "RegisterExpectedRuns pre-registers the runs expected to evaluate a candidate\nbefore execution begins. The promotion gate reconciles every registered\nexpected run inside the promotion transaction and fails closed whenever any\nexpected run is missing, retracted, incomplete, untagged, or mismatched."
   },
   {
    "id": "post_research_experiments",
@@ -8168,6 +8292,65 @@
    "id": "get_sbom_health",
    "doc": "Health is a pure liveness probe: the service is up; datastore reflects whether\nthe datastore store is connected. Not JWT-gated, always 200 (a disconnected\ndatastore is degraded-but-alive; the data endpoints report that as 503).",
    "read": true
+  }
+ ],
+ "science": [
+  {
+   "id": "get_science_health",
+   "doc": "Reports liveness of the /v1/science composition surface.",
+   "read": true
+  },
+  {
+   "id": "get_science_operations",
+   "doc": "Returns append-only science operation pointers filtered by\nprogram, runId, studyId, benchmarkId, candidateId, kind, or status.",
+   "read": true
+  },
+  {
+   "id": "get_science_programs",
+   "doc": "Returns every Hanzo Science program for the caller's org and\nproject, overlaying tenant customizations onto the canonical eight default programs.",
+   "read": true
+  },
+  {
+   "id": "get_science_programs_by_id",
+   "doc": "Returns one Hanzo Science program by slug.",
+   "read": true
+  },
+  {
+   "id": "get_science_runs_by_run_id",
+   "doc": "Returns the complete cross-surface lineage for one shared\nrun_id, preserving distinct study_id, benchmark_id, candidate_id, item_id,\nand trace_id links as well as every retained failed or partial operation.",
+   "read": true
+  },
+  {
+   "id": "get_science_studies",
+   "doc": "Lists scientific studies in the caller's org and project.",
+   "read": true
+  },
+  {
+   "id": "get_science_studies_by_id",
+   "doc": "Returns one study definition by id.",
+   "read": true
+  },
+  {
+   "id": "get_science_studies_by_id_reconcile",
+   "doc": "Reconciles a study's pre-registered expected runs against all\nappend-only operations recorded for it, preserving failed and partial runs visibly.",
+   "read": true
+  },
+  {
+   "id": "get_science_topology",
+   "doc": "Returns the Unified Hanzo Science composition map linking the nine\ncanonical operations (design..publish) onto the eight existing Hanzo APIs\nwith zero duplicate evidence databases.",
+   "read": true
+  },
+  {
+   "id": "post_science_operations",
+   "doc": "Appends one composable science operation pointer linking a\nshared RunRef to its authoritative existing Hanzo API surface. Failed and\npartial runs are retained permanently, and confirmatory review/publish claims\nare refused for exploratory studies or studies with missing/incomplete expected runs."
+  },
+  {
+   "id": "post_science_programs",
+   "doc": "Registers or updates a Hanzo Science program (owner, charter,\ncompute budget, and acceptance policy) for the caller's org and project."
+  },
+  {
+   "id": "post_science_studies",
+   "doc": "Registers or updates a scientific study while strictly enforcing\nepistemic mode invariants: exploratory studies can NEVER silently become\nconfirmatory, replication, or qualification studies, and confirmatory-class\nstudies freeze a deterministic pre-registration hash."
   }
  ],
  "search": [
@@ -9669,6 +9852,68 @@
   {
    "id": "get_x402_settlements_by_id",
    "doc": "Reads one x402 payment receipt by id.\n\nIt is scoped to the caller's own account — the wallet that was drawn, in the\nbooks that hold it — so one tenant can never read another's settlement, nor one\nmember of the signup org another's, and an id that exists but belongs to\nsomebody else is a 404 exactly like one that does not exist. A caller with no\nbillable identity is refused outright.",
+   "read": true
+  }
+ ],
+ "zoo": [
+  {
+   "id": "get_zoo_chain",
+   "doc": "Returns live on-chain Zoo/Hanzo L1 and Quasar consensus state (15s TTL\ncached, graceful degradation on timeout), PoAI anchor receipts, and ZIP links.",
+   "read": true
+  },
+  {
+   "id": "get_zoo_commons",
+   "doc": "Returns the unified zoo.network Open Network Social Commons feed\nacross all shareable AI artifact kinds (weight, hmem, agent, dataset, policy,\nsystem, study).",
+   "read": true
+  },
+  {
+   "id": "get_zoo_commons_by_id",
+   "doc": "Returns one Open Network Social Commons artifact by ID.",
+   "read": true
+  },
+  {
+   "id": "get_zoo_datasets",
+   "doc": "Indexes training \u0026 evaluation datasets referenced across visible\nresearch studies, benchmarks, runs, and artifacts.",
+   "read": true
+  },
+  {
+   "id": "get_zoo_federated",
+   "doc": "Returns open network federated training \u0026 DSO status (ZIP-0410 /\nZIP-0423), honestly distinguishing spec_and_reference from live_rounds.",
+   "read": true
+  },
+  {
+   "id": "get_zoo_health",
+   "doc": "Reports liveness of /v1/zoo and live readiness of its composed\nupstream sources (research, models, and chain).",
+   "read": true
+  },
+  {
+   "id": "get_zoo_memory-banks",
+   "doc": "Returns cross-model Shared Memory Banks mountable across\ncompatible Zoo models and monetizable on zoo.network.",
+   "read": true
+  },
+  {
+   "id": "get_zoo_memory-banks_by_id",
+   "doc": "Returns one Shared Memory Bank by ID, enforcing scope visibility.",
+   "read": true
+  },
+  {
+   "id": "get_zoo_models",
+   "doc": "Returns every model in the Model Zoo with real benchmark scores,\nstrictly measured 0..100 radar axes (null when unmeasured), telemetry, and\ncompatible shared memory banks.",
+   "read": true
+  },
+  {
+   "id": "get_zoo_models_by_id",
+   "doc": "Returns one Zoo model by ID, including radar axes, benchmarks,\ntelemetry, recent runs, and compatible shared memory bank references.",
+   "read": true
+  },
+  {
+   "id": "get_zoo_overview",
+   "doc": "Returns the aggregated Zoo summary across models, studies, runs,\ndatasets, verified discoveries, Satori milestones, federated DSO status,\nshared memory banks / social commons, and live chain state.",
+   "read": true
+  },
+  {
+   "id": "get_zoo_runs",
+   "doc": "Provides a filterable, cursor-paginated explorer across all visible\ntraining, evolution, inference, systems, memory, federated, and benchmark runs.",
    "read": true
   }
  ]

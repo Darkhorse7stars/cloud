@@ -21,6 +21,7 @@ const App = "research"
 // plane_registry_test.go.
 var Ops = []string{
 	client.ResearchEvidenceRecord,
+	client.ResearchSnapshot,
 }
 
 // ResearchEvidenceRecord record a product's experiment outcomes in its own org's durable research store.
@@ -28,4 +29,11 @@ var Ops = []string{
 // Calls client.ResearchEvidenceRecord on research over the peer plane.
 func ResearchEvidenceRecord(ctx context.Context, in *client.ResearchEvidenceIn) (*client.ResearchEvidenceRecorded, error) {
 	return plane.Call[client.ResearchEvidenceIn, client.ResearchEvidenceRecorded](ctx, App, client.ResearchEvidenceRecord, in)
+}
+
+// ResearchSnapshot read a visibility-enforced snapshot of canonical research runs, studies, benchmarks, artifacts, and experiments.
+//
+// Calls client.ResearchSnapshot on research over the peer plane.
+func ResearchSnapshot(ctx context.Context, in *client.ResearchSnapshotIn) (*client.ResearchSnapshotOut, error) {
+	return plane.Call[client.ResearchSnapshotIn, client.ResearchSnapshotOut](ctx, App, client.ResearchSnapshot, in)
 }
