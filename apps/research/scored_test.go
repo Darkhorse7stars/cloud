@@ -417,6 +417,25 @@ func TestAProvenanceRecordTheCallerFiledNeverCounts(t *testing.T) {
 
 // The op takes a finished eval or nothing: each shape below is refused before
 // anything is written.
+func TestLatencyCountsIntervalsAndRejectsPartialSeries(t *testing.T) {
+	vs := []client.ResearchVerdict{
+		{Item: "first", Timing: &client.ResearchTiming{FirstTokenUS: 1000, TokenSpanUS: 20000, WallUS: 30000, OutputTokens: 3}},
+		{Item: "second", Timing: &client.ResearchTiming{FirstTokenUS: 3000, WallUS: 5000, OutputTokens: 1}},
+	}
+	ms := latency(vs)
+	if len(ms) != 3 || ms[0].Value != 2 || ms[1].Value != 0.035 || ms[2].Value != 100 {
+		t.Fatalf("generation timing = %+v", ms)
+	}
+	if len(latency(vs[1:])) != 2 {
+		t.Fatal("single tokens have no decode rate")
+	}
+	hash := verdictsDigest(vs)
+	vs[0].Timing = nil
+	if hash == verdictsDigest(vs) || latency(vs) != nil {
+		t.Fatal("incomplete timing accepted")
+	}
+}
+
 func TestAScoredRunThatDoesNotAddUpIsRefused(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		quietDelivery(t)
@@ -430,13 +449,19 @@ func TestAScoredRunThatDoesNotAddUpIsRefused(t *testing.T) {
 			"no arms":                              func(in *client.ResearchScoredIn) { in.Arms = nil },
 			"a count that is not the verdicts":     func(in *client.ResearchScoredIn) { in.Items = evalItems + 1 },
 			"a correct item that was not answered": func(in *client.ResearchScoredIn) { in.Arms[1].Verdicts[95].Correct = true },
-			"an engine answer nobody attested":     func(in *client.ResearchScoredIn) { in.Arms[0].Verdicts[3].Attested = false },
-			"an item twice":                        func(in *client.ResearchScoredIn) { in.Arms[0].Verdicts[4].Item = in.Arms[0].Verdicts[5].Item },
-			"two arms over different items":        func(in *client.ResearchScoredIn) { in.Arms[1].Verdicts[7].Item = "q-elsewhere" },
-			"an arm with no served identity":       func(in *client.ResearchScoredIn) { in.Arms[0].ServedDigest = "" },
-			"a study that is not a slug":           func(in *client.ResearchScoredIn) { in.Study = "Not A Slug" },
-			"a hypothesis id that is not an id":    func(in *client.ResearchScoredIn) { in.HypothesisID = "has space" },
-			"an engine arm with no checkpoint":     func(in *client.ResearchScoredIn) { in.Arms[0].Version = "v-a" },
+			"first token after worker return": func(in *client.ResearchScoredIn) {
+				in.Arms[0].Verdicts[0].Timing = &client.ResearchTiming{FirstTokenUS: 42, WallUS: 41, OutputTokens: 1}
+			},
+			"no decode interval": func(in *client.ResearchScoredIn) {
+				in.Arms[0].Verdicts[0].Timing = &client.ResearchTiming{FirstTokenUS: 1, WallUS: 41, OutputTokens: 2}
+			},
+			"an engine answer nobody attested":  func(in *client.ResearchScoredIn) { in.Arms[0].Verdicts[3].Attested = false },
+			"an item twice":                     func(in *client.ResearchScoredIn) { in.Arms[0].Verdicts[4].Item = in.Arms[0].Verdicts[5].Item },
+			"two arms over different items":     func(in *client.ResearchScoredIn) { in.Arms[1].Verdicts[7].Item = "q-elsewhere" },
+			"an arm with no served identity":    func(in *client.ResearchScoredIn) { in.Arms[0].ServedDigest = "" },
+			"a study that is not a slug":        func(in *client.ResearchScoredIn) { in.Study = "Not A Slug" },
+			"a hypothesis id that is not an id": func(in *client.ResearchScoredIn) { in.HypothesisID = "has space" },
+			"an engine arm with no checkpoint":  func(in *client.ResearchScoredIn) { in.Arms[0].Version = "v-a" },
 			"a record for other items": func(in *client.ResearchScoredIn) {
 				in.Decontam = mustJSON(t, decontamination("sha256:"+digestOf("other"), 0))
 			},

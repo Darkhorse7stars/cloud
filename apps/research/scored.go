@@ -139,6 +139,12 @@ func validateScored(in *client.ResearchScoredIn) error {
 		}
 		seen := make(map[string]string, len(a.Verdicts))
 		for _, v := range a.Verdicts {
+			if t := v.Timing; t != nil && (a.Kind != "engine" || !v.Answered ||
+				t.WallUS > uint64(time.Hour/time.Microsecond) || t.FirstTokenUS == 0 ||
+				t.FirstTokenUS > t.WallUS || t.TokenSpanUS > t.WallUS-t.FirstTokenUS ||
+				t.OutputTokens == 0 || t.OutputTokens > 1<<24 || (t.TokenSpanUS == 0) != (t.OutputTokens == 1)) {
+				return bad("arm %s has inconsistent generation timing", a.Name)
+			}
 			switch {
 			case v.Item == "" || v.Category == "":
 				return bad("arm %s has a verdict with no item or category", a.Name)
@@ -209,6 +215,34 @@ func scoredMeasures(t armTally, items int) []Measure {
 	return out
 }
 
+// Include timing only for complete runs. The first token contributes to
+// latency but produces no inter-token interval.
+func latency(vs []client.ResearchVerdict) []Measure {
+	var first, span, wall, intervals uint64
+	n := len(vs)
+	if n == 0 {
+		return nil
+	}
+	for _, v := range vs {
+		t := v.Timing
+		if t == nil {
+			return nil
+		}
+		first += t.FirstTokenUS
+		span += t.TokenSpanUS
+		wall += t.WallUS
+		intervals += t.OutputTokens - 1
+	}
+	one := func(metric string, value float64) Measure {
+		return Measure{Category: "all", Metric: metric, Value: value, N: &n, Of: &n}
+	}
+	out := []Measure{one("mean_ttft_ms", float64(first)/float64(n)/1e3), one("total_request_wall_s", float64(wall)/1e6)}
+	if span > 0 {
+		out = append(out, one("decode_tokens_per_second", float64(intervals)*1e6/float64(span)))
+	}
+	return out
+}
+
 // verdictsDigest is the SHA-256 over the arm's verdicts in item order, so a
 // receipt names exactly the verdicts it was made from.
 func verdictsDigest(vs []client.ResearchVerdict) string {
@@ -217,6 +251,9 @@ func verdictsDigest(vs []client.ResearchVerdict) string {
 	h := sha256.New()
 	for _, v := range cp {
 		fmt.Fprintf(h, "%s\t%s\t%t\t%t\t%t\n", v.Item, v.Category, v.Answered, v.Correct, v.Attested)
+		if t := v.Timing; t != nil {
+			fmt.Fprintf(h, "timing\t%d\t%d\t%d\t%d\n", t.FirstTokenUS, t.TokenSpanUS, t.WallUS, t.OutputTokens)
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -247,7 +284,9 @@ type scoredReceipt struct {
 	HypothesisID string `json:"hypothesis_id,omitempty"`
 	// Signed is false until hanzod signs its ledger head: the worker's record is
 	// hash-chained and bound to the server's nonces, not signed.
-	Signed bool `json:"signed"`
+	Signed        bool     `json:"signed"`
+	Qualification string   `json:"qualification_status"`
+	Unchecked     []string `json:"unchecked_claims"`
 }
 
 type receiptGrader struct {
@@ -358,9 +397,13 @@ func (o ops) recordScored(ctx context.Context, in *client.ResearchScoredIn) (*cl
 		Grader:   receiptGrader{ID: in.GraderID, SHA256: "sha256:" + bareDigest(in.GraderSHA256), Commit: in.GraderCommit},
 		FiledBy:  strings.TrimSpace(in.Filer.By), Started: started.Format(time.RFC3339), Ended: ended,
 		Decontam: decontam, Study: in.Study, HypothesisID: in.HypothesisID,
+		Qualification: "candidate_consistent", Unchecked: []string{"worker_signature", "achain_receipt_settlement"},
 	}
 	for i, a := range in.Arms {
 		t := armTallyOf(a.Verdicts)
+		if a.Kind != "engine" || t.answered != in.Items {
+			rc.Qualification = "unverified_exploratory"
+		}
 		lo, hi := stat.Wilson(t.correct, in.Items)
 		rc.Arms = append(rc.Arms, receiptArm{
 			Name: a.Name, Run: ids[i], System: a.System, Version: a.Version, Kind: a.Kind,
@@ -403,7 +446,7 @@ func (o ops) recordScored(ctx context.Context, in *client.ResearchScoredIn) (*cl
 				When: started.Format(time.RFC3339), Ended: ended, By: in.Filer.By,
 				AgentModel: a.System, AgentHarness: "eval", ProvenanceAuditRef: decontam,
 				Kind: "eval", HypothesisID: in.HypothesisID, TotalSamples: &items, InfraErrors: &lost, ReceiptSHA256: receipts[i],
-				Measures: scoredMeasures(t, in.Items),
+				Measures: append(scoredMeasures(t, in.Items), latency(a.Verdicts)...),
 				Notes:    fmt.Sprintf("eval %s arm %s (%s); grader %s sha256:%s at %s", in.Eval, a.Name, a.Kind, in.GraderID, bareDigest(in.GraderSHA256), in.GraderCommit),
 			}
 			if a.Kind == "engine" {

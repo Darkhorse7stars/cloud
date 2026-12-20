@@ -26,6 +26,15 @@ type ResearchFiler struct {
 	Person bool `json:"person"`
 }
 
+// ResearchTiming records native generation time in microseconds. The first
+// token is timed from admission. Span is from the first token to the last.
+type ResearchTiming struct {
+	FirstTokenUS uint64 `json:"first_token_us"`
+	TokenSpanUS  uint64 `json:"token_span_us"`
+	WallUS       uint64 `json:"wall_us"`
+	OutputTokens uint64 `json:"output_tokens"`
+}
+
 // ResearchVerdict is one item's outcome on one arm.
 type ResearchVerdict struct {
 	// Item is the benchmark's own item id.
@@ -41,7 +50,8 @@ type ResearchVerdict struct {
 	Correct bool `json:"correct"`
 	// Attested is whether the served identity of this item was verified against
 	// the worker's hash-chained record. An engine arm answers only attested items.
-	Attested bool `json:"attested"`
+	Attested bool            `json:"attested"`
+	Timing   *ResearchTiming `json:"timing,omitempty"`
 }
 
 // ResearchScoredArm is one arm of the eval: a system, who served it, and what it
