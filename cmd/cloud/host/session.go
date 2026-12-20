@@ -49,14 +49,27 @@ func startSession(ctx context.Context, app *zip.App, co *coord.Coord, refs *sess
 		_ = ln.Close()
 		return err
 	}
+	hostDir := ""
+	if exe, err := os.Executable(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = resolved
+		}
+		hostDir = filepath.Dir(exe)
+	}
+	hostStart := time.Now()
 	srv := session.NewServer(session.Config{
 		Refs: refs,
 		Identify: func(c session.Cred) (string, error) {
-			name, err := childOf(app, c)
-			if err != nil {
-				app.Logger().Warn("session: connection refused", "pid", c.PID, "err", err)
+			if name, err := childOf(app, c); err == nil {
+				return name, nil
+			} else if name, ok := bootChildOf(c, hostDir, hostStart); ok {
+				return name, nil
+			} else {
+				return "", err
 			}
-			return name, err
+		},
+		OnRefuse: func(pid int, err error) {
+			app.Logger().Warn("session: connection refused", "pid", pid, "err", err)
 		},
 		// A child opens its stores while it boots, before zip records it as running.
 		IdentifyWait: childBoot,

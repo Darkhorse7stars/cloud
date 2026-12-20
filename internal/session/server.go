@@ -37,6 +37,9 @@ type Config struct {
 	// that a process which reuses a dead child's id is not that child.
 	Identify     func(c Cred) (string, error)
 	IdentifyWait time.Duration
+	// OnRefuse, if non-nil, is called once when a connection is rejected after IdentifyWait
+	// expires (never on intermediate boot-wait retries).
+	OnRefuse func(pid int, err error)
 	// Refs resolves the request references children present. Without it every stream
 	// that presents one is refused.
 	Refs Refs
@@ -132,6 +135,9 @@ func (s *Server) Drop(app string) {
 func (s *Server) serve(nc net.Conn) {
 	peer, err := s.identify(nc)
 	if err != nil {
+		if s.cfg.OnRefuse != nil {
+			s.cfg.OnRefuse(peer.PID, err)
+		}
 		_ = nc.Close()
 		return
 	}
@@ -206,7 +212,7 @@ func (s *Server) identify(nc net.Conn) (Peer, error) {
 			return Peer{App: app, PID: pid}, nil
 		}
 		if time.Now().After(deadline) {
-			return Peer{}, err
+			return Peer{PID: pid}, err
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
