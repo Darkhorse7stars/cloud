@@ -141,7 +141,7 @@ func who(id, org string, admin bool, orgs ...string) []string {
 
 func TestTheLinkRoutesDecideWhoTheCallerIsFromTheirCredential(t *testing.T) {
 	seen := linkWorld(t, map[string]iamsdk.Self{
-		"uuid-ada": {ID: "uuid-ada", Row: "hanzo/lkada"},   // a person of the shared signup org
+		"uuid-ada": {ID: "uuid-ada", Row: "hanzo/lkada"},  // a person of the shared signup org
 		"uuid-bob": {ID: "uuid-bob", Row: "lkacme/lkbob"}, // an owner of one org, a member of another
 	}, map[string]bool{"lkacme/lkbob|lkacme": true})
 	trail, err := audit.Open(t.TempDir(), "audit", nil)

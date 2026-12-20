@@ -3,11 +3,11 @@ package main
 import (
 	"bytes"
 	"fmt"
-	_ "hanzo.ai/cloud/internal/driver"
-	_ "hanzo.ai/cloud/internal/host"
 	"go/format"
 	"go/parser"
 	"go/token"
+	_ "hanzo.ai/cloud/internal/driver"
+	_ "hanzo.ai/cloud/internal/host"
 	"os"
 	"path/filepath"
 	"sort"

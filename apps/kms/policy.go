@@ -49,9 +49,9 @@ import (
 	"time"
 	"unicode"
 
+	"gopkg.in/yaml.v3"
 	"hanzo.ai/namespace"
 	luxlog "lux.network/log"
-	"gopkg.in/yaml.v3"
 )
 
 // GrantsFile is where the deployment mounts the grant document. It is not a

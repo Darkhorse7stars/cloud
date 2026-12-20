@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	luxlog "lux.network/log"
 	"hanzo.ai/account"
 	"hanzo.ai/authz"
 	"hanzo.ai/cloud/client"
@@ -30,6 +29,7 @@ import (
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

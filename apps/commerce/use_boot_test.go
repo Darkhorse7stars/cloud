@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	luxlog "lux.network/log"
 	cloud "hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/readiness"
 	commercemod "hanzo.ai/commerce"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

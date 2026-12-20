@@ -28,14 +28,14 @@ import (
 
 	luxlog "lux.network/log"
 
+	"hanzo.ai/account"
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/apps/flags"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/tenant"
-	"hanzo.ai/account"
-	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 
 	aipeer "hanzo.ai/cloud/client/ai"
@@ -288,7 +288,7 @@ type service struct {
 	// linked names the account whose paid plan an org borrows through a Shared Plan
 	// link (cloud.LinkedHolder), so bounded plan quotas count once against the holder.
 	linked func(ctx context.Context, org string) account.Account
-	log luxlog.Logger
+	log    luxlog.Logger
 	// tally is what the takes since the last report admitted and refused.
 	tally tally
 

@@ -5,11 +5,11 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"hanzo.ai/cloud/client"
 	toolpeer "hanzo.ai/cloud/client/tool"
 	"hanzo.ai/cloud/sdk"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/trace"
 )
 
 // skills.go — a skill attached to an agent is read by the agent.

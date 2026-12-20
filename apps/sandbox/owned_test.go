@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	luxlog "lux.network/log"
 	"hanzo.ai/account"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
@@ -29,6 +28,7 @@ import (
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

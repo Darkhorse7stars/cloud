@@ -31,9 +31,9 @@ import (
 
 	"zap-proto.io/zip"
 
+	aiobject "hanzo.ai/ai/object"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk/infer"
-	aiobject "hanzo.ai/ai/object"
 )
 
 // streamWait is how long a stream's socket waits for its one connection.

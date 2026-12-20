@@ -58,9 +58,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hanzoai/pubsub-go/jetstream"
 	"hanzo.ai/cloud/sdk/bus"
 	"hanzo.ai/commerce/infra"
-	"github.com/hanzoai/pubsub-go/jetstream"
 	"zap-proto.io/zip"
 )
 

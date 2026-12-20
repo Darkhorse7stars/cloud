@@ -19,9 +19,9 @@ import (
 	"github.com/go-logr/logr"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/env"
-	"zap-proto.io/zip"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+	"zap-proto.io/zip"
 
 	synccommon "github.com/hanzoai/cd/gitops-engine/pkg/sync/common"
 )

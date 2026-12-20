@@ -18,11 +18,11 @@ import (
 
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/spec"
-	luxlog "lux.network/log"
-	"zap-proto.io/zip"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	luxlog "lux.network/log"
+	"zap-proto.io/zip"
 )
 
 // untypedByDesign is the CLOSED list of ml operations that are NOT typed ops,

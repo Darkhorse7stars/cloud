@@ -23,10 +23,10 @@ import (
 	"testing"
 	"time"
 
+	aiobject "hanzo.ai/ai/object"
 	"hanzo.ai/cloud/apps/ai/limits"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk"
-	aiobject "hanzo.ai/ai/object"
 	"zap-proto.io/zip"
 )
 

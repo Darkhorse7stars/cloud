@@ -37,13 +37,13 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"golang.org/x/sync/singleflight"
 	"hanzo.ai/cloud/apps/agents"
 	"hanzo.ai/cloud/client"
 	sandboxpeer "hanzo.ai/cloud/client/sandbox"
 	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/sdk"
 	"zap-proto.io/zip"
-	"golang.org/x/sync/singleflight"
 )
 
 // visibleRun is the session a read names, as the sessions app lets the caller

@@ -20,7 +20,6 @@ import (
 	"hanzo.ai/cloud/sdk/kit"
 	"hanzo.ai/cloud/sdk/meter"
 
-	luxlog "lux.network/log"
 	"hanzo.ai/account"
 	"hanzo.ai/cloud/internal/sqltest"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,6 +29,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/remotecommand"
 	utilexec "k8s.io/client-go/util/exec"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

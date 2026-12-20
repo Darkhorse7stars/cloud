@@ -6,12 +6,12 @@ import (
 
 	luxlog "lux.network/log"
 
+	"hanzo.ai/amqp/protocol"
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/bus"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/readiness"
-	"hanzo.ai/amqp/protocol"
 )
 
 // gateway holds the running broker so Shutdown can stop it. Set once by Use.

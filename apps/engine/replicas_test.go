@@ -2,7 +2,6 @@ package engine
 
 import (
 	"encoding/json"
-	"zap-proto.io/zip"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"zap-proto.io/zip"
 )
 
 func TestReplicaControlRequiresOperatorAndUsesNativeRouter(t *testing.T) {

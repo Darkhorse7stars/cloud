@@ -8,13 +8,13 @@ import (
 
 	luxlog "lux.network/log"
 
+	"github.com/hanzoai/kafka/protocol"
+	"github.com/hanzoai/kafka/types"
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/bus"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/readiness"
-	"github.com/hanzoai/kafka/protocol"
-	"github.com/hanzoai/kafka/types"
 )
 
 // Mount order is the row position in manifest/apps.go: this must stay AFTER

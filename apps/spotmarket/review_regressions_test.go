@@ -1181,4 +1181,3 @@ func TestClearOrderRejectsExpiredOrderAndReleasesFunds(t *testing.T) {
 		t.Fatalf("conservation drift after follow-up ExpireStale: %v", err)
 	}
 }
-

@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"hanzo.ai/cloud/internal/aimodel"
-	"hanzo.ai/cloud/internal/sqltest"
-	"hanzo.ai/cloud/sdk/spec"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"hanzo.ai/cloud/internal/aimodel"
+	"hanzo.ai/cloud/internal/sqltest"
+	"hanzo.ai/cloud/sdk/spec"
 )
 
 // TestTheSpecTypesTheTranslateBody: the document carries POST /v1/translate's

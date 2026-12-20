@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 
-	"hanzo.ai/cloud/sdk/object"
 	hs3 "github.com/hanzos3/go"
+	"hanzo.ai/cloud/sdk/object"
 )
 
 // wrap renders a client error in sdk/object's terms. The store's own error stays

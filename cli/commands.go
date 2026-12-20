@@ -7,8 +7,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"hanzo.ai/cloud/contract"
 	"github.com/spf13/cobra"
+	"hanzo.ai/cloud/contract"
 )
 
 // platform builds a platform REST client from the resolved env + the global

@@ -36,8 +36,8 @@ import (
 
 	luxlog "lux.network/log"
 
-	"lux.network/metric"
 	"hanzo.ai/o11y/pkg/prober"
+	"lux.network/metric"
 
 	"hanzo.ai/cloud/sdk"
 )

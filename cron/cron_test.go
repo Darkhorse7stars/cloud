@@ -16,13 +16,13 @@ import (
 	"testing"
 	"time"
 
-	luxlog "lux.network/log"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/kit"
 	tasksclient "hanzo.ai/tasks/pkg/sdk/client"
 	"hanzo.ai/tasks/pkg/sdk/temporal"
 	tasksworker "hanzo.ai/tasks/pkg/sdk/worker"
 	tasksengine "hanzo.ai/tasks/pkg/tasks"
+	luxlog "lux.network/log"
 )
 
 // fakeKube is an in-memory cluster: entries + job lifecycle.

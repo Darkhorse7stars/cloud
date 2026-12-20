@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/crypto/sha3"
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/internal/aimodel"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/dialect"
@@ -24,9 +26,7 @@ import (
 	"hanzo.ai/cloud/sdk/mint"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/text"
-	"hanzo.ai/account"
 	"zap-proto.io/zip"
-	"golang.org/x/crypto/sha3"
 )
 
 var (

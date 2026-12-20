@@ -13,14 +13,14 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"hanzo.ai/cloud/client"
 	transportpeer "hanzo.ai/cloud/client/transport"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/plane"
 	"zap-proto.io/zip"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/trace"
 )
 
 // slack_events.go is the SLACK ADAPTER of the ChatBridge core (channel.go): the Slack

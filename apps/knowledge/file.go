@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/account"
+	"hanzo.ai/authz"
 	lexical "hanzo.ai/cloud/apps/index"
 	"hanzo.ai/cloud/client"
 	eventpeer "hanzo.ai/cloud/client/event"
@@ -22,8 +24,6 @@ import (
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/plane"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/account"
-	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
 

@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	luxlog "lux.network/log"
 	"hanzo.ai/cloud/k8s"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -20,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	clienttesting "k8s.io/client-go/testing"
+	luxlog "lux.network/log"
 )
 
 // open is a LimitRange that declares nothing.

@@ -24,12 +24,12 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	"hanzo.ai/cloud/apps/git/objects"
 	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/principal"
 	"zap-proto.io/zip"
-	"golang.org/x/sync/errgroup"
 )
 
 // jobReads bounds the job lists one request reads at once: a read of the server

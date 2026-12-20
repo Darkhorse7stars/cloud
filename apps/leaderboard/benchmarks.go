@@ -127,10 +127,10 @@ var officialReleaseSHAs = map[string]string{
 }
 
 var (
-	hex64RE   = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	slugRE    = regexp.MustCompile(`^[A-Za-z0-9._/:@+-]{1,96}$`)
-	archRE    = regexp.MustCompile(`^[A-Za-z0-9._-]{1,48}$`)
-	vendorSet = map[string]bool{"nvidia": true, "amd": true, "apple": true, "intel": true, "cpu": true}
+	hex64RE    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	slugRE     = regexp.MustCompile(`^[A-Za-z0-9._/:@+-]{1,96}$`)
+	archRE     = regexp.MustCompile(`^[A-Za-z0-9._-]{1,48}$`)
+	vendorSet  = map[string]bool{"nvidia": true, "amd": true, "apple": true, "intel": true, "cpu": true}
 	backendSet = map[string]bool{"cuda": true, "rocm": true, "metal": true, "vulkan": true, "cpu": true}
 	workKinds  = map[string]bool{"inference": true, "eval": true, "training_step": true}
 )

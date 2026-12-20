@@ -368,9 +368,9 @@ func TestStart_CloudIsThePrivateBackend(t *testing.T) {
 		"cloud.GIT":   "hanzo-inc/cloud",
 		"hanzo/cloud": "hanzo-inc/cloud",
 		"https://api.hanzo.ai/v1/git/hanzo/cloud": "hanzo-inc/cloud",
-		"universe":                       "hanzo-inc/universe",
+		"universe":                        "hanzo-inc/universe",
 		"github.com/" + "hanzo-inc/cloud": "hanzo-inc/cloud",
-		"github.com/hanzoai/cloud":       "hanzoai/cloud",
+		"github.com/hanzoai/cloud":        "hanzoai/cloud",
 	} {
 		t.Run(ref, func(t *testing.T) {
 			r := newRig()
@@ -415,7 +415,7 @@ func TestStart_AFollowUpOnAnotherRepositoryGetsItsOwnSandbox(t *testing.T) {
 		reused bool
 	}{
 		{"github.com/hanzoai/cloud", false},
-		{"github.com/"+"hanzo-inc/cloud", true},
+		{"github.com/" + "hanzo-inc/cloud", true},
 		{"cloud", true},
 	} {
 		t.Run(c.repo, func(t *testing.T) {

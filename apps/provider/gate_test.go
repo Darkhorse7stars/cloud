@@ -456,11 +456,11 @@ func TestTheForgeHoldsThePullRequestItWillRun(t *testing.T) {
 		"it proposes again when the held one was closed": {func(w *gateWorld) {
 			w.pulls = []map[string]any{forgePullOf(4, "closed")}
 		}, gateHead, false, 1, ""},
-		"the branch has not landed yet":            {func(w *gateWorld) { w.branch = gateOld }, gateHead, false, 0, ""},
-		"a mirror is nothing to run":               {func(w *gateWorld) { w.mirror = true }, gateHead, false, 0, ""},
-		"a repository without workflows":           {func(w *gateWorld) { w.actions = false }, gateHead, false, 0, ""},
-		"a fork is not run":                        {func(*gateWorld) {}, gateHead, true, 0, gateError},
-		"a fork on a mirror writes no status":      {func(w *gateWorld) { w.mirror = true }, gateHead, true, 0, ""},
+		"the branch has not landed yet":             {func(w *gateWorld) { w.branch = gateOld }, gateHead, false, 0, ""},
+		"a mirror is nothing to run":                {func(w *gateWorld) { w.mirror = true }, gateHead, false, 0, ""},
+		"a repository without workflows":            {func(w *gateWorld) { w.actions = false }, gateHead, false, 0, ""},
+		"a fork is not run":                         {func(*gateWorld) {}, gateHead, true, 0, gateError},
+		"a fork on a mirror writes no status":       {func(w *gateWorld) { w.mirror = true }, gateHead, true, 0, ""},
 		"a fork without workflows writes no status": {func(w *gateWorld) { w.actions = false }, gateHead, true, 0, ""},
 	} {
 		t.Run(name, func(t *testing.T) {

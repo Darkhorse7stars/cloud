@@ -26,10 +26,10 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"hanzo.ai/cloud/internal/sqltest"
-	"hanzo.ai/cloud/sdk/infer"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"hanzo.ai/cloud/internal/sqltest"
+	"hanzo.ai/cloud/sdk/infer"
 )
 
 // spanSink captures the batches the tracer provider exports, which is the only

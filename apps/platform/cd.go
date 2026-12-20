@@ -53,10 +53,10 @@ import (
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/namespace"
-	"zap-proto.io/zip"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"zap-proto.io/zip"
 )
 
 // cdNamespace is where the fleet ApplicationSet generates its Applications. It

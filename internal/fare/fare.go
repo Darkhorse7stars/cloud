@@ -5,11 +5,11 @@ package fare
 import (
 	"context"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/geo"
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/authz"
 	"hanzo.ai/namespace"
 	"zap-proto.io/zip"
 )

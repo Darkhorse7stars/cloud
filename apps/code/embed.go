@@ -3,10 +3,10 @@ package code
 import (
 	"context"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/internal/vec"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/infer"
-	"hanzo.ai/account"
 )
 
 // Embedder turns text into vectors for the semantic tier. It is an interface so

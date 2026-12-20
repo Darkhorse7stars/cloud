@@ -9,9 +9,9 @@ import (
 	"strings"
 	"sync/atomic"
 
-	luxlog "lux.network/log"
 	"github.com/vulcand/oxy/v2/forward"
 	"github.com/vulcand/oxy/v2/roundrobin"
+	luxlog "lux.network/log"
 )
 
 // Engine is the runtime edge router: a lock-free atomic snapshot of the compiled

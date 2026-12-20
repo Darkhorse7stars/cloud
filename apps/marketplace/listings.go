@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/client"
 	agentpeer "hanzo.ai/cloud/client/agent"
 	projectpeer "hanzo.ai/cloud/client/project"
@@ -36,7 +37,6 @@ import (
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/text"
-	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
 

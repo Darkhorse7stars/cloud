@@ -28,6 +28,8 @@ import (
 	"strings"
 	"time"
 
+	acct "hanzo.ai/account"
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/client/commerce"
 	"hanzo.ai/cloud/internal/host"
@@ -35,8 +37,6 @@ import (
 	"hanzo.ai/cloud/sdk/iam"
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/principal"
-	acct "hanzo.ai/account"
-	"hanzo.ai/authz"
 )
 
 // feeEnv is the operator knob: SHARE_FEE_CENTS_ACCOUNT, or SHARE_FEE_CENTS for

@@ -26,8 +26,8 @@ import (
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/openapi"
 	"hanzo.ai/cloud/sdk/spec"
-	"zap-proto.io/zip"
 	"sigs.k8s.io/yaml"
+	"zap-proto.io/zip"
 )
 
 // reply drives one request through the host and hands back everything a caller can

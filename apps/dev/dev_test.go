@@ -500,7 +500,7 @@ func TestConcurrentSessionCreatesSerializePerPersonAndThread(t *testing.T) {
 
 	app := mount(t)
 	var (
-		wg          sync.WaitGroup
+		wg           sync.WaitGroup
 		codeA, codeB int
 		bodyA, bodyB []byte
 	)

@@ -10,10 +10,10 @@ import (
 	"strings"
 	"sync"
 
+	"hanzo.ai/cek"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/locus"
-	"hanzo.ai/cek"
 	"hanzo.ai/dbx"
 	"hanzo.ai/namespace"
 

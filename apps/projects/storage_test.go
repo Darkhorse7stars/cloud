@@ -25,7 +25,6 @@ import (
 	"zap-proto.io/zip"
 )
 
-
 // TestStorageArithmetic reads the two prices in one direction against numbers
 // worked by hand: an hour of the excess for the meter, rounded half up, and a
 // month of it for the gate, rounded up.

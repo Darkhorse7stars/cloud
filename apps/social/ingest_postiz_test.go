@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/secret"
-	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
 

@@ -21,9 +21,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
-	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
 

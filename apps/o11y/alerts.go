@@ -225,9 +225,9 @@ func receive(c *zip.Ctx) error {
 	// heartbeat and goes to no human: an always-firing alert on a person's pager
 	// is how the alerts that matter get ignored.
 	var (
-		as          []alert
-		notifyList  []alert
-		aggregated  int
+		as         []alert
+		notifyList []alert
+		aggregated int
 	)
 	ctx, cancel := context.WithTimeout(c.Context(), egressBudget)
 	defer cancel()

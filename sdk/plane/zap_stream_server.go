@@ -46,8 +46,8 @@ const (
 //     loopback local dev and fail-closed non-loopback plaintext refusal).
 //   - TCP with HANZO_ZAP_TLS_{CERT,KEY,CA} serves unconditional Pure-PQ mTLS 1.3
 //     (ML-KEM-1024 + FIPS 204 ML-DSA) with ALPN dispatch:
-//       * ALPN "zap-stream/1" → zap-proto.io/go/transport multiplexed HTTP-over-ZAP
-//       * empty ALPN ""       → legacy zap-proto.io/http server (zero breakage)
+//   - ALPN "zap-stream/1" → zap-proto.io/go/transport multiplexed HTTP-over-ZAP
+//   - empty ALPN ""       → legacy zap-proto.io/http server (zero breakage)
 func newPlaneZAPServer(addr string, h fasthttp.RequestHandler) zip.Server {
 	if Network(addr) == "unix" {
 		return zip.NewZAPServer(addr, h)

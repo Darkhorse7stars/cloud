@@ -31,11 +31,11 @@ import (
 
 	gojose "github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/apps/kms"
 	_ "hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
-	"hanzo.ai/authz"
 	model "hanzo.ai/iam/pkg/model"
 	"zap-proto.io/zip"
 	"zap-proto.io/zip/middleware"

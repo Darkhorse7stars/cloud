@@ -94,7 +94,6 @@ func (c *limitedFakeConn) Close() error {
 	return err
 }
 
-
 type fakePGDriver struct{ srv *fakePGServer }
 
 func (d fakePGDriver) Open(string) (driver.Conn, error) { return d.srv.Connect(context.Background()) }
@@ -121,7 +120,9 @@ func (c *fakePGConn) Close() error {
 	}
 	return nil
 }
-func (c *fakePGConn) Begin() (driver.Tx, error) { return c.BeginTx(context.Background(), driver.TxOptions{}) }
+func (c *fakePGConn) Begin() (driver.Tx, error) {
+	return c.BeginTx(context.Background(), driver.TxOptions{})
+}
 func (c *fakePGConn) BeginTx(ctx context.Context, _ driver.TxOptions) (driver.Tx, error) {
 	if err := c.alive(); err != nil {
 		return nil, err

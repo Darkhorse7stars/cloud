@@ -23,7 +23,6 @@ import (
 	"testing"
 	"time"
 
-	luxlog "lux.network/log"
 	"golang.org/x/oauth2"
 	"hanzo.ai/account"
 	"hanzo.ai/cloud/internal/sqltest"
@@ -33,6 +32,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	k8sruntime "k8s.io/apimachinery/pkg/runtime"
 	k8stesting "k8s.io/client-go/testing"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 
@@ -615,9 +615,9 @@ func TestZTPodSpecIsolation(t *testing.T) {
 }
 
 type mockZTProvisioner struct {
-	mu           sync.Mutex
-	provisionFn  func(ctx context.Context, org, sandboxID string, services []string) (*ztBinding, error)
-	provisioned  []string
+	mu            sync.Mutex
+	provisionFn   func(ctx context.Context, org, sandboxID string, services []string) (*ztBinding, error)
+	provisioned   []string
 	deprovisioned [][2]string
 }
 

@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
+	"hanzo.ai/cek"
 	"hanzo.ai/cloud/apps/provider"
 	"hanzo.ai/cloud/internal/sqltest"
-	"hanzo.ai/cek"
 	"hanzo.ai/namespace"
 )
 

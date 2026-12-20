@@ -5,9 +5,9 @@ import (
 	"math/big"
 	"testing"
 
-	"lux.network/geth/crypto"
 	"lux.network/geth/common"
 	"lux.network/geth/core/types"
+	"lux.network/geth/crypto"
 )
 
 // TestAnchorSignerClient proves the anchor's signing was decoupled from a single

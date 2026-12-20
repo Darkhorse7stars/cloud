@@ -25,9 +25,9 @@ import (
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/preview"
 	"hanzo.ai/cloud/sdk"
+	"k8s.io/client-go/tools/remotecommand"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
-	"k8s.io/client-go/tools/remotecommand"
 )
 
 // socat is an exec channel that answers `socat - TCP:localhost:<port>` by joining

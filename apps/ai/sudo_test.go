@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"testing"
 
-	"hanzo.ai/authz"
 	aiobject "hanzo.ai/ai/object"
+	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
 

@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/internal/vec"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/account"
 )
 
 func newStore(t *testing.T, org string) *Store {

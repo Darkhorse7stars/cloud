@@ -471,19 +471,19 @@ func (f *Fact[T]) UnmarshalZAP(data []byte) error {
 
 // 1. PageView
 const (
-	pvURLOff      = 0
-	pvPathOff     = 8
-	pvRefOff      = 16
-	pvTitleOff    = 24
-	pvProdOff     = 32
-	pvUTMSrcOff   = 40
-	pvUTMMedOff   = 48
-	pvUTMCampOff  = 56
-	pvUTMTermOff  = 64
-	pvUTMContOff  = 72
-	pvDurMSOff    = 80
-	pvAttrsOff    = 88
-	pvSize        = 96
+	pvURLOff     = 0
+	pvPathOff    = 8
+	pvRefOff     = 16
+	pvTitleOff   = 24
+	pvProdOff    = 32
+	pvUTMSrcOff  = 40
+	pvUTMMedOff  = 48
+	pvUTMCampOff = 56
+	pvUTMTermOff = 64
+	pvUTMContOff = 72
+	pvDurMSOff   = 80
+	pvAttrsOff   = 88
+	pvSize       = 96
 )
 
 func (p PageView) MarshalZAP() ([]byte, error) {
@@ -901,15 +901,15 @@ func (p *Purchase) UnmarshalZAP(data []byte) error {
 
 // 7. ExperimentExposure
 const (
-	eeExpIDOff    = 0
-	eeFlagKeyOff  = 8
-	eeSubjIDOff   = 16
-	eeVariantOff  = 24
-	eePolicyVOff  = 32
-	eeHashOff     = 40
-	eePayloadOff  = 48
-	eeAttrsOff    = 56
-	eeSize        = 64
+	eeExpIDOff   = 0
+	eeFlagKeyOff = 8
+	eeSubjIDOff  = 16
+	eeVariantOff = 24
+	eePolicyVOff = 32
+	eeHashOff    = 40
+	eePayloadOff = 48
+	eeAttrsOff   = 56
+	eeSize       = 64
 )
 
 func (e ExperimentExposure) MarshalZAP() ([]byte, error) {

@@ -55,15 +55,15 @@ const (
 // Link is one (user, device, provider, account) binding. Tenant isolation is the
 // (org, user) pair, enforced on every query. It never stores a secret.
 type Link struct {
-	ID       string
-	Org      string
-	User     string // the owning subject (validated principal); a user sees only their own
-	Machine  string // stable machine id (the device key)
-	Host     string // hostname (device label)
-	OS       string // platform label (darwin|linux|windows|…)
-	Provider string // matches @hanzo/usage providerRegistry id (claude|codex|hanzo|openai|…)
-	Account  string // the subscription/account id or label (e.g. an account email)
-	Plan     string // the plan name from the provider identity (e.g. "Claude Max"); display only
+	ID         string
+	Org        string
+	User       string // the owning subject (validated principal); a user sees only their own
+	Machine    string // stable machine id (the device key)
+	Host       string // hostname (device label)
+	OS         string // platform label (darwin|linux|windows|…)
+	Provider   string // matches @hanzo/usage providerRegistry id (claude|codex|hanzo|openai|…)
+	Account    string // the subscription/account id or label (e.g. an account email)
+	Plan       string // the plan name from the provider identity (e.g. "Claude Max"); display only
 	Kind       string // subscription | apikey
 	Status     string // linked | revoked
 	ShareScope string // private (default) | team | org

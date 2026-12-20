@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
-	luxlog "lux.network/log"
 	"hanzo.ai/authz"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/mint"
 	"hanzo.ai/cloud/sdk/text"
+	luxlog "lux.network/log"
 )
 
 const (

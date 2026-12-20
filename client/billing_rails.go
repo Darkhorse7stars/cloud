@@ -10,9 +10,9 @@ import (
 // ---- billing.crypto and billing.wire — the other two rails ----------------
 
 const (
-	BillingCryptoOptions = "billing_crypto_options"
-	BillingCryptoMint    = "billing_crypto_mint"
-	BillingCryptoDeposit = "billing_crypto_deposit"
+	BillingCryptoOptions  = "billing_crypto_options"
+	BillingCryptoMint     = "billing_crypto_mint"
+	BillingCryptoDeposit  = "billing_crypto_deposit"
 	BillingCryptoDeposits = "billing_crypto_deposits"
 
 	BillingWire = "billing_wire"

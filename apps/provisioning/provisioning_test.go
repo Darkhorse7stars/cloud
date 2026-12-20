@@ -18,9 +18,9 @@ import (
 	"hanzo.ai/cloud/internal/sqltest"
 	_ "hanzo.ai/cloud/sdk/kit/master"
 	"hanzo.ai/namespace"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 func newTestStore(t *testing.T) *Store {

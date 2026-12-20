@@ -40,12 +40,12 @@ import (
 	"sync"
 	"time"
 
+	addr "hanzo.ai/ai/address"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/geo"
 	"hanzo.ai/cloud/sdk/secret"
-	addr "hanzo.ai/ai/address"
 	"zap-proto.io/zip"
 )
 

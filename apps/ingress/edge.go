@@ -8,9 +8,9 @@ import (
 	"slices"
 	"time"
 
-	luxlog "lux.network/log"
 	"golang.org/x/crypto/acme"
 	"golang.org/x/crypto/acme/autocert"
+	luxlog "lux.network/log"
 )
 
 // leStagingDirectory is Let's Encrypt's staging ACME endpoint — untrusted certs

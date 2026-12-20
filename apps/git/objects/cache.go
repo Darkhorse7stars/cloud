@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"hanzo.ai/cloud/sdk/env"
 	"golang.org/x/sync/singleflight"
+	"hanzo.ai/cloud/sdk/env"
 )
 
 // What a pod remembers between requests, and why none of it needs invalidating.

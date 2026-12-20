@@ -691,10 +691,10 @@ func (s *zapStore) List(ctx context.Context, bucket string, o object.List) iter.
 			delimiter = "/"
 		}
 		var (
-			level     []object.Info
-			seenDirs  map[string]bool
-			marker    string
-			yielded   int
+			level    []object.Info
+			seenDirs map[string]bool
+			marker   string
+			yielded  int
 		)
 		if o.Shallow {
 			seenDirs = map[string]bool{}

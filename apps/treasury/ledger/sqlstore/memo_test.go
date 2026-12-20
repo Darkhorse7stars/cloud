@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	"hanzo.ai/cek"
 	"hanzo.ai/cloud/apps/treasury/ledger"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/money"
 	"hanzo.ai/cloud/sdk/tenure"
-	"hanzo.ai/cek"
 	"hanzo.ai/namespace"
 )
 

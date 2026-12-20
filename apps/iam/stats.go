@@ -35,10 +35,10 @@ func (*PublicStats) ResponseHeaders() map[string]string {
 }
 
 var (
-	statsMu      sync.Mutex
-	statsDB      orm.DB
-	statsCached  PublicStats
-	statsAt      time.Time
+	statsMu     sync.Mutex
+	statsDB     orm.DB
+	statsCached PublicStats
+	statsAt     time.Time
 )
 
 func resetPublicStatsCache() {

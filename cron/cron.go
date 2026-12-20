@@ -11,12 +11,12 @@ import (
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/env"
 
-	luxlog "lux.network/log"
 	"hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk"
 	tasksclient "hanzo.ai/tasks/pkg/sdk/client"
 	tasksworker "hanzo.ai/tasks/pkg/sdk/worker"
 	tasksengine "hanzo.ai/tasks/pkg/tasks"
+	luxlog "lux.network/log"
 )
 
 const (

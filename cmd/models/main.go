@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"hanzo.ai/ai/controllers"
 	"gopkg.in/yaml.v3"
+	"hanzo.ai/ai/controllers"
 )
 
 // env is the key ai's bootstrap reads the config path from.

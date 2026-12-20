@@ -29,12 +29,12 @@ import (
 
 	"hanzo.ai/cloud/sdk/env"
 
-	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/cloud/sdk/infer"
-	"hanzo.ai/account"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
+	"hanzo.ai/account"
+	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/infer"
 )
 
 // ErrNoEngine marks a tier whose backend this deployment does not serve. The

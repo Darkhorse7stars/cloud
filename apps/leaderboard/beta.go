@@ -69,12 +69,12 @@ import (
 	"time"
 
 	"golang.org/x/sync/singleflight"
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/apps/crm"
 	"hanzo.ai/cloud/client"
 	referralpeer "hanzo.ai/cloud/client/referral"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
 
@@ -97,12 +97,12 @@ var (
 	// before a background refresh runs; betaStaleTTL bounds how long a stale snapshot
 	// may still be served immediately while the singleflight refresh runs in the
 	// background so GET /v1/marketing/beta never blocks on a 25s+ full CRM+datastore scan.
-	betaCacheTTL        = 30 * time.Second
-	betaStaleTTL        = 5 * time.Minute
-	betaRefreshTimeout  = 30 * time.Second
-	betaCacheMu         sync.RWMutex
-	betaCacheEntries    = map[string]betaCacheEntry{}
-	betaCacheFlight     singleflight.Group
+	betaCacheTTL       = 30 * time.Second
+	betaStaleTTL       = 5 * time.Minute
+	betaRefreshTimeout = 30 * time.Second
+	betaCacheMu        sync.RWMutex
+	betaCacheEntries   = map[string]betaCacheEntry{}
+	betaCacheFlight    singleflight.Group
 )
 
 type betaCacheEntry struct {

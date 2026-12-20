@@ -72,18 +72,18 @@ type scienceAccount struct {
 // scienceReservation holds one active run's budget limit, metered spend, and
 // (for autonomous science runs) its concurrency slot + monthly budget reservation.
 type scienceReservation struct {
-	mu          sync.Mutex
-	coord       *scienceQuotaCoordinator
-	key         scienceQuotaKey
-	runID       string
-	month       string
-	science     bool
-	limitMicro  int64
-	timeoutSec  int
-	spentMicro  int64
-	hasMetered  bool
-	exhausted   bool
-	released    bool
+	mu         sync.Mutex
+	coord      *scienceQuotaCoordinator
+	key        scienceQuotaKey
+	runID      string
+	month      string
+	science    bool
+	limitMicro int64
+	timeoutSec int
+	spentMicro int64
+	hasMetered bool
+	exhausted  bool
+	released   bool
 }
 
 func (r *scienceReservation) bindSession(sessionID string) {
@@ -146,10 +146,10 @@ func (r *scienceReservation) release(cancelled bool) {
 }
 
 type scienceQuotaCoordinator struct {
-	mu         sync.Mutex
-	accounts   map[scienceQuotaKey]*scienceAccount
-	bySession  map[string]*scienceReservation
-	seq        uint64
+	mu        sync.Mutex
+	accounts  map[scienceQuotaKey]*scienceAccount
+	bySession map[string]*scienceReservation
+	seq       uint64
 }
 
 func newScienceQuotaCoordinator() *scienceQuotaCoordinator {

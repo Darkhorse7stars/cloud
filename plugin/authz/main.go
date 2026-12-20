@@ -9,11 +9,11 @@ import (
 
 	luxlog "lux.network/log"
 
+	"hanzo.ai/authz/serve"
 	_ "hanzo.ai/cloud/internal/driver"
 	_ "hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/spec"
-	"hanzo.ai/authz/serve"
 )
 
 // The PROSE for authz's three routes, declared HERE for the same reason the Mount

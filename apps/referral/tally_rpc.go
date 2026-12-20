@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"strings"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
 

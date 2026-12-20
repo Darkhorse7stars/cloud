@@ -37,8 +37,8 @@ import (
 	"sync"
 	"time"
 
-	"hanzo.ai/cloud/sdk/env"
 	"golang.org/x/net/html"
+	"hanzo.ai/cloud/sdk/env"
 )
 
 const (

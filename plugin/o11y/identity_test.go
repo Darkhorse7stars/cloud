@@ -31,8 +31,8 @@ import (
 	"hanzo.ai/cloud/sdk/principal"
 	// devmaster keys this test binary: the trail opens nothing without a master
 	// and a test process has no KMS.
-	_ "hanzo.ai/cloud/sdk/kit/master"
 	"hanzo.ai/authz"
+	_ "hanzo.ai/cloud/sdk/kit/master"
 	"zap-proto.io/zip"
 )
 

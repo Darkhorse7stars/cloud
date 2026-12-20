@@ -1,12 +1,12 @@
 package sites
 
 import (
-	"zap-proto.io/zip"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+	"zap-proto.io/zip"
 )
 
 // beaconBody is a Segment/PostHog-shaped beacon carrying a foreign org claim — the

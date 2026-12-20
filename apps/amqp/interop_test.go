@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"hanzo.ai/amqp/protocol"
-	psembed "hanzo.ai/pubsub/embed"
 	natsio "github.com/nats-io/nats.go"
 	amqp091 "github.com/rabbitmq/amqp091-go"
+	"hanzo.ai/amqp/protocol"
+	psembed "hanzo.ai/pubsub/embed"
 )
 
 // TestEmbeddedAMQPInteroperatesWithEmbeddedJetStream proves the two embeds work

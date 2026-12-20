@@ -15,15 +15,15 @@
 // This subsystem owns ONLY lightweight per-org governance and orchestration
 // metadata:
 //
-//   1. Programs (owner, charter, compute budget, acceptance policies) — with
-//      built-in canonical definitions for Zen, Kai, Enso, Hanzo Engine,
-//      Hanzo Agents, Infrastructure, Product Science, and Research Methods.
-//   2. Studies with explicit epistemic modes (exploratory, confirmatory,
-//      replication, qualification, monitoring), enforcing server-side that
-//      exploratory studies cannot silently become confirmatory and that every
-//      failed or partial run is preserved permanently.
-//   3. Composable operations (design, execute, observe, score, aggregate,
-//      compare, infer, review, publish) linked via a shared typed RunRef
-//      carrying shared run_id alongside distinct study_id, benchmark_id,
-//      candidate_id, item_id, and trace_id.
+//  1. Programs (owner, charter, compute budget, acceptance policies) — with
+//     built-in canonical definitions for Zen, Kai, Enso, Hanzo Engine,
+//     Hanzo Agents, Infrastructure, Product Science, and Research Methods.
+//  2. Studies with explicit epistemic modes (exploratory, confirmatory,
+//     replication, qualification, monitoring), enforcing server-side that
+//     exploratory studies cannot silently become confirmatory and that every
+//     failed or partial run is preserved permanently.
+//  3. Composable operations (design, execute, observe, score, aggregate,
+//     compare, infer, review, publish) linked via a shared typed RunRef
+//     carrying shared run_id alongside distinct study_id, benchmark_id,
+//     candidate_id, item_id, and trace_id.
 package science

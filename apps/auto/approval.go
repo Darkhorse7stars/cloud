@@ -104,7 +104,7 @@ type Approval struct {
 	// DecidedBy is who decided, "" while pending.
 	DecidedBy string `json:"decidedBy,omitempty"`
 	// Note is the approver's note, a JSON value, handed to the steps after the approval.
-	Note      string `json:"-"`
+	Note            string `json:"-"`
 	Created         int64  `json:"created"`
 	ExpiresAt       int64  `json:"expiresAt"`
 	DecidedAt       int64  `json:"decidedAt,omitempty"`

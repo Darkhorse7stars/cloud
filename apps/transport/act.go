@@ -25,11 +25,11 @@ import (
 	"net/http"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk"
 	"zap-proto.io/zip"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/trace"
 )
 
 // codingStoppedText is a stopped coding run's message when nothing running is

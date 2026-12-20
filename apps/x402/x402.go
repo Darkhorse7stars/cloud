@@ -38,6 +38,7 @@ import (
 	protocol "hanzo.ai/commerce/payment/x402"
 	luxlog "lux.network/log"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/apps/wallet"
 	"hanzo.ai/cloud/finance"
 	"hanzo.ai/cloud/internal/lock"
@@ -47,7 +48,6 @@ import (
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/account"
 	"zap-proto.io/zip"
 )
 

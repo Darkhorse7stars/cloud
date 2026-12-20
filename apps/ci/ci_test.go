@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"hanzo.ai/authz"
+	upstream "hanzo.ai/ci"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/authz"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
-	upstream "hanzo.ai/ci"
 )
 
 // probeViewer runs viewer() behind a request carrying the given headers.

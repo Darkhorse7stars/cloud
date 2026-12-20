@@ -70,11 +70,11 @@ import (
 	"strings"
 	"sync"
 
+	"go.opentelemetry.io/otel"
 	"hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/spec"
 	"zap-proto.io/zip"
-	"go.opentelemetry.io/otel"
 
 	// attr, not attribute: this package already has an attribute() — the function that
 	// stamps a signed identity onto a reduced principal's rows (public.go).

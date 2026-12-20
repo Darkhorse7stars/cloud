@@ -21,9 +21,9 @@ import (
 	"strings"
 
 	commercebilling "hanzo.ai/commerce/api/billing"
-	commercetypes "hanzo.ai/commerce/types"
 	"hanzo.ai/commerce/payment/routing"
 	"hanzo.ai/commerce/types"
+	commercetypes "hanzo.ai/commerce/types"
 	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/client"
@@ -149,7 +149,7 @@ func planeTopupIntent(ctx context.Context, in *client.TopupIntentIn) (*client.To
 	out, f := commercebilling.OpenTopupIntent(ctx, org, commercebilling.TopupIntentIn{
 		Subject: in.Subject, Country: in.Country, AmountCents: in.AmountCents, IdempotencyKey: in.IdempotencyKey,
 		Currency: in.Currency, Method: in.Method,
-		Payer: payerIn(in.Name, in.Email, in.Phone, in.Billing),
+		Payer:  payerIn(in.Name, in.Email, in.Phone, in.Billing),
 		PlanID: in.PlanID, Quantity: in.Quantity, Level: in.Level,
 		Interval: commercetypes.Interval(in.Interval), Coupon: in.Coupon, Promo: promoNow(ctx),
 	})

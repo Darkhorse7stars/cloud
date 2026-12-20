@@ -214,11 +214,11 @@ func TestCapabilitiesPlacementAndEgressGating(t *testing.T) {
 	}
 
 	cases := []struct {
-		name           string
-		cfg            openapi.PlacementConfig
-		wantPlacement  string
-		wantEgressOK   bool
-		wantEgressWhy  string
+		name          string
+		cfg           openapi.PlacementConfig
+		wantPlacement string
+		wantEgressOK  bool
+		wantEgressWhy string
 	}{
 		{
 			name:          "cloud_allows_all",

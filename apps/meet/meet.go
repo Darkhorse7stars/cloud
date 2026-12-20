@@ -35,12 +35,12 @@ import (
 	// Aliased: this package's tests already bind `account` to a UUID literal, and
 	// an import that shadows a package-level identifier is a compile error in the
 	// test build only — green `go build`, red `go test`.
+	"gopkg.in/yaml.v3"
 	"hanzo.ai/cloud/client"
 	teampeer "hanzo.ai/cloud/client/team"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/spec"
 	"zap-proto.io/zip"
-	"gopkg.in/yaml.v3"
 )
 
 // ttl is how long a minted join token is good for. Ten minutes: long enough to

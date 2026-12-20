@@ -18,9 +18,9 @@ import (
 	"hanzo.ai/cloud/internal/planetest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/meter"
-	"zap-proto.io/zip"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"zap-proto.io/zip"
 )
 
 type billDouble struct {

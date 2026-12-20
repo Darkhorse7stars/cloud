@@ -17,12 +17,12 @@ import (
 	"time"
 
 	ds "github.com/hanzo-ds/go"
-	luxlog "lux.network/log"
 	"hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/spec"
 	"hanzo.ai/o11y/pkg/poaireceipt"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

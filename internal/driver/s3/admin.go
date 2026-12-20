@@ -7,12 +7,12 @@ import (
 	"strconv"
 	"strings"
 
+	hs3 "github.com/hanzos3/go"
+	"github.com/hanzos3/go/pkg/credentials"
 	"hanzo.ai/cloud/internal/driver/pq"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/object"
 	cloudzt "hanzo.ai/cloud/sdk/zt"
-	hs3 "github.com/hanzos3/go"
-	"github.com/hanzos3/go/pkg/credentials"
 )
 
 // Admin holds the shared S3 admin connection parameters, sourced once from the

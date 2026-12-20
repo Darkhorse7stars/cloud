@@ -26,11 +26,11 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	"hanzo.ai/cloud/apps/crm"
 	"hanzo.ai/cloud/client"
 	eventpeer "hanzo.ai/cloud/client/event"
 	"hanzo.ai/cloud/sdk/plane"
-	"golang.org/x/sync/errgroup"
 )
 
 // The kinds of event, in the ledger's words. The first seven are what the stats

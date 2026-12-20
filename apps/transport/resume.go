@@ -39,9 +39,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"hanzo.ai/cloud/sdk"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+	"hanzo.ai/cloud/sdk"
 )
 
 // rendering is one turn's message, as much of it as another process needs in

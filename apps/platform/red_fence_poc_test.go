@@ -30,11 +30,11 @@ import (
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/namespace"
-	luxlog "lux.network/log"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	luxlog "lux.network/log"
 )
 
 // cdAppObj builds a real-shaped Hanzo CD Application CR in hanzo-cd, tracking a

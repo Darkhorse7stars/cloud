@@ -6,8 +6,8 @@ import (
 
 	"github.com/hanzoai/kafka/protocol"
 	"github.com/hanzoai/kafka/types"
-	psembed "hanzo.ai/pubsub/embed"
 	natsio "github.com/nats-io/nats.go"
+	psembed "hanzo.ai/pubsub/embed"
 )
 
 // TestEmbeddedKafkaInteroperatesWithEmbeddedJetStream proves the two embeds work

@@ -102,9 +102,9 @@ type mpcClient struct {
 	nodeID string
 
 	pqMu      sync.Mutex
-	pqIdent   *handshake.Identity                                    // lazily generated ML-DSA-65 client identity for ZAP-PQ-v1 fallback
-	pqPeerPin *handshake.Identity                                    // optional pinned responder identity (ZAP-PQ-v1 tests/strict pinning)
-	pqTLS     *tls.Config                                            // optional explicit Pure-PQ TLS 1.3 mTLS config (tests/override)
+	pqIdent   *handshake.Identity                                         // lazily generated ML-DSA-65 client identity for ZAP-PQ-v1 fallback
+	pqPeerPin *handshake.Identity                                         // optional pinned responder identity (ZAP-PQ-v1 tests/strict pinning)
+	pqTLS     *tls.Config                                                 // optional explicit Pure-PQ TLS 1.3 mTLS config (tests/override)
 	ztDial    func(ctx context.Context, service string) (net.Conn, error) // optional override for hanzozt DialContext in tests
 	reqSeq    atomic.Uint32
 }

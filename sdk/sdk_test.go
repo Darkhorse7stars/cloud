@@ -33,11 +33,11 @@ const (
 
 // drivers are the production backends the SDK must not link.
 var drivers = []string{
-	"github.com/jackc/pgx",               // hanzo-sql
-	"github.com/hanzokv/",                // hanzo-kv
-	"github.com/hanzos3/",                // hanzo-s3
-	"github.com/nats-io/",                // the cross-pod bus
-	"github.com/hanzo-ds/",               // datastore (the OLAP mirror)
+	"github.com/jackc/pgx",          // hanzo-sql
+	"github.com/hanzokv/",           // hanzo-kv
+	"github.com/hanzos3/",           // hanzo-s3
+	"github.com/nats-io/",           // the cross-pod bus
+	"github.com/hanzo-ds/",          // datastore (the OLAP mirror)
 	"lux.network/kms/pkg/zapclient", // remote KMS
 }
 

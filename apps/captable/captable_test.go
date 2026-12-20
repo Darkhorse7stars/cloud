@@ -8,11 +8,11 @@ import (
 	"sync"
 	"testing"
 
+	"hanzo.ai/cek"
 	"hanzo.ai/cloud/goja"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/cek"
 )
 
 // TestFullLifecycle drives the native Go cap-table engine against a REAL

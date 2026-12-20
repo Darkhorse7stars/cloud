@@ -16,8 +16,8 @@ import (
 	"sort"
 	"strings"
 
-	"lux.network/crypto/secp256k1"
 	"golang.org/x/crypto/sha3"
+	"lux.network/crypto/secp256k1"
 )
 
 // secp256k1HalfN is floor(N / 2) for secp256k1, used to enforce EIP-2 low-S

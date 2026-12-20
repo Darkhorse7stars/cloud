@@ -29,8 +29,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"zap-proto.io/zip"
 	"golang.org/x/mod/modfile"
+	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/client"
 	graphpeer "hanzo.ai/cloud/client/graph"

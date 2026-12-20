@@ -9,9 +9,9 @@ import (
 	"net/http"
 	"strings"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/object"
-	"hanzo.ai/authz"
 
 	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/cloud/sdk/bus"

@@ -16,6 +16,7 @@ import (
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/geo"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/apps/tools"
 	"hanzo.ai/cloud/script"
 	"hanzo.ai/cloud/sdk"
@@ -25,7 +26,6 @@ import (
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/spec"
 	"hanzo.ai/cloud/sdk/text"
-	"hanzo.ai/account"
 	"zap-proto.io/zip"
 )
 

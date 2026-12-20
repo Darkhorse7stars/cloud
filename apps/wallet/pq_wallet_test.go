@@ -280,12 +280,12 @@ func TestRejectP256AndForbiddenSchemes(t *testing.T) {
 //   - HTTP fallback is never touched when zap+pq:// succeeds.
 func TestMPCPQZAPTransportPreferredOverHTTP(t *testing.T) {
 	const (
-		evmAddr      = "0x11223344556677889900aabbccddeeff11223344"
-		pqPubHex     = "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899"
-		pqAddr       = "0x99887766554433221100ffeeddccbbaa99887766"
-		stubEVMSig   = "0x11" + sigHexBody
-		stubPQSign   = "0xdeadbeefcafebabe00112233445566778899aabbccddeeff"
-		stubHTTPKey  = "unused-http-key"
+		evmAddr     = "0x11223344556677889900aabbccddeeff11223344"
+		pqPubHex    = "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899"
+		pqAddr      = "0x99887766554433221100ffeeddccbbaa99887766"
+		stubEVMSig  = "0x11" + sigHexBody
+		stubPQSign  = "0xdeadbeefcafebabe00112233445566778899aabbccddeeff"
+		stubHTTPKey = "unused-http-key"
 	)
 
 	var httpHits atomic.Int32

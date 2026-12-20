@@ -9,11 +9,11 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/client/commerce"
 	gitpeer "hanzo.ai/cloud/client/git"
 	"hanzo.ai/cloud/internal/planetest"
-	"hanzo.ai/authz"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )

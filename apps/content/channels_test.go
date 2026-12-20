@@ -80,7 +80,6 @@ func (s *socialStub) Create(_ context.Context, org string, in *client.PlanePostC
 	return &client.PlanePostCreateOut{PlanePost: *p}, nil
 }
 
-
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)

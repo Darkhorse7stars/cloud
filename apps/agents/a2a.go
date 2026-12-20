@@ -39,6 +39,7 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
 	"hanzo.ai/cloud/internal/aimodel"
 	a2aproto "hanzo.ai/cloud/manifest/a2a"
 	"hanzo.ai/cloud/sdk"
@@ -50,7 +51,6 @@ import (
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/spec"
 	"zap-proto.io/zip"
-	"go.opentelemetry.io/otel/trace"
 )
 
 // The task states (A2A §4.1.3), as the wire spells them.

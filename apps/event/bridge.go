@@ -48,9 +48,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"hanzo.ai/commerce/infra"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"hanzo.ai/commerce/infra"
 )
 
 // bridgeTopic is the plugin-server's ingestion topic (KAFKA_EVENTS_PLUGIN_INGESTION

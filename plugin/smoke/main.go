@@ -89,7 +89,7 @@ var probes = []probe{
 
 	// ── authed org-scoped reads (gate without a token; 2xx with one) ──
 	{"billing-balance", http.MethodGet, "/v1/billing/balance", classAuthed},
-	{"billing-usage", http.MethodGet, "/v1/billing/usage", classAuthed}, // BUG 2: was 500
+	{"billing-usage", http.MethodGet, "/v1/billing/usage", classAuthed},  // BUG 2: was 500
 	{"router-stats", http.MethodGet, "/v1/ai/router/stats", classAuthed}, // BUG 1: was 402 authed
 	{"projects", http.MethodGet, "/v1/project", classAuthed},
 	{"agents", http.MethodGet, "/v1/agent", classAuthed},

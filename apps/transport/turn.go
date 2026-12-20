@@ -59,14 +59,14 @@ import (
 	"sync"
 	"time"
 
-	"hanzo.ai/cloud/client"
-	"hanzo.ai/cloud/manifest"
-	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/cloud/sdk/plane"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
+	"hanzo.ai/cloud/client"
+	"hanzo.ai/cloud/manifest"
+	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/plane"
 )
 
 // turnTracer is a var so a test can rebind it: a span that is created and never

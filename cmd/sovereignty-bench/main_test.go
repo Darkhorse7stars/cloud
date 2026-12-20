@@ -63,4 +63,3 @@ func TestComputeCostModelUsesMeasuredTokenCount(t *testing.T) {
 		t.Fatalf("unexpected token basis: modeled=%d measured=%d", cost.TokensPerJob, cost.MeasuredTokensPerJob)
 	}
 }
-

@@ -24,12 +24,12 @@ import (
 
 // The six Genesis ledger states in the order a commit progresses through them.
 const (
-	StateSourceMerged     = "source_merged"
-	StateManualQualified  = "manual_qualification"
-	StateNativeCI         = "native_ci_qualified"
-	StateReleaseAuth      = "release_authorization"
-	StateDeployed         = "deployed"
-	StateLiveAcceptance   = "live_acceptance_verified"
+	StateSourceMerged    = "source_merged"
+	StateManualQualified = "manual_qualification"
+	StateNativeCI        = "native_ci_qualified"
+	StateReleaseAuth     = "release_authorization"
+	StateDeployed        = "deployed"
+	StateLiveAcceptance  = "live_acceptance_verified"
 
 	attestManual     = "manual_qualification"
 	attestAuthorized = "release_authorization"

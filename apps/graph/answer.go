@@ -36,13 +36,13 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/infer"
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/account"
 	"zap-proto.io/zip"
-	"golang.org/x/sync/errgroup"
 )
 
 // The bounds on one answer. Each is the work a caller buys with one request,

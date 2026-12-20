@@ -36,12 +36,12 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/client"
 	providerpeer "hanzo.ai/cloud/client/provider"
 	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/authz"
 	"zap-proto.io/zip"
-	"golang.org/x/sync/errgroup"
 )
 
 const (

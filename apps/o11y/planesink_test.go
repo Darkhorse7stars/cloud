@@ -20,14 +20,14 @@ import (
 	"testing"
 	"time"
 
-	zaplogreceiver "hanzo.ai/o11y/pkg/zaplogreceiver"
-	zapreceiver "hanzo.ai/o11y/pkg/zapreceiver"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
+	zaplogreceiver "hanzo.ai/o11y/pkg/zaplogreceiver"
+	zapreceiver "hanzo.ai/o11y/pkg/zapreceiver"
 )
 
 // colIndex resolves a column name to its position in the fixed column list, so the

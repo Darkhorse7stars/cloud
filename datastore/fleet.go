@@ -30,10 +30,10 @@ import (
 // read then answers in ~15ms from 1-3 ClickHouse queries instead of 17,000+ Postgres RPCs.
 
 const (
-	fleetOrgBooksTable     = "hanzo.fleet_org_books"
+	fleetOrgBooksTable      = "hanzo.fleet_org_books"
 	fleetSubscriptionsTable = "hanzo.fleet_subscriptions"
-	fleetInvoicesTable     = "hanzo.fleet_invoices"
-	fleetSyncMetaTable     = "hanzo.fleet_sync_meta"
+	fleetInvoicesTable      = "hanzo.fleet_invoices"
+	fleetSyncMetaTable      = "hanzo.fleet_sync_meta"
 )
 
 const fleetInsertChunk = 200

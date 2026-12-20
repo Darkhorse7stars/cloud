@@ -23,10 +23,10 @@ import (
 	"slices"
 	"sync"
 
-	"zap-proto.io/zip"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"zap-proto.io/zip"
 )
 
 // The DATA PLANE's own measurements — what this process ingested, wrote, bound

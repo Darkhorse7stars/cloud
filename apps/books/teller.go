@@ -67,7 +67,7 @@ const (
 // the real connector.
 type tellerConn struct {
 	kms  func() secret.Store // credential store accessor; nil → bankKMS()
-	doer doer          // HTTP transport; nil → mTLS client built from the KMS cert
+	doer doer                // HTTP transport; nil → mTLS client built from the KMS cert
 	base string              // API base; "" → tellerBase
 }
 

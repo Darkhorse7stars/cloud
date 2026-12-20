@@ -28,12 +28,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/valyala/fasthttp"
 	cloud "hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/ha"
 	"hanzo.ai/namespace"
 	luxlog "lux.network/log"
-	"github.com/valyala/fasthttp"
 	"zap-proto.io/zip"
 )
 
@@ -457,7 +457,9 @@ func TestIsPeerDialError(t *testing.T) {
 // Routing is off unless asked for: a pod with peers named and a live set to route on
 // still serves every org itself.
 func TestShardRouterIsOffByDefault(t *testing.T) {
-	src := func() []ha.Member { return []ha.Member{{ID: "cloud-0", Addr: "a:8000"}, {ID: "cloud-1", Addr: "b:8000"}} }
+	src := func() []ha.Member {
+		return []ha.Member{{ID: "cloud-0", Addr: "a:8000"}, {ID: "cloud-1", Addr: "b:8000"}}
+	}
 	cfg := &cloud.Config{ShardPeers: "cloud-0@a:8000,cloud-1@b:8000", ShardSelf: "cloud-1"}
 	if r := newShardRouter(cfg, testLog(), src); r != nil {
 		t.Fatal("the shard router is on without CLOUD_SHARD_ROUTING")

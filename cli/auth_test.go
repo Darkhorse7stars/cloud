@@ -500,4 +500,3 @@ func TestAuthTokenMachineLinkFallback(t *testing.T) {
 		t.Fatalf("expected explicit --as to refuse fallback, got %q, err=%v", out, err)
 	}
 }
-

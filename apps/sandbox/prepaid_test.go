@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
 	cloud "hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/meter"
-	"hanzo.ai/account"
 )
 
 // TestMain FUNDS EVERY TEST BY DEFAULT, because the gate is fail-closed and the

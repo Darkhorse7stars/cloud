@@ -62,12 +62,12 @@ func TestServiceName(t *testing.T) {
 
 func TestNormalizeURL(t *testing.T) {
 	cases := []struct {
-		raw        string
-		defScheme  string
-		defPort    string
-		wantNorm   string
-		wantSvc    string
-		wantIsZT   bool
+		raw       string
+		defScheme string
+		defPort   string
+		wantNorm  string
+		wantSvc   string
+		wantIsZT  bool
 	}{
 		{
 			raw:       "postgres://u:p@sql.zt:5435/cloud?sslmode=require",

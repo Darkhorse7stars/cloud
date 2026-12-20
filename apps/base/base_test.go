@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"hanzo.ai/cloud/goja"
-	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/ai/address"
 	baseapp "hanzo.ai/base"
 	"hanzo.ai/base/core"
+	"hanzo.ai/cloud/goja"
+	"hanzo.ai/cloud/sdk"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )

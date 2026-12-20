@@ -85,9 +85,13 @@ func ParseMetaMessagingWebhook(body []byte) ([]MetaInboundDM, error) {
 		Entry  []struct {
 			ID        string `json:"id"`
 			Messaging []struct {
-				Sender    struct{ ID string `json:"id"` } `json:"sender"`
-				Recipient struct{ ID string `json:"id"` } `json:"recipient"`
-				Timestamp int64                           `json:"timestamp"`
+				Sender struct {
+					ID string `json:"id"`
+				} `json:"sender"`
+				Recipient struct {
+					ID string `json:"id"`
+				} `json:"recipient"`
+				Timestamp int64 `json:"timestamp"`
 				Message   *struct {
 					MID    string `json:"mid"`
 					Text   string `json:"text"`

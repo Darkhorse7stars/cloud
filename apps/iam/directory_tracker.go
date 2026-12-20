@@ -474,7 +474,7 @@ func pruneDirectoryChanges(ctx context.Context, db orm.DB, maxAge time.Duration,
 		return 0, err
 	}
 	var docs []*dirChangeDoc
-	keys, err := q.Limit(maxKeep + 1000).GetAll(ctx, &docs)
+	keys, err := q.Limit(maxKeep+1000).GetAll(ctx, &docs)
 	if err != nil {
 		return 0, err
 	}

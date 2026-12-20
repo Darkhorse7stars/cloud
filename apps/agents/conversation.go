@@ -26,6 +26,10 @@ import (
 	"net/http"
 	"strings"
 
+	openai "github.com/hanzoai/go-openai"
+	"hanzo.ai/account"
+	hz "hanzo.ai/agent"
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/apps/tools"
 	"hanzo.ai/cloud/internal/aimodel"
 	"hanzo.ai/cloud/sdk"
@@ -35,10 +39,6 @@ import (
 	"hanzo.ai/cloud/sdk/meter"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/spec"
-	"hanzo.ai/account"
-	hz "hanzo.ai/agent"
-	"hanzo.ai/authz"
-	openai "github.com/hanzoai/go-openai"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )

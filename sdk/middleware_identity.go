@@ -48,9 +48,9 @@ import (
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/authz"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )

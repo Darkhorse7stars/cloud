@@ -166,4 +166,3 @@ func TestWave4LocalHealthP95Latency(t *testing.T) {
 		t.Fatalf("local /v1/health p95 = %.3fms exceeds Wave 4 budget <=%.1fms", p95Ms, healthP95ThresholdMs)
 	}
 }
-

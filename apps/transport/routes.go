@@ -17,13 +17,13 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/plane"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/spec"
-	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
 

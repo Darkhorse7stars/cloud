@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"lux.network/geth/crypto"
 	"lux.network/geth/common"
+	"lux.network/geth/crypto"
 
 	// devmaster keys this test binary: cek opens nothing without a master and a
 	// test process has no KMS.

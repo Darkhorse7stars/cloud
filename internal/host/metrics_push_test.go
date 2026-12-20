@@ -22,12 +22,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/coord/coordtest"
 	"hanzo.ai/o11y/pkg/zapmetricreceiver"
 	luxlog "lux.network/log"
 	luxmetric "lux.network/metric"
-	"github.com/prometheus/client_golang/prometheus"
 )
 
 // A gauge recorded in this process reaches the o11y metrics receiver whole:

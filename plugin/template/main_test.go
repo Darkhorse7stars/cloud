@@ -12,9 +12,9 @@ import (
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 
+	"hanzo.ai/cloud/apps/template"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/cloud/apps/template"
 )
 
 // The gallery is tested where it lives, on SQLite. What only this host can prove is

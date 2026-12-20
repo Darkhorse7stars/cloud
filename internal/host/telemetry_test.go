@@ -14,11 +14,11 @@ import (
 
 	cloud "hanzo.ai/cloud/sdk"
 
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"hanzo.ai/cloud/sdk/env"
 	luxlog "lux.network/log"
 	"lux.network/zap"
-	"go.opentelemetry.io/otel"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
 func testLogger() luxlog.Logger { return luxlog.New("cloud-test") }

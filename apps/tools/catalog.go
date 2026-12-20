@@ -20,12 +20,12 @@ import (
 
 	"hanzo.ai/cloud/sdk/env"
 
+	"golang.org/x/net/idna"
+	"golang.org/x/net/publicsuffix"
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/namespace"
 	_ "hanzo.ai/sqlite"
-	"golang.org/x/net/idna"
-	"golang.org/x/net/publicsuffix"
 )
 
 // The CATALOG: our canonical copy of what the public MCP registries publish.

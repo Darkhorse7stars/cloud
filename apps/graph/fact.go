@@ -23,9 +23,9 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/text/unicode/norm"
 	"hanzo.ai/cloud/claim"
 	"hanzo.ai/cloud/sdk/dialect"
-	"golang.org/x/text/unicode/norm"
 )
 
 // Bounds on the three caller-sized values. Each is a store key or a sort term,

@@ -16,13 +16,13 @@ import (
 	"strings"
 	"testing"
 
-	luxlog "lux.network/log"
 	"hanzo.ai/account"
 	"hanzo.ai/authz"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
 

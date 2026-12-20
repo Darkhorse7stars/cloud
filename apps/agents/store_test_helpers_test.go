@@ -7,8 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cek"
+	"hanzo.ai/cloud/sdk"
 
 	// devmaster keys this test binary: cek opens nothing without a master and a
 	// test process has no KMS.

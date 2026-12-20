@@ -14,9 +14,9 @@ import (
 
 	"hanzo.ai/cloud/sdk"
 
+	"github.com/nats-io/nats.go/jetstream"
 	"hanzo.ai/cloud/sdk/bus"
 	"hanzo.ai/cloud/sdk/principal"
-	"github.com/nats-io/nats.go/jetstream"
 	"zap-proto.io/zip"
 )
 

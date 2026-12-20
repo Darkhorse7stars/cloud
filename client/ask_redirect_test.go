@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/valyala/fasthttp"
 	"hanzo.ai/cloud/apps/security"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/sdk/kit"
-	"github.com/valyala/fasthttp"
 	"zap-proto.io/zip"
 )
 

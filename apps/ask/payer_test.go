@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"hanzo.ai/cloud/sdk/infer"
 	"hanzo.ai/account"
+	"hanzo.ai/cloud/sdk/infer"
 	"zap-proto.io/zip"
 )
 

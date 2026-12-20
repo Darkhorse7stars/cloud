@@ -15,9 +15,9 @@ import (
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // runnerApp mounts the platform routes over a ready fake cluster so a valid

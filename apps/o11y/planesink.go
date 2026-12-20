@@ -71,12 +71,12 @@ import (
 	"time"
 
 	ds "github.com/hanzo-ds/go"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"hanzo.ai/o11y/pkg/types/llmobstypes"
 	zaplogreceiver "hanzo.ai/o11y/pkg/zaplogreceiver"
 	zapreceiver "hanzo.ai/o11y/pkg/zapreceiver"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	dsdriver "hanzo.ai/cloud/internal/driver/datastore"
 	"hanzo.ai/cloud/internal/host"

@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	luxlog "lux.network/log"
-	"zap-proto.io/zip"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	luxlog "lux.network/log"
+	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/k8s"

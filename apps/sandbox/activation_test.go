@@ -15,13 +15,13 @@ import (
 	"sync"
 	"testing"
 
-	"hanzo.ai/cloud/internal/sqltest"
-	"hanzo.ai/cloud/sdk/activation"
-	"hanzo.ai/account"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"hanzo.ai/account"
+	"hanzo.ai/cloud/internal/sqltest"
+	"hanzo.ai/cloud/sdk/activation"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 

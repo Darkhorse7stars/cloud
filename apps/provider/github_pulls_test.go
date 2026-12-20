@@ -191,11 +191,11 @@ func (ph *pullHub) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"number": 99, "title": ph.lastBody["title"], "state": "open", "draft": ph.lastBody["draft"],
-			"html_url": "https://github.com/" + repoFull + "/pull/99",
-			"body":     ph.lastBody["body"],
-			"head":     map[string]any{"ref": ph.lastBody["head"], "sha": "head99", "repo": map[string]any{"full_name": repoFull}},
-			"base":     map[string]any{"ref": ph.lastBody["base"], "repo": map[string]any{"full_name": repoFull}},
-			"user":     map[string]any{"login": "hanzo-platform[bot]", "avatar_url": "https://avatars.githubusercontent.com/in/1"},
+			"html_url":   "https://github.com/" + repoFull + "/pull/99",
+			"body":       ph.lastBody["body"],
+			"head":       map[string]any{"ref": ph.lastBody["head"], "sha": "head99", "repo": map[string]any{"full_name": repoFull}},
+			"base":       map[string]any{"ref": ph.lastBody["base"], "repo": map[string]any{"full_name": repoFull}},
+			"user":       map[string]any{"login": "hanzo-platform[bot]", "avatar_url": "https://avatars.githubusercontent.com/in/1"},
 			"created_at": "2026-11-28T18:00:00Z", "updated_at": "2026-11-28T18:00:00Z",
 		})
 
@@ -463,9 +463,9 @@ func TestGitHubRepoPullDetailFilesAndChecks(t *testing.T) {
 	ph.pullDetail["hanzoai/cloud#7"] = map[string]any{
 		"number": 7, "title": "Wire PR API", "state": "open", "draft": false,
 		"html_url": "https://github.com/hanzoai/cloud/pull/7", "body": "details",
-		"head": map[string]any{"ref": "feat/pr", "sha": "h7", "repo": map[string]any{"full_name": "zeekay/cloud"}},
-		"base": map[string]any{"ref": "main", "repo": map[string]any{"full_name": "hanzoai/cloud"}},
-		"user": map[string]any{"login": "zeekay", "avatar_url": "https://avatars.githubusercontent.com/u/1"},
+		"head":       map[string]any{"ref": "feat/pr", "sha": "h7", "repo": map[string]any{"full_name": "zeekay/cloud"}},
+		"base":       map[string]any{"ref": "main", "repo": map[string]any{"full_name": "hanzoai/cloud"}},
+		"user":       map[string]any{"login": "zeekay", "avatar_url": "https://avatars.githubusercontent.com/u/1"},
 		"created_at": "2026-11-28T10:00:00Z", "updated_at": "2026-11-28T12:00:00Z",
 		"mergeable": mergeable, "mergeable_state": "clean",
 		"additions": 150, "deletions": 12, "changed_files": 2, "commits": 3, "comments": 4,

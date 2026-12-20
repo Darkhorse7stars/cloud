@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"hanzo.ai/cloud/sdk/object"
 	hs3 "github.com/hanzos3/go"
+	"hanzo.ai/cloud/sdk/object"
 )
 
 // store is sdk/object's Store over the Hanzo S3 gateway.

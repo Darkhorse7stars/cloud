@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"testing"
 
-	psembed "hanzo.ai/pubsub/embed"
 	amqp091 "github.com/rabbitmq/amqp091-go"
+	psembed "hanzo.ai/pubsub/embed"
 )
 
 // TestUseServesAMQPOnTheBus: with the bus up, Use connects the gateway and

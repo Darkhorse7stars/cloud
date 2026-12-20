@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"regexp"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/k8s"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/spec"
-	"hanzo.ai/authz"
 
 	"hanzo.ai/cloud/sdk"
 	"zap-proto.io/zip"

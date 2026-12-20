@@ -195,13 +195,13 @@ func TestRemoteSigningEndToEndAllAlgorithms(t *testing.T) {
 		}
 
 		signPayload := map[string]any{
-			"key_ref":            "desktop-updater",
-			"artifact_sha256":    sha256HexBytes(bundle),
+			"key_ref":             "desktop-updater",
+			"artifact_sha256":     sha256HexBytes(bundle),
 			"artifact_blake2b512": blake2bHexBytes(bundle),
-			"repo_id":            "hanzoai/desktop",
-			"commit_sha":         commitSHA,
-			"provenance_digest":  provDigest,
-			"release_version":    "v3.0.0",
+			"repo_id":             "hanzoai/desktop",
+			"commit_sha":          commitSHA,
+			"provenance_digest":   provDigest,
+			"release_version":     "v3.0.0",
 		}
 		status, signBody := doSignedReq(t, app, http.MethodPost, "/v1/kms/sign", "hanzo", "ci-release-bot", false, signPayload)
 		if status != http.StatusOK {
@@ -225,9 +225,9 @@ func TestRemoteSigningEndToEndAllAlgorithms(t *testing.T) {
 
 		// POST /v1/kms/verify also succeeds with zero private key access.
 		status, verifyBody := doSignedReq(t, app, http.MethodPost, "/v1/kms/verify", "hanzo", "ci-release-bot", false, map[string]any{
-			"key_ref":            "desktop-updater",
-			"signature":          sigStr,
-			"artifact_sha256":    sha256HexBytes(bundle),
+			"key_ref":             "desktop-updater",
+			"signature":           sigStr,
+			"artifact_sha256":     sha256HexBytes(bundle),
 			"artifact_blake2b512": blake2bHexBytes(bundle),
 		})
 		if status != http.StatusOK {
@@ -590,15 +590,15 @@ func TestImportKeySuperAdminOnlyNonExportableAndRoundtrip(t *testing.T) {
 		// 5. Sign with imported key via POST /v1/kms/sign and verify offline against ORIGINAL Tauri pubkey.
 		bundle := []byte("hanzo-desktop-imported-key-update-bundle")
 		signBody := map[string]any{
-			"key_ref":            "desktop-tauri-updater",
-			"algorithm":          "ed25519-minisign",
-			"mode":               "digest",
-			"artifact_sha256":    sha256HexBytes(bundle),
+			"key_ref":             "desktop-tauri-updater",
+			"algorithm":           "ed25519-minisign",
+			"mode":                "digest",
+			"artifact_sha256":     sha256HexBytes(bundle),
 			"artifact_blake2b512": blake2bHexBytes(bundle),
-			"repo_id":            "hanzoai/desktop",
-			"commit_sha":         "0123456789abcdef0123456789abcdef01234567",
-			"provenance_digest":  sha256HexBytes([]byte("prov-imported")),
-			"release_version":    "v2.5.0",
+			"repo_id":             "hanzoai/desktop",
+			"commit_sha":          "0123456789abcdef0123456789abcdef01234567",
+			"provenance_digest":   sha256HexBytes([]byte("prov-imported")),
+			"release_version":     "v2.5.0",
 		}
 		st, signResp := doSignedReq(t, app, http.MethodPost, "/v1/kms/sign", "hanzo", "ci-release-bot", false, signBody)
 		if st != http.StatusOK {

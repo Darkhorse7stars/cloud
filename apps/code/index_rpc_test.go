@@ -6,9 +6,9 @@ import (
 	"context"
 	"testing"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
-	"hanzo.ai/account"
 )
 
 // THE OP MUST EXIST, because the thing it replaced did not.

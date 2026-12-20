@@ -448,9 +448,9 @@ func (o callOps) chat(ctx context.Context, in *aiChatIn) (*aiChat, error) {
 		return nil, a.refusal()
 	}
 	var done struct {
-		Model   string `json:"model"`
-		Status  string `json:"status"`
-		Msg     string `json:"msg"`
+		Model   string          `json:"model"`
+		Status  string          `json:"status"`
+		Msg     string          `json:"msg"`
 		Error   json.RawMessage `json:"error"`
 		Choices []struct {
 			Message struct {
@@ -679,11 +679,11 @@ func (o callOps) ask(ctx context.Context, method, path string, body []byte) (*an
 		status: resp.StatusCode(),
 		body:   bytes.Clone(raw),
 		receipt: aiReceipt{
-			Served:   string(h.Peek("X-Hanzo-Served")),
-			Routed:   string(h.Peek("X-Routed-Model")),
-			Fallback: string(h.Peek("X-Hanzo-Fallback")),
-			Reason:   string(h.Peek("X-Hanzo-Usage-Reason")),
-			PaidBy:   string(h.Peek("X-Hanzo-Paid-By")),
+			Served:    string(h.Peek("X-Hanzo-Served")),
+			Routed:    string(h.Peek("X-Routed-Model")),
+			Fallback:  string(h.Peek("X-Hanzo-Fallback")),
+			Reason:    string(h.Peek("X-Hanzo-Usage-Reason")),
+			PaidBy:    string(h.Peek("X-Hanzo-Paid-By")),
 			Class:     string(h.Peek("X-Hanzo-Usage-Class")),
 			Usage:     string(h.Peek("X-Hanzo-Usage")),
 			JinShadow: sanitizeJinShadowHeader(string(h.Peek(HeaderJinShadow))),

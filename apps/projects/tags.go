@@ -271,10 +271,10 @@ func forAudience(tags []browserTagOut, audience string) []browserTagOut {
 // carrying it also receives Hanzo AI's canonical LinkedIn Insight Tag (10406532,
 // sponsoredAccount 557450290); legacy Boost tag 10420116 is disabled and replaced.
 const (
-	hanzoMetaPixel           = "1790308611893001"
-	hanzoLinkedInPartnerID   = "10406532"
-	hanzoOpenAIPixelID       = "TXKHZduRxZZGp4B1ysfiwm"
-	disabledLinkedInPartner  = "10420116"
+	hanzoMetaPixel          = "1790308611893001"
+	hanzoLinkedInPartnerID  = "10406532"
+	hanzoOpenAIPixelID      = "TXKHZduRxZZGp4B1ysfiwm"
+	disabledLinkedInPartner = "10420116"
 )
 
 func withHanzoBrandTags(org string, tags map[string]string) map[string]string {

@@ -22,10 +22,10 @@ import (
 	"sync"
 	"time"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/client"
 	rewardpeer "hanzo.ai/cloud/client/reward"
 	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/authz"
 )
 
 const (

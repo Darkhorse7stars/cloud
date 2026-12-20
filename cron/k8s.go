@@ -15,7 +15,6 @@ import (
 
 	"hanzo.ai/cloud/sdk/env"
 
-	luxlog "lux.network/log"
 	"hanzo.ai/cloud/sdk"
 	tasksengine "hanzo.ai/tasks/pkg/tasks"
 	batchv1 "k8s.io/api/batch/v1"
@@ -27,6 +26,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+	luxlog "lux.network/log"
 )
 
 const (

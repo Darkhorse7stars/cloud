@@ -234,12 +234,12 @@ type OrgStore[T io.Closer] struct {
 	// shipEvery is how often the open durable stores that changed are shipped (see
 	// shipLoop); shipping starts with the first durable open and stops at CloseAll,
 	// which closes done.
-	shipEvery    time.Duration
-	shipOnce     sync.Once
-	stopOnce     sync.Once
-	done         chan struct{}
-	shipFail     map[namespace.Namespace]shipBackoff
-	shipWarn     *LogLimiter
+	shipEvery time.Duration
+	shipOnce  sync.Once
+	stopOnce  sync.Once
+	done      chan struct{}
+	shipFail  map[namespace.Namespace]shipBackoff
+	shipWarn  *LogLimiter
 	// closed is set by CloseAll and never cleared, which is what makes closing
 	// TERMINAL rather than a reset. Every caller of CloseAll is a Shutdown path,
 	// and a request still in flight during a rollout reaches For() after it: with

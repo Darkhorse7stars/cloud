@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"hanzo.ai/cloud/sdk/geo"
 	"hanzo.ai/ai/address"
 	aictl "hanzo.ai/ai/controllers"
+	"hanzo.ai/cloud/sdk/geo"
 	fiber "zap-proto.io/fiber/v3"
 	"zap-proto.io/zip"
 )

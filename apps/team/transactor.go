@@ -22,8 +22,8 @@ import (
 	"sync"
 	"time"
 
-	luxlog "lux.network/log"
 	"github.com/valyala/fasthttp"
+	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/spec"

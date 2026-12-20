@@ -61,11 +61,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/valyala/fasthttp"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/ha"
 	"hanzo.ai/namespace"
 	luxlog "lux.network/log"
-	"github.com/valyala/fasthttp"
 	"zap-proto.io/zip"
 )
 

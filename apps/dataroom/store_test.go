@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"hanzo.ai/cek"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/cek"
 	"hanzo.ai/namespace"
 )
 

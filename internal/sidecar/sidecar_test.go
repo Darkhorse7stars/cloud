@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
+	"hanzo.ai/cek"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/tenure"
-	"hanzo.ai/cek"
 	sqlitedrv "hanzo.ai/sqlite"
 	"hanzo.ai/vfs/replica"
 )

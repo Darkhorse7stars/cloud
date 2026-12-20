@@ -7,8 +7,8 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"net/http"
 
-	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/authz"
+	"hanzo.ai/cloud/sdk/principal"
 	"zap-proto.io/zip"
 )
 

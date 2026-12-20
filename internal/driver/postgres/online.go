@@ -33,9 +33,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/namespace"
-	"github.com/jackc/pgx/v5"
 	luxlog "lux.network/log"
 )
 

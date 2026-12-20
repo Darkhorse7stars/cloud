@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"hanzo.ai/cloud/sdk/infer"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"hanzo.ai/cloud/sdk/infer"
 )
 
 // errRefused is a provider refusal: failover moves to the next model at once, with

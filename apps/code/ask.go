@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
+	"hanzo.ai/account"
 	"hanzo.ai/cloud/internal/aimodel"
 	"hanzo.ai/cloud/sdk/infer"
-	"hanzo.ai/account"
 )
 
 // Synthesizer turns a retrieval-grounded prompt into a cited answer. It wraps the

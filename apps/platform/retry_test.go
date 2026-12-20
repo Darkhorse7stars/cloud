@@ -9,9 +9,9 @@ import (
 
 	"hanzo.ai/cloud/internal/sqltest"
 	cloud "hanzo.ai/cloud/sdk"
-	luxlog "lux.network/log"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	luxlog "lux.network/log"
 )
 
 var retryBuildSeq atomic.Int64

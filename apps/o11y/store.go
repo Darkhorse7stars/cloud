@@ -15,14 +15,14 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/otel/metric/noop"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
 	"hanzo.ai/namespace"
 	"hanzo.ai/o11y/pkg/factory"
 	o11yrt "hanzo.ai/o11y/pkg/o11y"
 	"hanzo.ai/o11y/pkg/sqlstore/postgressqlstore"
 	"hanzo.ai/sqlite"
-	"github.com/prometheus/client_golang/prometheus"
-	"go.opentelemetry.io/otel/metric/noop"
-	tracenoop "go.opentelemetry.io/otel/trace/noop"
 
 	"hanzo.ai/cloud/sdk/locus"
 )

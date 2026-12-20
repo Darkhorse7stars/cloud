@@ -57,16 +57,16 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/valyala/fasthttp"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/sdk/infer"
 	"hanzo.ai/cloud/sdk/plane"
 	"hanzo.ai/cloud/sdk/text"
-	"github.com/valyala/fasthttp"
 	zaphttp "zap-proto.io/http"
 	"zap-proto.io/zip"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/trace"
 )
 
 // surfaceTools is the tool plane read from the FLEET's composed agent MCP server.

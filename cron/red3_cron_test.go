@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	luxlog "lux.network/log"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	luxlog "lux.network/log"
 )
 
 // reaping is a cluster whose Jobs carry ttlSecondsAfterFinished: 0 (or whose TTL

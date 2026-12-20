@@ -24,12 +24,12 @@ import (
 	"testing"
 	"time"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/apps/pubsub"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/bus"
 	"hanzo.ai/cloud/sdk/principal"
-	"hanzo.ai/authz"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
