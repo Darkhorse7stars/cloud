@@ -16,6 +16,7 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/cloud/sdk/principal"
+	"hanzo.ai/cloud/sdk/stat"
 	"zap-proto.io/zip"
 )
 
@@ -666,33 +667,9 @@ func computeCompare(attempts []attempt, bench, a, b string) *pairing {
 	}
 }
 
-// mcnemarExact: two-sided exact binomial p on the discordant pairs (b,c).
+// mcnemarExact is stat.McNemarExact rounded to the four places the board shows.
 func mcnemarExact(b, cc int) float64 {
-	n := b + cc
-	if n == 0 {
-		return 1.0
-	}
-	lo := min(cc, b)
-	var tail float64
-	for k := 0; k <= lo; k++ {
-		tail += binom(n, k)
-	}
-	p := tail / math.Pow(2, float64(n)) * 2
-	if p > 1 {
-		p = 1
-	}
-	return math.Round(p*10000) / 10000
-}
-
-func binom(n, k int) float64 {
-	if k < 0 || k > n {
-		return 0
-	}
-	res := 1.0
-	for i := range k {
-		res = res * float64(n-i) / float64(i+1)
-	}
-	return res
+	return math.Round(stat.McNemarExact(b, cc)*10000) / 10000
 }
 
 // suite names a model and the catalog benchmarks to ask about.

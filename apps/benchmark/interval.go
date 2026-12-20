@@ -1,6 +1,6 @@
 package benchmark
 
-import "math"
+import "hanzo.ai/cloud/sdk/stat"
 
 // How many runs, and which one to report.
 //
@@ -48,21 +48,6 @@ import "math"
 //
 // Returns (0,0) for n == 0 — no trials is no interval, not a wide one.
 func wilson(k, n int) (lo, hi float64) {
-	if n <= 0 {
-		return 0, 0
-	}
-	const z = 1.959963985 // 95%
-	p := float64(k) / float64(n)
-	fn := float64(n)
-	den := 1 + z*z/fn
-	centre := (p + z*z/(2*fn)) / den
-	half := z * math.Sqrt(p*(1-p)/fn+z*z/(4*fn*fn)) / den
-	lo, hi = (centre-half)*100, (centre+half)*100
-	if lo < 0 {
-		lo = 0
-	}
-	if hi > 100 {
-		hi = 100
-	}
-	return lo, hi
+	lo, hi = stat.Wilson(k, n)
+	return lo * 100, hi * 100
 }
