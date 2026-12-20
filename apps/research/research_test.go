@@ -1,8 +1,8 @@
 package research
 
 // These tests prove the versioned append-only contract WITHOUT a live datastore: the
-// SQLite plane is exercised fully; the warehouse roll-up degrades fail-soft
-// (rolled_up:false) when DATASTORE_ADDR is unset, as it will when a datastore is absent.
+// SQLite plane is exercised fully; the warehouse projection is made off the request and
+// fails soft when DATASTORE_ADDR is unset, as it will when a datastore is absent.
 
 import (
 	"bytes"
@@ -570,8 +570,11 @@ func TestIngestRoundTripAndTenantIsolation(t *testing.T) {
 		if m["attempts_ingested"].(float64) != 1 || m["canonical_attempts"].(float64) != 1 || m["attempts_retained"].(float64) != 1 {
 			t.Fatalf("ingest counts wrong: %v", m)
 		}
-		if m["project"] != "enso-bench" || m["rolled_up"].(bool) != false {
-			t.Fatalf("project/rolled_up wrong: %v", m)
+		if m["project"] != "enso-bench" {
+			t.Fatalf("project wrong: %v", m)
+		}
+		if _, has := m["rolled_up"]; has {
+			t.Fatalf("an ingest answers before its projection and cannot say it was made: %v", m)
 		}
 
 		code, m = do(t, app, http.MethodGet, "/v1/research/experiments", "acme", "", nil)

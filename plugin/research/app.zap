@@ -51,6 +51,29 @@ struct Decision {
     Visibility text        @80
 }
 
+struct DispatchRequest {
+    Kind           text @0
+    Repo           text @8
+    Ref            text @16
+    Command        text @24
+    StudyID        text @32
+    ExperimentID   text @40
+    BudgetMicroUSD i64  @48
+    TimeoutSeconds i64  @56
+    IdempotencyKey text @64
+}
+
+struct DispatchResponse {
+    ID                  text @0
+    SchedulerID         text @8
+    LedgerReceiptID     text @16
+    LedgerReceiptSHA256 text @24
+    Status              text @32
+    BudgetMicroUSD      i64  @40
+    TimeoutSeconds      i64  @48
+    Deduplicated        bool @56
+}
+
 struct Evaluation {
     ID             text        @0
     Hash           text        @8
@@ -79,31 +102,37 @@ struct Evidence {
 }
 
 struct EvolutionCandidate {
-    Project          text        @0
-    CandidateID      text        @8
-    ParentIDs        list<text>  @16
-    SpecVersion      text        @24
-    MutationSurface  text        @32
-    ArtifactDigest   text        @40
-    DiffRef          text        @48
-    Proposer         text        @56
-    Contributors     list<bytes> @64
-    CreatedAt        text        @72
-    GateRef          text        @80
-    EvidenceRefs     list<text>  @88
-    Signature        text        @96
-    Attestations     list<bytes> @104
-    ProductFitness   bytes       @112
-    EvolutionFitness bytes       @120
-    Status           text        @128
-    WasQualified     bool        @136
-    QualifiedBy      text        @144
-    QualifiedAt      text        @152
-    RollbackTarget   text        @160
-    RetractedBy      text        @168
-    FiledBy          text        @176
-    ContentHash      text        @184
-    Seq              i64         @192
+    Project                    text        @0
+    CandidateID                text        @8
+    ParentIDs                  list<text>  @16
+    SpecVersion                text        @24
+    MutationSurface            text        @32
+    ArtifactDigest             text        @40
+    DiffRef                    text        @48
+    Proposer                   text        @56
+    Contributors               list<bytes> @64
+    CreatedAt                  text        @72
+    GateRef                    text        @80
+    EvidenceRefs               list<text>  @88
+    HoldoutBlind               list<bool>  @96
+    HoldoutInfluencedSelection bool        @104
+    ProvenanceClean            list<bool>  @112
+    ProvenanceAuditRef         text        @120
+    WasReplicated              list<bool>  @128
+    Derived                    list<bytes> @136
+    Signature                  text        @144
+    Attestations               list<bytes> @152
+    ProductFitness             bytes       @160
+    EvolutionFitness           bytes       @168
+    Status                     text        @176
+    WasQualified               bool        @184
+    QualifiedBy                text        @192
+    QualifiedAt                text        @200
+    RollbackTarget             text        @208
+    RetractedBy                text        @216
+    FiledBy                    text        @224
+    ContentHash                text        @232
+    Seq                        i64         @240
 }
 
 struct GrantRequest {
@@ -199,23 +228,6 @@ struct ResearchClaim {
     CreatedAt       text        @144
     UpdatedAt       text        @152
     Seq             i64         @160
-}
-
-struct ResearchSummary {
-    Project             text        @0
-    Projects            i64         @8
-    Experiments         i64         @16
-    TotalExperiments    i64         @24
-    ExperimentsRetained i64         @32
-    Evidence            i64         @40
-    EvidenceVersions    i64         @48
-    Studies             i64         @56
-    Runs                i64         @64
-    ActiveRuns          i64         @72
-    Benchmarks          i64         @80
-    CostUSD             f64         @88
-    Verdicts            bytes       @96
-    RecentVerdicts      list<bytes> @104
 }
 
 struct ResearchTotals {
@@ -366,6 +378,15 @@ struct dependentsOut {
     Evaluations list<bytes> @24
 }
 
+struct dispatchIDIn {
+    ID text @0
+}
+
+struct dispatchResumeIn {
+    ID       text @0
+    WorkerID text @8
+}
+
 struct evaluationsIn {
     ID       text @0
     Decision text @8
@@ -477,12 +498,26 @@ struct promotionsOut {
 }
 
 struct qualifyCandidateIn {
-    ID               text       @0
-    EvidenceRefs     list<text> @8
-    ProductFitness   bytes      @16
-    EvolutionFitness bytes      @24
-    Promote          bool       @32
-    Signature        text       @40
+    ID                         text       @0
+    EvidenceRefs               list<text> @8
+    HoldoutInfluencedSelection bool       @16
+    ProvenanceAuditRef         text       @24
+    ProductFitness             bytes      @32
+    EvolutionFitness           bytes      @40
+    Promote                    bool       @48
+    Signature                  text       @56
+}
+
+struct receiptsIn {
+    Project text @0
+    Run     text @8
+    SHA256  text @16
+    Since   i64  @24
+}
+
+struct receiptsOut {
+    Data  list<bytes> @0
+    Total i64         @8
 }
 
 struct regressionsIn {
@@ -522,19 +557,20 @@ struct runsIn {
     Benchmark       text @24
     System          text @32
     Study           text @40
-    AgentModel      text @48
-    AgentHarness    text @56
-    MCPClient       text @64
-    ExperimentGroup text @72
-    Completion      text @80
-    Since           text @88
-    Until           text @96
-    Org             text @104
-    Category        text @112
-    Metric          text @120
-    View            text @128
-    Limit           i64  @136
-    Cursor          text @144
+    Candidate       text @48
+    AgentModel      text @56
+    AgentHarness    text @64
+    MCPClient       text @72
+    ExperimentGroup text @80
+    Completion      text @88
+    Since           text @96
+    Until           text @104
+    Org             text @112
+    Category        text @120
+    Metric          text @128
+    View            text @136
+    Limit           i64  @144
+    Cursor          text @152
 }
 
 struct studiesIn {
@@ -563,6 +599,13 @@ struct sysmlIn {
 
 struct totalsIn {
     Project text @0
+}
+
+struct verifyIn {
+    Project      text       @0
+    HypothesisID text       @8
+    Benchmark    text       @16
+    Receipts     list<text> @24
 }
 
 struct versionsPathIn {
@@ -628,6 +671,9 @@ interface research {
     # decisions the org ?org= names granted public, and the 404 an unserved address
     # gets until that org has granted one.
     get_research_decisions(req: decisionsIn) returns (rep: decisionsOut)
+    # Returns the durable state, scheduler_id, and Science Ledger
+    # receipt for one managed science dispatch job.
+    get_research_dispatch_by_id(req: dispatchIDIn) returns (rep: DispatchResponse)
     # Answers the org's evaluations, newest first, the latest filing
     # of each Evaluation Run. ?decision= narrows to one DDT decision, and ?id= reads
     # one filing, whether or not a later filing of its run replaced it. A caller with
@@ -684,6 +730,12 @@ interface research {
     # Lists the org's promotion and rollback receipts, newest
     # first.
     get_research_promotions(req: promotionsIn) returns (rep: promotionsOut)
+    # Lists the run receipts the ledger holds for the caller's project,
+    # newest first: the artifacts filed as kind result whose bytes are JSON naming a
+    # hanzo-run-receipt schema. Each row carries the content address; the receipt itself
+    # is GET /v1/research/artifacts/{sha256}, byte for byte what was filed, so the
+    # address is the proof that nothing changed.
+    get_research_receipts(req: receiptsIn) returns (rep: receiptsOut)
     # Returns the org's canonical HIP-1404 RegressionRecords
     # newest-first.
     get_research_regressions(req: regressionsIn) returns (rep: regressionsOut)
@@ -725,10 +777,6 @@ interface research {
     # Returns the caller org's studies — the question each set
     # of runs was run to answer and what it found. ?id= narrows to one.
     get_research_studies(req: studiesIn) returns (rep: studiesOut)
-    # Returns the caller org overview summary — counts of experiments,
-    # evidence, studies, runs, and benchmarks, active run count, total cost, verdict breakdown,
-    # and recent verdicts. Org-scoped from the validated principal; ?project= narrows to one project.
-    get_research_summary(req: summaryIn) returns (rep: ResearchSummary)
     # Returns the caller org's headline aggregate plus a per-kind
     # breakdown — the observatory's poll target. Canonical and retained counts travel
     # together, so a deduped view never reads as loss. ?project= narrows to one project.
@@ -813,6 +861,19 @@ interface research {
     # agentPermissions.mayNotChange names is a person's to file: an API key, an
     # application or an agent is refused 403, as DDT's agentPermissions say.
     post_research_decisions(req: Decision) returns (rep: Decision)
+    # Schedules a narrowly authorized build, test, train, or bench
+    # workload through the managed scheduler while enforcing server-side per-task
+    # ($0.50), monthly ($5.00), timeout (900s), concurrency (1 active run), and
+    # idempotency caps, and atomically records an attributable Science Ledger receipt.
+    post_research_dispatch(req: DispatchRequest) returns (rep: DispatchResponse)
+    # Cancels a queued or running science dispatch job,
+    # terminates its child process group / cancel hook, and releases its concurrency
+    # slot and unspent monthly budget reservation.
+    post_research_dispatch_by_id_cancel(req: dispatchIDIn) returns (rep: DispatchResponse)
+    # Resumes an interrupted in-flight science dispatch job
+    # after worker failure from durable state without creating a duplicate job or
+    # re-running already-completed or cancelled experiments.
+    post_research_dispatch_by_id_resume(req: dispatchResumeIn) returns (rep: DispatchResponse)
     # Files a DDT Evaluation Run with the Decision Package Kai
     # produced. The server checks that the run has an id; with a package, that the
     # package's hash is its content hash as Kai computes it (every member but hash
@@ -870,10 +931,11 @@ interface research {
 }
 
 # ---------------------------------------------------------------------
-# 45 op(s) here. What follows is what this schema does not carry.
+# 49 op(s) here. What follows is what this schema does not carry.
 #
-# blocked (9) — the op is absent; the field has no wire form:
+# blocked (13) — the op is absent; the field has no wire form:
 #   get_research_correlate  correlateOut.Groups  []research.AgentCorrelationGroup  (no wire form)
+#   get_research_summary  ResearchSummary.FalsificationBreakdown  map[string]int  (map)
 #   get_research_xp  xpOut.Balances  []research.XPBalance  (no wire form)
 #   post_research_artifacts  artifactOut.ResolvedIDs  map[string]string  (map)
 #   post_research_benchmarks  recordBatch.ResolvedIDs  map[string]string  (map)
@@ -882,6 +944,9 @@ interface research {
 #   post_research_papers  recordBatch  research.recordBatch  (reaches one)
 #   post_research_runs  recordBatch  research.recordBatch  (reaches one)
 #   post_research_studies  recordBatch  research.recordBatch  (reaches one)
+#   post_research_verify-input  verifyOut.Hypotheses  map[string]research.HypothesisRecord  (map)
+#   post_research_verify-input  verifyOut.Receipts  map[string]jsontext.Value  (map)
+#   post_research_verify-input  verifyOut.Reports  map[string][]research.ReportTouch  (map)
 #
 # opaque (54) — crosses, arrives without its name:
 #   Comparison.A  research.Run
@@ -897,6 +962,7 @@ interface research {
 #   Evidence.Source  research.Source
 #   EvolutionCandidate.Attestations  research.CandidateAttestation (list element)
 #   EvolutionCandidate.Contributors  research.AttributionShare (list element)
+#   EvolutionCandidate.Derived  research.Derivation (list element)
 #   EvolutionCandidate.EvolutionFitness  research.EvolutionFitness
 #   EvolutionCandidate.ProductFitness  research.ProductFitness
 #   HypothesisRecord.Budget  research.HypothesisBudget
@@ -907,8 +973,6 @@ interface research {
 #   ResearchClaim.Contributors  research.AttributionShare (list element)
 #   ResearchClaim.CounterEvidence  research.CounterEvidence
 #   ResearchClaim.Replications  research.ClaimReplication (list element)
-#   ResearchSummary.RecentVerdicts  research.RecentVerdict (list element)
-#   ResearchSummary.Verdicts  research.SummaryVerdicts
 #   ResearchTotals.ByKind  research.KindTotal (list element)
 #   StandardManifest.ImplementedHIPs  research.ImplementedHIP (list element)
 #   actionsOut.Data  research.Action (list element)
@@ -934,6 +998,7 @@ interface research {
 #   promotionsOut.Data  research.PromotionReceipt (list element)
 #   qualifyCandidateIn.EvolutionFitness  research.EvolutionFitness
 #   qualifyCandidateIn.ProductFitness  research.ProductFitness
+#   receiptsOut.Data  research.ReceiptRow (list element)
 #   regressionsOut.Data  research.RegressionRecord (list element)
 #   runBatch.Runs  research.Run (list element)
 #   studiesOut.Data  research.Study (list element)

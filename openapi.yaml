@@ -73155,6 +73155,11 @@ components:
             complete status.
           format: int64
           type: integer
+        confirmed_improvements:
+          description: ConfirmedImprovements counts verified improvement runs/experiments
+            credited to this agent.
+          format: int64
+          type: integer
         delta_vs_baseline:
           description: DeltaVsBaseline is MeanScore minus the baseline group's MeanScore.
           format: double
@@ -73165,6 +73170,20 @@ components:
           items:
             type: string
           type: array
+        falsification_breakdown:
+          additionalProperties:
+            format: int64
+            type: integer
+          description: FalsificationBreakdown breaks down FalsificationDiscoveries
+            by discovery kind.
+          type: object
+        falsification_discoveries:
+          description: |-
+            FalsificationDiscoveries counts first-class falsification and audit discoveries
+            (contradicted claims, leaked holdouts, contamination findings, negative controls,
+            verified audit runs) credited 1:1 alongside confirmed improvements.
+          format: int64
+          type: integer
         improvement_pct:
           description: ImprovementPct is ((MeanScore - baseline) / |baseline|) * 100
             when baseline != 0.
@@ -73231,6 +73250,11 @@ components:
           items:
             type: string
           type: array
+        scientific_credit:
+          description: ScientificCredit is the equal-weight sum ConfirmedImprovements
+            + FalsificationDiscoveries.
+          format: int64
+          type: integer
         total_cost_usd:
           description: TotalCostUSD is the summed execution cost in USD across this
             group.
@@ -73646,6 +73670,33 @@ components:
           description: Stale is true when Hash is not the uri's newest version.
           type: boolean
       type: object
+    research.Derivation:
+      properties:
+        at:
+          description: At is when the server derived it, RFC 3339 UTC.
+          type: string
+        basis:
+          description: Basis is one sentence saying what the value rests on, or what
+            is missing.
+          type: string
+        flag:
+          description: 'Flag is the attestation decided: holdout_blind, provenance_clean
+            or was_replicated.'
+          type: string
+        refs:
+          description: 'Refs names the records the rule read: hypothesis ids, decontamination
+            record references and run ids.'
+          items:
+            type: string
+          type: array
+        rule:
+          description: Rule names the rule that decided it, for example registered_before_start.
+          type: string
+        value:
+          description: Value is what the server derived. False means not shown, which
+            is not the same as shown to be violated.
+          type: boolean
+      type: object
     research.Difference:
       properties:
         a:
@@ -73662,6 +73713,87 @@ components:
             Field is the configuration field, by its wire name: reader, k,
             dataset_digest.
           type: string
+      type: object
+    research.DispatchRequest:
+      properties:
+        budget_micro_usd:
+          description: |-
+            BudgetMicroUSD caps this job's spending in micro-USD (1 USD = 1_000_000 micro-USD).
+            Unset defaults to 500_000 ($0.50); values above 500_000 are refused server-side.
+          format: int64
+          type: integer
+        command:
+          description: Command is the workload command executed by the managed scheduler.
+          type: string
+        experiment_id:
+          description: ExperimentID links this dispatch to a specific experiment stable
+            id. Optional.
+          type: string
+        idempotency_key:
+          description: |-
+            IdempotencyKey makes duplicate submissions return the original job without
+            double-charging budgets or launching a second scheduler job. Also read from the
+            Idempotency-Key HTTP header.
+          type: string
+        kind:
+          description: 'Kind classifies the managed science workload: build, test,
+            train, or bench.'
+          type: string
+        ref:
+          description: Ref names the git branch, tag, or commit SHA to execute against.
+            Optional.
+          type: string
+        repo:
+          description: Repo names the target repository slug or clone address for
+            this workload.
+          type: string
+        study_id:
+          description: StudyID links this dispatch to a Hanzo Research study record.
+            Optional.
+          type: string
+        timeout_seconds:
+          description: |-
+            TimeoutSeconds caps wall-clock execution time in seconds. Unset defaults to 900;
+            values above 900 are refused server-side.
+          format: int64
+          type: integer
+      type: object
+    research.DispatchResponse:
+      properties:
+        budget_micro_usd:
+          description: BudgetMicroUSD is the server-enforced per-task spending cap
+            in micro-USD.
+          format: int64
+          type: integer
+        deduplicated:
+          description: |-
+            Deduplicated is true when this response returned an already-recorded dispatch rather
+            than creating or re-launching a new job.
+          type: boolean
+        id:
+          description: ID is the durable dispatch job identifier assigned by the server.
+          type: string
+        ledger_receipt_id:
+          description: LedgerReceiptID is the unique identifier of the attributable
+            Science Ledger receipt.
+          type: string
+        ledger_receipt_sha256:
+          description: LedgerReceiptSHA256 is the server-computed SHA-256 hex digest
+            of the canonical Science Ledger receipt.
+          type: string
+        scheduler_id:
+          description: SchedulerID is the durable identifier issued by the managed
+            scheduler for this job.
+          type: string
+        status:
+          description: 'Status is the job''s current lifecycle state: queued, running,
+            completed, cancelled, or failed.'
+          type: string
+        timeout_seconds:
+          description: TimeoutSeconds is the server-enforced execution timeout cap
+            in seconds.
+          format: int64
+          type: integer
       type: object
     research.Evaluation:
       properties:
@@ -73818,6 +73950,16 @@ components:
           description: CreatedAt is the RFC 3339 UTC timestamp when the candidate
             was proposed.
           type: string
+        derived:
+          description: |-
+            Derived is how the server decided holdout_blind, provenance_clean and
+            was_replicated: each value with its rule, its basis and the records it read.
+            A listing derives them over the ledger as it stands, so runs filed since the
+            candidate was written count. Qualification and promotion derive them again,
+            and a promotion receipt keeps what it rested on.
+          items:
+            $ref: '#/components/schemas/research.Derivation'
+          type: array
         diff_ref:
           description: DiffRef is the content-addressed unified diff or patch bundle
             against parent_ids[0].
@@ -73841,6 +73983,17 @@ components:
             GateRef names the evaluation benchmark or conformance suite version gating
             this candidate.
           type: string
+        holdout_blind:
+          description: |-
+            HoldoutBlind is DERIVED, never taken from a write: true only when at least
+            one run names this candidate and every run that does derives holdout_blind
+            (see Run). A value sent in a write is ignored; `derived` carries the basis.
+          type: boolean
+        holdout_influenced_selection:
+          description: |-
+            HoldoutInfluencedSelection is the filer's own report that holdout data
+            influenced selection. It can only fail the promotion gate closed.
+          type: boolean
         mutation_surface:
           description: |-
             MutationSurface names the single permitted architectural surface modified:
@@ -73866,6 +74019,19 @@ components:
           description: Proposer is the principal (did:hanzo:... or IAM user) proposing
             the candidate.
           type: string
+        provenance_audit_ref:
+          description: |-
+            ProvenanceAuditRef names the decontamination record in the store, an
+            artifact by its sha256 or a piece of evidence by its uri, hash or id. Its
+            runs fall back to it when they name none.
+          type: string
+        provenance_clean:
+          description: |-
+            ProvenanceClean is DERIVED, never taken from a write: true only when at
+            least one run names this candidate and every run that does derives
+            provenance_clean from the decontamination record it or this candidate names.
+            A value sent in a write is ignored; `derived` carries the basis.
+          type: boolean
         qualified_at:
           description: QualifiedAt is the RFC 3339 UTC timestamp when the candidate
             was qualified.
@@ -73904,6 +74070,14 @@ components:
           description: |-
             WasQualified records whether this candidate passed independent qualification
             before any subsequent retraction, enabling exact XP reversal.
+          type: boolean
+        was_replicated:
+          description: |-
+            WasReplicated is DERIVED, never taken from a write: true only when two runs
+            that name this candidate, over one study, benchmark, split and dataset
+            digest, were filed by identities that share nothing with each other or with
+            this candidate's filer. A value sent in a write is ignored; `derived` carries
+            the basis.
           type: boolean
       type: object
     research.EvolutionFitness:
@@ -74338,7 +74512,8 @@ components:
         proposer:
           description: |-
             Proposer is the human or agent principal (did:hanzo:... or IAM user) filing
-            the hypothesis; stamped from the authenticated caller when omitted.
+            the hypothesis: the authenticated caller, stamped when omitted. A write that
+            names anyone else is refused.
           type: string
         registered_at:
           description: |-
@@ -74400,6 +74575,12 @@ components:
           description: Baseline is the reference run id, in this study's project and
             study.
           type: string
+        max_protected_regression:
+          description: |-
+            MaxProtectedRegression caps allowable accuracy drop on protected
+            general-intelligence benchmarks vs baseline (defaults to 0.0: zero drop).
+          format: double
+          type: number
         metrics:
           description: Metrics are the objective followed by optional regression guardrails.
           items:
@@ -74410,6 +74591,13 @@ components:
             one).
           format: int64
           type: integer
+        protected_benchmarks:
+          description: |-
+            ProtectedBenchmarks lists additional general-intelligence or safety
+            benchmarks whose regression beyond MaxProtectedRegression blocks promotion.
+          items:
+            type: string
+          type: array
         require_intervals:
           description: |-
             RequireIntervals blocks a verdict unless both runs report non-overlapping
@@ -74770,6 +74958,13 @@ components:
         content_hash:
           description: ContentHash is the candidate state the approver read and approved.
           type: string
+        derived:
+          description: |-
+            Derived is what research derived about the candidate when it decided:
+            holdout_blind, provenance_clean and was_replicated, each with its basis.
+          items:
+            $ref: '#/components/schemas/research.Derivation'
+          type: array
         digest:
           description: |-
             Digest is sha256:<hex> of this receipt's RFC 8785 canonical JSON without
@@ -74823,12 +75018,22 @@ components:
         baseline_hash:
           description: BaselineHash pins the baseline run the review compared against.
           type: string
+        derived:
+          description: |-
+            Derived is what research derived about that run when it decided: holdout_blind
+            and provenance_clean, each with its basis.
+          items:
+            $ref: '#/components/schemas/research.Derivation'
+          type: array
         review:
           description: Review is the review action's id (improvement/<identity>).
           type: string
         review_hash:
           description: ReviewHash is the content hash of the review action's state
             that was read.
+          type: string
+        run:
+          description: Run is the candidate run whose review this is.
           type: string
         run_filed_by:
           description: RunFiledBy is who recorded the candidate run's version the
@@ -74844,6 +75049,35 @@ components:
         verdict:
           description: 'Verdict is the review''s status: improved, regressed, inconclusive
             or blocked.'
+          type: string
+      type: object
+    research.ReceiptRow:
+      properties:
+        artifact_id:
+          description: ArtifactID is the id the producer gave the receipt, receipt-<run
+            id> by convention.
+          type: string
+        bytes:
+          description: Bytes is the receipt's size in bytes.
+          format: int64
+          type: integer
+        received_at:
+          description: ReceivedAt is when research first stored it, unix seconds.
+          format: int64
+          type: integer
+        ref:
+          description: Ref is the content address as sha256:<hash>.
+          type: string
+        run:
+          description: Run is the run the receipt records.
+          type: string
+        schema:
+          description: Schema is the schema id the receipt's own JSON carries.
+          type: string
+        sha256:
+          description: |-
+            SHA256 is the receipt's content address. GET /v1/research/artifacts/{sha256}
+            returns its bytes.
           type: string
       type: object
     research.RecentVerdict:
@@ -74967,6 +75201,23 @@ components:
           type: string
         updated_at:
           description: UpdatedAt is the RFC 3339 UTC timestamp of the latest transition.
+          type: string
+      type: object
+    research.ReportTouch:
+      properties:
+        items:
+          description: |-
+            Items is null: research does not hold which items a run read, so a touch
+            counts as a look at all of them.
+          items:
+            type: string
+          type: array
+        run:
+          description: Run is the run's id.
+          type: string
+        split:
+          description: Split is the split the run recorded, empty when it recorded
+            none.
           type: string
       type: object
     research.ResearchArtifact:
@@ -75282,6 +75533,11 @@ components:
             definitions and canonical attempts.
           format: int64
           type: integer
+        confirmed_improvements:
+          description: ConfirmedImprovements counts verified improvement runs and
+            experiments.
+          format: int64
+          type: integer
         cost_usd:
           description: CostUSD is the total spend in US dollars summed across canonical
             answered experiments.
@@ -75306,6 +75562,19 @@ components:
             including superseded and retracted versions.
           format: int64
           type: integer
+        falsification_breakdown:
+          additionalProperties:
+            format: int64
+            type: integer
+          description: FalsificationBreakdown breaks down FalsificationDiscoveries
+            by discovery kind.
+          type: object
+        falsification_discoveries:
+          description: |-
+            FalsificationDiscoveries counts contradicted claims, leaked holdouts,
+            contamination findings, negative controls, and verified audit runs (1:1 equal credit).
+          format: int64
+          type: integer
         project:
           description: Project echoes the project filter when narrowed. Absent means
             the summary spans the whole org.
@@ -75323,6 +75592,11 @@ components:
           type: array
         runs:
           description: Runs counts canonical benchmark runs recorded in the scope.
+          format: int64
+          type: integer
+        scientific_credit:
+          description: ScientificCredit is the equal-weight total ConfirmedImprovements
+            + FalsificationDiscoveries.
           format: int64
           type: integer
         studies:
@@ -75474,6 +75748,20 @@ components:
             the strongest single guard on comparability: two runs over different
             dataset digests measured different items.
           type: string
+        derived:
+          description: |-
+            Derived is how the server decided holdout_blind and provenance_clean when
+            this version was filed: each value with its rule, its basis and the records
+            it read. The promotion gate derives them again over the ledger as it stands.
+          items:
+            $ref: '#/components/schemas/research.Derivation'
+          type: array
+        discovery_kind:
+          description: |-
+            DiscoveryKind classifies first-class scientific outcomes (confirmed_improvement,
+            contradicted_claim, leaked_holdout, contamination_finding, negative_control,
+            verified_audit) for equal 1:1 experimenter and auditor credit.
+          type: string
         duration_ms:
           description: DurationMS is the wall-clock execution duration in milliseconds,
             when recorded.
@@ -75490,6 +75778,13 @@ components:
             it ever did — which alone keeps completion at unknown, however well the
             counts agree.
           type: string
+        evidence_refs:
+          description: |-
+            EvidenceRefs lists per-question/per-item evidence artifact digests or URIs
+            verified in the research artifact/evidence store. Required for promotion.
+          items:
+            type: string
+          type: array
         experiment_group:
           description: |-
             ExperimentGroup ties head-to-head runs across different agent models and harnesses
@@ -75499,6 +75794,25 @@ components:
           description: |-
             FactsDigest is the sha256 of the extracted-fact layer the run retrieved
             over, for runs that have one.
+          type: string
+        holdout_blind:
+          description: |-
+            HoldoutBlind is DERIVED, never taken from a write: the server sets it from
+            the hypothesis this run names, true only when that hypothesis was registered
+            before the run's reported start and before the run was first filed. A value
+            sent in a write is ignored; `derived` carries the basis.
+          type: boolean
+        holdout_influenced_selection:
+          description: |-
+            HoldoutInfluencedSelection is the filer's own report that holdout data
+            influenced selection. It can only fail the promotion gate closed with
+            holdout_leakage_detected; no value of it makes a run blind.
+          type: boolean
+        hypothesis:
+          description: |-
+            Hypothesis is the hypothesis_id (sha256:<hex>) of the pre-registered
+            hypothesis this run tests, when it tests one. A write that names one the
+            project does not hold is refused; holdout_blind is derived from it.
           type: string
         id:
           description: |-
@@ -75564,6 +75878,18 @@ components:
             it. Two runs whose prompt digests differ read different instructions,
             whatever their prompt paths say.
           type: string
+        provenance_audit_ref:
+          description: |-
+            ProvenanceAuditRef names the decontamination record in the store, an
+            artifact by its sha256 or a piece of evidence by its uri, hash or id.
+          type: string
+        provenance_clean:
+          description: |-
+            ProvenanceClean is DERIVED, never taken from a write: the server sets it
+            from the decontamination record provenance_audit_ref names, true only when
+            that record covers this run's dataset_digest and its own counts show no
+            overlap. A value sent in a write is ignored; `derived` carries the basis.
+          type: boolean
         publishable:
           description: |-
             Publishable is consent to publish this run to the commons. A write forces
@@ -75582,6 +75908,10 @@ components:
             Reader is the model that produced the answers. Empty means the record
             does not say; the literal `none` means the run measured retrieval and
             read nothing.
+          type: string
+        replicated_from:
+          description: ReplicatedFrom names a prior run ID independently replicated
+            by this run.
           type: string
         revision:
           description: |-
@@ -75976,10 +76306,6 @@ components:
             ResolvedIDs maps any requested experiment id that was deterministically disambiguated
             because another agent_model/agent_harness already owned that stable id in this project.
           type: object
-        rolled_up:
-          description: RolledUp is false when the OLAP roll-up was skipped; the SQLite
-            write still stands.
-          type: boolean
         sha256:
           description: SHA256 is the SERVER's hash of the bytes — the artifact's identity.
           type: string
@@ -76112,6 +76438,16 @@ components:
         study:
           description: Study is the study filter applied, if any.
           type: string
+        total_confirmed_improvements:
+          description: TotalConfirmedImprovements is the total confirmed improvements
+            across all groups.
+          format: int64
+          type: integer
+        total_falsification_discoveries:
+          description: TotalFalsificationDiscoveries is the total falsification/audit
+            discoveries across all groups.
+          format: int64
+          type: integer
         total_groups:
           description: TotalGroups is len(groups).
           format: int64
@@ -76156,6 +76492,16 @@ components:
           type: string
         uri:
           description: URI is the evidence asked about.
+          type: string
+      type: object
+    research.dispatchResumeIn:
+      properties:
+        id:
+          description: ID is the dispatch job identifier from the URL path.
+          type: string
+        worker_id:
+          description: WorkerID optionally names the successor worker taking over
+            the job.
           type: string
       type: object
     research.evaluationsOut:
@@ -76315,10 +76661,6 @@ components:
             ResolvedIDs maps any requested experiment id that was deterministically disambiguated
             because another agent_model/agent_harness already owned that stable id in this project.
           type: object
-        rolled_up:
-          description: RolledUp is false when the OLAP roll-up was skipped; the SQLite
-            write still stands.
-          type: boolean
       type: object
     research.paperBatch:
       properties:
@@ -76378,6 +76720,11 @@ components:
           $ref: '#/components/schemas/research.EvolutionFitness'
           description: EvolutionFitness is the optional Level 2 meta-evolutionary
             fitness vector.
+        holdout_influenced_selection:
+          description: |-
+            HoldoutInfluencedSelection is the qualifier's report that holdout data
+            influenced selection. It can only fail the promotion gate closed.
+          type: boolean
         id:
           description: ID is the target candidate's sha256:... candidate_id from the
             URL path.
@@ -76391,10 +76738,27 @@ components:
             Promote is refused when true: qualification is evidence, and promotion is
             a person's act (POST /v1/research/candidates/{id}/promote).
           type: boolean
+        provenance_audit_ref:
+          description: |-
+            ProvenanceAuditRef names the decontamination record in the store, an artifact
+            by its sha256 or a piece of evidence by its uri, hash or id.
+          type: string
         signature:
           description: Signature is the qualifier's optional cryptographic signature
             over candidate_id.
           type: string
+      type: object
+    research.receiptsOut:
+      properties:
+        data:
+          description: Data are the receipts, newest first.
+          items:
+            $ref: '#/components/schemas/research.ReceiptRow'
+          type: array
+        total:
+          description: Total is len(data).
+          format: int64
+          type: integer
       type: object
     research.recordBatch:
       properties:
@@ -76600,6 +76964,61 @@ components:
             Project is the SysML project the elements belong to, without `@` or `#`,
             which delimit an element's uri. Required.
           type: string
+      type: object
+    research.verifyIn:
+      properties:
+        benchmark:
+          description: |-
+            Benchmark is the benchmark the receipt reports on. Empty asks nothing about
+            its reports.
+          type: string
+        hypothesis_id:
+          description: |-
+            HypothesisID is the hypothesis the receipt's claim cites, sha256:<hex>. Empty
+            asks nothing about a hypothesis.
+          type: string
+        project:
+          description: |-
+            Project is the project the hypothesis and the receipts are read in. Empty
+            takes the caller's project scope. The benchmark's reports are read across the
+            org.
+          type: string
+        receipts:
+          description: |-
+            Receipts are the receipts the lineages cite, by content address, with or
+            without the sha256: prefix. Empty asks for none.
+          items:
+            type: string
+          type: array
+      type: object
+    research.verifyOut:
+      properties:
+        hypotheses:
+          additionalProperties:
+            $ref: '#/components/schemas/research.HypothesisRecord'
+          description: |-
+            Hypotheses holds the hypothesis asked about, by id, as the server registered
+            it: when, by whom, and the dataset digests fixed with it. Present when
+            hypothesis_id was given.
+          type: object
+        receipts:
+          additionalProperties: {}
+          description: |-
+            Receipts holds each receipt asked about, by the address as it was asked, as
+            the JSON that was filed. Present when receipts were given; a receipt the
+            project does not hold is absent.
+          type: object
+        reports:
+          additionalProperties:
+            items:
+              $ref: '#/components/schemas/research.ReportTouch'
+            type: array
+          description: |-
+            Reports holds, for the benchmark asked about, every run ever filed on it in
+            any project of the org, retracted runs included, each once by its id. A run
+            counts when any version of it names the benchmark. Present when benchmark
+            was given.
+          type: object
       type: object
     research.xpOut:
       properties:
@@ -189818,6 +190237,161 @@ paths:
       x-app: research
       x-public: true
       x-tool: true
+  /v1/research/dispatch:
+    post:
+      description: |-
+        Schedules a narrowly authorized build, test, train, or bench
+        workload through the managed scheduler while enforcing server-side per-task
+        ($0.50), monthly ($5.00), timeout (900s), concurrency (1 active run), and
+        idempotency caps, and atomically records an attributable Science Ledger receipt.
+      operationId: post_research_dispatch
+      parameters:
+      - description: |-
+          IdempotencyKey makes duplicate submissions return the original job without
+          double-charging budgets or launching a second scheduler job. Also read from the
+          Idempotency-Key HTTP header.
+        in: header
+        name: Idempotency-Key
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/research.DispatchRequest'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/research.DispatchResponse'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Schedules a narrowly authorized build, test, train, or bench workload
+        through the managed scheduler while enforcing server-side per-task ($0.50),
+        monthly ($5.00), timeout (900s), concurrency (1 active run), and idempotency
+        caps, and atomically records an attributable Science Ledger receipt.
+      tags:
+      - research
+      x-app: research
+      x-public: true
+      x-tool: true
+  /v1/research/dispatch/{id}:
+    get:
+      description: |-
+        Returns the durable state, scheduler_id, and Science Ledger
+        receipt for one managed science dispatch job.
+      operationId: get_research_dispatch_by_id
+      parameters:
+      - description: ID is the dispatch job identifier from the URL path.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/research.DispatchResponse'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Returns the durable state, scheduler_id, and Science Ledger receipt
+        for one managed science dispatch job.
+      tags:
+      - research
+      x-app: research
+      x-public: true
+      x-tool: true
+  /v1/research/dispatch/{id}/cancel:
+    post:
+      description: |-
+        Cancels a queued or running science dispatch job,
+        terminates its child process group / cancel hook, and releases its concurrency
+        slot and unspent monthly budget reservation.
+      operationId: post_research_dispatch_by_id_cancel
+      parameters:
+      - description: ID is the dispatch job identifier from the URL path.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/research.DispatchResponse'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Cancels a queued or running science dispatch job, terminates its child
+        process group / cancel hook, and releases its concurrency slot and unspent
+        monthly budget reservation.
+      tags:
+      - research
+      x-app: research
+      x-public: true
+      x-tool: true
+  /v1/research/dispatch/{id}/resume:
+    post:
+      description: |-
+        Resumes an interrupted in-flight science dispatch job
+        after worker failure from durable state without creating a duplicate job or
+        re-running already-completed or cancelled experiments.
+      operationId: post_research_dispatch_by_id_resume
+      parameters:
+      - description: ID is the dispatch job identifier from the URL path.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/research.dispatchResumeIn'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/research.DispatchResponse'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Resumes an interrupted in-flight science dispatch job after worker
+        failure from durable state without creating a duplicate job or re-running
+        already-completed or cancelled experiments.
+      tags:
+      - research
+      x-app: research
+      x-public: true
+      x-tool: true
   /v1/research/evaluations:
     get:
       description: |-
@@ -190741,6 +191315,66 @@ paths:
       x-app: research
       x-public: true
       x-tool: true
+  /v1/research/receipts:
+    get:
+      description: |-
+        Lists the run receipts the ledger holds for the caller's project,
+        newest first: the artifacts filed as kind result whose bytes are JSON naming a
+        hanzo-run-receipt schema. Each row carries the content address; the receipt itself
+        is GET /v1/research/artifacts/{sha256}, byte for byte what was filed, so the
+        address is the proof that nothing changed.
+      operationId: get_research_receipts
+      parameters:
+      - description: Project narrows to one project. Empty takes the caller's project
+          scope.
+        in: query
+        name: project
+        required: false
+        schema:
+          type: string
+      - description: Run narrows to the receipts of one run, by its id.
+        in: query
+        name: run
+        required: false
+        schema:
+          type: string
+      - description: |-
+          SHA256 narrows to one receipt by its content address, with or without the
+          sha256: prefix.
+        in: query
+        name: sha256
+        required: false
+        schema:
+          type: string
+      - description: Since bounds the listing to receipts stored at or after this
+          unix second.
+        in: query
+        name: since
+        required: false
+        schema:
+          format: int64
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/research.receiptsOut'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: 'Lists the run receipts the ledger holds for the caller''s project,
+        newest first: the artifacts filed as kind result whose bytes are JSON naming
+        a hanzo-run-receipt schema.'
+      tags:
+      - research
+      x-app: research
+      x-public: true
+      x-tool: true
   /v1/research/regressions:
     get:
       description: |-
@@ -190898,6 +191532,14 @@ paths:
       - description: Study narrows to the runs belonging to one study.
         in: query
         name: study
+        required: false
+        schema:
+          type: string
+      - description: |-
+          Candidate narrows to the runs that name one candidate_id (sha256:<hex>): the
+          runs the promotion gate reads for it.
+        in: query
+        name: candidate
         required: false
         schema:
           type: string
@@ -191250,6 +191892,48 @@ paths:
           description: refused
       summary: Returns the caller org's headline aggregate plus a per-kind breakdown
         — the observatory's poll target.
+      tags:
+      - research
+      x-app: research
+      x-public: true
+      x-tool: true
+  /v1/research/verify-input:
+    post:
+      description: |-
+        Answers what a verifier needs of the ledger to check a run
+        receipt: the hypothesis registration (when and by whom, both stamped by the
+        server), the runs that have looked at the benchmark, and the stored receipts the
+        lineages cite. Every answer is read from what research holds, never from the
+        receipt under test.
+      operationId: post_research_verify-input
+      requestBody:
+        content:
+          application/json:
+            example:
+              benchmark: gpqa-diamond
+              hypothesis_id: sha256:4a8b1f2c9d3e5a7b6c8d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d
+              receipts:
+              - 3f2a9c0e5b7d1f4a6c8e0b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a
+            schema:
+              $ref: '#/components/schemas/research.verifyIn'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/research.verifyOut'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: 'Answers what a verifier needs of the ledger to check a run receipt:
+        the hypothesis registration (when and by whom, both stamped by the server),
+        the runs that have looked at the benchmark, and the stored receipts the lineages
+        cite.'
       tags:
       - research
       x-app: research

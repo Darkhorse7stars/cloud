@@ -386,7 +386,7 @@ func runStatus(s string) string {
 
 type state struct {
 	stores *cloud.OrgStore[*store]
-	wh     *warehouse
+	wh     *projector
 	disp   *dispatchManager
 }
 
@@ -400,7 +400,7 @@ func build(b cloud.Base) (state, error) {
 	// deployment, where the store is exactly the pre-durability local cache.
 	return state{
 		stores: cloud.NewOrgStore(b, "research", openStore),
-		wh:     &warehouse{},
+		wh:     &projector{sink: &warehouse{}},
 		disp:   newDispatchManager(nil),
 	}, nil
 }
@@ -465,6 +465,7 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	// HIP-1403 pre-registered hypotheses + replicated claims, HIP-1404 regressions.
 	doRoutes(app, o)
 	promotionRoutes(app, o)
+	receiptRoutes(app, o)
 	dispatchRoutes(app, o)
 	// UNTYPED, and it has to be: this route streams the artifact's raw BYTES with the
 	// artifact's own Content-Type (image/png for a snapshot, application/octet-stream
@@ -585,8 +586,6 @@ type ingestOut struct {
 	CanonicalAttempts int `json:"canonical_attempts"`
 	// AttemptsRetained is the full versioned attempt history the store now holds.
 	AttemptsRetained int `json:"attempts_retained"`
-	// RolledUp is false when the OLAP roll-up was skipped; the SQLite write still stands.
-	RolledUp bool `json:"rolled_up"`
 	// ResolvedIDs maps any requested experiment id that was deterministically disambiguated
 	// because another agent_model/agent_harness already owned that stable id in this project.
 	ResolvedIDs map[string]string `json:"resolved_ids,omitempty"`
@@ -652,13 +651,12 @@ func (o ops) postExperiments(ctx context.Context, in *IngestRequest) (*ingestOut
 		return nil, e
 	}
 
-	// Roll up best-effort — the SQLite write above is the source of truth, so a datastore
-	// outage degrades to rolled_up:false, never a failed ingest.
-	rolledUp := true
-	if err := o.s.State.wh.rollUp(ctx, org, proj, exps, in.Attempts, time.Now()); err != nil {
-		rolledUp = false
-		o.s.Log.Warn("research roll-up skipped; SQLite retains the write", "org", org, "err", err)
-	}
+	// The warehouse is a projection of the store, made after the ack is decided and
+	// never awaited: the SQLite write above is the source of truth.
+	attempts := in.Attempts
+	o.mirror(org, "experiments", func(ctx context.Context, w RollupSink) error {
+		return w.rollUp(ctx, org, proj, exps, attempts, time.Now())
+	})
 
 	cnt, err := st.counts(ctx)
 	if err != nil {
@@ -673,7 +671,6 @@ func (o ops) postExperiments(ctx context.Context, in *IngestRequest) (*ingestOut
 		ExperimentsRetained:  cnt.ExperimentsRetained,
 		CanonicalAttempts:    cnt.AttemptsCanonical,
 		AttemptsRetained:     cnt.AttemptsRetained,
-		RolledUp:             rolledUp,
 		ResolvedIDs:          resolvedIDs,
 	}, nil
 }
@@ -965,8 +962,6 @@ type artifactOut struct {
 	ReceivedAt int64 `json:"received_at"`
 	// Created is false when these exact bytes were already recorded — the write is a no-op.
 	Created bool `json:"created"`
-	// RolledUp is false when the OLAP roll-up was skipped; the SQLite write still stands.
-	RolledUp bool `json:"rolled_up"`
 	// ResolvedIDs maps any requested experiment id that was deterministically disambiguated
 	// because another agent_model/agent_harness already owned that stable id in this project.
 	ResolvedIDs map[string]string `json:"resolved_ids,omitempty"`
@@ -1068,10 +1063,9 @@ func (o ops) postArtifact(ctx context.Context, in *ResearchArtifact) (*artifactO
 	if e := o.shipDurable(org); e != nil {
 		return nil, e
 	}
-	rolledUp := true
-	if err := o.s.State.wh.rollUpArtifact(ctx, org, proj, a, time.Now()); err != nil {
-		rolledUp = false
-	}
+	o.mirror(org, "artifact", func(ctx context.Context, w RollupSink) error {
+		return w.rollUpArtifact(ctx, org, proj, a, time.Now())
+	})
 	return &artifactOut{
 		SHA256:           stored.SHA256,
 		ContentSHA256:    stored.ContentSHA256,
@@ -1082,7 +1076,6 @@ func (o ops) postArtifact(ctx context.Context, in *ResearchArtifact) (*artifactO
 		UncompressedSize: stored.UncompressedSize,
 		ReceivedAt:       stored.ReceivedAt,
 		Created:          created == 1,
-		RolledUp:         rolledUp,
 	}, nil
 }
 

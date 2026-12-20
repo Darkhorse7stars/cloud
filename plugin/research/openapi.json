@@ -1547,6 +1547,206 @@
         "x-tool": true
       }
     },
+    "/v1/research/dispatch": {
+      "post": {
+        "operationId": "post_research_dispatch",
+        "summary": "Schedules a narrowly authorized build, test, train, or bench workload through the managed scheduler while enforcing server-side per-task ($0.50), monthly ($5.00), timeout (900s), concurrency (1 active run), and idempotency caps, and atomically records an attributable Science Ledger receipt.",
+        "description": "Schedules a narrowly authorized build, test, train, or bench\nworkload through the managed scheduler while enforcing server-side per-task\n($0.50), monthly ($5.00), timeout (900s), concurrency (1 active run), and\nidempotency caps, and atomically records an attributable Science Ledger receipt.",
+        "tags": [
+          "research"
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "IdempotencyKey makes duplicate submissions return the original job without\ndouble-charging budgets or launching a second scheduler job. Also read from the\nIdempotency-Key HTTP header.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/research.DispatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/research.DispatchResponse"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/research/dispatch/{id}": {
+      "get": {
+        "operationId": "get_research_dispatch_by_id",
+        "summary": "Returns the durable state, scheduler_id, and Science Ledger receipt for one managed science dispatch job.",
+        "description": "Returns the durable state, scheduler_id, and Science Ledger\nreceipt for one managed science dispatch job.",
+        "tags": [
+          "research"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "ID is the dispatch job identifier from the URL path.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/research.DispatchResponse"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/research/dispatch/{id}/cancel": {
+      "post": {
+        "operationId": "post_research_dispatch_by_id_cancel",
+        "summary": "Cancels a queued or running science dispatch job, terminates its child process group / cancel hook, and releases its concurrency slot and unspent monthly budget reservation.",
+        "description": "Cancels a queued or running science dispatch job,\nterminates its child process group / cancel hook, and releases its concurrency\nslot and unspent monthly budget reservation.",
+        "tags": [
+          "research"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "ID is the dispatch job identifier from the URL path.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/research.DispatchResponse"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/research/dispatch/{id}/resume": {
+      "post": {
+        "operationId": "post_research_dispatch_by_id_resume",
+        "summary": "Resumes an interrupted in-flight science dispatch job after worker failure from durable state without creating a duplicate job or re-running already-completed or cancelled experiments.",
+        "description": "Resumes an interrupted in-flight science dispatch job\nafter worker failure from durable state without creating a duplicate job or\nre-running already-completed or cancelled experiments.",
+        "tags": [
+          "research"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "ID is the dispatch job identifier from the URL path.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/research.dispatchResumeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/research.DispatchResponse"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
     "/v1/research/evaluations": {
       "get": {
         "operationId": "get_research_evaluations",
@@ -2702,6 +2902,79 @@
         "x-tool": true
       }
     },
+    "/v1/research/receipts": {
+      "get": {
+        "operationId": "get_research_receipts",
+        "summary": "Lists the run receipts the ledger holds for the caller's project, newest first: the artifacts filed as kind result whose bytes are JSON naming a hanzo-run-receipt schema.",
+        "description": "Lists the run receipts the ledger holds for the caller's project,\nnewest first: the artifacts filed as kind result whose bytes are JSON naming a\nhanzo-run-receipt schema. Each row carries the content address; the receipt itself\nis GET /v1/research/artifacts/{sha256}, byte for byte what was filed, so the\naddress is the proof that nothing changed.",
+        "tags": [
+          "research"
+        ],
+        "parameters": [
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "description": "Project narrows to one project. Empty takes the caller's project scope.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "run",
+            "in": "query",
+            "required": false,
+            "description": "Run narrows to the receipts of one run, by its id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sha256",
+            "in": "query",
+            "required": false,
+            "description": "SHA256 narrows to one receipt by its content address, with or without the\nsha256: prefix.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Since bounds the listing to receipts stored at or after this unix second.",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/research.receiptsOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
     "/v1/research/regressions": {
       "get": {
         "operationId": "get_research_regressions",
@@ -2863,6 +3136,15 @@
             "in": "query",
             "required": false,
             "description": "Study narrows to the runs belonging to one study.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "candidate",
+            "in": "query",
+            "required": false,
+            "description": "Candidate narrows to the runs that name one candidate_id (sha256:\u003chex\u003e): the\nruns the promotion gate reads for it.",
             "schema": {
               "type": "string"
             }
@@ -3302,6 +3584,57 @@
         "x-tool": true
       }
     },
+    "/v1/research/verify-input": {
+      "post": {
+        "operationId": "post_research_verify-input",
+        "summary": "Answers what a verifier needs of the ledger to check a run receipt: the hypothesis registration (when and by whom, both stamped by the server), the runs that have looked at the benchmark, and the stored receipts the lineages cite.",
+        "description": "Answers what a verifier needs of the ledger to check a run\nreceipt: the hypothesis registration (when and by whom, both stamped by the\nserver), the runs that have looked at the benchmark, and the stored receipts the\nlineages cite. Every answer is read from what research holds, never from the\nreceipt under test.",
+        "tags": [
+          "research"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "benchmark": "gpqa-diamond",
+                "hypothesis_id": "sha256:4a8b1f2c9d3e5a7b6c8d0e1f2a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d",
+                "receipts": [
+                  "3f2a9c0e5b7d1f4a6c8e0b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a"
+                ]
+              },
+              "schema": {
+                "$ref": "#/components/schemas/research.verifyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/research.verifyOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
     "/v1/research/xp": {
       "get": {
         "operationId": "get_research_xp",
@@ -3466,6 +3799,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "confirmed_improvements": {
+            "description": "ConfirmedImprovements counts verified improvement runs/experiments credited to this agent.",
+            "format": "int64",
+            "type": "integer"
+          },
           "delta_vs_baseline": {
             "description": "DeltaVsBaseline is MeanScore minus the baseline group's MeanScore.",
             "format": "double",
@@ -3477,6 +3815,19 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "falsification_breakdown": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "FalsificationBreakdown breaks down FalsificationDiscoveries by discovery kind.",
+            "type": "object"
+          },
+          "falsification_discoveries": {
+            "description": "FalsificationDiscoveries counts first-class falsification and audit discoveries\n(contradicted claims, leaked holdouts, contamination findings, negative controls,\nverified audit runs) credited 1:1 alongside confirmed improvements.",
+            "format": "int64",
+            "type": "integer"
           },
           "improvement_pct": {
             "description": "ImprovementPct is ((MeanScore - baseline) / |baseline|) * 100 when baseline != 0.",
@@ -3547,6 +3898,11 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "scientific_credit": {
+            "description": "ScientificCredit is the equal-weight sum ConfirmedImprovements + FalsificationDiscoveries.",
+            "format": "int64",
+            "type": "integer"
           },
           "total_cost_usd": {
             "description": "TotalCostUSD is the summed execution cost in USD across this group.",
@@ -3962,6 +4318,38 @@
         },
         "type": "object"
       },
+      "research.Derivation": {
+        "properties": {
+          "at": {
+            "description": "At is when the server derived it, RFC 3339 UTC.",
+            "type": "string"
+          },
+          "basis": {
+            "description": "Basis is one sentence saying what the value rests on, or what is missing.",
+            "type": "string"
+          },
+          "flag": {
+            "description": "Flag is the attestation decided: holdout_blind, provenance_clean or was_replicated.",
+            "type": "string"
+          },
+          "refs": {
+            "description": "Refs names the records the rule read: hypothesis ids, decontamination record references and run ids.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rule": {
+            "description": "Rule names the rule that decided it, for example registered_before_start.",
+            "type": "string"
+          },
+          "value": {
+            "description": "Value is what the server derived. False means not shown, which is not the same as shown to be violated.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "research.Difference": {
         "properties": {
           "a": {
@@ -3975,6 +4363,88 @@
           "field": {
             "description": "Field is the configuration field, by its wire name: reader, k,\ndataset_digest.",
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "research.DispatchRequest": {
+        "properties": {
+          "budget_micro_usd": {
+            "description": "BudgetMicroUSD caps this job's spending in micro-USD (1 USD = 1_000_000 micro-USD).\nUnset defaults to 500_000 ($0.50); values above 500_000 are refused server-side.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "command": {
+            "description": "Command is the workload command executed by the managed scheduler.",
+            "type": "string"
+          },
+          "experiment_id": {
+            "description": "ExperimentID links this dispatch to a specific experiment stable id. Optional.",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "IdempotencyKey makes duplicate submissions return the original job without\ndouble-charging budgets or launching a second scheduler job. Also read from the\nIdempotency-Key HTTP header.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Kind classifies the managed science workload: build, test, train, or bench.",
+            "type": "string"
+          },
+          "ref": {
+            "description": "Ref names the git branch, tag, or commit SHA to execute against. Optional.",
+            "type": "string"
+          },
+          "repo": {
+            "description": "Repo names the target repository slug or clone address for this workload.",
+            "type": "string"
+          },
+          "study_id": {
+            "description": "StudyID links this dispatch to a Hanzo Research study record. Optional.",
+            "type": "string"
+          },
+          "timeout_seconds": {
+            "description": "TimeoutSeconds caps wall-clock execution time in seconds. Unset defaults to 900;\nvalues above 900 are refused server-side.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "research.DispatchResponse": {
+        "properties": {
+          "budget_micro_usd": {
+            "description": "BudgetMicroUSD is the server-enforced per-task spending cap in micro-USD.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "deduplicated": {
+            "description": "Deduplicated is true when this response returned an already-recorded dispatch rather\nthan creating or re-launching a new job.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "ID is the durable dispatch job identifier assigned by the server.",
+            "type": "string"
+          },
+          "ledger_receipt_id": {
+            "description": "LedgerReceiptID is the unique identifier of the attributable Science Ledger receipt.",
+            "type": "string"
+          },
+          "ledger_receipt_sha256": {
+            "description": "LedgerReceiptSHA256 is the server-computed SHA-256 hex digest of the canonical Science Ledger receipt.",
+            "type": "string"
+          },
+          "scheduler_id": {
+            "description": "SchedulerID is the durable identifier issued by the managed scheduler for this job.",
+            "type": "string"
+          },
+          "status": {
+            "description": "Status is the job's current lifecycle state: queued, running, completed, cancelled, or failed.",
+            "type": "string"
+          },
+          "timeout_seconds": {
+            "description": "TimeoutSeconds is the server-enforced execution timeout cap in seconds.",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -4109,6 +4579,13 @@
             "description": "CreatedAt is the RFC 3339 UTC timestamp when the candidate was proposed.",
             "type": "string"
           },
+          "derived": {
+            "description": "Derived is how the server decided holdout_blind, provenance_clean and\nwas_replicated: each value with its rule, its basis and the records it read.\nA listing derives them over the ledger as it stands, so runs filed since the\ncandidate was written count. Qualification and promotion derive them again,\nand a promotion receipt keeps what it rested on.",
+            "items": {
+              "$ref": "#/components/schemas/research.Derivation"
+            },
+            "type": "array"
+          },
           "diff_ref": {
             "description": "DiffRef is the content-addressed unified diff or patch bundle against parent_ids[0].",
             "type": "string"
@@ -4132,6 +4609,14 @@
             "description": "GateRef names the evaluation benchmark or conformance suite version gating\nthis candidate.",
             "type": "string"
           },
+          "holdout_blind": {
+            "description": "HoldoutBlind is DERIVED, never taken from a write: true only when at least\none run names this candidate and every run that does derives holdout_blind\n(see Run). A value sent in a write is ignored; `derived` carries the basis.",
+            "type": "boolean"
+          },
+          "holdout_influenced_selection": {
+            "description": "HoldoutInfluencedSelection is the filer's own report that holdout data\ninfluenced selection. It can only fail the promotion gate closed.",
+            "type": "boolean"
+          },
           "mutation_surface": {
             "description": "MutationSurface names the single permitted architectural surface modified:\nharness.policy, engine.strategy, router.cascade, model.adapter, or research.protocol.",
             "type": "string"
@@ -4154,6 +4639,14 @@
           "proposer": {
             "description": "Proposer is the principal (did:hanzo:... or IAM user) proposing the candidate.",
             "type": "string"
+          },
+          "provenance_audit_ref": {
+            "description": "ProvenanceAuditRef names the decontamination record in the store, an\nartifact by its sha256 or a piece of evidence by its uri, hash or id. Its\nruns fall back to it when they name none.",
+            "type": "string"
+          },
+          "provenance_clean": {
+            "description": "ProvenanceClean is DERIVED, never taken from a write: true only when at\nleast one run names this candidate and every run that does derives\nprovenance_clean from the decontamination record it or this candidate names.\nA value sent in a write is ignored; `derived` carries the basis.",
+            "type": "boolean"
           },
           "qualified_at": {
             "description": "QualifiedAt is the RFC 3339 UTC timestamp when the candidate was qualified.",
@@ -4190,6 +4683,10 @@
           },
           "was_qualified": {
             "description": "WasQualified records whether this candidate passed independent qualification\nbefore any subsequent retraction, enabling exact XP reversal.",
+            "type": "boolean"
+          },
+          "was_replicated": {
+            "description": "WasReplicated is DERIVED, never taken from a write: true only when two runs\nthat name this candidate, over one study, benchmark, split and dataset\ndigest, were filed by identities that share nothing with each other or with\nthis candidate's filer. A value sent in a write is ignored; `derived` carries\nthe basis.",
             "type": "boolean"
           }
         },
@@ -4564,7 +5061,7 @@
             "type": "string"
           },
           "proposer": {
-            "description": "Proposer is the human or agent principal (did:hanzo:... or IAM user) filing\nthe hypothesis; stamped from the authenticated caller when omitted.",
+            "description": "Proposer is the human or agent principal (did:hanzo:... or IAM user) filing\nthe hypothesis: the authenticated caller, stamped when omitted. A write that\nnames anyone else is refused.",
             "type": "string"
           },
           "registered_at": {
@@ -4633,6 +5130,11 @@
             "description": "Baseline is the reference run id, in this study's project and study.",
             "type": "string"
           },
+          "max_protected_regression": {
+            "description": "MaxProtectedRegression caps allowable accuracy drop on protected\ngeneral-intelligence benchmarks vs baseline (defaults to 0.0: zero drop).",
+            "format": "double",
+            "type": "number"
+          },
           "metrics": {
             "description": "Metrics are the objective followed by optional regression guardrails.",
             "items": {
@@ -4644,6 +5146,13 @@
             "description": "MinQuestions is the minimum completed evaluation size (at least one).",
             "format": "int64",
             "type": "integer"
+          },
+          "protected_benchmarks": {
+            "description": "ProtectedBenchmarks lists additional general-intelligence or safety\nbenchmarks whose regression beyond MaxProtectedRegression blocks promotion.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "require_intervals": {
             "description": "RequireIntervals blocks a verdict unless both runs report non-overlapping\nintervals for the primary metric. Intervals must use the same method.",
@@ -5007,6 +5516,13 @@
             "description": "ContentHash is the candidate state the approver read and approved.",
             "type": "string"
           },
+          "derived": {
+            "description": "Derived is what research derived about the candidate when it decided:\nholdout_blind, provenance_clean and was_replicated, each with its basis.",
+            "items": {
+              "$ref": "#/components/schemas/research.Derivation"
+            },
+            "type": "array"
+          },
           "digest": {
             "description": "Digest is sha256:\u003chex\u003e of this receipt's RFC 8785 canonical JSON without\nthe digest member.",
             "type": "string"
@@ -5068,12 +5584,23 @@
             "description": "BaselineHash pins the baseline run the review compared against.",
             "type": "string"
           },
+          "derived": {
+            "description": "Derived is what research derived about that run when it decided: holdout_blind\nand provenance_clean, each with its basis.",
+            "items": {
+              "$ref": "#/components/schemas/research.Derivation"
+            },
+            "type": "array"
+          },
           "review": {
             "description": "Review is the review action's id (improvement/\u003cidentity\u003e).",
             "type": "string"
           },
           "review_hash": {
             "description": "ReviewHash is the content hash of the review action's state that was read.",
+            "type": "string"
+          },
+          "run": {
+            "description": "Run is the candidate run whose review this is.",
             "type": "string"
           },
           "run_filed_by": {
@@ -5090,6 +5617,41 @@
           },
           "verdict": {
             "description": "Verdict is the review's status: improved, regressed, inconclusive or blocked.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "research.ReceiptRow": {
+        "properties": {
+          "artifact_id": {
+            "description": "ArtifactID is the id the producer gave the receipt, receipt-\u003crun id\u003e by convention.",
+            "type": "string"
+          },
+          "bytes": {
+            "description": "Bytes is the receipt's size in bytes.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "received_at": {
+            "description": "ReceivedAt is when research first stored it, unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "ref": {
+            "description": "Ref is the content address as sha256:\u003chash\u003e.",
+            "type": "string"
+          },
+          "run": {
+            "description": "Run is the run the receipt records.",
+            "type": "string"
+          },
+          "schema": {
+            "description": "Schema is the schema id the receipt's own JSON carries.",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "SHA256 is the receipt's content address. GET /v1/research/artifacts/{sha256}\nreturns its bytes.",
             "type": "string"
           }
         },
@@ -5219,6 +5781,26 @@
           },
           "updated_at": {
             "description": "UpdatedAt is the RFC 3339 UTC timestamp of the latest transition.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "research.ReportTouch": {
+        "properties": {
+          "items": {
+            "description": "Items is null: research does not hold which items a run read, so a touch\ncounts as a look at all of them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "run": {
+            "description": "Run is the run's id.",
+            "type": "string"
+          },
+          "split": {
+            "description": "Split is the split the run recorded, empty when it recorded none.",
             "type": "string"
           }
         },
@@ -5493,6 +6075,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "confirmed_improvements": {
+            "description": "ConfirmedImprovements counts verified improvement runs and experiments.",
+            "format": "int64",
+            "type": "integer"
+          },
           "cost_usd": {
             "description": "CostUSD is the total spend in US dollars summed across canonical answered experiments.",
             "format": "double",
@@ -5518,6 +6105,19 @@
             "format": "int64",
             "type": "integer"
           },
+          "falsification_breakdown": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "FalsificationBreakdown breaks down FalsificationDiscoveries by discovery kind.",
+            "type": "object"
+          },
+          "falsification_discoveries": {
+            "description": "FalsificationDiscoveries counts contradicted claims, leaked holdouts,\ncontamination findings, negative controls, and verified audit runs (1:1 equal credit).",
+            "format": "int64",
+            "type": "integer"
+          },
           "project": {
             "description": "Project echoes the project filter when narrowed. Absent means the summary spans the whole org.",
             "type": "string"
@@ -5536,6 +6136,11 @@
           },
           "runs": {
             "description": "Runs counts canonical benchmark runs recorded in the scope.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "scientific_credit": {
+            "description": "ScientificCredit is the equal-weight total ConfirmedImprovements + FalsificationDiscoveries.",
             "format": "int64",
             "type": "integer"
           },
@@ -5664,6 +6269,17 @@
             "description": "DatasetDigest is the sha256 of the dataset the run scored against. It is\nthe strongest single guard on comparability: two runs over different\ndataset digests measured different items.",
             "type": "string"
           },
+          "derived": {
+            "description": "Derived is how the server decided holdout_blind and provenance_clean when\nthis version was filed: each value with its rule, its basis and the records\nit read. The promotion gate derives them again over the ledger as it stands.",
+            "items": {
+              "$ref": "#/components/schemas/research.Derivation"
+            },
+            "type": "array"
+          },
+          "discovery_kind": {
+            "description": "DiscoveryKind classifies first-class scientific outcomes (confirmed_improvement,\ncontradicted_claim, leaked_holdout, contamination_finding, negative_control,\nverified_audit) for equal 1:1 experimenter and auditor credit.",
+            "type": "string"
+          },
           "duration_ms": {
             "description": "DurationMS is the wall-clock execution duration in milliseconds, when recorded.",
             "format": "int64",
@@ -5677,12 +6293,31 @@
             "description": "Ended is when it stopped, RFC3339. Empty means the record does not say\nit ever did — which alone keeps completion at unknown, however well the\ncounts agree.",
             "type": "string"
           },
+          "evidence_refs": {
+            "description": "EvidenceRefs lists per-question/per-item evidence artifact digests or URIs\nverified in the research artifact/evidence store. Required for promotion.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "experiment_group": {
             "description": "ExperimentGroup ties head-to-head runs across different agent models and harnesses\nexecuting the same task or benchmark together for correlation and leaderboard ranking.",
             "type": "string"
           },
           "facts_digest": {
             "description": "FactsDigest is the sha256 of the extracted-fact layer the run retrieved\nover, for runs that have one.",
+            "type": "string"
+          },
+          "holdout_blind": {
+            "description": "HoldoutBlind is DERIVED, never taken from a write: the server sets it from\nthe hypothesis this run names, true only when that hypothesis was registered\nbefore the run's reported start and before the run was first filed. A value\nsent in a write is ignored; `derived` carries the basis.",
+            "type": "boolean"
+          },
+          "holdout_influenced_selection": {
+            "description": "HoldoutInfluencedSelection is the filer's own report that holdout data\ninfluenced selection. It can only fail the promotion gate closed with\nholdout_leakage_detected; no value of it makes a run blind.",
+            "type": "boolean"
+          },
+          "hypothesis": {
+            "description": "Hypothesis is the hypothesis_id (sha256:\u003chex\u003e) of the pre-registered\nhypothesis this run tests, when it tests one. A write that names one the\nproject does not hold is refused; holdout_blind is derived from it.",
             "type": "string"
           },
           "id": {
@@ -5730,6 +6365,14 @@
             "description": "PromptDigest is the sha256 of that file's bytes as the harness recorded\nit. Two runs whose prompt digests differ read different instructions,\nwhatever their prompt paths say.",
             "type": "string"
           },
+          "provenance_audit_ref": {
+            "description": "ProvenanceAuditRef names the decontamination record in the store, an\nartifact by its sha256 or a piece of evidence by its uri, hash or id.",
+            "type": "string"
+          },
+          "provenance_clean": {
+            "description": "ProvenanceClean is DERIVED, never taken from a write: the server sets it\nfrom the decontamination record provenance_audit_ref names, true only when\nthat record covers this run's dataset_digest and its own counts show no\noverlap. A value sent in a write is ignored; `derived` carries the basis.",
+            "type": "boolean"
+          },
           "publishable": {
             "description": "Publishable is consent to publish this run to the commons. A write forces\nfalse; only a grant sets it.",
             "type": "boolean"
@@ -5741,6 +6384,10 @@
           },
           "reader": {
             "description": "Reader is the model that produced the answers. Empty means the record\ndoes not say; the literal `none` means the run measured retrieval and\nread nothing.",
+            "type": "string"
+          },
+          "replicated_from": {
+            "description": "ReplicatedFrom names a prior run ID independently replicated by this run.",
             "type": "string"
           },
           "revision": {
@@ -6136,10 +6783,6 @@
             "description": "ResolvedIDs maps any requested experiment id that was deterministically disambiguated\nbecause another agent_model/agent_harness already owned that stable id in this project.",
             "type": "object"
           },
-          "rolled_up": {
-            "description": "RolledUp is false when the OLAP roll-up was skipped; the SQLite write still stands.",
-            "type": "boolean"
-          },
           "sha256": {
             "description": "SHA256 is the SERVER's hash of the bytes — the artifact's identity.",
             "type": "string"
@@ -6308,6 +6951,16 @@
             "description": "Study is the study filter applied, if any.",
             "type": "string"
           },
+          "total_confirmed_improvements": {
+            "description": "TotalConfirmedImprovements is the total confirmed improvements across all groups.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_falsification_discoveries": {
+            "description": "TotalFalsificationDiscoveries is the total falsification/audit discoveries across all groups.",
+            "format": "int64",
+            "type": "integer"
+          },
           "total_groups": {
             "description": "TotalGroups is len(groups).",
             "format": "int64",
@@ -6360,6 +7013,19 @@
           },
           "uri": {
             "description": "URI is the evidence asked about.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "research.dispatchResumeIn": {
+        "properties": {
+          "id": {
+            "description": "ID is the dispatch job identifier from the URL path.",
+            "type": "string"
+          },
+          "worker_id": {
+            "description": "WorkerID optionally names the successor worker taking over the job.",
             "type": "string"
           }
         },
@@ -6549,10 +7215,6 @@
             },
             "description": "ResolvedIDs maps any requested experiment id that was deterministically disambiguated\nbecause another agent_model/agent_harness already owned that stable id in this project.",
             "type": "object"
-          },
-          "rolled_up": {
-            "description": "RolledUp is false when the OLAP roll-up was skipped; the SQLite write still stands.",
-            "type": "boolean"
           }
         },
         "type": "object"
@@ -6633,6 +7295,10 @@
             "$ref": "#/components/schemas/research.EvolutionFitness",
             "description": "EvolutionFitness is the optional Level 2 meta-evolutionary fitness vector."
           },
+          "holdout_influenced_selection": {
+            "description": "HoldoutInfluencedSelection is the qualifier's report that holdout data\ninfluenced selection. It can only fail the promotion gate closed.",
+            "type": "boolean"
+          },
           "id": {
             "description": "ID is the target candidate's sha256:... candidate_id from the URL path.",
             "type": "string"
@@ -6645,9 +7311,30 @@
             "description": "Promote is refused when true: qualification is evidence, and promotion is\na person's act (POST /v1/research/candidates/{id}/promote).",
             "type": "boolean"
           },
+          "provenance_audit_ref": {
+            "description": "ProvenanceAuditRef names the decontamination record in the store, an artifact\nby its sha256 or a piece of evidence by its uri, hash or id.",
+            "type": "string"
+          },
           "signature": {
             "description": "Signature is the qualifier's optional cryptographic signature over candidate_id.",
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "research.receiptsOut": {
+        "properties": {
+          "data": {
+            "description": "Data are the receipts, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/research.ReceiptRow"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "Total is len(data).",
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -6861,6 +7548,57 @@
           "project": {
             "description": "Project is the SysML project the elements belong to, without `@` or `#`,\nwhich delimit an element's uri. Required.",
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "research.verifyIn": {
+        "properties": {
+          "benchmark": {
+            "description": "Benchmark is the benchmark the receipt reports on. Empty asks nothing about\nits reports.",
+            "type": "string"
+          },
+          "hypothesis_id": {
+            "description": "HypothesisID is the hypothesis the receipt's claim cites, sha256:\u003chex\u003e. Empty\nasks nothing about a hypothesis.",
+            "type": "string"
+          },
+          "project": {
+            "description": "Project is the project the hypothesis and the receipts are read in. Empty\ntakes the caller's project scope. The benchmark's reports are read across the\norg.",
+            "type": "string"
+          },
+          "receipts": {
+            "description": "Receipts are the receipts the lineages cite, by content address, with or\nwithout the sha256: prefix. Empty asks for none.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "research.verifyOut": {
+        "properties": {
+          "hypotheses": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/research.HypothesisRecord"
+            },
+            "description": "Hypotheses holds the hypothesis asked about, by id, as the server registered\nit: when, by whom, and the dataset digests fixed with it. Present when\nhypothesis_id was given.",
+            "type": "object"
+          },
+          "receipts": {
+            "additionalProperties": {},
+            "description": "Receipts holds each receipt asked about, by the address as it was asked, as\nthe JSON that was filed. Present when receipts were given; a receipt the\nproject does not hold is absent.",
+            "type": "object"
+          },
+          "reports": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/research.ReportTouch"
+              },
+              "type": "array"
+            },
+            "description": "Reports holds, for the benchmark asked about, every run ever filed on it in\nany project of the org, retracted runs included, each once by its id. A run\ncounts when any version of it names the benchmark. Present when benchmark\nwas given.",
+            "type": "object"
           }
         },
         "type": "object"

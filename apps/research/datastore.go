@@ -35,6 +35,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"hanzo.ai/cloud/datastore"
@@ -46,6 +47,49 @@ const (
 	researchArtifactTable   = "hanzo.research_artifact"
 	researchRunTable        = "hanzo.research_run"
 )
+
+// projectionBudget is how long one warehouse projection may run, DDL included.
+const projectionBudget = 20 * time.Second
+
+// projectionLimit is how many projections may be in flight at once. A datastore that
+// stops answering fills it; the writes after that are not projected and ReconcileWarehouse
+// replays them from the store.
+const projectionLimit = 64
+
+// projector is the only way a handler reaches the warehouse. A projection runs after
+// the write has committed and shipped, on its own deadline and off the request, so a
+// datastore that is slow or gone delays and fails nothing the caller was told.
+type projector struct {
+	sink     RollupSink
+	inflight atomic.Int32
+}
+
+// mirror hands fn to the warehouse and returns at once. The projection runs on a
+// context of its own, bounded by projectionBudget: nothing of the request outlives
+// the response, so a request's context is never read after the handler returns. One
+// that cannot start because projectionLimit are already running is dropped, since
+// the store holds the write.
+func (o ops) mirror(org, what string, fn func(context.Context, RollupSink) error) {
+	p := o.s.State.wh
+	if p.inflight.Add(1) > projectionLimit {
+		p.inflight.Add(-1)
+		o.s.Log.Warn("research warehouse projection dropped; the store retains the write", "org", org, "what", what)
+		return
+	}
+	go func() {
+		defer p.inflight.Add(-1)
+		defer func() {
+			if v := recover(); v != nil {
+				o.s.Log.Error("research warehouse projection panicked", "org", org, "what", what, "panic", fmt.Sprint(v))
+			}
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), projectionBudget)
+		defer cancel()
+		if err := fn(ctx, p.sink); err != nil {
+			o.s.Log.Warn("research warehouse projection failed; the store retains the write", "org", org, "what", what, "err", err)
+		}
+	}()
+}
 
 // warehouse holds ONLY the idempotent-DDL latch; the connection is aiobject's package
 // global. dsReady latches on success only, so a datastore still connecting at boot is

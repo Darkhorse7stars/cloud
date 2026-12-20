@@ -47,11 +47,11 @@ import (
 )
 
 // gate answers the review evidence for cur, or the refusal that stops it.
-func gate(ctx context.Context, tx orm.DB, cur candidateRecord, approver []string) ([]ReceiptEvidence, error) {
+func gate(ctx context.Context, tx orm.DB, cur candidateRecord, approver []string) ([]ReceiptEvidence, []Derivation, error) {
 	interested := append(slices.Clone(cur.FiledAs), approver...)
 	var runRecs []runRecord
 	if _, err := tx.Query(kindRun).GetAll(ctx, &runRecs); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	runs := canonical(runRecs)
 	// Reconcile any expected runs pre-registered for this candidate before execution.
@@ -59,10 +59,10 @@ func gate(ctx context.Context, tx orm.DB, cur candidateRecord, approver []string
 	// promotion gate closed rather than being silently ignored.
 	expectedRuns, missingIssues, err := reconcileExpectedInTx(ctx, tx, cur, runs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(missingIssues) > 0 {
-		return nil, refusal("missing_expected_run",
+		return nil, nil, refusal("missing_expected_run",
 			"promotion blocked: "+strconv.Itoa(len(missingIssues))+" expected run(s) failed reconciliation ("+missingIssues[0].Detail+")").(*zip.HTTPError).With(map[string]any{"reconciliation": missingIssues})
 	}
 	versions := map[string][]runRecord{} // every version of each run, by stable id
@@ -71,7 +71,7 @@ func gate(ctx context.Context, tx orm.DB, cur candidateRecord, approver []string
 	}
 	var studyRecs []studyRecord
 	if _, err := tx.Query(kindStudy).GetAll(ctx, &studyRecs); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// Verify every registered expected run belongs to a canonical study with an
 	// ImprovementPolicy so expected runs cannot be routed to an ungated study.
@@ -84,13 +84,13 @@ func gate(ctx context.Context, tx orm.DB, cur candidateRecord, approver []string
 	for _, exp := range expectedRuns {
 		s, ok := studiesByID[exp.Study]
 		if !ok || s.Improvement == nil {
-			return nil, refusal("missing_expected_run",
+			return nil, nil, refusal("missing_expected_run",
 				"expected run "+strconv.Quote(exp.RunID)+" names study "+strconv.Quote(exp.Study)+" which has no canonical ImprovementPolicy")
 		}
 	}
 	var actionRecs []actionRecord
 	if _, err := tx.Query(kindAction).GetAll(ctx, &actionRecs); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	filed := map[string]bool{} // review ids the reviewer filed, any version
 	for _, a := range actionRecs {
@@ -116,7 +116,7 @@ func gate(ctx context.Context, tx orm.DB, cur candidateRecord, approver []string
 			}
 			base, ok := runs[s.Project+"\x00"+s.Improvement.Baseline]
 			if !ok || base.Study != s.ID {
-				return nil, refusal("review_unverified", "run "+strconv.Quote(r.ID)+" names this candidate in study "+strconv.Quote(s.ID)+", whose baseline run "+strconv.Quote(s.Improvement.Baseline)+" is not filed, so it has no review")
+				return nil, nil, refusal("review_unverified", "run "+strconv.Quote(r.ID)+" names this candidate in study "+strconv.Quote(s.ID)+", whose baseline run "+strconv.Quote(s.Improvement.Baseline)+" is not filed, so it has no review")
 			}
 			want := reviewImprovement(study, base.toRun(), r.toRun())
 			id := reviewID(study, want)
@@ -126,46 +126,50 @@ func gate(ctx context.Context, tx orm.DB, cur candidateRecord, approver []string
 			}
 			if !ok || !filed[id] || json.Unmarshal(got.Action, &stored) != nil || stored.Review == nil ||
 				stored.Review.Status != want.Status || stored.Review.CandidateHash != want.CandidateHash || stored.Review.BaselineHash != want.BaselineHash {
-				return nil, refusal("review_unverified", "the review of run "+strconv.Quote(r.ID)+" in study "+strconv.Quote(s.ID)+" is missing or is not the one research filed for this evidence; record the runs again so it is filed")
+				return nil, nil, refusal("review_unverified", "the review of run "+strconv.Quote(r.ID)+" in study "+strconv.Quote(s.ID)+" is missing or is not the one research filed for this evidence; record the runs again so it is filed")
 			}
 			for _, run := range []runRecord{base, r} {
 				if err := filedApart(run, versions[run.stable()], interested); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 			}
-			out = append(out, ReceiptEvidence{Review: id, ReviewHash: got.ContentHash, Study: s.ID, BaselineHash: want.BaselineHash, RunHash: want.CandidateHash, Verdict: want.Status, RunFiledBy: r.FiledBy, BaselineFiledBy: base.FiledBy})
+			out = append(out, ReceiptEvidence{Run: r.ID, Review: id, ReviewHash: got.ContentHash, Study: s.ID, BaselineHash: want.BaselineHash, RunHash: want.CandidateHash, Verdict: want.Status, RunFiledBy: r.FiledBy, BaselineFiledBy: base.FiledBy})
 			pairs = append(pairs, countedRunPair{study: s, baseline: base, run: r})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Review < out[j].Review })
 	if len(out) == 0 {
-		return nil, refusal("no_improvement_review", "no run naming this candidate is reviewed by a study's ImprovementPolicy; record runs with candidate set to its candidate_id under such a study first")
+		return nil, nil, refusal("no_improvement_review", "no run naming this candidate is reviewed by a study's ImprovementPolicy; record runs with candidate set to its candidate_id under such a study first")
 	}
 	// Fail-closed 5-rule scientific integrity promotion gate: check all five
 	// invariants (per-question evidence, holdout blindness, training provenance,
 	// independent replication, and safety/protected-intelligence regression).
-	reasons, primaryCode, err := evaluatePromotionIntegrityInTx(ctx, tx, cur, pairs)
+	verdict, err := evaluatePromotionIntegrityInTx(ctx, tx, cur, pairs, versions)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if len(reasons) > 0 {
-		return nil, refusal(primaryCode,
-			"promotion blocked by scientific integrity gate ("+primaryCode+"): "+reasons[0].Detail).(*zip.HTTPError).With(map[string]any{
-			"reasons":      reasons,
-			"failed_codes": failedCodesOf(reasons),
+	for i := range out {
+		out[i].Derived = verdict.runs[out[i].Run]
+	}
+	if len(verdict.reasons) > 0 {
+		return nil, nil, refusal(verdict.primary,
+			"promotion blocked by scientific integrity gate ("+verdict.primary+"): "+verdict.reasons[0].Detail).(*zip.HTTPError).With(map[string]any{
+			"reasons":      verdict.reasons,
+			"failed_codes": failedCodesOf(verdict.reasons),
 			"evidence":     out,
+			"derived":      verdict.candidate,
 		})
 	}
 	for _, e := range out {
 		switch e.Verdict {
 		case "improved":
 		case "regressed":
-			return nil, refusal("regression_gate", "review "+e.Review+" of study "+strconv.Quote(e.Study)+" regressed past its policy's guardrail").(*zip.HTTPError).With(map[string]any{"evidence": out})
+			return nil, nil, refusal("regression_gate", "review "+e.Review+" of study "+strconv.Quote(e.Study)+" regressed past its policy's guardrail").(*zip.HTTPError).With(map[string]any{"evidence": out})
 		default:
-			return nil, refusal("improvement_not_shown", "review "+e.Review+" of study "+strconv.Quote(e.Study)+" is "+e.Verdict+", not improved").(*zip.HTTPError).With(map[string]any{"evidence": out})
+			return nil, nil, refusal("improvement_not_shown", "review "+e.Review+" of study "+strconv.Quote(e.Study)+" is "+e.Verdict+", not improved").(*zip.HTTPError).With(map[string]any{"evidence": out})
 		}
 	}
-	return out, nil
+	return out, verdict.candidate, nil
 }
 
 // filedApart refuses a counted run whose current version has no recorded filer,

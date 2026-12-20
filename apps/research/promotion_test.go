@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
@@ -50,15 +51,97 @@ func idOf(who, art, surface string) string {
 	if err != nil {
 		panic(err)
 	}
+	fixtureCandidates[id] = namedCandidate{who: who, art: art, surface: surface}
 	return id
 }
+
+// namedCandidate is the candidate an id the fixtures computed stands for, so that
+// filing a run that names it files the candidate first: a run's link to a candidate
+// is checked when it is made.
+type namedCandidate struct{ who, art, surface string }
+
+var fixtureCandidates = map[string]namedCandidate{}
 
 const (
 	fixturePerQuestionURI = "evidence://fixture/per-question-log"
 	fixtureProvenanceURI  = "evidence://fixture/decontamination-audit"
+	fixtureDirtyURI       = "evidence://fixture/dirty-decontamination-audit"
+	fixtureGate           = "held-out@1"
+	fixtureDataset        = "frozen-data"
 )
 
 func boolPtr(v bool) *bool { return &v }
+
+// fixtureHypothesis is the pre-registration of one gate over one dataset, as the
+// harness files it.
+func fixtureHypothesis(gate, dataset string) hypothesisRecord {
+	return hypothesisRecord{Project: proj, Statement: "the candidate beats the baseline on " + gate, NullHypothesis: "it does not", GateRef: gate, DatasetRefs: []string{dataset}, Proposer: canonicalDID(credentials["harness"].User)}
+}
+
+// fixtureHypothesisID is the id the fixture hypothesis of gate over dataset has.
+func fixtureHypothesisID(gate, dataset string) string {
+	id, err := hashHypothesis(fixtureHypothesis(gate, dataset))
+	if err != nil {
+		panic(err)
+	}
+	return id
+}
+
+// decontamination is a decontamination report of dataset: clean unless hits is
+// above zero. It is what gen writes, without its own verdict.
+func decontamination(dataset string, hits int) map[string]any {
+	return map[string]any{
+		"dataset_digest": dataset, "ngram_size": 13, "dev_count": 100, "reserved_count": 100,
+		"max_tfidf_cosine_threshold": 0.55, "max_observed_cosine": 0.2,
+		"lexical_hits": hits, "semantic_hits": 0, "duplicate_ids": []string{}, "hits": []any{},
+	}
+}
+
+// registerFixture files the hypothesis a run of gate over dataset names, and the
+// decontamination record of dataset under uri.
+func registerFixture(t *testing.T, app *zip.App, gate, dataset, uri string) {
+	t.Helper()
+	h := fixtureHypothesis(gate, dataset)
+	if code, out := asWith(t, app, "harness", "POST", "/v1/research/hypotheses", HypothesisRecord{Statement: h.Statement, NullHypothesis: h.NullHypothesis, GateRef: h.GateRef, DatasetRefs: h.DatasetRefs}, inProject); code != http.StatusOK {
+		t.Fatalf("hypothesis: %d %v", code, out)
+	}
+	if code, out := asWith(t, app, "harness", "POST", "/v1/research/evidence", map[string]any{"uri": uri, "kind": "document", "content": decontamination(dataset, 0)}, inProject); code != http.StatusOK {
+		t.Fatalf("decontamination %v: %d %v", uri, code, out)
+	}
+}
+
+// started is a start time after the registration of hypothesis id: a second on.
+func started(t *testing.T, app *zip.App, id string) string {
+	t.Helper()
+	code, out := asWith(t, app, "key", "GET", "/v1/research/hypotheses?id="+id, nil, inProject)
+	if code != http.StatusOK || len(rows(out)) != 1 {
+		t.Fatalf("hypothesis %s: %d %v", id, code, out)
+	}
+	at, err := time.Parse(time.RFC3339, rows(out)[0]["registered_at"].(string))
+	if err != nil {
+		t.Fatalf("registered_at: %v", err)
+	}
+	return at.Add(time.Second).Format(time.RFC3339)
+}
+
+// prepared fills in what a run needs filed: the candidate it names exists, and it
+// began after the hypothesis it names was registered.
+func prepared(t *testing.T, app *zip.App, runs []Run) []Run {
+	t.Helper()
+	out := make([]Run, len(runs))
+	for i, r := range runs {
+		if c, ok := fixtureCandidates[r.Candidate]; ok && r.Candidate != "" {
+			if code, o := asWith(t, app, "key", "GET", "/v1/research/candidates?id="+r.Candidate, nil, inProject); code != http.StatusOK || len(rows(o)) == 0 {
+				proposeOn(t, app, c.who, c.art, c.surface, "")
+			}
+		}
+		if r.Hypothesis != "" && r.When == "" {
+			r.When = started(t, app, r.Hypothesis)
+		}
+		out[i] = r
+	}
+	return out
+}
 
 // seedFixtureEvidence files real per-question evidence and decontamination
 // audit artifacts in the research evidence store so fixture promotions pass
@@ -67,12 +150,13 @@ func seedFixtureEvidence(t *testing.T, app *zip.App) {
 	t.Helper()
 	for _, ev := range []map[string]any{
 		{"uri": fixturePerQuestionURI, "kind": "document", "content": map[string]any{"items": 100, "type": "per_question_scores"}},
-		{"uri": fixtureProvenanceURI, "kind": "document", "content": map[string]any{"contamination_rate": 0.0, "clean": true}},
+		{"uri": fixtureDirtyURI, "kind": "document", "content": decontamination(fixtureDataset, 3)},
 	} {
 		if code, out := asWith(t, app, "harness", "POST", "/v1/research/evidence", ev, inProject); code != http.StatusOK {
 			t.Fatalf("seed evidence %v: %d %v", ev["uri"], code, out)
 		}
 	}
+	registerFixture(t, app, fixtureGate, fixtureDataset, fixtureProvenanceURI)
 }
 
 // runOf is a run of the fixture study evaluating the application's
@@ -84,8 +168,8 @@ func runOf(id, art string, accuracy, latency float64) Run {
 	r.ID, r.Version, r.Commit, r.Candidate = id, "v-"+id, "rev-"+id, idOf("app", art, "harness.policy")
 	r.Measures = []Measure{{Category: "all", Metric: "accuracy", Value: accuracy}, {Category: "all", Metric: "latency_ms", Value: latency}}
 	r.EvidenceRefs = []string{fixturePerQuestionURI}
-	r.HoldoutBlind = boolPtr(true)
-	r.ProvenanceClean = boolPtr(true)
+	r.Hypothesis = fixtureHypothesisID(fixtureGate, fixtureDataset)
+	r.ProvenanceAuditRef = fixtureProvenanceURI
 	return r
 }
 
@@ -126,7 +210,7 @@ func fileReplications(t *testing.T, app *zip.App, runs ...Run) {
 		cp.ReplicatedFrom = r.ID
 		repls = append(repls, cp)
 	}
-	if code, out := asWith(t, app, "replicator", "POST", "/v1/research/runs", runBatch{Runs: repls}, inProject); code != http.StatusOK {
+	if code, out := asWith(t, app, "replicator", "POST", "/v1/research/runs", runBatch{Runs: prepared(t, app, repls)}, inProject); code != http.StatusOK {
 		t.Fatalf("replication runs: %d %v", code, out)
 	}
 }
@@ -134,7 +218,7 @@ func fileReplications(t *testing.T, app *zip.App, runs ...Run) {
 // fileRuns records runs as the harness's key.
 func fileRuns(t *testing.T, app *zip.App, runs ...Run) {
 	t.Helper()
-	if code, out := asWith(t, app, "harness", "POST", "/v1/research/runs", runBatch{Runs: runs}, inProject); code != http.StatusOK {
+	if code, out := asWith(t, app, "harness", "POST", "/v1/research/runs", runBatch{Runs: prepared(t, app, runs)}, inProject); code != http.StatusOK {
 		t.Fatalf("runs: %d %v", code, out)
 	}
 }
@@ -185,10 +269,7 @@ func qualify(t *testing.T, app *zip.App, who, id string) {
 	t.Helper()
 	code, out := asWith(t, app, who, "POST", "/v1/research/candidates/"+id+"/qualify", qualifyCandidateIn{
 		EvidenceRefs:       []string{fixturePerQuestionURI},
-		HoldoutBlind:       boolPtr(true),
-		ProvenanceClean:    boolPtr(true),
 		ProvenanceAuditRef: fixtureProvenanceURI,
-		WasReplicated:      boolPtr(true),
 		ProductFitness:     &ProductFitness{VerifiedSuccess: 0.8, Robustness: 0.8, Safety: 1},
 	}, inProject)
 	if code != http.StatusOK {
@@ -526,7 +607,7 @@ func TestTheGateReadsTheCanonicalRuns(t *testing.T) {
 		retractedRepl := good
 		retractedRepl.ID = good.ID + "-repl"
 		retractedRepl.Revision = "retracted"
-		if code, out := asWith(t, app, "replicator", "POST", "/v1/research/runs", runBatch{Runs: []Run{retractedRepl}}, inProject); code != http.StatusOK {
+		if code, out := asWith(t, app, "replicator", "POST", "/v1/research/runs", runBatch{Runs: prepared(t, app, []Run{retractedRepl})}, inProject); code != http.StatusOK {
 			t.Fatalf("retract repl: %d %v", code, out)
 		}
 		if code, m := promote(t, app, "person", id); code != http.StatusConflict || m["code"] != "no_improvement_review" {

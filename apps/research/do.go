@@ -180,7 +180,8 @@ type HypothesisRecord struct {
 	// Budget bounds the compute seconds and US dollar cost allowed for confirmatory runs.
 	Budget HypothesisBudget `json:"budget"`
 	// Proposer is the human or agent principal (did:hanzo:... or IAM user) filing
-	// the hypothesis; stamped from the authenticated caller when omitted.
+	// the hypothesis: the authenticated caller, stamped when omitted. A write that
+	// names anyone else is refused.
 	Proposer string `json:"proposer"`
 	// RegisteredAt is the RFC 3339 UTC server timestamp when this hypothesis was
 	// recorded.
@@ -261,6 +262,9 @@ func (o ops) postHypothesis(ctx context.Context, in *HypothesisRecord) (*Hypothe
 		return nil, err
 	}
 	if err := holdable(in); err != nil {
+		return nil, err
+	}
+	if err := ownProposer(ctx, strings.TrimSpace(in.Proposer)); err != nil {
 		return nil, err
 	}
 	proj := project(ctx)
@@ -1083,16 +1087,34 @@ type EvolutionCandidate struct {
 	// EvidenceRefs lists content-addressed Evidence or Run digests produced by
 	// evaluating this candidate.
 	EvidenceRefs []string `json:"evidence_refs"`
-	// HoldoutBlind attests that candidate selection was blind to holdout items.
+	// HoldoutBlind is DERIVED, never taken from a write: true only when at least
+	// one run names this candidate and every run that does derives holdout_blind
+	// (see Run). A value sent in a write is ignored; `derived` carries the basis.
 	HoldoutBlind *bool `json:"holdout_blind,omitempty"`
-	// HoldoutInfluencedSelection flags holdout leakage on selection (fails gate).
+	// HoldoutInfluencedSelection is the filer's own report that holdout data
+	// influenced selection. It can only fail the promotion gate closed.
 	HoldoutInfluencedSelection bool `json:"holdout_influenced_selection,omitempty"`
-	// ProvenanceClean attests that training data passed decontamination checks.
+	// ProvenanceClean is DERIVED, never taken from a write: true only when at
+	// least one run names this candidate and every run that does derives
+	// provenance_clean from the decontamination record it or this candidate names.
+	// A value sent in a write is ignored; `derived` carries the basis.
 	ProvenanceClean *bool `json:"provenance_clean,omitempty"`
-	// ProvenanceAuditRef names the decontamination audit artifact ref in store.
+	// ProvenanceAuditRef names the decontamination record in the store, an
+	// artifact by its sha256 or a piece of evidence by its uri, hash or id. Its
+	// runs fall back to it when they name none.
 	ProvenanceAuditRef string `json:"provenance_audit_ref,omitempty"`
-	// WasReplicated attests that the improvement claim was independently replicated.
+	// WasReplicated is DERIVED, never taken from a write: true only when two runs
+	// that name this candidate, over one study, benchmark, split and dataset
+	// digest, were filed by identities that share nothing with each other or with
+	// this candidate's filer. A value sent in a write is ignored; `derived` carries
+	// the basis.
 	WasReplicated *bool `json:"was_replicated,omitempty"`
+	// Derived is how the server decided holdout_blind, provenance_clean and
+	// was_replicated: each value with its rule, its basis and the records it read.
+	// A listing derives them over the ledger as it stands, so runs filed since the
+	// candidate was written count. Qualification and promotion derive them again,
+	// and a promotion receipt keeps what it rested on.
+	Derived []Derivation `json:"derived,omitempty"`
 	// Signature is the proposer's optional cryptographic signature over candidate_id.
 	Signature string `json:"signature,omitempty"`
 	// Attestations lists independent verification and qualification attestations.
@@ -1143,6 +1165,7 @@ type candidateRecord struct {
 	ProvenanceClean            *bool                  `json:"provenance_clean,omitempty"`
 	ProvenanceAuditRef         string                 `json:"provenance_audit_ref,omitempty"`
 	WasReplicated              *bool                  `json:"was_replicated,omitempty"`
+	Derived                    []Derivation           `json:"derived,omitempty"`
 	Signature                  string                 `json:"signature,omitempty"`
 	Attestations               []CandidateAttestation `json:"attestations"`
 	ProductFitness             *ProductFitness        `json:"product_fitness,omitempty"`
@@ -1241,6 +1264,7 @@ func (r candidateRecord) wire() EvolutionCandidate {
 		ProvenanceClean:            r.ProvenanceClean,
 		ProvenanceAuditRef:         r.ProvenanceAuditRef,
 		WasReplicated:              r.WasReplicated,
+		Derived:                    r.Derived,
 		Signature:                  r.Signature,
 		Attestations:               atts,
 		ProductFitness:             r.ProductFitness,
@@ -1343,11 +1367,8 @@ func (o ops) postCandidate(ctx context.Context, in *EvolutionCandidate) (*Evolut
 		CreatedAt:                  now(),
 		GateRef:                    gateRef,
 		EvidenceRefs:               cleanStrings(in.EvidenceRefs),
-		HoldoutBlind:               in.HoldoutBlind,
 		HoldoutInfluencedSelection: in.HoldoutInfluencedSelection,
-		ProvenanceClean:            in.ProvenanceClean,
 		ProvenanceAuditRef:         strings.TrimSpace(in.ProvenanceAuditRef),
-		WasReplicated:              in.WasReplicated,
 		Signature:                  strings.TrimSpace(in.Signature),
 		Attestations:               []CandidateAttestation{},
 		ProductFitness:             in.ProductFitness,
@@ -1383,6 +1404,9 @@ func (o ops) postCandidate(ctx context.Context, in *EvolutionCandidate) (*Evolut
 		}
 		if cur, exists, err := candidateInTx(ctx, tx, proj, cid); err != nil || (exists && cur.Project == proj) {
 			saved = cur
+			return err
+		}
+		if err := rec.derive(ctx, tx); err != nil {
 			return err
 		}
 		if err := rec.seal(); err != nil {
@@ -1434,7 +1458,23 @@ func (o ops) listCandidates(ctx context.Context, in *candidatesIn) (*candidatesO
 	if err != nil {
 		return nil, o.failed("candidate read", org, err)
 	}
-	out := filterCandidates(recs, in)
+	// A listing answers what the ledger derives now: runs filed since a candidate
+	// was written change what it rests on.
+	var kept []candidateRecord
+	for _, r := range recs {
+		if in.keeps(r) {
+			kept = append(kept, r)
+		}
+	}
+	ds, err := deriveCandidates(ctx, st.db, kept)
+	if err != nil {
+		return nil, o.failed("candidate derivation", org, err)
+	}
+	out := make([]EvolutionCandidate, len(kept))
+	for i := range kept {
+		kept[i].setDerived(ds[i])
+		out[i] = kept[i].wire()
+	}
 	return &candidatesOut{Data: out, Total: len(out)}, nil
 }
 
@@ -2142,27 +2182,23 @@ func validateProductFitness(pf *ProductFitness) error {
 }
 
 func filterCandidates(recs []candidateRecord, in *candidatesIn) []EvolutionCandidate {
+	out := []EvolutionCandidate{}
+	for _, r := range recs {
+		if in.keeps(r) {
+			out = append(out, r.wire())
+		}
+	}
+	return out
+}
+
+// keeps reports whether a candidate is one the query asks for.
+func (in *candidatesIn) keeps(r candidateRecord) bool {
 	wantProj := strings.TrimSpace(in.Project)
 	wantID := strings.TrimSpace(in.ID)
 	wantSurf := strings.TrimSpace(in.MutationSurface)
 	wantStatus := strings.TrimSpace(strings.ToLower(in.Status))
-	out := []EvolutionCandidate{}
-	for _, r := range recs {
-		if wantProj != "" && r.Project != wantProj {
-			continue
-		}
-		if wantID != "" && r.CandidateID != wantID {
-			continue
-		}
-		if wantSurf != "" && r.MutationSurface != wantSurf {
-			continue
-		}
-		if wantStatus != "" && r.Status != wantStatus {
-			continue
-		}
-		out = append(out, r.wire())
-	}
-	return out
+	return (wantProj == "" || r.Project == wantProj) && (wantID == "" || r.CandidateID == wantID) &&
+		(wantSurf == "" || r.MutationSurface == wantSurf) && (wantStatus == "" || r.Status == wantStatus)
 }
 
 // dominates reports whether candidate a Pareto-dominates b on the HIP-1401 §3.1

@@ -1,6 +1,6 @@
 {
-  "paths": 2343,
-  "operations": 3232,
+  "paths": 2349,
+  "operations": 3238,
   "products": {
     "account": 11,
     "ad": 7,
@@ -99,7 +99,7 @@
     "reference": 6,
     "referral": 5,
     "registry": 6,
-    "research": 55,
+    "research": 61,
     "review": 9,
     "reward": 33,
     "s3": 15,

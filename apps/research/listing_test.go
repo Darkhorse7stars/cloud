@@ -122,7 +122,8 @@ func TestListingNarrowsMeasuresAndKeepsRuns(t *testing.T) {
 
 // dropped are the fields the summary view leaves out of a run.
 var dropped = []string{"key", "prompt_digest", "dataset_digest", "store_digest", "facts_digest", "prompt",
-	"embedder", "reader", "k", "temperature", "max_tokens", "when", "by", "trainable", "publishable"}
+	"embedder", "reader", "k", "temperature", "max_tokens", "when", "by", "trainable", "publishable",
+	"derived", "holdout_blind", "provenance_clean"}
 
 func TestSummaryViewServesWhatAPageDraws(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {

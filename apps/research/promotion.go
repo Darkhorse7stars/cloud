@@ -83,6 +83,8 @@ const (
 
 // ReceiptEvidence is one improvement review a promotion rested on.
 type ReceiptEvidence struct {
+	// Run is the candidate run whose review this is.
+	Run string `json:"run,omitempty"`
 	// Review is the review action's id (improvement/<identity>).
 	Review string `json:"review"`
 	// ReviewHash is the content hash of the review action's state that was read.
@@ -99,6 +101,9 @@ type ReceiptEvidence struct {
 	RunFiledBy string `json:"run_filed_by"`
 	// BaselineFiledBy is who recorded the baseline run's version the review read.
 	BaselineFiledBy string `json:"baseline_filed_by"`
+	// Derived is what research derived about that run when it decided: holdout_blind
+	// and provenance_clean, each with its basis.
+	Derived []Derivation `json:"derived,omitempty"`
 }
 
 // PromotionReceipt is the record of one promotion or rollback.
@@ -118,6 +123,9 @@ type PromotionReceipt struct {
 	ContentHash string `json:"content_hash"`
 	// Evidence is the review evidence a promotion rested on; empty for a rollback.
 	Evidence []ReceiptEvidence `json:"evidence"`
+	// Derived is what research derived about the candidate when it decided:
+	// holdout_blind, provenance_clean and was_replicated, each with its basis.
+	Derived []Derivation `json:"derived,omitempty"`
 	// Approver is the person who acted: their IAM user.
 	Approver string `json:"approver"`
 	// At is when, RFC 3339 UTC.
@@ -290,9 +298,9 @@ func (o ops) lifecycle(ctx context.Context, in *candidateActIn, act string) (*Ev
 
 // approvable is what makes cand promotable by p, whatever its status: p is
 // independent of it, and the regression gate's evidence.
-func approvable(ctx context.Context, tx orm.DB, cand candidateRecord, p principal.Principal) ([]ReceiptEvidence, error) {
+func approvable(ctx context.Context, tx orm.DB, cand candidateRecord, p principal.Principal) ([]ReceiptEvidence, []Derivation, error) {
 	if err := independent(cand, p); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	return gate(ctx, tx, cand, identitiesOf(p, p.User))
 }
@@ -320,13 +328,14 @@ func promotion(ctx context.Context, tx orm.DB, cur candidateRecord, p principal.
 	if cur.Status != "qualified" {
 		return cur, refusal("candidate_not_qualified", "candidate "+strconv.Quote(cur.CandidateID)+" is "+cur.Status+"; only a qualified candidate is promoted")
 	}
-	evidence, err := gate(ctx, tx, cur, identitiesOf(p, p.User))
+	evidence, derived, err := gate(ctx, tx, cur, identitiesOf(p, p.User))
 	if err != nil {
 		return cur, err
 	}
 	who := p.User
-	rec.Evidence = evidence
+	rec.Evidence, rec.Derived = evidence, derived
 	next := cur
+	next.setDerived(derived)
 	next.RollbackTarget = ""
 	live, err := promotedOn(ctx, tx, cur.Project, cur.MutationSurface)
 	if err != nil {
@@ -379,7 +388,7 @@ func rollback(ctx context.Context, tx orm.DB, cur candidateRecord, p principal.P
 	case len(live) != 1 || live[0].CandidateID != cur.CandidateID:
 		rec.Unrestored = "another candidate is live on this surface"
 	default:
-		evidence, err := approvable(ctx, tx, target, p)
+		evidence, derived, err := approvable(ctx, tx, target, p)
 		if he, ok := errors.AsType[*zip.HTTPError](err); ok {
 			rec.Unrestored = "rollback_target is not promotable: " + he.Code + ": " + he.Msg
 			break
@@ -387,9 +396,10 @@ func rollback(ctx context.Context, tx orm.DB, cur candidateRecord, p principal.P
 			return cur, err
 		}
 		restored := attest(target, who, "restored", cur.CandidateID, t)
+		restored.setDerived(derived)
 		restored.Status = "promoted"
 		*writes = append(*writes, restored)
-		rec.Restored, rec.Evidence = target.CandidateID, evidence
+		rec.Restored, rec.Evidence, rec.Derived = target.CandidateID, evidence, derived
 	}
 	next := attest(cur, who, "rollback", cur.RollbackTarget, t)
 	next.Status = "retired"
