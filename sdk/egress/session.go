@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
 
+	"hanzo.ai/cloud/internal/driver/oidc"
 	"hanzo.ai/cloud/internal/session"
 	"hanzo.ai/cloud/manifest"
 )
@@ -32,20 +34,36 @@ func InstallRuntime(apps ...string) bool {
 	if len(apps) == 0 {
 		return false
 	}
+	gated := true
+	confined := false
 	for _, a := range apps {
 		if !manifest.Gated(a) {
-			return false
+			gated = false
+		}
+		if !manifest.Direct(a) {
+			confined = true
 		}
 	}
-	c, err := session.DialRuntime()
-	if err != nil {
+	if !gated && !confined {
 		return false
 	}
 	if _, err := os.Stat(filepath.Join(os.Getenv("ZIP_RUNTIME_DIR"), session.SocketName)); err != nil {
 		return false
 	}
-	Install(OpenSession(c))
-	return true
+	c, err := session.DialRuntime()
+	if err != nil {
+		return false
+	}
+	if gated {
+		Install(OpenSession(c))
+		http.DefaultTransport = &oidc.Transport{Conn: c, Base: http.DefaultTransport}
+		return true
+	}
+	// Confined children have no TCP/UDP sockets under /confine; route read-only
+	// trusted OIDC discovery & public JWKS fetches over session.sock so
+	// IdentityMiddleware verifies JWTs cryptographically without opening a network.
+	http.DefaultTransport = &oidc.Transport{Conn: c, Base: http.DefaultTransport}
+	return false
 }
 
 // Adapt presents a session stream as a byte [Stream]. first is what the stream's

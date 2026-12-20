@@ -111,6 +111,7 @@ func quoteIdent(id string) string { return `"` + strings.ReplaceAll(id, `"`, `""
 func roleBefore(schema, role, verifier string) []string {
 	s, r := quoteIdent(schema), quoteIdent(role)
 	return []string{
+		`CREATE SCHEMA IF NOT EXISTS ` + s,
 		`DO $$ BEGIN CREATE ROLE ` + r + ` LOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
 		// The verifier is base64 and "SCRAM-SHA-256$:", so it is a safe literal; ALTER ROLE
 		// takes no parameter.

@@ -72,10 +72,13 @@ func TestTheStoresLoginIsFencedToItsOwnSchema(t *testing.T) {
 			t.Errorf("a statement contains %q", bad)
 		}
 	}
-	for _, need := range []string{"NOSUPERUSER", "NOCREATEROLE", "NOCREATEDB", "NOREPLICATION", "NOBYPASSRLS", "NOINHERIT", "REVOKE ALL ON SCHEMA \"s_victim\" FROM PUBLIC"} {
+	for _, need := range []string{"CREATE SCHEMA IF NOT EXISTS \"s_victim\"", "NOSUPERUSER", "NOCREATEROLE", "NOCREATEDB", "NOREPLICATION", "NOBYPASSRLS", "NOINHERIT", "REVOKE ALL ON SCHEMA \"s_victim\" FROM PUBLIC"} {
 		if !strings.Contains(all, need) {
 			t.Errorf("the login is not made with %q", need)
 		}
+	}
+	if strings.Index(all, `CREATE SCHEMA IF NOT EXISTS "s_victim"`) > strings.Index(all, `REVOKE ALL ON SCHEMA "s_victim" FROM PUBLIC`) {
+		t.Error("CREATE SCHEMA IF NOT EXISTS must precede REVOKE ALL ON SCHEMA")
 	}
 	for _, q := range stmts {
 		if strings.HasPrefix(q, "GRANT") && !strings.HasSuffix(q, " TO "+quoteIdent(role)) && !strings.HasSuffix(q, " TO "+quoteIdent(runtime)) {

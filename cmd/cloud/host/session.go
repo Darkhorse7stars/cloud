@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"hanzo.ai/cloud/internal/driver/oidc"
 	"hanzo.ai/cloud/internal/driver/postgres"
 	"hanzo.ai/cloud/internal/driver/relay"
 	"hanzo.ai/cloud/internal/session"
@@ -149,6 +150,7 @@ func startSession(ctx context.Context, app *zip.App, co *coord.Coord, refs *sess
 		MaxStreams:   childStreams,
 	})
 	postgres.Serve(srv, refs)
+	oidc.Serve(srv, nil, nil)
 	if b, bus := co.Backing(); b != nil {
 		relay.New(b, bus, co.Prefix(), manifest.KVSpaces, manifest.KVGlobal).Serve(srv)
 	}
