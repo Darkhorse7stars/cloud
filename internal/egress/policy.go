@@ -190,15 +190,18 @@ func ValidHost(h string) error {
 	if name == "" || strings.ContainsAny(name, " /@?#\\") {
 		return fmt.Errorf("egress: host rule %q is not a host name", h)
 	}
+	labels := strings.Split(name, ".")
+	for _, l := range labels {
+		if l == "" {
+			return fmt.Errorf("egress: host rule %q has an empty label", h)
+		}
+	}
 	if !strings.Contains(name, "*") {
 		return nil
 	}
-	labels := strings.Split(name, ".")
 	literal := 0
 	for i, l := range labels {
 		switch {
-		case l == "":
-			return fmt.Errorf("egress: host rule %q has an empty label", h)
 		case l == "*":
 			if i == len(labels)-1 {
 				return fmt.Errorf("egress: host rule %q ends in a wildcard", h)
