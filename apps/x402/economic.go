@@ -43,6 +43,7 @@ import (
 	"sync"
 	"time"
 
+	hbackoff "hanzo.ai/backoff"
 	"hanzo.ai/cloud/client"
 	eventpeer "hanzo.ai/cloud/client/event"
 	"hanzo.ai/cloud/money"
@@ -114,10 +115,17 @@ const (
 
 // backoff is how long an owed statement waits after its tries-th attempt.
 func backoff(tries int64) time.Duration {
+	if tries < 0 {
+		tries = 0
+	}
 	if tries >= 20 {
 		return backoffMost
 	}
-	return min(backoffFirst<<tries, backoffMost)
+	return hbackoff.Policy{
+		Initial: backoffFirst,
+		Max:     backoffMost,
+		Factor:  2,
+	}.Delay(int(tries))
 }
 
 // Announce names every owed statement that is due to the event plane, and answers

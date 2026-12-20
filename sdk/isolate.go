@@ -5,13 +5,13 @@ package cloud
 import (
 	"context"
 	"fmt"
-	"math/rand/v2"
 	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"hanzo.ai/backoff"
 	"hanzo.ai/cloud/sdk/readiness"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
@@ -249,7 +249,12 @@ func (s *degradedSlot) supervise(ctx context.Context) {
 		threshold = 3
 	}
 
-	backoff := base
+	step := backoff.NewStepper(backoff.Policy{
+		Initial: base,
+		Max:     maxBackoff,
+		Factor:  2,
+		Jitter:  0.25,
+	})
 	consecutiveFailures := 1 // initial boot failure already occurred
 
 	for {
@@ -257,13 +262,9 @@ func (s *degradedSlot) supervise(ctx context.Context) {
 			s.state.Store(BreakerOpen)
 		}
 
-		wait := jitteredBackoff(backoff)
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		wait := step.Next()
+		if err := (backoff.Policy{Initial: wait, Max: wait}).Sleep(ctx, 1); err != nil {
 			return
-		case <-timer.C:
 		}
 
 		if s.breakerState() == BreakerOpen {
@@ -293,11 +294,7 @@ func (s *degradedSlot) supervise(ctx context.Context) {
 			}
 			s.logger.Warn("degraded subsystem reconnect failed; backing off",
 				"name", s.spec.Name, "err", msg, "breaker", s.breakerState(),
-				"consecutive_failures", consecutiveFailures, "next_backoff", backoff)
-			backoff *= 2
-			if backoff > maxBackoff {
-				backoff = maxBackoff
-			}
+				"consecutive_failures", consecutiveFailures, "next_backoff", wait)
 			continue
 		}
 
@@ -320,10 +317,5 @@ func jitteredBackoff(d time.Duration) time.Duration {
 	if d <= 0 {
 		return time.Millisecond
 	}
-	quarter := int64(d) / 4
-	if quarter <= 0 {
-		return d
-	}
-	delta := rand.Int64N(2*quarter+1) - quarter
-	return time.Duration(int64(d) + delta)
+	return backoff.Policy{Initial: d, Max: d, Jitter: 0.25}.Delay(0)
 }

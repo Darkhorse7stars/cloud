@@ -150,9 +150,9 @@ func TestALimitWriteIsRefusedUnlessItIsAStaffDecision(t *testing.T) {
 		"over the max":  {Key: ok.Key, Scope: ok.Scope, Value: 1_000_001, Reason: "x"},
 		"below -1":      {Key: ok.Key, Scope: ok.Scope, Value: -2, Reason: "x"},
 		"no reason":     {Key: ok.Key, Scope: ok.Scope, Value: 10, Reason: "  "},
-		"no scope kind": {Key: ok.Key, Scope: "limit-initech", Value: 10, Reason: "x"},
-		"user scope":    {Key: ok.Key, Scope: "user:ann", Value: 10, Reason: "x"},
-		"empty name":    {Key: ok.Key, Scope: "plan:", Value: 10, Reason: "x"},
+		"no scope kind":      {Key: ok.Key, Scope: "limit-initech", Value: 10, Reason: "x"},
+		"unknown scope kind": {Key: ok.Key, Scope: "team:ann", Value: 10, Reason: "x"},
+		"empty name":         {Key: ok.Key, Scope: "plan:", Value: 10, Reason: "x"},
 	} {
 		if _, err := planeLimitSet(staff(), &in); statusOf(err) != http.StatusBadRequest {
 			t.Fatalf("%s: %v, want 400", name, err)
@@ -164,5 +164,101 @@ func TestALimitWriteIsRefusedUnlessItIsAStaffDecision(t *testing.T) {
 	plan, err := planeLimits(caller(principal.Reserved, false), &client.LimitsIn{Plan: "GO"})
 	if err != nil || plan.Plan != "go" || plan.Org != "" {
 		t.Fatalf("the platform reads a plan's: %+v, %v", plan, err)
+	}
+}
+
+func TestGlobalAndUserLimitScopesAndPrecedence(t *testing.T) {
+	bootRecord(t)
+	const (
+		org  = "limit-factory"
+		user = "z"
+	)
+	if _, err := planeSubscriptionRecord(caller(org, true), paidFor(t, org)); err != nil {
+		t.Fatalf("record go: %v", err)
+	}
+	gitRepos := func(s *client.LimitSheet) (int64, string) {
+		for _, v := range s.Values {
+			if v.Key == client.LimitGitRepos {
+				return v.Value, v.Source
+			}
+		}
+		t.Fatalf("missing %s in sheet %+v", client.LimitGitRepos, s)
+		return 0, ""
+	}
+	read := func() *client.LimitSheet {
+		s, err := planeLimits(caller(org, false), &client.LimitsIn{User: user})
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		return s
+	}
+
+	// Default git.repos is 5000.
+	if n, src := gitRepos(read()); n != 5000 || src != client.LimitDefault {
+		t.Fatalf("default git.repos = %d (%s), want 5000 (default)", n, src)
+	}
+
+	// Global scope overrides default.
+	if _, err := planeLimitSet(staff(), &client.LimitSet{Key: client.LimitGitRepos, Scope: client.LimitGlobal, Value: 7500, Reason: "raise global default"}); err != nil {
+		t.Fatalf("set global: %v", err)
+	}
+	if n, src := gitRepos(read()); n != 7500 || src != client.LimitGlobal {
+		t.Fatalf("global git.repos = %d (%s), want 7500 (global)", n, src)
+	}
+	// Global direct read succeeds for SuperAdmin and fails for non-admin tenant.
+	if gs, err := planeLimits(staff(), &client.LimitsIn{Global: true}); err != nil || !gs.Global {
+		t.Fatalf("global direct read: %+v, %v", gs, err)
+	}
+	if _, err := planeLimits(caller(org, false), &client.LimitsIn{Global: true}); statusOf(err) != http.StatusForbidden {
+		t.Fatalf("tenant global read: %v, want 403", err)
+	}
+
+	// Plan overrides global.
+	if _, err := planeLimitSet(staff(), &client.LimitSet{Key: client.LimitGitRepos, Scope: "plan:go", Value: 8000, Reason: "go plan cap"}); err != nil {
+		t.Fatalf("set plan: %v", err)
+	}
+	if n, src := gitRepos(read()); n != 8000 || src != client.LimitPlan {
+		t.Fatalf("plan git.repos = %d (%s), want 8000 (plan)", n, src)
+	}
+
+	// Org overrides plan.
+	if _, err := planeLimitSet(staff(), &client.LimitSet{Key: client.LimitGitRepos, Scope: "org:" + org, Value: 9000, Reason: "org cap"}); err != nil {
+		t.Fatalf("set org: %v", err)
+	}
+	if n, src := gitRepos(read()); n != 9000 || src != client.LimitOrg {
+		t.Fatalf("org git.repos = %d (%s), want 9000 (org)", n, src)
+	}
+
+	// User overrides org, plan, global, default.
+	if _, err := planeLimitSet(staff(), &client.LimitSet{Key: client.LimitGitRepos, Scope: "user:" + user, Value: -1, Reason: "unbounded AI agent user"}); err != nil {
+		t.Fatalf("set user: %v", err)
+	}
+	if n, src := gitRepos(read()); n != -1 || src != client.LimitUser {
+		t.Fatalf("user git.repos = %d (%s), want -1 (user)", n, src)
+	}
+	// User-only direct read by SuperAdmin returns user > global > default.
+	if us, err := planeLimits(staff(), &client.LimitsIn{User: user}); err != nil || us.User != user {
+		t.Fatalf("user direct read: %+v, %v", us, err)
+	} else if n, src := gitRepos(us); n != -1 || src != client.LimitUser {
+		t.Fatalf("user direct git.repos = %d (%s), want -1 (user)", n, src)
+	}
+
+	// Drop user -> falls back to org (9000); drop org -> plan (8000); drop plan -> global (7500); drop global -> default (5000).
+	for _, tc := range []struct {
+		scope   string
+		want    int64
+		wantSrc string
+	}{
+		{"user:" + user, 9000, client.LimitOrg},
+		{"org:" + org, 8000, client.LimitPlan},
+		{"plan:go", 7500, client.LimitGlobal},
+		{client.LimitGlobal, 5000, client.LimitDefault},
+	} {
+		if _, err := planeLimitDrop(staff(), &client.LimitDrop{Key: client.LimitGitRepos, Scope: tc.scope}); err != nil {
+			t.Fatalf("drop %s: %v", tc.scope, err)
+		}
+		if n, src := gitRepos(read()); n != tc.want || src != tc.wantSrc {
+			t.Fatalf("after drop %s: got %d (%s), want %d (%s)", tc.scope, n, src, tc.want, tc.wantSrc)
+		}
 	}
 }

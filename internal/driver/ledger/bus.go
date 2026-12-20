@@ -31,6 +31,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"hanzo.ai/backoff"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/finance"
 	"hanzo.ai/cloud/internal/driver/pubsub/stream"
@@ -226,7 +227,12 @@ func (c *books) Drain(ctx context.Context, logf func(msg string, kv ...any)) {
 		maxBackoff  = 5 * time.Minute
 		logInterval = time.Minute
 	)
-	backoff := minBackoff
+	step := backoff.NewStepper(backoff.Policy{
+		Initial: minBackoff,
+		Max:     maxBackoff,
+		Factor:  2,
+		Jitter:  0.1,
+	})
 	var lastLog time.Time
 	var suppressed uint64
 	for ctx.Err() == nil {
@@ -234,30 +240,25 @@ func (c *books) Drain(ctx context.Context, logf func(msg string, kv ...any)) {
 		err := c.drain(ctx, logf)
 		if err != nil && ctx.Err() == nil {
 			if time.Since(start) > 10*time.Second {
-				backoff = minBackoff
+				step.Reset()
 			}
+			wait := max(step.Next(), time.Second)
 			now := time.Now()
 			if lastLog.IsZero() || now.Sub(lastLog) >= logInterval {
 				logf("metering: the usage drain stopped, starting again",
-					"err", err, "retry_in", backoff.String(), "suppressed", suppressed)
+					"err", err, "retry_in", wait.String(), "suppressed", suppressed)
 				lastLog = now
 				suppressed = 0
 			} else {
 				suppressed++
 			}
-		} else {
-			backoff = minBackoff
-			lastLog = time.Time{}
-			suppressed = 0
+			_ = (backoff.Policy{Initial: wait, Max: wait}).Sleep(ctx, 1)
+			continue
 		}
-		jitterRange := max(backoff/5, time.Millisecond)
-		jitter := time.Duration(time.Now().UnixNano()%int64(jitterRange)) - jitterRange/2
-		wait := max(backoff+jitter, time.Second)
-		select {
-		case <-ctx.Done():
-		case <-time.After(wait):
-		}
-		backoff = min(backoff*2, maxBackoff)
+		step.Reset()
+		lastLog = time.Time{}
+		suppressed = 0
+		_ = step.Sleep(ctx)
 	}
 }
 

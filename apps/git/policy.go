@@ -17,8 +17,12 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"hanzo.ai/account"
+	"hanzo.ai/cloud/client"
+	commercepeer "hanzo.ai/cloud/client/commerce"
 	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/env"
@@ -33,11 +37,15 @@ const (
 	defaultFreeMaxRepoBytes = 100 << 20 // 100 MiB per repository
 	defaultFreeMaxOrgBytes  = 500 << 20 // 500 MiB total across org repos
 
-	// Paid-tier upper bounds (prevent runaway OOM / disk exhaustion even on paid orgs).
-	defaultPaidMaxRepos     = 500
+	// Paid-tier defaults (dynamically overridable per user/org/plan/global via
+	// /v1/admin/limits in admin.hanzo.ai; zero env-var changes required).
+	defaultPaidMaxRepos     = 5000
 	defaultPaidMaxPushBytes = 256 << 20 // 256 MiB per push / pack
 	defaultPaidMaxRepoBytes = 2 << 30   // 2 GiB per repository
 	defaultPaidMaxOrgBytes  = 50 << 30  // 50 GiB total across org repos
+
+	gitLimitCacheTTL  = 15 * time.Second
+	gitLimitCacheKept = 10_000
 )
 
 var (
@@ -96,22 +104,118 @@ func isEstateStaff(ctx context.Context, org string, admin bool) bool {
 	return err == nil
 }
 
+type cachedLimitSheet struct {
+	sheet *client.LimitSheet
+	at    time.Time
+}
+
+type gitLimitCache struct {
+	mu sync.Mutex
+	m  map[string]cachedLimitSheet
+}
+
+var liveGitLimits gitLimitCache
+
+// askGitLimits fetches dynamic limits from Commerce (managed via /v1/admin/limits).
+// Overridable in tests so unit tests can exercise dynamic overrides deterministically.
+var askGitLimits = func(ctx context.Context, org, user string) (*client.LimitSheet, error) {
+	return commercepeer.BillingLimits(cloud.For(ctx, org), &client.LimitsIn{User: strings.TrimSpace(user)})
+}
+
+func (c *gitLimitCache) get(ctx context.Context, org, user string) *client.LimitSheet {
+	if strings.TrimSpace(org) == "" {
+		return nil
+	}
+	key := org + "\x00" + strings.TrimSpace(user)
+	now := time.Now()
+	c.mu.Lock()
+	entry, ok := c.m[key]
+	c.mu.Unlock()
+	if ok && now.Sub(entry.at) < gitLimitCacheTTL {
+		return entry.sheet
+	}
+	sheet, err := askGitLimits(ctx, org, user)
+	if err != nil || sheet == nil {
+		if ok {
+			return entry.sheet
+		}
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.m == nil {
+		c.m = make(map[string]cachedLimitSheet)
+	}
+	if len(c.m) >= gitLimitCacheKept {
+		for k, v := range c.m {
+			if now.Sub(v.at) >= gitLimitCacheTTL {
+				delete(c.m, k)
+			}
+		}
+	}
+	c.m[key] = cachedLimitSheet{sheet: sheet, at: now}
+	return sheet
+}
+
+func (c *gitLimitCache) clear() {
+	c.mu.Lock()
+	c.m = nil
+	c.mu.Unlock()
+}
+
+func applyDynamicLimits(q gitQuota, sheet *client.LimitSheet) gitQuota {
+	if sheet == nil {
+		return q
+	}
+	for _, v := range sheet.Values {
+		if v.Source == client.LimitDefault {
+			// Only override when staff set an explicit user/org/plan/global limit,
+			// so registry defaults match the tier's own free vs paid defaults.
+			continue
+		}
+		switch v.Key {
+		case client.LimitGitRepos:
+			if q.paid {
+				q.maxRepos = int(v.Value)
+			}
+		case client.LimitGitReposFree:
+			if !q.paid {
+				q.maxRepos = int(v.Value)
+			}
+		case client.LimitGitPushBytes:
+			if q.paid && v.Value > 0 {
+				q.maxPushBytes = v.Value
+			}
+		case client.LimitGitRepoBytes:
+			if q.paid {
+				q.maxRepoBytes = v.Value
+			}
+		case client.LimitGitOrgBytes:
+			if q.paid {
+				q.maxOrgBytes = v.Value
+			}
+		}
+	}
+	return q
+}
+
 // resolveQuota resolves the caller's tier and effective repository/push quotas.
-// When billing cannot be verified it returns errBillingUnavailable alongside
-// fail-closed free-tier bounds so callers can either refuse paid-only operations
-// (503) or apply strict free caps.
+// Dynamic overrides from /v1/admin/limits (user > org > plan > global) apply on
+// top of defaults via a 15s TTL cache, degrading safely to defaults if Commerce
+// is temporarily unreachable.
 func resolveQuota(s *cloud.Service[state], ctx context.Context, org, user string, admin bool) (gitQuota, error) {
+	sheet := liveGitLimits.get(ctx, org, user)
 	if isEstateStaff(ctx, org, admin) {
-		return paidQuota(), nil
+		return applyDynamicLimits(paidQuota(), sheet), nil
 	}
 	paid, err := paidCheck(ctx, s, org, user)
 	if err != nil {
-		return freeQuota(), fmt.Errorf("%w: %v", errBillingUnavailable, err)
+		return applyDynamicLimits(freeQuota(), sheet), fmt.Errorf("%w: %v", errBillingUnavailable, err)
 	}
 	if paid {
-		return paidQuota(), nil
+		return applyDynamicLimits(paidQuota(), sheet), nil
 	}
-	return freeQuota(), nil
+	return applyDynamicLimits(freeQuota(), sheet), nil
 }
 
 func freeQuota() gitQuota {
@@ -171,8 +275,11 @@ func requirePaidPrivate(q gitQuota, qerr error, action string) error {
 }
 
 // checkRepoCount verifies the org has not reached its repository count limit
-// before creating another repository.
+// before creating another repository. A negative limit (-1) means unlimited.
 func checkRepoCount(ctx context.Context, store *Store, org string, q gitQuota) error {
+	if q.maxRepos < 0 {
+		return nil
+	}
 	rows, err := store.ListOrg(ctx, org)
 	if err != nil {
 		return fmt.Errorf("count repos: %w", err)
@@ -188,12 +295,16 @@ func checkRepoCount(ctx context.Context, store *Store, org string, q gitQuota) e
 
 // checkPushSize verifies an inbound push/pack fits within the tier's single-push,
 // per-repository, and per-org storage ceilings before objects are unpacked.
+// Negative repo/org ceilings (-1) mean unlimited.
 func checkPushSize(ctx context.Context, store *Store, r Repo, incomingBytes int64, q gitQuota) error {
-	if incomingBytes > q.maxPushBytes {
+	if q.maxPushBytes > 0 && incomingBytes > q.maxPushBytes {
 		return fmt.Errorf("%w: push of %s exceeds %s limit", errPushTooLarge, formatBytes(incomingBytes), formatBytes(q.maxPushBytes))
 	}
-	if r.SizeBytes+incomingBytes > q.maxRepoBytes {
+	if q.maxRepoBytes >= 0 && r.SizeBytes+incomingBytes > q.maxRepoBytes {
 		return fmt.Errorf("%w: repository size would exceed %s limit (currently %s)", errRepoTooLarge, formatBytes(q.maxRepoBytes), formatBytes(r.SizeBytes))
+	}
+	if q.maxOrgBytes < 0 {
+		return nil
 	}
 	rows, err := store.ListOrg(ctx, r.Org)
 	if err != nil {

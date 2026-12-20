@@ -88,6 +88,7 @@ require (
 	hanzo.ai/ai v1.833.400
 	hanzo.ai/amqp v0.4.5
 	hanzo.ai/authz v1.10.59
+	hanzo.ai/backoff v0.1.0
 	hanzo.ai/base v1.5.114-0.20261220064010-c4ab521e3122
 	hanzo.ai/cek v0.2.13-0.20261220063739-d68ae1ff9ba9
 	hanzo.ai/ci v1.0.134-0.20261114032131-e71377ee80a3

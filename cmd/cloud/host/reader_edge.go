@@ -27,6 +27,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"hanzo.ai/backoff"
 )
 
 const (
@@ -201,7 +203,11 @@ func (t *readerEdgeRetryTransport) RoundTrip(req *http.Request) (*http.Response,
 	}
 
 	deadline := time.Now().Add(t.budget)
-	delay := 100 * time.Millisecond
+	step := backoff.NewStepper(backoff.Policy{
+		Initial: 100 * time.Millisecond,
+		Max:     2 * time.Second,
+		Factor:  2,
+	})
 	for {
 		if err := req.Context().Err(); err != nil {
 			return nil, err
@@ -220,24 +226,15 @@ func (t *readerEdgeRetryTransport) RoundTrip(req *http.Request) (*http.Response,
 		if !readerEdgeDialError(err) || time.Now().After(deadline) {
 			return nil, err
 		}
-		sleep := delay
+		sleep := step.Next()
 		if left := time.Until(deadline); left < sleep {
 			sleep = left
 		}
 		if sleep <= 0 {
 			return nil, err
 		}
-		timer := time.NewTimer(sleep)
-		select {
-		case <-req.Context().Done():
-			if !timer.Stop() {
-				<-timer.C
-			}
-			return nil, req.Context().Err()
-		case <-timer.C:
-		}
-		if delay < 2*time.Second {
-			delay *= 2
+		if err := (backoff.Policy{Initial: sleep, Max: sleep}).Sleep(req.Context(), 1); err != nil {
+			return nil, err
 		}
 	}
 }

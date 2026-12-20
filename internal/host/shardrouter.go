@@ -53,7 +53,6 @@ import (
 	"cmp"
 	"crypto/tls"
 	"errors"
-	"hanzo.ai/cloud/sdk"
 	"net"
 	"os"
 	"strings"
@@ -62,6 +61,8 @@ import (
 	"time"
 
 	"github.com/valyala/fasthttp"
+	"hanzo.ai/backoff"
+	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/ha"
 	"hanzo.ai/namespace"
@@ -260,7 +261,12 @@ func (r *shardRouter) forward(c *zip.Ctx, owner ha.Member, slug string) error {
 
 	hc := r.hostClient(owner.Addr)
 	deadline := time.Now().Add(shardForwardTimeout)
-	backoff := 100 * time.Millisecond
+	step := backoff.NewStepper(backoff.Policy{
+		Initial: 100 * time.Millisecond,
+		Max:     2 * time.Second,
+		Factor:  2,
+		Jitter:  0.25,
+	})
 	resp.Reset()
 	for {
 		err := hc.Do(req, resp)
@@ -288,13 +294,8 @@ func (r *shardRouter) forward(c *zip.Ctx, owner ha.Member, slug string) error {
 			resp.SetBodyString(`{"error":{"code":"shard_owner_unavailable","message":"shard owner unavailable"}}`)
 			return nil
 		}
-		select {
-		case <-c.Context().Done():
-			return c.Context().Err()
-		case <-time.After(cloud.JitteredDuration(backoff)):
-		}
-		if backoff < 2*time.Second {
-			backoff *= 2
+		if err := step.Sleep(c.Context()); err != nil {
+			return err
 		}
 		resp.Reset()
 	}

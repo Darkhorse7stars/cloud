@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"hanzo.ai/backoff"
 	"hanzo.ai/cloud/sdk/role"
 )
 
@@ -175,7 +176,11 @@ func Acquire(dataDir string, timeout time.Duration, logf func(string, ...any)) (
 	}
 	path := filepath.Join(dataDir, LockName)
 	deadline := time.Now().Add(timeout)
-	backoff := 50 * time.Millisecond
+	step := backoff.NewStepper(backoff.Policy{
+		Initial: 50 * time.Millisecond,
+		Max:     time.Second,
+		Factor:  2,
+	})
 	waited := false
 
 	for {
@@ -228,13 +233,11 @@ func Acquire(dataDir string, timeout time.Duration, logf func(string, ...any)) (
 			return nil, fmt.Errorf("writer lease: %q still held by another writer after %s — refusing to open the exclusive stores (fail-closed; the previous writer has not released it — inspect its shutdown)", path, timeout)
 		}
 		waited = true
+		wait := step.Next()
 		if logf != nil {
-			logf("writer lease held by peer; waiting for handoff", "path", path, "backoff", backoff.String())
+			logf("writer lease held by peer; waiting for handoff", "path", path, "backoff", wait.String())
 		}
-		time.Sleep(backoff)
-		if backoff < time.Second {
-			backoff *= 2
-		}
+		time.Sleep(wait)
 	}
 }
 

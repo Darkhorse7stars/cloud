@@ -45,6 +45,8 @@ import (
 	"sync"
 	"time"
 
+	"hanzo.ai/backoff"
+
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/text"
 	"hanzo.ai/outbound"
@@ -521,12 +523,7 @@ func (d *dispatcher) setClient(cl *pubsub.Client) {
 
 // backoff sleeps for d, aborting early if ctx is canceled.
 func (d *dispatcher) backoff(ctx context.Context, dur time.Duration) {
-	t := time.NewTimer(dur)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-	case <-t.C:
-	}
+	_ = backoff.Policy{Initial: dur, Max: dur}.Sleep(ctx, 1)
 }
 
 // ---- pure helpers ----

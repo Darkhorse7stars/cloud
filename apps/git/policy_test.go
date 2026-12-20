@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/principal"
@@ -169,4 +170,63 @@ func TestReadPackRejectsOversizedStream(t *testing.T) {
 	if dst.Len() > 256 {
 		t.Fatalf("readPack buffered %d bytes past 128-byte cap", dst.Len())
 	}
+}
+
+func TestDynamicGitLimitsFromCommerce(t *testing.T) {
+	// Default paid repo cap is 5000 (aligned with client.LimitGitRepos).
+	if got := paidQuota().maxRepos; got != 5000 {
+		t.Fatalf("default paid maxRepos = %d, want 5000", got)
+	}
+	l, ok := client.LimitOf(client.LimitGitRepos)
+	if !ok || l.Default != 5000 || !l.Unlimited {
+		t.Fatalf("client.LimitGitRepos = %+v (ok=%v), want default=5000 unlimited=true", l, ok)
+	}
+
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app := mountApp(t)
+		setPaidStanding(t, true, nil)
+
+		prevAsk := askGitLimits
+		t.Cleanup(func() {
+			askGitLimits = prevAsk
+			liveGitLimits.clear()
+		})
+
+		// Dynamic override from /v1/admin/limits sets git.repos = 2 for org "dyn-org".
+		liveGitLimits.clear()
+		askGitLimits = func(_ context.Context, org, _ string) (*client.LimitSheet, error) {
+			return &client.LimitSheet{
+				Org: org,
+				Values: []client.LimitValue{
+					{Key: client.LimitGitRepos, Value: 2, Source: client.LimitOrg},
+				},
+			}, nil
+		}
+
+		for _, name := range []string{"repo-1", "repo-2"} {
+			code, body := do(t, app, http.MethodPost, "/v1/git/repos", "dyn-org", map[string]any{"name": name})
+			if code != http.StatusCreated {
+				t.Fatalf("create %s under dynamic limit 2: got %d %s", name, code, body)
+			}
+		}
+		code, body := do(t, app, http.MethodPost, "/v1/git/repos", "dyn-org", map[string]any{"name": "repo-3"})
+		if code != http.StatusBadRequest || !strings.Contains(string(body), "max 2 repositories per org") {
+			t.Fatalf("create repo-3 past dynamic limit 2: got %d %s, want 400 max 2", code, body)
+		}
+
+		// Dynamic override to -1 (unlimited) via /v1/admin/limits immediately unlocks creation.
+		liveGitLimits.clear()
+		askGitLimits = func(_ context.Context, org, _ string) (*client.LimitSheet, error) {
+			return &client.LimitSheet{
+				Org: org,
+				Values: []client.LimitValue{
+					{Key: client.LimitGitRepos, Value: -1, Source: client.LimitUser},
+				},
+			}, nil
+		}
+		code, body = do(t, app, http.MethodPost, "/v1/git/repos", "dyn-org", map[string]any{"name": "repo-3"})
+		if code != http.StatusCreated {
+			t.Fatalf("create repo-3 under unlimited (-1) override: got %d %s, want 201", code, body)
+		}
+	})
 }

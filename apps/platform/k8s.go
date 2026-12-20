@@ -29,6 +29,8 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/backoff"
+
 	"hanzo.ai/cloud/client"
 	providerpeer "hanzo.ai/cloud/client/provider"
 	"hanzo.ai/cloud/forge"
@@ -463,10 +465,15 @@ func (k *k8sClient) waitForTenantRBAC(ctx context.Context, ns string) error {
 	if timeout <= 0 {
 		timeout = tenantRBACReadyTimeout
 	}
-	backoff := k.rbacPollInitial
-	if backoff <= 0 {
-		backoff = tenantRBACPollInitial
+	initDelay := k.rbacPollInitial
+	if initDelay <= 0 {
+		initDelay = tenantRBACPollInitial
 	}
+	step := backoff.NewStepper(backoff.Policy{
+		Initial: initDelay,
+		Max:     tenantRBACPollMax,
+		Factor:  2,
+	})
 	deadline := time.Now().Add(timeout)
 	for {
 		allowed, probeErr := k.canGetResourceQuotas(ctx, ns)
@@ -483,13 +490,10 @@ func (k *k8sClient) waitForTenantRBAC(ctx context.Context, ns string) error {
 			}
 			return fmt.Errorf("%w: tenant %s not ready after %s (retry deploy)", errTenantProvisioning, ns, timeout)
 		}
-		sleep := min(backoff, tenantRBACPollMax, remaining)
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(sleep):
+		sleep := min(step.Next(), remaining)
+		if err := (backoff.Policy{Initial: sleep, Max: sleep}).Sleep(ctx, 1); err != nil {
+			return err
 		}
-		backoff *= 2
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 	luxlog "lux.network/log"
 
 	baseapp "hanzo.ai/base"
+	"hanzo.ai/backoff"
 	"hanzo.ai/base/apis"
 	"hanzo.ai/base/core"
 	"hanzo.ai/cloud/apps/sites"
@@ -395,32 +396,30 @@ func (s *subsystem) serveWaitlist(c *zip.Ctx) error {
 
 func (s *subsystem) retryPlatform(ctx context.Context, dir string, log luxlog.Logger) {
 	defer close(s.platformDone)
-	backoff := platformRetryInitial
-	if backoff <= 0 {
-		backoff = time.Second
+	initDelay := platformRetryInitial
+	if initDelay <= 0 {
+		initDelay = time.Second
 	}
-	maxBackoff := platformRetryMax
-	if maxBackoff < backoff {
-		maxBackoff = backoff
+	maxDelay := platformRetryMax
+	if maxDelay < initDelay {
+		maxDelay = initDelay
 	}
+	step := backoff.NewStepper(backoff.Policy{
+		Initial: initDelay,
+		Max:     maxDelay,
+		Factor:  2,
+	})
 	for {
-		timer := time.NewTimer(backoff)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		wait := step.Next()
+		if err := (backoff.Policy{Initial: wait, Max: wait}).Sleep(ctx, 1); err != nil {
 			return
-		case <-timer.C:
 		}
 		platformApp, h, err := newPlatformApp(dir)
 		if err != nil {
 			s.platformMu.Lock()
 			s.platformErr = err
 			s.platformMu.Unlock()
-			log.Warn("platform waitlist retry failed; backing off", "err", err, "next_retry", backoff)
-			backoff *= 2
-			if backoff > maxBackoff {
-				backoff = maxBackoff
-			}
+			log.Warn("platform waitlist retry failed; backing off", "err", err, "next_retry", wait)
 			continue
 		}
 		s.platformMu.Lock()

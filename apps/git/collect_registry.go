@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"hanzo.ai/backoff"
 )
 
 // collect_registry.go — what the package registries and public GitHub APIs say
@@ -95,16 +97,25 @@ func (p *pace) wait(ctx context.Context) error {
 // errRateLimited on a GitHub-style 403 quota exhaustion. Any other status is
 // the answer's own error.
 func getJSON(ctx context.Context, p *pace, u string, out any) error {
-	wait := collectBackoff
-	var last error
+	step := backoff.NewStepper(backoff.Policy{
+		Initial: collectBackoff,
+		Max:     maxRetryWait,
+		Factor:  2,
+	})
+	var (
+		last       error
+		retryAfter time.Duration
+	)
 	for try := 0; try <= maxRetries; try++ {
 		if try > 0 {
-			select {
-			case <-time.After(min(wait, maxRetryWait)):
-			case <-ctx.Done():
-				return ctx.Err()
+			wait := step.Next()
+			if retryAfter > 0 {
+				wait = min(retryAfter, maxRetryWait)
+				retryAfter = 0
 			}
-			wait *= 2
+			if err := (backoff.Policy{Initial: wait, Max: wait}).Sleep(ctx, 1); err != nil {
+				return err
+			}
 		}
 		if err := p.wait(ctx); err != nil {
 			return err
@@ -134,7 +145,7 @@ func getJSON(ctx context.Context, p *pace, u string, out any) error {
 		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 			last = fmt.Errorf("%s answered %d", u, resp.StatusCode)
 			if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
-				wait = time.Duration(s) * time.Second
+				retryAfter = time.Duration(s) * time.Second
 			}
 			continue
 		case resp.StatusCode != http.StatusOK:

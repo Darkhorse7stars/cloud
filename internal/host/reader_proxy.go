@@ -39,6 +39,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hanzo.ai/backoff"
 	"hanzo.ai/cloud/sdk"
 	"io"
 	"net"
@@ -210,7 +211,12 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 
 	deadline := time.Now().Add(t.budget)
-	backoff := 100 * time.Millisecond
+	step := backoff.NewStepper(backoff.Policy{
+		Initial: 100 * time.Millisecond,
+		Max:     2 * time.Second,
+		Factor:  2,
+		Jitter:  0.25,
+	})
 	attempts := 0
 	for {
 		attempts++
@@ -236,13 +242,8 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 			return nil, err
 		}
-		select {
-		case <-req.Context().Done():
-			return nil, req.Context().Err()
-		case <-time.After(cloud.JitteredDuration(backoff)):
-		}
-		if backoff < 2*time.Second {
-			backoff *= 2
+		if err := step.Sleep(req.Context()); err != nil {
+			return nil, err
 		}
 	}
 }

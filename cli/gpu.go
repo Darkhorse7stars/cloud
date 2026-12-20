@@ -39,6 +39,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"hanzo.ai/backoff"
 	"regexp"
 	"runtime"
 	"slices"
@@ -1270,8 +1271,11 @@ func shouldWakeOnSSE(eventHeader, dataLine, jobsNS string) bool {
 // exponential backoff on stream drop until ctx is canceled.
 func (w *worker) watchEvents(ctx context.Context, wakeCh chan<- struct{}) {
 	initBackoff := cmp.Or(w.sseBackoff, time.Second)
-	maxBackoff := 30 * time.Second
-	backoff := initBackoff
+	step := backoff.NewStepper(backoff.Policy{
+		Initial: initBackoff,
+		Max:     30 * time.Second,
+		Factor:  2,
+	})
 
 	var tr http.RoundTripper
 	if w.http != nil {
@@ -1288,15 +1292,12 @@ func (w *worker) watchEvents(ctx context.Context, wakeCh chan<- struct{}) {
 			return
 		}
 		if connected {
-			backoff = initBackoff
+			step.Reset()
 		}
 		_ = err
-		select {
-		case <-ctx.Done():
+		if err := step.Sleep(ctx); err != nil {
 			return
-		case <-time.After(backoff):
 		}
-		backoff = min(backoff*2, maxBackoff)
 	}
 }
 

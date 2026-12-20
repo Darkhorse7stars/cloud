@@ -45,6 +45,7 @@ import (
 	"hanzo.ai/cloud/sdk/kube"
 
 	"hanzo.ai/account"
+	"hanzo.ai/backoff"
 	"hanzo.ai/cloud/finance"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/meter"
@@ -984,7 +985,11 @@ func (o *k8sOrchestrator) waitCanCreateDatastores(ctx context.Context, ns string
 		timeout = tenantRBACReadyTimeout
 	}
 	deadline := time.Now().Add(timeout)
-	backoff := tenantRBACPollInitial
+	step := backoff.NewStepper(backoff.Policy{
+		Initial: tenantRBACPollInitial,
+		Max:     tenantRBACPollMax,
+		Factor:  2,
+	})
 	for {
 		allowed, probeErr := o.canCreateDatastores(ctx, ns)
 		if allowed {
@@ -997,13 +1002,10 @@ func (o *k8sOrchestrator) waitCanCreateDatastores(ctx context.Context, ns string
 			}
 			return fmt.Errorf("%w: %s not ready", errTenantProvisioning, ns)
 		}
-		sleep := min(backoff, tenantRBACPollMax, remaining)
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(sleep):
+		sleep := min(step.Next(), remaining)
+		if err := (backoff.Policy{Initial: sleep, Max: sleep}).Sleep(ctx, 1); err != nil {
+			return err
 		}
-		backoff *= 2
 	}
 }
 

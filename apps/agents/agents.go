@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	mrand "math/rand/v2"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -30,6 +29,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"hanzo.ai/account"
+	"hanzo.ai/backoff"
 	"hanzo.ai/cloud/apps/tools"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk"
@@ -2138,21 +2138,15 @@ func noteRetry(ctx context.Context, model string, attempts int, failover bool, e
 	trace.SpanFromContext(ctx).AddEvent("model retry", trace.WithAttributes(attrs...))
 }
 
-// sleepBackoff waits an exponential, equal-jittered delay before the next
+// sleepBackoff waits an exponential, jittered delay before the next
 // attempt, or returns the context error if the caller's deadline fires first.
 func sleepBackoff(ctx context.Context, attempt int) error {
-	d := min(retryBaseDelay<<attempt, retryMaxDelay)
-	// Equal jitter: half fixed, half random in [0, d/2) — spreads retries without
-	// ever collapsing the delay to ~0 (guarantees forward progress under load).
-	wait := d/2 + time.Duration(mrand.Int64N(int64(d/2)+1))
-	t := time.NewTimer(wait)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
+	return backoff.Policy{
+		Initial: retryBaseDelay,
+		Max:     retryMaxDelay,
+		Factor:  2,
+		Jitter:  0.25,
+	}.Sleep(ctx, attempt)
 }
 
 // ListAgentRuns returns the caller's own runs of one agent, newest first — each

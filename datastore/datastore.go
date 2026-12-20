@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"hanzo.ai/backoff"
+
 	dsdriver "hanzo.ai/cloud/internal/driver/datastore"
 	cloudzt "hanzo.ai/cloud/sdk/zt"
 	ormds "hanzo.ai/orm/datastore"
@@ -227,8 +229,11 @@ func (w *zapWarehouse) Close() error {
 }
 
 func (w *zapWarehouse) connect() {
-	delay := 2 * time.Second
-	const maxDelay = 30 * time.Second
+	step := backoff.NewStepper(backoff.Policy{
+		Initial: 2 * time.Second,
+		Max:     30 * time.Second,
+		Factor:  2,
+	})
 	for {
 		cli, err := w.dial()
 		if err == nil {
@@ -250,14 +255,14 @@ func (w *zapWarehouse) connect() {
 			w.log.Info("datastore zap connected (Pure-PQ mTLS 1.3)", "addr", w.opts.Addr, "database", w.database)
 			return
 		}
+		delay := step.Next()
 		w.log.Warn("datastore zap connect failed", "addr", w.opts.Addr, "retry_in", delay, "err", err)
+		t := time.NewTimer(delay)
 		select {
-		case <-time.After(delay):
+		case <-t.C:
 		case <-w.stop:
+			t.Stop()
 			return
-		}
-		if delay *= 2; delay > maxDelay {
-			delay = maxDelay
 		}
 	}
 }

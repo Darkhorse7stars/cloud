@@ -6,6 +6,8 @@ import (
 	"context"
 	"math/rand/v2"
 	"time"
+
+	"hanzo.ai/backoff"
 )
 
 // Tries is how many times a call is made, First the wait before the second try (doubling for each
@@ -18,22 +20,21 @@ const (
 	Hold    = time.Minute
 )
 
+var basePolicy = backoff.Policy{
+	Initial: First,
+	Max:     Longest,
+	Factor:  2,
+}
+
 // Pause waits d, or ends early with the context's error. A var so a test records the wait.
 var Pause = func(ctx context.Context, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
+	return backoff.Policy{Initial: d, Max: d}.Sleep(ctx, 0)
 }
 
 // Backoff is the wait after try number try (from 1): doubling from First to Longest, its lower
 // half fixed and its upper half random, so callers that failed together do not return together.
 func Backoff(try int) time.Duration {
-	d := min(First<<(try-1), Longest)
+	d := basePolicy.Delay(max(try-1, 0))
 	return d/2 + rand.N(d/2+1)
 }
 

@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"hanzo.ai/account"
+	"hanzo.ai/backoff"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/meter"
@@ -652,17 +653,11 @@ func (h *holdings) beginSweep(org string) (skip, inflight bool, sem chan struct{
 // refreshFailureBackoff returns bounded exponential backoff for consecutive
 // refresh failures: 30s, 60s, 2m, 4m, 8m, capped at 10m.
 func refreshFailureBackoff(streak int) time.Duration {
-	if streak <= 1 {
-		return refreshFailBase
-	}
-	d := refreshFailBase
-	for i := 1; i < streak && d < refreshFailMax; i++ {
-		d *= 2
-	}
-	if d > refreshFailMax {
-		return refreshFailMax
-	}
-	return d
+	return backoff.Policy{
+		Initial: refreshFailBase,
+		Max:     refreshFailMax,
+		Factor:  2,
+	}.Delay(max(streak-1, 0))
 }
 
 // refresh re-measures org in the background. A publish calls it once its bytes

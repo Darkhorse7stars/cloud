@@ -60,6 +60,16 @@ func limitKey(scope, name string) string { return "limit:" + scope + "/" + name 
 // A named handler, not a closure, so zipdoc can lift this prose into the registry.
 func planeLimits(ctx context.Context, in *client.LimitsIn) (*client.LimitSheet, error) {
 	db := commercelimit.AuthorityDB(ctx)
+	globals, err := limitRows(db, client.LimitGlobal)
+	if err != nil {
+		return nil, err
+	}
+	if in.Global {
+		if who := cloud.Who(ctx); !who.Admin && who.Org != principal.Reserved {
+			return nil, zip.ErrForbidden("limits: global limits are read by a SuperAdmin or the platform")
+		}
+		return &client.LimitSheet{Global: true, Values: standing(nil, nil, nil, globals)}, nil
+	}
 	if plan := strings.ToLower(strings.TrimSpace(in.Plan)); plan != "" {
 		if who := cloud.Who(ctx); !who.Admin && who.Org != principal.Reserved {
 			return nil, zip.ErrForbidden("limits: a plan's are read by a SuperAdmin or the platform")
@@ -68,7 +78,22 @@ func planeLimits(ctx context.Context, in *client.LimitsIn) (*client.LimitSheet, 
 		if err != nil {
 			return nil, err
 		}
-		return &client.LimitSheet{Plan: plan, Values: standing(nil, plans)}, nil
+		return &client.LimitSheet{Plan: plan, Values: standing(nil, nil, plans, globals)}, nil
+	}
+	user := strings.TrimSpace(in.User)
+	who := cloud.Who(ctx)
+	if user != "" && (who.Org == "" || who.Org == principal.Reserved) {
+		if !who.Admin && who.Org != principal.Reserved {
+			return nil, zip.ErrForbidden("limits: user-only limits are read by a SuperAdmin or the platform")
+		}
+		if _, _, err := client.LimitScope(client.LimitUser + ":" + user); err != nil {
+			return nil, zip.ErrBadRequest(err.Error())
+		}
+		users, err := limitRows(db, client.LimitUser+":"+user)
+		if err != nil {
+			return nil, err
+		}
+		return &client.LimitSheet{User: user, Values: standing(users, nil, nil, globals)}, nil
 	}
 	name, err := callerOrg(ctx, "limits")
 	if err != nil {
@@ -83,7 +108,14 @@ func planeLimits(ctx context.Context, in *client.LimitsIn) (*client.LimitSheet, 
 		return nil, zip.Errorf(http.StatusInternalServerError, "limits: the plan of %s: %v", name, err)
 	}
 	plan := strings.ToLower(strings.TrimSpace(view.Plan))
-	var orgs, plans map[string]*client.LimitRow
+	var users, orgs, plans map[string]*client.LimitRow
+	if user != "" {
+		if _, _, refused := client.LimitScope(client.LimitUser + ":" + user); refused == nil {
+			if users, err = limitRows(db, client.LimitUser+":"+user); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if _, _, refused := client.LimitScope(client.LimitOrg + ":" + name); refused == nil {
 		if orgs, err = limitRows(db, client.LimitOrg+":"+name); err != nil {
 			return nil, err
@@ -94,7 +126,7 @@ func planeLimits(ctx context.Context, in *client.LimitsIn) (*client.LimitSheet, 
 			return nil, err
 		}
 	}
-	return &client.LimitSheet{Org: name, Plan: plan, Values: standing(orgs, plans)}, nil
+	return &client.LimitSheet{User: user, Org: name, Plan: plan, Values: standing(users, orgs, plans, globals)}, nil
 }
 
 // Sets one registered limit on one scope — org:<org> or plan:<slug> — to a value in
@@ -217,7 +249,7 @@ func checkLimit(key, scope string) (client.Limit, string, error) {
 	if kind == client.LimitPlan {
 		name = strings.ToLower(name)
 	}
-	return l, kind + ":" + name, nil
+	return l, client.LimitScopeCanonical(kind, name), nil
 }
 
 // limitRows is every row on one scope, by key.
@@ -233,18 +265,31 @@ func limitRows(db *datastore.Datastore, scope string) (map[string]*client.LimitR
 	return out, nil
 }
 
-// standing is every registered limit as it stands over the org's rows and the
-// plan's: the org's row, else the plan's, else the default. A row for a key the
-// registry no longer names is not read.
-func standing(orgs, plans map[string]*client.LimitRow) []client.LimitValue {
+// standing is every registered limit as it stands over user, org, plan, and global rows:
+// user > org > plan > global > default. A row for a key the registry no longer names is not read.
+func standing(users, orgs, plans, globals map[string]*client.LimitRow) []client.LimitValue {
 	out := make([]client.LimitValue, 0, len(client.Limits))
 	for _, l := range client.Limits {
-		v := client.LimitValue{Key: l.Key, Value: l.Default, Source: client.LimitDefault, Org: orgs[l.Key], Plan: plans[l.Key]}
+		v := client.LimitValue{
+			Key:    l.Key,
+			Value:  l.Default,
+			Source: client.LimitDefault,
+			User:   users[l.Key],
+			Org:    orgs[l.Key],
+			Plan:   plans[l.Key],
+			Global: globals[l.Key],
+		}
+		if v.Global != nil {
+			v.Value, v.Source = v.Global.Value, client.LimitGlobal
+		}
 		if v.Plan != nil {
 			v.Value, v.Source = v.Plan.Value, client.LimitPlan
 		}
 		if v.Org != nil {
 			v.Value, v.Source = v.Org.Value, client.LimitOrg
+		}
+		if v.User != nil {
+			v.Value, v.Source = v.User.Value, client.LimitUser
 		}
 		out = append(out, v)
 	}

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"hanzo.ai/backoff"
 	"hanzo.ai/cloud/client"
 	gitpeer "hanzo.ai/cloud/client/git"
 	"hanzo.ai/cloud/forge"
@@ -971,8 +972,13 @@ func auditLoop(s *cloud.Service[state], ctx context.Context, firstPause, repeatP
 		return
 	}
 	absentLogged := false
-	wait := firstPause
+	step := backoff.NewStepper(backoff.Policy{
+		Initial: firstPause,
+		Max:     repeatPeriod,
+		Factor:  2,
+	})
 	for {
+		var wait time.Duration
 		if err := sweep(s, ctx); err != nil {
 			if forgeUnconfigured(err) {
 				if !absentLogged {
@@ -983,21 +989,16 @@ func auditLoop(s *cloud.Service[state], ctx context.Context, firstPause, repeatP
 				wait = repeatPeriod
 			} else {
 				absentLogged = false
+				wait = step.Next()
 				s.Log.Warn("visibility audit did not run; retrying", "in", wait, "err", err)
 			}
 		} else {
 			absentLogged = false
+			step.Reset()
 			wait = repeatPeriod
 		}
-		select {
-		case <-ctx.Done():
+		if err := (backoff.Policy{Initial: wait, Max: wait}).Sleep(ctx, 1); err != nil {
 			return
-		case <-time.After(wait):
-		}
-		if wait < repeatPeriod {
-			if wait *= 2; wait > repeatPeriod {
-				wait = repeatPeriod
-			}
 		}
 	}
 }
