@@ -43,8 +43,17 @@ func (c *Coord) Ceiling(ctx context.Context, name string, ws []Window) ([]int, [
 	return c.count(ctx, "ceiling", name, ws, func(limit int) int { return (limit + c.declared - 1) / c.declared })
 }
 
-// count is Quota's and Ceiling's one count. share is what one pod admits of a limit
-// while the KV cannot be asked, on a deployment of several writers.
+// Bound is Quota for a count that must be the deployment's or nothing: a KV that cannot
+// be asked admits nobody, and no pod counts for itself in its place. A deployment that is
+// no shared KV counts in this process, exactly.
+func (c *Coord) Bound(ctx context.Context, name string, ws []Window) ([]int, bool) {
+	used, _, ok := c.count(ctx, "bound", name, ws, nil)
+	return used, ok
+}
+
+// count is Quota's, Ceiling's and Bound's one count. share is what one pod admits of a
+// limit while the KV cannot be asked, on a deployment of several writers; nil is none:
+// the call is refused.
 func (c *Coord) count(ctx context.Context, kind, name string, ws []Window, share func(int) int) ([]int, []time.Duration, bool) {
 	keys, limits, ttls := make([]string, len(ws)), make([]int, len(ws)), make([]time.Duration, len(ws))
 	for i, w := range ws {
@@ -55,7 +64,10 @@ func (c *Coord) count(ctx context.Context, kind, name string, ws []Window, share
 		if err == nil {
 			return used, wait, ok
 		}
-		c.log.warn(kind, "coord: the shared count is not answering; this pod admits its share", kind, name, "err", err)
+		c.log.warn(kind, "coord: the shared count is not answering", kind, name, "err", err)
+		if share == nil {
+			return nil, nil, false
+		}
 	}
 	if c.Peered() {
 		for i := range limits {

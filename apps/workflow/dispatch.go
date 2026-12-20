@@ -85,28 +85,28 @@ type queue struct {
 	device string
 }
 
-// classify reads a queue name as a worker would. It answers false for a name that
-// claims a prefix a worker polls by (`queue:`, `gpu:`, `hanzod:`) and is not one a worker
-// writes: that is refused rather than treated as an app's own queue. A machine's name in
-// one is such a name, and so is an org's: neither addresses a machine, and a queue that
-// went by one would be work for whoever typed it first.
+// classify reads a queue name as a worker polls it: exactly, in lower case and unpadded,
+// because the engine matches a queue by the bytes it was given. A name that claims a
+// worker's prefix or the shared lane in any other spelling is not a queue a worker polls
+// and answers false, so it is refused and not forwarded to wait on a queue nobody serves.
+// So is a machine's name in one, and so is an org's: neither addresses a machine, and a
+// queue that went by one would be work for whoever typed it first.
 func classify(raw string) (queue, bool) {
-	s := strings.ToLower(strings.TrimSpace(raw))
 	switch {
-	case anyQueue.MatchString(s), sharedLane.MatchString(s):
+	case anyQueue.MatchString(raw), sharedLane.MatchString(raw):
 		return queue{shape: shapeLane}, true
-	case strings.HasPrefix(s, "queue:"):
-		m := hostQueue.FindStringSubmatch(s)
-		if m == nil {
+	case hostQueue.MatchString(raw):
+		return queue{shape: shapeHost, device: hostQueue.FindStringSubmatch(raw)[1]}, true
+	case legacyQueue.MatchString(raw):
+		return queue{shape: shapeHost, device: legacyQueue.FindStringSubmatch(raw)[1]}, true
+	}
+	s := strings.ToLower(strings.TrimSpace(raw))
+	for _, prefix := range []string{"queue:", "gpu:", "hanzod:"} {
+		if strings.HasPrefix(s, prefix) {
 			return queue{}, false
 		}
-		return queue{shape: shapeHost, device: m[1]}, true
-	case legacyQueue.MatchString(s):
-		return queue{shape: shapeHost, device: legacyQueue.FindStringSubmatch(s)[1]}, true
-	case strings.HasPrefix(s, "gpu:") || strings.HasPrefix(s, "hanzod:"):
-		return queue{}, false
 	}
-	return queue{}, true
+	return queue{}, !sharedLane.MatchString(s)
 }
 
 // runsShell is a type whose input is a command the claiming host runs. An app's own
@@ -558,15 +558,15 @@ var (
 	laneWindow = time.Minute
 )
 
-// tally counts what each sender put on a queue in the window it is in. The count is
-// the deployment's (coord): every replica charges the same window, so a sender spread
-// across replicas is held to the cap and not to the cap times the replicas. While the
-// shared count cannot be asked, each replica admits its share of the cap rounded up
-// (coord.Ceiling), so a sender's most is the cap plus one a window for each replica
-// beyond the first, and a ceiling the count cannot read never refuses everyone.
-type tally struct{ w *cloud.Window }
+// tally counts what each sender put on a queue in the clock minute it is in. The count
+// is the deployment's (coord.Bound): every replica charges the same window, so a sender
+// spread across replicas is held to the cap and not to the cap times the replicas. A
+// count that cannot be asked admits nobody: there is no replica's own count to fall back
+// to. The cap holds in each clock minute, so a sender that times the turn of one gets up
+// to the cap on each side of it.
+type tally struct{ name string }
 
-func newTally(name string) *tally { return &tally{w: cloud.NewWindow(name, 0, 0)} }
+func newTally(name string) *tally { return &tally{name: name} }
 
 var (
 	laneTally = newTally("workflow.lane")
@@ -578,7 +578,7 @@ var (
 func (t *tally) take(key string, limit int) bool {
 	sum := sha256.Sum256([]byte(key))
 	window := strconv.FormatInt(time.Now().Unix()/int64(laneWindow/time.Second), 10)
-	_, _, ok := t.w.Ceiling([]coord.Window{{
+	_, ok := coord.Default().Bound(context.Background(), t.name, []coord.Window{{
 		Key: hex.EncodeToString(sum[:16]) + ":" + window, Limit: limit, TTL: 2 * laneWindow,
 	}})
 	return ok

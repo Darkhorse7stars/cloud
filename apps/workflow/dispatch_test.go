@@ -25,6 +25,8 @@ import (
 
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk/audit"
+	"hanzo.ai/cloud/sdk/coord"
+	"hanzo.ai/cloud/sdk/coord/coordtest"
 	tasks "hanzo.ai/tasks/pkg/tasks"
 )
 
@@ -168,6 +170,8 @@ func install(t *testing.T, ms ...machine) *registry {
 	prev, prevStanding, prevKey, prevTally, prevEchoes := hostsOf, standing, sealKey, laneTally, echoTally
 	hostsOf, standing, sealKey = r.answer, r.roles, sealKeyOf([]byte("test master key, thirty-two bytes!"))
 	laneTally, echoTally = newTally("workflow.lane"), newTally("workflow.echo")
+	// Each test counts its senders afresh: the caps' count is the process's Coord.
+	coordtest.Default(t, coord.Alone())
 	t.Cleanup(func() {
 		hostsOf, standing, sealKey, laneTally, echoTally = prev, prevStanding, prevKey, prevTally, prevEchoes
 	})
@@ -1069,47 +1073,61 @@ func TestPlaneWritesAreAdmittedLikeTheSurface(t *testing.T) {
 	}
 }
 
-// What a worker polls is told from what an app names, whatever its case and however
-// many orgs and tiers it carries.
+// What a worker polls is told from what an app names, in the bytes a worker polls it by.
+// A worker's prefix or the lane in any other case, or padded, is refused: the engine matches
+// a queue by its bytes, so work forwarded under one would wait for a worker that never
+// polls it.
 func TestClassifyReadsQueuesAsWorkersPollThem(t *testing.T) {
 	dgx := machineID("dgx")
 	for raw, want := range map[string]struct {
 		q  queue
 		ok bool
 	}{
-		"queue:" + dgx + ".p3":                  {queue{shapeHost, dgx}, true},
-		"QUEUE:" + strings.ToUpper(dgx) + ".P4": {queue{shapeHost, dgx}, true},
-		"queue:any.p2":                          {queue{shapeLane, ""}, true},
-		"gpu:" + dgx:                            {queue{shapeHost, dgx}, true},
-		"gpu:" + dgx + ".high":                  {queue{shapeHost, dgx}, true},
-		"hanzod:" + dgx + ".low":                {queue{shapeHost, dgx}, true},
-		"gpu-jobs":                              {queue{shapeLane, ""}, true},
-		"gpu-jobs.low":                          {queue{shapeLane, ""}, true},
-		"fleet":                                 {queue{}, true},
-		"my-app":                                {queue{}, true},
-		"default":                               {queue{}, true},
-		"":                                      {queue{}, true},
+		"queue:" + dgx + ".p3":   {queue{shapeHost, dgx}, true},
+		"queue:any.p2":           {queue{shapeLane, ""}, true},
+		"gpu:" + dgx:             {queue{shapeHost, dgx}, true},
+		"gpu:" + dgx + ".high":   {queue{shapeHost, dgx}, true},
+		"hanzod:" + dgx + ".low": {queue{shapeHost, dgx}, true},
+		"gpu-jobs":               {queue{shapeLane, ""}, true},
+		"gpu-jobs.low":           {queue{shapeLane, ""}, true},
+		"fleet":                  {queue{}, true},
+		"my-app":                 {queue{}, true},
+		"default":                {queue{}, true},
+		"":                       {queue{}, true},
 		// A machine is named by its id and by nothing it is called, and an org is no part of
 		// a queue: each of these claims a worker's prefix and addresses nobody.
-		"queue:dgx.p3":              {queue{}, false},
-		"queue:acme.dgx.p1":         {queue{}, false},
-		"queue:acme." + dgx + ".p1": {queue{}, false},
-		"queue:acme.any.p4":         {queue{}, false},
-		"gpu:dgx":                   {queue{}, false},
-		"gpu:dgx.high":              {queue{}, false},
-		"hanzod:dgx.low":            {queue{}, false},
-		"gpu:" + dgx + ".p3":        {queue{}, false},
-		"gpu:dev_ABC":               {queue{}, false},
-		"gpu:dg_x":                  {queue{}, false},
-		"gpu:My Mac.local":          {queue{}, false},
-		"hanzod:dgx_1":              {queue{}, false},
-		"gpu:":                      {queue{}, false},
-		"queue:":                    {queue{}, false},
-		"queue:dgx":                 {queue{}, false},
-		"queue:" + dgx:              {queue{}, false},
-		"queue:" + dgx + ".p9":      {queue{}, false},
-		"queue:a.b.c.p1":            {queue{}, false},
-		"queue:dg_x.p1":             {queue{}, false},
+		"QUEUE:" + strings.ToUpper(dgx) + ".P4": {queue{}, false},
+		"Queue:" + dgx + ".p3":                  {queue{}, false},
+		" queue:" + dgx + ".p3":                 {queue{}, false},
+		"queue:" + dgx + ".p3 ":                 {queue{}, false},
+		"queue:" + dgx + ".p3\n":                {queue{}, false},
+		"GPU:" + dgx:                            {queue{}, false},
+		"gpu:" + dgx + " ":                      {queue{}, false},
+		"HANZOD:" + dgx:                         {queue{}, false},
+		"GPU-JOBS":                              {queue{}, false},
+		"Gpu-Jobs.High":                         {queue{}, false},
+		" gpu-jobs":                             {queue{}, false},
+		"gpu-jobs ":                             {queue{}, false},
+		"QUEUE:ANY.P2":                          {queue{}, false},
+		"queue:dgx.p3":                          {queue{}, false},
+		"queue:acme.dgx.p1":                     {queue{}, false},
+		"queue:acme." + dgx + ".p1":             {queue{}, false},
+		"queue:acme.any.p4":                     {queue{}, false},
+		"gpu:dgx":                               {queue{}, false},
+		"gpu:dgx.high":                          {queue{}, false},
+		"hanzod:dgx.low":                        {queue{}, false},
+		"gpu:" + dgx + ".p3":                    {queue{}, false},
+		"gpu:dev_ABC":                           {queue{}, false},
+		"gpu:dg_x":                              {queue{}, false},
+		"gpu:My Mac.local":                      {queue{}, false},
+		"hanzod:dgx_1":                          {queue{}, false},
+		"gpu:":                                  {queue{}, false},
+		"queue:":                                {queue{}, false},
+		"queue:dgx":                             {queue{}, false},
+		"queue:" + dgx:                          {queue{}, false},
+		"queue:" + dgx + ".p9":                  {queue{}, false},
+		"queue:a.b.c.p1":                        {queue{}, false},
+		"queue:dg_x.p1":                         {queue{}, false},
 	} {
 		if got, ok := classify(raw); got != want.q || ok != want.ok {
 			t.Errorf("classify(%q) = %+v %v, want %+v %v", raw, got, ok, want.q, want.ok)

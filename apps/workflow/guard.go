@@ -318,7 +318,7 @@ func (g guard) bridge(ctx context.Context, c who, ns string, in activityStart) (
 	switch {
 	case err != nil:
 		return deny(http.StatusServiceUnavailable, "the engine cannot be read")
-	case !found, !strings.EqualFold(strings.TrimSpace(wf.TaskQueue), strings.TrimSpace(in.TaskQueue)), bridged[wf.Type.Name] != in.ActivityType.Name,
+	case !found, wf.TaskQueue != in.TaskQueue, bridged[wf.Type.Name] != in.ActivityType.Name,
 		wf.Execution.WorkflowId != from.Workflow, wf.Execution.RunId != from.Run:
 		return deny(http.StatusForbidden, "that is not a workflow to bridge onto this queue")
 	case wf.Status != "WORKFLOW_EXECUTION_STATUS_RUNNING":

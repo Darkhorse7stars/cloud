@@ -91,3 +91,37 @@ func TestAnUnansweringKVHoldsEachPodToItsShare(t *testing.T) {
 		}
 	}
 }
+
+// A bound is the deployment's or nothing: a KV that cannot be asked admits nobody, whatever
+// the deployment declares, and pods on one KV share the count.
+func TestABoundIsTheDeploymentsOrRefused(t *testing.T) {
+	ctx := context.Background()
+	ws := []Window{{Key: "u", Limit: 5, TTL: time.Hour}}
+	for _, declared := range []int{0, 1, 3} {
+		c := over(down{ErrUnavailable}, newMem(), true, Config{Periods: fast, Self: Member{ID: "x"}, Secret: secret, Declared: declared})
+		if _, ok := c.Bound(ctx, "cap", ws); ok {
+			t.Fatalf("%d writers declared, KV down: a bound was admitted", declared)
+		}
+		if got := c.Counted(ctx, "bound:cap", []string{"u"}); got[0] != 0 {
+			t.Fatalf("a refused bound was counted in the pod: %v", got)
+		}
+	}
+	kv := newMem()
+	a, b := pod(t, kv, "cloud-0", true, nil), pod(t, kv, "cloud-1", true, nil)
+	admitted := 0
+	for i := range 12 {
+		c := a
+		if i%2 == 1 {
+			c = b
+		}
+		if _, ok := c.Bound(ctx, "cap", ws); ok {
+			admitted++
+		}
+	}
+	if admitted != 5 {
+		t.Fatalf("12 calls over two pods against a bound of 5 admitted %d", admitted)
+	}
+	if _, ok := Alone().Bound(ctx, "cap", []Window{{Key: "u", Limit: 1, TTL: time.Hour}}); !ok {
+		t.Fatal("a process counting alone refused its first call")
+	}
+}

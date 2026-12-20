@@ -1,9 +1,8 @@
 package workflow
 
 // The lane's and the echo's caps are the deployment's, not a replica's: a sender spread
-// across replicas is held to one cap, and when the shared count cannot be asked each
-// replica admits its share rounded up, so a cap the count cannot read never refuses
-// everyone and never grows past the cap plus one a window for each replica beyond the first.
+// across replicas is held to one cap, and when the shared count cannot be asked nothing
+// that is counted is admitted.
 
 import (
 	"net/http"
@@ -78,23 +77,27 @@ func TestTheEchoCapIsOneCountForEveryReplica(t *testing.T) {
 	}
 }
 
-// With the shared count unreachable each replica admits its share of the cap rounded up:
-// of a cap of 3 on two replicas, two each, so the most a sender gets is the cap plus one for
-// the second replica, and no replica refuses everything.
-func TestTheCapsFallBackToAReplicasShareWhenTheCountCannotBeAsked(t *testing.T) {
+// With the shared count unreachable the caps refuse: there is no replica's own count to
+// fall back to, so work that is counted is not admitted while it cannot be counted, however
+// many replicas the deployment declares. Work that is not counted (an app's own queue) goes
+// on.
+func TestTheCapsRefuseWhenTheCountCannotBeAsked(t *testing.T) {
 	_, h, _ := fleetWorld(t)
+	for _, declared := range []int{0, 1, 2} {
+		down := coordtest.Down(coord.Config{Declared: declared, Self: coord.Member{ID: "cloud-0"}})
+		if codes := laneJobs(t, h, []*coord.Coord{down}, 3, "d"+strconv.Itoa(declared)); count(codes, http.StatusOK) != 0 {
+			t.Errorf("%d replicas declared, count down: lane jobs %v, want none admitted", declared, codes)
+		}
+		if codes := echoes(t, h, []*coord.Coord{down}, 3); count(codes, http.StatusOK) != 0 {
+			t.Errorf("%d replicas declared, count down: echoes %v, want none admitted", declared, codes)
+		}
+	}
+	// A deployment with no shared count counts in its own process, exactly.
+	alone := coord.Alone()
 	prev := laneCap
 	laneCap = 3
 	t.Cleanup(func() { laneCap = prev })
-	a := coordtest.Down(coord.Config{Declared: 2, Self: coord.Member{ID: "cloud-0"}})
-	b := coordtest.Down(coord.Config{Declared: 2, Self: coord.Member{ID: "cloud-1"}})
-	codes := laneJobs(t, h, []*coord.Coord{a, b}, 8, "d")
-	if ok := count(codes, http.StatusOK); ok != 4 {
-		t.Fatalf("eight jobs through two replicas whose count is down, on a cap of 3: %v, want 4 admitted (2 each)", codes)
-	}
-	// One replica alone with the count down is the cap exactly.
-	solo := coordtest.Down(coord.Config{Self: coord.Member{ID: "cloud-0"}})
-	if codes := laneJobs(t, h, []*coord.Coord{solo}, 5, "s"); count(codes, http.StatusOK) != 3 {
-		t.Fatalf("a replica alone with its count down, on a cap of 3: %v, want 3 admitted", codes)
+	if codes := laneJobs(t, h, []*coord.Coord{alone}, 5, "a"); count(codes, http.StatusOK) != 3 {
+		t.Errorf("a process counting alone, on a cap of 3: %v, want 3 admitted", codes)
 	}
 }
