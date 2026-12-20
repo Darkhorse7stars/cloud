@@ -1013,7 +1013,7 @@ func (c *Client) send(ctx context.Context, o sendOpts) error {
 	case resp.StatusCode == http.StatusForbidden:
 		// A sudoed write the ACTOR may not make lands here. It is the forge
 		// enforcing its own ACL on the human, which is the point of Sudo.
-		return fmt.Errorf("forge: %s %s: refused (%d)", o.method, o.path, resp.StatusCode)
+		return fmt.Errorf("%w: %s %s (%d)", ErrRefused, o.method, o.path, resp.StatusCode)
 	case resp.StatusCode >= 300:
 		return fmt.Errorf("forge: %s %s: unexpected status %d", o.method, o.path, resp.StatusCode)
 	}

@@ -668,6 +668,9 @@ func init() {
 	zip.Describe("hanzo.ai/cloud/apps/git POST /git/files", zip.Doc{
 		Description: "Reads the glob-selected files of one of the caller's repos at one\nrevision, returning the resolved commit and each file's path and contents.\nThe org is the CALLER's plane identity, never the argument — an anonymous\ncaller is refused — and the whole reply is read at one resolved commit, so a\ncaller can never assemble half an inventory from each side of a push. A named\nhandler, not a closure, so zipdoc can lift this prose into the registry.",
 	})
+	zip.Describe("hanzo.ai/cloud/apps/git POST /git/home", zip.Doc{
+		Description: "Moves a repository held in git's own store into the caller org's\nmade workspace on the forge. Estate namespaces are refused here (those\nrequire an org admin on POST /v1/git/repos/:name/home); only platform-made\nworkspaces are eligible, and a repository already linked to that workspace is\nreturned idempotently so concurrent runs do not race.",
+	})
 	zip.Describe("hanzo.ai/cloud/apps/git POST /git/landed", zip.Doc{
 		Description: "Takes a push its caller verified on a repository's host — the\nprovider app, from GitHub's signed push webhook — for the caller's org. Every\nrepository of the org linked to that host address reads the push on its next\nread, and a push to its default branch goes to the code index and the skills\n(arrive). A ref that is not a branch, or a branch that is not the default of\na cache already here, moves nothing else. The org is the caller's plane\nidentity, never an argument, so a push one org's installation reported can\nnever reach another org's repositories.\n\nA named handler, not a closure, so zipdoc can lift this prose into the registry.",
 		Fields: map[string]string{
@@ -895,7 +898,7 @@ func init() {
 		Response: json.RawMessage(`{"id":"repo_9f3c","org":"acme","name":"widgets","defaultBranch":"main","public":false,"cloneUrl":"https://api.hanzo.ai/v1/git/acme/widgets.git","sshUrl":"git@git.hanzo.ai:acme/widgets.git","sizeBytes":4096,"link":{"provider":"forge","owner":"acme","name":"widgets","cloneUrl":"https://git.hanzo.ai/acme/widgets.git"},"createdAt":"2026-10-08T10:00:00Z"}`),
 	})
 	zip.Describe("hanzo.ai/cloud/apps/git POST /v1/git/repos/:name/link", zip.Doc{
-		Description: "Records that a repository's history lives on another host, making\nthe repository first when the org has none of that name. Nothing is copied:\na read is served from a cache filled from the host, as the host lets the\ncaller read, and a push goes to the host. A repository whose history is HERE\nis refused (409): a link would hide what only this store holds.",
+		Description: "Records that a repository's history lives on another host, making\nthe repository first when the org has none of that name. Nothing is copied:\na read is served from a cache filled from the host, as the host lets the\ncaller read, and a push goes to the host. A repository whose history is HERE\nis refused (409): a link would hide what only this store holds. It takes an\norg admin (403), as /link and /home do.",
 		Fields: map[string]string{
 			"link.cloneUrl":            "CloneURL is the address its history is fetched from and pushed to.",
 			"link.name":                "Name is the repository's name on its provider.",
@@ -1053,6 +1056,80 @@ func init() {
 			"workflowRuns.state":    "State answers \"is this ref green?\" when the listing named a forge ref:\npassed, failed, running, queued or none. It is read over the latest attempt\nof each workflow on the commit: any failed or cancelled run or job is\nfailed; otherwise any still going is running, any waiting for a runner is\nqueued, and when everything finished as success or skipped it is passed.\nnone means nothing ran.",
 		},
 		Example: json.RawMessage(`{"repo":"widgets","ref":"main"}`),
+	})
+	zip.Describe("hanzo.ai/cloud/apps/git POST /v1/git/runs/:id/cancel", zip.Doc{
+		Description: "Stops a run of a forge repository that has not finished.\n\nThe forge's own ACL decides: it is the caller's write access to the\nrepository, acting as the caller, that stops it. A run that already finished\nis 409.",
+		Fields: map[string]string{
+			"runJob.endedAt":        "EndedAt is when it finished, RFC 3339; absent until it has.",
+			"runJob.id":             "ID addresses the job, as `runs logs --job` takes it.",
+			"runJob.labels":         "Labels are what the job's runs-on asked for.",
+			"runJob.name":           "Name is the job's name in the workflow document.",
+			"runJob.runner":         "Runner is the runner that took the job; empty until one has.",
+			"runJob.startedAt":      "StartedAt is when it started, RFC 3339; absent until it has.",
+			"runJob.status":         "Status is waiting, running, or how the job ended, as a run's is.",
+			"runJob.steps":          "Steps are the job's steps in order: where in it a failure was.",
+			"runJob.url":            "URL is the job's page on the forge.",
+			"runRef.id":             "ID is the run to read, from the :id path segment.",
+			"runRef.repo":           "Repo is the forge repository the run belongs to, owner/name; empty for a\nrun this app scheduled.",
+			"runStep.name":          "Name is the step's name in the workflow document.",
+			"runStep.number":        "Number is the step's position in its job, from 1.",
+			"runStep.status":        "Status is waiting, running, or how the step ended.",
+			"workflowRun.actor":     "Actor is who caused it.",
+			"workflowRun.attempt":   "Attempt counts the forge's re-runs of this run, from 1.",
+			"workflowRun.commit":    "Commit is the commit being run, in full.",
+			"workflowRun.createdAt": "CreatedAt is when the run was opened, in unix seconds.",
+			"workflowRun.endedAt":   "EndedAt is when it finished, RFC 3339; absent until it has.",
+			"workflowRun.event":     "Event is what caused the run, e.g. \"push\".",
+			"workflowRun.id":        "ID addresses this run.",
+			"workflowRun.jobs":      "Jobs are the run's jobs in the order they were created, with their steps:\nanswered by `runs get`, and by `runs list` when a ref names one commit.",
+			"workflowRun.number":    "Number is the run's position in its repository, counting from 1 — the\nhandle a person uses (\"#4\").",
+			"workflowRun.ref":       "Ref is the full ref, e.g. \"refs/heads/main\".",
+			"workflowRun.repo":      "Repo is the repository the run is for.",
+			"workflowRun.startedAt": "StartedAt is when it started executing, RFC 3339; absent until it has.",
+			"workflowRun.status":    "Status is waiting, running, success, failure, cancelled or skipped: waiting\nuntil a runner takes it (or, on the forge, while a job it needs is still\ngoing), running while it executes, and then how it ended.",
+			"workflowRun.title":     "Title is the run's display title on the forge, usually its commit's subject.",
+			"workflowRun.updatedAt": "UpdatedAt is when its status last changed, in unix seconds.",
+			"workflowRun.url":       "URL is the run's page on the forge.",
+			"workflowRun.workflow":  "Workflow is the path of the document being run, e.g.\n\".hanzo/workflows/ci.yml\".",
+		},
+		Example: json.RawMessage(`{"id":"25603","repo":"hanzoai/cli"}`),
+	})
+	zip.Describe("hanzo.ai/cloud/apps/git POST /v1/git/runs/:id/rerun", zip.Doc{
+		Description: "Starts a finished run of a forge repository again.\n\nThe same ACL as cancel: the caller's write access to the repository. A run\nstill going is 409.",
+		Fields: map[string]string{
+			"runJob.endedAt":        "EndedAt is when it finished, RFC 3339; absent until it has.",
+			"runJob.id":             "ID addresses the job, as `runs logs --job` takes it.",
+			"runJob.labels":         "Labels are what the job's runs-on asked for.",
+			"runJob.name":           "Name is the job's name in the workflow document.",
+			"runJob.runner":         "Runner is the runner that took the job; empty until one has.",
+			"runJob.startedAt":      "StartedAt is when it started, RFC 3339; absent until it has.",
+			"runJob.status":         "Status is waiting, running, or how the job ended, as a run's is.",
+			"runJob.steps":          "Steps are the job's steps in order: where in it a failure was.",
+			"runJob.url":            "URL is the job's page on the forge.",
+			"runRef.id":             "ID is the run to read, from the :id path segment.",
+			"runRef.repo":           "Repo is the forge repository the run belongs to, owner/name; empty for a\nrun this app scheduled.",
+			"runStep.name":          "Name is the step's name in the workflow document.",
+			"runStep.number":        "Number is the step's position in its job, from 1.",
+			"runStep.status":        "Status is waiting, running, or how the step ended.",
+			"workflowRun.actor":     "Actor is who caused it.",
+			"workflowRun.attempt":   "Attempt counts the forge's re-runs of this run, from 1.",
+			"workflowRun.commit":    "Commit is the commit being run, in full.",
+			"workflowRun.createdAt": "CreatedAt is when the run was opened, in unix seconds.",
+			"workflowRun.endedAt":   "EndedAt is when it finished, RFC 3339; absent until it has.",
+			"workflowRun.event":     "Event is what caused the run, e.g. \"push\".",
+			"workflowRun.id":        "ID addresses this run.",
+			"workflowRun.jobs":      "Jobs are the run's jobs in the order they were created, with their steps:\nanswered by `runs get`, and by `runs list` when a ref names one commit.",
+			"workflowRun.number":    "Number is the run's position in its repository, counting from 1 — the\nhandle a person uses (\"#4\").",
+			"workflowRun.ref":       "Ref is the full ref, e.g. \"refs/heads/main\".",
+			"workflowRun.repo":      "Repo is the repository the run is for.",
+			"workflowRun.startedAt": "StartedAt is when it started executing, RFC 3339; absent until it has.",
+			"workflowRun.status":    "Status is waiting, running, success, failure, cancelled or skipped: waiting\nuntil a runner takes it (or, on the forge, while a job it needs is still\ngoing), running while it executes, and then how it ended.",
+			"workflowRun.title":     "Title is the run's display title on the forge, usually its commit's subject.",
+			"workflowRun.updatedAt": "UpdatedAt is when its status last changed, in unix seconds.",
+			"workflowRun.url":       "URL is the run's page on the forge.",
+			"workflowRun.workflow":  "Workflow is the path of the document being run, e.g.\n\".hanzo/workflows/ci.yml\".",
+		},
+		Example: json.RawMessage(`{"id":"25603","repo":"hanzoai/cli"}`),
 	})
 	zip.Describe("hanzo.ai/cloud/apps/git POST /v1/git/webhook", zip.Doc{
 		Description: "Answers every delivery 410 Gone, saying where push-to-deploy lives. It\nreads no body: there is nothing here to authenticate and nothing to parse.\n\n410, not 404: the address was real and its meaning moved, which is exactly the\ndistinction 410 carries. 404 would say \"no such route\" about a route this\nbinary still serves, and is indistinguishable here from the /api/v1 prefix\nmistake, since Hanzo Git serves /v1.",

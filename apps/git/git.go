@@ -461,6 +461,8 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	g.Get("/runs", o.listRuns)
 	g.Get("/runs/:id", o.getRun)
 	g.Get("/runs/:id/logs", o.readRunLogs)
+	g.Post("/runs/:id/cancel", o.cancelRun)
+	g.Post("/runs/:id/rerun", o.rerunRun)
 
 	// Smart-HTTP git protocol. These live under /v1/git/:org/:repo/* so
 	// `git clone https://<host>/v1/git/<org>/<repo>.git` works natively. They

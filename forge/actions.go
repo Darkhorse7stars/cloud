@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -240,6 +241,36 @@ func (c *Client) Run(ctx context.Context, owner, repo string, id int64) (Run, er
 		return Run{}, err
 	}
 	return w.run(), nil
+}
+
+// Cancel stops a run of owner/repo that has not finished, as the actor. A run
+// the forge will not stop as it stands (finished already) is [ErrInvalid].
+func (c *Client) Cancel(ctx context.Context, owner, repo string, id int64) error {
+	return c.act(ctx, owner, repo, id, "cancel")
+}
+
+// Rerun starts a finished run of owner/repo again, as the actor. A run the
+// forge will not start as it stands (still going) is [ErrInvalid].
+func (c *Client) Rerun(ctx context.Context, owner, repo string, id int64) error {
+	return c.act(ctx, owner, repo, id, "rerun")
+}
+
+// act posts one verb of a run. The forge answers the run's new state, which
+// the caller reads with [Client.Run] when it wants it.
+func (c *Client) act(ctx context.Context, owner, repo string, id int64, verb string) error {
+	if err := validSegment(owner); err != nil {
+		return err
+	}
+	if err := validSegment(repo); err != nil {
+		return fmt.Errorf("forge: repo: %w", err)
+	}
+	if id <= 0 {
+		return fmt.Errorf("%w: run %d", ErrBadName, id)
+	}
+	return c.send(ctx, sendOpts{
+		method: http.MethodPost,
+		path:   "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo) + "/actions/runs/" + strconv.FormatInt(id, 10) + "/" + verb,
+	})
 }
 
 // Jobs lists the jobs of one run in the order the forge created them, each with

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -54,6 +55,8 @@ type fakeForge struct {
 	t    *testing.T
 	mu   sync.Mutex
 	sudo []string
+	// acted records each stop or restart the forge accepted: who, and which.
+	acted []string
 }
 
 func (f *fakeForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -125,6 +128,17 @@ func (f *fakeForge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			run(17677, 1426, tipSHA, "main", "in_progress", ""), run(17654, 1425, tagSHA, "main", "completed", "failure")}})
 	case p == base+"/actions/runs/17654":
 		_ = enc.Encode(run(17654, 1425, tagSHA, "main", "completed", "failure"))
+	case p == base+"/actions/runs/17677":
+		_ = enc.Encode(run(17677, 1426, tipSHA, "main", "completed", "cancelled"))
+	case p == base+"/actions/runs/17677/jobs":
+		_ = enc.Encode(map[string]any{"total_count": 0, "jobs": []any{}})
+	case r.Method == http.MethodPost && (p == base+"/actions/runs/17677/cancel" || p == base+"/actions/runs/17654/rerun"):
+		f.mu.Lock()
+		f.acted = append(f.acted, who+" "+strings.TrimPrefix(p, base+"/actions/runs/"))
+		f.mu.Unlock()
+	case r.Method == http.MethodPost && (p == base+"/actions/runs/17654/cancel" || p == base+"/actions/runs/17677/rerun"):
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_ = enc.Encode(map[string]any{"message": "the run is not in a state to do that"})
 	case p == base+"/actions/runs/17654/jobs":
 		_ = enc.Encode(map[string]any{"total_count": 3, "jobs": []any{
 			map[string]any{"id": 74207, "run_id": 17654, "name": "gate", "status": "completed", "conclusion": "success"},
@@ -520,4 +534,49 @@ func TestForgeAsRefusedCredentialIsBadGateway(t *testing.T) {
 	if !errors.As(err, &he) || he.Status != http.StatusBadGateway || !strings.Contains(he.Msg, "machine authority") {
 		t.Fatalf("forgeAs = %v, want 502 naming the cause", err)
 	}
+}
+
+// A run is stopped and started again as the caller, through the forge's own
+// ACL: a run the forge will not move as it stands is 409, a namespace the
+// caller's org does not own is refused before the forge is asked, and a run
+// with no repository is no coordinate.
+func TestARunIsCancelledAndRerunAsTheCaller(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app, f := actionsApp(t)
+		body := map[string]string{"repo": "hanzo-inc/cloud"}
+		code, out := do(t, app, http.MethodPost, "/v1/git/runs/17677/cancel", "hanzo", body)
+		if code != http.StatusOK {
+			t.Fatalf("cancel: %d %s", code, out)
+		}
+		var r workflowRun
+		if err := json.Unmarshal(out, &r); err != nil || r.ID != "17677" || r.Repo != "hanzo-inc/cloud" || r.Status != Cancelled {
+			t.Fatalf("cancel answered %+v (%v), want the run as the forge holds it", r, err)
+		}
+		if code, out := do(t, app, http.MethodPost, "/v1/git/runs/17654/rerun", "hanzo", body); code != http.StatusOK {
+			t.Fatalf("rerun: %d %s", code, out)
+		}
+		if want := []string{"u_hanzo 17677/cancel", "u_hanzo 17654/rerun"}; !slices.Equal(f.acted, want) {
+			t.Fatalf("the forge was told %v, want %v: every act is the caller's", f.acted, want)
+		}
+		for _, c := range []struct {
+			path string
+			org  string
+			body any
+			want int
+		}{
+			{"/v1/git/runs/17654/cancel", "hanzo", body, http.StatusConflict},
+			{"/v1/git/runs/17677/rerun", "hanzo", body, http.StatusConflict},
+			{"/v1/git/runs/17677/cancel", "acme", body, http.StatusForbidden},
+			{"/v1/git/runs/17677/cancel", "hanzo", map[string]string{"repo": "someone/else"}, http.StatusForbidden},
+			{"/v1/git/runs/17677/cancel", "hanzo", map[string]string{}, http.StatusBadRequest},
+			{"/v1/git/runs/abc/cancel", "hanzo", body, http.StatusBadRequest},
+		} {
+			if code, out := do(t, app, http.MethodPost, c.path, c.org, c.body); code != c.want {
+				t.Errorf("POST %s as %s %v: %d %s, want %d", c.path, c.org, c.body, code, out, c.want)
+			}
+		}
+		if len(f.acted) != 2 {
+			t.Fatalf("a refused act reached the forge: %v", f.acted)
+		}
+	})
 }

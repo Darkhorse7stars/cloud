@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"slices"
 	"sort"
 	"strconv"
@@ -161,6 +162,58 @@ func readRun(ctx context.Context, m *forge.Client, owner, name, id string) (*wor
 		v.Jobs = append(v.Jobs, forgeJobView(j))
 	}
 	return &v, nil
+}
+
+// actOnRun stops or restarts a forge run, as the caller, and answers the run as
+// the forge holds it afterwards.
+func (o ops) actOnRun(ctx context.Context, in *runRef, verb string, do func(*forge.Client, context.Context, string, string, int64) error) (*workflowRun, error) {
+	t, err := tenantOf(ctx)
+	if err != nil {
+		return nil, err
+	}
+	owner, name, ok := place(in.Repo)
+	if !ok {
+		return nil, zip.ErrBadRequest("a run is stopped or restarted by its repository, owner/name")
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(in.ID), 10, 64)
+	if err != nil || n <= 0 {
+		return nil, zip.ErrBadRequest("a forge run is addressed by its numeric id")
+	}
+	m, err := forgeFor(ctx, t, owner)
+	if err != nil {
+		return nil, err
+	}
+	if err := do(m, ctx, owner, name, n); err != nil {
+		switch {
+		case errors.Is(err, forge.ErrInvalid), errors.Is(err, forge.ErrNotNow):
+			return nil, zip.Errorf(http.StatusConflict, "the run cannot be %sed as it stands: %v", verb, err)
+		case errors.Is(err, forge.ErrRefused):
+			return nil, zip.ErrForbidden("the forge refused this change for you")
+		}
+		return nil, madeRefusal(err, "no such run on the forge")
+	}
+	return readRun(ctx, m, owner, name, in.ID)
+}
+
+// cancelRun stops a run of a forge repository that has not finished.
+//
+// The forge's own ACL decides: it is the caller's write access to the
+// repository, acting as the caller, that stops it. A run that already finished
+// is 409.
+//
+// Example: {"id": "25603", "repo": "hanzoai/cli"}
+func (o ops) cancelRun(ctx context.Context, in *runRef) (*workflowRun, error) {
+	return o.actOnRun(ctx, in, "cancel", (*forge.Client).Cancel)
+}
+
+// rerunRun starts a finished run of a forge repository again.
+//
+// The same ACL as cancel: the caller's write access to the repository. A run
+// still going is 409.
+//
+// Example: {"id": "25603", "repo": "hanzoai/cli"}
+func (o ops) rerunRun(ctx context.Context, in *runRef) (*workflowRun, error) {
+	return o.actOnRun(ctx, in, "rerun", (*forge.Client).Rerun)
 }
 
 // runLogRef addresses one run's log.

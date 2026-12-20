@@ -33,7 +33,9 @@ A scope is read one way (`sdk/repo_scope.go` `reachOf`): the identity scopes (`o
 
 ## Runners
 
-This client asks for no runner registration token. A Factory runner is its org's: platform starts it with the credential the org's owner sealed in KMS, held by the pod's broker alone (`apps/platform/broker.go`), and only for an org and namespace pair the Factory holds. `Client.Queued` reads the site's queue and needs a site administrator; platform does not call it.
+This client asks for no runner registration token. A Factory runner is its org's: platform starts it with the credential the org's owner sealed in KMS, held by the pod's broker alone (`apps/platform/broker.go`), and only for an org and namespace pair the Factory holds. `Client.Queued` reads the site's queue and needs a site administrator; platform does not call it. A 403 on a write is `ErrRefused`, as on a read.
+
+`Client.Cancel` and `Client.Rerun` stop and restart a run of a repository as the actor (`POST /repos/{o}/{r}/actions/runs/{id}/cancel|rerun`); the forge answers 422 for a run in the wrong state, which is `ErrInvalid`. `apps/git` offers them as `POST /v1/git/runs/{id}/cancel|rerun`, for the signed-in person alone.
 
 ## Follow-up: the person's own token instead of Sudo
 
