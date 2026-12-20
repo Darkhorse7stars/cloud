@@ -15,14 +15,13 @@ package workflow
 // machine by the id the registry issued it, which the token's owner must own, and an
 // owner with a linked machine claims under no other (claimedBy).
 // An answer the check cannot give, for work that names a device or asks to wait for
-// an idle fleet, is a refusal, never a pass.
+// an idle fleet, is a refusal, never a pass: a deployment with no compute peer included.
 
 import (
 	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"slices"
@@ -71,10 +70,6 @@ func reservationGate(next http.Handler) http.Handler {
 		}
 
 		out, err := computepeer.ComputeReservationCheck(cloud.For(r.Context(), org), in)
-		if errors.Is(err, cloud.ErrNoPeer) {
-			next.ServeHTTP(w, r)
-			return
-		}
 		if err != nil {
 			refuse(w, refused(http.StatusServiceUnavailable, "the fleet's reservations cannot be read"))
 			return

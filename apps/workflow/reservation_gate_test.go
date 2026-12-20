@@ -18,9 +18,24 @@ import (
 	"zap-proto.io/zip"
 )
 
+// peerBound is whether the running test has bound its own compute peer.
+var peerBound bool
+
+// quiet binds a compute peer that holds no reservation, unless the test has bound its own: the
+// gate refuses work that names a device while no peer can say, so a test that is not about
+// reservations has one that says none.
+func quiet(t *testing.T) {
+	t.Helper()
+	if !peerBound {
+		computePeer(t, holding("none"))
+	}
+}
+
 // computePeer stands up a compute app that answers every reservation check with check.
 func computePeer(t *testing.T, check func(*client.FleetReservationCheckIn) (*client.FleetReservationCheckOut, error)) {
 	t.Helper()
+	peerBound = true
+	t.Cleanup(func() { peerBound = false })
 	sockDir, err := os.MkdirTemp("", "wfresgate")
 	if err != nil {
 		t.Fatal(err)
@@ -324,6 +339,30 @@ func TestAReservationCheckThatFailsRefusesTargetedWork(t *testing.T) {
 		if code, body := req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities", "acme", in); code != http.StatusServiceUnavailable {
 			t.Errorf("%s with the reservations unreadable = %d (%s), want 503", name, code, body)
 		}
+	}
+}
+
+// With no compute peer bound the reservations are not readable at all: work aimed at a device,
+// work that waits for an idle fleet and a claim under a device id are refused, as when compute
+// answers with an error.
+func TestAReservationCheckWithNoComputePeerRefusesTargetedWork(t *testing.T) {
+	srv := linked(t)
+	t.Setenv("ZIP_RUNTIME_DIR", "")
+	plane.Unbind()
+	t.Cleanup(plane.Unbind)
+	mux := httpMux(srv)
+	dgxID := machineID("dgx")
+	for name, in := range map[string]map[string]any{
+		"an echo to a device": {"activityId": "n1", "runId": "n1", "activityType": map[string]any{"name": "echo"}, "taskQueue": "queue:" + dgxID + ".p2", "input": map[string]any{}},
+		"a job to a device":   {"activityId": "n2", "runId": "n2", "activityType": map[string]any{"name": "hanzod.run"}, "taskQueue": "gpu:" + dgxID, "input": map[string]any{}},
+		"an idle-only job":    {"activityId": "n3", "runId": "n3", "activityType": map[string]any{"name": "echo"}, "taskQueue": "gpu-jobs", "input": map[string]any{"when_idle_only": true}},
+	} {
+		if code, body := req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities", "acme", in); code != http.StatusServiceUnavailable {
+			t.Errorf("%s with no compute peer = %d (%s), want 503", name, code, body)
+		}
+	}
+	if code, body := req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities/claim", "acme", map[string]any{"taskQueue": "gpu-jobs", "identity": dgxID}); code != http.StatusServiceUnavailable {
+		t.Errorf("a claim under a device id with no compute peer = %d (%s), want 503", code, body)
 	}
 }
 

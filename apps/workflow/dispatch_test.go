@@ -166,6 +166,7 @@ func (r *registry) fail(down bool) {
 // install makes ms the device registry for the test.
 func install(t *testing.T, ms ...machine) *registry {
 	t.Helper()
+	quiet(t)
 	r := &registry{machines: ms, gone: map[string]bool{}, demoted: map[string]bool{}}
 	prev, prevStanding, prevKey, prevTally, prevEchoes := hostsOf, standing, sealKey, laneTally, echoTally
 	hostsOf, standing, sealKey = r.answer, r.roles, sealKeyOf([]byte("test master key, thirty-two bytes!"))
