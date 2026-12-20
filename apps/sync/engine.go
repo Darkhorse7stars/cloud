@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -84,7 +85,11 @@ func reconcileEvent(ctx context.Context, se cloud.SyncEvent) (cloud.SyncResult, 
 		if syncs, err = st.ResolveBySource(ctx, se.Org, se.Kind, ev.Provider); err == nil {
 			var sending []Sync
 			if sending, err = st.ResolveByTarget(ctx, se.Org, se.Kind); err == nil {
-				syncs = append(syncs, sending...)
+				for _, sy := range sending {
+					if !slices.ContainsFunc(syncs, func(have Sync) bool { return have.ID == sy.ID }) {
+						syncs = append(syncs, sy)
+					}
+				}
 			}
 		}
 	default:

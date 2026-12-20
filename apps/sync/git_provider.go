@@ -51,13 +51,15 @@ func (gitProvider) Kind() string { return "git" }
 type act struct {
 	do      bool
 	inbound bool // a source push → fast-forward advance native; else a full reconcile
+	// outbound: a push that landed on the forge; send the ref it names out.
+	outbound bool
 }
 
 // resolve decides what ev means for sy WITHOUT any I/O — the testable core. A push
 // from the sync's SOURCE provider that names its repo, when the direction pulls, is
 // an inbound advance; a manual run is a full reconcile; a push that landed on the
-// forge, when the direction sends, is that same reconcile for the repository it
-// names; anything else is a no-op.
+// forge, when the direction sends, is an outbound advance of the ref it names;
+// anything else is a no-op.
 //
 // That third case is the only thing that carries a merge made on the forge out to
 // the upstream of a two-way sync. Nothing else does: the engine used to leave it
@@ -72,14 +74,14 @@ func resolve(sy Sync, ev Event) act {
 	}
 	if onForge(ev.Provider) && onForge(sy.Target.Provider) {
 		// A push landed on the forge itself: a merge, or somebody's own push to
-		// the canonical store. To a sync that sends, that is the same news a
-		// manual run acts on, for the one repository it names; to a sync that
-		// only pulls, and to an account sync (whose repositories each hold a
-		// row of their own), it is nothing.
+		// the canonical store. To a sync that sends, that is one ref to advance
+		// out, for the one repository it names; to a sync that only pulls, and
+		// to an account sync (whose repositories each hold a row of their own),
+		// it is nothing.
 		if sy.account() != "" || !dirPushes(sy.Direction) || ev.Ref == "" || ev.After == "" {
 			return act{}
 		}
-		return act{do: gitRepoMatches(sy, ev)}
+		return act{do: gitRepoMatches(sy, ev), outbound: true}
 	}
 	if !strings.EqualFold(ev.Provider, sy.Source.Provider) {
 		return act{}
@@ -119,6 +121,20 @@ func (gitProvider) Reconcile(ctx context.Context, sy Sync, ev Event) (bool, erro
 	tok, err := gitToken(ctx, sy.Source.Provider, sy.Org, source, ev.Token, dirPushes(sy.Direction))
 	if err != nil {
 		return false, err
+	}
+	if a.outbound {
+		// The forge moved ONE ref, and that ref is the whole of this reconcile:
+		// declare the target (a no-op when it is declared) and advance that ref
+		// out, fast-forward only. Not the full reconcile a manual run does — an
+		// import that lands many refs raises one of these per ref, and each must
+		// cost one ref, not the repository.
+		if err := cloud.EnsureGitMirror(ctx, owner, account, native, source, true); err != nil {
+			return false, fmt.Errorf("ensure mirror: %w", err)
+		}
+		if err := pushOut(cloud.For(ctx, owner), owner, account, native, ev.Ref); err != nil {
+			return false, fmt.Errorf("mirror out: %w", err)
+		}
+		return true, nil
 	}
 	if a.inbound {
 		// Advance the pushed ref fast-forward only; a diverged forge ref is a

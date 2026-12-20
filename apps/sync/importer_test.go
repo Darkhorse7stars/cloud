@@ -1074,3 +1074,95 @@ func TestAForgeThatIsAheadWithNowhereToSendStaysReported(t *testing.T) {
 		t.Error("the forge is ahead with nowhere to send it, and the repository reads as in step")
 	}
 }
+
+// TestADivergedRefIsNotHiddenBehindAnAheadOne: one branch the forge is ahead on
+// is delivered, and another really has split. The reconcile took nothing in, and
+// delivering the first branch does not make that a success: a nil here is what
+// stamps "synced, just now" on a repository with a branch in conflict.
+func TestADivergedRefIsNotHiddenBehindAnAheadOne(t *testing.T) {
+	up, fg, src, cloneURL := imported(t)
+	upBare := up.bare(upOwner, repoName)
+	forgeURL := fg.URL + "/" + upOwner + "/" + repoName + ".git"
+	ctx := context.Background()
+	const side = "refs/heads/side"
+
+	st, err := storeFor(mounted.Load(), forgeOrg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetMirror(ctx, forgeOrg, widgets, "127.0.0.1", cloneURL); err != nil {
+		t.Fatal(err)
+	}
+	// A second branch, on both sides, from the shared commit.
+	src.branch("side")
+	req := cloud.GitImportReq{Org: forgeOrg, Project: upOwner, Repo: repoName, CloneURL: cloneURL}
+	if err := (importer{}).ImportRepo(ctx, req); err != nil {
+		t.Fatalf("import of the second branch: %v", err)
+	}
+
+	// main: only the forge moves (ahead). side: both move (diverged).
+	forgeMain := diverge(t, forgeURL, "a merge on the forge")
+	forgeSide := commitOn(t, forgeURL, "side", "the forge's side work")
+	upSide := commitOn(t, cloneURL, "side", "the upstream's side work")
+
+	if err := (importer{}).ImportRepo(ctx, req); err == nil {
+		t.Fatal("a reconcile with a diverged branch reported success because another branch was delivered")
+	}
+	if got := tip(t, upBare, mainRef); got != forgeMain {
+		t.Errorf("the ahead branch was not delivered: upstream main = %q, want %q", got, forgeMain)
+	}
+	if got := tip(t, upBare, side); got != upSide {
+		t.Fatalf("THE UPSTREAM WAS OVERWRITTEN: side = %q, want %q", got, upSide)
+	}
+	if got := tip(t, fg.bare(upOwner, repoName), side); got != forgeSide {
+		t.Fatalf("THE FORGE WAS OVERWRITTEN: side = %q, want %q", got, forgeSide)
+	}
+}
+
+// commitOn clones one branch of a repository, adds a commit to it and pushes it
+// back, returning the new tip: somebody's own work on that branch of that host.
+func commitOn(t *testing.T, url, branch, content string) string {
+	t.Helper()
+	dir := t.TempDir()
+	git(t, "", "clone", "--quiet", "--branch", branch, url, dir)
+	if err := os.WriteFile(filepath.Join(dir, "work-"+branch), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "--quiet", "-m", content)
+	git(t, dir, "push", "--quiet", "origin", "HEAD:refs/heads/"+branch)
+	return git(t, dir, "rev-parse", "HEAD")
+}
+
+// TestAPushOnTheForgeSendsOnlyTheRefItNames: the outbound leg a forge push
+// drives costs one ref. A reconcile that lands many refs raises one such push per
+// ref, so each must send its own ref and leave the rest of the repository alone.
+func TestAPushOnTheForgeSendsOnlyTheRefItNames(t *testing.T) {
+	up, fg, _, cloneURL := imported(t)
+	upBare := up.bare(upOwner, repoName)
+	forgeURL := fg.URL + "/" + upOwner + "/" + repoName + ".git"
+	ctx := context.Background()
+
+	st, err := storeFor(mounted.Load(), forgeOrg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetMirror(ctx, forgeOrg, widgets, "127.0.0.1", cloneURL); err != nil {
+		t.Fatal(err)
+	}
+	// Two things are new on the forge: a commit on main and a whole new branch.
+	forgeMain := diverge(t, forgeURL, "a merge on the forge")
+	dir := t.TempDir()
+	git(t, "", "clone", "--quiet", forgeURL, dir)
+	git(t, dir, "push", "--quiet", "origin", "HEAD:refs/heads/topic")
+
+	if err := pushOut(ctx, forgeOrg, upOwner, repoName, mainRef); err != nil {
+		t.Fatalf("push out of main: %v", err)
+	}
+	if got := tip(t, upBare, mainRef); got != forgeMain {
+		t.Fatalf("upstream main = %q, want %q", got, forgeMain)
+	}
+	if got := tip(t, upBare, "refs/heads/topic"); got != "" {
+		t.Fatalf("a push that named main also sent topic (%q)", got)
+	}
+}

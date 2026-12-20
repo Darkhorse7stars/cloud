@@ -167,8 +167,8 @@ func TestAPushOnTheForgeRunsTheSyncsThatSend(t *testing.T) {
 	}
 	for _, dir := range []string{dirBoth, dirPush} {
 		a := resolve(gitSync(dir), onTheForge("widgets"))
-		if !a.do || a.inbound {
-			t.Errorf("%s: a push on the forge resolved to %+v, want a full reconcile", dir, a)
+		if !a.do || a.inbound || !a.outbound {
+			t.Errorf("%s: a push on the forge resolved to %+v, want an outbound advance of its ref", dir, a)
 		}
 	}
 	// The forge's older provider word means the same place.

@@ -294,7 +294,7 @@ func forgePush(s *cloud.Service[state], c *zip.Ctx, body []byte) error {
 	}
 	gateRun(s, owner, "sending a push on to its synced upstream", func(ctx context.Context) error {
 		_, err := cloud.Sync(ctx, pushed)
-		if errors.Is(err, cloud.ErrSyncUnavailable) {
+		if errors.Is(err, cloud.ErrSyncUnavailable) || errors.Is(err, cloud.ErrNoPeer) {
 			return nil
 		}
 		return err

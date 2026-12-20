@@ -358,6 +358,7 @@ func (importer) ImportRepo(ctx context.Context, req cloud.GitImportReq) error {
 	// holds the source's tip and more, which is a merge that landed on the forge
 	// and has not travelled out yet — the one thing the outbound leg is for.
 	ahead := map[string]string{}
+	diverged := 0 // refs refused because the two sides really did split
 	for _, ref := range sorted(srcTips) {
 		// TAGS ARE CREATE-ONLY. A tag the forge already publishes is not re-pointed
 		// — the push would refuse it anyway (git rejects any non-forced update to an
@@ -389,6 +390,7 @@ func (importer) ImportRepo(ctx context.Context, req cloud.GitImportReq) error {
 			continue
 		}
 		if oc.Conflict {
+			diverged++
 			s.Log.Warn("sync.import.conflict", "org", org, "repo", r.flat(), "ref", ref, "detail", oc.Detail)
 			continue
 		}
@@ -467,8 +469,10 @@ func (importer) ImportRepo(ctx context.Context, req cloud.GitImportReq) error {
 	// that: there was nothing to take, and the empty repository is the answer.
 	//
 	// Nor is a forge that was only AHEAD, once what it was ahead on has been
-	// delivered: the two ends agree now, which is all a reconcile is for.
-	if len(landed) == 0 && len(srcTips) > 0 && !(delivered && len(ahead) > 0) {
+	// delivered: the two ends agree now, which is all a reconcile is for. ONLY
+	// ahead, though: one ref that really diverged beside it is still an import
+	// that took nothing in, and delivering another ref does not make it one.
+	if len(landed) == 0 && len(srcTips) > 0 && !(delivered && len(ahead) > 0 && diverged == 0) {
 		return fmt.Errorf("sync: %s/%s took nothing in; every ref was refused", targetOwner, targetRepo)
 	}
 	return nil
@@ -831,12 +835,15 @@ func (mirrorControl) EnsureMirror(ctx context.Context, org, account, repo, url s
 // targets. It is the whole of a push-only sync's reconcile: nothing comes in,
 // and what is already canonical is offered to the replicas.
 //
+// Naming refs in `only` limits it to those: a push that landed on the forge
+// names the one ref it moved, and that ref is all its reconcile has to send.
+//
 // So it REPORTS whether that happened, and nothing here treats "we tried" as
 // "we synced". A push-only reconcile with no target declared, or with a target
 // that refused, moved no bytes at all — and the engine advances its cursor and
 // stamps "last synced" on what this returns, so an unconditional nil there is a
 // repository reading "synced, just now" forever while nothing leaves the forge.
-func pushOut(ctx context.Context, org, account, repo string) error {
+func pushOut(ctx context.Context, org, account, repo string, only ...string) error {
 	s := mounted.Load()
 	if s == nil {
 		return fmt.Errorf("sync: not mounted")
@@ -862,7 +869,7 @@ func pushOut(ctx context.Context, org, account, repo string) error {
 	if err != nil {
 		return err
 	}
-	tips, _, err := refs(ctx, from)
+	tips, _, err := refs(ctx, from, only...)
 	if err != nil {
 		return fmt.Errorf("read the forge's refs: %w", err)
 	}
