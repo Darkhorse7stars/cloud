@@ -46,11 +46,16 @@ func TestGitResolve(t *testing.T) {
 	if a := resolve(gitSync(dirBoth), srcPush("other")); a.do {
 		t.Fatalf("non-matching repo must not act, got %+v", a)
 	}
-	// event from a non-source provider (the native side) → no-op.
+	// event from the native side → never an inbound advance: there is nothing
+	// upstream to bring in. A sync that sends reconciles
+	// (TestAPushOnTheForgeRunsTheSyncsThatSend); one that only pulls does nothing.
 	ev := srcPush("widgets")
 	ev.Provider = provNative
-	if a := resolve(gitSync(dirBoth), ev); a.do {
+	if a := resolve(gitSync(dirBoth), ev); a.inbound {
 		t.Fatalf("native-side event must not inbound-advance, got %+v", a)
+	}
+	if a := resolve(gitSync(dirPull), ev); a.do {
+		t.Fatalf("native-side event must not run a pull-only sync, got %+v", a)
 	}
 	// no branch tip → no-op.
 	ev = srcPush("widgets")
@@ -117,5 +122,79 @@ func TestTheScheduledReconcileStatesItsTenant(t *testing.T) {
 	// inbound request wins over a stated one, so a job cannot launder an identity.
 	if strings.Contains(s, "cloud.For(ctx, ev.") {
 		t.Error("the tenant must come from the sync, not the event")
+	}
+}
+
+// TestAnEventRunsOnlyItsOwnAccountsSync: a short name is one repository only
+// within an account. An org that syncs the same name from two accounts holds two
+// rows, and a push to one of them must not run the other: it would be run with
+// the event's credential, which is for a different repository.
+func TestAnEventRunsOnlyItsOwnAccountsSync(t *testing.T) {
+	mine, theirs := gitSync(dirBoth), gitSync(dirBoth)
+	theirs.Source.Locator = strings.Replace(widgetsURL, "/"+accountOf(widgetsURL)+"/", "/another-account/", 1)
+	if accountOf(theirs.Source.Locator) != "another-account" {
+		t.Fatalf("the second sync does not name a second account: %q", theirs.Source.Locator)
+	}
+
+	ev := srcPush("widgets")
+	if !gitRepoMatches(mine, ev) {
+		t.Fatal("an event did not match the sync of its own repository")
+	}
+	if gitRepoMatches(theirs, ev) {
+		t.Fatal("an event for one account's repository matched another account's sync of the same name")
+	}
+	if a := resolve(theirs, ev); a.do {
+		t.Fatalf("another account's sync resolved to work: %+v", a)
+	}
+
+	// An event that names no account still matches on the name, as before.
+	bare := ev
+	bare.Locator = "widgets"
+	if !gitRepoMatches(mine, bare) || !gitRepoMatches(theirs, bare) {
+		t.Fatal("an event that names no account stopped matching by name")
+	}
+}
+
+// TestAPushOnTheForgeRunsTheSyncsThatSend: a merge on the forge is news to a
+// sync that sends, for the repository it names, and to nothing else. This is the
+// only trigger a two-way sync has for carrying the forge's own work outward.
+func TestAPushOnTheForgeRunsTheSyncsThatSend(t *testing.T) {
+	onTheForge := func(repo string) Event {
+		return Event{
+			Provider: provForge, Org: "acme", Repo: repo, Ref: "refs/heads/main", After: "bbb", Actor: "somebody",
+			Locator: "https://forge.example/" + accountOf(widgetsURL) + "/" + repo + ".git",
+		}
+	}
+	for _, dir := range []string{dirBoth, dirPush} {
+		a := resolve(gitSync(dir), onTheForge("widgets"))
+		if !a.do || a.inbound {
+			t.Errorf("%s: a push on the forge resolved to %+v, want a full reconcile", dir, a)
+		}
+	}
+	// The forge's older provider word means the same place.
+	native := onTheForge("widgets")
+	native.Provider = provNative
+	if a := resolve(gitSync(dirBoth), native); !a.do {
+		t.Errorf("the forge under its other name resolved to %+v", a)
+	}
+	// A sync that only pulls sends nothing, so it has nothing to do here.
+	if a := resolve(gitSync(dirPull), onTheForge("widgets")); a.do {
+		t.Errorf("a pull-only sync acted on a push to the forge: %+v", a)
+	}
+	// Another repository's push is not this sync's.
+	if a := resolve(gitSync(dirBoth), onTheForge("gadgets")); a.do {
+		t.Errorf("a push to another repository ran this sync: %+v", a)
+	}
+	// Nor is the same name under another account.
+	elsewhere := onTheForge("widgets")
+	elsewhere.Locator = "https://forge.example/another-account/widgets.git"
+	if a := resolve(gitSync(dirBoth), elsewhere); a.do {
+		t.Errorf("another account's repository of the same name ran this sync: %+v", a)
+	}
+	// A delivery that names no position (a delete, a ping) moves nothing.
+	blank := onTheForge("widgets")
+	blank.After = ""
+	if a := resolve(gitSync(dirBoth), blank); a.do {
+		t.Errorf("an event with no tip resolved to work: %+v", a)
 	}
 }

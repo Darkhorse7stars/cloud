@@ -282,6 +282,23 @@ func forgePush(s *cloud.Service[state], c *zip.Ctx, body []byte) error {
 	if actor == "" && ev.Pusher != nil {
 		actor = strings.TrimSpace(cmp.Or(ev.Pusher.Login, ev.Pusher.Username, ev.Pusher.Name))
 	}
+	// And the sync engine, off this delivery: a repository that is synced both
+	// ways has an upstream this push has not reached yet, and the engine is the
+	// one place that sends it (fast-forward only, as every advance is). A push
+	// the engine made itself comes back here too, and is answered from its
+	// cursor without touching either side.
+	pushed := cloud.SyncEvent{
+		Kind: "git", Provider: "forge", Org: org,
+		Locator: ev.Repository.CloneURL, Repo: ev.Repository.Name,
+		Ref: ev.Ref, Before: ev.Before, After: ev.After, Actor: actor,
+	}
+	gateRun(s, owner, "sending a push on to its synced upstream", func(ctx context.Context) error {
+		_, err := cloud.Sync(ctx, pushed)
+		if errors.Is(err, cloud.ErrSyncUnavailable) {
+			return nil
+		}
+		return err
+	})
 	if !isBotActor(actor) {
 		dedupe := forgeDeliveryKey(c, ev.After)
 		fireTrigger(c.Context(), org, "forge", "push", dedupe, 0, map[string]any{

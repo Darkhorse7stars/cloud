@@ -82,6 +82,14 @@ type outcome struct {
 	// Conflict — the destination has commits the source does not, so the update
 	// is not a fast-forward. THE DESTINATION WAS NOT CHANGED.
 	Conflict bool
+	// Ahead — a refinement of Conflict: the destination already holds the
+	// source's tip. The two histories have not split; the destination is simply
+	// further along, so the ref has nothing to receive and everything to send.
+	// It is still a Conflict for THIS direction (nothing moved, and a caller with
+	// no other direction to try has learned the same thing), but a caller that
+	// also sends the other way must offer the ref there rather than drop it:
+	// that is the one case the other direction exists for.
+	Ahead bool
 	// Before and After are the destination's tip on either side of the attempt.
 	// On a Conflict and a NoOp they are equal, which is the point.
 	Before, After string
@@ -358,6 +366,7 @@ func scratch(side, ref string) string { return "refs/transit/" + side + "/" + re
 //	Applied   the destination moved forward
 //	NoOp      the tips were equal, or the source has no such ref
 //	Conflict  git refused: the destination has commits the source does not
+//	Ahead     (with Conflict) ... and it also has every commit the source does
 //
 // A transport or credential failure is an ERROR, not a Conflict — and the
 // destination is unchanged in that case too, because a push that did not
@@ -417,6 +426,16 @@ func (w *work) advance(ctx context.Context, from, to remote, ref, before, want s
 	case err != nil:
 		return outcome{}, err
 	case rejected != "":
+		// WHICH refusal. Both ends' tips are in the transit repository now, so
+		// the ancestry is a local question: a destination that contains the
+		// source's tip has not diverged from it, it is ahead of it.
+		if before != "" && strings.HasPrefix(ref, "refs/heads/") && w.holds(ctx, scratch("dst", ref), src) {
+			return outcome{
+				Conflict: true, Ahead: true, Before: before, After: before,
+				Detail: ref + " is ahead on the receiving side: it already holds the " +
+					"source's tip, so there was nothing to bring in and nothing was changed",
+			}, nil
+		}
 		return outcome{
 			Conflict: true, Before: before, After: before,
 			Detail: ref + " has diverged: the receiving side has commits the source " +
@@ -424,6 +443,21 @@ func (w *work) advance(ctx context.Context, from, to remote, ref, before, want s
 		}, nil
 	}
 	return outcome{Applied: true, Before: before, After: landed}, nil
+}
+
+// holds reports whether the history of local ref `tip` contains the commit at
+// local ref `commit`.
+//
+// It answers false on ANY doubt (an unreadable ref, a ref that is not a commit, a
+// git that could not run), because the only thing a true is used for is offering
+// a ref in the other direction, and the plain Conflict a false leaves behind is
+// the answer this client gave before it could tell the two cases apart.
+func (w *work) holds(ctx context.Context, tip, commit string) bool {
+	cmd, err := gitCmd(ctx, nil, nil, "--git-dir="+w.dir, "merge-base", "--is-ancestor", commit, tip)
+	if err != nil {
+		return false
+	}
+	return cmd.Run() == nil
 }
 
 // oid reads what a local ref points at. A ref the fetch just wrote is always

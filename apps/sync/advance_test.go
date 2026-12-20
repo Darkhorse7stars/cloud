@@ -494,3 +494,40 @@ func TestTransitIsACacheAndOnlyACache(t *testing.T) {
 		t.Error("closing the transit repository did not release it")
 	}
 }
+
+// TestAdvanceTellsAheadFromDiverged: a destination that already holds the
+// source's tip has not split from it. It is refused like any other
+// non-fast-forward, and nothing moves, but it is NAMED, because the caller that
+// can send the other way has to be able to tell it from a real divergence.
+func TestAdvanceTellsAheadFromDiverged(t *testing.T) {
+	src, dst, srcWork, dstWork, w := pair(t)
+	from, to := ends(src, dst)
+	dstBare := dst.bare("forge", "widgets")
+
+	// Only the destination moves: it is ahead, on the same line of history.
+	kept := dstWork.commit("a merge that landed on the destination")
+	oc := run(t, w, from, to, mainRef)
+	if !oc.Conflict || !oc.Ahead {
+		t.Fatalf("a destination that is only ahead must be Conflict+Ahead, got %+v", oc)
+	}
+	if oc.Before != kept || oc.After != kept {
+		t.Errorf("an ahead destination must be reported unmoved at its own tip, got %+v", oc)
+	}
+	if got := tip(t, dstBare, mainRef); got != kept {
+		t.Fatalf("the destination moved: main = %q, want %q", got, kept)
+	}
+	if !strings.Contains(oc.Detail, mainRef) || !strings.Contains(oc.Detail, "ahead") {
+		t.Errorf("the detail does not say which ref is ahead: %q", oc.Detail)
+	}
+
+	// Now the source moves too, on its own line: that IS a divergence, and it
+	// must not be mistaken for the case above.
+	srcWork.commit("the source's own work")
+	oc = run(t, w, from, to, mainRef)
+	if !oc.Conflict || oc.Ahead {
+		t.Fatalf("a real divergence must be a plain Conflict, got %+v", oc)
+	}
+	if got := tip(t, dstBare, mainRef); got != kept {
+		t.Fatalf("THE DESTINATION WAS OVERWRITTEN: main = %q, want %q", got, kept)
+	}
+}

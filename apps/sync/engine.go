@@ -74,9 +74,20 @@ func reconcileEvent(ctx context.Context, se cloud.SyncEvent) (cloud.SyncResult, 
 	}
 	ev := eventFromClient(se)
 	var syncs []Sync
-	if isCollabKind(se.Kind) {
+	switch {
+	case isCollabKind(se.Kind):
 		syncs, err = st.ResolveByEndpoint(ctx, se.Org, se.Kind, ev.Provider)
-	} else {
+	case onForge(ev.Provider):
+		// A push that landed on the forge. The forge is where a git sync's refs
+		// END UP, so the syncs this is news to are the ones that also send from
+		// there — and, ahead of them, any that name the forge as their source.
+		if syncs, err = st.ResolveBySource(ctx, se.Org, se.Kind, ev.Provider); err == nil {
+			var sending []Sync
+			if sending, err = st.ResolveByTarget(ctx, se.Org, se.Kind); err == nil {
+				syncs = append(syncs, sending...)
+			}
+		}
+	default:
 		syncs, err = st.ResolveBySource(ctx, se.Org, se.Kind, ev.Provider)
 	}
 	if err != nil {

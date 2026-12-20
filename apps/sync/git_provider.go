@@ -55,8 +55,13 @@ type act struct {
 
 // resolve decides what ev means for sy WITHOUT any I/O — the testable core. A push
 // from the sync's SOURCE provider that names its repo, when the direction pulls, is
-// an inbound advance; a manual run is a full reconcile; anything else is a no-op
-// (outbound native pushes are mirror_out's job, never the engine's).
+// an inbound advance; a manual run is a full reconcile; a push that landed on the
+// forge, when the direction sends, is that same reconcile for the repository it
+// names; anything else is a no-op.
+//
+// That third case is the only thing that carries a merge made on the forge out to
+// the upstream of a two-way sync. Nothing else does: the engine used to leave it
+// to a lifecycle that a repository held by the forge never raises.
 //
 // An account sync acts on any event from a repository of its account, ref or
 // none: the event may name a repository it does not cover yet, which is the one
@@ -64,6 +69,17 @@ type act struct {
 func resolve(sy Sync, ev Event) act {
 	if ev.Manual {
 		return act{do: sy.Direction != dirOff}
+	}
+	if onForge(ev.Provider) && onForge(sy.Target.Provider) {
+		// A push landed on the forge itself: a merge, or somebody's own push to
+		// the canonical store. To a sync that sends, that is the same news a
+		// manual run acts on, for the one repository it names; to a sync that
+		// only pulls, and to an account sync (whose repositories each hold a
+		// row of their own), it is nothing.
+		if sy.account() != "" || !dirPushes(sy.Direction) || ev.Ref == "" || ev.After == "" {
+			return act{}
+		}
+		return act{do: gitRepoMatches(sy, ev)}
 	}
 	if !strings.EqualFold(ev.Provider, sy.Source.Provider) {
 		return act{}
@@ -196,9 +212,40 @@ func gitToken(ctx context.Context, host, org, source, eventToken string, write b
 	defer done()
 	out, err := providerpeer.IntegrationsGitHubGrant(call, &client.GitHubGrantIn{Owner: account, Repo: name, Read: !write})
 	if err != nil || out == nil {
+		// Still not a failure of the reconcile, for the reason above. But it is
+		// the REASON the fetch that follows is anonymous, and the only place
+		// that reason exists: git will say "repository not found" for a private
+		// repository it was simply never given a credential for, which names
+		// the wrong thing to go and fix.
+		noCredential(org, account, name, write, err)
 		return "", nil
 	}
 	return strings.TrimSpace(out.Token), nil
+}
+
+// onForge reports whether a provider word names the forge: the canonical store
+// every git sync's target is, under either of the two names it has carried.
+func onForge(provider string) bool {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case provForge, provNative:
+		return true
+	}
+	return false
+}
+
+// noCredential writes down that no GitHub credential could be had for one
+// repository, and why. It is a log line and nothing else: what the caller does
+// without a credential is the caller's decision.
+func noCredential(org, account, name string, write bool, err error) {
+	s := mounted.Load()
+	if s == nil {
+		return
+	}
+	why := "the integrations process answered nothing"
+	if err != nil {
+		why = err.Error()
+	}
+	s.Log.Warn("sync: no github credential", "org", org, "account", account, "repo", name, "write", write, "err", why)
 }
 
 // gitRepoMatches reports whether ev names this sync's repo. The source repo's short
@@ -212,7 +259,17 @@ func gitRepoMatches(sy Sync, ev Event) bool {
 	if want == "" {
 		return false
 	}
-	return want == repoNameFromLocator(sy.Source.Locator) || want == fold(sy.Target.Locator)
+	if want != repoNameFromLocator(sy.Source.Locator) && want != fold(sy.Target.Locator) {
+		return false
+	}
+	// A NAME IS ONE REPOSITORY ONLY WITHIN AN ACCOUNT. An org that syncs
+	// alpha/widgets and beta/widgets holds two rows with one short name, and an
+	// event for alpha's must not run beta's: it would run it with alpha's event
+	// token, which cannot see beta's repository, and the fetch fails as "not
+	// found" on a repository that is there. An event that names no account (a
+	// bare "<repo>") still matches on the name alone, as it always has.
+	theirs, ours := fold(accountOf(ev.Locator)), fold(accountOf(sy.Source.Locator))
+	return theirs == "" || ours == "" || theirs == ours
 }
 
 // repoNameFromLocator extracts the short repo name from a clone URL or an

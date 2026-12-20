@@ -980,3 +980,97 @@ func TestRepoStatusAndNativesReadCanonicalEstateNamespace(t *testing.T) {
 		t.Fatalf("natives(canonical) = %+v, want synced at …/hanzo-inc/cloud", v)
 	}
 }
+
+// TestAnImportSendsOutWhatTheForgeIsAheadOn is the two-way sync's own case: a
+// merge lands on the forge, and the next reconcile has to carry it to the
+// upstream it also pushes to.
+//
+// The inbound advance refuses the branch, rightly: the forge already holds the
+// upstream's tip and there is nothing to bring. Reading that refusal as a
+// disagreement, and so withholding the branch from the push out, is what left
+// every forge-side merge stranded on the forge.
+func TestAnImportSendsOutWhatTheForgeIsAheadOn(t *testing.T) {
+	up, fg, src, cloneURL := imported(t)
+	upBare := up.bare(upOwner, repoName)
+	forgeURL := fg.URL + "/" + upOwner + "/" + repoName + ".git"
+	ctx := context.Background()
+
+	st, err := storeFor(mounted.Load(), forgeOrg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetMirror(ctx, forgeOrg, widgets, "127.0.0.1", cloneURL); err != nil {
+		t.Fatal(err)
+	}
+
+	// The merge lands on the forge. The upstream has not moved.
+	forgeTip := diverge(t, forgeURL, "a merge on the forge")
+	req := cloud.GitImportReq{Org: forgeOrg, Project: upOwner, Repo: repoName, CloneURL: cloneURL}
+	if err := (importer{}).ImportRepo(ctx, req); err != nil {
+		t.Fatalf("an import whose only news was the forge being ahead failed: %v", err)
+	}
+	if got := tip(t, upBare, mainRef); got != forgeTip {
+		t.Fatalf("the upstream did not receive the forge's merge: main = %q, want %q", got, forgeTip)
+	}
+	if got := tip(t, fg.bare(upOwner, repoName), mainRef); got != forgeTip {
+		t.Fatalf("the forge moved: main = %q, want %q", got, forgeTip)
+	}
+	states, err := st.States(ctx, forgeOrg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if states[widgets].Conflict {
+		t.Error("the two ends agree, and the repository is still reported in conflict")
+	}
+
+	// A REAL divergence is still refused in both directions and still reported.
+	git(t, src.dir, "fetch", "--quiet", "origin", "main")
+	git(t, src.dir, "reset", "--quiet", "--hard", "FETCH_HEAD")
+	upTip := src.commit("the upstream's own work")
+	forgeTip = diverge(t, forgeURL, "more work on the forge")
+	if err := (importer{}).ImportRepo(ctx, req); err == nil {
+		t.Fatal("an import that moved nothing either way reported success")
+	}
+	if got := tip(t, upBare, mainRef); got != upTip {
+		t.Fatalf("THE UPSTREAM WAS OVERWRITTEN: main = %q, want %q", got, upTip)
+	}
+	if got := tip(t, fg.bare(upOwner, repoName), mainRef); got != forgeTip {
+		t.Fatalf("THE FORGE WAS OVERWRITTEN: main = %q, want %q", got, forgeTip)
+	}
+	if states, err = st.States(ctx, forgeOrg); err != nil {
+		t.Fatal(err)
+	}
+	if !states[widgets].Conflict {
+		t.Error("a real divergence left no conflict for the console to render")
+	}
+}
+
+// TestAForgeThatIsAheadWithNowhereToSendStaysReported: with no outbound target
+// declared, nothing can take what the forge is ahead on, so the repository is
+// not in step and says so — the answer a pull-only sync has always given.
+func TestAForgeThatIsAheadWithNowhereToSendStaysReported(t *testing.T) {
+	up, fg, _, cloneURL := imported(t)
+	upBare := up.bare(upOwner, repoName)
+	upTip := tip(t, upBare, mainRef)
+	ctx := context.Background()
+
+	diverge(t, fg.URL+"/"+upOwner+"/"+repoName+".git", "a merge on the forge")
+	err := (importer{}).ImportRepo(ctx, cloud.GitImportReq{Org: forgeOrg, Project: upOwner, Repo: repoName, CloneURL: cloneURL})
+	if err == nil {
+		t.Fatal("an import that took nothing in and sent nothing out reported success")
+	}
+	if got := tip(t, upBare, mainRef); got != upTip {
+		t.Fatalf("an upstream nobody declared as a target was written to: main = %q, want %q", got, upTip)
+	}
+	st, err := storeFor(mounted.Load(), forgeOrg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	states, err := st.States(ctx, forgeOrg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !states[widgets].Conflict {
+		t.Error("the forge is ahead with nowhere to send it, and the repository reads as in step")
+	}
+}

@@ -208,3 +208,45 @@ func TestEngineHopLimitTerminatesChain(t *testing.T) {
 		}
 	})
 }
+
+// TestEngineRoutesAPushOnTheForgeToTheSyncsThatSend: the forge is a git sync's
+// TARGET, so an event from it resolves by target, and only for the syncs that
+// send. Before this, such an event resolved nothing at all: a merge on the forge
+// had no route to the upstream of its own two-way sync.
+func TestEngineRoutesAPushOnTheForgeToTheSyncsThatSend(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		mountSync(t)
+		fp := &fakeProvider{kind: "fake"}
+		registerProvider(fp)
+		st := testStore(t)
+		for id, dir := range map[string]string{"two-way": dirBoth, "out": dirPush, "in": dirPull, "off": dirOff} {
+			seed(t, st, Sync{
+				ID: id, Kind: "fake", Direction: dir, Actor: "bot",
+				Source: Endpoint{Provider: provGitHub, Locator: "https://github.com/acme-gh/" + id + ".git"},
+				Target: Endpoint{Provider: provNative, Locator: id},
+			})
+		}
+
+		ev := cloud.SyncEvent{Kind: "fake", Provider: provForge, Org: "acme", Ref: "refs/heads/main", After: "aaa", Actor: "human"}
+		r, err := cloud.Sync(context.Background(), ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Ran != 2 || r.Skipped != 0 {
+			t.Fatalf("a push on the forge want the two sending syncs run and no other resolved, got %+v", r)
+		}
+		// The engine's own push comes back as the same position: answered from
+		// the cursor, with nothing reconciled.
+		if r, _ := cloud.Sync(context.Background(), ev); r.Ran != 0 || r.Skipped != 2 {
+			t.Fatalf("the echo of a position already held want Ran=0 Skipped=2, got %+v", r)
+		}
+		// And a push the sync's own identity made is not news to it.
+		ev.After, ev.Actor = "bbb", "bot"
+		if r, _ := cloud.Sync(context.Background(), ev); r.Ran != 0 {
+			t.Fatalf("the sync's own push ran it again: %+v", r)
+		}
+		if fp.count() != 2 {
+			t.Fatalf("the provider reconciled %d times, want 2", fp.count())
+		}
+	})
+}

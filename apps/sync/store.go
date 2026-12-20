@@ -322,6 +322,22 @@ func (s *store) ResolveBySource(ctx context.Context, org, kind, sourceProvider s
 	return collect(rows)
 }
 
+// ResolveByTarget returns the org's syncs of kind whose TARGET is the forge and
+// which send: the syncs a push that landed ON the forge is news to. A pull-only
+// sync is not among them, because nothing it does carries a ref outward.
+func (s *store) ResolveByTarget(ctx context.Context, org, kind string) ([]Sync, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+syncCols+` FROM sync
+		  WHERE org=$1 AND kind=$2 AND target_provider IN ($3,$4) AND direction IN ('both','push')
+		  ORDER BY id ASC`,
+		org, kind, provForge, provNative)
+	if err != nil {
+		return nil, fmt.Errorf("resolve sync by target: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	return collect(rows)
+}
+
 // ListBySourceLocator returns the org's syncs (any kind) whose SOURCE locator equals
 // locator — the CHAIN lookup: a sync whose target fed this locator finds the next
 // hop's syncs here.

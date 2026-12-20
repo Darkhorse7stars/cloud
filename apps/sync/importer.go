@@ -353,6 +353,11 @@ func (importer) ImportRepo(ctx context.Context, req cloud.GitImportReq) error {
 
 	now := time.Now().Unix()
 	landed := map[string]string{} // ref → the tip the forge now holds
+	// ahead is the refs the forge would not take because it is FURTHER ALONG than
+	// the source: ref → the forge's own tip. Nothing diverged there. The forge
+	// holds the source's tip and more, which is a merge that landed on the forge
+	// and has not travelled out yet — the one thing the outbound leg is for.
+	ahead := map[string]string{}
 	for _, ref := range sorted(srcTips) {
 		// TAGS ARE CREATE-ONLY. A tag the forge already publishes is not re-pointed
 		// — the push would refuse it anyway (git rejects any non-forced update to an
@@ -377,6 +382,11 @@ func (importer) ImportRepo(ctx context.Context, req cloud.GitImportReq) error {
 			if err := st.Record(ctx, org, r, ref, canonical, word, now); err != nil {
 				s.Log.Warn("sync import: record", "org", org, "repo", r.flat(), "ref", ref, "err", err)
 			}
+		}
+		if oc.Ahead {
+			ahead[ref] = oc.Before
+			s.Log.Info("sync import: the forge is ahead", "org", org, "repo", r.flat(), "ref", ref)
+			continue
 		}
 		if oc.Conflict {
 			s.Log.Warn("sync.import.conflict", "org", org, "repo", r.flat(), "ref", ref, "detail", oc.Detail)
@@ -407,8 +417,35 @@ func (importer) ImportRepo(ctx context.Context, req cloud.GitImportReq) error {
 	// than failing an import that landed. It is not silent: mirrorOut records the
 	// divergence against that replica's host, so the console says this repository
 	// is not in step even though the import worked.
-	if _, err := mirrorOut(ctx, s, w, org, r, st, to, landed); err != nil {
+	//
+	// What goes out is what came in PLUS what the forge is ahead on. Leaving the
+	// second out is what made a merge on the forge unreachable from its own
+	// two-way sync: the inbound advance refused the ref (correctly — there was
+	// nothing to bring), that refusal was read as a disagreement, and the ref was
+	// withheld from the only leg that could have delivered it.
+	offer := make(map[string]string, len(landed)+len(ahead))
+	for ref, tip := range landed {
+		offer[ref] = tip
+	}
+	for ref, tip := range ahead {
+		offer[ref] = tip
+	}
+	sent, err := mirrorOut(ctx, s, w, org, r, st, to, offer)
+	if err != nil {
 		s.Log.Warn("sync import: mirror out", "org", org, "repo", r.flat(), "err", err)
+	}
+	// An ahead ref was recorded as refused, which is the truth until somebody
+	// takes it. Once every declared target is in step it has been taken, and the
+	// record against the canonical store is cleared — by the same write a clean
+	// advance makes. With no target declared, or one that would not take it, the
+	// record stands: this repository is not in step and nothing here fixed that.
+	delivered := err == nil && sent > 0
+	if delivered {
+		for ref := range ahead {
+			if err := st.Record(ctx, org, r, ref, canonical, "", now); err != nil {
+				s.Log.Warn("sync import: record", "org", org, "repo", r.flat(), "ref", ref, "err", err)
+			}
+		}
 	}
 
 	// The SAME push.landed the inbound and native push paths emit, so the code
@@ -428,7 +465,10 @@ func (importer) ImportRepo(ctx context.Context, req cloud.GitImportReq) error {
 	// the console still says which ones and against whom; this says the operation
 	// itself did not happen. An upstream that advertises no ref at all is not
 	// that: there was nothing to take, and the empty repository is the answer.
-	if len(landed) == 0 && len(srcTips) > 0 {
+	//
+	// Nor is a forge that was only AHEAD, once what it was ahead on has been
+	// delivered: the two ends agree now, which is all a reconcile is for.
+	if len(landed) == 0 && len(srcTips) > 0 && !(delivered && len(ahead) > 0) {
 		return fmt.Errorf("sync: %s/%s took nothing in; every ref was refused", targetOwner, targetRepo)
 	}
 	return nil
@@ -948,6 +988,7 @@ func outboundCred(ctx context.Context, org, target string) gitCred {
 	defer done()
 	out, err := providerpeer.IntegrationsGitHubGrant(call, &client.GitHubGrantIn{Owner: account, Repo: name})
 	if err != nil || out == nil || strings.TrimSpace(out.Token) == "" {
+		noCredential(org, account, name, true, err)
 		return gitCred{}
 	}
 	return gitCred{User: mirrorBasicUser(host), Token: out.Token}
