@@ -16,7 +16,7 @@ import (
 // yields "". This is the token a downstream org-scoped service (the DNS forward
 // head) re-validates to enforce tenant isolation across the hop.
 func TestCallerBearer(t *testing.T) {
-	app := zip.New(zip.Config{Logger: luxlog.New("test")})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.New("test")})
 	app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error { return c.Bytes(200, []byte(CallerBearer(c))) })
 
 	probe := func(setup func(*http.Request)) string {

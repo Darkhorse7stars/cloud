@@ -317,7 +317,7 @@ func TestVaryOriginOnEveryOriginDependentAnswer(t *testing.T) {
 // TestVaryIsAppendedNotAssigned: SetHeader OVERWRITES, so it fought
 // middleware_markdown's `Vary: Accept` and whichever ran last erased the other.
 func TestVaryIsAppendedNotAssigned(t *testing.T) {
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(zip.H(func(c *zip.Ctx) error { c.SetHeader("Vary", "Accept"); return c.Continue() }))
 	app.Use(EdgeCORS(staticPol(t, edge.Policy{}), nil))
 	app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error { return c.JSON(200, map[string]string{"ok": "1"}) })

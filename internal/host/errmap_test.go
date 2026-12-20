@@ -18,7 +18,7 @@ import (
 
 // newErrApp serves ONE route that returns err — the propagating handler.
 func newErrApp(err error) *zip.App {
-	app := zip.New(zip.Config{ErrorHandler: cloud.ErrorHandler})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, ErrorHandler: cloud.ErrorHandler})
 	app.Raw(http.MethodGet, "/v1/thing", func(c *zip.Ctx) error { return err })
 	return app
 }

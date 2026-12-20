@@ -16,7 +16,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/rsa"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -68,7 +68,7 @@ var every = []string{valHanzoToken, valHtpasswd, valOther, valMaster, valDeploy,
 
 type grantWorld struct {
 	app   *zip.App
-	key   *rsa.PrivateKey
+	key   *mldsa65.PrivateKey
 	deps  cloud.Deps
 	chain *audit.Recorder
 }
@@ -80,11 +80,11 @@ type grantWorld struct {
 func newGrantWorld(t *testing.T, doc string, audited bool, logs ...io.Writer) grantWorld {
 	t.Helper()
 	kms.UseGrants(t, doc)
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	cfg := e2eCfg(t, e2eJWKS(t, &key.PublicKey).URL)
+	cfg := e2eCfg(t, e2eJWKS(t, key.Public().(*mldsa65.PublicKey)).URL)
 	deps := cloud.BuildDeps(cfg) // sets the process's default logger
 	if len(logs) > 0 {
 		prev := luxlog.Default()
@@ -100,7 +100,7 @@ func newGrantWorld(t *testing.T, doc string, audited bool, logs ...io.Writer) gr
 		deps.Audit = w.chain
 		w.deps = deps
 	}
-	w.app = zip.New(zip.Config{Logger: luxlog.Default()})
+	w.app = zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.Default()})
 	w.app.Use(middleware.Recover())
 	w.app.Use(cloud.IdentityMiddleware(cfg))
 	if err := cloud.UseAll(w.app, mountSpecs(), cfg, deps); err != nil {

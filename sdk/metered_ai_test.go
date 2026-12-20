@@ -290,7 +290,7 @@ func TestMicrosToGateCents(t *testing.T) {
 func serveCommerceOK(t *testing.T) {
 	t.Helper()
 	t.Setenv("ZIP_RUNTIME_DIR", kit.Sockets(t))
-	app := zip.New(zip.Config{AppName: commerce.App})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: commerce.App})
 	app.Post("/finance/authorize",
 		func(context.Context, *client.AuthorizeIn) (*client.Verdict, error) {
 			return &client.Verdict{OK: true}, nil

@@ -37,7 +37,7 @@ func TestIAMEmbedBehindMiddlewareChain(t *testing.T) {
 	srv := fc.server(t)
 	m := mustClient(t, srv.URL)
 
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	// nil validator = the unauthenticated case: no JWKS, no principal established,
 	// but forgeable X-User-*/X-Org-* headers are still stripped (defense in depth).
 	app.Use(cloud.SanitizeIdentity(nil))

@@ -145,7 +145,7 @@ func TestADirectStrangerCannotSpendTheOperatorsLogins(t *testing.T) {
 			t.Fatal(err)
 		}
 		stranger := &net.TCPAddr{IP: net.ParseIP("203.0.113.7"), Port: 41000}
-		host := zip.New(zip.Config{DisableStartupMessage: true})
+		host := zip.New(zip.Config{ReadBufferSize: 16 << 10, DisableStartupMessage: true})
 		host.Use(zip.H(func(c *zip.Ctx) error {
 			// Which connection reached the host is the test's to choose: a stranger
 			// on a public address, or — with no header — the harness's own peer, which is

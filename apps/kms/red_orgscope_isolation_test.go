@@ -26,7 +26,6 @@ package kms_test
 import (
 	"cmp"
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -35,7 +34,7 @@ import (
 	"testing"
 	"time"
 
-	gojose "github.com/go-jose/go-jose/v4"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"hanzo.ai/authz"
 	"hanzo.ai/cloud/internal/sqltest"
@@ -101,15 +100,8 @@ type isoTok struct {
 }
 
 // mint signs tok against the same kid=test-key JWKS the e2e harness serves.
-func (tk isoTok) mint(t *testing.T, key *rsa.PrivateKey) string {
+func (tk isoTok) mint(t *testing.T, key *mldsa65.PrivateKey) string {
 	t.Helper()
-	signer, err := gojose.NewSigner(
-		gojose.SigningKey{Algorithm: gojose.RS256, Key: key},
-		(&gojose.SignerOptions{}).WithType("JWT").WithHeader("kid", "test-key"),
-	)
-	if err != nil {
-		t.Fatalf("signer: %v", err)
-	}
 	// A USER token always carries its home org first (store.MemberOrgRefs), so nil
 	// defaults to that. A MACHINE carries NONE — that absence IS the machine signal
 	// (isMachinePrincipal), so it has to be expressible here or the harness quietly
@@ -150,7 +142,7 @@ func (tk isoTok) mint(t *testing.T, key *rsa.PrivateKey) string {
 	if tk.idToken {
 		tokenType = "id-token"
 	}
-	raw, err := jwt.Signed(signer).Claims(isoClaims{
+	return signKMSMLDSA(t, key, isoClaims{
 		Issuer:   e2eIssuer,
 		Subject:  sub, // non-empty ⇒ X-User-Id set ⇒ principal.Validated
 		Audience: jwt.Audience(aud),
@@ -165,11 +157,7 @@ func (tk isoTok) mint(t *testing.T, key *rsa.PrivateKey) string {
 		TokenType:         tokenType,
 		PreferredUsername: cmp.Or(tk.username, "principal"),
 		Act:               actOf(tk.act),
-	}).Serialize()
-	if err != nil {
-		t.Fatalf("serialize: %v", err)
-	}
-	return raw
+	})
 }
 
 func actOf(sub string) map[string]string {
@@ -278,13 +266,13 @@ grants:
 // coordinate with DISTINCT values, plus the admin org's own secret. Returned
 // alongside the one URL every caller — victim, attacker, admin — must spell,
 // because the org is no longer nameable in a URL.
-func isoWorld(t *testing.T) (*zip.App, *rsa.PrivateKey, string) {
+func isoWorld(t *testing.T) (*zip.App, *mldsa65.PrivateKey, string) {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	jwks := e2eJWKS(t, &key.PublicKey)
+	jwks := e2eJWKS(t, key.Public().(*mldsa65.PublicKey))
 	app, deps := newAppWithIdentity(t, e2eCfg(t, jwks.URL)) // AdminOrg="admin"
 	sealPlatformSecret(t, deps.KMS, paasOrgA, paasValueA)   // maxpower
 	sealPlatformSecret(t, deps.KMS, paasOrgB, isoValueB)    // acme, SAME coordinate

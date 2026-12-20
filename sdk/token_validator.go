@@ -118,11 +118,16 @@ type TokenValidator struct{ v *Boundary }
 // this process's own, DiscoveryURL), by the SAME discovery documents SanitizeIdentity
 // uses, so a token this accepts is a token the boundary accepts and the two can never
 // drift apart into a mint-then-refuse loop. A nil client is the default one.
-func NewTokenValidator(discovery string, client *http.Client) *TokenValidator {
+//
+// By default, NewTokenValidator enforces pure post-quantum MLDSA65 signing ONLY
+// and rejects legacy classical RSA/ECDSA algorithms fail-closed. Pass
+// [authz.WithLegacyClassicalCrypto] only when consciously opting into legacy
+// classical verification during a migration window.
+func NewTokenValidator(discovery string, client *http.Client, opts ...authz.VerifyOption) *TokenValidator {
 	if discovery == "" {
 		discovery = DiscoveryURL()
 	}
-	return &TokenValidator{v: BoundaryOf(&Config{Discovery: discovery, DiscoveryClient: client, Brand: env.Or("CLOUD_BRAND", "")})}
+	return &TokenValidator{v: boundaryOf(&Config{Discovery: discovery, DiscoveryClient: client, Brand: env.Or("CLOUD_BRAND", "")}, opts...)}
 }
 
 // Validate verifies raw and returns what it proved. The error is the real reason

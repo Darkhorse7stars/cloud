@@ -15,16 +15,15 @@ package main
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 	"hanzo.ai/cloud/sdk/oidctest"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/golang-jwt/jwt/v5"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
@@ -54,14 +53,13 @@ func issue(t *testing.T) (jwksURL, token string) {
 // the person's claims, for a test that signs more than one token.
 func keyed(t *testing.T) (jwksURL string, sign func(jwt.Claims) string, person authz.Claims) {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	pub, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
 	keys, err := json.Marshal(map[string]any{"keys": []map[string]any{{
-		"kty": "RSA", "kid": "test-key", "use": "sig", "alg": "RS256",
-		"n": base64.RawURLEncoding.EncodeToString(key.PublicKey.N.Bytes()),
-		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.PublicKey.E)).Bytes()),
+		"kty": "MLDSA", "kid": "test-key", "use": "sig", "alg": authz.AlgMLDSA65,
+		"x": base64.RawURLEncoding.EncodeToString(pub.Bytes()),
 	}}})
 	if err != nil {
 		t.Fatalf("marshal keys: %v", err)
@@ -83,7 +81,7 @@ func keyed(t *testing.T) (jwksURL string, sign func(jwt.Claims) string, person a
 		IssuedAt:  jwt.NewNumericDate(time.Now())}
 
 	sign = func(c jwt.Claims) string {
-		tok := jwt.NewWithClaims(jwt.SigningMethodRS256, c)
+		tok := jwt.NewWithClaims(authz.SigningMethodMLDSA65, c)
 		tok.Header["kid"] = "test-key"
 		signed, err := tok.SignedString(key)
 		if err != nil {

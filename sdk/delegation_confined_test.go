@@ -3,9 +3,9 @@ package cloud
 import (
 	"context"
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/json"
 	"errors"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
 
@@ -119,15 +120,15 @@ func TestLivenessNeverNegativeCachesInactive(t *testing.T) {
 // TestCallerIssuerAndTokenValidatorIssuer verifies that CallerIssuer reads the
 // validated bearer's iss claim and TokenValidator populates Issuer and BillingAccount.
 func TestCallerIssuerAndTokenValidatorIssuer(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	const issuer = "https://hanzo.ai"
 	tv := NewTokenValidator(issuer+WellKnown, fakeClient(issuer, jwks.URL))
 
-	jwtTok := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
+	jwtTok := jwt.NewWithClaims(authz.SigningMethodMLDSA65, jwt.MapClaims{
 		"iss":             issuer,
 		"sub":             "u-1",
 		"owner":           "hanzo",
@@ -155,7 +156,7 @@ func TestCallerIssuerAndTokenValidatorIssuer(t *testing.T) {
 	}
 
 	var gotIssuer string
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(SanitizeIdentity(newIdentityValidator(issuer, jwks.URL, 0)))
 	app.Raw(http.MethodGet, "/v1/probe", func(c *zip.Ctx) error {
 		gotIssuer = CallerIssuer(c)

@@ -42,10 +42,40 @@ import (
 	"sync/atomic"
 	"time"
 
+	jwtv4 "github.com/golang-jwt/jwt/v4"
 	"github.com/golang-jwt/jwt/v5"
 	"hanzo.ai/ai/retrieval"
+	"hanzo.ai/authz"
 	"zap-proto.io/zip"
 )
+
+// signingMethodMLDSA65V4 bridges authz.SigningMethodMLDSA65 into golang-jwt/v4
+// so embedded hanzo.ai/ai's ParseUnverified (invoked strictly AFTER cloud's
+// boundary has already verified the MLDSA65 signature via authz.Verify) recognizes
+// alg="MLDSA65".
+type signingMethodMLDSA65V4 struct{}
+
+func (signingMethodMLDSA65V4) Alg() string { return authz.AlgMLDSA65 }
+
+func (signingMethodMLDSA65V4) Sign(signingString string, key any) (string, error) {
+	sig, err := authz.SigningMethodMLDSA65.Sign(signingString, key)
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(sig), nil
+}
+
+func (signingMethodMLDSA65V4) Verify(signingString, signature string, key any) error {
+	sig, err := base64.RawURLEncoding.DecodeString(signature)
+	if err != nil {
+		return err
+	}
+	return authz.SigningMethodMLDSA65.Verify(signingString, sig, key)
+}
+
+func init() {
+	jwtv4.RegisterSigningMethod(authz.AlgMLDSA65, func() jwtv4.SigningMethod { return signingMethodMLDSA65V4{} })
+}
 
 // inferenceScope is IAM's schema.Inference, the scope of a delegated token. This
 // binary pins an iam that predates it, so the word is stated here; it is the

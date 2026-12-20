@@ -31,7 +31,7 @@ type fakeRail struct {
 func serveRail(t *testing.T, answer client.Settled) *fakeRail {
 	t.Helper()
 	r := &fakeRail{answer: answer}
-	app := zip.New(zip.Config{AppName: "x402"})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: "x402"})
 	app.Post("/x402/settle", func(ctx context.Context, in *client.SettleIn) (*client.Settled, error) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -73,7 +73,7 @@ func (r *fakeRail) asked() []string {
 // principal, payment (non-empty) the PAYMENT-SIGNATURE it carries.
 func askRail(t *testing.T, org, payment string, step cloud.FeeStep) (cloud.FeeAnswer, http.Header) {
 	t.Helper()
-	app := zip.New(zip.Config{DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, DisableStartupMessage: true})
 	app.Use(cloud.Bridge())
 	app.Raw(http.MethodPost, "/act", func(c *zip.Ctx) error {
 		out, err := x402Fee(c, client.FunctionInvoke.Resource(), step)
@@ -183,7 +183,7 @@ func TestX402FeeNoAnswer(t *testing.T) {
 
 func TestX402FeeNoRailInThisFleet(t *testing.T) {
 	// A plane with no x402 bound: plane.Call answers ErrNoPeer.
-	planetest.Bind(t, "unrelated", zip.New(zip.Config{AppName: "unrelated"}))
+	planetest.Bind(t, "unrelated", zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: "unrelated"}))
 	for _, step := range []cloud.FeeStep{cloud.FeeTerms, cloud.FeeCheck, cloud.FeeSettle} {
 		if out, _ := askRail(t, "acme", "signed", step); out != (cloud.FeeAnswer{}) {
 			t.Fatalf("step %d with no rail = %+v, want no answer", step, out)

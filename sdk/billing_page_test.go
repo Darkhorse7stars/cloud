@@ -124,7 +124,7 @@ func TestARefusalNamesNoConsoleTheBrandDoesNotRun(t *testing.T) {
 func TestARefusalsDetailRidesTheMoneyWire(t *testing.T) {
 	refusal := (&zip.HTTPError{Status: http.StatusTooManyRequests, Code: "usage_cap_exceeded", Msg: "used"}).
 		With(map[string]any{"limit": "day", "resets_at": "2026-10-02T00:00:00Z", "upgrade_url": "https://pay.hanzo.ai/cart?plan=max-20x", "retry_after": 3600})
-	c := zip.New(zip.Config{DisableStartupMessage: true}).TestCtx(http.MethodPost, "/v1/chat/completions")
+	c := zip.New(zip.Config{ReadBufferSize: 16 << 10, DisableStartupMessage: true}).TestCtx(http.MethodPost, "/v1/chat/completions")
 	if err := Enveloped(func(*zip.Ctx) error { return Denied(refusal) })(c); err != nil {
 		t.Fatal(err)
 	}

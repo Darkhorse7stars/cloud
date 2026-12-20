@@ -130,7 +130,7 @@ func TestShardRouter_OwnedServedLocally(t *testing.T) {
 	r := &shardRouter{self: "cloud-0", peers: peers, log: testLog(), clients: map[string]*fasthttp.HostClient{}}
 	org := findOrgOwnedBy(t, peers, "cloud-0")
 
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(r.Middleware())
 	localHit := false
 	app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error {
@@ -179,7 +179,7 @@ func TestShardRouter_ForwardsUnownedToOwner(t *testing.T) {
 	r := &shardRouter{self: "cloud-0", peers: peers, log: testLog(), tls: cli, clients: map[string]*fasthttp.HostClient{}}
 	org := findOrgOwnedBy(t, peers, "cloud-1")
 
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(r.Middleware())
 	localHit := false
 	app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error {
@@ -227,7 +227,7 @@ func TestShardRouter_NoOrgServedLocally(t *testing.T) {
 	peers := threePeers("no-0:1", "no-1:1", "no-2:1")
 	r := &shardRouter{self: "cloud-0", peers: peers, log: testLog(), clients: map[string]*fasthttp.HostClient{}}
 
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(r.Middleware())
 	localHit := false
 	app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error {
@@ -259,7 +259,7 @@ func TestShardRouter_LoopGuardFailsClosed(t *testing.T) {
 	r := &shardRouter{self: "cloud-0", peers: peers, log: testLog(), tls: cli, clients: map[string]*fasthttp.HostClient{}}
 	org := findOrgOwnedBy(t, peers, "cloud-1")
 
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(r.Middleware())
 	localHit := false
 	app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error { localHit = true; return c.JSON(200, map[string]int{"ok": 1}) })
@@ -305,7 +305,7 @@ func TestShardRouter_ForwardsOnlyToAPeer(t *testing.T) {
 		{"a pod with no key", nil, http.StatusServiceUnavailable},
 	} {
 		r := &shardRouter{self: "cloud-0", peers: peers, log: testLog(), tls: c.tls, clients: map[string]*fasthttp.HostClient{}}
-		app := zip.New(zip.Config{})
+		app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 		app.Use(r.Middleware())
 		app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error { return c.JSON(200, map[string]int{"local": 1}) })
 		req := httptest.NewRequest(http.MethodGet, "/probe", nil)

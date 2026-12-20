@@ -21,7 +21,7 @@ import (
 // point: the floor has to bind without an operator having done anything.
 func floorApp(t *testing.T) *zip.App {
 	t.Helper()
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(ScopeRateLimit(nil, nil))
 	app.Raw(http.MethodPost, "/v1/audio/transcriptions", func(c *zip.Ctx) error { return c.JSON(http.StatusOK, map[string]string{"ok": "true"}) })
 	app.Raw(http.MethodPost, "/v1/chat/completions", func(c *zip.Ctx) error { return c.JSON(http.StatusOK, map[string]string{"ok": "true"}) })

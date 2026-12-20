@@ -73,7 +73,7 @@ func abuseAppWith(t *testing.T, mode string, front bool) (*zip.App, *edge.Traffi
 	tr := edge.NewTraffic()
 	policy := staticModeStore(t, mode)
 	deps := cloud.Deps{}
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	if front {
 		app.Use(boundary())
 	}
@@ -320,7 +320,7 @@ func TestAbuseGate_NeverScreensTheScorersOwnSurface(t *testing.T) {
 func TestAbuseGate_UnwiredIsAPassthrough(t *testing.T) {
 	resetScorer(t)
 	cloud.SetRiskScorer(abuseVerdict(cloud.ActionBlock))
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(AbuseGate(cloud.Deps{}, nil, nil))
 	app.Raw(http.MethodGet, "/v1/models", func(c *zip.Ctx) error { return c.JSON(200, map[string]string{"ok": "1"}) })
 	if got := abuseHit(app, "GET", "/v1/models", "acme", "sk-live-1", "").StatusCode; got != 200 {
@@ -494,7 +494,7 @@ func TestAbuseGate_ALapsedHoldForcesTheQuestionAgain(t *testing.T) {
 	tr := edge.NewTraffic()
 	policy := staticModeStore(t, edge.ModeLive)
 	deps := cloud.Deps{}
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(boundary())
 	app.Use(AbuseGate(deps, policy, tr))
 	app.Raw(http.MethodGet, "/v1/models", func(c *zip.Ctx) error { return c.JSON(200, map[string]string{"ok": "1"}) })

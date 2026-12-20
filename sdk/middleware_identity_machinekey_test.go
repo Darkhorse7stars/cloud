@@ -15,7 +15,7 @@ package cloud
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"net/http"
 	"net/http/httptest"
 
@@ -45,7 +45,7 @@ func iamKeyServer(t *testing.T, owner, name string) *httptest.Server {
 // reports the status and resolved org.
 func orgScopedProbe(t *testing.T, v *Boundary, mutate func(*http.Request)) (status int, org string) {
 	t.Helper()
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(SanitizeIdentity(v))
 	app.Raw(http.MethodGet, "/v1/agent", func(c *zip.Ctx) error {
 		o, ok := principal.Org(c)
@@ -69,11 +69,11 @@ func orgScopedProbe(t *testing.T, v *Boundary, mutate func(*http.Request)) (stat
 // keyValidator builds an identity validator whose key resolver points at a stub IAM.
 func keyValidator(t *testing.T, owner, name string) *Boundary {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("rsa: %v", err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	v := newIdentityValidator(testIssuer, jwks.URL, 0)
 	iam := iamKeyServer(t, owner, name)
 	v.keys = &iamKeys{base: iam.URL, auth: "Basic test", http: iam.Client(), cache: NewCache[keyID, keyAnswer](time.Minute)}
@@ -114,11 +114,11 @@ func TestPublishableKeyStillGrantsNothing(t *testing.T) {
 // still resolves nothing, because for a human the app-derived `owner` is exactly the
 // caller-selectable value we removed.
 func TestHumanTokenWithNoOrgsStillFailsClosed(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("rsa: %v", err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	v := newIdentityValidator(testIssuer, jwks.URL, 0)
 
 	legacy := tokenClaims("hanzo-console", "hanzo", "old@example.test", false, time.Now().Add(time.Hour))
@@ -144,11 +144,11 @@ func TestHumanTokenWithNoOrgsStillFailsClosed(t *testing.T) {
 // this runs against stamps "application" nowhere, so a `type`-keyed branch never
 // fired in production while the test asserting it passed.
 func TestMachineJWTResolvesItsAppOrg(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("rsa: %v", err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	v := newIdentityValidator(testIssuer, jwks.URL, 0)
 
 	m := tokenClaims("gotham-labs-platform-kms", "gotham-labs", "svc@example.test", false, time.Now().Add(time.Hour))
@@ -177,11 +177,11 @@ func TestMachineJWTResolvesItsAppOrg(t *testing.T) {
 // case to get wrong: a token carrying no membership set never has an org read out of
 // `owner` unless the owner-bound machine audience vouches for it.
 func TestGenericMachineJWTResolvesNoOrg(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("rsa: %v", err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	v := newIdentityValidator(testIssuer, jwks.URL, 0)
 
 	m := tokenClaims("hanzo-cloud", "gotham-labs", "svc@example.test", false, time.Now().Add(time.Hour))
@@ -200,11 +200,11 @@ func TestGenericMachineJWTResolvesNoOrg(t *testing.T) {
 // must not become a way back into the escalation. A machine principal is excluded
 // from the SuperAdmin arm regardless of its org.
 func TestMachineJWTInAdminOrgIsNotSuperAdmin(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("rsa: %v", err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	v := newIdentityValidator(testIssuer, jwks.URL, 0)
 
 	m := tokenClaims("admin-console", "admin", "svc@example.test", true, time.Now().Add(time.Hour))
@@ -222,11 +222,11 @@ func TestMachineJWTInAdminOrgIsNotSuperAdmin(t *testing.T) {
 // TestAPIKeySubjectOrgIsNotForgeable: subjectOrg is unexported and untagged, so no
 // token can carry it. A JWT naming it in the payload must be ignored entirely.
 func TestAPIKeySubjectOrgIsNotForgeable(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("rsa: %v", err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	v := newIdentityValidator(testIssuer, jwks.URL, 0)
 
 	// A human token that tries to smuggle a subject org, with no membership set.
@@ -248,11 +248,11 @@ func TestAPIKeySubjectOrgIsNotForgeable(t *testing.T) {
 // names the person by "<home>/<name>" so nothing downstream mistakes them for a
 // same-named user of the key's org.
 func TestMemberKeyActsInItsOrgAsItsHolder(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("rsa: %v", err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	v := newIdentityValidator(testIssuer, jwks.URL, 0)
 	iam := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -262,7 +262,7 @@ func TestMemberKeyActsInItsOrgAsItsHolder(t *testing.T) {
 	v.keys = &iamKeys{base: iam.URL, auth: "Basic test", http: iam.Client(), cache: NewCache[keyID, keyAnswer](time.Minute)}
 
 	for _, asked := range []string{"", "client", "agency", "victim"} {
-		app := zip.New(zip.Config{})
+		app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 		app.Use(SanitizeIdentity(v))
 		var got map[string]string
 		app.Raw(http.MethodGet, "/v1/agent", func(c *zip.Ctx) error {

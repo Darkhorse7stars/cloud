@@ -18,7 +18,7 @@ import (
 // itself: membership is read off a verified token and never off a header a client sent.
 func TestAudienceThroughTheBoundary(t *testing.T) {
 	boundary, mint := cloud.IdentityForTest(t)
-	app := zip.New(zip.Config{DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, DisableStartupMessage: true})
 	app.Use(boundary)
 	var got string
 	app.Raw(http.MethodGet, "/who", func(c *zip.Ctx) error {

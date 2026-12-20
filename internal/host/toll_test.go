@@ -120,7 +120,7 @@ func tollRigWith(t *testing.T, edge bool) *tollRig {
 
 	m := mustClient(t, forbiddenCommerce(t))
 	var ran atomic.Int64
-	app := zip.New(zip.Config{AppName: tollService})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: tollService})
 
 	// The edge, in serve.go's order. SanitizeIdentity is deliberately absent: this
 	// test hands the identity in as the headers a gateway mints, and what turns a

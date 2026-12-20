@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/golang-jwt/jwt/v5"
+	"hanzo.ai/authz"
 )
 
 // Issuer is the issuer the minted tokens name and the validator under test trusts.
@@ -56,29 +58,62 @@ type Claims struct {
 }
 
 // Issuer0 is a signing issuer plus its published JWKS.
+// By default (New), Issuer0 signs with FIPS 204 ML-DSA-65 (MLDSA65) to match
+// the pure post-quantum default of cloud's identity boundary.
 type Issuer0 struct {
-	key *rsa.PrivateKey
-	kid string
+	pqKey  *mldsa65.PrivateKey
+	rsaKey *rsa.PrivateKey
+	kid    string
 	// URL is the JWKS endpoint. Point a validator at it with Config(), which stands a
 	// discovery document in front of it.
 	URL string
 }
 
-// New stands up the JWKS endpoint. A validator is pointed at it through sdk/oidctest, which
-// serves the OIDC discovery document that names it, so the validator under test is
-// assembled exactly as production assembles it: from discovery.
+// New stands up a pure post-quantum (MLDSA65) JWKS endpoint and OIDC discovery
+// document. A validator is pointed at it through sdk/oidctest or Discover(), so
+// the validator under test is assembled exactly as production assembles it.
 func New(t *testing.T) *Issuer0 {
+	t.Helper()
+	pub, priv, err := mldsa65.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	iss := &Issuer0{pqKey: priv, kid: "cert-hanzo-mldsa65"}
+	body, _ := json.Marshal(map[string]any{"keys": []map[string]any{{
+		"kty": "MLDSA",
+		"kid": iss.kid,
+		"use": "sig",
+		"alg": authz.AlgMLDSA65,
+		"x":   base64.RawURLEncoding.EncodeToString(pub.Bytes()),
+	}}})
+	iss.URL = serveDiscoveryAndJWKS(t, body)
+	return iss
+}
+
+// NewLegacyRSAIssuer stands up a legacy classical RS256 JWKS endpoint.
+//
+// WARNING: Classical RSA signatures are quantum-vulnerable and rejected by
+// default by cloud's identity boundary. Use NewLegacyRSAIssuer ONLY in tests
+// that explicitly verify RS256 fail-closed rejection or explicit
+// authz.WithLegacyClassicalCrypto() opt-in behavior.
+func NewLegacyRSAIssuer(t *testing.T) *Issuer0 {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
-	iss := &Issuer0{key: key, kid: "cert-hanzo"}
+	iss := &Issuer0{rsaKey: key, kid: "cert-hanzo"}
 	body, _ := json.Marshal(map[string]any{"keys": []map[string]any{{
 		"kty": "RSA", "kid": iss.kid, "use": "sig", "alg": "RS256",
 		"n": base64.RawURLEncoding.EncodeToString(key.PublicKey.N.Bytes()),
 		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.PublicKey.E)).Bytes()),
 	}}})
+	iss.URL = serveDiscoveryAndJWKS(t, body)
+	return iss
+}
+
+func serveDiscoveryAndJWKS(t *testing.T, body []byte) string {
+	t.Helper()
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/.well-known/openid-configuration" {
@@ -88,8 +123,7 @@ func New(t *testing.T) *Issuer0 {
 		_, _ = w.Write(body)
 	}))
 	t.Cleanup(srv.Close)
-	iss.URL = srv.URL
-	return iss
+	return srv.URL
 }
 
 // Sign mints a signed token carrying exactly the claims given, as a plain map so a
@@ -131,9 +165,19 @@ func (i *Issuer0) Sign(t *testing.T, c Claims) string {
 	if c.Act != "" {
 		claims["act"] = map[string]any{"sub": c.Act}
 	}
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+	var (
+		tok *jwt.Token
+		key any
+	)
+	if i.pqKey != nil {
+		tok = jwt.NewWithClaims(authz.SigningMethodMLDSA65, claims)
+		key = i.pqKey
+	} else {
+		tok = jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+		key = i.rsaKey
+	}
 	tok.Header["kid"] = i.kid
-	raw, err := tok.SignedString(i.key)
+	raw, err := tok.SignedString(key)
 	if err != nil {
 		t.Fatalf("iamtest: sign: %v", err)
 	}

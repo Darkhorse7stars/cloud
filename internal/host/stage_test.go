@@ -42,7 +42,7 @@ func serveFlags(t *testing.T, held map[string][]string) {
 	t.Helper()
 	t.Setenv("ZIP_RUNTIME_DIR", kit.Sockets(t))
 
-	app := zip.New(zip.Config{AppName: "flag"})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: "flag"})
 	app.Post("/flags/hold",
 		func(ctx context.Context, in *client.FlagIn) (*client.Flag, error) {
 			// The same refusal apps/flags makes: no caller, no answer.
@@ -61,7 +61,7 @@ func serveFlags(t *testing.T, held map[string][]string) {
 // staged is one capability's surface behind its own refusal, plus an address
 // outside every staged prefix. 200 means the request reached the app.
 func staged(names ...string) *zip.App {
-	app := zip.New(zip.Config{DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, DisableStartupMessage: true})
 	for _, name := range names {
 		app.Use(cloud.Stage(name))
 	}
@@ -287,7 +287,7 @@ func TestAnOpenReadAnswersTheSiteWithCORS(t *testing.T) {
 	stageOpen(t, "worlds", "/v1/worlds/runs")
 	serveFlags(t, map[string][]string{"acme": {"worlds"}})
 	pol, _ := edge.New("", "admin", edge.Policy{CORSOrigins: []string{"hanzo.ai"}}) // no dataDir: the static policy alone
-	app := zip.New(zip.Config{DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, DisableStartupMessage: true})
 	app.Use(host.EdgeCORS(pol, nil))
 	app.Use(cloud.Stage("worlds"))
 	app.Raw(http.MethodGet, "/v1/worlds/runs", func(c *zip.Ctx) error { return c.JSON(200, map[string]string{"served": c.Path()}) })
@@ -351,7 +351,7 @@ func restage(t *testing.T, name, stage string) {
 func serveSwitch(t *testing.T, beta map[string]bool, held map[string][]string) {
 	t.Helper()
 	t.Setenv("ZIP_RUNTIME_DIR", kit.Sockets(t))
-	app := zip.New(zip.Config{AppName: "flag"})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: "flag"})
 	app.Post("/flags/on", func(ctx context.Context, in *client.FlagIn) (*client.Flag, error) {
 		org, err := principal.Acting(ctx)
 		if err != nil {

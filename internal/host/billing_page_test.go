@@ -110,7 +110,7 @@ func TestEveryMoneyRefusalLinksTheBillingPage(t *testing.T) {
 	})
 
 	t.Run("typed op, out of funds", func(t *testing.T) {
-		app := zip.New(zip.Config{ErrorHandler: cloud.ErrorHandler})
+		app := zip.New(zip.Config{ReadBufferSize: 16 << 10, ErrorHandler: cloud.ErrorHandler})
 		app.Use(cloud.DenyEnvelope())
 		app.Raw(http.MethodPost, "/v1/thing", func(c *zip.Ctx) error {
 			return cloud.Denied(meter.ErrInsufficientBalance)

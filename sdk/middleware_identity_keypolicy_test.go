@@ -12,8 +12,8 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
-	"crypto/rsa"
 	"fmt"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -55,15 +55,15 @@ func iamPolicyServer(t *testing.T, scopes map[string]string, dead map[string]str
 // policyApp is the boundary in front of three capabilities' addresses.
 func policyApp(t *testing.T, scopes, dead map[string]string) *zip.App {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("rsa: %v", err)
 	}
-	v := newIdentityValidator(testIssuer, jwksServer(t, &key.PublicKey).URL, 0)
+	v := newIdentityValidator(testIssuer, jwksServer(t, key.Public().(*mldsa65.PublicKey)).URL, 0)
 	iam := iamPolicyServer(t, scopes, dead)
 	v.keys = &iamKeys{base: iam.URL, auth: "Basic test", http: iam.Client(), cache: NewCache[keyID, keyAnswer](time.Minute)}
 
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(SanitizeIdentity(v))
 	ok := func(c *zip.Ctx) error {
 		return c.JSON(http.StatusOK, map[string]string{"user": c.Header("X-User-Id"), "key": c.Header(HeaderKey)})
@@ -232,11 +232,11 @@ func TestCallersOnOneConnectionNeverShareAVerdict(t *testing.T) {
 // door reached: the call plane admits a restricted key to an operation it may
 // reach and refuses it one it may not, exactly as REST does.
 func TestARestrictedKeyIsAskedAboutTheOperationADoorReached(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("rsa: %v", err)
 	}
-	v := newIdentityValidator(testIssuer, jwksServer(t, &key.PublicKey).URL, 0)
+	v := newIdentityValidator(testIssuer, jwksServer(t, key.Public().(*mldsa65.PublicKey)).URL, 0)
 	iam := iamPolicyServer(t, map[string]string{"sk-train": "product:train", "sk-all": ""}, nil)
 	v.keys = &iamKeys{base: iam.URL, auth: "Basic test", http: iam.Client(), cache: NewCache[keyID, keyAnswer](time.Minute)}
 
@@ -244,7 +244,7 @@ func TestARestrictedKeyIsAskedAboutTheOperationADoorReached(t *testing.T) {
 		OK bool `json:"ok"`
 	}
 	run := func(context.Context, *unit) (*unit, error) { return &unit{OK: true}, nil }
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(SanitizeIdentity(v))
 	app.Use(Bridge())
 	app.Authorize(Permit())
@@ -345,13 +345,13 @@ func TestAKeyIsNeverAnAdmin(t *testing.T) {
 		_, _ = w.Write([]byte(`{"status":"ok","data":{"owner":"acme","name":"alice","org":"acme","isAdmin":true,"scope":"","key":"k-row"}}`))
 	}))
 	t.Cleanup(iam.Close)
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("rsa: %v", err)
 	}
-	v := newIdentityValidator(testIssuer, jwksServer(t, &key.PublicKey).URL, 0)
+	v := newIdentityValidator(testIssuer, jwksServer(t, key.Public().(*mldsa65.PublicKey)).URL, 0)
 	v.keys = &iamKeys{base: iam.URL, auth: "Basic test", http: iam.Client(), cache: NewCache[keyID, keyAnswer](time.Minute)}
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(SanitizeIdentity(v))
 	app.Raw(http.MethodGet, "/v1/train/jobs", func(c *zip.Ctx) error {
 		return c.JSON(http.StatusOK, map[string]any{"org": c.Header("X-Org-Id"), "orgAdmin": principal.IsOrgAdmin(c), "super": principal.Super(c)})

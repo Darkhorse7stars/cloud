@@ -92,6 +92,15 @@ type Config struct {
 	// default client with a 10 s timeout.
 	DiscoveryClient *http.Client
 
+	// AllowLegacyClassicalCrypto explicitly opts into verifying legacy classical
+	// JWT algorithms (RS256, RS512, ES256, ES384, ES512) alongside MLDSA65.
+	//
+	// WARNING: Classical RSA and ECDSA signatures are quantum-vulnerable and
+	// disabled by default. Cloud's identity boundary enforces pure post-quantum
+	// MLDSA65 verification unless this option is consciously enabled for a
+	// time-bounded migration window. Never enable it silently.
+	AllowLegacyClassicalCrypto bool
+
 	// KMSMasterKeyRef is the base64-encoded 32-byte KMS master key (KEK) the
 	// embedded luxfi/kms store seals every secret's DEK under, and the ONE
 	// credential a deployment provisions. The operator injects it from a K8s

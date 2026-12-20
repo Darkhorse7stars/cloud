@@ -64,7 +64,7 @@ func TestOriginMatcher(t *testing.T) {
 // corsApp mounts EdgeCORS for the given origins with a trivial /probe handler.
 func corsApp(t *testing.T, origins []string) *zip.App {
 	t.Helper()
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(EdgeCORS(staticPol(t, edge.Policy{CORSOrigins: origins}), nil))
 	app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error { return c.JSON(200, map[string]string{"ok": "1"}) })
 	app.Raw(http.MethodPost, "/probe", func(c *zip.Ctx) error { return c.JSON(200, map[string]string{"ok": "1"}) })
@@ -142,7 +142,7 @@ func TestEdgeCORS_ReflectsAllowlistedOrigin(t *testing.T) {
 
 func TestEdgeCORS_PreflightShortCircuits(t *testing.T) {
 	reached := false
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(EdgeCORS(staticPol(t, edge.Policy{CORSOrigins: []string{"*.hanzo.ai"}}), nil))
 	app.Use(zip.H(func(c *zip.Ctx) error { reached = true; return c.Continue() }))
 	app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error { return c.JSON(200, map[string]string{"ok": "1"}) })
@@ -265,7 +265,7 @@ func TestEdgeCORS_UnknownOriginReadsWithoutCredentials(t *testing.T) {
 // one origin refused is one that names no site: `null`.
 func TestEdgeCORS_RefusedPreflightIsAnswered(t *testing.T) {
 	routed := false
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(EdgeCORS(staticPol(t, edge.Policy{CORSOrigins: []string{"*.hanzo.ai"}}), nil))
 	app.Raw(zip.MethodAll, "/*", func(c *zip.Ctx) error { routed = true; return c.JSON(404, map[string]string{"e": "not found"}) })
 
@@ -301,7 +301,7 @@ func edgeRateApp(t *testing.T, limit int, enabled bool) *zip.App {
 	if !enabled {
 		perIP = 0 // disabled ⇒ no cap
 	}
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(EdgeRateLimit(staticPol(t, edge.Policy{PerIPRPM: perIP, WindowSec: 60}), nil))
 	app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error { return c.JSON(200, map[string]string{"ok": "1"}) })
 	return app
@@ -539,7 +539,7 @@ func TestEdgeRateLimit_ACredentialIsNotHeldByItsSlash48(t *testing.T) {
 func TestEdgeRateLimit_RetryAfterWaitsForTheSite(t *testing.T) {
 	rl := &edgeIPLimiter{policy: staticPol(t, edge.Policy{PerIPRPM: 2, WindowSec: 60})}
 	fullSite(&rl.window, "2001:470:1f00:1::1", 2, 5*time.Second, 50*time.Second)
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(zip.Handler(rl.handler))
 	app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error { return c.JSON(200, map[string]string{"ok": "1"}) })
 

@@ -2,10 +2,9 @@ package cloud
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
-	"math/big"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"hanzo.ai/authz"
 )
 
 // idp is a fake identity provider on a loopback port: its discovery document and its
@@ -33,7 +33,7 @@ type idp struct {
 
 type jwkKey struct {
 	kid string
-	pub *rsa.PublicKey
+	pub *mldsa65.PublicKey
 }
 
 func newIdP(t *testing.T) *idp {
@@ -62,9 +62,8 @@ func newIdP(t *testing.T) *idp {
 			var ks []map[string]any
 			for _, k := range p.keys {
 				ks = append(ks, map[string]any{
-					"kty": "RSA", "kid": k.kid, "use": "sig", "alg": "RS256",
-					"n": base64.RawURLEncoding.EncodeToString(k.pub.N.Bytes()),
-					"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(k.pub.E)).Bytes()),
+					"kty": "MLDSA", "kid": k.kid, "use": "sig", "alg": authz.AlgMLDSA65,
+					"x": base64.RawURLEncoding.EncodeToString(k.pub.Bytes()),
 				})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"keys": ks})
@@ -79,9 +78,9 @@ func newIdP(t *testing.T) *idp {
 func (p *idp) set(f func(p *idp)) { p.mu.Lock(); f(p); p.mu.Unlock() }
 func (p *idp) url() string        { return p.srv.URL + WellKnown }
 
-func newKey(t *testing.T) *rsa.PrivateKey {
+func newKey(t *testing.T) *mldsa65.PrivateKey {
 	t.Helper()
-	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, k, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,11 +88,11 @@ func newKey(t *testing.T) *rsa.PrivateKey {
 }
 
 // mint signs a token naming issuer, under kid.
-func mint(t *testing.T, key *rsa.PrivateKey, kid, issuer string) string {
+func mint(t *testing.T, key *mldsa65.PrivateKey, kid, issuer string) string {
 	t.Helper()
 	c := tokenClaims("hanzo-console", "acme", "", false, time.Now().Add(time.Hour))
 	c.Issuer = issuer
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, c.Claims)
+	tok := jwt.NewWithClaims(authz.SigningMethodMLDSA65, c.Claims)
 	tok.Header["kid"] = kid
 	raw, err := tok.SignedString(key)
 	if err != nil {
@@ -125,7 +124,7 @@ func TestDiscoveryIssuerIsTheURLWithoutTheWellKnownPath(t *testing.T) {
 func TestBoundaryTrustsWhatDiscoveryNames(t *testing.T) {
 	p := newIdP(t)
 	key := newKey(t)
-	p.set(func(p *idp) { p.keys = []jwkKey{{"k1", &key.PublicKey}} })
+	p.set(func(p *idp) { p.keys = []jwkKey{{"k1", key.Public().(*mldsa65.PublicKey)}} })
 	b, err := newBoundary([]string{p.url()}, nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +146,7 @@ func TestDiscoveryRefusesAForeignIssuer(t *testing.T) {
 	p := newIdP(t)
 	key := newKey(t)
 	p.set(func(p *idp) {
-		p.keys = []jwkKey{{"k1", &key.PublicKey}}
+		p.keys = []jwkKey{{"k1", key.Public().(*mldsa65.PublicKey)}}
 		p.issuer = "https://hanzo.ai" // another host's identity, said from this one
 	})
 	b, err := newBoundary([]string{p.url()}, nil, 0)
@@ -171,7 +170,7 @@ func TestDiscoveryRefusesAForeignIssuer(t *testing.T) {
 func TestDiscoveryNeverGoodFailsClosed(t *testing.T) {
 	p := newIdP(t)
 	key := newKey(t)
-	p.set(func(p *idp) { p.keys = []jwkKey{{"k1", &key.PublicKey}}; p.down = true })
+	p.set(func(p *idp) { p.keys = []jwkKey{{"k1", key.Public().(*mldsa65.PublicKey)}}; p.down = true })
 	b, err := newBoundary([]string{p.url()}, nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -202,7 +201,7 @@ func TestDiscoveryNeverGoodFailsClosed(t *testing.T) {
 func TestDiscoveryKeepsTheLastGoodDocument(t *testing.T) {
 	p := newIdP(t)
 	key := newKey(t)
-	p.set(func(p *idp) { p.keys = []jwkKey{{"k1", &key.PublicKey}} })
+	p.set(func(p *idp) { p.keys = []jwkKey{{"k1", key.Public().(*mldsa65.PublicKey)}} })
 	now := time.Now()
 	d, err := newDiscovery(p.url(), nil, time.Hour)
 	if err != nil {
@@ -247,7 +246,7 @@ func eventually(t *testing.T, ok func() bool) {
 func TestBoundaryFollowsKeyRotationAndANewJWKSURI(t *testing.T) {
 	p := newIdP(t)
 	old, rotated := newKey(t), newKey(t)
-	p.set(func(p *idp) { p.keys = []jwkKey{{"k1", &old.PublicKey}} })
+	p.set(func(p *idp) { p.keys = []jwkKey{{"k1", old.Public().(*mldsa65.PublicKey)}} })
 	b, err := newBoundary([]string{p.url()}, nil, time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
@@ -256,7 +255,9 @@ func TestBoundaryFollowsKeyRotationAndANewJWKSURI(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The provider publishes a new key beside the old one; a token under it verifies.
-	p.set(func(p *idp) { p.keys = []jwkKey{{"k1", &old.PublicKey}, {"k2", &rotated.PublicKey}} })
+	p.set(func(p *idp) {
+		p.keys = []jwkKey{{"k1", old.Public().(*mldsa65.PublicKey)}, {"k2", rotated.Public().(*mldsa65.PublicKey)}}
+	})
 	time.Sleep(5 * time.Millisecond)
 	if _, err := b.validate(mint(t, rotated, "k2", p.srv.URL)); err != nil {
 		t.Fatalf("a token under a rotated-in key: %v", err)
@@ -283,7 +284,7 @@ func TestBoundaryFollowsKeyRotationAndANewJWKSURI(t *testing.T) {
 func TestNoFetchPerRequest(t *testing.T) {
 	p := newIdP(t)
 	key := newKey(t)
-	p.set(func(p *idp) { p.keys = []jwkKey{{"k1", &key.PublicKey}} })
+	p.set(func(p *idp) { p.keys = []jwkKey{{"k1", key.Public().(*mldsa65.PublicKey)}} })
 	b, _ := newBoundary([]string{p.url()}, nil, 0)
 	for range 50 {
 		if _, err := b.validate(mint(t, key, "k1", p.srv.URL)); err != nil {

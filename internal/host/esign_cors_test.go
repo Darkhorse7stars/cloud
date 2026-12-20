@@ -18,7 +18,7 @@ import (
 // origin gets a credentialed answer to preflight and request alike, and any other
 // site reads the same routes without credentials, which is all a token link needs.
 func TestEdgeCORS_ServesTheSigningPage(t *testing.T) {
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(EdgeCORS(staticPol(t, edge.Policy{}), nil))
 	ok := func(c *zip.Ctx) error { return c.JSON(200, map[string]string{"ok": "1"}) }
 	app.Raw(http.MethodGet, "/v1/esign/o/:org/sign/:token", ok)

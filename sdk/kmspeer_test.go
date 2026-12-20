@@ -20,7 +20,7 @@ import (
 // the call arrived acting for.
 func TestKMSPeerStatesTheCallersOrgNeverTheRefs(t *testing.T) {
 	t.Setenv("ZIP_RUNTIME_DIR", kit.Sockets(t))
-	app := zip.New(zip.Config{AppName: "kms"})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: "kms"})
 	app.Post("/kms/get", func(ctx context.Context, in *client.SecretIn) (*client.Secret, error) {
 		return &client.Secret{Value: []byte("acting-for:" + cloud.Who(ctx).Org)}, nil
 	}, zip.WithOperationID(client.KMSGet))

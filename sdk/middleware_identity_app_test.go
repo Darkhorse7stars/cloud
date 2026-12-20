@@ -17,7 +17,7 @@ package cloud
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -32,7 +32,7 @@ import (
 // appToken signs a client_credentials token as IAM mints one: the client is the
 // subject ("<org>/<app>"), the sole audience, and the authorized party, with the
 // application's own organization in `owner` and no membership set.
-func appToken(t *testing.T, key *rsa.PrivateKey, app, owner string) string {
+func appToken(t *testing.T, key *mldsa65.PrivateKey, app, owner string) string {
 	t.Helper()
 	c := idClaims{Owner: owner, Organization: owner, Azp: app, Type: authz.Program,
 		Issuer:    testIssuer,
@@ -56,7 +56,7 @@ type observed struct {
 func kindProbe(t *testing.T, v *Boundary, mutate func(*http.Request)) observed {
 	t.Helper()
 	var got observed
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(SanitizeIdentity(v))
 	app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error {
 		got.org, _ = principal.Org(c)
@@ -75,13 +75,13 @@ func kindProbe(t *testing.T, v *Boundary, mutate func(*http.Request)) observed {
 	return got
 }
 
-func appValidator(t *testing.T) (*Boundary, *rsa.PrivateKey) {
+func appValidator(t *testing.T) (*Boundary, *mldsa65.PrivateKey) {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	return newIdentityValidator(testIssuer, jwks.URL, 0), key
 }
 

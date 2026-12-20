@@ -11,18 +11,17 @@ package commerce
 import (
 	"context"
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 	"hanzo.ai/cloud/sdk/oidctest"
 	"io"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/golang-jwt/jwt/v5"
 	"hanzo.ai/authz"
 	luxlog "lux.network/log"
@@ -58,14 +57,13 @@ func authorityApp(t *testing.T) (*zip.App, *audit.Recorder, func(sub string, org
 // audience and lifetime are filled in, everything else is the caller's.
 func authorityHarness(t *testing.T) (*zip.App, *audit.Recorder, func(authz.Claims) string) {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	pub, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
-		t.Fatalf("rsa key: %v", err)
+		t.Fatalf("mldsa65 key: %v", err)
 	}
 	jwks, err := json.Marshal(map[string]any{"keys": []map[string]any{{
-		"kty": "RSA", "kid": "test-key", "use": "sig", "alg": "RS256",
-		"n": base64.RawURLEncoding.EncodeToString(key.PublicKey.N.Bytes()),
-		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.PublicKey.E)).Bytes()),
+		"kty": "MLDSA", "kid": "test-key", "use": "sig", "alg": authz.AlgMLDSA65,
+		"x": base64.RawURLEncoding.EncodeToString(pub.Bytes()),
 	}}})
 	if err != nil {
 		t.Fatalf("jwks: %v", err)
@@ -81,7 +79,7 @@ func authorityHarness(t *testing.T) (*zip.App, *audit.Recorder, func(authz.Claim
 
 	t.Setenv("CLOUD_BRAND", "hanzo")
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
-	app := zip.New(zip.Config{Logger: luxlog.New("test")})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.New("test")})
 	app.Use(cloud.IdentityMiddleware(&cloud.Config{IAMIssuer: authorityIssuer, Discovery: oidctest.Discovery(authorityIssuer), DiscoveryClient: oidctest.Client(authorityIssuer, srv.URL)}))
 	app.Use(cloud.AuditTrail(rec))
 	if err := Use(app, cloud.Deps{}); err != nil {
@@ -98,7 +96,7 @@ func authorityHarness(t *testing.T) (*zip.App, *audit.Recorder, func(authz.Claim
 		c.Audience = jwt.ClaimStrings{"hanzo-cloud"}
 		c.ExpiresAt = jwt.NewNumericDate(time.Now().Add(time.Hour))
 		c.IssuedAt = jwt.NewNumericDate(time.Now())
-		tok := jwt.NewWithClaims(jwt.SigningMethodRS256, c)
+		tok := jwt.NewWithClaims(authz.SigningMethodMLDSA65, c)
 		tok.Header["kid"] = "test-key"
 		raw, err := tok.SignedString(key)
 		if err != nil {

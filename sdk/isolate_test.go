@@ -106,7 +106,7 @@ func TestDegradedSlotTearsDownHotMountedAppAndRedactsSecrets(t *testing.T) {
 		},
 	}
 
-	hostApp := zip.New(zip.Config{AppName: "test-host", Logger: luxlog.Default(), DisableStartupMessage: true})
+	hostApp := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: "test-host", Logger: luxlog.Default(), DisableStartupMessage: true})
 	installDegradedSlot(hostApp, spec, Deps{}, []string{"/v1/hotleak"},
 		errors.New("connect https://ak:topsecret@s3:9000/base: refused"), luxlog.Default())
 

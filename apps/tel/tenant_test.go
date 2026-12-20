@@ -12,8 +12,6 @@ package tel
 import (
 	"context"
 	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"hanzo.ai/cloud/sdk/oidctest"
@@ -27,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/iam/pkg/model"
 	iamstore "hanzo.ai/iam/pkg/store"
@@ -74,7 +73,7 @@ func tenants(t *testing.T) (*zip.App, *iamtest.Issuer0, *cloud.Service[state], *
 		}
 	}
 
-	app := zip.New(zip.Config{Logger: luxlog.NewNoOpLogger()})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.NewNoOpLogger()})
 	app.Use(cloud.IdentityMiddleware(&cloud.Config{IAMIssuer: iamtest.Issuer, Discovery: oidctest.Discovery(iamtest.Issuer), DiscoveryClient: oidctest.Client(iamtest.Issuer, iss.URL)}))
 	app.Use(cloud.Bridge())
 	routes(app, s)
@@ -324,12 +323,12 @@ const (
 // the given orgChoiceMode, and serves its JWKS where the tel surface looks.
 func luxID(t *testing.T, orgChoiceMode string) *luxIAM {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	keys := t.TempDir()
-	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "MLDSA65 PRIVATE KEY", Bytes: key.Bytes()})
 	if err := os.WriteFile(filepath.Join(keys, "cert-lux"), pemBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +344,7 @@ func luxID(t *testing.T, orgChoiceMode string) *luxIAM {
 
 	cert := orm.New[model.Cert](db)
 	cert.Owner, cert.Name = "admin", "cert-lux"
-	cert.Type, cert.CryptoAlgorithm, cert.BitSize = "x509", "RS256", 2048
+	cert.Type, cert.CryptoAlgorithm = "pq", "MLDSA65"
 	cert.SetId("admin/cert-lux")
 	if err := cert.CreateCtx(ctx); err != nil {
 		t.Fatalf("seed cert: %v", err)
@@ -456,7 +455,7 @@ func (id *luxIAM) tel(t *testing.T, orgs ...string) (*zip.App, *cloud.Service[st
 			t.Fatalf("seed message: %v", err)
 		}
 	}
-	app := zip.New(zip.Config{Logger: luxlog.NewNoOpLogger()})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.NewNoOpLogger()})
 	app.Use(cloud.IdentityMiddleware(&cloud.Config{IAMIssuer: "https://lux.id", Discovery: oidctest.Discovery("https://lux.id"), DiscoveryClient: oidctest.Client("https://lux.id", id.jwks)}))
 	app.Use(cloud.Bridge())
 	routes(app, s)

@@ -53,7 +53,7 @@ func walkApp(t *testing.T) *walkRig {
 	policy := staticModeStore(t, edge.ModeShadow)
 	deps := cloud.Deps{}
 
-	app := zip.New(zip.Config{ErrorHandler: cloud.ErrorHandler})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, ErrorHandler: cloud.ErrorHandler})
 	app.Use(cloud.Bridge())
 	app.Use(boundary())
 	app.Use(AbuseGate(deps, policy, tr))

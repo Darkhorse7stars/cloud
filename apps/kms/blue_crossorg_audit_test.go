@@ -29,8 +29,8 @@ package kms_test
 import (
 	"context"
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/json"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"strings"
 	"testing"
 
@@ -54,13 +54,13 @@ import (
 // Two orgs are seeded at the IDENTICAL coordinate with DISTINCT plaintexts, the
 // same self-identifying-leak technique RED used: whichever string comes back
 // names the org that actually answered.
-func auditedWorld(t *testing.T) (*zip.App, *audit.Recorder, *rsa.PrivateKey, string) {
+func auditedWorld(t *testing.T) (*zip.App, *audit.Recorder, *mldsa65.PrivateKey, string) {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	cfg := e2eCfg(t, e2eJWKS(t, &key.PublicKey).URL)
+	cfg := e2eCfg(t, e2eJWKS(t, key.Public().(*mldsa65.PublicKey)).URL)
 
 	rec, err := audit.Open(t.TempDir(), "audit", nil)
 	if err != nil {
@@ -73,7 +73,7 @@ func auditedWorld(t *testing.T) (*zip.App, *audit.Recorder, *rsa.PrivateKey, str
 	kms.UseGrants(t, isoGrants)
 	deps := cloud.BuildDeps(cfg)
 	deps.Audit = rec
-	app := zip.New(zip.Config{Logger: luxlog.Default()})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.Default()})
 	app.Use(middleware.Recover())
 	app.Use(cloud.IdentityMiddleware(cfg))
 	app.Use(cloud.AuditTrail(rec))

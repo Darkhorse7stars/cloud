@@ -69,7 +69,7 @@ func newSigningApp(t *testing.T) (*zip.App, *kms.Client, *audit.Recorder) {
 	}
 	t.Cleanup(func() { _ = chain.Close() })
 	deps.Audit = chain
-	app := zip.New(zip.Config{Logger: luxlog.Default()})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.Default()})
 	app.Use(middleware.Recover())
 	app.Use(middleware.RequestID())
 	app.Use(kms.HeaderBoundary)

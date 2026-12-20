@@ -120,7 +120,7 @@ func payerFor(t *testing.T, headers map[string]string) account.Account {
 	t.Helper()
 	var payer account.Account
 	done := make(chan struct{})
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(zip.H(func(c *zip.Ctx) error {
 		payer = meter.Payer(c)
 		close(done)
@@ -450,7 +450,7 @@ func TestResourceFeeCents(t *testing.T) {
 
 // DenyResource renders the two outcomes as the SAME contract the edge gate uses.
 func TestDenyResource(t *testing.T) {
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Raw(http.MethodGet, "/insufficient", func(c *zip.Ctx) error { return DenyResource(c, meter.ErrInsufficientBalance) })
 	app.Raw(http.MethodGet, "/unknown", func(c *zip.Ctx) error { return DenyResource(c, io.ErrUnexpectedEOF) })
 

@@ -28,7 +28,7 @@ import (
 
 // newErrApp serves ONE route that returns err — the propagating handler.
 func newErrApp(err error) *zip.App {
-	app := zip.New(zip.Config{ErrorHandler: ErrorHandler})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, ErrorHandler: ErrorHandler})
 	app.Raw(http.MethodGet, "/v1/thing", func(c *zip.Ctx) error { return err })
 	return app
 }
@@ -93,7 +93,7 @@ func TestPropagatedRefusalsKeepTheirStatusAndCode(t *testing.T) {
 // renders as an internal fault with no code on it — the dead card. It is why
 // Serve installs ErrorHandler, and it fails the moment anyone stops.
 func TestWithoutTheClientAnUnfundedRequestIs500(t *testing.T) {
-	app := zip.New(zip.Config{}) // no ErrorHandler: zip's own
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10}) // no ErrorHandler: zip's own
 	app.Raw(http.MethodGet, "/v1/thing", func(c *zip.Ctx) error { return meter.ErrInsufficientBalance })
 	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/v1/thing", nil), zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
 	if err != nil {
@@ -229,7 +229,7 @@ func TestUnauthorizedNamesTheScheme(t *testing.T) {
 		}
 	}
 
-	app := zip.New(zip.Config{ErrorHandler: ErrorHandler})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, ErrorHandler: ErrorHandler})
 	app.Raw(http.MethodGet, "/v1/thing", func(c *zip.Ctx) error {
 		c.SetHeader("WWW-Authenticate", `Bearer error="step_up_required"`)
 		return zip.ErrUnauthorized("step up")

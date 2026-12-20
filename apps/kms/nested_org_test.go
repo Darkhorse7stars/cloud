@@ -42,7 +42,7 @@ func TestNamesAnOrg(t *testing.T) {
 // record a refused write would have made.
 func strayBroker(t *testing.T) (*zip.App, *Client) {
 	t.Helper()
-	app := zip.New(zip.Config{Logger: luxlog.New("test"), DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.New("test"), DisableStartupMessage: true})
 	c, err := New(Config{DataDir: t.TempDir(), MasterKeyB64: testMasterKey}, luxlog.New("test"))
 	if err != nil {
 		t.Fatalf("New: %v", err)

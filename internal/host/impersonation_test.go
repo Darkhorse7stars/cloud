@@ -8,7 +8,7 @@ package host
 import (
 	"context"
 	"crypto/rand"
-	"crypto/rsa"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"hanzo.ai/cloud/sdk/oidctest"
 	"io"
 	"net/http"
@@ -121,7 +121,7 @@ var supportAllowed = []struct{ method, path string }{
 // a terminal handler that answers 200 for any address.
 type supportRig struct {
 	app     *zip.App
-	key     *rsa.PrivateKey
+	key     *mldsa65.PrivateKey
 	trail   *audit.Recorder
 	reached atomic.Int32
 }
@@ -182,7 +182,7 @@ func TestASupportSessionIsNotChargedAtTheEdge(t *testing.T) {
 	} {
 		before := fc.usages()
 		var ran atomic.Bool
-		app := zip.New(zip.Config{})
+		app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 		app.Use(zip.Handler(func(c *zip.Ctx) error {
 			principal.Mint(c, principal.Principal{Org: "hanzo", User: "alice", Act: tc.act})
 			return c.Next()
@@ -225,7 +225,7 @@ func TestASupportSessionIsNotChargedAtTheToll(t *testing.T) {
 	} {
 		before := fc.usages()
 		var ran atomic.Bool
-		app := zip.New(zip.Config{})
+		app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 		app.Use(zip.Handler(func(c *zip.Ctx) error {
 			principal.Mint(c, principal.Principal{Org: "acme", User: "u-acme", Act: tc.act})
 			return c.Next()
@@ -282,7 +282,7 @@ func (r *supportRig) send(t *testing.T, method, path, bearer, kind, body string)
 
 func newSupportRig(t *testing.T) *supportRig {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("rsa: %v", err)
 	}
@@ -292,8 +292,8 @@ func newSupportRig(t *testing.T) *supportRig {
 	}
 	t.Cleanup(func() { _ = trail.Close() })
 	r := &supportRig{key: key, trail: trail}
-	r.app = zip.New(zip.Config{})
-	r.app.Use(cloud.SanitizeIdentity(cloud.BoundaryOf(&cloud.Config{IAMIssuer: testIssuer, Discovery: oidctest.Discovery(testIssuer), DiscoveryClient: oidctest.Client(testIssuer, jwksServer(t, &key.PublicKey).URL)})))
+	r.app = zip.New(zip.Config{ReadBufferSize: 16 << 10})
+	r.app.Use(cloud.SanitizeIdentity(cloud.BoundaryOf(&cloud.Config{IAMIssuer: testIssuer, Discovery: oidctest.Discovery(testIssuer), DiscoveryClient: oidctest.Client(testIssuer, jwksServer(t, key.Public().(*mldsa65.PublicKey)).URL)})))
 	r.app.Use(cloud.Bridge())
 	cloud.Witness(r.app, trail)
 	r.app.Use(zip.Handler(func(c *zip.Ctx) error {

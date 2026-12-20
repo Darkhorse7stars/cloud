@@ -34,7 +34,7 @@ type delegateOut struct{}
 // So this asserts they AGREE, on the shape that hid it — a real request, whose
 // boundary parked an org, delegated to another.
 func TestADelegatedCallNamesOneTenant(t *testing.T) {
-	app := zip.New(zip.Config{Logger: luxlog.New("astenant"), DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.New("astenant"), DisableStartupMessage: true})
 	app.Use(zip.H(Bridge()))
 
 	var acting, caller, from string
@@ -82,7 +82,7 @@ func TestADelegatedCallNamesOneTenant(t *testing.T) {
 // own tenant rather than half-moving — the caller and the parked slot must not
 // end up naming different things.
 func TestADelegationWillNotHalfMove(t *testing.T) {
-	app := zip.New(zip.Config{Logger: luxlog.New("ashalf"), DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.New("ashalf"), DisableStartupMessage: true})
 	app.Use(zip.H(Bridge()))
 
 	var acting, caller string
@@ -116,7 +116,7 @@ func TestADelegationWillNotHalfMove(t *testing.T) {
 // read in the other org it would hand one tenant's admin another's authority.
 // Delegating to one's own org keeps it.
 func TestADelegationCarriesNoAdminBitAcross(t *testing.T) {
-	app := zip.New(zip.Config{Logger: luxlog.New("asadmin"), DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.New("asadmin"), DisableStartupMessage: true})
 	app.Use(zip.H(Bridge()))
 
 	var across, own bool

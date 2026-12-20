@@ -57,7 +57,7 @@ func liveCommerce(t *testing.T) {
 	}
 	t.Cleanup(done)
 	deps := host.SpecDeps(cfg)
-	app := zip.New(zip.Config{Logger: luxlog.Default(), DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.Default(), DisableStartupMessage: true})
 	if err := cloud.UseAll(app, []cloud.Plugin{{
 		// commerce wraps all of /v1, so it mounts on the host — exactly as
 		// plugin/commerce/main.go declares it, through the same field.

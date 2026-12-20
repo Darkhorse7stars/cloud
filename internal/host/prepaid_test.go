@@ -107,7 +107,7 @@ func forbiddenCommerce(t *testing.T) string {
 // declared Price and holds no table), and one handler that does nothing but succeed.
 func probeApp(t *testing.T, m *meter.Client, served *atomic.Int64) *zip.App {
 	t.Helper()
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(BillingGate(m, cloud.DefaultPrice))
 	app.Raw(http.MethodPost, probePath, func(c *zip.Ctx) error {
 		served.Add(1)

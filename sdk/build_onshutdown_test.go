@@ -53,7 +53,7 @@ func waitListening(t *testing.T, addr string) {
 // after them). That is exactly the contract the deleted hand-rolled reverse-loop
 // provided by hand — now owned by zip, minus the teardown-before-drain race.
 func TestMountAll_ShutdownHooksLIFOAfterDrain(t *testing.T) {
-	app := zip.New(zip.Config{Logger: luxlog.NewNoOpLogger(), DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.NewNoOpLogger(), DisableStartupMessage: true})
 
 	// One monotonic tick stamps the ONLY two kinds of event we order against each
 	// other: the in-flight request finishing its drain, and each teardown hook.
@@ -170,7 +170,7 @@ func TestMountAll_ShutdownHooksLIFOAfterDrain(t *testing.T) {
 // nil is skipped without panicking. This keeps the enablement axis and the nil
 // guard from silently regressing now that teardown moved onto app.OnShutdown.
 func TestMountAll_ShutdownRegistration_EnablementAndNil(t *testing.T) {
-	app := zip.New(zip.Config{Logger: luxlog.NewNoOpLogger(), DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.NewNoOpLogger(), DisableStartupMessage: true})
 
 	var mu sync.Mutex
 	var ran []string

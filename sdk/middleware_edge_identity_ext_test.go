@@ -12,12 +12,11 @@ package cloud_test
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"hanzo.ai/cloud/sdk/oidctest"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -52,7 +51,7 @@ func chainApp(t *testing.T, perIP, orgRPM int, scopes map[string]string) (*zip.A
 type chain struct {
 	app      *zip.App
 	asked    *atomic.Int64
-	key      *rsa.PrivateKey
+	key      *mldsa65.PrivateKey
 	boundary *cloud.Boundary
 }
 
@@ -60,11 +59,11 @@ type chain struct {
 // surface ScopeRateLimit exempts and a live transcript's push address.
 func chainOf(t *testing.T, perIP, orgRPM int, keys http.Handler) chain {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("rsa: %v", err)
 	}
-	v := cloud.BoundaryOf(&cloud.Config{IAMIssuer: testIssuer, Discovery: testIssuer + cloud.WellKnown, DiscoveryClient: oidctest.Client(testIssuer, jwksServer(t, &key.PublicKey).URL)})
+	v := cloud.BoundaryOf(&cloud.Config{IAMIssuer: testIssuer, Discovery: testIssuer + cloud.WellKnown, DiscoveryClient: oidctest.Client(testIssuer, jwksServer(t, key.Public().(*mldsa65.PublicKey)).URL)})
 	var asked atomic.Int64
 	iam := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked.Add(1)
@@ -75,7 +74,7 @@ func chainOf(t *testing.T, perIP, orgRPM int, keys http.Handler) chain {
 	v.FakeIAMKeys(iam.URL, iam.Client(), true)
 
 	pol := staticPol(t, edge.Policy{PerIPRPM: perIP, WindowSec: 60, OrgRPM: orgRPM})
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(host.EdgeRateLimit(pol, v.Glance))
 	app.Use(cloud.SanitizeIdentity(v))
 	app.Use(host.ScopeRateLimit(nil, pol))
@@ -285,14 +284,14 @@ func TestAMemberKeyPastItsRateCostsNoLookups(t *testing.T) {
 		_, _ = w.Write([]byte(`{"status":"ok","data":{"owner":"home","name":"bob","org":"acme","scope":"rate:minute:2","key":"` + row + `"}}`))
 	}))
 	t.Cleanup(srv.Close)
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("rsa: %v", err)
 	}
-	v := cloud.BoundaryOf(&cloud.Config{IAMIssuer: testIssuer, Discovery: testIssuer + cloud.WellKnown, DiscoveryClient: oidctest.Client(testIssuer, jwksServer(t, &key.PublicKey).URL)})
+	v := cloud.BoundaryOf(&cloud.Config{IAMIssuer: testIssuer, Discovery: testIssuer + cloud.WellKnown, DiscoveryClient: oidctest.Client(testIssuer, jwksServer(t, key.Public().(*mldsa65.PublicKey)).URL)})
 	v.FakeIAMKeys(srv.URL, srv.Client(), false)
 	pol := staticPol(t, edge.Policy{PerIPRPM: 3, WindowSec: 60})
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(host.EdgeRateLimit(pol, v.Glance))
 	app.Use(cloud.SanitizeIdentity(v))
 	app.Use(host.ScopeRateLimit(nil, pol))
@@ -588,12 +587,11 @@ func staticPol(t *testing.T, p edge.Policy) *edge.Store {
 const testIssuer = "https://test.iam"
 
 // jwksServer serves a single-key JWKS (kid=test-key) for pub.
-func jwksServer(t *testing.T, pub *rsa.PublicKey) *httptest.Server {
+func jwksServer(t *testing.T, pub *mldsa65.PublicKey) *httptest.Server {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{"keys": []map[string]any{{
-		"kty": "RSA", "kid": "test-key", "use": "sig", "alg": "RS256",
-		"n": base64.RawURLEncoding.EncodeToString(pub.N.Bytes()),
-		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(pub.E)).Bytes()),
+		"kty": "MLDSA", "kid": "test-key", "use": "sig", "alg": authz.AlgMLDSA65,
+		"x": base64.RawURLEncoding.EncodeToString(pub.Bytes()),
 	}}})
 	if err != nil {
 		t.Fatalf("marshal jwks: %v", err)
@@ -606,11 +604,11 @@ func jwksServer(t *testing.T, pub *rsa.PublicKey) *httptest.Server {
 }
 
 // signWith signs claims with key, stamping kid=test-key.
-func signWith(t *testing.T, key *rsa.PrivateKey, c idClaims) string {
+func signWith(t *testing.T, key *mldsa65.PrivateKey, c idClaims) string {
 	t.Helper()
 	// golang-jwt, the library IAM SIGNS with and hanzoai/authz verifies with. Minting
 	// with a different one certifies a reader nobody runs.
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, c.Claims)
+	tok := jwt.NewWithClaims(authz.SigningMethodMLDSA65, c.Claims)
 	tok.Header["kid"] = "test-key"
 	raw, err := tok.SignedString(key)
 	if err != nil {
@@ -655,7 +653,7 @@ func tokenClaims(aud, owner, email string, isAdmin bool, exp time.Time) idClaims
 }
 
 // e2eToken mints a real RS256 bearer for one person in one org.
-func e2eToken(t *testing.T, key *rsa.PrivateKey, owner, name string, orgs ...string) string {
+func e2eToken(t *testing.T, key *mldsa65.PrivateKey, owner, name string, orgs ...string) string {
 	t.Helper()
 	c := tokenClaims("hanzo-console", owner, name+"@"+owner+".io", false, time.Now().Add(time.Hour))
 	c.Name = name
@@ -697,7 +695,7 @@ func iamPolicyServer(t *testing.T, scopes map[string]string, dead map[string]str
 // carrying X-Test-Key arrives on that key, held to rate:minute:<X-Test-Rate>.
 func limiterProcess(t *testing.T, co *coord.Coord, gp *edge.Store) process {
 	t.Helper()
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(zip.H(func(c *zip.Ctx) error {
 		p := principal.Principal{Org: c.Header("X-Org-Id"), User: c.Header("X-User-Id")}
 		if k := c.Header("X-Test-Key"); k != "" {

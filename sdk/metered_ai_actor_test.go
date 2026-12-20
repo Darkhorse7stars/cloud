@@ -18,7 +18,7 @@ import (
 // serve.go installs it for the whole binary.
 func underRequest(t *testing.T, org, user string, fn func(ctx context.Context)) {
 	t.Helper()
-	app := zip.New(zip.Config{AppName: "actor-test"})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: "actor-test"})
 	app.Use(Bridge())
 	app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error {
 		fn(c.Context())

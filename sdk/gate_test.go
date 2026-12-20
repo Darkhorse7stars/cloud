@@ -85,7 +85,7 @@ func TestGuardRefusesBeforeTheHandler(t *testing.T) {
 		{"forged admin bits, no principal", cloud.Super, map[string]string{"X-User-IsAdmin": "true"}, false, http.StatusUnauthorized},
 	} {
 		ran := false
-		app := zip.New(zip.Config{})
+		app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 		app.Raw(http.MethodGet, "/probe", cloud.Guard(tc.scope, func(c *zip.Ctx) error {
 			ran = true
 			return c.JSON(http.StatusOK, map[string]any{"ok": true})
@@ -110,7 +110,7 @@ func TestGuardRefusesBeforeTheHandler(t *testing.T) {
 // AuthorityOf reads the three predicates off a request and nothing else, so the
 // HTTP transport and any other transport can reach the same verdict.
 func TestAuthorityOfReadsTheThreePredicates(t *testing.T) {
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	var got cloud.Authority
 	app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error {
 		got = cloud.AuthorityOf(c)
@@ -135,7 +135,7 @@ func TestAuthorityOfReadsTheThreePredicates(t *testing.T) {
 // org-admin bit there, so a typed op that pairs principal.Acting with this cannot
 // hand an admin of one org another org's authority. A SuperAdmin keeps Super.
 func TestAuthorityInIsTheActingOrgsOnly(t *testing.T) {
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(cloud.Bridge())
 	var own, other cloud.Authority
 	app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error {

@@ -29,7 +29,7 @@ import (
 	sdkzt "github.com/hanzozt/sdk-golang/zt"
 	"golang.org/x/oauth2"
 
-	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/iam"
 )
 
@@ -251,7 +251,8 @@ func Context() (sdkzt.Context, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the system roots: %w", err)
 	}
-	ztx, err := Open(cloud.ZTBase(), src, roots)
+	base := strings.TrimRight(env.Or("ZT_CONTROLLER_URL", "https://zt-api.hanzo.ai"), "/")
+	ztx, err := Open(base, src, roots)
 	if err != nil {
 		return nil, err
 	}

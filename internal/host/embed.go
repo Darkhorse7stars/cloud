@@ -20,6 +20,7 @@ import (
 	cloud "hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/coord"
+	"hanzo.ai/cloud/sdk/edge"
 	"hanzo.ai/cloud/sdk/network"
 	"hanzo.ai/cloud/sdk/role"
 )
@@ -132,11 +133,15 @@ func MountEmbedded(plugins []cloud.Plugin, opts EmbeddedOptions) (*EmbeddedHandl
 		return nil, err
 	}
 
+	readBuf := cfg.ReadBufferSize
+	if readBuf <= 0 {
+		readBuf = edge.ReadBufferSize()
+	}
 	name := procName(plugins)
 	routesApp := zip.New(zip.Config{
 		AppName:        name,
 		Logger:         logger,
-		ReadBufferSize: cfg.ReadBufferSize,
+		ReadBufferSize: readBuf,
 		BodyLimit:      cfg.BodyLimit,
 		MCP:            zip.MCPConfig{Disabled: true},
 		ErrorHandler:   cloud.ErrorHandler,
@@ -221,7 +226,7 @@ func MountEmbedded(plugins []cloud.Plugin, opts EmbeddedOptions) (*EmbeddedHandl
 	edgeApp := zip.New(zip.Config{
 		AppName:        name,
 		Logger:         logger,
-		ReadBufferSize: cfg.ReadBufferSize,
+		ReadBufferSize: readBuf,
 		BodyLimit:      cfg.BodyLimit,
 		MCP:            zip.MCPConfig{Source: cloud.CallerTools(source)},
 		ErrorHandler:   cloud.ErrorHandler,

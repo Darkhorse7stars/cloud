@@ -107,7 +107,7 @@ func newApp(t *testing.T, cfg *cloud.Config) (*zip.App, cloud.Deps) {
 	}
 	t.Cleanup(func() { _ = chain.Close() })
 	deps.Audit = chain
-	app := zip.New(zip.Config{Logger: luxlog.Default()})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.Default()})
 	app.Use(middleware.Recover())
 	app.Use(middleware.RequestID())
 	app.Use(kms.HeaderBoundary)

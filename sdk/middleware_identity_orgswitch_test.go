@@ -20,7 +20,7 @@ package cloud
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -75,14 +75,14 @@ func TestUnresolvableOrgRefuses_NoBrandSubstitute(t *testing.T) {
 
 // TestAnonymousRoutesAreUntouched: no credential ⇒ no gate, on a public route.
 func TestAnonymousRoutesAreUntouched(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	v := newIdentityValidator(testIssuer, jwks.URL, 0)
 
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(SanitizeIdentity(v))
 	app.Raw(http.MethodGet, "/health", func(c *zip.Ctx) error {
 		return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
@@ -124,16 +124,16 @@ func TestAnonymousRoutesAreUntouched(t *testing.T) {
 // survives for the documented Phase-1 data path, but it carries no validated user,
 // so principal.Org refuses it and nothing org-scoped is served.
 func TestAnonymousGrantsNoPrincipal(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	v := newIdentityValidator(testIssuer, jwks.URL, 0)
 
 	var gotUser string
 	var gotAdmin bool
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(SanitizeIdentity(v))
 	app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error {
 		gotUser, gotAdmin = c.User(), c.IsAdmin()
@@ -165,11 +165,11 @@ func TestAnonymousGrantsNoPrincipal(t *testing.T) {
 // The whitespace fold risk lives on the CLAIM side, where JSON preserves it, and is
 // covered by the trailWSOwner cases in middleware_identity_test.go.
 func TestMembershipMatchIsByteExact(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	v := newIdentityValidator(testIssuer, jwks.URL, 0)
 	tok := signWith(t, key, memberClaims("gotham", "gotham", "acme"))
 
@@ -191,16 +191,16 @@ func TestMembershipMatchIsByteExact(t *testing.T) {
 // effective as DISTINCT facts. BillingOrg decides who pays from both together, so
 // collapsing them would silently remove the masquerade carve-out.
 func TestHomeOrgHeaderSurvivesSwitch(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	v := newIdentityValidator(testIssuer, jwks.URL, 0)
 	tok := signWith(t, key, memberClaims("hanzo", "hanzo", "acme"))
 
 	var gotOwner, gotOrg string
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(SanitizeIdentity(v))
 	app.Raw(http.MethodGet, "/anchor", func(c *zip.Ctx) error {
 		gotOwner, gotOrg = c.Header("X-User-Owner"), c.Org()

@@ -20,7 +20,7 @@ package host
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"hanzo.ai/cloud/sdk/oidctest"
 	"net/http"
 	"net/http/httptest"
@@ -43,16 +43,16 @@ import (
 // debit drains — read through identity, the SAME function BillingGate calls.
 func walletProbe(t *testing.T, claims idClaims, selected string) (billOrg, billUser, dataOrg string, ok bool) {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("rsa key: %v", err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	v := cloud.BoundaryOf(&cloud.Config{IAMIssuer: testIssuer, Discovery: oidctest.Discovery(testIssuer), DiscoveryClient: oidctest.Client(testIssuer, jwks.URL)})
 	tok := signWith(t, key, claims)
 
 	done := make(chan struct{})
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(cloud.SanitizeIdentity(v))
 	app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error {
 		in := identity(c, c.Path())

@@ -2,7 +2,7 @@ package cloud
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -22,13 +22,13 @@ import (
 //   - normal org user/admin tokens (`scope: "openid profile email"` or `""`) and
 //     unrestricted machine tokens (`scope: ""`) remain admitted (200 OK).
 func TestScopedMachineJWTEnforcesIAMGrant(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("rsa: %v", err)
 	}
-	v := newIdentityValidator(testIssuer, jwksServer(t, &key.PublicKey).URL, 0)
+	v := newIdentityValidator(testIssuer, jwksServer(t, key.Public().(*mldsa65.PublicKey)).URL, 0)
 
-	app := zip.New(zip.Config{DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, DisableStartupMessage: true})
 	app.Use(SanitizeIdentity(v))
 	ok := func(c *zip.Ctx) error {
 		org, _ := principal.Org(c)

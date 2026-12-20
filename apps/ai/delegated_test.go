@@ -37,6 +37,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/golang-jwt/jwt/v5"
 	aimod "hanzo.ai/ai"
 	aiobject "hanzo.ai/ai/object"
@@ -52,6 +53,22 @@ import (
 )
 
 const delegatedIssuer = "https://test.iam"
+
+func mldsaKey(t *testing.T) (*mldsa65.PublicKey, *mldsa65.PrivateKey) {
+	t.Helper()
+	pub, priv, err := mldsa65.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pub, priv
+}
+
+func mldsaJWKSet(kid string, pub *mldsa65.PublicKey) map[string]any {
+	return map[string]any{"keys": []map[string]any{{
+		"kty": "MLDSA", "kid": kid, "use": "sig", "alg": authz.AlgMLDSA65,
+		"x": base64.RawURLEncoding.EncodeToString(pub.Bytes()),
+	}}}
+}
 
 func rsaKey(t *testing.T) *rsa.PrivateKey {
 	t.Helper()
@@ -114,7 +131,8 @@ func (u *upstream) serve(t *testing.T) string {
 }
 
 func TestADelegatedTokenIsServedByTheRealModelAPI(t *testing.T) {
-	public, delegation := rsaKey(t), rsaKey(t)
+	public := rsaKey(t)
+	delegationPub, delegation := mldsaKey(t)
 	aiobject.ResetAuthReady()
 	t.Cleanup(aiobject.ResetAuthReady)
 	t.Cleanup(func() { aiobject.SetConfinedVerifier(nil) })
@@ -147,7 +165,7 @@ func TestADelegatedTokenIsServedByTheRealModelAPI(t *testing.T) {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(jwkSet("cert-delegation", &delegation.PublicKey))
+			_ = json.NewEncoder(w).Encode(mldsaJWKSet("cert-delegation", delegationPub))
 		case "/v1/iam/oauth/introspect":
 			_, _ = w.Write([]byte(`{"active":true}`))
 		default:
@@ -218,7 +236,7 @@ func TestADelegatedTokenIsServedByTheRealModelAPI(t *testing.T) {
 			Scope: "ai:inference", Owner: org, Organization: org, Name: name, PreferredUsername: name,
 			TokenType: "access-token", Orgs: []authz.Membership{{Org: org, Role: authz.Member}},
 		}
-		tok := jwt.NewWithClaims(jwt.SigningMethodRS256, struct {
+		tok := jwt.NewWithClaims(authz.SigningMethodMLDSA65, struct {
 			authz.Claims
 			Act map[string]string `json:"act"`
 		}{claims, map[string]string{"sub": "admin/hanzo-cloud", "owner": "admin", "name": "hanzo-cloud"}})

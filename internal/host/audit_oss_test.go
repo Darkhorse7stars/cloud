@@ -158,7 +158,7 @@ func TestExposeAuditPlane_RoundTripsAppendAndQuery(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = rec.Close() })
 
-	planeApp := zip.New(zip.Config{AppName: auditApp, DisableStartupMessage: true})
+	planeApp := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: auditApp, DisableStartupMessage: true})
 	exposeAuditPlane(planeApp, rec)
 
 	in := adminpeer.PlaneRecord(audit.Record{

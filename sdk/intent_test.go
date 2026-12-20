@@ -3,7 +3,7 @@ package cloud
 import (
 	"context"
 	"crypto/rand"
-	"crypto/rsa"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"io"
 	"maps"
 	"net/http"
@@ -76,7 +76,7 @@ func TestOnlyAGovernedChangeIsAsked(t *testing.T) {
 func TestTheRuleCoversTheGraph(t *testing.T) {
 	t.Setenv(attest.KeyEnv, goodKey)
 	ran := 0
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(Bridge())
 	app.Authorize(Rule(nil, nil))
 	// a confined subsystem's surface, exactly as UseAll hands it out
@@ -135,7 +135,7 @@ func TestTheRuleCoversTheGraph(t *testing.T) {
 // cookie and its request looks like the console's own. That request carries
 // `same-site`, NOT `same-origin`, which is exactly where this refuses.
 func TestTheBrowserSaysWhereAChangeCameFrom(t *testing.T) {
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Raw(http.MethodPost, "/v1/crm/companies", func(c *zip.Ctx) error {
 		if err := Intended(c); err != nil {
 			return err
@@ -209,15 +209,15 @@ func TestTheBrowserSaysWhereAChangeCameFrom(t *testing.T) {
 // so there is no ambient authority to forge — while a live session cookie on the
 // same sibling-subdomain path is still refused 403.
 func TestNonSessionCookiesCarryNoAuthority(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	v := newIdentityValidator(testIssuer, jwksServer(t, &key.PublicKey).URL, 0)
+	v := newIdentityValidator(testIssuer, jwksServer(t, key.Public().(*mldsa65.PublicKey)).URL, 0)
 	live := signWith(t, key, tokenClaims("hanzo-console", "hanzo", "ada@hanzo.ai", false, time.Now().Add(time.Hour)))
 	expired := signWith(t, key, tokenClaims("hanzo-console", "hanzo", "ada@hanzo.ai", false, time.Now().Add(-time.Hour)))
 
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(SanitizeIdentity(v))
 	app.Raw(http.MethodPost, "/v1/billing/paypal/order", func(c *zip.Ctx) error {
 		if err := Intended(c); err != nil {

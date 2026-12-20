@@ -46,7 +46,7 @@ func iamPolicyServer(t *testing.T, scopes map[string]string, dead map[string]str
 // A key's own rate binds besides the org's rules, in a bucket of its own: the
 // limited key is refused past its rate while a sibling key keeps going.
 func TestAKeysRateBindsAndASiblingKeepsGoing(t *testing.T) {
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(zip.H(func(c *zip.Ctx) error {
 		key := c.Header("X-Test-Key")
 		var g cloud.Grant

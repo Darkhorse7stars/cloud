@@ -10,8 +10,8 @@ package cloud
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/json"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -59,15 +59,15 @@ func iamOrgServer(t *testing.T, legacy bool, asked *atomic.Int32) *httptest.Serv
 
 func keyOrgApp(t *testing.T, legacy bool, asked *atomic.Int32) *zip.App {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("rsa: %v", err)
 	}
-	v := newIdentityValidator(testIssuer, jwksServer(t, &key.PublicKey).URL, 0)
+	v := newIdentityValidator(testIssuer, jwksServer(t, key.Public().(*mldsa65.PublicKey)).URL, 0)
 	iam := iamOrgServer(t, legacy, asked)
 	v.keys = &iamKeys{base: iam.URL, auth: "Basic test", http: iam.Client(),
 		cache: NewCache[keyID, keyAnswer](time.Minute), refused: NewCache[keyID, keyAnswer](time.Minute)}
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(SanitizeIdentity(v))
 	app.Raw(http.MethodGet, "/v1/billing/balance", func(c *zip.Ctx) error {
 		return c.JSON(http.StatusOK, map[string]string{

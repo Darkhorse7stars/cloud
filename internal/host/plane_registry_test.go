@@ -64,7 +64,7 @@ func liveOps(t *testing.T, name string, use cloud.UseFunc, root func(*zip.App, c
 	}
 	t.Cleanup(done)
 	deps := host.SpecDeps(cfg)
-	app := zip.New(zip.Config{Logger: luxlog.Default(), DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.Default(), DisableStartupMessage: true})
 	if err := cloud.UseAll(app, []cloud.Plugin{{
 		Name: name, Price: cloud.Free, Use: use, Root: root,
 	}}, cfg, deps); err != nil {

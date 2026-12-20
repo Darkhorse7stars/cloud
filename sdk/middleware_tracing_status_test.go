@@ -45,7 +45,7 @@ func TestSpanRecordsTheStatusTheCallerGot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			sr := newRecordingTracer(t)
 
-			app := zip.New(zip.Config{ErrorHandler: ErrorHandler})
+			app := zip.New(zip.Config{ReadBufferSize: 16 << 10, ErrorHandler: ErrorHandler})
 			app.Use(TracingMiddleware())
 			app.Raw(http.MethodPatch, "/v1/agent/sessions/:id", func(c *zip.Ctx) error { return tc.err })
 
@@ -83,7 +83,7 @@ func TestSpanRecordsTheStatusTheCallerGot(t *testing.T) {
 func TestSpanStillRecordsAWrittenStatus(t *testing.T) {
 	sr := newRecordingTracer(t)
 
-	app := zip.New(zip.Config{ErrorHandler: ErrorHandler})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, ErrorHandler: ErrorHandler})
 	app.Use(TracingMiddleware())
 	app.Raw(http.MethodGet, "/v1/models", func(c *zip.Ctx) error {
 		return c.JSON(http.StatusCreated, map[string]string{"ok": "yes"})
@@ -126,7 +126,7 @@ func TestSpanErrorMeansServerFailure(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sr := newRecordingTracer(t)
-			app := zip.New(zip.Config{ErrorHandler: ErrorHandler})
+			app := zip.New(zip.Config{ReadBufferSize: 16 << 10, ErrorHandler: ErrorHandler})
 			app.Use(TracingMiddleware())
 			app.Raw(http.MethodGet, "/v1/agent/sessions/:id", tc.handler)
 			if _, err := app.Test(httptest.NewRequest("GET", "/v1/agent/sessions/sess_x", nil), zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true}); err != nil {

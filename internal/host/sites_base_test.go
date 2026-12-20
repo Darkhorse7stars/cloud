@@ -45,7 +45,7 @@ func TestPlaneBaseHostProxiesSiteBaseAndOverwritesSpoofedOrgHeader(t *testing.T)
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 
-	app := zip.New(zip.Config{DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, DisableStartupMessage: true})
 	h := planeBaseHost()
 	app.Raw(zip.MethodAll, "/*", func(c *zip.Ctx) error {
 		return h("sheroes", c)
@@ -73,7 +73,7 @@ func TestPlaneBaseHostProxiesSiteBaseAndOverwritesSpoofedOrgHeader(t *testing.T)
 }
 
 func TestSanitizeIdentityStripsSpoofedSiteOrgHeader(t *testing.T) {
-	app := zip.New(zip.Config{DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, DisableStartupMessage: true})
 	app.Use(cloud.SanitizeIdentity(nil))
 	var seen string
 	app.Raw(http.MethodGet, "/v1/base/api/collections", func(c *zip.Ctx) error {

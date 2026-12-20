@@ -37,7 +37,7 @@ func newAuditApp(t *testing.T) (*zip.App, *audit.Recorder) {
 	}
 	t.Cleanup(func() { _ = rec.Close() })
 
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(AuditTrail(rec))
 
 	// Mutating route — must be audited.
@@ -314,7 +314,7 @@ func TestAudit_ScrubsCredentialInPath(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(func() { _ = rec.Close() })
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(AuditTrail(rec))
 	app.Raw(http.MethodDelete, "/v1/kms/secrets/*", func(c *zip.Ctx) error {
 		return c.JSON(http.StatusOK, map[string]string{"ok": "true"})
@@ -363,7 +363,7 @@ func TestAudit_ScrubsSecretInUserAgent(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(func() { _ = rec.Close() })
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(AuditTrail(rec))
 	app.Raw(http.MethodPost, "/v1/kms/secrets", func(c *zip.Ctx) error { return c.JSON(http.StatusOK, map[string]string{"ok": "1"}) })
 
@@ -494,7 +494,7 @@ func TestAudit_HealthSuffixCannotEvadeAudit(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(func() { _ = rec.Close() })
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(AuditTrail(rec))
 	app.Raw(http.MethodPost, "/v1/admin/orgs/*", func(c *zip.Ctx) error { return c.JSON(http.StatusOK, map[string]string{"ok": "1"}) })
 	app.Raw(http.MethodGet, "/v1/kms/health", func(c *zip.Ctx) error { return c.JSON(http.StatusOK, map[string]string{"status": "ok"}) })
@@ -529,7 +529,7 @@ func TestAudit_AnonRequestNotAttributedToForgedOrg(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(func() { _ = rec.Close() })
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(SanitizeIdentity(nil)) // trust boundary
 	app.Use(AuditTrail(rec))
 	app.Raw(http.MethodPost, "/v1/kms/secrets", func(c *zip.Ctx) error { return c.JSON(http.StatusOK, map[string]string{"ok": "1"}) })
@@ -568,7 +568,7 @@ func TestAudit_AnonRequestNotAttributedToForgedOrg(t *testing.T) {
 // pass-through (an unconfigured deployment is never blocked), exactly like
 // BillingGate's nil-client behavior.
 func TestAudit_NoopWhenUnconfigured(t *testing.T) {
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(AuditTrail(nil))
 	var ran bool
 	app.Raw(http.MethodPost, "/v1/kms/secrets", func(c *zip.Ctx) error {
@@ -594,7 +594,7 @@ func TestAudit_FailsClosedOnWriteError(t *testing.T) {
 	// Close the underlying store so every subsequent Append fails.
 	_ = rec.Close()
 
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(AuditTrail(rec))
 	var ran bool
 	app.Raw(http.MethodPost, "/v1/kms/secrets", func(c *zip.Ctx) error {
@@ -623,7 +623,7 @@ func TestAudit_ChangeIsRecordedBeforeItRuns(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(func() { _ = rec.Close() })
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(AuditTrail(rec))
 	var before []audit.Record
 	app.Raw(http.MethodPatch, "/v1/agent/targets/:id", func(c *zip.Ctx) error {
@@ -653,7 +653,7 @@ func TestAudit_ABegunChangeKeepsItsAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(AuditTrail(rec))
 	app.Raw(http.MethodPost, "/v1/kms/secrets", func(c *zip.Ctx) error {
 		_ = rec.Close() // the trail goes away while the change runs

@@ -137,7 +137,7 @@ func TestSolarCloudDurableContractEndToEnd(t *testing.T) {
 	)
 	mountAll := func() {
 		t.Helper()
-		app = zip.New(zip.Config{Logger: luxlog.New("solar-e2e"), DisableStartupMessage: true})
+		app = zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.New("solar-e2e"), DisableStartupMessage: true})
 		app.Use(cloud.Bridge())
 		if err := auto.Use(app, cloud.Deps{MasterKey: []byte("solar-contract-test-signing-key!")}); err != nil {
 			t.Fatalf("auto.Use: %v", err)

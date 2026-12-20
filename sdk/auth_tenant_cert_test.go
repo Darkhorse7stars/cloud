@@ -2,16 +2,16 @@ package cloud
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
-	"math/big"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/sdk/brand"
 )
 
@@ -19,25 +19,24 @@ import (
 // platform's issuers and JWKS and nothing an organization publishes. Four pairings of issuer, kid
 // and key, through the real middleware.
 func TestATokenSignedByATenantCertIsRefusedAtTheBoundary(t *testing.T) {
-	platform, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, platform, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tenant, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, tenant, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// The platform's JWKS: its own certs only. The tenant's key is in the org's
 	// JWKS, a document this boundary never reads.
-	jwk := func(kid string, pub *rsa.PublicKey) map[string]any {
+	jwk := func(kid string, pub *mldsa65.PublicKey) map[string]any {
 		return map[string]any{
-			"kty": "RSA", "kid": kid, "use": "sig", "alg": "RS256",
-			"n": base64.RawURLEncoding.EncodeToString(pub.N.Bytes()),
-			"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(pub.E)).Bytes()),
+			"kty": "MLDSA", "kid": kid, "use": "sig", "alg": authz.AlgMLDSA65,
+			"x": base64.RawURLEncoding.EncodeToString(pub.Bytes()),
 		}
 	}
-	body, _ := json.Marshal(map[string]any{"keys": []map[string]any{jwk("cert-hanzo", &platform.PublicKey)}})
+	body, _ := json.Marshal(map[string]any{"keys": []map[string]any{jwk("cert-hanzo", platform.Public().(*mldsa65.PublicKey))}})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
 	defer srv.Close()
 
@@ -45,11 +44,11 @@ func TestATokenSignedByATenantCertIsRefusedAtTheBoundary(t *testing.T) {
 	app, got := newIdentityApp(t, v)
 
 	const tenantIssuer = "https://test.iam/acme"
-	sign := func(key *rsa.PrivateKey, kid, issuer string) string {
+	sign := func(key *mldsa65.PrivateKey, kid, issuer string) string {
 		t.Helper()
 		c := tokenClaims("acme-portal", "acme", "dave@acme.io", false, time.Now().Add(time.Hour))
 		c.Issuer = issuer
-		tok := jwt.NewWithClaims(jwt.SigningMethodRS256, c.Claims)
+		tok := jwt.NewWithClaims(authz.SigningMethodMLDSA65, c.Claims)
 		tok.Header["kid"] = kid
 		raw, err := tok.SignedString(key)
 		if err != nil {
@@ -87,30 +86,29 @@ func TestATokenSignedByATenantCertIsRefusedAtTheBoundary(t *testing.T) {
 // While the platform issuer moves the boundary trusts both platform issuers, each exactly, and
 // still no organization's: https://hanzo.ai/<org> is refused whoever signed it.
 func TestBothPlatformIssuersAuthenticateAndATenantIssuerDoesNot(t *testing.T) {
-	platform, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, platform, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tenant, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, tenant, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub := &platform.PublicKey
+	pub := platform.Public().(*mldsa65.PublicKey)
 	body, _ := json.Marshal(map[string]any{"keys": []map[string]any{{
-		"kty": "RSA", "kid": "cert-hanzo", "use": "sig", "alg": "RS256",
-		"n": base64.RawURLEncoding.EncodeToString(pub.N.Bytes()),
-		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(pub.E)).Bytes()),
+		"kty": "MLDSA", "kid": "cert-hanzo", "use": "sig", "alg": authz.AlgMLDSA65,
+		"x": base64.RawURLEncoding.EncodeToString(pub.Bytes()),
 	}}})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
 	defer srv.Close()
 	v := newIdentityValidator("https://hanzo.ai", srv.URL, 0)
 	app, got := newIdentityApp(t, v)
 
-	sign := func(key *rsa.PrivateKey, kid, issuer string) string {
+	sign := func(key *mldsa65.PrivateKey, kid, issuer string) string {
 		t.Helper()
 		c := tokenClaims("hanzo-cloud", "acme", "dave@acme.io", false, time.Now().Add(time.Hour))
 		c.Issuer = issuer
-		tok := jwt.NewWithClaims(jwt.SigningMethodRS256, c.Claims)
+		tok := jwt.NewWithClaims(authz.SigningMethodMLDSA65, c.Claims)
 		tok.Header["kid"] = kid
 		raw, err := tok.SignedString(key)
 		if err != nil {

@@ -37,7 +37,7 @@ type fakeCommerce struct {
 // charge so the gate engages (DefaultPrice is tested separately).
 func newGateApp(t *testing.T, m *meter.Client, handlerRan *atomic.Bool) *zip.App {
 	t.Helper()
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(BillingGate(m, func(method, path string) int64 { return 5 }))
 	app.Raw(http.MethodPost, "/v1/agent/run", func(c *zip.Ctx) error {
 		handlerRan.Store(true)
@@ -187,7 +187,7 @@ func waitFor(cond func() bool, d time.Duration) bool {
 func billingProbe(t *testing.T, headers map[string]string) (billingOrg, billingUser, dataOrg string) {
 	t.Helper()
 	done := make(chan struct{})
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(zip.H(func(c *zip.Ctx) error {
 		in := identity(c, c.Path())
 		billingOrg, billingUser = in.Org, in.User

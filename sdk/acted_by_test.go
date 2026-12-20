@@ -7,7 +7,7 @@ package cloud
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -25,9 +25,9 @@ type impClaims struct {
 	Imp bool              `json:"imp,omitempty"`
 }
 
-func signImp(t *testing.T, key *rsa.PrivateKey, c impClaims) string {
+func signImp(t *testing.T, key *mldsa65.PrivateKey, c impClaims) string {
 	t.Helper()
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, c)
+	tok := jwt.NewWithClaims(authz.SigningMethodMLDSA65, c)
 	tok.Header["kid"] = "test-key"
 	raw, err := tok.SignedString(key)
 	if err != nil {
@@ -37,11 +37,11 @@ func signImp(t *testing.T, key *rsa.PrivateKey, c impClaims) string {
 }
 
 func TestTheBoundaryNamesTheOperatorOfAnImpersonation(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	v := newIdentityValidator(testIssuer, jwksServer(t, &key.PublicKey).URL, 0)
+	v := newIdentityValidator(testIssuer, jwksServer(t, key.Public().(*mldsa65.PublicKey)).URL, 0)
 	ada := tokenClaims("hanzo-console", "acme", "ada@acme.test", false, time.Now().Add(time.Hour))
 	ada.TokenType, ada.PreferredUsername = "access-token", "ada"
 
@@ -69,7 +69,7 @@ func TestTheBoundaryNamesTheOperatorOfAnImpersonation(t *testing.T) {
 		{"no credential, no operator", "", "u-mallory", "", ""},
 	} {
 		var user, by string
-		app := zip.New(zip.Config{})
+		app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 		app.Use(SanitizeIdentity(v))
 		app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error {
 			user, by = c.User(), c.Header(zip.HeaderActedBy)

@@ -7,10 +7,9 @@ package host
 // ORG admin can never escalate to the SuperAdmin authority or another org.
 
 import (
-	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
-	"math/big"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -23,12 +22,11 @@ import (
 const testIssuer = "https://test.iam"
 
 // jwksServer serves a single-key JWKS (kid=test-key) for pub.
-func jwksServer(t *testing.T, pub *rsa.PublicKey) *httptest.Server {
+func jwksServer(t *testing.T, pub *mldsa65.PublicKey) *httptest.Server {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{"keys": []map[string]any{{
-		"kty": "RSA", "kid": "test-key", "use": "sig", "alg": "RS256",
-		"n": base64.RawURLEncoding.EncodeToString(pub.N.Bytes()),
-		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(pub.E)).Bytes()),
+		"kty": "MLDSA", "kid": "test-key", "use": "sig", "alg": authz.AlgMLDSA65,
+		"x": base64.RawURLEncoding.EncodeToString(pub.Bytes()),
 	}}})
 	if err != nil {
 		t.Fatalf("marshal jwks: %v", err)
@@ -41,11 +39,11 @@ func jwksServer(t *testing.T, pub *rsa.PublicKey) *httptest.Server {
 }
 
 // signWith signs claims with key, stamping kid=test-key.
-func signWith(t *testing.T, key *rsa.PrivateKey, c idClaims) string {
+func signWith(t *testing.T, key *mldsa65.PrivateKey, c idClaims) string {
 	t.Helper()
 	// golang-jwt, the library IAM SIGNS with and hanzoai/authz verifies with. Minting
 	// with a different one certifies a reader nobody runs.
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, c.Claims)
+	tok := jwt.NewWithClaims(authz.SigningMethodMLDSA65, c.Claims)
 	tok.Header["kid"] = "test-key"
 	raw, err := tok.SignedString(key)
 	if err != nil {

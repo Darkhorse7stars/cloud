@@ -39,7 +39,7 @@ type process struct {
 // carrying X-Test-Key arrives on that key, held to rate:minute:<X-Test-Rate>.
 func limiterProcess(t *testing.T, co *coord.Coord, gp *edge.Store) process {
 	t.Helper()
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(zip.H(func(c *zip.Ctx) error {
 		p := principal.Principal{Org: c.Header("X-Org-Id"), User: c.Header("X-User-Id")}
 		if k := c.Header("X-Test-Key"); k != "" {

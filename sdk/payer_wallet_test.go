@@ -31,7 +31,7 @@ import (
 // Detach, for one identical request.
 func wallets(t *testing.T, org, user, claim string) (direct, detached Payer) {
 	t.Helper()
-	app := zip.New(zip.Config{Logger: luxlog.New("test"), DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.New("test"), DisableStartupMessage: true})
 	app.Use(Bridge())
 	app.Raw(http.MethodPost, "/probe", func(c *zip.Ctx) error {
 		direct = PayerOf(c.Context())
@@ -99,7 +99,7 @@ func TestDetachIgnoresACrossOrgClaim(t *testing.T) {
 // the stated caller crosses. It carries the claim, so the process that bills it
 // (principal.PayerFrom) reaches the wallet the request named, not the legacy one.
 func TestDetachStatesTheClaimForThePlane(t *testing.T) {
-	app := zip.New(zip.Config{Logger: luxlog.New("test"), DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.New("test"), DisableStartupMessage: true})
 	app.Use(Bridge())
 	var stated zip.Caller
 	app.Raw(http.MethodPost, "/probe", func(c *zip.Ctx) error {

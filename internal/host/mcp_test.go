@@ -63,7 +63,7 @@ func subsystem(t *testing.T) (edge, plane string) {
 	cloud.ResetPlane()
 	t.Cleanup(cloud.ResetPlane)
 
-	app := zip.New(zip.Config{AppName: "websearch", DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: "websearch", DisableStartupMessage: true})
 	cloud.Identify(app, &cloud.Config{})
 	app.Post("/v1/websearch/probe", func(ctx context.Context, _ *struct{}) (*seen, error) {
 		org, ok := principal.OrgFrom(ctx)

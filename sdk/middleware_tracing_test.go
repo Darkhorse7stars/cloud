@@ -67,7 +67,7 @@ func findSpan(spans []sdktrace.ReadOnlySpan, name string) sdktrace.ReadOnlySpan 
 func TestTracingMiddleware_EmitsServerSpan(t *testing.T) {
 	sr := newRecordingTracer(t)
 
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(TracingMiddleware())
 	app.Raw(http.MethodGet, "/v1/models", func(c *zip.Ctx) error {
 		return c.JSON(200, map[string]string{"ok": "yes"})
@@ -113,7 +113,7 @@ func TestTracingMiddleware_EmitsServerSpan(t *testing.T) {
 func TestTracingMiddleware_PropagatesContext(t *testing.T) {
 	sr := newRecordingTracer(t)
 
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(TracingMiddleware())
 	app.Raw(http.MethodPost, "/v1/agent/run", func(c *zip.Ctx) error {
 		// Downstream span opened off c.Context() — exactly how clients/agents and
@@ -151,7 +151,7 @@ func TestTracingMiddleware_PropagatesContext(t *testing.T) {
 func TestTracingMiddleware_ErrorStatus(t *testing.T) {
 	sr := newRecordingTracer(t)
 
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(TracingMiddleware())
 	app.Raw(http.MethodGet, "/v1/boom", func(c *zip.Ctx) error {
 		return zip.Errorf(500, "boom")
@@ -175,7 +175,7 @@ func TestTracingMiddleware_ErrorStatus(t *testing.T) {
 func TestTracingMiddleware_SkipsNoise(t *testing.T) {
 	sr := newRecordingTracer(t)
 
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(TracingMiddleware())
 	app.Raw(http.MethodGet, "/v1/agent/health", func(c *zip.Ctx) error { return c.JSON(200, "ok") })
 	app.Raw(http.MethodGet, "/healthz", func(c *zip.Ctx) error { return c.JSON(200, "ok") })
@@ -227,7 +227,7 @@ func TestTraceable(t *testing.T) {
 func TestTracingMiddleware_JoinsTheCallersTrace(t *testing.T) {
 	sr := newRecordingTracer(t)
 
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(TracingMiddleware())
 	app.Raw(http.MethodGet, "/v1/models", func(c *zip.Ctx) error { return c.JSON(200, map[string]string{"ok": "yes"}) })
 
@@ -286,7 +286,7 @@ func TestTracingMiddleware_RefusesAnUnusableCallerContext(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			sr := newRecordingTracer(t)
 
-			app := zip.New(zip.Config{})
+			app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 			app.Use(TracingMiddleware())
 			app.Raw(http.MethodGet, "/v1/models", func(c *zip.Ctx) error { return c.JSON(200, map[string]string{"ok": "yes"}) })
 
@@ -329,7 +329,7 @@ func TestTracingMiddleware_RecordsCFRay(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			sr := newRecordingTracer(t)
 
-			app := zip.New(zip.Config{})
+			app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 			app.Use(TracingMiddleware())
 			app.Raw(http.MethodPost, "/v1/chat/completions", func(c *zip.Ctx) error {
 				return c.JSON(200, map[string]string{"ok": "yes"})

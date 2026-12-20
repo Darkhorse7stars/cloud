@@ -19,7 +19,7 @@ func TestAudit_BeaconsDoNotWaitOnTheTrail(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = rec.Close() })
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(AuditTrail(rec))
 	for _, p := range []string{"/v1/event", "/v1/event/replay", "/v1/events"} {
 		app.Raw(http.MethodPost, p, func(c *zip.Ctx) error {

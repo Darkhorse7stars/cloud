@@ -260,6 +260,11 @@ type Boundary struct {
 	// (notably a ZAP socket, which replays its credential on every frame) is not
 	// signature-verified again per call. See identity_cache.go.
 	claims *identityCache
+	// verifyOpts are forwarded verbatim to edge.NewVerifier and authz.Verify.
+	// Empty enforces pure post-quantum MLDSA65 signing by default; callers that
+	// must accept legacy classical RSA/ECDSA tokens pass authz.WithLegacyClassicalCrypto
+	// explicitly via Config.AllowLegacyClassicalCrypto or NewTokenValidator options.
+	verifyOpts []authz.VerifyOption
 }
 
 // heldVerifier is a verifier and the JWKS URL it was built for.
@@ -274,7 +279,7 @@ type heldVerifier struct {
 // allowlist — the `aud` (a minting app's client_id) is IAM's to assign, not cloud's
 // to mirror, so a new first-party app needs zero cloud change. ttl<=0 uses the 15m
 // JWKS cache default.
-func newBoundary(urls []string, client *http.Client, ttl time.Duration) (*Boundary, error) {
+func newBoundary(urls []string, client *http.Client, ttl time.Duration, opts ...authz.VerifyOption) (*Boundary, error) {
 	b := &Boundary{
 		jwksTTL:    ttl,
 		held:       map[string]heldVerifier{},
@@ -282,6 +287,7 @@ func newBoundary(urls []string, client *http.Client, ttl time.Duration) (*Bounda
 		live:       &liveness{},
 		claims:     newIdentityCache(),
 		keys:       sharedKeys(), // ONE resolver+cache, shared with OrgForKey (analytics capture)
+		verifyOpts: slices.Clone(opts),
 	}
 	for _, u := range urls {
 		d, err := DiscoveryFor(u, client)
@@ -341,7 +347,7 @@ func (v *Boundary) verify(raw string) (*authz.Claims, error) {
 	v.vmu.Lock()
 	h, ok := v.held[iss]
 	if !ok || h.jwks != doc.JWKSURI {
-		h = heldVerifier{jwks: doc.JWKSURI, v: edge.NewVerifier(doc.JWKSURI, []string{iss}, nil, v.jwksTTL)}
+		h = heldVerifier{jwks: doc.JWKSURI, v: edge.NewVerifier(doc.JWKSURI, []string{iss}, nil, v.jwksTTL, v.verifyOpts...)}
 		v.held[iss] = h
 	}
 	v.vmu.Unlock()
@@ -908,7 +914,7 @@ func (v *Boundary) validateConfined(raw string) (*idClaims, error) {
 		}
 		return found
 	}
-	claims, err := authz.Verify(raw, keys, v.issuers)
+	claims, err := authz.Verify(raw, keys, v.issuers, v.verifyOpts...)
 	if err != nil {
 		if unreadable {
 			return nil, errDelegationKeys

@@ -69,7 +69,7 @@ func TestAnUnconfiguredOrgCarriesTheDefault(t *testing.T) {
 // the boundary resolved to nobody is the edge's to count, not this one's.
 func TestAValidatedCallerWithNoOrgMeetsTheDefault(t *testing.T) {
 	gp := staticPol(t, edge.Policy{OrgRPM: 10})
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(zip.H(func(c *zip.Ctx) error {
 		principal.Mint(c, principal.Principal{Subject: c.Header("X-Test-Subject")})
 		return c.Continue()
@@ -154,7 +154,7 @@ func TestACommerceRuleOnlyTightensTheCap(t *testing.T) {
 	}, nil)
 	fc := &capCommerce{}
 	m := mustClient(t, fc.server(t).URL)
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(ScopeRateLimit(m, staticPol(t, edge.Policy{OrgRPM: 10})))
 	app.Raw(http.MethodPost, "/v1/agent/run", func(c *zip.Ctx) error { return c.JSON(http.StatusOK, map[string]bool{"ok": true}) })
 	for i := range 10 {
@@ -172,7 +172,7 @@ func TestACommerceRuleOnlyTightensTheCap(t *testing.T) {
 // (X-Org-Id), the kind (X-Test-Kind) and the user (X-User-Id).
 func fleetApp(t *testing.T, gp *edge.Store) func(org, kind, user string) int {
 	t.Helper()
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(zip.H(func(c *zip.Ctx) error {
 		principal.Mint(c, principal.Principal{Org: c.Header("X-Org-Id"), User: c.Header("X-User-Id"),
 			Subject: strings.TrimPrefix(c.Header("X-User-Id"), "app:"), Kind: principal.Kind(c.Header("X-Test-Kind"))})
@@ -303,7 +303,7 @@ func TestAFleetOrgIsNamedVerbatim(t *testing.T) {
 //
 // MUTATION: key the floor on the org and dana's first transcription is a 429.
 func TestTheSignupOrgsFloorsArePerPerson(t *testing.T) {
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(zip.H(func(c *zip.Ctx) error {
 		principal.Mint(c, principal.Principal{Org: c.Header("X-Org-Id"), User: c.Header("X-User-Id"), Subject: c.Header("X-User-Id"), Kind: principal.Person})
 		return c.Continue()

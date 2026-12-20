@@ -2,7 +2,7 @@ package cloud
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"net/http"
 	"slices"
 	"testing"
@@ -16,11 +16,11 @@ import (
 // guards the misconfiguration path (an empty issuer set), which must fail closed,
 // not open.
 func TestValidate_FailSecureOnEmptyTrustSet(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	future := time.Now().Add(time.Hour)
 	tok := signWith(t, key, tokenClaims("hanzo-console", "acme", "", false, future))
 
@@ -51,11 +51,11 @@ func TestBrandIssuers(t *testing.T) {
 // TestNewBoundary_EveryBrandByItsOwnDiscovery proves one binary validates every brand's
 // tokens, each by the issuer its own discovery document names, and nothing else.
 func TestNewBoundary_EveryBrandByItsOwnDiscovery(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	var providers fakeProviders
 	for _, u := range brand.Discoveries() {
 		iss, err := issuerOf(u)

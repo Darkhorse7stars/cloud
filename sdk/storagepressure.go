@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -258,12 +257,10 @@ func CheckStoragePressurePath(path string) (PressureAssessment, error) {
 	if _, err := os.Stat(target); err != nil {
 		target = filepath.Dir(target)
 	}
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(target, &st); err != nil {
+	free, total, err := fsCapacity(target)
+	if err != nil {
 		return PressureAssessment{}, err
 	}
-	total := st.Blocks * uint64(st.Bsize)
-	free := st.Bavail * uint64(st.Bsize)
 
 	pathPressureMu.Lock()
 	defer pathPressureMu.Unlock()

@@ -106,7 +106,7 @@ func TestALiveSocketIsAPeer(t *testing.T) {
 	// zaphttp.Server.ListenAndServe does in prod, which is why reach() removes nothing.
 	_ = leftover(t, "ledger")
 
-	app := zip.New(zip.Config{AppName: "ledger"})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: "ledger"})
 	app.Post("/ledger/balance",
 		func(context.Context, *client.BalanceIn) (*client.Balance, error) {
 			return &client.Balance{Amount: client.Money{Decimal: "149533.00", Currency: "USD"}}, nil

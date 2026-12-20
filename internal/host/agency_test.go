@@ -48,7 +48,7 @@ func TestCredentialClass_ReadsTheCredentialNotTheClient(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var got string
-			app := zip.New(zip.Config{})
+			app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 			app.Use(boundary()) // the boundary; without it every caller is anonymous.
 			app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error {
 				got = credentialClass(c)
@@ -139,7 +139,7 @@ func TestCredentialClass_UsesTheBoundarysOwnResolution(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var class, fp string
-			app := zip.New(zip.Config{})
+			app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 			app.Use(boundary())
 			app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error {
 				class, fp = credentialClass(c), credentialOf(c)

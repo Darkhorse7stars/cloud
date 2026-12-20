@@ -2,7 +2,7 @@ package cloud
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"testing"
 	"time"
 )
@@ -16,11 +16,11 @@ import (
 // is no GrantKind its grant is empty: the whole <org>-ci principal.
 func TestRedAForgeTokenIsACredentialWhenTheCallerNamesTheForgeAsHost(t *testing.T) {
 	t.Setenv("CLOUD_DOMAIN", "")
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	v := newIdentityValidator(testIssuer, jwks.URL, 0)
 	for _, scope := range []string{"write:package", "write:admin write:repository", "all", "read:repository write:package"} {
 		c := tokenClaims("https://factory.hanzo.ai", "hanzo", "", false, time.Now().Add(time.Hour))

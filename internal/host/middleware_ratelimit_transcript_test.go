@@ -44,7 +44,7 @@ func transcriptApp(t *testing.T) *zip.App {
 	SetAdmitted(s.admitted)
 	t.Cleanup(func() { admittedOf = prev })
 
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(zip.Handler(newScopeRateLimiter(nil, nil).handler))
 	app.Raw(http.MethodPost, transcriptRoute, func(c *zip.Ctx) error {
 		s.mu.Lock()

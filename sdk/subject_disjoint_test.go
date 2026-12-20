@@ -13,8 +13,8 @@ package cloud
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
 	"fmt"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -34,7 +34,7 @@ var iamUsername = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
 // stamped and the principal it attested.
 func minted(t *testing.T, v *Boundary, bearerTok string) (string, principal.Principal) {
 	t.Helper()
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(SanitizeIdentity(v))
 	var user string
 	var p principal.Principal
@@ -60,13 +60,13 @@ func TestAKeyNamedAfterAColleaguesSubIsNotThem(t *testing.T) {
 		t.Fatalf("IAM refuses %q as a username; the attack needs it accepted", victim)
 	}
 
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The attacker's home key: IAM resolves it to hanzo/<victim's sub>.
 	v := keyValidator(t, "hanzo", victim)
-	nv := newIdentityValidator(testIssuer, jwksServer(t, &key.PublicKey).URL, 0)
+	nv := newIdentityValidator(testIssuer, jwksServer(t, key.Public().(*mldsa65.PublicKey)).URL, 0)
 	v.sources, v.issuers, v.held = nv.sources, nv.issuers, nv.held
 
 	tc := tokenClaims("hanzo-console", "hanzo", "victim@example.test", false, time.Now().Add(time.Hour))
@@ -89,13 +89,13 @@ func TestAKeyNamedAfterAColleaguesSubIsNotThem(t *testing.T) {
 }
 
 func TestAnApplicationNamedAfterAMemberIsNotThem(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// bob's key in acme, and the application acme's admin named "bob".
 	v := keyValidator(t, "acme", "bob")
-	nv := newIdentityValidator(testIssuer, jwksServer(t, &key.PublicKey).URL, 0)
+	nv := newIdentityValidator(testIssuer, jwksServer(t, key.Public().(*mldsa65.PublicKey)).URL, 0)
 	v.sources, v.issuers, v.held = nv.sources, nv.issuers, nv.held
 
 	appUser, appP := minted(t, v, appToken(t, key, "bob", "acme"))

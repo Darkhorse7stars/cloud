@@ -26,7 +26,7 @@ func TestTheGraphProjectionDoesNotShadowTheKnowledgeGraph(t *testing.T) {
 		ID string `json:"id"`
 	}
 
-	app := zip.New(zip.Config{AppName: "cloud", DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: "cloud", DisableStartupMessage: true})
 	// What apps/graph registers: GET and POST on exactly /v1/graph.
 	app.Get("/v1/graph", func(ctx context.Context, _ *assertion) (*node, error) {
 		return &node{ID: "the knowledge graph answered"}, nil

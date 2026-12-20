@@ -35,8 +35,8 @@ package cloud
 import (
 	"context"
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/json"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"io"
 	"net"
 	"net/http"
@@ -109,7 +109,9 @@ func e2eServer(t *testing.T, app *zip.App) string {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	go func() { _ = fasthttp.Serve(ln, app.Fiber().Handler()) }()
+	go func() {
+		_ = (&fasthttp.Server{Handler: app.Fiber().Handler(), ReadBufferSize: 16 << 10}).Serve(ln)
+	}()
 	t.Cleanup(func() { _ = ln.Close() })
 	return "http://" + ln.Addr().String()
 }
@@ -132,7 +134,7 @@ func e2eCall(t *testing.T, base, method, path, tok string) (int, []byte) {
 }
 
 // e2eToken mints a real RS256 bearer for one person in one org.
-func e2eToken(t *testing.T, key *rsa.PrivateKey, owner, name string, orgs ...string) string {
+func e2eToken(t *testing.T, key *mldsa65.PrivateKey, owner, name string, orgs ...string) string {
 	t.Helper()
 	c := tokenClaims("hanzo-console", owner, name+"@"+owner+".io", false, time.Now().Add(time.Hour))
 	c.Name = name
@@ -202,11 +204,11 @@ func TestMeterOverTheWire(t *testing.T) {
 }
 
 func resourceMeterOverTheWire(t *testing.T, p payer) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	led := e2eLedger(t)
 
 	const kind = "run"
@@ -226,7 +228,7 @@ func resourceMeterOverTheWire(t *testing.T, p payer) {
 	}
 
 	var served atomic.Int64
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(SanitizeIdentity(newIdentityValidator(testIssuer, jwks.URL, 0)))
 	// The canonical metered handler, verbatim in shape from apps/functions/invoke.go.
 	app.Raw(http.MethodPost, e2ePricedPath, func(c *zip.Ctx) error {
@@ -379,11 +381,11 @@ func TestTheAddressCarriesBothHalves(t *testing.T) {
 // metered call carries no org: it is refused, nothing is served, and neither the
 // platform's pool nor the person's old wallet moves.
 func TestASignupOrgStrangerSpendsNothing(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	led := e2eLedger(t)
 	person := payer{ledger: "hanzo", account: "hanzo/stranger"}
 	pool := payer{ledger: "hanzo", account: "hanzo"}
@@ -396,7 +398,7 @@ func TestASignupOrgStrangerSpendsNothing(t *testing.T) {
 	}, "e2e")
 
 	var served atomic.Int64
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(SanitizeIdentity(newIdentityValidator(testIssuer, jwks.URL, 0)))
 	app.Raw(http.MethodPost, e2ePricedPath, func(c *zip.Ctx) error {
 		project, validated := principal.ValidatedProject(c)

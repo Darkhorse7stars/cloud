@@ -17,7 +17,7 @@ package kms_test
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
+	"encoding/base64"
 	"encoding/json"
 	"hanzo.ai/cloud/sdk/oidctest"
 	"net/http"
@@ -26,10 +26,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
+	gjwt "github.com/golang-jwt/jwt/v5"
 	"hanzo.ai/cloud/internal/sqltest"
 	luxlog "lux.network/log"
 
-	gojose "github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"hanzo.ai/authz"
 	"hanzo.ai/cloud/apps/kms"
@@ -59,14 +60,14 @@ type machineClaims struct {
 	TokenType string `json:"tokenType"`
 }
 
-// e2eJWKS serves a single-key JWKS (kid=test-key) for pub — the endpoint the
-// identity validator fetches IAM signing keys from.
-func e2eJWKS(t *testing.T, pub *rsa.PublicKey) *httptest.Server {
+// e2eJWKS serves a single-key MLDSA65 JWKS (kid=test-key) for pub — the endpoint
+// the identity validator fetches IAM signing keys from.
+func e2eJWKS(t *testing.T, pub *mldsa65.PublicKey) *httptest.Server {
 	t.Helper()
-	set := gojose.JSONWebKeySet{Keys: []gojose.JSONWebKey{{
-		Key: pub, KeyID: "test-key", Algorithm: "RS256", Use: "sig",
-	}}}
-	body, err := json.Marshal(set)
+	body, err := json.Marshal(map[string]any{"keys": []map[string]any{{
+		"kty": "MLDSA", "kid": "test-key", "alg": authz.AlgMLDSA65, "use": "sig",
+		"x": base64.RawURLEncoding.EncodeToString(pub.Bytes()),
+	}}})
 	if err != nil {
 		t.Fatalf("marshal jwks: %v", err)
 	}
@@ -75,18 +76,30 @@ func e2eJWKS(t *testing.T, pub *rsa.PublicKey) *httptest.Server {
 	return srv
 }
 
+func signKMSMLDSA(t *testing.T, key *mldsa65.PrivateKey, claims any) string {
+	t.Helper()
+	rawJSON, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatalf("marshal claims: %v", err)
+	}
+	var m gjwt.MapClaims
+	if err := json.Unmarshal(rawJSON, &m); err != nil {
+		t.Fatalf("unmarshal claims: %v", err)
+	}
+	tok := gjwt.NewWithClaims(authz.SigningMethodMLDSA65, m)
+	tok.Header["kid"] = "test-key"
+	raw, err := tok.SignedString(key)
+	if err != nil {
+		t.Fatalf("sign mldsa65: %v", err)
+	}
+	return raw
+}
+
 // mintMachineToken signs a client_credentials-shaped token. owner + aud are passed
 // independently so negative cases (owner-mismatched aud, arbitrary aud) can be built.
-func mintMachineToken(t *testing.T, key *rsa.PrivateKey, owner, aud string, exp time.Time) string {
+func mintMachineToken(t *testing.T, key *mldsa65.PrivateKey, owner, aud string, exp time.Time) string {
 	t.Helper()
-	signer, err := gojose.NewSigner(
-		gojose.SigningKey{Algorithm: gojose.RS256, Key: key},
-		(&gojose.SignerOptions{}).WithType("JWT").WithHeader("kid", "test-key"),
-	)
-	if err != nil {
-		t.Fatalf("signer: %v", err)
-	}
-	raw, err := jwt.Signed(signer).Claims(machineClaims{
+	return signKMSMLDSA(t, key, machineClaims{
 		Issuer: e2eIssuer,
 		// The application principal id — non-empty so SanitizeIdentity sets
 		// X-User-Id, which principal.Validated (and thus the guard) requires.
@@ -99,11 +112,7 @@ func mintMachineToken(t *testing.T, key *rsa.PrivateKey, owner, aud string, exp 
 		Type:      authz.Program,
 		Azp:       owner + "-platform-kms",
 		TokenType: "access-token",
-	}).Serialize()
-	if err != nil {
-		t.Fatalf("serialize: %v", err)
-	}
-	return raw
+	})
 }
 
 func e2eCfg(t *testing.T, jwksURL string) *cloud.Config {
@@ -134,7 +143,7 @@ func newAppWithIdentity(t *testing.T, cfg *cloud.Config) (*zip.App, cloud.Deps) 
 	}
 	t.Cleanup(func() { _ = chain.Close() })
 	deps.Audit = chain
-	app := zip.New(zip.Config{Logger: luxlog.Default()})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.Default()})
 	app.Use(middleware.Recover())
 	app.Use(cloud.IdentityMiddleware(cfg))
 	if err := cloud.UseAll(app, mountSpecs(), cfg, deps); err != nil {
@@ -167,11 +176,11 @@ func getWithBearer(t *testing.T, app *zip.App, path, token string) *http.Respons
 // request for another tenant's secret, so there is nothing to forbid.
 func TestPaaSSyncMachineTokenEndToEnd(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		key, err := rsa.GenerateKey(rand.Reader, 2048)
+		_, key, err := mldsa65.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatalf("genkey: %v", err)
 		}
-		jwks := e2eJWKS(t, &key.PublicKey)
+		jwks := e2eJWKS(t, key.Public().(*mldsa65.PublicKey))
 		app, deps := newAppWithIdentity(t, e2eCfg(t, jwks.URL))
 
 		// Seal maxpower's platform secret at the exact coordinate the KMSSecret CR points

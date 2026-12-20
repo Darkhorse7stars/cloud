@@ -23,7 +23,7 @@ const relayedKey = "sk-live-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789xy"
 
 func renderErr(t *testing.T, err error) (int, string) {
 	t.Helper()
-	app := zip.New(zip.Config{ErrorHandler: ErrorHandler})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, ErrorHandler: ErrorHandler})
 	app.Raw(http.MethodGet, "/boom", func(c *zip.Ctx) error { return err })
 	resp, rerr := app.Test(httptest.NewRequest(http.MethodGet, "/boom", nil), zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
 	if rerr != nil {

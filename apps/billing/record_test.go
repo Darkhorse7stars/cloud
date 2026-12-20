@@ -11,18 +11,17 @@ package billing
 import (
 	"context"
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 	"hanzo.ai/cloud/sdk/oidctest"
 	"io"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/golang-jwt/jwt/v5"
 	"hanzo.ai/account"
 	"hanzo.ai/authz"
@@ -40,20 +39,19 @@ const recordIssuer = "https://record.test.iam"
 // issuer signs tokens the boundary under test will verify.
 type issuer struct {
 	t   *testing.T
-	key *rsa.PrivateKey
+	key *mldsa65.PrivateKey
 	url string
 }
 
 func newIssuer(t *testing.T) *issuer {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	pub, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
-		t.Fatalf("rsa: %v", err)
+		t.Fatalf("mldsa65: %v", err)
 	}
 	body, err := json.Marshal(map[string]any{"keys": []map[string]any{{
-		"kty": "RSA", "kid": "record-key", "use": "sig", "alg": "RS256",
-		"n": base64.RawURLEncoding.EncodeToString(key.PublicKey.N.Bytes()),
-		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.PublicKey.E)).Bytes()),
+		"kty": "MLDSA", "kid": "record-key", "use": "sig", "alg": authz.AlgMLDSA65,
+		"x": base64.RawURLEncoding.EncodeToString(pub.Bytes()),
 	}}})
 	if err != nil {
 		t.Fatalf("jwks: %v", err)
@@ -68,7 +66,7 @@ func (is *issuer) sign(c authz.Claims) string {
 	c.Issuer = recordIssuer
 	c.IssuedAt = jwt.NewNumericDate(time.Now())
 	c.ExpiresAt = jwt.NewNumericDate(time.Now().Add(time.Hour))
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, c)
+	tok := jwt.NewWithClaims(authz.SigningMethodMLDSA65, c)
 	tok.Header["kid"] = "record-key"
 	raw, err := tok.SignedString(is.key)
 	if err != nil {
@@ -144,7 +142,7 @@ func recordApp(t *testing.T, is *issuer) *zip.App {
 	if err != nil {
 		t.Fatalf("meter: %v", err)
 	}
-	app := zip.New(zip.Config{Logger: luxlog.New("test")})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.New("test")})
 	app.Use(cloud.IdentityMiddleware(&cloud.Config{IAMIssuer: recordIssuer, Discovery: oidctest.Discovery(recordIssuer), DiscoveryClient: oidctest.Client(recordIssuer, is.url)}))
 	app.Use(cloud.Bridge())
 	if err := Use(app, cloud.Deps{Metering: m}); err != nil {

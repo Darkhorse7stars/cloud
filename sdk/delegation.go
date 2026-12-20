@@ -29,9 +29,9 @@ import (
 	"sync"
 	"time"
 
-	jose "github.com/go-jose/go-jose/v4"
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/oauth2"
+	"hanzo.ai/authz/edge"
 	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/iam"
 )
@@ -320,19 +320,13 @@ func fetchDelegationKeys() (map[string][]crypto.PublicKey, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("delegation keys: status %d", resp.StatusCode)
 	}
-	var set jose.JSONWebKeySet
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&set); err != nil {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
 		return nil, err
 	}
-	out := make(map[string][]crypto.PublicKey, len(set.Keys))
-	for _, key := range set.Keys {
-		if key.KeyID == "" || (key.Use != "" && key.Use != "sig") || !key.Valid() || !key.IsPublic() {
-			continue
-		}
-		out[key.KeyID] = append(out[key.KeyID], key.Key)
-	}
-	if len(out) == 0 {
-		return nil, errors.New("delegation keys: IAM served no usable key")
+	out, err := edge.ParseJWKS(body)
+	if err != nil {
+		return nil, fmt.Errorf("delegation keys: %w", err)
 	}
 	return out, nil
 }

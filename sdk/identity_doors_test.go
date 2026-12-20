@@ -70,7 +70,7 @@ func forgeApp(t *testing.T, boundary bool) *forgeRig {
 
 	saw := &forged{}
 	const service = "forge"
-	app := zip.New(zip.Config{AppName: service})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: service})
 	// THE BOUNDARY FIRST, then Bridge. Bridge copies org and validated onto the
 	// context as it passes, so a Bridge installed ahead of the boundary captures
 	// what the CLIENT sent and every typed reader downstream answers from that.
@@ -107,7 +107,9 @@ func forgeApp(t *testing.T, boundary bool) *forgeRig {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	go func() { _ = fasthttp.Serve(ln, app.Fiber().Handler()) }()
+	go func() {
+		_ = (&fasthttp.Server{Handler: app.Fiber().Handler(), ReadBufferSize: 16 << 10}).Serve(ln)
+	}()
 	t.Cleanup(func() { _ = ln.Close() })
 
 	return &forgeRig{base: "http://" + ln.Addr().String(), sock: sp, app: app, saw: saw}

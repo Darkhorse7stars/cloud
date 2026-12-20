@@ -19,7 +19,7 @@ func platformPeer(t *testing.T, refuse error) {
 	t.Helper()
 	t.Setenv(zip.RuntimeDirEnv, kit.Sockets(t))
 	RegisterRunner(nil)
-	app := zip.New(zip.Config{AppName: "platform"})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: "platform"})
 	app.Post("/platform/job", func(context.Context, *client.JobIn) (*client.Launched, error) {
 		return nil, refuse
 	}, zip.WithOperationID(client.PlatformJob))

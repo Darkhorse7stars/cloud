@@ -86,7 +86,7 @@ func spoolApp(t *testing.T, h *holder, engine bool) (*zip.App, *atomic.Int32) {
 	auditSpool.eng, auditSpool.cli = nil, nil
 	auditSpool.mu.Unlock()
 
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(AuditTrail(audit.Remote("holder", h)))
 	ran := &atomic.Int32{}
 	app.Raw(http.MethodPost, "/v1/chat/completions", func(c *zip.Ctx) error {

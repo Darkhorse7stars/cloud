@@ -35,8 +35,8 @@ package host
 import (
 	"context"
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/json"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"hanzo.ai/cloud/sdk/oidctest"
 	"io"
 	"net"
@@ -108,7 +108,9 @@ func e2eServer(t *testing.T, app *zip.App) string {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	go func() { _ = fasthttp.Serve(ln, app.Fiber().Handler()) }()
+	go func() {
+		_ = (&fasthttp.Server{Handler: app.Fiber().Handler(), ReadBufferSize: 16 << 10}).Serve(ln)
+	}()
 	t.Cleanup(func() { _ = ln.Close() })
 	return "http://" + ln.Addr().String()
 }
@@ -131,7 +133,7 @@ func e2eCall(t *testing.T, base, method, path, tok string) (int, []byte) {
 }
 
 // e2eToken mints a real RS256 bearer for one person in one org.
-func e2eToken(t *testing.T, key *rsa.PrivateKey, owner, name string, orgs ...string) string {
+func e2eToken(t *testing.T, key *mldsa65.PrivateKey, owner, name string, orgs ...string) string {
 	t.Helper()
 	c := tokenClaims("hanzo-console", owner, name+"@"+owner+".io", false, time.Now().Add(time.Hour))
 	c.Name = name
@@ -188,7 +190,7 @@ func e2eSettled(t *testing.T, l *ledgerReader, p payer, want int64) {
 func e2eApp(t *testing.T, jwksURL string, served *atomic.Int64, seen *atomic.Value) *zip.App {
 	t.Helper()
 	m := mustClient(t, forbiddenCommerce(t))
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(cloud.SanitizeIdentity(cloud.BoundaryOf(&cloud.Config{IAMIssuer: testIssuer, Discovery: oidctest.Discovery(testIssuer), DiscoveryClient: oidctest.Client(testIssuer, jwksURL)})))
 	app.Use(BillingGate(m, cloud.DefaultPrice))
 
@@ -214,11 +216,11 @@ func TestPrepaidOverTheWire(t *testing.T) {
 }
 
 func prepaidOverTheWire(t *testing.T, p payer) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 
 	led := e2eLedger(t)
 	index(t, &cloud.Config{},
@@ -360,11 +362,11 @@ func prepaidOverTheWire(t *testing.T, p payer) {
 // wallet, never this one's funded balance. Same issuer, same signature, same
 // route — only the owner claim differs, and that is the whole boundary.
 func TestPrepaidOverTheWireIsOrgScoped(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 
 	led := e2eLedger(t)
 	index(t, &cloud.Config{}, cloud.Plugin{Name: e2ePricedSurface, Price: e2ePrice})

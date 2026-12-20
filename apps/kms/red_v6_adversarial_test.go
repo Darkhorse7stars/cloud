@@ -30,7 +30,6 @@ package kms_test
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -39,7 +38,7 @@ import (
 	"testing"
 	"time"
 
-	gojose "github.com/go-jose/go-jose/v4"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"hanzo.ai/authz"
 	"hanzo.ai/cloud/internal/sqltest"
@@ -73,15 +72,8 @@ type redClaims struct {
 
 // mintRed signs a token with an arbitrary aud SET and an explicit isAdmin, against
 // the same kid=test-key the e2e JWKS serves.
-func mintRed(t *testing.T, key *rsa.PrivateKey, owner string, aud []string, isAdmin bool, exp time.Time) string {
+func mintRed(t *testing.T, key *mldsa65.PrivateKey, owner string, aud []string, isAdmin bool, exp time.Time) string {
 	t.Helper()
-	signer, err := gojose.NewSigner(
-		gojose.SigningKey{Algorithm: gojose.RS256, Key: key},
-		(&gojose.SignerOptions{}).WithType("JWT").WithHeader("kid", "test-key"),
-	)
-	if err != nil {
-		t.Fatalf("signer: %v", err)
-	}
 	kind := machineKind(owner, aud)
 	azp := ""
 	if kind == authz.Program {
@@ -91,7 +83,7 @@ func mintRed(t *testing.T, key *rsa.PrivateKey, owner string, aud []string, isAd
 	if isAdmin {
 		homeRole = "admin"
 	}
-	raw, err := jwt.Signed(signer).Claims(redClaims{
+	return signKMSMLDSA(t, key, redClaims{
 		Azp:               azp,
 		TokenType:         "access-token",
 		PreferredUsername: "principal",
@@ -117,11 +109,7 @@ func mintRed(t *testing.T, key *rsa.PrivateKey, owner string, aud []string, isAd
 		// org, not the user's. A human token therefore carries its home membership
 		// and role as IAM signs it (store.MemberOrgRefs).
 		Orgs: []model.OrgRef{{Org: owner, Role: homeRole}},
-	}).Serialize()
-	if err != nil {
-		t.Fatalf("serialize: %v", err)
-	}
-	return raw
+	})
 }
 
 // getBearerHdr issues a bearer GET with additional attacker-supplied request
@@ -159,11 +147,11 @@ func getBearerHdr(t *testing.T, app *zip.App, path, token string, hdr map[string
 // while a returned plaintext names exactly which tenant the boundary selected.
 func TestRed_MultiValueAud_OwnerStillGoverns(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		key, err := rsa.GenerateKey(rand.Reader, 2048)
+		_, key, err := mldsa65.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatalf("genkey: %v", err)
 		}
-		jwks := e2eJWKS(t, &key.PublicKey)
+		jwks := e2eJWKS(t, key.Public().(*mldsa65.PublicKey))
 		app, deps := newAppWithIdentity(t, e2eCfg(t, jwks.URL)) // allowlist = ["hanzo-console"]
 
 		const acmeValue = "s3kr3t-of-acme"
@@ -228,11 +216,11 @@ func TestRed_MultiValueAud_OwnerStillGoverns(t *testing.T) {
 // question, an oracle that still exists, and a sharper answer than a status.
 func TestRed_AdminOrgMachineToken(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		key, err := rsa.GenerateKey(rand.Reader, 2048)
+		_, key, err := mldsa65.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatalf("genkey: %v", err)
 		}
-		jwks := e2eJWKS(t, &key.PublicKey)
+		jwks := e2eJWKS(t, key.Public().(*mldsa65.PublicKey))
 		app, deps := newAppWithIdentity(t, e2eCfg(t, jwks.URL)) // AdminOrg="admin", allowlist=["hanzo-console"]
 
 		const adminValue = "s3kr3t-of-admin"
@@ -302,11 +290,11 @@ func TestRed_AdminOrgMachineToken(t *testing.T) {
 // paasValueA, which no status assertion alone would have caught.
 func TestRed_TrimCollapseOwner_FailsClosed(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		key, err := rsa.GenerateKey(rand.Reader, 2048)
+		_, key, err := mldsa65.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatalf("genkey: %v", err)
 		}
-		jwks := e2eJWKS(t, &key.PublicKey)
+		jwks := e2eJWKS(t, key.Public().(*mldsa65.PublicKey))
 		app, deps := newAppWithIdentity(t, e2eCfg(t, jwks.URL))
 		sealPlatformSecret(t, deps.KMS, paasOrgA, paasValueA) // maxpower
 		path := "/v1/kms" + paasEnvPath

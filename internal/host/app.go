@@ -10,6 +10,7 @@ import (
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/preview"
 	"hanzo.ai/cloud/sdk/brand"
+	"hanzo.ai/cloud/sdk/edge"
 	"zap-proto.io/zip"
 	"zap-proto.io/zip/middleware"
 )
@@ -43,10 +44,14 @@ import (
 // else passes nil and offers none. The server itself is not optional either way:
 // see [cloud.CallerTools].
 func buildApp(name string, cfg *cloud.Config, deps cloud.Deps, tools zip.Source) *zip.App {
+	readBuf := cfg.ReadBufferSize
+	if readBuf <= 0 {
+		readBuf = edge.ReadBufferSize()
+	}
 	app := zip.New(zip.Config{
 		AppName:        name,
 		Logger:         luxlog.Default(),
-		ReadBufferSize: cfg.ReadBufferSize,
+		ReadBufferSize: readBuf,
 		BodyLimit:      cfg.BodyLimit,
 		MCP:            zip.MCPConfig{Source: cloud.CallerTools(tools)},
 		// Cloud's refusal renderer, in place of zip's default — which reads only a

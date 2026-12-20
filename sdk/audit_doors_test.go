@@ -88,7 +88,7 @@ func doorApp(t *testing.T) *doorRig {
 	t.Cleanup(func() { _ = rec.Close() })
 
 	const service = "probe"
-	app := zip.New(zip.Config{AppName: service})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: service})
 	app.Use(Bridge())
 	app.Use(AuditTrail(rec))
 	app.Authorize(Rule(nil, nil))

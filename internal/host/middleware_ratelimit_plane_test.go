@@ -68,7 +68,7 @@ func servePlaneRules(t *testing.T, rules map[string][]client.ScopeRule, calls *a
 // available to anything that tries one.
 func coresidentRateApp(t *testing.T, entries *atomic.Int32) *zip.App {
 	t.Helper()
-	app := zip.New(zip.Config{ErrorHandler: cloud.ErrorHandler})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, ErrorHandler: cloud.ErrorHandler})
 	app.Use(zip.H(func(c *zip.Ctx) error {
 		entries.Add(1)
 		return c.Next()

@@ -24,7 +24,7 @@ type titled struct{}
 // handler returning a NIL *Out. An op that types its Out as Unit and returns
 // &Unit{} documents 204 and then sends 200 — which is the shape this pins.
 func TestAnAliasAnswersNoContent(t *testing.T) {
-	app := zip.New(zip.Config{Logger: luxlog.New("unit"), DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.New("unit"), DisableStartupMessage: true})
 	app.Delete("/void", func(context.Context, *struct{ ID string }) (*Unit, error) {
 		return nil, nil
 	}, zip.WithOperationID("voidProbe"))

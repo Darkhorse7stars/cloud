@@ -7,19 +7,19 @@ package billing
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 	"hanzo.ai/cloud/sdk/oidctest"
 	"io"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/golang-jwt/jwt/v5"
+	"hanzo.ai/authz"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 
@@ -32,20 +32,19 @@ const testIssuer = "https://iam.test"
 
 // iam signs tokens the way IAM does and serves the key that verifies them.
 type iam struct {
-	key  *rsa.PrivateKey
+	key  *mldsa65.PrivateKey
 	jwks *httptest.Server
 }
 
 func newIAM(t *testing.T) *iam {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	pub, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	body, _ := json.Marshal(map[string]any{"keys": []map[string]any{{
-		"kty": "RSA", "kid": "k", "use": "sig", "alg": "RS256",
-		"n": base64.RawURLEncoding.EncodeToString(key.PublicKey.N.Bytes()),
-		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.PublicKey.E)).Bytes()),
+		"kty": "MLDSA", "kid": "k", "use": "sig", "alg": authz.AlgMLDSA65,
+		"x": base64.RawURLEncoding.EncodeToString(pub.Bytes()),
 	}}})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
 	t.Cleanup(srv.Close)
@@ -74,7 +73,7 @@ func (i *iam) sign(t *testing.T, name string, isAdmin bool, billing string, orgs
 	if billing != "" {
 		claims["billing_account"] = billing
 	}
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+	tok := jwt.NewWithClaims(authz.SigningMethodMLDSA65, claims)
 	tok.Header["kid"] = "k"
 	raw, err := tok.SignedString(i.key)
 	if err != nil {
@@ -87,7 +86,7 @@ func (i *iam) mount(t *testing.T) *zip.App {
 	t.Helper()
 	t.Setenv(account.KeyEnv, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 	t.Setenv("CLOUD_BRAND", "hanzo")
-	app := zip.New(zip.Config{Logger: luxlog.New("test")})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.New("test")})
 	app.Use(cloud.IdentityMiddleware(&cloud.Config{IAMIssuer: testIssuer, Discovery: oidctest.Discovery(testIssuer), DiscoveryClient: oidctest.Client(testIssuer, i.jwks.URL)}))
 	app.Use(cloud.Bridge())
 	if err := Use(app, cloud.Deps{}); err != nil {

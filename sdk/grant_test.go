@@ -153,7 +153,7 @@ func TestEveryEnforceableKindIsAskedSomewhere(t *testing.T) {
 // the handler's GrantOf says about the model the key names and one it does not.
 func probeGrant(t *testing.T, scope string) (named, another bool) {
 	t.Helper()
-	app := zip.New(zip.Config{DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, DisableStartupMessage: true})
 	app.Use(zip.H(func(c *zip.Ctx) error {
 		principal.Mint(c, principal.Principal{Org: "acme", User: "u-1", Limit: ParseGrant(scope)})
 		return c.Continue()
@@ -205,7 +205,7 @@ func TestAMintedPrincipalCarriesTheGrantItsCredentialWasIssuedWith(t *testing.T)
 func TestTheMintedLimitIsTheBoundarysOwnCopy(t *testing.T) {
 	scope := ParseGrant("model:zen5")
 	var got Grant
-	app := zip.New(zip.Config{DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, DisableStartupMessage: true})
 	app.Use(zip.H(func(c *zip.Ctx) error {
 		principal.Mint(c, principal.Principal{Org: "acme", User: "u-1", Limit: scope})
 		return c.Continue()

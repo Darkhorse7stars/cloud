@@ -15,7 +15,7 @@ import (
 func sharedApp(t *testing.T) *zip.App {
 	t.Helper()
 	pol, _ := edge.New("", "admin", edge.Policy{CachePaths: publicCatalog})
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(EdgeCORS(pol, nil))
 	app.Use(EdgeOrigin())
 	app.Use(EdgeCache(pol))

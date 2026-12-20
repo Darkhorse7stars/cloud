@@ -16,7 +16,7 @@ package cloud
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -45,15 +45,15 @@ func crossAppClaims(appOrg, aud, userHome string, isAdmin bool, memberOf ...stri
 // and whether platform admin was granted.
 func orgFor(t *testing.T, claims idClaims, selected string) (org string, admin bool) {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("rsa key: %v", err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	v := newIdentityValidator(testIssuer, jwks.URL, 0)
 	tok := signWith(t, key, claims)
 
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(SanitizeIdentity(v))
 	app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error {
 		org, admin = c.Org(), c.IsAdmin()

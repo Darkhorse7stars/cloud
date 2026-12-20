@@ -84,7 +84,7 @@ var proselessParams = map[string]bool{}
 // gate below reads the router the binary serves.
 func broker(t *testing.T) *zip.App {
 	t.Helper()
-	app := zip.New(zip.Config{Logger: luxlog.New("test"), DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.New("test"), DisableStartupMessage: true})
 	c, err := New(Config{DataDir: t.TempDir(), MasterKeyB64: testMasterKey}, luxlog.New("test"))
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -270,7 +270,7 @@ func TestEveryRouteIsTypedOrNamed(t *testing.T) {
 // (TestAnEncodedTraversalIsStillRefused, kms_test.go).
 func TestTheWildcardAddress(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		app := zip.New(zip.Config{Logger: luxlog.New("test"), DisableStartupMessage: true})
+		app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.New("test"), DisableStartupMessage: true})
 		g := app.Group("/v1/probe")
 		g.Get("/secrets/+", func(context.Context, *cloud.Unit) (*kmsSecret, error) {
 			return &kmsSecret{}, nil
@@ -933,7 +933,7 @@ func TestHealthFailsClosedWithBothStatuses(t *testing.T) {
 
 		// No in-process client at all: health-only mode, which must SAY so rather
 		// than pretend to host secrets it cannot open.
-		bare := zip.New(zip.Config{Logger: luxlog.New("test"), DisableStartupMessage: true})
+		bare := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.New("test"), DisableStartupMessage: true})
 		t.Setenv("CLOUD_BRAND", "hanzo")
 		if err := Use(bare, cloud.Deps{}); err != nil {
 			t.Fatalf("Use:  %v", err)

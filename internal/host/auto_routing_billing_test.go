@@ -55,7 +55,7 @@ func TestAutoRoutingBillsAsResolvedModel(t *testing.T) {
 	// all, which proves nothing about ai.
 	index(t, &cloud.Config{Enable: []string{"ai"}}, cloud.Plugin{Name: "ai", Price: cloud.Metered})
 
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	// The genuine edge gate with the genuine price function.
 	app.Use(BillingGate(m, cloud.DefaultPrice))
 	// Stand-in for the mounted ai subsystem: auto already resolved to zen4-coder,

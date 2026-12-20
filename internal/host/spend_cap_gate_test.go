@@ -115,7 +115,7 @@ func TestBillingGate_SpendWarnHeader(t *testing.T) {
 // rateApp wires an app with ONLY the scope rate limiter in front of a handler.
 func rateApp(t *testing.T, m *meter.Client) *zip.App {
 	t.Helper()
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(ScopeRateLimit(m, nil))
 	app.Raw(http.MethodPost, "/v1/agent/run", func(c *zip.Ctx) error {
 		return c.JSON(http.StatusOK, map[string]string{"ok": "true"})

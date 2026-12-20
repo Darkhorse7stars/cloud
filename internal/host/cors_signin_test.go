@@ -113,7 +113,7 @@ var pkceRoutes = []struct{ method, path string }{
 // IAM address answered by one handler.
 func signInApp(t *testing.T) *zip.App {
 	t.Helper()
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(EdgeCORS(staticPol(t, edge.Policy{CORSOrigins: liveAllowlist}), identityHosts(t, liveIssuerMap)))
 	h := func(c *zip.Ctx) error { return c.JSON(http.StatusOK, map[string]string{"ok": "1"}) }
 	app.Raw(zip.MethodAll, "/v1/iam/*", h)
@@ -252,7 +252,7 @@ func TestSignInRuleNeverAdmits(t *testing.T) {
 // fiber matches without regard to case and ignores a trailing slash, so a rule
 // on the literal path would hand /V1/IAM/LOGIN/ the credentialed answer.
 func TestSignInRouteEverySpelling(t *testing.T) {
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(EdgeCORS(staticPol(t, edge.Policy{CORSOrigins: liveAllowlist}), identityHosts(t, liveIssuerMap)))
 	app.Raw(http.MethodPost, "/v1/iam/login", func(c *zip.Ctx) error {
 		return c.JSON(http.StatusOK, map[string]string{"handler": "login"})
@@ -292,7 +292,7 @@ func TestSignInRouteEverySpelling(t *testing.T) {
 func TestSignInChildCannotAnswerInstead(t *testing.T) {
 	sessionOrigins := map[string]bool{"https://console.hanzo.ai": true, "https://hanzo.app": true}
 	var sawOrigin []string
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(EdgeCORS(staticPol(t, edge.Policy{CORSOrigins: liveAllowlist}), identityHosts(t, liveIssuerMap)))
 	app.Use(EdgeOrigin())
 	// A stand-in for hanzoai/iam's filter (internal/cors), on the route it marks
@@ -459,7 +459,7 @@ func TestSignInHas(t *testing.T) {
 func TestIAMSeesThePageOrigin(t *testing.T) {
 	registered := map[string]bool{"https://hanzo.ai": true}
 	var aiSaw []string
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(EdgeCORS(staticPol(t, edge.Policy{CORSOrigins: liveAllowlist}), identityHosts(t, liveIssuerMap)))
 	app.Use(EdgeOrigin())
 	app.Raw(http.MethodGet, "/v1/iam/web3/nonce", func(c *zip.Ctx) error {
@@ -507,7 +507,7 @@ func TestIAMSeesThePageOrigin(t *testing.T) {
 // (the recovery that writes the 500 resets nothing), and not when a handler appends
 // a second copy of a header instead of replacing the first.
 func TestIAMCannotLeakCORSPastTheEdge(t *testing.T) {
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(zip.Handler(func(c *zip.Ctx) (err error) {
 		defer func() {
 			if recover() != nil {
@@ -548,7 +548,7 @@ func TestIAMCannotLeakCORSPastTheEdge(t *testing.T) {
 // A path that only normalizes to an IAM route is not IAM's: it keeps the strip.
 func TestOnlyIAMsOwnPathKeepsTheOrigin(t *testing.T) {
 	var saw []string
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(EdgeCORS(staticPol(t, edge.Policy{CORSOrigins: liveAllowlist}), identityHosts(t, liveIssuerMap)))
 	app.Use(EdgeOrigin())
 	app.Raw(http.MethodGet, "/v1/other/*", func(c *zip.Ctx) error {

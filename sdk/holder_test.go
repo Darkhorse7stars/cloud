@@ -7,8 +7,8 @@ package cloud
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/base64"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -131,11 +131,11 @@ func TestActorOfReadsTheVerifiedPayload(t *testing.T) {
 // The boundary mints the holder from the verified token and from nothing a
 // request carries.
 func TestTheBoundaryMintsTheHolder(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	v := newIdentityValidator(testIssuer, jwksServer(t, &key.PublicKey).URL, 0)
+	v := newIdentityValidator(testIssuer, jwksServer(t, key.Public().(*mldsa65.PublicKey)).URL, 0)
 	exp := time.Now().Add(time.Hour)
 
 	op := machineClaims("hanzo-operator", "hanzo", exp)
@@ -146,7 +146,7 @@ func TestTheBoundaryMintsTheHolder(t *testing.T) {
 	zid.TokenType = "id-token"
 	// An as() token: the member's own claims, signed with the org key that
 	// acted for them as `act` (iam internal/oidc/jwt.go SignAct).
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, actClaims{Claims: z.Claims, Act: map[string]string{"sub": "hanzo/key-1"}})
+	tok := jwt.NewWithClaims(authz.SigningMethodMLDSA65, actClaims{Claims: z.Claims, Act: map[string]string{"sub": "hanzo/key-1"}})
 	tok.Header["kid"] = "test-key"
 	zact, err := tok.SignedString(key)
 	if err != nil {
@@ -167,7 +167,7 @@ func TestTheBoundaryMintsTheHolder(t *testing.T) {
 	} {
 		var got principal.Principal
 		var minted bool
-		app := zip.New(zip.Config{})
+		app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 		app.Use(SanitizeIdentity(v))
 		app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error {
 			got, minted = principal.Minted(c)
@@ -211,11 +211,11 @@ type actClaims struct {
 // token at home is Signed, so the refusal is the switch and not the token; and a
 // member of acme whose home is another org is acme's person there.
 func TestSignedRefusesASuperAdminInAnotherOrg(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := newIdentityValidator(testIssuer, jwksServer(t, &key.PublicKey).URL, 0)
+	v := newIdentityValidator(testIssuer, jwksServer(t, key.Public().(*mldsa65.PublicKey)).URL, 0)
 	exp := time.Now().Add(time.Hour)
 	z := tokenClaims("hanzo-console", authz.AdminOrg, "z@hanzo.ai", true, exp)
 	z.TokenType, z.PreferredUsername, z.Azp = "access-token", "z", "hanzo-console"
@@ -226,7 +226,7 @@ func TestSignedRefusesASuperAdminInAnotherOrg(t *testing.T) {
 	probe := func(c idClaims, hdr map[string]string) (principal.Principal, bool, bool) {
 		var got principal.Principal
 		var signed, super bool
-		app := zip.New(zip.Config{})
+		app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 		app.Use(SanitizeIdentity(v))
 		app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error {
 			got, signed = principal.Signed(c)

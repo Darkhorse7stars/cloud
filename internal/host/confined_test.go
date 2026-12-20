@@ -7,11 +7,10 @@ package host
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"hanzo.ai/cloud/sdk/oidctest"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -52,7 +51,7 @@ func delegatedFor(org, role string, exp time.Time) authz.Claims {
 // keys are the rig's two signing keys: the one the public JWKS publishes (kid
 // test-key), and IAM's delegation key, which only fakeIAM serves, and only to
 // this deployment's own credential.
-type keys struct{ public, delegation *rsa.PrivateKey }
+type keys struct{ public, delegation *mldsa65.PrivateKey }
 
 // fakeIAM is the two IAM addresses the boundary reads: the delegation key, to
 // hanzo-cloud's credential only, and introspection.
@@ -65,13 +64,12 @@ type fakeIAM struct {
 	reads int             // delegation-key reads attempted
 }
 
-func serveIAM(t *testing.T, delegation *rsa.PublicKey) *fakeIAM {
+func serveIAM(t *testing.T, delegation *mldsa65.PublicKey) *fakeIAM {
 	t.Helper()
 	f := &fakeIAM{dead: map[string]bool{}}
 	jwk := map[string]any{"keys": []map[string]any{{
-		"kty": "RSA", "kid": "cert-delegation", "use": "sig", "alg": "RS256",
-		"n": base64.RawURLEncoding.EncodeToString(delegation.N.Bytes()),
-		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(delegation.E)).Bytes()),
+		"kty": "MLDSA", "kid": "cert-delegation", "use": "sig", "alg": authz.AlgMLDSA65,
+		"x": base64.RawURLEncoding.EncodeToString(delegation.Bytes()),
 	}}}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
@@ -127,22 +125,22 @@ type seenBy struct {
 func boundaryApp(t *testing.T, addrs [][2]string) (*zip.App, *audit.Recorder, *seenBy, keys, *cloud.Boundary, *fakeIAM) {
 	t.Helper()
 	var k keys
-	for _, p := range []**rsa.PrivateKey{&k.public, &k.delegation} {
-		key, err := rsa.GenerateKey(rand.Reader, 2048)
+	for _, p := range []**mldsa65.PrivateKey{&k.public, &k.delegation} {
+		_, key, err := mldsa65.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}
 		*p = key
 	}
-	iam := serveIAM(t, &k.delegation.PublicKey)
-	v := cloud.BoundaryOf(&cloud.Config{IAMIssuer: testIssuer, Discovery: oidctest.Discovery(testIssuer), DiscoveryClient: oidctest.Client(testIssuer, jwksServer(t, &k.public.PublicKey).URL)})
+	iam := serveIAM(t, k.delegation.Public().(*mldsa65.PublicKey))
+	v := cloud.BoundaryOf(&cloud.Config{IAMIssuer: testIssuer, Discovery: oidctest.Discovery(testIssuer), DiscoveryClient: oidctest.Client(testIssuer, jwksServer(t, k.public.Public().(*mldsa65.PublicKey)).URL)})
 	rec, err := audit.Open(t.TempDir(), "audit", nil)
 	if err != nil {
 		t.Fatalf("audit.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = rec.Close() })
 	seen := &seenBy{}
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(cloud.SanitizeIdentity(v))
 	app.Use(cloud.AuditTrail(rec))
 	h := func(c *zip.Ctx) error {
@@ -250,13 +248,13 @@ func (k keys) own(t *testing.T, c authz.Claims, scope string) string {
 
 // signed signs c with `act` beside it, as IAM does, under kid; authz.Claims has
 // no field for `act`, which is why the boundary reads it off the verified payload.
-func signed(t *testing.T, key *rsa.PrivateKey, kid string, c authz.Claims, act map[string]string) string {
+func signed(t *testing.T, key *mldsa65.PrivateKey, kid string, c authz.Claims, act map[string]string) string {
 	t.Helper()
 	payload := struct {
 		authz.Claims
 		Act map[string]string `json:"act,omitempty"`
 	}{c, act}
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, payload)
+	tok := jwt.NewWithClaims(authz.SigningMethodMLDSA65, payload)
 	tok.Header["kid"] = kid
 	raw, err := tok.SignedString(key)
 	if err != nil {

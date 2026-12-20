@@ -12,6 +12,7 @@ import (
 
 	luxlog "lux.network/log"
 
+	"hanzo.ai/cloud/sdk/edge"
 	"hanzo.ai/cloud/sdk/inflight"
 	"hanzo.ai/cloud/sdk/mcp"
 	"hanzo.ai/cloud/sdk/plane"
@@ -208,7 +209,7 @@ func Plane() *zip.App {
 	defer planeApp.Unlock()
 	if planeApp.app == nil {
 		BindRuntimeDir()
-		planeApp.app = zip.New(zip.Config{AppName: "plane", SocketMode: planeMode})
+		planeApp.app = zip.New(zip.Config{AppName: "plane", SocketMode: planeMode, ReadBufferSize: edge.ReadBufferSize()})
 		planeApp.app.Use(zip.H(inflight.Count))
 		planeApp.app.Use(planeIdentityMiddleware())
 	}

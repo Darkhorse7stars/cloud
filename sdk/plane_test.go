@@ -40,7 +40,7 @@ func serveBank(t *testing.T) {
 	t.Helper()
 	t.Setenv("ZIP_RUNTIME_DIR", kit.Sockets(t))
 
-	app := zip.New(zip.Config{AppName: "bank"})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: "bank"})
 	app.Post("/bank/balance",
 		func(ctx context.Context, in *client.BalanceIn) (*client.Balance, error) {
 			// Fail CLOSED on an absent tenant. Answering with a default, the first
@@ -173,7 +173,7 @@ func TestNoPlaneInputCanNameAnOrg(t *testing.T) {
 // them is how a board ends up lying about why something failed.
 func TestStatusCrossesWhole(t *testing.T) {
 	t.Setenv("ZIP_RUNTIME_DIR", kit.Sockets(t))
-	app := zip.New(zip.Config{AppName: "moody"})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: "moody"})
 	app.Post("/moody/refuse",
 		func(context.Context, *struct{}) (*struct{}, error) {
 			return nil, zip.Errorf(402, "add funds")

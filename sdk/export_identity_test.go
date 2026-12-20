@@ -2,7 +2,7 @@ package cloud
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"testing"
 	"time"
 
@@ -15,11 +15,11 @@ import (
 // whose signed membership set is orgs, home first.
 func IdentityForTest(t *testing.T) (zip.Handler, func(orgs ...authz.Membership) string) {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := newIdentityValidator(testIssuer, jwksServer(t, &key.PublicKey).URL, 0)
+	v := newIdentityValidator(testIssuer, jwksServer(t, key.Public().(*mldsa65.PublicKey)).URL, 0)
 	mint := func(orgs ...authz.Membership) string {
 		c := tokenClaims("hanzo-cli", orgs[0].Org, "someone@example.com", false, time.Now().Add(time.Hour))
 		c.Orgs = orgs

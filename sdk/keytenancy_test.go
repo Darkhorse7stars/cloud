@@ -24,12 +24,11 @@ package cloud
 import (
 	"context"
 	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -63,12 +62,12 @@ const keyConsoleSecret = "console-key-secret"
 
 func newKeyIAM(t *testing.T) *keyIAM {
 	t.Helper()
-	signing, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, signing, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	block := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(signing)})
+	block := pem.EncodeToMemory(&pem.Block{Type: "MLDSA65 PRIVATE KEY", Bytes: signing.Bytes()})
 	if err := os.WriteFile(filepath.Join(dir, "cert-hanzo"), block, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +83,7 @@ func newKeyIAM(t *testing.T) *keyIAM {
 	ctx := context.Background()
 	cert := orm.New[schema.Cert](db)
 	cert.Owner, cert.Name = "admin", "cert-hanzo"
-	cert.Type, cert.CryptoAlgorithm, cert.BitSize = "x509", "RS256", 2048
+	cert.Type, cert.CryptoAlgorithm = "pq", "MLDSA65"
 	cert.SetId("admin/cert-hanzo")
 	if err := cert.CreateCtx(ctx); err != nil {
 		t.Fatalf("seed cert: %v", err)
@@ -176,14 +175,14 @@ func (id *keyIAM) key(t *testing.T, org, name, holder string) string {
 // principal, so every request reads the holder's standing as it stands.
 func (id *keyIAM) boundary(t *testing.T) *zip.App {
 	t.Helper()
-	signing, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, signing, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := newIdentityValidator(testIssuer, jwksServer(t, &signing.PublicKey).URL, 0)
+	v := newIdentityValidator(testIssuer, jwksServer(t, signing.Public().(*mldsa65.PublicKey)).URL, 0)
 	v.keys = &iamKeys{base: id.url, auth: id.auth, http: &http.Client{Timeout: 30 * time.Second},
 		cache: NewCache[keyID, keyAnswer](0), refused: NewCache[keyID, keyAnswer](0)}
-	app := zip.New(zip.Config{Logger: luxlog.NewNoOpLogger()})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.NewNoOpLogger()})
 	app.Use(SanitizeIdentity(v))
 	app.Use(zip.H(func(c *zip.Ctx) error {
 		p, _ := principal.Minted(c)

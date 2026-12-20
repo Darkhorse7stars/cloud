@@ -17,7 +17,7 @@ import (
 // failure as itself: a caller keys absence on the type, never on the words.
 func TestKMSPeerTypesAMissingSecret(t *testing.T) {
 	t.Setenv("ZIP_RUNTIME_DIR", kit.Sockets(t))
-	app := zip.New(zip.Config{AppName: "kms"})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: "kms"})
 	app.Post("/kms/get", func(_ context.Context, in *client.SecretIn) (*client.Secret, error) {
 		if in.Ref == "absent" {
 			return nil, zip.ErrNotFound("kms.get: no such secret")

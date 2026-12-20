@@ -89,7 +89,7 @@ func TestFailureInjectionOptionalSubsystemIsolation(t *testing.T) {
 			}))
 			defer depSrv.Close()
 
-			app := zip.New(zip.Config{AppName: "cloud-test", Logger: luxlog.New("test"), DisableStartupMessage: true})
+			app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: "cloud-test", Logger: luxlog.New("test"), DisableStartupMessage: true})
 			app.Raw(http.MethodGet, "/v1/health", func(c *zip.Ctx) error {
 				if d := readiness.Degradations(); len(d) > 0 {
 					b := healthBody("degraded")
@@ -256,7 +256,7 @@ func TestFailureInjectionOptionalSubsystemIsolation(t *testing.T) {
 func TestFailureInjectionRequiredSecurityFailsClosed(t *testing.T) {
 	for _, name := range []string{"iam", "kms"} {
 		t.Run(name, func(t *testing.T) {
-			app := zip.New(zip.Config{AppName: "cloud-sec-test", Logger: luxlog.New("test"), DisableStartupMessage: true})
+			app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: "cloud-sec-test", Logger: luxlog.New("test"), DisableStartupMessage: true})
 			specs := []cloud.Plugin{
 				{
 					Name:     name,

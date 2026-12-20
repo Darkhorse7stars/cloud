@@ -40,7 +40,7 @@ package kms_test
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"net/http"
 	"testing"
 	"time"
@@ -60,13 +60,13 @@ const (
 	slipOwnMachAud  = "admin-platform-kms" // the OWNER's machine aud: must strip admin
 )
 
-func adminSlipWorld(t *testing.T) (app *zip.App, key *rsa.PrivateKey, path string, sw map[string]string) {
+func adminSlipWorld(t *testing.T) (app *zip.App, key *mldsa65.PrivateKey, path string, sw map[string]string) {
 	t.Helper()
-	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, k, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	jwks := e2eJWKS(t, &k.PublicKey)
+	jwks := e2eJWKS(t, k.Public().(*mldsa65.PublicKey))
 	a, deps := newAppWithIdentity(t, e2eCfg(t, jwks.URL)) // AdminOrg="admin", allowlist=["hanzo-console"]
 	sealPlatformSecret(t, deps.KMS, paasOrgA, slipVictimValue)
 	sealPlatformSecret(t, deps.KMS, "admin", slipAdminValue)

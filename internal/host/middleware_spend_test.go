@@ -77,7 +77,7 @@ type planStub struct {
 // spendProbe mounts SpendGate ahead of a terminal 200 handler, so a test asserts the
 // verdict by status: 200 = admitted (reached the handler), 402 = refused by the gate.
 func spendProbe(commerce cloud.CommerceClient) *zip.App {
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(SpendGate(commerce))
 	h := func(c *zip.Ctx) error { return c.JSON(200, map[string]string{"ok": "served"}) }
 	for _, p := range []string{"/v1/chat/completions", "/v1/models", "/v1/billing/credit", "/v1/ml/train", "/v1/health"} {

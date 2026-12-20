@@ -87,9 +87,9 @@ require (
 	hanzo.ai/agent v1.0.19
 	hanzo.ai/ai v1.833.397
 	hanzo.ai/amqp v0.4.5
-	hanzo.ai/authz v1.10.50
-	hanzo.ai/base v1.5.113
-	hanzo.ai/cek v0.2.12
+	hanzo.ai/authz v1.10.51-0.20261220064021-588e9a9a25b2
+	hanzo.ai/base v1.5.114-0.20261220064010-c4ab521e3122
+	hanzo.ai/cek v0.2.13-0.20261220063739-d68ae1ff9ba9
 	hanzo.ai/ci v1.0.134-0.20261114032131-e71377ee80a3
 	hanzo.ai/commerce v1.50.299
 	hanzo.ai/dbx v1.17.6

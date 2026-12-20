@@ -32,7 +32,7 @@ import (
 // would leak registrations between tests.
 func serve(t *testing.T, name string, declare func(*zip.App)) {
 	t.Helper()
-	app := zip.New(zip.Config{AppName: name})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: name})
 	declare(app)
 	go func() { _ = app.Listen(zip.SocketPath(name)) }()
 	t.Cleanup(func() { _ = app.Shutdown() })

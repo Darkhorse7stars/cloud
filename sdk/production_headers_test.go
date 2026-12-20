@@ -18,7 +18,7 @@ import (
 // white-label isolation contract — a lux/zoo caller must never see "hanzo".
 func TestProductionHeaders_WiredWithBrandRegistry(t *testing.T) {
 	const deployBrand = "zoo" // a zoo deployment (CLOUD_BRAND=zoo)
-	app := zip.New(zip.Config{DisableStartupMessage: true, ServerHeader: "zip"})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, DisableStartupMessage: true, ServerHeader: "zip"})
 	app.Use(
 		middleware.RequestID(),
 		// Byte-for-byte the serve.go wiring.

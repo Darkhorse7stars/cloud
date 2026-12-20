@@ -46,7 +46,7 @@ func (r *rail) install(t *testing.T) *rail {
 // check a payment, gate the balance (whose refusal carries the challenge), act,
 // then settle the payment in place of the fee's debit.
 func meteredRoute(gate error) *zip.App {
-	app := zip.New(zip.Config{DisableStartupMessage: true})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, DisableStartupMessage: true})
 	app.Raw(http.MethodPost, "/act", func(c *zip.Ctx) error {
 		pay, err := CheckFee(c, "meter:function.invoke")
 		if err != nil {

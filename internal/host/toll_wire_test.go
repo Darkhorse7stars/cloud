@@ -298,7 +298,7 @@ func mountAll(t *testing.T, app *zip.App, specs []cloud.Plugin) error {
 }
 
 func newApp() *zip.App {
-	return zip.New(zip.Config{Logger: luxlog.NewNoOpLogger(), DisableStartupMessage: true})
+	return zip.New(zip.Config{ReadBufferSize: 16 << 10, Logger: luxlog.NewNoOpLogger(), DisableStartupMessage: true})
 }
 
 type ok struct {

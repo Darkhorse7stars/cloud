@@ -31,13 +31,11 @@ package authztest
 import (
 	"bytes"
 	"crypto/rand"
-	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"hanzo.ai/cloud/sdk/oidctest"
 	"io"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -47,6 +45,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/golang-jwt/jwt/v5"
 	"hanzo.ai/authz"
 	zapmcp "zap-proto.io/mcp"
@@ -127,14 +126,13 @@ type fixture struct {
 }
 
 var fx = func() *fixture {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	pub, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		panic(err)
 	}
 	jwks, err := json.Marshal(map[string]any{"keys": []map[string]any{{
-		"kty": "RSA", "kid": "authztest", "use": "sig", "alg": "RS256",
-		"n": base64.RawURLEncoding.EncodeToString(key.PublicKey.N.Bytes()),
-		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.PublicKey.E)).Bytes()),
+		"kty": "MLDSA", "kid": "authztest-mldsa65", "use": "sig", "alg": authz.AlgMLDSA65,
+		"x": base64.RawURLEncoding.EncodeToString(pub.Bytes()),
 	}}})
 	if err != nil {
 		panic(err)
@@ -155,8 +153,8 @@ var fx = func() *fixture {
 			TokenType:         "access-token",
 			Orgs:              orgs,
 		}
-		tok := jwt.NewWithClaims(jwt.SigningMethodRS256, c)
-		tok.Header["kid"] = "authztest"
+		tok := jwt.NewWithClaims(authz.SigningMethodMLDSA65, c)
+		tok.Header["kid"] = "authztest-mldsa65"
 		raw, err := tok.SignedString(key)
 		if err != nil {
 			panic(err)

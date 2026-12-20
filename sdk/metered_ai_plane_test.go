@@ -24,7 +24,7 @@ func pricedPlane(t *testing.T, billed int64, seen chan<- *client.ChatIn) {
 		}
 		return &client.Chat{Status: http.StatusOK, Body: []byte(body), Billed: &billed}, nil
 	}
-	app := zip.New(zip.Config{AppName: "ai"})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: "ai"})
 	app.Post("/ai/chat", answer, zip.WithOperationID(client.AIChat))
 	app.Post("/ai/transcribe", answer, zip.WithOperationID(client.AITranscribe))
 	planetest.Bind(t, "ai", app)

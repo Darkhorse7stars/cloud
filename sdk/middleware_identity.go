@@ -425,7 +425,15 @@ func IdentityMiddleware(cfg *Config) zip.Handler {
 // issuer its own document names), and panics on a configuration that names none: a
 // binary with no one to trust must not start as one that trusts anyone.
 func BoundaryOf(cfg *Config) *Boundary {
-	b, err := newBoundary(discoveryURLs(cfg), cfg.DiscoveryClient, 0)
+	var opts []authz.VerifyOption
+	if cfg != nil && cfg.AllowLegacyClassicalCrypto {
+		opts = append(opts, authz.WithLegacyClassicalCrypto())
+	}
+	return boundaryOf(cfg, opts...)
+}
+
+func boundaryOf(cfg *Config, opts ...authz.VerifyOption) *Boundary {
+	b, err := newBoundary(discoveryURLs(cfg), cfg.DiscoveryClient, 0, opts...)
 	if err != nil {
 		panic(err)
 	}

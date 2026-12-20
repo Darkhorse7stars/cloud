@@ -67,7 +67,7 @@ func TestDenyResource_SpendCapDistinct402(t *testing.T) {
 		{"cap unreadable", fmt.Errorf("%w: store busy", meter.ErrSpendCapUnknown), http.StatusServiceUnavailable, "spend_cap_unavailable"},
 	}
 	for _, tc := range cases {
-		app := zip.New(zip.Config{})
+		app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 		app.Raw(http.MethodPost, "/v1/x", func(c *zip.Ctx) error { return DenyResource(c, tc.err) })
 		resp, err := app.Test(httptest.NewRequest(http.MethodPost, "/v1/x", nil), zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
 		if err != nil {

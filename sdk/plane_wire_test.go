@@ -34,7 +34,7 @@ func TestCoresidentCallTakesNoWire(t *testing.T) {
 	cloud.ResetPlane()
 
 	var seen []byte
-	app := zip.New(zip.Config{AppName: "probe"})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10, AppName: "probe"})
 	app.Use(zip.H(func(c *zip.Ctx) error {
 		seen = append([]byte(nil), c.Body()...)
 		return c.Next()

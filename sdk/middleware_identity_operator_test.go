@@ -12,7 +12,7 @@ package cloud
 
 import (
 	"crypto/rand"
-	"crypto/rsa"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"net/http"
 	"testing"
 	"time"
@@ -26,11 +26,11 @@ import (
 // pass. For each principal it asks three selections: none, the reserved org, and
 // an org the principal belongs to nowhere.
 func TestSuperIsOwner(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	v := newIdentityValidator(testIssuer, jwks.URL, 0)
 	future := time.Now().Add(time.Hour)
 
@@ -201,11 +201,11 @@ func TestActs(t *testing.T) {
 // through an admin-org-owned app must not confer platform authority — otherwise
 // the authority is a property of whichever client you logged in through.
 func TestSudoDoesNotRideTheAppOrg(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	v := newIdentityValidator(testIssuer, jwks.URL, 0)
 
 	// owner = "admin" (the APP's org), but the subject belongs only to "acme".
@@ -228,11 +228,11 @@ func TestSudoDoesNotRideTheAppOrg(t *testing.T) {
 // a PUBLIC client — it ships to users' machines and holds no secret by design — so
 // the same operator arriving through it must get the same authority and no more.
 func TestOperatorTokenIsNotSpecialToAnyClient(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	v := newIdentityValidator(testIssuer, jwks.URL, 0)
 	operator := []authz.Membership{{Org: "admin", Role: authz.Admin}, {Org: "hanzo", Role: authz.Admin}}
 	tenant := []authz.Membership{{Org: "acme", Role: authz.Admin}}
@@ -267,11 +267,11 @@ func TestOperatorTokenIsNotSpecialToAnyClient(t *testing.T) {
 // brand org is discarded, and the set offered to choose from leaves it out. The
 // brand's admin still acts in it.
 func TestABrandOrgsPlainMemberActsInNoneOfIt(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	jwks := jwksServer(t, &key.PublicKey)
+	jwks := jwksServer(t, key.Public().(*mldsa65.PublicKey))
 	v := newIdentityValidator(testIssuer, jwks.URL, 0)
 
 	alone := tokenClaims("hanzo-app", "hanzo", "eve@x.test", false, time.Now().Add(time.Hour))
