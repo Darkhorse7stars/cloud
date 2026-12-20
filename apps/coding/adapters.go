@@ -85,22 +85,56 @@ func NewDispatcher(log func(msg string, kv ...any)) Dispatcher {
 		},
 		// The org's skills and MCP servers, from the tool app (kit.go), on the
 		// run's context as the environment is.
-		Equip: equipped,
-		StorageCheck: func() cloud.PressureAssessment {
-			dir := strings.TrimSpace(os.Getenv("CLOUD_DATA_DIR"))
-			if dir == "" {
-				dir = os.TempDir()
-			}
-			a, err := cloud.CheckStoragePressurePath(dir)
-			if err != nil {
-				return cloud.PressureAssessment{}
-			}
-			return a
-		},
+		Equip:        equipped,
+		StorageCheck: checkStoragePressure,
 	}
 	setRoutedFinalizer(d.finalizeRoutedDurable)
 	setRoutedGranter(d.grantRouted)
 	return d
+}
+
+// storageCheckMu guards storageCheck so concurrent tests and runs never race.
+var (
+	storageCheckMu sync.RWMutex
+	storageCheck   = defaultStorageCheck
+)
+
+func checkStoragePressure() cloud.PressureAssessment {
+	storageCheckMu.RLock()
+	fn := storageCheck
+	storageCheckMu.RUnlock()
+	return fn()
+}
+
+func defaultStorageCheck() cloud.PressureAssessment {
+	dir := strings.TrimSpace(os.Getenv("CLOUD_DATA_DIR"))
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	a, err := cloud.CheckStoragePressurePath(dir)
+	if err != nil {
+		return cloud.PressureAssessment{}
+	}
+	return a
+}
+
+// SetStorageCheck overrides the default host filesystem pressure probe used by
+// NewDispatcher and returns a restore function. Passing nil restores the
+// default probe.
+func SetStorageCheck(fn func() cloud.PressureAssessment) func() {
+	storageCheckMu.Lock()
+	prev := storageCheck
+	if fn == nil {
+		storageCheck = defaultStorageCheck
+	} else {
+		storageCheck = fn
+	}
+	storageCheckMu.Unlock()
+	return func() {
+		storageCheckMu.Lock()
+		storageCheck = prev
+		storageCheckMu.Unlock()
+	}
 }
 
 // bounded gives one client call its own deadline without letting it outlive the

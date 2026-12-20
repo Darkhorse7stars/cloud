@@ -42,15 +42,22 @@ func (d Dispatcher) Run(ctx context.Context, req Req) Result {
 		return d.routed(ctx, req, org, repo, prompt, res)
 	}
 
+	failEarly := func(msg string) Result {
+		if sid := strings.TrimSpace(req.SessionID); sid != "" && d.Sessions != nil {
+			res.SessionID = sid
+			return d.fail(context.WithoutCancel(ctx), org, sid, strings.TrimSpace(req.UserID), res, msg, "")
+		}
+		res.Error = msg
+		return res
+	}
+
 	if d.StorageCheck != nil {
 		p := d.StorageCheck()
 		if p.RefuseDisposable {
-			res.Error = "storage warning: refusing new disposable workspace (" + p.Reason + ")"
-			return res
+			return failEarly("storage warning: refusing new disposable workspace (" + p.Reason + ")")
 		}
 		if p.DeferDisposable {
-			res.Error = "storage elevated: deferring disposable coding run (" + p.Reason + ")"
-			return res
+			return failEarly("storage elevated: deferring disposable coding run (" + p.Reason + ")")
 		}
 	}
 
@@ -58,8 +65,7 @@ func (d Dispatcher) Run(ctx context.Context, req Req) Result {
 	// credential: Start resolved them together, so a run that pushes has a
 	// repository it can push to, and one that keeps its work local needs neither.
 	if !req.Local && (strings.TrimSpace(req.Remote) == "" || strings.TrimSpace(req.Key) == "") {
-		res.Error = "git is not available"
-		return res
+		return failEarly("git is not available")
 	}
 
 	agentRef := strings.TrimSpace(req.AgentRef)

@@ -71,3 +71,30 @@ func TestStoragePressureCodingGating(t *testing.T) {
 		})
 	}
 }
+
+func TestStoragePressureClosesAlreadyOpenedSession(t *testing.T) {
+	pol := cloud.DefaultStoragePolicy()
+	const total uint64 = 4 << 40
+	a := pol.Evaluate(total*8/100, total, cloud.TierNormal, nil, time.Unix(1_700_000_000, 0))
+	sess := &fakeSessions{}
+	d := Dispatcher{
+		Sessions:     sess,
+		StorageCheck: func() cloud.PressureAssessment { return a },
+	}
+	res := d.Run(context.Background(), Req{
+		Org:       "acme",
+		UserID:    "u1",
+		SessionID: "sess_preopened",
+		Repo:      "app",
+		Prompt:    "fix tests",
+	})
+	if !strings.Contains(res.Error, "storage elevated: deferring disposable coding run") {
+		t.Fatalf("Run() error = %q, want storage elevated error", res.Error)
+	}
+	if len(sess.closes) != 1 || sess.closes[0].session != "sess_preopened" || sess.closes[0].status != statusError {
+		t.Fatalf("closes = %+v, want sess_preopened closed with status %q", sess.closes, statusError)
+	}
+	if len(sess.events) == 0 || sess.events[0].kind != kindStatus || !strings.Contains(sess.events[0].payload, "storage elevated") {
+		t.Fatalf("events = %+v, want mirrored error status", sess.events)
+	}
+}
