@@ -113,16 +113,12 @@ type qualifyCandidateIn struct {
 	ID string `json:"id" path:"id"`
 	// EvidenceRefs lists the holdout Evidence or Run digests establishing fitness.
 	EvidenceRefs []string `json:"evidence_refs"`
-	// HoldoutBlind attests that candidate selection was blind to holdout items.
-	HoldoutBlind *bool `json:"holdout_blind,omitempty"`
-	// HoldoutInfluencedSelection flags holdout leakage on selection.
+	// HoldoutInfluencedSelection is the qualifier's report that holdout data
+	// influenced selection. It can only fail the promotion gate closed.
 	HoldoutInfluencedSelection bool `json:"holdout_influenced_selection,omitempty"`
-	// ProvenanceClean attests that training data passed decontamination checks.
-	ProvenanceClean *bool `json:"provenance_clean,omitempty"`
-	// ProvenanceAuditRef names the decontamination audit artifact ref in store.
+	// ProvenanceAuditRef names the decontamination record in the store, an artifact
+	// by its sha256 or a piece of evidence by its uri, hash or id.
 	ProvenanceAuditRef string `json:"provenance_audit_ref,omitempty"`
-	// WasReplicated attests independent replication from a distinct agent/run.
-	WasReplicated *bool `json:"was_replicated,omitempty"`
 	// ProductFitness is the verified Level 1 fitness vector measured by the qualifier.
 	ProductFitness *ProductFitness `json:"product_fitness"`
 	// EvolutionFitness is the optional Level 2 meta-evolutionary fitness vector.
@@ -205,20 +201,14 @@ func (o ops) qualifyCandidate(ctx context.Context, in *qualifyCandidateIn) (*Evo
 			next.EvolutionFitness = in.EvolutionFitness
 		}
 		next.EvidenceRefs = mergeStrings(cur.EvidenceRefs, evs)
-		if in.HoldoutBlind != nil {
-			next.HoldoutBlind = in.HoldoutBlind
-		}
 		if in.HoldoutInfluencedSelection {
 			next.HoldoutInfluencedSelection = true
-		}
-		if in.ProvenanceClean != nil {
-			next.ProvenanceClean = in.ProvenanceClean
 		}
 		if ref := strings.TrimSpace(in.ProvenanceAuditRef); ref != "" {
 			next.ProvenanceAuditRef = ref
 		}
-		if in.WasReplicated != nil {
-			next.WasReplicated = in.WasReplicated
+		if err := next.derive(ctx, tx); err != nil {
+			return err
 		}
 		next.Status = status
 		next.WasQualified = true

@@ -126,7 +126,7 @@ func TestTheGateCountsOnlyIndependentRuns(t *testing.T) {
 		studyAndRuns(t, app, runOf("k-run", "k", 75, 90))
 		// The application files a candidate and a run of it itself.
 		own := runOf("self-run", "self", 75, 90)
-		if code, out := asWith(t, app, "app", "POST", "/v1/research/runs", runBatch{Runs: []Run{own}}, inProject); code != http.StatusOK {
+		if code, out := asWith(t, app, "app", "POST", "/v1/research/runs", runBatch{Runs: prepared(t, app, []Run{own})}, inProject); code != http.StatusOK {
 			t.Fatalf("runs: %d %v", code, out)
 		}
 		self := propose(t, app, "app", "self")
@@ -140,7 +140,7 @@ func TestTheGateCountsOnlyIndependentRuns(t *testing.T) {
 		qualify(t, app, "agent", k)
 		corrected := runOf("k-run", "k", 76, 90)
 		corrected.Revision = "corrected"
-		if code, out := asWith(t, app, "app", "POST", "/v1/research/runs", runBatch{Runs: []Run{corrected}}, inProject); code != http.StatusOK {
+		if code, out := asWith(t, app, "app", "POST", "/v1/research/runs", runBatch{Runs: prepared(t, app, []Run{corrected})}, inProject); code != http.StatusOK {
 			t.Fatalf("correct: %d %v", code, out)
 		}
 		if code, m := promote(t, app, "person", k); code != http.StatusConflict || m["code"] != "evidence_not_independent" {
@@ -150,7 +150,7 @@ func TestTheGateCountsOnlyIndependentRuns(t *testing.T) {
 		// Filed by the candidate's filer and corrected by the harness: the first
 		// filing still counts against it.
 		mine := runOf("m-run", "m", 75, 90)
-		if code, out := asWith(t, app, "app", "POST", "/v1/research/runs", runBatch{Runs: []Run{mine}}, inProject); code != http.StatusOK {
+		if code, out := asWith(t, app, "app", "POST", "/v1/research/runs", runBatch{Runs: prepared(t, app, []Run{mine})}, inProject); code != http.StatusOK {
 			t.Fatalf("runs: %d %v", code, out)
 		}
 		mine.Revision, mine.Measures[0].Value = "corrected", 76
@@ -168,7 +168,7 @@ func TestTheGateCountsOnlyIndependentRuns(t *testing.T) {
 		qualify(t, app, "agent", x)
 		fixed := runOf("x-run", "x", 75, 90)
 		fixed.Revision = "corrected"
-		if code, out := asWith(t, app, "key", "POST", "/v1/research/runs", runBatch{Runs: []Run{fixed}}, inProject); code != http.StatusOK {
+		if code, out := asWith(t, app, "key", "POST", "/v1/research/runs", runBatch{Runs: prepared(t, app, []Run{fixed})}, inProject); code != http.StatusOK {
 			t.Fatalf("correct: %d %v", code, out)
 		}
 		if code, out := promote(t, app, "person", x); code != http.StatusConflict || out["code"] != "evidence_not_independent" {
@@ -243,7 +243,9 @@ func TestALegacyCandidateIsNeverPromoted(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		quietDelivery(t)
 		app := mountThread(t)
-		studyAndRuns(t, app, runOf("legacy-run", "legacy", 75, 90))
+		legacy := runOf("legacy-run", "legacy", 75, 90)
+		legacy.Candidate = idOf("key", "legacy", "harness.policy")
+		studyAndRuns(t, app, legacy)
 		id := propose(t, app, "key", "legacy")
 		qualify(t, app, "agent", id)
 		st, err := storeFor(mountedStores, "acme")

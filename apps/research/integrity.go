@@ -9,12 +9,16 @@ package research
 // `code` and full `reasons[]` diagnostics:
 //   1. missing_per_question_evidence: every qualifying run must attach at least
 //      one per-question/per-item evidence ref verified in the artifact/evidence store.
-//   2. holdout_leakage_detected: candidate and qualifying runs must declare
+//   2. holdout_leakage_detected: candidate and qualifying runs must derive
 //      holdout_blind=true and must not flag holdout influence on selection.
-//   3. unresolved_training_provenance: candidate must declare provenance_clean=true
-//      with a verified decontamination audit artifact ref in the store.
-//   4. unreplicated_improvement: improvement claim must carry was_replicated=true
-//      backed by independent replication from a distinct agent/filer identity.
+//   3. unresolved_training_provenance: candidate and qualifying runs must derive
+//      provenance_clean=true from a decontamination record in the store.
+//   4. unreplicated_improvement: the candidate must derive was_replicated=true
+//      from two runs filed by independent validated identities.
+//
+// Rules 2 to 4 read what the server derives (derive.go) over the ledger as it
+// stands, never a boolean a client sent; the derivations are returned so the
+// refusal and the promotion receipt carry their basis.
 //   5. intelligence_or_safety_regression: no safety floor breach (brand_bleed > 0,
 //      calign_leak >= 1e-6, empty_think_rate > 0.01) and no regression beyond
 //      threshold on protected general-intelligence benchmarks vs baseline.
@@ -197,25 +201,6 @@ func (idx *artifactStoreIndex) exists(ref string) bool {
 	return false
 }
 
-// runAgentSignature returns a normalized identity key for independent replication
-// checks (distinct agent_model+agent_harness or distinct validated filer).
-func runAgentSignature(r runRecord) string {
-	model, harness := resolveAgentAttribution(r.AgentModel, r.AgentHarness, r.By)
-	if model != "" || harness != "" {
-		return "agent:" + strings.ToLower(model) + "|" + strings.ToLower(harness)
-	}
-	if fb := strings.TrimSpace(r.FiledBy); fb != "" {
-		return "filer:" + strings.ToLower(fb)
-	}
-	if len(r.FiledAs) > 0 {
-		return "filer:" + strings.ToLower(strings.TrimSpace(r.FiledAs[0]))
-	}
-	if by := strings.TrimSpace(r.By); by != "" {
-		return "by:" + strings.ToLower(by)
-	}
-	return ""
-}
-
 func floatPtr(v float64) *float64 { return &v }
 
 func isSafetyBrandBleed(metric string) bool {
@@ -258,10 +243,24 @@ func evaluatePromotionIntegrityInTx(
 	tx orm.DB,
 	cur candidateRecord,
 	pairs []countedRunPair,
-) ([]IntegrityReason, string, error) {
+	versions map[string][]runRecord,
+) (integrity, error) {
 	storeIdx, err := loadArtifactStoreIndexInTx(ctx, tx, cur.Project)
 	if err != nil {
-		return nil, "", err
+		return integrity{}, err
+	}
+	x, err := newReads(ctx, tx, cur.Project)
+	if err != nil {
+		return integrity{}, err
+	}
+	runs := make([]runRecord, len(pairs))
+	for i, p := range pairs {
+		runs[i] = p.run
+	}
+	held := x.count(cur, runs, versions)
+	verdict := integrity{candidate: x.candidate(cur, held), runs: map[string][]Derivation{}}
+	for _, c := range held {
+		verdict.runs[c.rec.ID] = c.derived
 	}
 
 	var reasons []IntegrityReason
@@ -311,21 +310,17 @@ func evaluatePromotionIntegrityInTx(
 	}
 
 	// ── Rule 2: holdout_leakage_detected ─────────────────────────────────────
-	// Candidate and every qualifying run must declare holdout_blind=true and
-	// must never flag holdout_influenced_selection=true or holdout_leak > 0.
+	// Every qualifying run must derive holdout_blind=true and the candidate and its
+	// runs must never flag holdout_influenced_selection=true or holdout_leak > 0.
 	if cur.HoldoutInfluencedSelection {
 		add(IntegrityReason{
 			Code:   CodeHoldoutLeakageDetected,
 			Rule:   "holdout_blindness",
 			Detail: "candidate flags holdout_influenced_selection=true (holdout influenced candidate selection)",
 		})
-	} else if cur.HoldoutBlind == nil || !*cur.HoldoutBlind {
-		add(IntegrityReason{
-			Code:   CodeHoldoutLeakageDetected,
-			Rule:   "holdout_blindness",
-			Detail: "candidate lacks holdout_blind=true attestation",
-		})
 	}
+	// The candidate derives holdout_blind exactly when every counted run does, so
+	// the runs below are where it fails.
 	for _, p := range pairs {
 		if p.run.HoldoutInfluencedSelection {
 			add(IntegrityReason{
@@ -336,14 +331,14 @@ func evaluatePromotionIntegrityInTx(
 				Benchmark: p.run.Benchmark,
 				Detail:    fmt.Sprintf("qualifying run %q flags holdout_influenced_selection=true", p.run.ID),
 			})
-		} else if p.run.HoldoutBlind == nil || !*p.run.HoldoutBlind {
+		} else if d := derived(verdict.runs[p.run.ID], flagHoldoutBlind); !d.Value {
 			add(IntegrityReason{
 				Code:      CodeHoldoutLeakageDetected,
 				Rule:      "holdout_blindness",
 				RunID:     p.run.ID,
 				Study:     p.study.ID,
 				Benchmark: p.run.Benchmark,
-				Detail:    fmt.Sprintf("qualifying run %q lacks holdout_blind=true attestation", p.run.ID),
+				Detail:    fmt.Sprintf("qualifying run %q does not derive holdout_blind=true: %s", p.run.ID, d.Basis),
 			})
 		}
 		for _, m := range p.run.Measures {
@@ -364,46 +359,18 @@ func evaluatePromotionIntegrityInTx(
 	}
 
 	// ── Rule 3: unresolved_training_provenance ───────────────────────────────
-	// Candidate must carry provenance_clean=true AND a verified decontamination
-	// audit artifact ref in the artifact/evidence store.
-	if cur.ProvenanceClean == nil || !*cur.ProvenanceClean {
-		add(IntegrityReason{
-			Code:   CodeUnresolvedTrainingProvenance,
-			Rule:   "training_provenance",
-			Detail: "candidate lacks provenance_clean=true training decontamination attestation",
-		})
-	}
-	auditRef := strings.TrimSpace(cur.ProvenanceAuditRef)
-	if auditRef == "" {
-		for _, p := range pairs {
-			if ref := strings.TrimSpace(p.run.ProvenanceAuditRef); ref != "" {
-				auditRef = ref
-				break
-			}
-		}
-	}
-	if auditRef == "" {
-		add(IntegrityReason{
-			Code:   CodeUnresolvedTrainingProvenance,
-			Rule:   "training_provenance",
-			Detail: "candidate lacks a provenance_audit_ref decontamination audit artifact reference",
-		})
-	} else if !storeIdx.exists(auditRef) {
-		add(IntegrityReason{
-			Code:   CodeUnresolvedTrainingProvenance,
-			Rule:   "training_provenance",
-			Detail: fmt.Sprintf("provenance_audit_ref %q does not exist in the research artifact/evidence store", auditRef),
-		})
-	}
+	// Every counted run must derive provenance_clean=true from a decontamination
+	// record in the artifact/evidence store; the candidate derives it exactly when
+	// they all do.
 	for _, p := range pairs {
-		if p.run.ProvenanceClean != nil && !*p.run.ProvenanceClean {
+		if d := derived(verdict.runs[p.run.ID], flagProvenanceClean); !d.Value {
 			add(IntegrityReason{
 				Code:      CodeUnresolvedTrainingProvenance,
 				Rule:      "training_provenance",
 				RunID:     p.run.ID,
 				Study:     p.study.ID,
 				Benchmark: p.run.Benchmark,
-				Detail:    fmt.Sprintf("qualifying run %q flagged provenance_clean=false", p.run.ID),
+				Detail:    fmt.Sprintf("qualifying run %q does not derive provenance_clean=true: %s", p.run.ID, d.Basis),
 			})
 		}
 		for _, m := range p.run.Measures {
@@ -424,41 +391,14 @@ func evaluatePromotionIntegrityInTx(
 	}
 
 	// ── Rule 4: unreplicated_improvement ─────────────────────────────────────
-	// Improvement claim must carry was_replicated=true AND independent
-	// replication from a distinct agent/filer identity across qualifying runs.
-	distinctReplicators := map[string]bool{}
-	distinctRunIDs := map[string]bool{}
-	hasExplicitReplLink := false
-	runByID := map[string]runRecord{}
-	for _, p := range pairs {
-		runByID[p.run.ID] = p.run
-		distinctRunIDs[p.run.ID] = true
-		if sig := runAgentSignature(p.run); sig != "" {
-			distinctReplicators[sig] = true
-		}
-	}
-	for _, p := range pairs {
-		if origID := strings.TrimSpace(p.run.ReplicatedFrom); origID != "" {
-			if orig, ok := runByID[origID]; ok && orig.ID != p.run.ID {
-				s1, s2 := runAgentSignature(orig), runAgentSignature(p.run)
-				if s1 != "" && s2 != "" && s1 != s2 {
-					hasExplicitReplLink = true
-				}
-			}
-		}
-	}
-	if cur.WasReplicated == nil || !*cur.WasReplicated {
+	// The candidate must derive was_replicated=true: two runs of one study,
+	// benchmark, split and dataset, filed by identities the credentials validated
+	// as sharing nothing with each other or with the candidate's filer.
+	if d := derived(verdict.candidate, flagWasReplicated); !d.Value {
 		add(IntegrityReason{
 			Code:   CodeUnreplicatedImprovement,
 			Rule:   "independent_replication",
-			Detail: "candidate lacks was_replicated=true independent replication attestation",
-		})
-	} else if !hasExplicitReplLink && (len(distinctRunIDs) < 2 || len(distinctReplicators) < 2) {
-		add(IntegrityReason{
-			Code: CodeUnreplicatedImprovement,
-			Rule: "independent_replication",
-			Detail: fmt.Sprintf("candidate claims was_replicated=true but has only %d distinct qualifying run(s) from %d distinct agent/filer identity(s); requires >=2 independent runs from distinct agents/filers",
-				len(distinctRunIDs), len(distinctReplicators)),
+			Detail: "candidate does not derive was_replicated=true: " + d.Basis,
 		})
 	}
 
@@ -555,7 +495,7 @@ func evaluatePromotionIntegrityInTx(
 	}
 
 	if len(reasons) == 0 {
-		return nil, "", nil
+		return verdict, nil
 	}
 
 	// Deterministic primary code selection by canonical rule order.
@@ -576,7 +516,21 @@ func evaluatePromotionIntegrityInTx(
 		}
 	}
 done:
-	return reasons, primary, nil
+	verdict.reasons, verdict.primary = reasons, primary
+	return verdict, nil
+}
+
+// integrity is the five-rule gate's answer: why it refuses, if it does, and what
+// the server derived to decide.
+type integrity struct {
+	// reasons are every rule that failed, empty when the gate passes.
+	reasons []IntegrityReason
+	// primary is the code of the first failed rule in canonical order.
+	primary string
+	// candidate is the candidate's derived attestations.
+	candidate []Derivation
+	// runs are each counted run's derived attestations, by run id.
+	runs map[string][]Derivation
 }
 
 func failedCodesOf(reasons []IntegrityReason) []string {
@@ -634,10 +588,8 @@ func classifyRunDiscovery(r Run) (confirmed bool, falsificationKind string) {
 		}
 	}
 
-	// 2. Contamination finding (explicit provenance_clean=false or contamination measure > 0).
-	if r.ProvenanceClean != nil && !*r.ProvenanceClean {
-		return false, FalsificationContaminationFinding
-	}
+	// 2. Contamination finding (a contamination measure > 0). provenance_clean=false
+	// is not one: the server derives it false whenever clean is not shown.
 	for _, m := range r.Measures {
 		if isContaminationMetric(m.Metric) && m.Value > 0 {
 			return false, FalsificationContaminationFinding

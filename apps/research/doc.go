@@ -62,10 +62,26 @@
 // names the candidate; a rollback restores the candidate it
 // superseded on the same surface, and both append a content-addressed receipt.
 //
+// Derived attestations (derive.go). holdout_blind, provenance_clean and
+// was_replicated are never taken from a write: research derives them from what it
+// holds and returns each with its rule and basis under `derived`. holdout_blind
+// is a run whose hypothesis was registered, by the server's clock and sequence,
+// before the run started, for the run's benchmark and dataset digest;
+// provenance_clean is a stored decontamination record whose own counts are clean
+// for the run's dataset; was_replicated is two runs of one study, benchmark,
+// split and dataset filed by identities that share nothing with each other or
+// with the candidate's filer. A run names its candidate and its hypothesis by id,
+// and a name research does not hold is refused.
+//
 // Known limits, not closed here. A run counts toward a candidate only when its
 // filer records the candidate's candidate_id on it; nothing can make a filer do
-// so, so a run that names no candidate is invisible to the gate. A promotion
-// receipt is content-addressed and unsigned (promotion.go). And an
+// so, so a run that names no candidate is invisible to the gate. A run's start is
+// the time its harness reports, held against the server's own registration clock
+// and sequence; a decontamination record is written by its producer and research
+// checks its counts and the dataset it binds, not how it was measured. A run's
+// stored derivation is as of the write that made it; a candidate listing and the
+// promotion gate derive again over the ledger as it stands.
+// A promotion receipt is content-addressed and unsigned (promotion.go). And an
 // application is not linked to the person who controls it: an org admin who
 // files a candidate through an application they operate, then promotes it, is
 // not seen as its filer. Closing that needs IAM to record an application's

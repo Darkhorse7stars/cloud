@@ -59,7 +59,7 @@ func (in runsIn) query() (listQuery, error) {
 	q := listQuery{
 		filter: runFilter{
 			Project: in.Project, IDs: items(in.ID), Key: in.Key, Benchmarks: items(in.Benchmark),
-			System: in.System, Study: in.Study, Completion: in.Completion, Since: in.Since, Until: in.Until,
+			System: in.System, Study: in.Study, Candidate: strings.TrimSpace(in.Candidate), Completion: in.Completion, Since: in.Since, Until: in.Until,
 			AgentModels: items(in.AgentModel), AgentHarnesses: items(in.AgentHarness),
 			MCPClient: strings.TrimSpace(in.MCPClient), ExperimentGroup: strings.TrimSpace(in.ExperimentGroup),
 		},
@@ -213,8 +213,10 @@ type runsSummary struct {
 // RunSummary is a run as a page draws it: what was measured, by which system,
 // whether it finished, and its numbers. It leaves out what only re-running the
 // measurement reads — the key, the digests, the prompt, the embedder, the
-// reader, the sampling knobs, when it started and who ran it — and the consent
-// flags, which say what may be done with the record rather than what it says.
+// reader, the sampling knobs, when it started and who ran it — the derived
+// attestations and what each rests on, which the full record carries, and the
+// consent flags, which say what may be done with the record rather than what it
+// says.
 type RunSummary struct {
 	// Project is the sub-scope inside the org the run is filed under.
 	Project string `json:"project"`

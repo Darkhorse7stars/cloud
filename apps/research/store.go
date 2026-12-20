@@ -1750,52 +1750,54 @@ func (r benchRecord) clock() int64   { return r.Seq }
 func (r benchRecord) gone() bool     { return r.Revision == "retracted" }
 
 type runRecord struct {
-	Project                    string    `json:"project"`
-	ID                         string    `json:"id"`
-	ContentHash                string    `json:"content_hash"`
-	Seq                        int64     `json:"seq"`
-	Revision                   string    `json:"revision"`
-	Benchmark                  string    `json:"benchmark"`
-	Split                      string    `json:"split"`
-	System                     string    `json:"system"`
-	Version                    string    `json:"version"`
-	Baseline                   bool      `json:"baseline"`
-	Study                      string    `json:"study"`
-	Embedder                   string    `json:"embedder"`
-	Reader                     string    `json:"reader"`
-	K                          *int      `json:"k"`
-	Temperature                *float64  `json:"temperature"`
-	MaxTokens                  *int      `json:"max_tokens"`
-	Prompt                     string    `json:"prompt"`
-	PromptDigest               string    `json:"prompt_digest"`
-	DatasetDigest              string    `json:"dataset_digest"`
-	StoreDigest                string    `json:"store_digest"`
-	FactsDigest                string    `json:"facts_digest"`
-	Candidate                  string    `json:"candidate,omitempty"`
-	Commit                     string    `json:"commit"`
-	Questions                  *int      `json:"questions"`
-	Answered                   *int      `json:"answered"`
-	When                       string    `json:"when"`
-	Ended                      string    `json:"ended"`
-	By                         string    `json:"by"`
-	AgentModel                 string    `json:"agent_model,omitempty"`
-	AgentHarness               string    `json:"agent_harness,omitempty"`
-	MCPClient                  string    `json:"mcp_client,omitempty"`
-	ExperimentGroup            string    `json:"experiment_group,omitempty"`
-	CostUSD                    *float64  `json:"cost_usd,omitempty"`
-	DurationMS                 *int64    `json:"duration_ms,omitempty"`
-	EvidenceRefs               []string  `json:"evidence_refs,omitempty"`
-	HoldoutBlind               *bool     `json:"holdout_blind,omitempty"`
-	HoldoutInfluencedSelection bool      `json:"holdout_influenced_selection,omitempty"`
-	ProvenanceClean            *bool     `json:"provenance_clean,omitempty"`
-	ProvenanceAuditRef         string    `json:"provenance_audit_ref,omitempty"`
-	ReplicatedFrom             string    `json:"replicated_from,omitempty"`
-	DiscoveryKind              string    `json:"discovery_kind,omitempty"`
-	Measures                   []Measure `json:"measures"`
-	Notes                      string    `json:"notes"`
-	Visibility                 string    `json:"visibility"`
-	Trainable                  bool      `json:"trainable"`
-	Publishable                bool      `json:"publishable"`
+	Project                    string       `json:"project"`
+	ID                         string       `json:"id"`
+	ContentHash                string       `json:"content_hash"`
+	Seq                        int64        `json:"seq"`
+	Revision                   string       `json:"revision"`
+	Benchmark                  string       `json:"benchmark"`
+	Split                      string       `json:"split"`
+	System                     string       `json:"system"`
+	Version                    string       `json:"version"`
+	Baseline                   bool         `json:"baseline"`
+	Study                      string       `json:"study"`
+	Embedder                   string       `json:"embedder"`
+	Reader                     string       `json:"reader"`
+	K                          *int         `json:"k"`
+	Temperature                *float64     `json:"temperature"`
+	MaxTokens                  *int         `json:"max_tokens"`
+	Prompt                     string       `json:"prompt"`
+	PromptDigest               string       `json:"prompt_digest"`
+	DatasetDigest              string       `json:"dataset_digest"`
+	StoreDigest                string       `json:"store_digest"`
+	FactsDigest                string       `json:"facts_digest"`
+	Candidate                  string       `json:"candidate,omitempty"`
+	Hypothesis                 string       `json:"hypothesis,omitempty"`
+	Commit                     string       `json:"commit"`
+	Questions                  *int         `json:"questions"`
+	Answered                   *int         `json:"answered"`
+	When                       string       `json:"when"`
+	Ended                      string       `json:"ended"`
+	By                         string       `json:"by"`
+	AgentModel                 string       `json:"agent_model,omitempty"`
+	AgentHarness               string       `json:"agent_harness,omitempty"`
+	MCPClient                  string       `json:"mcp_client,omitempty"`
+	ExperimentGroup            string       `json:"experiment_group,omitempty"`
+	CostUSD                    *float64     `json:"cost_usd,omitempty"`
+	DurationMS                 *int64       `json:"duration_ms,omitempty"`
+	EvidenceRefs               []string     `json:"evidence_refs,omitempty"`
+	HoldoutBlind               *bool        `json:"holdout_blind,omitempty"`
+	HoldoutInfluencedSelection bool         `json:"holdout_influenced_selection,omitempty"`
+	ProvenanceClean            *bool        `json:"provenance_clean,omitempty"`
+	ProvenanceAuditRef         string       `json:"provenance_audit_ref,omitempty"`
+	ReplicatedFrom             string       `json:"replicated_from,omitempty"`
+	DiscoveryKind              string       `json:"discovery_kind,omitempty"`
+	Derived                    []Derivation `json:"derived,omitempty"`
+	Measures                   []Measure    `json:"measures"`
+	Notes                      string       `json:"notes"`
+	Visibility                 string       `json:"visibility"`
+	Trainable                  bool         `json:"trainable"`
+	Publishable                bool         `json:"publishable"`
 	// FiledBy and FiledAs are the validated caller who recorded this version, as
 	// a candidate's are (candidate.go); neither is part of the run's identity.
 	FiledBy string   `json:"filed_by,omitempty"`
@@ -1875,6 +1877,10 @@ func hashRun(r Run) string {
 	if r.Candidate != "" {
 		fields = append(fields, r.Candidate)
 	}
+	// So does one that names no hypothesis.
+	if r.Hypothesis != "" {
+		fields = append(fields, "hypothesis", r.Hypothesis)
+	}
 	// Preserve pre-existing run hashes when cross-agent provenance fields are absent.
 	if r.AgentModel != "" || r.AgentHarness != "" || r.MCPClient != "" || r.ExperimentGroup != "" || r.CostUSD != nil || r.DurationMS != nil {
 		dur := ""
@@ -1945,18 +1951,19 @@ func (s *store) putRunsBy(ctx context.Context, project string, in []Run, by stri
 			Baseline: r.Baseline, Study: r.Study, Embedder: r.Embedder, Reader: r.Reader,
 			K: r.K, Temperature: r.Temperature, MaxTokens: r.MaxTokens,
 			Prompt: r.Prompt, PromptDigest: r.PromptDigest, DatasetDigest: r.DatasetDigest,
-			StoreDigest: r.StoreDigest, FactsDigest: r.FactsDigest, Candidate: r.Candidate, Commit: r.Commit,
+			StoreDigest: r.StoreDigest, FactsDigest: r.FactsDigest, Candidate: r.Candidate, Hypothesis: r.Hypothesis, Commit: r.Commit,
 			Questions: r.Questions, Answered: r.Answered, When: r.When, Ended: r.Ended, By: r.By,
 			AgentModel: strings.TrimSpace(r.AgentModel), AgentHarness: strings.TrimSpace(r.AgentHarness),
 			MCPClient: strings.TrimSpace(r.MCPClient), ExperimentGroup: strings.TrimSpace(r.ExperimentGroup),
 			CostUSD: r.CostUSD, DurationMS: r.DurationMS,
 			EvidenceRefs:               cleanStrings(r.EvidenceRefs),
-			HoldoutBlind:               r.HoldoutBlind,
+			HoldoutBlind:               attested(r.Derived, flagHoldoutBlind),
 			HoldoutInfluencedSelection: r.HoldoutInfluencedSelection,
-			ProvenanceClean:            r.ProvenanceClean,
+			ProvenanceClean:            attested(r.Derived, flagProvenanceClean),
 			ProvenanceAuditRef:         strings.TrimSpace(r.ProvenanceAuditRef),
 			ReplicatedFrom:             strings.TrimSpace(r.ReplicatedFrom),
 			DiscoveryKind:              strings.TrimSpace(r.DiscoveryKind),
+			Derived:                    r.Derived,
 			Measures:                   r.Measures, Notes: r.Notes,
 			Visibility: "private", Trainable: false, Publishable: false,
 			FiledBy: by, FiledAs: as,
@@ -2033,6 +2040,7 @@ type runFilter struct {
 	Benchmarks      []string
 	System          string
 	Study           string
+	Candidate       string
 	Completion      string
 	Since           string
 	Until           string
@@ -2073,6 +2081,7 @@ func (f runFilter) keeps(run Run) bool {
 	case len(f.Benchmarks) > 0 && !slices.Contains(f.Benchmarks, run.Benchmark):
 	case f.System != "" && run.System != f.System:
 	case f.Study != "" && run.Study != f.Study:
+	case f.Candidate != "" && run.Candidate != f.Candidate:
 	case f.Completion != "" && run.Completion != f.Completion:
 	case len(f.AgentModels) > 0 && !slices.Contains(f.AgentModels, run.AgentModel):
 	case len(f.AgentHarnesses) > 0 && !slices.Contains(f.AgentHarnesses, run.AgentHarness):
@@ -2106,7 +2115,7 @@ func (r runRecord) toRun() Run {
 		Embedder: r.Embedder, Reader: r.Reader, K: r.K, Temperature: r.Temperature,
 		MaxTokens: r.MaxTokens, Prompt: r.Prompt, PromptDigest: r.PromptDigest,
 		DatasetDigest: r.DatasetDigest, StoreDigest: r.StoreDigest, FactsDigest: r.FactsDigest,
-		Candidate: r.Candidate, Commit: r.Commit, Questions: r.Questions, Answered: r.Answered,
+		Candidate: r.Candidate, Hypothesis: r.Hypothesis, Commit: r.Commit, Questions: r.Questions, Answered: r.Answered,
 		When: r.When, Ended: r.Ended, By: r.By,
 		AgentModel: r.AgentModel, AgentHarness: r.AgentHarness,
 		MCPClient: r.MCPClient, ExperimentGroup: r.ExperimentGroup,
@@ -2118,6 +2127,7 @@ func (r runRecord) toRun() Run {
 		ProvenanceAuditRef:         r.ProvenanceAuditRef,
 		ReplicatedFrom:             r.ReplicatedFrom,
 		DiscoveryKind:              r.DiscoveryKind,
+		Derived:                    r.Derived,
 		Completion:                 completionOf(r.Questions, r.Answered, r.Ended),
 		Measures:                   r.Measures, Notes: r.Notes,
 		Revision: r.Revision, Canonical: true,

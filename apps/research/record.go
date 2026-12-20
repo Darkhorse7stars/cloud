@@ -279,6 +279,10 @@ type Run struct {
 	// candidate: promotion is gated on the reviews of every run naming the
 	// candidate, never on runs the candidate chose to cite.
 	Candidate string `json:"candidate,omitempty"`
+	// Hypothesis is the hypothesis_id (sha256:<hex>) of the pre-registered
+	// hypothesis this run tests, when it tests one. A write that names one the
+	// project does not hold is refused; holdout_blind is derived from it.
+	Hypothesis string `json:"hypothesis,omitempty"`
 	// Commit is the commit the harness was frozen at. Together with the
 	// digests above and the knobs beside them it is what "re-runnable from its
 	// own record" means.
@@ -323,15 +327,27 @@ type Run struct {
 	// EvidenceRefs lists per-question/per-item evidence artifact digests or URIs
 	// verified in the research artifact/evidence store. Required for promotion.
 	EvidenceRefs []string `json:"evidence_refs,omitempty"`
-	// HoldoutBlind attests that candidate selection was blind to holdout items.
+	// HoldoutBlind is DERIVED, never taken from a write: the server sets it from
+	// the hypothesis this run names, true only when that hypothesis was registered
+	// before the run's reported start and before the run was first filed. A value
+	// sent in a write is ignored; `derived` carries the basis.
 	HoldoutBlind *bool `json:"holdout_blind,omitempty"`
-	// HoldoutInfluencedSelection flags that holdout data influenced selection,
-	// failing the promotion gate closed with holdout_leakage_detected.
+	// HoldoutInfluencedSelection is the filer's own report that holdout data
+	// influenced selection. It can only fail the promotion gate closed with
+	// holdout_leakage_detected; no value of it makes a run blind.
 	HoldoutInfluencedSelection bool `json:"holdout_influenced_selection,omitempty"`
-	// ProvenanceClean attests that training data passed decontamination checks.
+	// ProvenanceClean is DERIVED, never taken from a write: the server sets it
+	// from the decontamination record provenance_audit_ref names, true only when
+	// that record covers this run's dataset_digest and its own counts show no
+	// overlap. A value sent in a write is ignored; `derived` carries the basis.
 	ProvenanceClean *bool `json:"provenance_clean,omitempty"`
-	// ProvenanceAuditRef names the decontamination audit artifact in the store.
+	// ProvenanceAuditRef names the decontamination record in the store, an
+	// artifact by its sha256 or a piece of evidence by its uri, hash or id.
 	ProvenanceAuditRef string `json:"provenance_audit_ref,omitempty"`
+	// Derived is how the server decided holdout_blind and provenance_clean when
+	// this version was filed: each value with its rule, its basis and the records
+	// it read. The promotion gate derives them again over the ledger as it stands.
+	Derived []Derivation `json:"derived,omitempty"`
 	// ReplicatedFrom names a prior run ID independently replicated by this run.
 	ReplicatedFrom string `json:"replicated_from,omitempty"`
 	// DiscoveryKind classifies first-class scientific outcomes (confirmed_improvement,
@@ -871,11 +887,17 @@ func (o ops) postRuns(ctx context.Context, in *runBatch) (*recordBatch, error) {
 		if r.Candidate != "" && !isArtifact(r.Candidate) {
 			return nil, zip.Errorf(http.StatusUnprocessableEntity, "run candidate is the candidate_id it evaluated, sha256:<64 lowercase hex>")
 		}
+		if r.Hypothesis != "" && !isArtifact(r.Hypothesis) {
+			return nil, zip.Errorf(http.StatusUnprocessableEntity, "run hypothesis is the hypothesis_id it tests, sha256:<64 lowercase hex>")
+		}
 	}
 	runs, resolvedIDs, err := st.resolveRunIDs(ctx, proj, in.Runs)
 	if err != nil {
 		o.s.Log.Error("research run id resolution failed", "org", org, "err", err)
 		return nil, zip.Errorf(http.StatusInternalServerError, "research run write failed")
+	}
+	if err := o.deriveRuns(ctx, st, org, proj, runs); err != nil {
+		return nil, err
 	}
 	added, err := st.putRunsBy(ctx, proj, runs, by(ctx), callerIdentities(ctx))
 	if err != nil {
@@ -923,6 +945,9 @@ type runsIn struct {
 	System string `json:"system"`
 	// Study narrows to the runs belonging to one study.
 	Study string `json:"study"`
+	// Candidate narrows to the runs that name one candidate_id (sha256:<hex>): the
+	// runs the promotion gate reads for it.
+	Candidate string `json:"candidate"`
 	// AgentModel narrows to runs executed by one or more comma-separated agent models.
 	AgentModel string `json:"agent_model"`
 	// AgentHarness narrows to runs executed by one or more comma-separated agent harnesses.
