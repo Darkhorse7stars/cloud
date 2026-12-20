@@ -234,8 +234,9 @@ func forgeEvent(c *zip.Ctx) string {
 }
 
 // forgePush tells git what a verified push landed on the forge, for the org its
-// namespace maps to. A delete, and a namespace no org owns, is answered 200 and
-// ignored.
+// namespace maps to across both the forge table and the estate accounts, so a
+// push to hanzo-inc/<repo> reaches the sync that mirrors it out. A delete, and a
+// namespace no org owns, is answered 200 and ignored.
 func forgePush(s *cloud.Service[state], c *zip.Ctx, body []byte) error {
 	var ev struct {
 		Ref        string `json:"ref"`
@@ -266,7 +267,7 @@ func forgePush(s *cloud.Service[state], c *zip.Ctx, body []byte) error {
 	if strings.Trim(ev.After, "0") == "" {
 		return c.JSON(http.StatusOK, map[string]any{"ignored": "a delete"})
 	}
-	org, err := forge.Org(owner)
+	org, err := forge.AccountOrg(owner)
 	if err != nil {
 		return c.JSON(http.StatusOK, map[string]any{"ignored": "forge namespace maps to no org"})
 	}
@@ -292,7 +293,7 @@ func forgePush(s *cloud.Service[state], c *zip.Ctx, body []byte) error {
 		Locator: ev.Repository.CloneURL, Repo: ev.Repository.Name,
 		Ref: ev.Ref, Before: ev.Before, After: ev.After, Actor: actor,
 	}
-	gateRun(s, owner, "sending a push on to its synced upstream", func(ctx context.Context) error {
+	syncRun(s, owner, "sending a push on to its synced upstream", func(ctx context.Context) error {
 		_, err := cloud.Sync(ctx, pushed)
 		if errors.Is(err, cloud.ErrSyncUnavailable) || errors.Is(err, cloud.ErrNoPeer) {
 			return nil

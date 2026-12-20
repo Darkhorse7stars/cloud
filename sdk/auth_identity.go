@@ -825,6 +825,13 @@ func (v *Boundary) validate(raw string) (*idClaims, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The credential IAM signs for an organization's CI runner is the Factory's
+	// alone: it names its org with the role admin, which is how the Factory reads
+	// what the runner may do for it, and no session on this API is that. It is
+	// refused here as an invalid token is, so no reader below it ever sees one.
+	if claims.Runner != nil {
+		return nil, errRunnerToken
+	}
 	if err := addressedHere(claims.Audience); err != nil {
 		return nil, err
 	}
@@ -854,6 +861,9 @@ func (v *Boundary) validate(raw string) (*idClaims, error) {
 	}
 	return c, nil
 }
+
+// errRunnerToken is the refusal of a token IAM signed for an organization's CI runner.
+var errRunnerToken = errors.New("identity: a runner token is not a session")
 
 // addressedHere refuses a token minted for another resource server. IAM makes an
 // RFC 8707 resource the token's only audience, verbatim, for any resource it is

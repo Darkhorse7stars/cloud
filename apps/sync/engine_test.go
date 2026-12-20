@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"fmt"
+	gosync "sync"
 	"testing"
 	"time"
 
@@ -247,6 +248,70 @@ func TestEngineRoutesAPushOnTheForgeToTheSyncsThatSend(t *testing.T) {
 		}
 		if fp.count() != 2 {
 			t.Fatalf("the provider reconciled %d times, want 2", fp.count())
+		}
+	})
+}
+
+// Refs of one sync that land together each keep their cursor entry: every event
+// found the cursor empty, and none writes the others away.
+func TestEngineCursorKeepsEveryRefThatLandedTogether(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		mountSync(t)
+		st := testStore(t)
+		sy := seed(t, st, Sync{
+			ID: "s1", Kind: "fake", Direction: dirBoth, Actor: "bot",
+			Source: Endpoint{Provider: "src", Locator: "s1"},
+			Target: Endpoint{Provider: "tgt", Locator: "t1"},
+		})
+		const refs = 24
+		var wg gosync.WaitGroup
+		for i := range refs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				ev := Event{Ref: fmt.Sprintf("refs/heads/b%d", i), After: fmt.Sprintf("sha%d", i)}
+				advanceCursor(context.Background(), st, mounted.Load(), sy, parseCursor(sy.Cursor), ev)
+			}()
+		}
+		wg.Wait()
+		got, err := st.Get(context.Background(), "acme", sy.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cur := parseCursor(got.Cursor); len(cur) != refs {
+			t.Fatalf("cursor holds %d of %d refs: %v", len(cur), refs, cur)
+		}
+	})
+}
+
+// A push on the forge resolves every sync that sends, and only the one it names
+// waits for a reconcile slot: with every slot held, the others answer at once.
+func TestEngineForgePushTakesNoSlotForASyncItDoesNotConcern(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		mountSync(t)
+		st := testStore(t)
+		other := seed(t, st, Sync{
+			ID: "other", Kind: "git", Direction: dirPush, Actor: "bot",
+			Source: Endpoint{Provider: provGitHub, Locator: "https://github.com/acme-gh/other.git"},
+			Target: Endpoint{Provider: provNative, Locator: "other"},
+		})
+		for range cap(reconcileSem) {
+			reconcileSem <- struct{}{}
+		}
+		t.Cleanup(func() {
+			for range cap(reconcileSem) {
+				<-reconcileSem
+			}
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		ev := Event{Provider: provForge, Org: "acme", Repo: "widgets", Ref: "refs/heads/main", After: "aaa"}
+		began := time.Now()
+		if runBounded(ctx, st, other, ev) {
+			t.Fatal("a push for another repository ran a sync")
+		}
+		if waited := time.Since(began); waited > time.Second {
+			t.Fatalf("a sync the push does not concern waited %v for a slot", waited)
 		}
 	})
 }

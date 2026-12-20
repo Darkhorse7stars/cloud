@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"hanzo.ai/cloud/forge"
 )
@@ -220,5 +221,31 @@ func TestForgeRefused(t *testing.T) {
 		if got := forgeRefused(c.err); got != c.want {
 			t.Errorf("forgeRefused(%v) = %v, want %v", c.err, got, c.want)
 		}
+	}
+}
+
+// Reconciles refused together drop the held credential once: the first mint is
+// the one the rest should find.
+func TestInvalidateForgeDropsTheCredentialOncePerWindow(t *testing.T) {
+	mountSync(t)
+	s := mounted.Load()
+	forgeInvalidated.Store(0)
+	t.Cleanup(func() { forgeInvalidated.Store(0) })
+	dropped := func() int64 { return forgeInvalidated.Load() }
+	invalidateForge(s)
+	first := dropped()
+	if first == 0 {
+		t.Fatal("the first refusal did not drop the credential")
+	}
+	for range 8 {
+		invalidateForge(s)
+	}
+	if dropped() != first {
+		t.Fatal("a refusal inside the window dropped the credential again")
+	}
+	forgeInvalidated.Store(time.Now().Add(-2 * forgeRemint).UnixNano())
+	invalidateForge(s)
+	if dropped() == first {
+		t.Fatal("a refusal after the window did not drop the credential")
 	}
 }
