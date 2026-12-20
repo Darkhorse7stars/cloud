@@ -228,21 +228,15 @@ func ParseLogicalService(raw string) (string, bool) {
 	return s, true
 }
 
-// fabric holds the cloud's process-wide hanzozt fabric context once opened.
+// fabric holds the cloud's process-wide hanzozt fabric context once opened and
+// authenticated. openFn is overridden only in unit tests.
 var fabric struct {
 	sync.Mutex
-	ztx sdkzt.Context
+	ztx    sdkzt.Context
+	openFn func() (sdkzt.Context, error)
 }
 
-// Context returns the cloud's fabric context, opening it lazily on first use.
-// A failed open is not cached so a transient controller outage recovers on the
-// next dial.
-func Context() (sdkzt.Context, error) {
-	fabric.Lock()
-	defer fabric.Unlock()
-	if fabric.ztx != nil {
-		return fabric.ztx, nil
-	}
+func openDefaultContext() (sdkzt.Context, error) {
 	src := iam.Machine()
 	if src == nil {
 		return nil, fmt.Errorf("dialing a %s service requires the cloud's own IAM identity (IAM_CLIENT_ID, IAM_CLIENT_SECRET)", Suffix)
@@ -252,12 +246,70 @@ func Context() (sdkzt.Context, error) {
 		return nil, fmt.Errorf("read the system roots: %w", err)
 	}
 	base := strings.TrimRight(env.Or("ZT_CONTROLLER_URL", "https://zt-api.hanzo.ai"), "/")
-	ztx, err := Open(base, src, roots)
+	return Open(base, src, roots)
+}
+
+// Context returns the cloud's authenticated fabric context, opening and
+// authenticating it lazily on first use. A failed open or Authenticate() closes
+// the context and is NOT cached, so pre-boot calls before embedded IAM is ready
+// or transient controller outages never poison the singleton.
+func Context() (sdkzt.Context, error) {
+	fabric.Lock()
+	defer fabric.Unlock()
+	if fabric.ztx != nil {
+		return fabric.ztx, nil
+	}
+	opener := fabric.openFn
+	if opener == nil {
+		opener = openDefaultContext
+	}
+	ztx, err := opener()
 	if err != nil {
 		return nil, err
 	}
+	if err := ztx.Authenticate(); err != nil {
+		ztx.Close()
+		return nil, fmt.Errorf("authenticate fabric session: %w", err)
+	}
 	fabric.ztx = ztx
 	return ztx, nil
+}
+
+// resetContext clears fabric.ztx ONLY if it is still the failed instance
+// (preventing concurrent double-reset), then closes the stale context outside
+// the lock so concurrent callers do not block on teardown.
+func resetContext(failed sdkzt.Context) {
+	if failed == nil {
+		return
+	}
+	fabric.Lock()
+	var stale sdkzt.Context
+	if fabric.ztx == failed {
+		fabric.ztx = nil
+		stale = failed
+	}
+	fabric.Unlock()
+	if stale != nil {
+		stale.Close()
+	}
+}
+
+// isInvalidSessionErr reports whether a fabric dial error indicates a stale,
+// revoked, or unauthenticated controller/edge session that warrants resetting
+// the cached fabric context and retrying once.
+func isInvalidSessionErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "invalid session") ||
+		strings.Contains(msg, "invalid_session") ||
+		strings.Contains(msg, "invalid api session") ||
+		strings.Contains(msg, "session expired") ||
+		strings.Contains(msg, "session not found") ||
+		strings.Contains(msg, "no apisession") ||
+		strings.Contains(msg, "not authenticated") ||
+		strings.Contains(msg, "unauthorized")
 }
 
 // Open builds a fabric context on the controller at base that logs in by
@@ -308,8 +360,24 @@ func (b *bearer) AuthenticateRequest(r runtime.ClientRequest, reg strfmt.Registr
 	return r.SetHeaderParam("Authorization", "Bearer "+t.AccessToken)
 }
 
+func dialWithContext(ctx context.Context, ztx sdkzt.Context, name string) (net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		timeout := time.Until(deadline)
+		if timeout <= 0 {
+			return nil, context.DeadlineExceeded
+		}
+		return ztx.DialWithOptions(name, &sdkzt.DialOptions{ConnectTimeout: timeout})
+	}
+	return ztx.Dial(name)
+}
+
 // DialContext dials a logical hanzozt service name (e.g. "mpc", "k3s.acme")
 // over the fabric, honoring ctx deadlines via DialOptions.ConnectTimeout.
+// If the dial fails with an invalid/expired session error, it resets the stale
+// singleton context (only if unchanged), re-authenticates, and retries once.
 func DialContext(ctx context.Context, service string) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -322,18 +390,19 @@ func DialContext(ctx context.Context, service string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	var opts *sdkzt.DialOptions
-	if deadline, ok := ctx.Deadline(); ok {
-		timeout := time.Until(deadline)
-		if timeout <= 0 {
-			return nil, context.DeadlineExceeded
-		}
-		opts = &sdkzt.DialOptions{ConnectTimeout: timeout}
+	conn, err := dialWithContext(ctx, ztx, name)
+	if err == nil || !isInvalidSessionErr(err) {
+		return conn, err
 	}
-	if opts != nil {
-		return ztx.DialWithOptions(name, opts)
+	resetContext(ztx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	return ztx.Dial(name)
+	fresh, err := Context()
+	if err != nil {
+		return nil, err
+	}
+	return dialWithContext(ctx, fresh, name)
 }
 
 // DialAddr dials a "<service>.zt[:port]" address over the fabric using a
