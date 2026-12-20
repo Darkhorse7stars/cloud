@@ -219,14 +219,36 @@ func (in sandbox) checkedOut() bool {
 	return err == nil && ran.ExitCode == 0
 }
 
-// cloneRemote clones req.Remote into the sandbox workdir. When req.BaseBranch is
-// an unpushed agent/* branch or the conventional "main" default on a repository
-// whose upstream HEAD points elsewhere (e.g. master) or has no commits yet, it
-// falls back to cloning remote HEAD without -b.
+// cloneRemote clones req.Remote into the sandbox workdir. When req.MirrorCache
+// is configured, it first populates/updates a node-local bare mirror and passes
+// `--reference-if-able <mirror>`, falling back cleanly to a direct clone on any
+// mirror error or corruption. When req.BaseBranch is an unpushed agent/* branch
+// or the conventional "main" default on a repository whose upstream HEAD points
+// elsewhere (e.g. master) or has no commits yet, it falls back to cloning remote
+// HEAD without -b.
 func (in sandbox) cloneRemote(req *RunRequest) error {
+	if req.MirrorCache != nil && strings.TrimSpace(req.MirrorPath) == "" && strings.TrimSpace(req.Remote) != "" {
+		if mirrorPath, _, merr := req.MirrorCache.Ensure(in.ctx, *req); merr == nil && mirrorPath != "" {
+			req.MirrorPath = mirrorPath
+		}
+	}
 	_, err := in.reach(*req, cloneArgv(*req), "clone")
 	if err == nil {
 		return nil
+	}
+	// If a clone using --reference-if-able failed (for instance due to a corrupt
+	// or inaccessible mirror), invalidate and retry cleanly with a direct clone.
+	if strings.TrimSpace(req.MirrorPath) != "" && !remoteBranchMissing(err) && !emptyRemoteCloneErr(err) {
+		if req.MirrorCache != nil {
+			_ = req.MirrorCache.Invalidate(req.Remote)
+		}
+		req.MirrorPath = ""
+		_, _ = in.do([]string{"sh", "-c", "rm -rf .git"}, "clean partial checkout before direct clone fallback")
+		if _, ferr := in.reach(*req, cloneArgv(*req), "clone"); ferr == nil {
+			return nil
+		} else {
+			err = ferr
+		}
 	}
 	if canFallbackCloneBranch(req.BaseBranch) && remoteBranchMissing(err) {
 		req.BaseBranch = ""

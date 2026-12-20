@@ -112,6 +112,14 @@ func githubWebhook(s *cloud.Service[state], c *zip.Ctx) error {
 		// A pull request that closes an issue is told to the issue's thread
 		// (github_thread.go).
 		return handleGitHubPullEvent(s, c, body)
+	case "pull_request_review_comment":
+		// Inline PR review comments: @hanzo mention dispatch (collaborator-gated)
+		// and holistic review aggregation for self-managed PRs (github_thread.go).
+		return handleGitHubReviewCommentEvent(s, c, body)
+	case "check_suite", "check_run":
+		// Settled CI check events drive the bounded PR Self-Management loop
+		// (github_pr_loop.go).
+		return handleGitHubCheckEvent(s, c, event, body)
 	case "installation":
 		return handleGitHubInstallationEvent(s, c, body)
 	case "installation_repositories":

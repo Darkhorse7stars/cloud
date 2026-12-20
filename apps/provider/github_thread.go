@@ -17,7 +17,9 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -273,6 +275,30 @@ func handleGitHubPullEvent(s *cloud.Service[state], c *zip.Ctx, body []byte) err
 	}
 	// Whoever opened it, the App included: sync PR lifecycle (open/edit/label/
 	// reopen/sync/close/merge) to Factory with strict loop & privacy guards.
+	if ev.Pull.Number > 0 {
+		prLabels := make([]string, 0, len(ev.Pull.Labels))
+		for _, l := range ev.Pull.Labels {
+			prLabels = append(prLabels, l.Name)
+		}
+		switch {
+		case ev.Action == "closed" && ev.Pull.Merged:
+			defaultPRLoop.MarkMerged(org, ev.Repository.FullName, ev.Pull.Number)
+		case ev.Action == "closed":
+			defaultPRLoop.ResetPR(org, ev.Repository.FullName, ev.Pull.Number)
+		default:
+			defaultPRLoop.UpdateMetadata(PRSnapshot{
+				Org:          org,
+				RepoFullName: ev.Repository.FullName,
+				Number:       ev.Pull.Number,
+				HeadRef:      ev.Pull.Head.Ref,
+				HeadSHA:      ev.Pull.Head.SHA,
+				BaseRef:      ev.Pull.Base.Ref,
+				Title:        ev.Pull.Title,
+				Labels:       prLabels,
+				Draft:        ev.Pull.Draft,
+			})
+		}
+	}
 	if owner, repo, _ := strings.Cut(ev.Repository.FullName, "/"); owner != "" && repo != "" {
 		labels := make([]string, 0, len(ev.Pull.Labels))
 		for _, l := range ev.Pull.Labels {
@@ -361,4 +387,327 @@ func pulled(s *cloud.Service[state], org string, ev githubPullEvent, nums []int)
 		tell(ctx, s, org, res.Channel, ":twisted_rightwards_arrows: *"+esc(ev.Sender.Login)+"* "+verb+" a pull request that closes `"+
 			esc(ev.Repository.FullName+"#"+strconv.Itoa(n))+"`: "+esc(ev.Pull.Title)+" "+esc(ev.Pull.HTMLURL))
 	}
+}
+
+// ── @hanzo mention dispatch & PR review comments ─────────────────────────────
+
+// githubReviewCommentEvent is the slice of GitHub's `pull_request_review_comment`
+// webhook payload needed for @hanzo mention dispatch and holistic review aggregation.
+type githubReviewCommentEvent struct {
+	Action  string `json:"action"`
+	Comment struct {
+		ID                int64       `json:"id"`
+		Body              string      `json:"body"`
+		Path              string      `json:"path"`
+		Line              int         `json:"line"`
+		OriginalLine      int         `json:"original_line"`
+		DiffHunk          string      `json:"diff_hunk"`
+		CommitID          string      `json:"commit_id"`
+		AuthorAssociation string      `json:"author_association"`
+		User              githubActor `json:"user"`
+	} `json:"comment"`
+	PullRequest struct {
+		Number int    `json:"number"`
+		Title  string `json:"title"`
+		Body   string `json:"body"`
+		State  string `json:"state"`
+		Draft  bool   `json:"draft"`
+		Head   struct {
+			Ref string `json:"ref"`
+			SHA string `json:"sha"`
+		} `json:"head"`
+		Base struct {
+			Ref string `json:"ref"`
+		} `json:"base"`
+		Labels []struct {
+			Name string `json:"name"`
+		} `json:"labels"`
+	} `json:"pull_request"`
+	Repository struct {
+		Name     string `json:"name"`
+		FullName string `json:"full_name"`
+		Private  bool   `json:"private"`
+	} `json:"repository"`
+	Installation struct {
+		ID int64 `json:"id"`
+	} `json:"installation"`
+	Sender githubActor `json:"sender"`
+}
+
+// fencedCodeRE strips markdown fenced code blocks and inline code spans before
+// scanning for `@hanzo` mentions so documentation snippets cannot trigger runs.
+var (
+	fencedCodeRE = regexp.MustCompile("(?s)```.*?```")
+	inlineCodeRE = regexp.MustCompile("`[^`]*`")
+)
+
+// parseHanzoMention extracts the instruction text when body mentions `@hanzo`
+// (or `@<GITHUB_APP_SLUG>` when configured) outside code blocks as a whole word.
+func parseHanzoMention(body string) (string, bool) {
+	cleaned := fencedCodeRE.ReplaceAllString(body, "")
+	cleaned = inlineCodeRE.ReplaceAllString(cleaned, "")
+	handles := []string{"@hanzo"}
+	if slug := strings.TrimSpace(env.Or(githubAppSlugEnv, "")); slug != "" && !strings.EqualFold(slug, "hanzo") {
+		handles = append(handles, "@"+slug)
+	}
+	for _, h := range handles {
+		if text, ok := stripMention(cleaned, h); ok {
+			return text, true
+		}
+	}
+	return "", false
+}
+
+// isTrustedAuthorAssociation reports whether GitHub's signed author_association
+// proves the commenter is a repository owner, organization member, or invited
+// repository collaborator. Untrusted drive-by associations (NONE, FIRST_TIMER,
+// FIRST_TIME_CONTRIBUTOR, CONTRIBUTOR, MANNEQUIN, empty) return false.
+func isTrustedAuthorAssociation(assoc string) bool {
+	switch strings.ToUpper(strings.TrimSpace(assoc)) {
+	case "OWNER", "MEMBER", "COLLABORATOR":
+		return true
+	default:
+		return false
+	}
+}
+
+// isUntrustedAuthorAssociation reports whether GitHub explicitly classified
+// the commenter as a non-collaborator / external drive-by user.
+func isUntrustedAuthorAssociation(assoc string) bool {
+	switch strings.ToUpper(strings.TrimSpace(assoc)) {
+	case "NONE", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "CONTRIBUTOR", "MANNEQUIN":
+		return true
+	default:
+		return false
+	}
+}
+
+// collaboratorPermCheck verifies repo collaborator write/maintain/admin
+// permission via GitHub REST API when author_association is omitted.
+// Replaceable in tests; fail-closed on any error.
+var collaboratorPermCheck = func(ctx context.Context, org, repoFullName, login string) (bool, error) {
+	owner, repo, ok := strings.Cut(strings.TrimSpace(repoFullName), "/")
+	if !ok || owner == "" || repo == "" || strings.TrimSpace(login) == "" {
+		return false, nil
+	}
+	tok, err := InstallationToken(ctx, org, owner)
+	if err != nil {
+		return false, err
+	}
+	var resp struct {
+		Permission string `json:"permission"`
+	}
+	path := fmt.Sprintf("/repos/%s/%s/collaborators/%s/permission",
+		url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(login))
+	if err := githubGet(ctx, tok, path, &resp); err != nil {
+		return false, err
+	}
+	switch strings.ToLower(strings.TrimSpace(resp.Permission)) {
+	case "admin", "maintain", "write":
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
+// isAuthorizedGitHubCommenter strictly gates coding-run dispatch to verified
+// repository collaborators or org members. Fail-closed: bots, explicitly
+// untrusted associations, and failed permission lookups are always denied.
+func isAuthorizedGitHubCommenter(ctx context.Context, org, repoFullName string, actor githubActor, authorAssociation string) bool {
+	if actor.Type == "Bot" || self(actor) || isBotActor(actor.Login) {
+		return false
+	}
+	if strings.TrimSpace(actor.Login) == "" {
+		return false
+	}
+	if isTrustedAuthorAssociation(authorAssociation) {
+		return true
+	}
+	if isUntrustedAuthorAssociation(authorAssociation) {
+		return false
+	}
+	// author_association omitted -> fail-closed live collaborator check.
+	ok, err := collaboratorPermCheck(ctx, org, repoFullName, actor.Login)
+	return err == nil && ok
+}
+
+// mentionCodingDispatchFn launches a coding run triggered by an authorized
+// `@hanzo` GitHub comment. Replaceable in tests.
+var mentionCodingDispatchFn = func(ctx context.Context, s *cloud.Service[state], org string, installationID, actorID int64, in client.CodingStartIn) error {
+	link, say, _ := channelIdentity(s, org, "github",
+		strconv.FormatInt(installationID, 10), strconv.FormatInt(actorID, 10))
+	if say != "" || link.Subject == "" {
+		return fmt.Errorf("commenter has no linked Hanzo account")
+	}
+	as := zip.WithCaller(ctx, zip.Caller{Org: org, User: link.Subject})
+	_, err := plane.Call[client.CodingStartIn, client.CodingStarted](as, agentspeer.App, client.AgentsCodingStart, &in)
+	return err
+}
+
+func dispatchPRCommentMention(ctx context.Context, s *cloud.Service[state], org string, ev githubIssueEvent) (bool, map[string]any) {
+	if ev.Action != "created" || ev.Comment.ID == 0 {
+		return false, nil
+	}
+	actor := githubActor{ID: ev.Comment.User.ID, Login: ev.Comment.User.Login, Type: ev.Comment.User.Type}
+	if actor.Login == "" {
+		actor = ev.Sender
+	}
+	instruction, ok := parseHanzoMention(ev.Comment.Body)
+	if !ok {
+		return false, nil
+	}
+	if !isAuthorizedGitHubCommenter(ctx, org, ev.Repository.FullName, actor, ev.Comment.AuthorAssociation) {
+		s.Log.Warn("github: rejected unauthorized @hanzo PR comment dispatch",
+			"org", org, "repo", ev.Repository.FullName, "pr", ev.Issue.Number,
+			"actor", actor.Login, "association", ev.Comment.AuthorAssociation)
+		return true, map[string]any{"ignored": "unauthorized commenter"}
+	}
+	prompt := fmt.Sprintf("PR #%d (%s) in %s — @%s requested:\n\n%s",
+		ev.Issue.Number, strings.TrimSpace(ev.Issue.Title), ev.Repository.FullName, actor.Login,
+		firstNonEmpty(instruction, ev.Issue.Title))
+	in := client.CodingStartIn{
+		Repo:   issueRepo(org, ev.Repository.FullName),
+		Prompt: prompt,
+		Issue:  client.Issue(strconv.Itoa(ev.Issue.Number)),
+	}
+	go func() {
+		dctx, cancel := context.WithTimeout(cloud.For(context.Background(), org), handBudget)
+		defer cancel()
+		if err := mentionCodingDispatchFn(dctx, s, org, ev.Installation.ID, actor.ID, in); err != nil {
+			s.Log.Warn("github: @hanzo PR comment dispatch failed",
+				"org", org, "repo", ev.Repository.FullName, "pr", ev.Issue.Number, "err", err)
+		}
+	}()
+	return true, map[string]any{"dispatched": true, "pr": ev.Issue.Number, "actor": actor.Login}
+}
+
+func dispatchIssueCommentMention(ctx context.Context, s *cloud.Service[state], org string, ev githubIssueEvent, room string) (bool, map[string]any) {
+	if ev.Action != "created" || ev.Comment.ID == 0 {
+		return false, nil
+	}
+	actor := githubActor{ID: ev.Comment.User.ID, Login: ev.Comment.User.Login, Type: ev.Comment.User.Type}
+	if actor.Login == "" {
+		actor = ev.Sender
+	}
+	instruction, ok := parseHanzoMention(ev.Comment.Body)
+	if !ok {
+		return false, nil
+	}
+	if !isAuthorizedGitHubCommenter(ctx, org, ev.Repository.FullName, actor, ev.Comment.AuthorAssociation) {
+		s.Log.Warn("github: rejected unauthorized @hanzo issue comment dispatch",
+			"org", org, "repo", ev.Repository.FullName, "issue", ev.Issue.Number,
+			"actor", actor.Login, "association", ev.Comment.AuthorAssociation)
+		return true, map[string]any{"ignored": "unauthorized commenter"}
+	}
+	to, _ := client.ReplyTo(room)
+	prompt := fmt.Sprintf("Issue #%d (%s) in %s — @%s requested:\n\n%s",
+		ev.Issue.Number, strings.TrimSpace(ev.Issue.Title), ev.Repository.FullName, actor.Login,
+		firstNonEmpty(instruction, ev.Issue.Title))
+	in := client.CodingStartIn{
+		Repo:   issueRepo(org, ev.Repository.FullName),
+		Prompt: prompt,
+		Issue:  client.Issue(strconv.Itoa(ev.Issue.Number)),
+		Reply:  to,
+	}
+	go func() {
+		dctx, cancel := context.WithTimeout(cloud.For(context.Background(), org), handBudget)
+		defer cancel()
+		if err := mentionCodingDispatchFn(dctx, s, org, ev.Installation.ID, actor.ID, in); err != nil {
+			s.Log.Warn("github: @hanzo issue comment dispatch failed",
+				"org", org, "repo", ev.Repository.FullName, "issue", ev.Issue.Number, "err", err)
+		}
+	}()
+	return true, map[string]any{"dispatched": true, "issue": ev.Issue.Number, "actor": actor.Login}
+}
+
+// handleGitHubReviewCommentEvent processes verified `pull_request_review_comment`
+// webhooks:
+//  1. If the comment mentions `@hanzo`, enforces strict collaborator/org
+//     authorization and dispatches a coding run scoped to the PR branch, file,
+//     line, and diff hunk.
+//  2. Otherwise, if from an authorized collaborator, buffers the review comment
+//     in defaultPRLoop for holistic aggregation into a single revision pass.
+func handleGitHubReviewCommentEvent(s *cloud.Service[state], c *zip.Ctx, body []byte) error {
+	var ev githubReviewCommentEvent
+	if err := json.Unmarshal(body, &ev); err != nil {
+		return zip.ErrBadRequest("invalid review comment payload")
+	}
+	if ev.Action != "created" || ev.Comment.ID == 0 || ev.PullRequest.Number <= 0 || ev.Repository.FullName == "" {
+		return c.JSON(http.StatusOK, map[string]any{"ignored": "review comment"})
+	}
+	if ev.Installation.ID == 0 {
+		return c.JSON(http.StatusOK, map[string]any{"ignored": "no installation"})
+	}
+	org, ok := OrgForExternalID("github", strconv.FormatInt(ev.Installation.ID, 10))
+	if !ok {
+		return c.JSON(http.StatusOK, map[string]any{"ignored": "unknown installation"})
+	}
+	actor := ev.Comment.User
+	if actor.Login == "" {
+		actor = ev.Sender
+	}
+	if actor.Type == "Bot" || self(actor) || isBotActor(actor.Login) {
+		return c.JSON(http.StatusOK, map[string]any{"ignored": "bot commenter"})
+	}
+	line := ev.Comment.Line
+	if line == 0 {
+		line = ev.Comment.OriginalLine
+	}
+
+	if instruction, mentioned := parseHanzoMention(ev.Comment.Body); mentioned {
+		if !isAuthorizedGitHubCommenter(c.Context(), org, ev.Repository.FullName, actor, ev.Comment.AuthorAssociation) {
+			s.Log.Warn("github: rejected unauthorized @hanzo review comment dispatch",
+				"org", org, "repo", ev.Repository.FullName, "pr", ev.PullRequest.Number,
+				"actor", actor.Login, "association", ev.Comment.AuthorAssociation)
+			return c.JSON(http.StatusOK, map[string]any{"ignored": "unauthorized commenter"})
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "PR #%d (%s) review comment by @%s on %s",
+			ev.PullRequest.Number, strings.TrimSpace(ev.PullRequest.Title), actor.Login, ev.Comment.Path)
+		if line > 0 {
+			fmt.Fprintf(&b, ":%d", line)
+		}
+		b.WriteString(":\n\n")
+		b.WriteString(firstNonEmpty(instruction, ev.Comment.Body))
+		if dh := strings.TrimSpace(ev.Comment.DiffHunk); dh != "" {
+			b.WriteString("\n\nDiff context:\n```diff\n")
+			b.WriteString(dh)
+			b.WriteString("\n```")
+		}
+		in := client.CodingStartIn{
+			Repo:   issueRepo(org, ev.Repository.FullName),
+			Prompt: b.String(),
+			Base:   ev.PullRequest.Head.Ref,
+			Branch: ev.PullRequest.Head.Ref,
+			Issue:  client.Issue(strconv.Itoa(ev.PullRequest.Number)),
+		}
+		go func() {
+			dctx, cancel := context.WithTimeout(cloud.For(context.Background(), org), handBudget)
+			defer cancel()
+			if err := mentionCodingDispatchFn(dctx, s, org, ev.Installation.ID, actor.ID, in); err != nil {
+				s.Log.Warn("github: @hanzo review comment dispatch failed",
+					"org", org, "repo", ev.Repository.FullName, "pr", ev.PullRequest.Number, "err", err)
+			}
+		}()
+		return c.JSON(http.StatusOK, map[string]any{
+			"dispatched": true,
+			"pr":         ev.PullRequest.Number,
+			"path":       ev.Comment.Path,
+			"line":       line,
+			"actor":      actor.Login,
+		})
+	}
+
+	// Non-@hanzo review comments from authorized collaborators are buffered for
+	// holistic aggregation by the PR Self-Management loop.
+	buffered := defaultPRLoop.RecordReviewComment(org, ev.Repository.FullName, ev.PullRequest.Number, ReviewFeedback{
+		ID:                ev.Comment.ID,
+		Author:            actor.Login,
+		AuthorAssociation: ev.Comment.AuthorAssociation,
+		Path:              ev.Comment.Path,
+		Line:              line,
+		DiffHunk:          ev.Comment.DiffHunk,
+		Body:              ev.Comment.Body,
+	})
+	return c.JSON(http.StatusOK, map[string]any{"buffered": buffered, "pr": ev.PullRequest.Number})
 }

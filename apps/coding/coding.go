@@ -313,6 +313,12 @@ type RunRequest struct {
 	Prompt            string
 	SessionID         string
 	RunTimeoutSeconds int
+	// MirrorPath is an optional local bare-mirror directory passed to git clone
+	// via --reference-if-able to accelerate repeat clones.
+	MirrorPath string `json:"-"`
+	// MirrorCache is an optional node-local bare-mirror cache manager used by
+	// cloneRemote to populate/update MirrorPath before cloning.
+	MirrorCache *MirrorCache `json:"-"`
 	// Key is the run's credential — an OpenSSH private key, or a GitHub token
 	// over HTTPS — write-only, never logged, scrubbed out of everything that
 	// leaves the sandbox. Known is the forge's host key, which is public and pins

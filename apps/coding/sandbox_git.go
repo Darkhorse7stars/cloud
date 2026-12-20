@@ -278,6 +278,9 @@ func cloneArgv(req RunRequest) []string {
 		argv = append(argv, "--depth", "1")
 	}
 	argv = append(argv, tuned...)
+	if m := strings.TrimSpace(req.MirrorPath); m != "" {
+		argv = append(argv, "--reference-if-able", m)
+	}
 	if b := strings.TrimSpace(req.BaseBranch); b != "" {
 		argv = append(argv, "-b", b)
 	}

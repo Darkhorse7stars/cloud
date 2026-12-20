@@ -47,9 +47,10 @@ type githubIssueEvent struct {
 	// Comment is set on `issue_comment` events: the body a turn reads and the
 	// account that wrote it. A Bot never addresses the agent.
 	Comment struct {
-		ID   int64  `json:"id"`
-		Body string `json:"body"`
-		User struct {
+		ID                int64  `json:"id"`
+		Body              string `json:"body"`
+		AuthorAssociation string `json:"author_association"`
+		User              struct {
 			ID    int64  `json:"id"`
 			Login string `json:"login"`
 			Type  string `json:"type"`
@@ -168,6 +169,11 @@ func handleGitHubIssueEvent(s *cloud.Service[state], c *zip.Ctx, body []byte) er
 						"sender": ev.Sender.Login,
 					})
 				}
+				// @hanzo mention on a PR conversation comment: strictly gated by
+				// repository collaborator/org authorization before dispatching a run.
+				if handled, status := dispatchPRCommentMention(c.Context(), s, org, ev); handled {
+					return c.JSON(http.StatusOK, status)
+				}
 			}
 		}
 		return c.JSON(http.StatusOK, map[string]any{"ignored": "pull request"})
@@ -223,6 +229,14 @@ func handleGitHubIssueEvent(s *cloud.Service[state], c *zip.Ctx, body []byte) er
 		}
 		dedupe := firstNonEmpty(c.Header("X-GitHub-Delivery"), dedupeFallback)
 		fireTrigger(c.Context(), org, "github", triggerName(evKind, ev.Action), dedupe, 0, payload)
+	}
+	// A comment mentioning `@hanzo` on an issue dispatches a coding run only when
+	// the commenter is an authorized repo collaborator/org member (fail-closed).
+	if handled, status := dispatchIssueCommentMention(c.Context(), s, org, ev, res.Channel); handled {
+		status["mirrored"] = true
+		status["created"] = created
+		status["action"] = ev.Action
+		return c.JSON(http.StatusOK, status)
 	}
 	// A comment that addresses the App is a turn: the issue is the room, the
 	// commenter the sender, the installation the account (github.go in transport).
