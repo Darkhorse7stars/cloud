@@ -593,6 +593,9 @@ func newViewer(ctx context.Context, w who) *viewer {
 // claiming it, and a job's row carries its input and its lease, so the lane is read
 // only by its sender, an org admin and the owner of the org's fleet.
 func (v *viewer) may(rawQueue, typ string, input json.RawMessage) *refusal {
+	if reservedEval(typ) {
+		return refused(http.StatusForbidden, "read sealed results through Eval")
+	}
 	q, ok := classify(rawQueue)
 	if !ok {
 		if v.w.admin() {

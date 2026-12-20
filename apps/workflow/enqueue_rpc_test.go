@@ -47,6 +47,62 @@ func job(id string) *client.EnqueueIn {
 	}
 }
 
+func TestEvalHasOneProducerAndOneReader(t *testing.T) {
+	srv := linked(t)
+	ctx := cloud.ForCaller(context.Background(), "acme", "u-acme")
+	peer := cloud.ForCaller(context.Background(), "acme", "u-else")
+	in := job("evaluation")
+	in.Type = evalRun
+	in.Input = []byte(`{"v":1,"items":[]}`)
+	w := callerPlane(ctx)
+	for _, op := range []string{"activity.start", "workflow.start", "schedule.save", "mcp.run"} {
+		if _, _, r := admit(ctx, w, op, in.Queue, in.Input, in.Type); r == nil {
+			t.Fatal("accepted external eval via", op)
+		}
+	}
+	for _, q := range []string{"gpu-jobs", "other", "gpu:dgx", in.Queue + ".low"} {
+		wrong := *in
+		wrong.Queue = q
+		if _, err := planeEnqueue(ctx, &wrong); httpStatus(err) != http.StatusForbidden {
+			t.Fatalf("queue %q accepted: %v", q, err)
+		}
+	}
+	for _, who := range []context.Context{peer, cloud.For(context.Background(), "acme")} {
+		if _, err := planeEnqueue(who, in); httpStatus(err) != http.StatusForbidden {
+			t.Fatalf("missing device grant: %v", err)
+		}
+	}
+	if _, err := planeEnqueue(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	a := held(t, srv, in.ID)
+	if a == nil || a.Type.Name != evalRun || a.Identity != w.user {
+		t.Fatalf("wrong eval binding: %+v", a)
+	}
+	if newViewer(ctx, w).may(in.Queue, evalRun, inputOf(a.Input)) == nil {
+		t.Fatal("generic read disclosed a sealed job")
+	}
+	read := &client.ActivityIn{Namespace: laneNS, ID: in.ID}
+	if _, err := planeActivity(ctx, read); httpStatus(err) != http.StatusNotFound {
+		t.Fatal("generic caller read worker result", err)
+	}
+	read.Type = evalRun
+	if _, err := planeActivity(peer, read); httpStatus(err) != http.StatusNotFound {
+		t.Fatal("peer read worker result", err)
+	}
+	if _, err := planeActivity(ctx, read); err != nil {
+		t.Fatal(err)
+	}
+	cancel := &client.CancelIn{Namespace: laneNS, ID: in.ID}
+	if _, err := planeCancel(ctx, cancel); httpStatus(err) != http.StatusNotFound {
+		t.Fatal("generic cancellation", err)
+	}
+	cancel.Type = evalRun
+	if _, err := planeCancel(ctx, cancel); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestEnqueuedJobIsTheOneTheFleetClaims(t *testing.T) {
 	srv := linked(t)
 	ctx := cloud.For(context.Background(), "acme")

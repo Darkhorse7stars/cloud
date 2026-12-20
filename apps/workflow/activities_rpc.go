@@ -109,7 +109,10 @@ const (
 	maxWindow = 30 * 24 * time.Hour
 )
 
+const evalRun = "eval.run"
+
 var laneTypes = map[string]bool{
+	evalRun:          true,
 	"studio.render":  true,
 	"research.bench": true,
 	"research.tick":  true,
@@ -186,7 +189,7 @@ func planeEnqueue(ctx context.Context, in *client.EnqueueIn) (*client.Activity, 
 	if a, ok, err := v.DescribeActivity(in.Namespace, in.ID, in.ID); err != nil {
 		return nil, err
 	} else if ok {
-		if newViewer(ctx, caller).may(a.TaskQueue, a.Type.Name, inputOf(a.Input)) != nil {
+		if a.Type.Name != in.Type || a.TaskQueue != in.Queue || !planeVisible(ctx, in.Type, a) {
 			return nil, zip.ErrConflict("enqueue: that id names another job")
 		}
 		return row(a)
@@ -222,7 +225,7 @@ func planeActivity(ctx context.Context, in *client.ActivityIn) (*client.Activity
 	if err != nil {
 		return nil, err
 	}
-	if !ok || newViewer(ctx, callerPlane(ctx)).may(a.TaskQueue, a.Type.Name, inputOf(a.Input)) != nil {
+	if !ok || !planeVisible(ctx, in.Type, a) {
 		return nil, zip.ErrNotFound("activity: no such activity")
 	}
 	a.Input = nil
@@ -249,7 +252,7 @@ func planeCancel(ctx context.Context, in *client.CancelIn) (*client.Unit, error)
 	if err != nil {
 		return nil, err
 	}
-	if !ok || newViewer(ctx, callerPlane(ctx)).may(a.TaskQueue, a.Type.Name, inputOf(a.Input)) != nil {
+	if !ok || !planeVisible(ctx, in.Type, a) {
 		return nil, zip.ErrNotFound("cancel: no such activity")
 	}
 	switch a.Status {
@@ -263,6 +266,23 @@ func planeCancel(ctx context.Context, in *client.CancelIn) (*client.Unit, error)
 }
 
 // inputOf is an activity's input as the gate reads it.
+// Only a typed Eval lookup on behalf of the sealed submitter may retrieve
+// the shard result. Generic job readers never see benchmark content.
+func planeVisible(ctx context.Context, want string, a *tasks.StandaloneActivity) bool {
+	w := callerPlane(ctx)
+	if want != "" && want != a.Type.Name {
+		return false
+	}
+	if a.Type.Name == evalRun {
+		if want != evalRun || w.user == "" {
+			return false
+		}
+		by, err := vouch(w.org, evalRun, a.TaskQueue, inputOf(a.Input))
+		return err == nil && by == w.user
+	}
+	return newViewer(ctx, w).may(a.TaskQueue, a.Type.Name, inputOf(a.Input)) == nil
+}
+
 func inputOf(input any) json.RawMessage {
 	b, err := json.Marshal(input)
 	if err != nil {

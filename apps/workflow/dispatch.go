@@ -504,6 +504,10 @@ func marshal(v any) (json.RawMessage, error) {
 // nothing, as the device registry does.
 var trail *audit.Recorder
 
+func reservedEval(typ string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(typ)), "eval.")
+}
+
 // admit decides whether w may put work of types, carrying input, on rawQueue, and
 // records the decision. It answers the queue read, the input as the worker will read
 // it, and whether that differs from what was sent: an app's own work on an app's own
@@ -517,6 +521,10 @@ func admit(ctx context.Context, w who, op, rawQueue string, input json.RawMessag
 	switch {
 	case !ok:
 		ref = refused(http.StatusForbidden, notAQueue)
+	case slices.ContainsFunc(types, reservedEval) &&
+		(op != "enqueue" || len(types) != 1 || types[0] != evalRun || w.user == "" ||
+			q.shape != shapeHost || rawQueue != "gpu:"+q.device):
+		ref = refused(http.StatusForbidden, "Eval jobs require a submitter and an assigned device on the internal queue")
 	default:
 		g, ref = mayAddress(ctx, w, q, types...)
 	}

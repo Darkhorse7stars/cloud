@@ -3633,6 +3633,7 @@ type EnqueueIn struct {
 
 // ActivityIn names one job on the caller's org's GPU lane (gpu-jobs).
 type ActivityIn struct {
+	Type      string `json:"type,omitempty"`
 	Namespace string `json:"namespace" validate:"required"`
 	ID        string `json:"id" validate:"required"`
 }
@@ -3646,6 +3647,7 @@ type Activity struct {
 // CancelIn cancels one job on the caller's org's GPU lane (gpu-jobs). Reason is
 // recorded on the job's history.
 type CancelIn struct {
+	Type      string `json:"type,omitempty"`
 	Namespace string `json:"namespace" validate:"required"`
 	ID        string `json:"id" validate:"required"`
 	// Run is the run to cancel; empty is the job's id, which is its run when the
