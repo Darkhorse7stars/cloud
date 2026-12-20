@@ -350,81 +350,89 @@ func (a App) sqlEnv() []string {
 	return []string{sqlDSNEnv + "=" + sqlMarker, sqlConnsEnv + "=" + strconv.Itoa(SQLShare(a.Name))}
 }
 
-// SQLRefRequiredApps names the apps whose statements the host runs only for a verified
-// request or under a named system grant. An app moves here when the host hands it a
-// reference for each request it serves and its background work names a grant.
-var SQLRefRequiredApps = map[string]bool{
-	// the apps with no work outside a request
-	"ask":        true,
-	"blueprint":  true,
-	"bot":        true,
-	"captable":   true,
-	"cloudflare": true,
-	"content":    true,
-	"crawl":      true,
-	"dns":        true,
-	"edge":       true,
-	"engine":     true,
-	"explorer":   true,
-	"kv":         true,
-	"lsp":        true,
-	"market":     true,
-	"meet":       true,
-	"ml":         true,
-	"mq":         true,
-	"patent":     true,
-	"pubsub":     true,
-	"registry":   true,
-	"s3":         true,
-	"skills":     true,
-	"standing":   true,
-	"trust":      true,
-	"usage":      true,
-	"web3":       true,
-	"workflow":   true,
-	"worlds":     true,
-	// one place that opens a store outside a request, now under a grant
-	"amqp":        true,
-	"code":        true,
-	"environment": true,
-	"exec":        true,
-	"experiment":  true,
-	"flow":        true,
-	"graph":       true,
-	"kafka":       true,
-	"label":       true,
-	"patrol":      true,
-	"research":    true,
-	"review":      true,
-	"sbom":        true,
-	"search":      true,
-	"seo":         true,
-	"share":       true,
-	"space":       true,
-	"tax":         true,
-	"template":    true,
-	// two such places, reviewed
-	"account":   true,
-	"ad":        true,
-	"allowance": true,
-	"author":    true,
-	"campaign":  true,
-	"catalog":   true,
-	"compute":   true,
-	"cyber":     true,
-	"email":     true,
-	"esign":     true,
-	"eval":      true,
-	"help":      true,
-	"index":     true,
-	"link":      true,
-	"network":   true,
-	"pref":      true,
-	"prompt":    true,
-	"security":  true,
-	"settings":  true,
-	"validator": true,
-	"websearch": true,
+// SQLRefExemptApps names the apps whose statements the host still runs with no request
+// reference: they have not yet been moved to hand each statement the reference of the
+// request it serves. Every other app, and every app added later, is held to a verified
+// request or a named system grant by default, and a statement with neither is refused.
+//
+// The list only shrinks. An app leaves it when the host hands it a reference for each
+// request it serves and its background work names a grant; nothing is added to it, and a
+// test fails if an entry is not an app that opens stores or if a name appears that the
+// list did not hold when the default was inverted. An app on it is still confined by the
+// store's own login: it reaches the schema of a store it opens and no other tenant's.
+var SQLRefExemptApps = map[string]bool{
+	"admission":    true,
+	"affiliate":    true,
+	"agent":        true,
+	"ai":           true,
+	"analytics":    true,
+	"audit":        true,
+	"authz":        true,
+	"auto":         true,
+	"base":         true,
+	"benchmark":    true,
+	"billing":      true,
+	"ci":           true,
+	"commerce":     true,
+	"company":      true,
+	"compliance":   true,
+	"dataroom":     true,
+	"dataset":      true,
+	"deploy":       true,
+	"destination":  true,
+	"devices":      true,
+	"domain":       true,
+	"entitlement":  true,
+	"event":        true,
+	"finance":      true,
+	"flag":         true,
+	"form":         true,
+	"framework":    true,
+	"function":     true,
+	"gateway":      true,
+	"git":          true,
+	"guide":        true,
+	"iam":          true,
+	"ingress":      true,
+	"kms":          true,
+	"knowledge":    true,
+	"leaderboard":  true,
+	"legal":        true,
+	"library":      true,
+	"marketplace":  true,
+	"metrics":      true,
+	"node":         true,
+	"notify":       true,
+	"o11y":         true,
+	"platform":     true,
+	"plugins":      true,
+	"principal":    true,
+	"project":      true,
+	"provider":     true,
+	"provisioning": true,
+	"reference":    true,
+	"referral":     true,
+	"reward":       true,
+	"sandbox":      true,
+	"science":      true,
+	"social":       true,
+	"studio":       true,
+	"sync":         true,
+	"task":         true,
+	"taxonomy":     true,
+	"team":         true,
+	"tel":          true,
+	"tool":         true,
+	"train":        true,
+	"translate":    true,
+	"transport":    true,
+	"treasury":     true,
+	"triage":       true,
+	"wallet":       true,
+	"webhook":      true,
+	"world":        true,
+	"x402":         true,
+	"zoo":          true,
 }
 
 // SQLSystemGrants names, for each app, the system grants its statements may claim: work
@@ -520,8 +528,9 @@ var SQLSharedStores = []string{"gateway"}
 // SQLShared reports whether any app may open the named subsystem's stores.
 func SQLShared(subsystem string) bool { return slices.Contains(SQLSharedStores, subsystem) }
 
-// SQLRefRequired reports whether the named app must present a reference or a grant.
-func SQLRefRequired(app string) bool { return SQLRefRequiredApps[app] }
+// SQLRefRequired reports whether the named app must present a reference or a grant:
+// every app but the ones SQLRefExemptApps still names.
+func SQLRefRequired(app string) bool { return !SQLRefExemptApps[app] }
 
 // SQLSystem reports whether app holds the system grant name.
 func SQLSystem(app, name string) bool { return slices.Contains(SQLSystemGrants[app], name) }

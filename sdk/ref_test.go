@@ -3,8 +3,8 @@ package cloud
 import (
 	"context"
 	"crypto/rand"
-	"crypto/rsa"
 	"fmt"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,18 +25,18 @@ type refRig struct {
 	refs  *session.RefTable
 	owner string
 	path  string
-	key   *rsa.PrivateKey
+	key   *mldsa65.PrivateKey
 	mu    sync.Mutex
 	seen  map[string]session.Ref // request id -> reference the child received
 }
 
 func newRefRig(t *testing.T) *refRig {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := newIdentityValidator(testIssuer, jwksServer(t, &key.PublicKey).URL, 0)
+	v := newIdentityValidator(testIssuer, jwksServer(t, key.Public().(*mldsa65.PublicKey)).URL, 0)
 	r := &refRig{refs: session.NewRefTable(), key: key, seen: map[string]session.Ref{}}
 	for _, a := range manifest.Apps {
 		if len(a.Prefixes) > 0 && !strings.Contains(a.Prefixes[0], ":") {
@@ -121,7 +121,7 @@ func TestAnExpiredOrForeignTokenGetsNoReference(t *testing.T) {
 	if got := r.do(t, "old", r.token(t, "acme", time.Now().Add(-time.Hour)), nil); got != "" {
 		t.Fatalf("expired token got reference %q", got)
 	}
-	other, _ := rsa.GenerateKey(rand.Reader, 2048)
+	_, other, _ := mldsa65.GenerateKey(rand.Reader)
 	bad := signWith(t, other, tokenClaims("hanzo-console", "acme", "a@x.io", false, time.Now().Add(time.Hour)))
 	if got := r.do(t, "foreign", bad, nil); got != "" {
 		t.Fatalf("token signed by another key got reference %q", got)
@@ -194,8 +194,8 @@ func TestTwoOrgsInterleavedEachKeepTheirOwn(t *testing.T) {
 // BenchmarkReferenceIssue measures a credentialed request through the host chain with and
 // without the reference middleware.
 func BenchmarkReferenceIssue(b *testing.B) {
-	key, _ := rsa.GenerateKey(rand.Reader, 2048)
-	v := newIdentityValidator(testIssuer, jwksServer(&testing.T{}, &key.PublicKey).URL, 0)
+	_, key, _ := mldsa65.GenerateKey(rand.Reader)
+	v := newIdentityValidator(testIssuer, jwksServer(&testing.T{}, key.Public().(*mldsa65.PublicKey)).URL, 0)
 	tok := signWith(&testing.T{}, key, tokenClaims("hanzo-console", "acme", "a@x.io", false, time.Now().Add(time.Hour)))
 	var path string
 	for _, a := range manifest.Apps {
@@ -260,6 +260,7 @@ func TestForgetEndsAnAppsReferences(t *testing.T) {
 		t.Fatal("b's reference was forgotten")
 	}
 }
+
 // callerOf sends one request for a person of the given owner and returns the Caller the
 // host's reference table holds for it.
 func (r *refRig) callerOf(t *testing.T, owner string, isAdmin bool, mutate func(*http.Request)) session.Caller {

@@ -107,6 +107,7 @@ type server struct {
 	mover  chan struct{}        // 1-slot gate: at most one move runs in this process at a time
 	locks  lockPool
 	broker brokerState
+	roles  roleState
 	remote bool // reached through the host's session: no pool of its own
 }
 

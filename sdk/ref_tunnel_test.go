@@ -4,8 +4,8 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
-	"crypto/rsa"
 	"fmt"
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"net"
 	"net/http"
 	"sync"
@@ -25,13 +25,13 @@ type tunnelRig struct {
 
 func newTunnelRig(t *testing.T, ctx context.Context, table *session.RefTable) *tunnelRig {
 	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := &refRig{refs: table, key: key}
 	r.owner, r.path = pickRoute(t)
-	v := newIdentityValidator(testIssuer, jwksServer(t, &key.PublicKey).URL, 0)
+	v := newIdentityValidator(testIssuer, jwksServer(t, key.Public().(*mldsa65.PublicKey)).URL, 0)
 	gate, issue := IssueRefs(ctx, v, r.refs)
 	r.app = zip.New(zip.Config{DisableStartupMessage: true})
 	r.app.Use(gate)
@@ -175,8 +175,8 @@ func TestAReferenceEndsWhenItsTokenStopsValidatingOrExpires(t *testing.T) {
 
 	// Revocation: a token that no longer validates ends the reference and closes the
 	// connection at the next check.
-	key, _ := rsa.GenerateKey(rand.Reader, 2048)
-	v := newIdentityValidator(testIssuer, jwksServer(t, &key.PublicKey).URL, 0)
+	_, key, _ := mldsa65.GenerateKey(rand.Reader)
+	v := newIdentityValidator(testIssuer, jwksServer(t, key.Public().(*mldsa65.PublicKey)).URL, 0)
 	expired := signWith(t, key, tokenClaims("hanzo-console", "acme", "a@x.io", false, time.Now().Add(-10*time.Minute)))
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	defer ln.Close()

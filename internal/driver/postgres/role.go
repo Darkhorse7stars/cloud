@@ -1,0 +1,356 @@
+package postgres
+
+// role.go — a store's own login on hanzo-sql.
+//
+// A child's SQL is its own text, run by the host on a connection. If that connection
+// were the host's, a statement for one tenant's store could name another tenant's
+// schema ("s_x".t), and the search_path the broker sets would stop nothing: it is a
+// default, not a boundary, and the child can write to it, qualify around it, or end the
+// session's role. So the connection a child's statement runs on is not the host's. Each
+// store has a login of its own, made by the administrator, that may use its own schema
+// and nothing else on the server:
+//
+//   - it is not a superuser and holds no CREATEROLE, CREATEDB, REPLICATION or BYPASSRLS,
+//     and it is a member of no role, so no statement it runs can become another login
+//     (SET ROLE, RESET ROLE and SET SESSION AUTHORIZATION reach only the login itself);
+//   - it has USAGE and CREATE on its schema, and PUBLIC has neither, so any other
+//     tenant's schema, and the registry, lease and binding tables in public, are
+//     refused by the server whatever the statement spells;
+//   - its password is derived, not stored: HKDF over the deployment's data-plane master,
+//     which the host already holds, bound to the deployment and the schema. Rotating the
+//     master rotates every login at the next provision. The server is handed only the
+//     SCRAM-SHA-256 verifier, so the password is in no statement and no server log.
+//
+// The administrator (AdminEnv, the same one the shared stores' logins come from) makes
+// the login once per schema per process, idempotently. No statement a child sends runs as
+// the administrator or as the host's own role. With no administrator the broker refuses
+// to open a store: it fails closed.
+
+import (
+	"context"
+	"crypto/hkdf"
+	"crypto/hmac"
+	"crypto/pbkdf2"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base32"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+
+	"hanzo.ai/cloud/sdk/env"
+	"hanzo.ai/cloud/sdk/locus"
+)
+
+// rolePoolsMax is how many stores' pools the broker keeps open. Past it the pool that has
+// gone longest unused and holds no connection is closed; the connections themselves draw
+// on the process's one budget either way.
+const rolePoolsMax = 256
+
+// scramIterations is the PBKDF2 work factor PostgreSQL's own SCRAM verifiers carry.
+const scramIterations = 4096
+
+// roleOf is the login of the store in schema: "r_" and the lowercase base32 of a SHA-256
+// over the deployment and the schema, 54 bytes whole. The deployment is in it because a
+// login is cluster-wide and a schema name is not: two deployments sharing a cluster
+// would otherwise share a login and fight over its password.
+func roleOf(schema string) string {
+	sum := sha256.Sum256([]byte(deployment() + "\x00" + schema))
+	return "r_" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:]))
+}
+
+// roleSecret derives the password of schema's login, and the salt of its verifier, from
+// the data-plane master.
+func roleSecret(schema string) (password string, salt []byte, err error) {
+	master := locus.Master()
+	if len(master) == 0 {
+		return "", nil, errors.New("postgres: no data-plane master to derive a store's login from")
+	}
+	info := "hanzo/sql/store-login/" + deployment() + "/" + schema
+	key, err := hkdf.Key(sha256.New, master, nil, info+"/password", 32)
+	if err != nil {
+		return "", nil, err
+	}
+	salt, err = hkdf.Key(sha256.New, master, nil, info+"/salt", 16)
+	if err != nil {
+		return "", nil, err
+	}
+	return base64.RawURLEncoding.EncodeToString(key), salt, nil
+}
+
+// scramVerifier is the SCRAM-SHA-256 secret PostgreSQL stores for password (RFC 7677):
+// handed to ALTER ROLE it is kept as is, so the password itself never reaches the server
+// in a statement.
+func scramVerifier(password string, salt []byte) (string, error) {
+	salted, err := pbkdf2.Key(sha256.New, password, salt, scramIterations, sha256.Size)
+	if err != nil {
+		return "", err
+	}
+	mac := func(key []byte, msg string) []byte {
+		h := hmac.New(sha256.New, key)
+		h.Write([]byte(msg))
+		return h.Sum(nil)
+	}
+	stored := sha256.Sum256(mac(salted, "Client Key"))
+	b64 := base64.StdEncoding.EncodeToString
+	return fmt.Sprintf("SCRAM-SHA-256$%d:%s$%s:%s", scramIterations, b64(salt), b64(stored[:]), b64(mac(salted, "Server Key"))), nil
+}
+
+func quoteIdent(id string) string { return `"` + strings.ReplaceAll(id, `"`, `""`) + `"` }
+
+// roleBefore is what makes the login and fences it in, before it takes ownership of what
+// the schema already holds. schema and role are generated names; runtime is whatever the
+// server's own login is called, and is quoted.
+func roleBefore(schema, role, verifier string) []string {
+	s, r := quoteIdent(schema), quoteIdent(role)
+	return []string{
+		`DO $$ BEGIN CREATE ROLE ` + r + ` LOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$`,
+		// The verifier is base64 and "SCRAM-SHA-256$:", so it is a safe literal; ALTER ROLE
+		// takes no parameter.
+		`ALTER ROLE ` + r + ` WITH LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '` + verifier + `'`,
+		`ALTER ROLE ` + r + ` SET search_path = ` + s,
+		`REVOKE ALL ON SCHEMA ` + s + ` FROM PUBLIC`,
+		`GRANT USAGE, CREATE ON SCHEMA ` + s + ` TO ` + r,
+		// A database from before PostgreSQL 15 lets every login create in public.
+		`REVOKE CREATE ON SCHEMA public FROM PUBLIC`,
+	}
+}
+
+// roleAfter gives the server's own login what it needs on the objects the store's login
+// owns, and the store's login what it needs on the objects the server's login makes
+// (the host's own writes into a store, a move from a file).
+func roleAfter(schema, role, runtime string) []string {
+	s, r, h := quoteIdent(schema), quoteIdent(role), quoteIdent(runtime)
+	var out []string
+	for _, kind := range []string{"TABLES", "SEQUENCES"} {
+		out = append(out,
+			`GRANT ALL ON ALL `+kind+` IN SCHEMA `+s+` TO `+r,
+			`GRANT ALL ON ALL `+kind+` IN SCHEMA `+s+` TO `+h,
+			`ALTER DEFAULT PRIVILEGES FOR ROLE `+r+` IN SCHEMA `+s+` GRANT ALL ON `+kind+` TO `+h,
+			`ALTER DEFAULT PRIVILEGES FOR ROLE `+h+` IN SCHEMA `+s+` GRANT ALL ON `+kind+` TO `+r,
+		)
+	}
+	return out
+}
+
+// ownerTransfers is what moves every table, view and free-standing sequence in schema to
+// the store's login, so its own migrations (ALTER, CREATE INDEX, DROP) work on stores a
+// move or the host made before the login existed.
+func ownerTransfers(schema, role string, objs []object) []string {
+	var out []string
+	for _, o := range objs {
+		var verb string
+		switch o.kind {
+		case 'r', 'p':
+			verb = "TABLE"
+		case 'v':
+			verb = "VIEW"
+		case 'm':
+			verb = "MATERIALIZED VIEW"
+		case 'S':
+			verb = "SEQUENCE"
+		default:
+			continue
+		}
+		out = append(out, `ALTER `+verb+` `+quoteIdent(schema)+`.`+quoteIdent(o.name)+` OWNER TO `+quoteIdent(role))
+	}
+	return out
+}
+
+type object struct {
+	name string
+	kind byte
+}
+
+// administrator is the pool of one connection on the administrator's login, opened the
+// first time a store's login is made.
+func (s *server) administrator() (*sql.DB, error) {
+	r := &s.roles
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.admin != nil {
+		return r.admin, nil
+	}
+	dsn := strings.TrimSpace(env.Or(AdminEnv, ""))
+	if dsn == "" {
+		return nil, fmt.Errorf("postgres: %s is not set: without an administrator the host cannot make a login for a store, and a child's statements are not run on the host's own", AdminEnv)
+	}
+	u, ok := adminURL(dsn)
+	if !ok {
+		return nil, fmt.Errorf("postgres: %s is not a postgres URL", AdminEnv)
+	}
+	cfg, err := pgx.ParseConfig(u.String())
+	if err != nil {
+		return nil, fmt.Errorf("postgres: parse %s: %w", AdminEnv, err)
+	}
+	if err := requireTLS(cfg); err != nil {
+		return nil, err
+	}
+	configureZTDial(cfg)
+	db := stdlib.OpenDB(*cfg)
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(0)
+	r.admin = db
+	return db, nil
+}
+
+// provisionRole makes the login of the store in schema, once per process. It is refused,
+// and the store with it, when the login that results is anything but a plain one.
+func (s *server) provisionRole(ctx context.Context, schema string) error {
+	r := &s.roles
+	if _, ok := r.ready.Load(schema); ok {
+		return nil
+	}
+	v, _ := r.flight.LoadOrStore(schema, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
+	if _, ok := r.ready.Load(schema); ok {
+		return nil
+	}
+	admin, err := s.administrator()
+	if err != nil {
+		return err
+	}
+	role := roleOf(schema)
+	password, salt, err := roleSecret(schema)
+	if err != nil {
+		return err
+	}
+	verifier, err := scramVerifier(password, salt)
+	if err != nil {
+		return err
+	}
+	var runtime string
+	if err := s.admin.QueryRowContext(ctx, `SELECT current_user`).Scan(&runtime); err != nil {
+		return err
+	}
+	tx, err := admin.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	run := func(stmts []string) error {
+		for _, q := range stmts {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return fmt.Errorf("%s: %w", strings.SplitN(q, " ", 4)[0], err)
+			}
+		}
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "role:"+schema); err != nil {
+		return err
+	}
+	if err := run(roleBefore(schema, role, verifier)); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT c.relname, c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
+		AND (c.relkind <> 'S' OR NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype IN ('a', 'i')))`, schema)
+	if err != nil {
+		return err
+	}
+	var objs []object
+	for rows.Next() {
+		var o object
+		var kind string
+		if err := rows.Scan(&o.name, &kind); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		o.kind = kind[0]
+		objs = append(objs, o)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := run(ownerTransfers(schema, role, objs)); err != nil {
+		return err
+	}
+	if err := run(roleAfter(schema, role, runtime)); err != nil {
+		return err
+	}
+	var plain bool
+	if err := tx.QueryRowContext(ctx, `SELECT NOT (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls OR r.rolinherit)
+		AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = r.oid) FROM pg_roles r WHERE r.rolname = $1`, role).Scan(&plain); err != nil {
+		return err
+	}
+	if !plain {
+		return fmt.Errorf("postgres: the login %s is not a plain one", role)
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	r.ready.Store(schema, struct{}{})
+	return nil
+}
+
+// rolePool is the broker's pool on the store in schema, connected as that store's login.
+// Its connections start in the schema and are checked to be in it, but that is
+// convenience: what keeps them there is the login's privileges.
+func (s *server) rolePool(schema string) (*sql.DB, error) {
+	r := &s.roles
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if p := r.pools[schema]; p != nil {
+		p.used = time.Now()
+		return p.db, nil
+	}
+	password, _, err := roleSecret(schema)
+	if err != nil {
+		return nil, err
+	}
+	cfg := s.cfg.Copy()
+	cfg.User, cfg.Password = roleOf(schema), password
+	cfg.RuntimeParams["search_path"] = schema
+	cfg.DefaultQueryExecMode = pgx.QueryExecModeDescribeExec
+	db := pool(cfg, schema)
+	db.SetMaxOpenConns(brokerOpen())
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxIdleTime(30 * time.Second)
+	if r.pools == nil {
+		r.pools = map[string]*roleConns{}
+	}
+	if len(r.pools) >= rolePoolsMax {
+		var oldK string
+		var oldAt time.Time
+		for k, p := range r.pools {
+			if p.db.Stats().InUse == 0 && (oldAt.IsZero() || p.used.Before(oldAt)) {
+				oldK, oldAt = k, p.used
+			}
+		}
+		if !oldAt.IsZero() {
+			_ = r.pools[oldK].db.Close()
+			delete(r.pools, oldK)
+		}
+	}
+	r.pools[schema] = &roleConns{db: db, used: time.Now()}
+	return db, nil
+}
+
+// roleState is a server's store logins: which are made, and the pools connected as them.
+type roleState struct {
+	mu     sync.Mutex
+	admin  *sql.DB
+	ready  sync.Map // schema -> struct{}: its login is made and checked in this process
+	flight sync.Map // schema -> *sync.Mutex: one provision at a time per schema
+	pools  map[string]*roleConns
+}
+
+type roleConns struct {
+	db   *sql.DB
+	used time.Time
+}
+
+// logRole records why a store's login could not be made. The child is told only that it
+// could not: the cause names the server's logins and its privileges.
+func logRole(schema string, err error) {
+	slog.Error("postgres: a store's login could not be made", "schema", schema, "error", err.Error())
+}

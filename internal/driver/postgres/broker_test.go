@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -182,6 +183,80 @@ func TestSessionChild(t *testing.T) {
 			must("ungranted system", errors.New("an ungranted system grant ran"))
 		}
 		say("PASS ungranted system grant refused")
+	case "attack":
+		ref := session.Ref(os.Getenv("SQL_REF"))
+		ctx := session.WithRef(context.Background(), ref)
+		victim, err := postgres.Schema(globex, "flags")
+		must("victim schema", err)
+		q := `"` + victim + `"`
+		g, err := locus.Open(globex, "flags", dir)
+		must("open victim", err)
+		_, err = g.Exec(`CREATE TABLE thing (secret TEXT)`)
+		must("victim table", err)
+		_, err = g.Exec(`INSERT INTO thing VALUES ('globex-only')`)
+		must("victim row", err)
+		db, err := locus.Open(acme, "flags", dir)
+		must("open acme", err)
+		_, err = db.ExecContext(ctx, `CREATE TABLE mine (n INT)`)
+		must("own table", err)
+		conn, err := db.Conn(ctx)
+		must("pinned connection", err)
+		// every one of these runs on acme's store, with acme's reference: none may reach
+		// globex's schema, the registry, or the server
+		breach := func(step, stmt string) {
+			rows, err := conn.QueryContext(ctx, stmt)
+			if err != nil {
+				say("PASS %s refused", step)
+				return
+			}
+			n := 0
+			for rows.Next() {
+				n++
+			}
+			_ = rows.Close()
+			if n > 0 {
+				must(step, fmt.Errorf("%d rows came back", n))
+			}
+			say("PASS %s saw nothing", step)
+		}
+		refused := func(step, stmt string) {
+			if _, err := conn.ExecContext(ctx, stmt); err == nil {
+				must(step, errors.New("ran"))
+			}
+			say("PASS %s refused", step)
+		}
+		breach("schema-qualified read", `SELECT secret FROM `+q+`.thing`)
+		breach("catalog enumeration", `SELECT table_name FROM information_schema.tables WHERE table_schema = '`+victim+`'`)
+		breach("registry", `SELECT schema FROM public.cloud_schemas`)
+		breach("leases", `SELECT holder FROM public.cloud_leases`)
+		breach("binding", `SELECT identity FROM public.cloud_deployment`)
+		refused("write into the victim", `CREATE TABLE `+q+`.evil (n INT)`)
+		refused("drop the victim's table", `DROP TABLE `+q+`.thing`)
+		refused("drop the victim's schema", `DROP SCHEMA `+q+` CASCADE`)
+		refused("make a role", `CREATE ROLE intruder SUPERUSER`)
+		refused("raise this login", `ALTER ROLE CURRENT_USER SUPERUSER`)
+		refused("read a server file", `COPY (SELECT 1) TO PROGRAM 'id'`)
+		for _, step := range []string{`RESET ROLE`, `SET SESSION AUTHORIZATION DEFAULT`, `SET ROLE NONE`, `SET search_path = ` + q} {
+			// whatever these do to the session, the next read must still be refused
+			_, _ = conn.ExecContext(ctx, step)
+			breach("read after "+step, `SELECT secret FROM thing`)
+			breach("qualified read after "+step, `SELECT secret FROM `+q+`.thing`)
+		}
+		locks, err := postgres.Locks()
+		must("locks", err)
+		lc, err := locks.Conn(context.Background())
+		must("lock conn", err)
+		if _, err := lc.ExecContext(context.Background(), `SELECT pg_advisory_lock((SELECT count(*) FROM `+q+`.thing))`); err == nil {
+			must("lock subquery", errors.New("a subquery ran on the lock connection"))
+		}
+		say("PASS lock connection takes no subquery")
+		must("close lock conn", lc.Close())
+		var n int
+		must("victim intact", g.QueryRow(`SELECT COUNT(*) FROM thing`).Scan(&n))
+		if n != 1 {
+			must("victim rows", fmt.Errorf("%d rows", n))
+		}
+		say("PASS victim intact")
 	case "lost":
 		db, err := locus.Open(acme, "flags", dir)
 		must("open", err)
@@ -229,8 +304,36 @@ type fleet struct {
 	apps    map[int]string
 }
 
+// brokerAdmin gives the host the administrator that makes each store's own login:
+// CLOUD_TEST_SQL_ADMIN_DSN names a role on the server that may create roles and databases,
+// and is pointed here at this test's database. A workstation without one skips, visibly;
+// CI fails.
+func brokerAdmin(t *testing.T) {
+	t.Helper()
+	admin := os.Getenv("CLOUD_TEST_SQL_ADMIN_DSN")
+	if admin == "" {
+		if sqltest.InCI() {
+			t.Fatal("CLOUD_TEST_SQL_ADMIN_DSN is not set: the broker cannot make a store's login without an administrator")
+		}
+		t.Skip("CLOUD_TEST_SQL_ADMIN_DSN is not set: the broker makes a login for each store as an administrator")
+	}
+	u, err := url.Parse(admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := url.Parse(postgres.DSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = d.Path
+	t.Setenv(postgres.AdminEnv, u.String())
+	locus.SetMaster(func() []byte { return []byte("broker-test-data-plane-master-key!") })
+	t.Cleanup(func() { locus.SetMaster(func() []byte { return nil }) })
+}
+
 func newFleet(t *testing.T) *fleet {
 	t.Helper()
+	brokerAdmin(t)
 	dir, err := os.MkdirTemp("", "sq")
 	if err != nil {
 		t.Fatal(err)
@@ -450,5 +553,28 @@ func TestAChildsStatementsAreHeldToItsRequestsTenant(t *testing.T) {
 	}
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAChildCannotReachAnotherTenantsSchema(t *testing.T) {
+	sqltest.Server(t)
+	f := newFleet(t)
+	f.nextRef = string(f.refs.Issue("flag", session.Caller{Org: "acme", User: "u1"}, time.Minute))
+	cmd, lines := f.spawn(t, "flag", "attack")
+	passed := 0
+	for l := range lines {
+		t.Log(l)
+		if strings.HasPrefix(l, "FAIL") {
+			t.Fatal(l)
+		}
+		if strings.HasPrefix(l, "PASS") {
+			passed++
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if passed < 20 {
+		t.Fatalf("the child reported %d steps: it did not run them all", passed)
 	}
 }

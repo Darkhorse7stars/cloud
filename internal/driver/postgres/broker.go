@@ -35,7 +35,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	link "hanzo.ai/cloud/internal/session"
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/namespace"
@@ -255,8 +254,10 @@ func authorize(ctx context.Context, s *server, app, schema string) (string, erro
 // permit says whether a statement may run on the store of namespace ns. The reference
 // it carries is resolved by the host to the tenant and user it was issued for; the
 // store must be that tenant's (or that user's). With no reference the statement must
-// name a system grant the app holds, and an app the host requires a reference of is
-// refused without either.
+// name a system grant the app holds, and an app is refused without either unless the
+// manifest still names it as exempt (manifest.SQLRefExemptApps, a list that only shrinks).
+// The default is to refuse: an app the manifest knows nothing of holds no grant and
+// presents no request.
 func permit(app, ns, ref string) error {
 	if name, ok := strings.CutPrefix(ref, "system:"); ok {
 		if manifest.SQLSystem(app, name) || !manifest.SQLRefRequired(app) {
@@ -301,8 +302,15 @@ func permit(app, ns, ref string) error {
 	return fmt.Errorf("postgres: a request for %q cannot use the store of %s", who.Org, ns)
 }
 
+// lockArg is one argument of an advisory-lock call.
+const lockArg = `(\$\d+|-?\d+|hashtext(extended)?\(\s*(\$\d+|'[A-Za-z0-9_:. -]*')\s*(,\s*-?\d+\s*)?\))`
+
 var (
-	lockOnly = regexp.MustCompile(`(?is)^\s*select\s+pg_(try_)?advisory_(unlock|lock)(_shared|_all|_xact)?\s*\(`)
+	// lockOnly admits one statement: an advisory-lock function called on placeholders,
+	// integers, or the hash of a placeholder or a plain string literal. Nothing else is
+	// allowed to follow the opening, because the connection it runs on is the host's own
+	// login and a subquery inside the call would run as it.
+	lockOnly = regexp.MustCompile(`(?is)^\s*select\s+pg_(try_)?advisory_(unlock|lock)(_shared|_all|_xact)?\s*\(\s*(` + lockArg + `(\s*,\s*` + lockArg + `)?)?\s*\)\s*;?\s*$`)
 	// a statement after which the connection is not the pool's to hand to anyone else
 	taints = regexp.MustCompile(`(?is)(^|;)\s*(set|reset|discard|listen|unlisten|prepare|deallocate|declare|do|call|load)\b|set_config|search_path|pg_advisory_lock|pg_try_advisory_lock|\btemp(orary)?\b|session_user|\bnotify\b`)
 )
@@ -414,21 +422,24 @@ func (l *lease) setup(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	db, err := s.brokerPool()
+	// Statements run as the store's own login, never the host's: see role.go.
+	if err := s.provisionRole(actx, l.schema); err != nil {
+		logRole(l.schema, err)
+		return fmt.Errorf("postgres: %s has no login on the store %q", l.app, l.schema)
+	}
+	db, err := s.rolePool(l.schema)
 	if err != nil {
-		return err
+		logRole(l.schema, err)
+		return fmt.Errorf("postgres: %s has no login on the store %q", l.app, l.schema)
 	}
 	l.s, l.db, l.quoted = s, db, quoted
 	return nil
 }
 
-// brokerState is the pool the host runs its children's statements on: one pool, apart
-// from the process's own stores, whose backends are only ever used by the broker.
+// brokerState is the backends the broker holds between statements. They come from the
+// pools of the stores' own logins (role.go), apart from the process's own stores, and are
+// only ever used by the broker.
 type brokerState struct {
-	once sync.Once
-	db   *sql.DB
-	err  error
-
 	mu   sync.Mutex
 	idle map[string][]warm // by quoted schema, newest last
 	n    int
@@ -520,25 +531,6 @@ func brokerIdle() int { return max(1, brokerOpen()/2) }
 // crowd of children from fanning out into more server processes than the server has
 // cores to run.
 func brokerOpen() int { return max(4, Budget()/2) }
-
-// brokerPool is the broker's pool. Its backends start with an empty search_path (every
-// pool here does), and the broker sets the schema a statement needs before it runs
-// and records it on the backend; a backend whose last state is unknown is closed.
-func (s *server) brokerPool() (*sql.DB, error) {
-	s.broker.once.Do(func() {
-		mp, err := openSharedPool(DSN(), "broker", s.cfg, pgx.QueryExecModeDescribeExec)
-		if err != nil {
-			s.broker.err = err
-			return
-		}
-		db := mp.DB()
-		db.SetMaxOpenConns(brokerOpen())
-		db.SetMaxIdleConns(brokerIdle())
-		db.SetConnMaxIdleTime(30 * time.Second)
-		s.broker.db = db
-	})
-	return s.broker.db, s.broker.err
-}
 
 // bind makes c resolve every table to schema. It is free when c last served the same
 // schema, which is the common case for a child that is busy.

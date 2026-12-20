@@ -156,3 +156,38 @@ func TestTheProductionBudgetCoversEveryOwner(t *testing.T) {
 	}
 	t.Logf("owners=%d share=%d handed=%d of %d", owners, budget/owners, sum, budget)
 }
+
+// The exemption list is what is left of the apps not yet handed a reference per request.
+// It only shrinks: a name here must be an app that opens stores (so a removed app drops
+// off), may not also hold a system-grant row, and the list is never longer than the 72
+// apps it held when the default was inverted. Every other owner is held to a request or a
+// grant, and so holds grants to name.
+func TestTheRefExemptionListOnlyShrinks(t *testing.T) {
+	const inverted = 72
+	if len(SQLRefExemptApps) > inverted {
+		t.Fatalf("%d apps are exempt from a request reference, %d when the default was inverted: the list only shrinks", len(SQLRefExemptApps), inverted)
+	}
+	owners := SQLOwners()
+	for app := range SQLRefExemptApps {
+		if !slices.Contains(owners, app) {
+			t.Errorf("%s is exempt from a request reference and opens no store: drop it", app)
+		}
+		if _, ok := SQLSystemGrants[app]; ok {
+			t.Errorf("%s is exempt and also holds system grants: it has either moved or it has not", app)
+		}
+		if SQLRefRequired(app) {
+			t.Errorf("%s is on the exemption list and still required", app)
+		}
+	}
+	for _, app := range owners {
+		if !SQLRefRequired(app) {
+			continue
+		}
+		if len(SQLSystemGrants[app]) == 0 {
+			t.Errorf("%s is required to present a request and names no system grant for its background work", app)
+		}
+	}
+	if !SQLRefRequired("an-app-nobody-listed") {
+		t.Error("an app the manifest does not list is not required to present a request")
+	}
+}
