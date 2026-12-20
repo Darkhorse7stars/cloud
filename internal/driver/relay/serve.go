@@ -29,6 +29,7 @@ type Server struct {
 	vals   coord.Valued
 	prefix string
 	spaces Spaces
+	global Spaces // the names within spaces whose keys name no tenant
 	hub    *hub
 	host   chan struct{} // the host's open operations
 	apps   sync.Map      // app -> chan struct{}: that app's open operations
@@ -55,10 +56,11 @@ type members struct {
 
 // New answers for b and bus. prefix is the start of every key and channel the
 // deployment's Coords use (coord.Coord.Prefix); a key or channel outside it is
-// refused. A nil bus answers publishes and subscriptions with Unavailable.
-func New(b coord.Backend, bus coord.Bus, prefix string, spaces Spaces) *Server {
+// refused. global is the part of spaces whose keys name no tenant; a key under any other
+// name is refused unless the host builds it for the verified request (tenantOK). A nil bus answers publishes and subscriptions with Unavailable.
+func New(b coord.Backend, bus coord.Bus, prefix string, spaces, global Spaces) *Server {
 	vals, _ := b.(coord.Valued)
-	s := &Server{b: b, vals: vals, prefix: prefix, spaces: spaces, host: make(chan struct{}, hostInflight), set: map[string]*members{}}
+	s := &Server{b: b, vals: vals, prefix: prefix, spaces: spaces, global: global, host: make(chan struct{}, hostInflight), set: map[string]*members{}}
 	if bus != nil {
 		s.hub = newHub(bus)
 	}
@@ -178,7 +180,7 @@ func (s *Server) ask(ctx context.Context, app string, who link.Caller, has bool,
 		if !s.permitsKey(app, k) {
 			return denied()
 		}
-		if !s.tenantOK(k, who, has, in.Tenant) {
+		if !s.tenantOK(app, k, who, has, in.Tenant) {
 			return refuse(CodeForbidden, errors.New("relay: a tenant's key needs the verified request of that tenant"))
 		}
 	}

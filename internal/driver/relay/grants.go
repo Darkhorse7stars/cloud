@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -119,12 +120,29 @@ func okTime(ms int64) bool {
 // stream's reference and never a segment the child wrote.
 var tenantNames = []string{"reserve"}
 
-func (s *Server) tenantOK(key string, who link.Caller, has, built bool) bool {
+// subjectNames are the shared names counted per person, API key, address or org/user
+// subject. They are named here one by one because the host does not build them: a person
+// acts in orgs other than their home org, and an address is seen before there is an org.
+// What the grant bounds is which app may touch the name.
+var subjectNames = []string{"rate", "rpm", "allowance"}
+
+// tenantOK says whether key, already granted to app by permitsKey, may be used for this
+// request. It denies by default: a key is admitted only under a tenant name built by the
+// host for the verified org, a subject name, or a name the manifest declares global for
+// app. A key under any other name holds, or may hold, a tenant's data, and a child does
+// not get to choose whose.
+func (s *Server) tenantOK(app, key string, who link.Caller, has, built bool) bool {
 	_, tail, _ := strings.Cut(key[len(s.prefix):], ":")
-	for _, n := range tenantNames {
-		if org, ok := strings.CutPrefix(tail, n+":"); ok {
-			return built && has && who.Org != "" && org == who.Org
-		}
+	name, rest, _ := strings.Cut(tail, ":")
+	switch {
+	case slices.Contains(tenantNames, name):
+		return built && has && who.Org != "" && rest == who.Org
+	case built:
+		return false // the host builds a key only under a tenant name
+	case slices.Contains(subjectNames, name):
+		return true
+	case s.global != nil && slices.Contains(s.global(app), name):
+		return true
 	}
-	return true
+	return false
 }

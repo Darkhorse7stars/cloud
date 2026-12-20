@@ -80,7 +80,7 @@ func newWorld(t *testing.T) *world {
 		t.Fatal("the host pod has no shared backend")
 	}
 	cb := &counted{Bus: bus}
-	srv := New(b, cb, root.Prefix(), func(app string) []string { return []string{app} })
+	srv := New(b, cb, root.Prefix(), func(app string) []string { return []string{app} }, func(app string) []string { return []string{app} })
 	return &world{url: url, base: base, t: t, pod: pod, root: root, bus: cb, srv: srv, sock: sessions(t, srv)}
 }
 

@@ -64,7 +64,7 @@ func startSession(ctx context.Context, app *zip.App, co *coord.Coord, refs *sess
 	})
 	postgres.Serve(srv, refs)
 	if b, bus := co.Backing(); b != nil {
-		relay.New(b, bus, co.Prefix(), manifest.KVSpaces).Serve(srv)
+		relay.New(b, bus, co.Prefix(), manifest.KVSpaces, manifest.KVGlobal).Serve(srv)
 	}
 	go func() {
 		<-ctx.Done()

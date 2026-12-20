@@ -197,3 +197,63 @@ func TestTenantNeedsItsRequest(t *testing.T) {
 		t.Fatal("key shape drifted")
 	}
 }
+
+// A key is used only if the host built it for the verified org, it is counted by subject,
+// or the manifest declares its space global for the app: any other name is refused, and a
+// child cannot spell another org's key under a name that holds tenants.
+func TestATenantKeyIsDeniedByDefault(t *testing.T) {
+	p := "coord:d:"
+	global := func(app string) []string { return map[string][]string{"form": {"form"}}[app] }
+	s := &Server{prefix: p, spaces: spaced, global: global}
+	acme := link.Caller{Org: "acme", User: "u1"}
+	for _, c := range []struct {
+		name, app, key string
+		who            link.Caller
+		has, built     bool
+		ok             bool
+	}{
+		{"a declared global space", "form", p + "win:form:ip", acme, true, false, true},
+		{"a declared global space, no request", "form", p + "win:form:ip", link.Caller{}, false, false, true},
+		{"a space its app owns but the manifest does not declare", "agent", p + "hold:coding:acme", acme, true, false, false},
+		{"an owned space of an app the host has no global list for", "kms", p + "win:kms:login:ip", acme, true, false, false},
+		{"a subject name", "form", p + "win:rate:ip", link.Caller{}, false, false, true},
+		{"the verified org's own spend hold", "form", p + "hold:reserve:acme", acme, true, true, true},
+		{"another org's spend hold, spelled by the child", "form", p + "hold:reserve:globex", acme, true, false, false},
+		{"another org's spend hold, built", "form", p + "hold:reserve:globex", acme, true, true, false},
+		{"a spend hold with no verified request", "form", p + "hold:reserve:acme", link.Caller{}, false, true, false},
+		{"a spend hold of the right org but spelled, not built", "form", p + "hold:reserve:acme", acme, true, false, false},
+		{"a host-built key under a name that is no tenant's", "form", p + "win:form:acme", acme, true, true, false},
+	} {
+		if got := s.tenantOK(c.app, c.key, c.who, c.has, c.built); got != c.ok {
+			t.Errorf("%s: tenantOK = %v, want %v", c.name, got, c.ok)
+		}
+	}
+	// a Server with no global list denies every owned space: the default holds with nothing configured
+	bare := &Server{prefix: p, spaces: spaced}
+	if bare.tenantOK("form", p+"win:form:ip", acme, true, false) {
+		t.Error("a server with no declared global spaces admitted an owned space")
+	}
+}
+
+// The question path: an app child naming another org's key is refused before the KV is
+// touched, whatever the name it hides under.
+func TestAChildCannotReachAnotherOrgsKeys(t *testing.T) {
+	p := "coord:d:"
+	global := func(app string) []string { return map[string][]string{"form": {"form"}}[app] }
+	s := &Server{prefix: p, spaces: spaced, global: global}
+	ctx := context.Background()
+	acme := link.Caller{Org: "acme"}
+	for name, q := range map[string]*Ask{
+		"another org's hold":              {Method: AskCommit, Key: p + "hold:reserve:globex", ID: "i", Cents: 5, TTL: 1000},
+		"a hold under an undeclared name": {Method: AskCommit, Key: p + "hold:coding:acme", ID: "i", Cents: 5, TTL: 1000},
+		"a built key under a plain name":  {Method: AskOnce, Key: p + "once:form:", TTL: 1000, Tenant: true},
+	} {
+		app := "form"
+		if name == "a hold under an undeclared name" {
+			app = "agent"
+		}
+		if a := s.ask(ctx, app, acme, true, q); a.Code != CodeForbidden {
+			t.Errorf("%s: code %d, want forbidden", name, a.Code)
+		}
+	}
+}
