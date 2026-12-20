@@ -100,7 +100,7 @@ func generateTestMLDSA65PKI(t *testing.T) (dir, certPath, keyPath, caPath string
 		MinVersion:             tls.VersionTLS13,
 		MaxVersion:             tls.VersionTLS13,
 		SessionTicketsDisabled: true,
-		CurvePreferences:       []tls.CurveID{tls.MLKEM1024, tls.X25519MLKEM768},
+		CurvePreferences:       []tls.CurveID{tls.MLKEM1024},
 	}
 	return dir, certPath, keyPath, caPath, srvTLS
 }
@@ -271,5 +271,24 @@ func TestMPCPQMTLSRejectsClassicalAndPartialEnv(t *testing.T) {
 	defer cancel()
 	if _, err := client.status(ctx); err == nil {
 		t.Fatal("expected classical-only TLS server to be rejected fail-closed")
+	}
+
+	// Hybrid X25519MLKEM768-only server must also be rejected fail-closed (Pure-PQ MLKEM1024 only).
+	hybridTLS := srvTLS.Clone()
+	hybridTLS.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
+	ln2, err := tls.Listen("tcp", "127.0.0.1:0", hybridTLS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln2.Close() })
+	go func() {
+		if c, err := ln2.Accept(); err == nil {
+			_ = c.(*tls.Conn).Handshake()
+			_ = c.Close()
+		}
+	}()
+	clientHybrid := newMPCClient([]string{"zap+pq://" + ln2.Addr().String()}, nil)
+	if _, err := clientHybrid.status(ctx); err == nil {
+		t.Fatal("expected hybrid X25519MLKEM768-only TLS server to be rejected fail-closed")
 	}
 }

@@ -282,9 +282,9 @@ func egressHTTPTLSConfig() (*tls.Config, error) {
 		return nil, fmt.Errorf("cloudflare egress: EGRESS_TLS_CERT and EGRESS_TLS_KEY must both be set")
 	}
 	cfg := &tls.Config{
-		MinVersion:       tls.VersionTLS13,
-		MaxVersion:       tls.VersionTLS13,
-		CurvePreferences: []tls.CurveID{tls.MLKEM1024, tls.X25519MLKEM768},
+		MinVersion:             tls.VersionTLS13,
+		MaxVersion:             tls.VersionTLS13,
+		SessionTicketsDisabled: true,
 	}
 	if caFile != "" {
 		pemBytes, err := os.ReadFile(caFile)
@@ -304,7 +304,7 @@ func egressHTTPTLSConfig() (*tls.Config, error) {
 		}
 		cfg.Certificates = []tls.Certificate{pair}
 	}
-	return cfg, nil
+	return transport.PurePQTLSConfig(cfg), nil
 }
 
 // purePQZAPTransport dials zap://, zaps://, zap+pq://, zap+purepq://, zt://,

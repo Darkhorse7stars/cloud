@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	zaptransport "zap-proto.io/go/transport"
 )
 
 const (
@@ -19,16 +21,15 @@ const (
 	envZAPRequirePQ = "HANZO_ZAP_REQUIRE_PQ"
 )
 
-// pqCurves enforces post-quantum TLS 1.3 key exchange with zero classical
-// fallback: pure ML-KEM-1024 preferred, X25519MLKEM768 hybrid accepted.
+// pqCurves enforces 100% pure post-quantum TLS 1.3 key exchange (FIPS 203
+// ML-KEM-1024 only; zero hybrid X25519MLKEM768 and zero classical fallback).
 var pqCurves = []tls.CurveID{
 	tls.MLKEM1024,
-	tls.X25519MLKEM768,
 }
 
-// IsPQCurve reports whether c is an approved post-quantum TLS 1.3 key exchange.
+// IsPQCurve reports whether c is the approved pure post-quantum TLS 1.3 key exchange.
 func IsPQCurve(c tls.CurveID) bool {
-	return c == tls.MLKEM1024 || c == tls.X25519MLKEM768
+	return c == tls.MLKEM1024
 }
 
 // URLRequiresTLS reports whether rawURL (which may be a comma-separated list of
@@ -72,18 +73,10 @@ func TLSConfig(rawURL string) (*tls.Config, error) {
 	}
 
 	cfg := &tls.Config{
-		MinVersion:       tls.VersionTLS13,
-		MaxVersion:       tls.VersionTLS13,
-		CurvePreferences: append([]tls.CurveID(nil), pqCurves...),
-		VerifyConnection: func(cs tls.ConnectionState) error {
-			if cs.Version != tls.VersionTLS13 {
-				return fmt.Errorf("bus pq-tls: negotiated TLS version 0x%04x, want TLS 1.3", cs.Version)
-			}
-			if !IsPQCurve(cs.CurveID) {
-				return fmt.Errorf("bus pq-tls: negotiated non-PQ curve %v, want MLKEM1024 or X25519MLKEM768", cs.CurveID)
-			}
-			return nil
-		},
+		MinVersion:             tls.VersionTLS13,
+		MaxVersion:             tls.VersionTLS13,
+		SessionTicketsDisabled: true,
+		CurvePreferences:       append([]tls.CurveID(nil), pqCurves...),
 	}
 
 	if caFile != "" {
@@ -113,7 +106,8 @@ func TLSConfig(rawURL string) (*tls.Config, error) {
 		cfg.Certificates = []tls.Certificate{cert}
 	}
 
-	return cfg, nil
+	// Enforce 100% Pure-PQ TLS 1.3 (MLKEM1024 + FIPS 204 ML-DSA certificates only).
+	return zaptransport.PurePQTLSConfig(cfg), nil
 }
 
 func resolveTLSEnvPaths() (certFile, keyFile, caFile string, err error) {

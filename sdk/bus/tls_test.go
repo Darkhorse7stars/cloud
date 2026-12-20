@@ -145,7 +145,7 @@ func TestTLSConfigPurePQMLKEMHandshakeAndRejectClassical(t *testing.T) {
 		ClientAuth:       tls.RequireAndVerifyClientCert,
 		MinVersion:       tls.VersionTLS13,
 		MaxVersion:       tls.VersionTLS13,
-		CurvePreferences: []tls.CurveID{tls.MLKEM1024, tls.X25519MLKEM768},
+		CurvePreferences: []tls.CurveID{tls.MLKEM1024},
 	}
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", srvCfg)
 	if err != nil {
@@ -200,5 +200,28 @@ func TestTLSConfigPurePQMLKEMHandshakeAndRejectClassical(t *testing.T) {
 	if c, err := tls.Dial("tcp", ln2.Addr().String(), dialCfg); err == nil {
 		c.Close()
 		t.Fatal("expected classical-only X25519 server to be rejected fail-closed")
+	}
+
+	// 3. Hybrid X25519MLKEM768-only server is also rejected fail-closed (Pure-PQ MLKEM1024 only).
+	hybridSrv := &tls.Config{
+		Certificates:     []tls.Certificate{srvCert},
+		MinVersion:       tls.VersionTLS13,
+		MaxVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+	}
+	ln3, err := tls.Listen("tcp", "127.0.0.1:0", hybridSrv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln3.Close()
+	go func() {
+		if c, err := ln3.Accept(); err == nil {
+			_ = c.(*tls.Conn).Handshake()
+			_ = c.Close()
+		}
+	}()
+	if c, err := tls.Dial("tcp", ln3.Addr().String(), dialCfg); err == nil {
+		c.Close()
+		t.Fatal("expected hybrid X25519MLKEM768-only server to be rejected fail-closed")
 	}
 }

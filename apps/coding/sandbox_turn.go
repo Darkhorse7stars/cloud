@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"golang.org/x/sys/unix"
 	"hanzo.ai/cloud/client"
 	sandboxpeer "hanzo.ai/cloud/client/sandbox"
 	"maps"
@@ -16,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -384,7 +382,7 @@ func killedBy(code int) string {
 	if code <= 128 || code > 128+64 {
 		return ""
 	}
-	return cmp.Or(unix.SignalName(syscall.Signal(code-128)), "signal "+strconv.Itoa(code-128))
+	return cmp.Or(signalName(code-128), "signal "+strconv.Itoa(code-128))
 }
 
 // terminate marks a run failed because its harness was killed: a command it ran,
