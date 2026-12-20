@@ -625,7 +625,7 @@ func init() {
 			"jobSubmit.input":          "Input is the handler-specific JSON payload handed verbatim to the claiming worker\n(at most 1 MiB; defaults to {} when empty).",
 			"jobSubmit.reservation_id": "ReservationID authorizes this job to run on a machine held under an active exclusive\nfleet reservation owned by the caller.",
 			"jobSubmit.timeoutSeconds": "TimeoutSeconds bounds one execution attempt in seconds (default 3600, max 14400).",
-			"jobSubmit.type":           "Type is the worker handler to invoke: \"research.bench\", \"studio.render\",\n\"fn.run\", or \"echo\". Defaults to \"research.bench\" when omitted.",
+			"jobSubmit.type":           "Type is the worker handler to invoke: \"research.bench\", \"studio.render\",\n\"fn.run\", or \"echo\". Defaults to \"research.bench\" when omitted. Types that\nbegin \"eval.\" are the eval service's own and are refused here.",
 			"jobSubmit.when_idle_only": "WhenIdleOnly refuses or defers submission with 409 Conflict when the target machine\n(or any machine on the shared lane) currently has an active exclusive reservation.",
 			"jobSubmitted.gpu":         "GPU is the targeted device id when pinned to \"gpu:<id>\", or omitted for the shared lane.",
 			"jobSubmitted.id":          "ID is the job's activity id on the gpu-jobs namespace, used to poll or cancel it.",

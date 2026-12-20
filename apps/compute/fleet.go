@@ -426,6 +426,9 @@ func byoGPUSummary(gpus []byoGPU) string {
 const (
 	jobsNamespace  = "gpu-jobs"
 	gpuQueuePrefix = "gpu:"
+	// evalJobPrefix begins the type of every job the eval service makes. The queue
+	// takes them from the service and from nobody else.
+	evalJobPrefix = "eval."
 )
 
 // gpuJob is one row of the gpu-jobs queue, normalized for the console + CLI. The
@@ -858,7 +861,8 @@ type jobSubmit struct {
 	// an existing id returns the existing job unchanged. Generated when omitted.
 	ID string `json:"id,omitempty"`
 	// Type is the worker handler to invoke: "research.bench", "studio.render",
-	// "fn.run", or "echo". Defaults to "research.bench" when omitted.
+	// "fn.run", or "echo". Defaults to "research.bench" when omitted. Types that
+	// begin "eval." are the eval service's own and are refused here.
 	Type string `json:"type,omitempty"`
 	// GPU targets one linked machine by its device id (routing to "gpu:<id>"): the id the
 	// device registry issued it, never what it is called. Omit or pass "shared" to
@@ -913,6 +917,9 @@ func (o ops) submitFleetJob(ctx context.Context, in *jobSubmit) (*jobSubmitted, 
 		return nil, zip.ErrBadRequest("invalid job id")
 	}
 	jobType := cmp.Or(strings.TrimSpace(in.Type), "research.bench")
+	if isEvalJob(jobType) {
+		return nil, zip.Errorf(http.StatusUnprocessableEntity, "%s jobs are made by the eval service for a run of POST /v1/eval/runs; a caller does not submit them", jobType)
+	}
 	target, err := jobTarget(in.GPU)
 	if err != nil {
 		return nil, err
@@ -1051,12 +1058,19 @@ func (o ops) getFleetJob(ctx context.Context, in *jobRef) (*gpuJob, error) {
 		return nil, zip.Errorf(http.StatusBadGateway, "decode job: %v", err)
 	}
 	j := toGPUJob(row, time.Now().UTC())
-	if row.Result != nil {
+	if row.Result != nil && !isEvalJob(row.Type.Name) {
 		if b, err := json.Marshal(row.Result); err == nil && string(b) != "null" {
 			j.Result = b
 		}
 	}
 	return &j, nil
+}
+
+// isEvalJob reports whether a job type is one of the eval service's. Its result
+// holds the worker's completions of items a benchmark keeps sealed, so the queue
+// view shows its state and never its output.
+func isEvalJob(jobType string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(jobType)), evalJobPrefix)
 }
 
 // jobCancel identifies the render to cancel and why.

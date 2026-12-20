@@ -187,8 +187,9 @@ func routes(app cloud.Router, s *service) {
 	// A run answers 200 with its summary, or 502 with the SAME summary when
 	// nothing scored — the body is the evidence either way, which is why the
 	// failure is a declared status rather than an error envelope.
-	g.Post("/runs", s.runHandler, zip.WithStatus(http.StatusOK, http.StatusBadGateway))
+	g.Post("/runs", s.runHandler, zip.WithStatus(http.StatusOK, http.StatusAccepted, http.StatusBadGateway))
 	g.Get("/runs", s.listRuns)
+	g.Get("/runs/:id", s.getBenchmarkRun)
 }
 
 // Shutdown releases the eval stores. Idempotent.
@@ -1116,8 +1117,24 @@ type judgeSpec struct {
 // runRequest scores a dataset through a model and a judge, synchronously.
 type runRequest struct {
 	// Dataset is the set to score, which must belong to the caller's org and hold
-	// at least one ACTIVE example.
-	Dataset string `json:"dataset" validate:"required"`
+	// at least one ACTIVE example. A run names a dataset or a benchmark, not both.
+	Dataset string `json:"dataset"`
+	// Benchmark is the registry id of a published benchmark to run instead of a
+	// dataset. Its items and grader are the registry's: the run is asynchronous, is
+	// answered 202 with an eval id, and is read back with GET /v1/eval/runs/{id}.
+	Benchmark string `json:"benchmark"`
+	// Arms are baseline models measured on the same benchmark items as Model, so the
+	// result is a paired comparison. Only with a benchmark.
+	Arms []string `json:"arms"`
+	// N is how many benchmark items to draw; zero draws the whole set. The cloud
+	// chooses which. Only with a benchmark.
+	N int `json:"n"`
+	// Candidate is the candidate_id (sha256:<hex>) a benchmark run evaluates, when
+	// the project holds one. Only with a benchmark.
+	Candidate string `json:"candidate"`
+	// Hypothesis is the hypothesis_id (sha256:<hex>) a benchmark run tests, when
+	// the project holds one. Only with a benchmark.
+	Hypothesis string `json:"hypothesis"`
 	// Model is the model under test.
 	Model string `json:"model" validate:"required"`
 	// RunName labels the run and is generated from the clock when omitted. It
@@ -1174,6 +1191,14 @@ type runSummary struct {
 	AvgScore float64 `json:"avgScore"`
 	// Results is one row per attempted example.
 	Results []itemResult `json:"results"`
+	// Eval is the id of a benchmark run, `ev_` and 32 hex digits; empty for a
+	// dataset run. A benchmark run's counts and scores are read from
+	// GET /v1/eval/runs/{id}, never from this answer: Items is how many items it
+	// drew, and Scored and AvgScore stay zero while Status is not done.
+	Eval string `json:"eval,omitempty"`
+	// Status is where a benchmark run is: queued, running, done, partial or failed.
+	// Empty for a dataset run.
+	Status string `json:"status,omitempty"`
 }
 
 // StatusCode is 200 for a run that scored something and 502 for one that scored
@@ -1181,6 +1206,9 @@ type runSummary struct {
 // like an evaluation — and the summary is the evidence, so it rides the failure
 // rather than being replaced by an error envelope.
 func (r *runSummary) StatusCode() int {
+	if r.Eval != "" {
+		return http.StatusAccepted
+	}
 	if r.Scored == 0 {
 		return http.StatusBadGateway
 	}
@@ -1233,6 +1261,13 @@ type runs struct {
 // The dataset must belong to the caller's org (404 otherwise) and must have at
 // least one ACTIVE example (422 otherwise).
 //
+// A body that names a `benchmark` instead of a dataset starts a benchmark run: the
+// cloud draws the items from a registry the caller cannot read, has a worker answer
+// them, grades the answers with the registry's pinned grader and files the verdicts
+// in the research ledger, which derives every number. It answers 202 with the eval
+// id and the run is read back with GET /v1/eval/runs/{id}. A caller sends no item,
+// no score, no grader and no time, and has no field to.
+//
 // It runs as YOU: the caller's own Authorization bearer drives the model gateway,
 // so a request without one is 401 rather than a run made anonymously or under a
 // service identity. Only a non-reversible hash of that credential is recorded on
@@ -1249,6 +1284,12 @@ func (s *service) runHandler(ctx context.Context, in *runRequest) (*runSummary, 
 	org, err := principal.Acting(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(in.Benchmark) != "" {
+		return s.startBenchmark(ctx, in)
+	}
+	if len(in.Arms) > 0 || in.N != 0 || in.Candidate != "" || in.Hypothesis != "" {
+		return nil, zip.ErrBadRequest("evals/runs: arms, n, candidate and hypothesis belong to a benchmark run")
 	}
 	// A run has no durable record without telemetry — a real eval PERSISTS its
 	// traces + scores. Rather than run models and return scores we can't store
