@@ -64,10 +64,15 @@ var fixtureCandidates = map[string]namedCandidate{}
 
 const (
 	fixturePerQuestionURI = "evidence://fixture/per-question-log"
-	fixtureProvenanceURI  = "evidence://fixture/decontamination-audit"
-	fixtureDirtyURI       = "evidence://fixture/dirty-decontamination-audit"
 	fixtureGate           = "held-out@1"
 	fixtureDataset        = "frozen-data"
+)
+
+// The decontamination records of the fixture dataset, by the ref the eval service's
+// record of each has: its digest.
+var (
+	fixtureProvenanceRef = reportRef(decontamination(fixtureDataset, 0))
+	fixtureDirtyRef      = reportRef(decontamination(fixtureDataset, 3))
 )
 
 // fixtureTraining is the digest of the training data every fixture candidate names
@@ -101,17 +106,22 @@ func decontamination(dataset string, hits int) map[string]any {
 	}
 }
 
-// registerFixture files the hypothesis a run of gate over dataset names, and the
-// decontamination record of dataset under uri.
-func registerFixture(t *testing.T, app *zip.App, gate, dataset, uri string) {
+// registerHypothesis files the pre-registration of gate over dataset, as the harness
+// files it.
+func registerHypothesis(t *testing.T, app *zip.App, gate, dataset string) {
 	t.Helper()
 	h := fixtureHypothesis(gate, dataset)
 	if code, out := asWith(t, app, "harness", "POST", "/v1/research/hypotheses", HypothesisRecord{Statement: h.Statement, NullHypothesis: h.NullHypothesis, GateRef: h.GateRef, DatasetRefs: h.DatasetRefs}, inProject); code != http.StatusOK {
 		t.Fatalf("hypothesis: %d %v", code, out)
 	}
-	if code, out := asWith(t, app, "harness", "POST", "/v1/research/evidence", map[string]any{"uri": uri, "kind": "document", "content": decontamination(dataset, 0)}, inProject); code != http.StatusOK {
-		t.Fatalf("decontamination %v: %d %v", uri, code, out)
-	}
+}
+
+// registerFixture files the hypothesis a run of gate over dataset names, and the
+// decontamination record of dataset the way the eval service files it.
+func registerFixture(t *testing.T, app *zip.App, gate, dataset string) {
+	t.Helper()
+	registerHypothesis(t, app, gate, dataset)
+	serverReport(t, decontamination(dataset, 0))
 }
 
 // started is a start time after the registration of hypothesis id: a second on.
@@ -152,20 +162,16 @@ func prepared(t *testing.T, app *zip.App, runs []Run) []Run {
 // the fail-closed 5-rule scientific integrity gate.
 func seedFixtureEvidence(t *testing.T, app *zip.App) {
 	t.Helper()
-	for _, ev := range []map[string]any{
-		{"uri": fixturePerQuestionURI, "kind": "document", "content": map[string]any{"items": 100, "type": "per_question_scores"}},
-		{"uri": fixtureDirtyURI, "kind": "document", "content": decontamination(fixtureDataset, 3)},
-	} {
-		if code, out := asWith(t, app, "harness", "POST", "/v1/research/evidence", ev, inProject); code != http.StatusOK {
-			t.Fatalf("seed evidence %v: %d %v", ev["uri"], code, out)
-		}
+	ev := map[string]any{"uri": fixturePerQuestionURI, "kind": "document", "content": map[string]any{"items": 100, "type": "per_question_scores"}}
+	if code, out := asWith(t, app, "harness", "POST", "/v1/research/evidence", ev, inProject); code != http.StatusOK {
+		t.Fatalf("seed evidence %v: %d %v", ev["uri"], code, out)
 	}
-	registerFixture(t, app, fixtureGate, fixtureDataset, fixtureProvenanceURI)
+	serverReport(t, decontamination(fixtureDataset, 3))
+	registerFixture(t, app, fixtureGate, fixtureDataset)
 }
 
 // runOf is a run of the fixture study evaluating the application's
-// harness.policy candidate of the named artifact, measuring accuracy (higher is
-// better, min gain 1 over 70) and latency (lower is better, at most 5 worse
+// harness.policy candidate of the named artifact) and latency (lower is better, at most 5 worse
 // than 100).
 func runOf(id, art string, accuracy, latency float64) Run {
 	_, _, r := improvementFixture()
@@ -173,7 +179,7 @@ func runOf(id, art string, accuracy, latency float64) Run {
 	r.Measures = []Measure{{Category: "all", Metric: "accuracy", Value: accuracy}, {Category: "all", Metric: "latency_ms", Value: latency}}
 	r.EvidenceRefs = []string{fixturePerQuestionURI}
 	r.Hypothesis = fixtureHypothesisID(fixtureGate, fixtureDataset)
-	r.ProvenanceAuditRef = fixtureProvenanceURI
+	r.ProvenanceAuditRef = fixtureProvenanceRef
 	return r
 }
 
@@ -224,7 +230,7 @@ func fileReplications(t *testing.T, app *zip.App, runs ...Run) {
 		cp.ReplicatedFrom = r.ID
 		repls = append(repls, cp)
 	}
-	if code, out := asWith(t, app, "replicator", "POST", "/v1/research/runs", runBatch{Runs: prepared(t, app, repls)}, inProject); code != http.StatusOK {
+	if code, out := asWith(t, app, "replicator", "POST", serverRuns, runBatch{Runs: prepared(t, app, repls)}, inProject); code != http.StatusOK {
 		t.Fatalf("replication runs: %d %v", code, out)
 	}
 }
@@ -232,7 +238,7 @@ func fileReplications(t *testing.T, app *zip.App, runs ...Run) {
 // fileRuns records runs as the harness's key.
 func fileRuns(t *testing.T, app *zip.App, runs ...Run) {
 	t.Helper()
-	if code, out := asWith(t, app, "harness", "POST", "/v1/research/runs", runBatch{Runs: prepared(t, app, runs)}, inProject); code != http.StatusOK {
+	if code, out := asWith(t, app, "harness", "POST", serverRuns, runBatch{Runs: prepared(t, app, runs)}, inProject); code != http.StatusOK {
 		t.Fatalf("runs: %d %v", code, out)
 	}
 }
@@ -284,7 +290,7 @@ func qualify(t *testing.T, app *zip.App, who, id string) {
 	t.Helper()
 	code, out := asWith(t, app, who, "POST", "/v1/research/candidates/"+id+"/qualify", qualifyCandidateIn{
 		EvidenceRefs:       []string{fixturePerQuestionURI},
-		ProvenanceAuditRef: fixtureProvenanceURI,
+		ProvenanceAuditRef: fixtureProvenanceRef,
 		ProductFitness:     &ProductFitness{VerifiedSuccess: 0.8, Robustness: 0.8, Safety: 1},
 	}, inProject)
 	if code != http.StatusOK {
@@ -506,7 +512,7 @@ func TestTheGateReadsEveryRunOfTheCandidate(t *testing.T) {
 		if rs := receipts(t, app); len(rs) != 0 {
 			t.Errorf("a refused promotion left receipts: %v", rs)
 		}
-		if code, m := asWith(t, app, "key", "POST", "/v1/research/runs", runBatch{Runs: []Run{{ID: "x", Benchmark: "b", Candidate: "not-a-candidate-id"}}}, inProject); code != http.StatusUnprocessableEntity {
+		if code, m := asWith(t, app, "key", "POST", serverRuns, runBatch{Runs: []Run{{ID: "x", Benchmark: "b", Candidate: "not-a-candidate-id"}}}, inProject); code != http.StatusUnprocessableEntity {
 			t.Errorf("a run naming a malformed candidate: %d %v, want 422", code, m)
 		}
 	})
@@ -622,7 +628,7 @@ func TestTheGateReadsTheCanonicalRuns(t *testing.T) {
 		retractedRepl := good
 		retractedRepl.ID = good.ID + "-repl"
 		retractedRepl.Revision = "retracted"
-		if code, out := asWith(t, app, "replicator", "POST", "/v1/research/runs", runBatch{Runs: prepared(t, app, []Run{retractedRepl})}, inProject); code != http.StatusOK {
+		if code, out := asWith(t, app, "replicator", "POST", serverRuns, runBatch{Runs: prepared(t, app, []Run{retractedRepl})}, inProject); code != http.StatusOK {
 			t.Fatalf("retract repl: %d %v", code, out)
 		}
 		if code, m := promote(t, app, "person", id); code != http.StatusConflict || m["code"] != "no_improvement_review" {
@@ -682,7 +688,7 @@ func TestRollbackRestoresThePreviousPromotion(t *testing.T) {
 		// supersession record.
 		if code, out := asWith(t, app, "agent", "POST", "/v1/research/candidates/"+d+"/qualify", map[string]any{
 			"evidence_refs": []string{fixturePerQuestionURI}, "rollback_target": second,
-			"holdout_blind": true, "provenance_clean": true, "provenance_audit_ref": fixtureProvenanceURI, "was_replicated": true,
+			"holdout_blind": true, "provenance_clean": true, "provenance_audit_ref": fixtureProvenanceRef, "was_replicated": true,
 			"product_fitness": ProductFitness{VerifiedSuccess: 0.8, Robustness: 0.8, Safety: 1},
 		}, inProject); code != http.StatusOK {
 			t.Fatalf("qualify d: %d %v", code, out)

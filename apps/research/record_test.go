@@ -226,7 +226,7 @@ func TestRecordRoundTripAndTenantIsolation(t *testing.T) {
 			{ID: "locomo-all-context-k20-gpt-oss-120b", Benchmark: "locomo", Split: "all", System: "context",
 				Study: "memory-retrieval", Questions: new(282), Answered: new(181), When: "2026-09-09T01:19:00Z"},
 		}
-		code, m = do(t, app, http.MethodPost, "/v1/research/runs", "acme", "enso-bench", runBatch{Runs: runs})
+		code, m = do(t, app, http.MethodPost, serverRuns, "acme", "enso-bench", runBatch{Runs: runs})
 		if code != http.StatusOK || m["recorded"].(float64) != 2 {
 			t.Fatalf("POST runs status=%d body=%v", code, m)
 		}
@@ -294,7 +294,7 @@ func TestRecordingGrantsNothing(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := mountResearch(t)
 		id := "locomo-all-context-k20-enso-flash"
-		code, m := do(t, app, http.MethodPost, "/v1/research/runs", "acme", "enso-bench",
+		code, m := do(t, app, http.MethodPost, serverRuns, "acme", "enso-bench",
 			runBatch{Runs: []Run{{ID: id, Benchmark: "locomo", System: "context", Trainable: true, Publishable: true, Visibility: "public"}}})
 		if code != http.StatusOK {
 			t.Fatalf("POST runs status=%d body=%v", code, m)
@@ -399,7 +399,7 @@ func TestAStrangerListsOnlyWhatTheNamedOrgPublished(t *testing.T) {
 				Measures: []Measure{{Category: "all", Metric: "accuracy", Value: 0.7}}},
 			{ID: "orig-test-kai-private", Benchmark: "orig", Split: "test", System: "kai"},
 		}
-		if code, m := do(t, app, http.MethodPost, "/v1/research/runs", "acme", "kai", runBatch{Runs: runs}); code != http.StatusOK {
+		if code, m := do(t, app, http.MethodPost, serverRuns, "acme", "kai", runBatch{Runs: runs}); code != http.StatusOK {
 			t.Fatalf("POST runs status=%d body=%v", code, m)
 		}
 		var seen404 string
@@ -476,7 +476,7 @@ func TestAStringHoldingANULIsRefusedOnBothEngines(t *testing.T) {
 			t.Fatalf("an attempt holding a NUL: %d %v, want 422", code, m)
 		}
 		run := Run{ID: "r1", Benchmark: "b", Split: "held", System: "s\x00"}
-		if code, m := do(t, app, http.MethodPost, "/v1/research/runs", "acme", "enso-bench", runBatch{Runs: []Run{run}}); code != http.StatusUnprocessableEntity {
+		if code, m := do(t, app, http.MethodPost, serverRuns, "acme", "enso-bench", runBatch{Runs: []Run{run}}); code != http.StatusUnprocessableEntity {
 			t.Fatalf("a run holding a NUL: %d %v, want 422", code, m)
 		}
 		att.Response = "answer"

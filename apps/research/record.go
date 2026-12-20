@@ -40,6 +40,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -327,6 +328,27 @@ type Run struct {
 	// EvidenceRefs lists per-question/per-item evidence artifact digests or URIs
 	// verified in the research artifact/evidence store. Required for promotion.
 	EvidenceRefs []string `json:"evidence_refs,omitempty"`
+	// Kind is what the run is: eval for a run the eval service graded. Only the eval
+	// service sets it; a write that sets it is refused.
+	Kind string `json:"kind,omitempty"`
+	// HypothesisID is the id of the pre-registered hypothesis an eval run tests, as
+	// the caller of the eval service named it: the ledger's own sha256:<hex> id or
+	// the id a science lineage registered it under. Only the eval service sets it.
+	HypothesisID string `json:"hypothesis_id,omitempty"`
+	// CheckpointSHA256 is the checkpoint the engine that answered was pinned to, 64
+	// lowercase hex, for an eval run served by our own engine. Only the eval service
+	// sets it.
+	CheckpointSHA256 string `json:"checkpoint_sha256,omitempty"`
+	// TotalSamples is how many items the eval run drew. Only the eval service sets it.
+	TotalSamples *int `json:"total_samples,omitempty"`
+	// InfraErrors is how many of those items came back with no answer the eval
+	// service could verify, each of which scores wrong. Only the eval service sets
+	// it.
+	InfraErrors *int `json:"infra_errors,omitempty"`
+	// ReceiptSHA256 is the content address (64 lowercase hex) of the run receipt the
+	// eval service made for this run, stored in the ledger's artifacts. Only the
+	// eval service sets it.
+	ReceiptSHA256 string `json:"receipt_sha256,omitempty"`
 	// HoldoutBlind is DERIVED, never taken from a write: the server sets it from
 	// the hypothesis this run names, true only when that hypothesis was registered
 	// before the run's reported start and before the run was first filed. A value
@@ -366,7 +388,9 @@ type Run struct {
 	// harness asks ?key= before it spends and measures again only when told to.
 	Key string `json:"key"`
 	// Measures are the run's numbers, one row per (category, metric), with the
-	// intervals the harness reported.
+	// interval the ledger derived from the verdicts. Only the eval service files
+	// them, in the scored-run op on the plane; a write to /v1/research/runs that
+	// sets one is refused.
 	Measures []Measure `json:"measures"`
 	// Notes is anything about this execution a reader needs that no field
 	// above carries — a fallback that was hit, a category that was skipped.
@@ -856,28 +880,62 @@ type runBatch struct {
 	Runs []Run `json:"runs"`
 }
 
-// RecordResearchRuns records executions: what ran, against which task and split,
-// under which configuration, frozen at which commit, over which dataset bytes,
-// with the numbers it produced and — the field the rest is in service of —
-// whether it reached the end of the questions it set out to answer.
+// RecordResearchRuns registers an execution before it is measured: what is to run,
+// against which task and split, under which configuration, frozen at which commit,
+// over which dataset bytes.
 //
-// Completion is DERIVED from `questions`, `answered` and `ended`, never taken
-// from the body. A record that omits a count leaves completion `unknown` rather
-// than reading as finished, which is the whole difference between this and a
-// harness checkpoint published as a result. Consent is forced private: recording
-// a run grants no training or publication right, which is a separate call.
+// A run filed here carries no number. `measures`, `questions`, `answered`, `ended`,
+// `when`, `by`, cost, duration and evidence are made by the server and refused
+// with 422 when a body sets them: a scored run has one producer, the eval service
+// (POST /v1/eval/runs), which files verdicts it graded itself and stamps the times
+// from its own clock. `when` is the server's clock at this call and `by` is the
+// validated caller. Completion is derived, so a run filed here reads `unknown`.
+// Consent is forced private: recording a run grants no training or publication
+// right, which is a separate call.
 //
-// Example: {"runs": [{"id": "locomo-all-context-k20-enso-flash", "benchmark": "locomo", "split": "all", "system": "enso-flash", "questions": 282, "answered": 282, "ended": "2026-09-10T21:24:01Z"}]}
+// Example: {"runs": [{"id": "gpqa-diamond-zen7", "benchmark": "gpqa-diamond", "split": "all", "system": "zen7"}]}
 func (o ops) postRuns(ctx context.Context, in *runBatch) (*recordBatch, error) {
 	st, org, err := o.orgStore(ctx)
 	if err != nil {
 		return nil, err
 	}
-	proj := project(ctx)
-	if err := bounded(len(in.Runs), in.Runs); err != nil {
+	when := time.Now().UTC().Format(time.RFC3339)
+	runs := make([]Run, len(in.Runs))
+	for i, r := range in.Runs {
+		if owned := serverOwned(r); len(owned) > 0 {
+			return nil, zip.Errorf(http.StatusUnprocessableEntity,
+				"run %q sets %s: a number, a count and a time are made by the server and filed only by the eval service (POST /v1/eval/runs)", r.ID, strings.Join(owned, ", "))
+		}
+		if evalRunRE.MatchString(r.ID) {
+			return nil, zip.Errorf(http.StatusUnprocessableEntity, "run id %q is reserved for the eval service: a run of an eval is never filed or amended by a caller", r.ID)
+		}
+		r.When, r.By = when, by(ctx)
+		runs[i] = r
+	}
+	return o.fileRuns(ctx, st, org, project(ctx), runs, callerFiler(ctx))
+}
+
+// filer is who a run version is filed for: the validated caller of the request
+// that caused it, never a name in a body.
+type filer struct {
+	by     string
+	as     []string
+	person bool
+}
+
+// callerFiler is the filer of the request ctx is behind.
+func callerFiler(ctx context.Context) filer {
+	return filer{by: by(ctx), as: callerIdentities(ctx), person: callerIsPerson(ctx)}
+}
+
+// fileRuns is the one place a run is checked, derived and stored. The client door
+// reaches it with runs that carry no number; the scored-run op reaches it with
+// runs the ledger built from verdicts. Nothing else appends a run.
+func (o ops) fileRuns(ctx context.Context, st *store, org, proj string, in []Run, f filer) (*recordBatch, error) {
+	if err := bounded(len(in), in); err != nil {
 		return nil, err
 	}
-	for _, r := range in.Runs {
+	for _, r := range in {
 		if r.ID == "" || r.Benchmark == "" {
 			return nil, zip.Errorf(http.StatusUnprocessableEntity, "run needs an id and a benchmark")
 		}
@@ -891,7 +949,7 @@ func (o ops) postRuns(ctx context.Context, in *runBatch) (*recordBatch, error) {
 			return nil, zip.Errorf(http.StatusUnprocessableEntity, "run hypothesis is the hypothesis_id it tests, sha256:<64 lowercase hex>")
 		}
 	}
-	runs, resolvedIDs, err := st.resolveRunIDs(ctx, proj, in.Runs)
+	runs, resolvedIDs, err := st.resolveRunIDs(ctx, proj, in)
 	if err != nil {
 		o.s.Log.Error("research run id resolution failed", "org", org, "err", err)
 		return nil, zip.Errorf(http.StatusInternalServerError, "research run write failed")
@@ -899,7 +957,7 @@ func (o ops) postRuns(ctx context.Context, in *runBatch) (*recordBatch, error) {
 	if err := o.deriveRuns(ctx, st, org, proj, runs); err != nil {
 		return nil, err
 	}
-	added, err := st.putRunsBy(ctx, proj, runs, by(ctx), callerIdentities(ctx), callerIsPerson(ctx))
+	added, err := st.putRunsBy(ctx, proj, runs, f.by, f.as, f.person)
 	if err != nil {
 		o.s.Log.Error("research run write failed", "org", org, "err", err)
 		return nil, zip.Errorf(http.StatusInternalServerError, "research run write failed")
@@ -924,6 +982,65 @@ func (o ops) postRuns(ctx context.Context, in *runBatch) (*recordBatch, error) {
 		return nil, zip.Errorf(http.StatusInternalServerError, "research run count failed")
 	}
 	return &recordBatch{Project: proj, Recorded: added, Canonical: len(all), ResolvedIDs: resolvedIDs}, nil
+}
+
+// clientRun is r with the fields a caller may set and nothing else. It is a list
+// of what is allowed, not of what is forbidden, so a field added to Run is refused
+// from the client door until somebody lists it here.
+func clientRun(r Run) Run {
+	return Run{
+		ID: r.ID, Benchmark: r.Benchmark, Split: r.Split, System: r.System, Version: r.Version,
+		Baseline: r.Baseline, Study: r.Study, Embedder: r.Embedder, Reader: r.Reader,
+		K: r.K, Temperature: r.Temperature, MaxTokens: r.MaxTokens,
+		Prompt: r.Prompt, PromptDigest: r.PromptDigest, DatasetDigest: r.DatasetDigest,
+		StoreDigest: r.StoreDigest, FactsDigest: r.FactsDigest,
+		Candidate: r.Candidate, Hypothesis: r.Hypothesis, Commit: r.Commit,
+		AgentModel: r.AgentModel, AgentHarness: r.AgentHarness, MCPClient: r.MCPClient, ExperimentGroup: r.ExperimentGroup,
+		HoldoutInfluencedSelection: r.HoldoutInfluencedSelection,
+		ProvenanceAuditRef:         r.ProvenanceAuditRef, ReplicatedFrom: r.ReplicatedFrom, DiscoveryKind: r.DiscoveryKind,
+		Notes: r.Notes, Revision: r.Revision,
+	}
+}
+
+// ignoredOnWrite are the fields a write has always dropped and the server derives
+// or forces: sending one changes nothing, so it is not a refusal.
+var ignoredOnWrite = map[string]bool{
+	"project": true, "completion": true, "key": true, "canonical": true,
+	"visibility": true, "trainable": true, "publishable": true,
+	"holdout_blind": true, "provenance_clean": true, "derived": true,
+}
+
+// serverOwned names, by wire name, every field of r a caller set that only the
+// server may: a measure, a count, a time, a cost, who ran it, evidence.
+func serverOwned(r Run) []string {
+	want := reflect.ValueOf(clientRun(r))
+	got := reflect.ValueOf(r)
+	var out []string
+	for i := range got.NumField() {
+		name, _, _ := strings.Cut(got.Type().Field(i).Tag.Get("json"), ",")
+		if ignoredOnWrite[name] {
+			continue
+		}
+		g, w := got.Field(i), want.Field(i)
+		if empty(g) && empty(w) {
+			continue
+		}
+		if !reflect.DeepEqual(g.Interface(), w.Interface()) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// empty is the zero value, an empty slice or a nil pointer: a field not sent.
+func empty(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Slice, reflect.Map:
+		return v.Len() == 0
+	case reflect.Pointer:
+		return v.IsNil()
+	}
+	return v.IsZero()
 }
 
 // runsIn narrows a run listing. All are query parameters.

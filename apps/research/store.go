@@ -187,7 +187,14 @@ type artRecord struct {
 	// FiledBy is the validated caller who first stored these bytes. A record with
 	// none was stored before callers were recorded, or by none the store validated.
 	FiledBy string `json:"filed_by,omitempty"`
+	// Producer names the server component that made these bytes: "eval" for a
+	// receipt or decontamination record the eval service produced. A caller's
+	// write never sets it, so a record that carries it is not a filer's claim.
+	Producer string `json:"producer,omitempty"`
 }
+
+// errArtifactProducer is a write of bytes some other producer stored first.
+var errArtifactProducer = errors.New("artifact bytes are already stored by another producer")
 
 // artBlob is one artifact's stored bytes, hash-addressed by the same sha256 as its
 // artRecord (under a distinct id keyspace). []byte serializes as base64 in the JSON.
@@ -1103,6 +1110,13 @@ func (a ambiguous) Error() string {
 // private (a grant is separate). Returns 1 when a new artifact was recorded, 0 on a
 // dup (same bytes → same hash → a no-op).
 func (s *store) putArtifact(ctx context.Context, project, filedBy string, a ResearchArtifact, content []byte) (int, artRecord, error) {
+	return s.putArtifactMadeBy(ctx, project, filedBy, "", a, content)
+}
+
+// putArtifactMadeBy is putArtifact for bytes a server component made itself. A
+// record already stored under the same bytes with another producer is a conflict,
+// never an upgrade: whoever stored the bytes first is who made them.
+func (s *store) putArtifactMadeBy(ctx context.Context, project, filedBy, producer string, a ResearchArtifact, content []byte) (int, artRecord, error) {
 	created := 0
 	now := time.Now().Unix()
 	var stored artRecord
@@ -1136,6 +1150,7 @@ func (s *store) putArtifact(ctx context.Context, project, filedBy string, a Rese
 			ReceivedAt:       now,
 			TS:               ts,
 			FiledBy:          strings.TrimSpace(filedBy),
+			Producer:         producer,
 		}
 		key := tx.NewKey(kindArt, artKeyID(a.SHA256), 0, nil)
 		madeMeta, e := tx.CreateIfAbsent(ctx, key, &rec)
@@ -1152,6 +1167,9 @@ func (s *store) putArtifact(ctx context.Context, project, filedBy string, a Rese
 		}
 		var existing artRecord
 		if e := tx.Get(ctx, key, &existing); e == nil {
+			if existing.Producer != producer {
+				return errArtifactProducer
+			}
 			stored = existing
 		} else {
 			stored = rec
@@ -1797,6 +1815,12 @@ type runRecord struct {
 	ProvenanceAuditRef         string       `json:"provenance_audit_ref,omitempty"`
 	ReplicatedFrom             string       `json:"replicated_from,omitempty"`
 	DiscoveryKind              string       `json:"discovery_kind,omitempty"`
+	Kind                       string       `json:"kind,omitempty"`
+	HypothesisID               string       `json:"hypothesis_id,omitempty"`
+	CheckpointSHA256           string       `json:"checkpoint_sha256,omitempty"`
+	TotalSamples               *int         `json:"total_samples,omitempty"`
+	InfraErrors                *int         `json:"infra_errors,omitempty"`
+	ReceiptSHA256              string       `json:"receipt_sha256,omitempty"`
 	Derived                    []Derivation `json:"derived,omitempty"`
 	Measures                   []Measure    `json:"measures"`
 	Notes                      string       `json:"notes"`
@@ -1898,6 +1922,10 @@ func hashRun(r Run) string {
 		fields = append(fields, "agent", strings.TrimSpace(r.AgentModel), strings.TrimSpace(r.AgentHarness),
 			strings.TrimSpace(r.MCPClient), strings.TrimSpace(r.ExperimentGroup), ftoa(r.CostUSD), dur)
 	}
+	// An eval run's labels and receipt are part of what it is; a run with none keeps its identity.
+	if r.Kind != "" || r.HypothesisID != "" || r.CheckpointSHA256 != "" || r.TotalSamples != nil || r.InfraErrors != nil || r.ReceiptSHA256 != "" {
+		fields = append(fields, "eval", r.Kind, r.HypothesisID, r.CheckpointSHA256, itoa(r.TotalSamples), itoa(r.InfraErrors), r.ReceiptSHA256)
+	}
 	return hashJoin(fields...)
 }
 
@@ -1971,8 +1999,10 @@ func (s *store) putRunsBy(ctx context.Context, project string, in []Run, by stri
 			ProvenanceAuditRef:         strings.TrimSpace(r.ProvenanceAuditRef),
 			ReplicatedFrom:             strings.TrimSpace(r.ReplicatedFrom),
 			DiscoveryKind:              strings.TrimSpace(r.DiscoveryKind),
-			Derived:                    r.Derived,
-			Measures:                   r.Measures, Notes: r.Notes,
+			Kind:                       r.Kind, HypothesisID: r.HypothesisID, CheckpointSHA256: r.CheckpointSHA256,
+			TotalSamples: r.TotalSamples, InfraErrors: r.InfraErrors, ReceiptSHA256: r.ReceiptSHA256,
+			Derived:  r.Derived,
+			Measures: r.Measures, Notes: r.Notes,
 			Visibility: "private", Trainable: false, Publishable: false,
 			FiledBy: by, FiledAs: as, FiledPerson: person,
 		}
@@ -2135,9 +2165,11 @@ func (r runRecord) toRun() Run {
 		ProvenanceAuditRef:         r.ProvenanceAuditRef,
 		ReplicatedFrom:             r.ReplicatedFrom,
 		DiscoveryKind:              r.DiscoveryKind,
-		Derived:                    r.Derived,
-		Completion:                 completionOf(r.Questions, r.Answered, r.Ended),
-		Measures:                   r.Measures, Notes: r.Notes,
+		Kind:                       r.Kind, HypothesisID: r.HypothesisID, CheckpointSHA256: r.CheckpointSHA256,
+		TotalSamples: r.TotalSamples, InfraErrors: r.InfraErrors, ReceiptSHA256: r.ReceiptSHA256,
+		Derived:    r.Derived,
+		Completion: completionOf(r.Questions, r.Answered, r.Ended),
+		Measures:   r.Measures, Notes: r.Notes,
 		Revision: r.Revision, Canonical: true,
 		Visibility: r.Visibility, Trainable: r.Trainable, Publishable: r.Publishable,
 	}

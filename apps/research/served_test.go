@@ -85,7 +85,7 @@ func TestAStrangerReadsNoModelUnderEnsoZenOrKai(t *testing.T) {
 				Version: "anthropic-claude-fable-5", Measures: measures},
 			{ID: "orig-test-jev", Benchmark: "orig", Split: "test", System: "jev", Version: "typesafe/jev-1.13", Notes: "hosted"},
 		}
-		if code, m := do(t, app, http.MethodPost, "/v1/research/runs", "hanzo", "", runBatch{Runs: runs}); code != http.StatusOK {
+		if code, m := do(t, app, http.MethodPost, serverRuns, "hanzo", "", runBatch{Runs: runs}); code != http.StatusOK {
 			t.Fatalf("POST runs status=%d body=%v", code, m)
 		}
 		pub := "public"
@@ -236,7 +236,7 @@ func TestAStrangerReadsNoSpendWithoutAPrice(t *testing.T) {
 		quoting(t, nil, errors.New("ai unreachable"))
 		run := Run{ID: "enso.gpqa_diamond-test-frontier-enso", Benchmark: "enso.gpqa_diamond", Split: "test", System: "enso",
 			Measures: []Measure{{Category: "all", Metric: "accuracy", Value: 0.9}, {Category: "all", Metric: "prompt_tokens", Value: 10}, {Category: "all", Metric: "completion_tokens", Value: 20}}}
-		if code, m := do(t, app, http.MethodPost, "/v1/research/runs", "hanzo", "", runBatch{Runs: []Run{run}}); code != http.StatusOK {
+		if code, m := do(t, app, http.MethodPost, serverRuns, "hanzo", "", runBatch{Runs: []Run{run}}); code != http.StatusOK {
 			t.Fatalf("POST runs status=%d body=%v", code, m)
 		}
 		pub := "public"

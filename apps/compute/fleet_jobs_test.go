@@ -512,3 +512,21 @@ func sliceEqStr(a, b []string) bool {
 	}
 	return true
 }
+
+// A caller does not submit the eval service's jobs, whatever case it spells the
+// type in, and the queue view never shows what one produced.
+func TestEvalJobsAreTheEvalServicesOwn(t *testing.T) {
+	app := mountApp(t, &fakeVisor{})
+	machines(t, dgx, evo)
+	for _, typ := range []string{"eval.run", "EVAL.RUN", " eval.run", "eval.anything"} {
+		code, body := do(t, app, http.MethodPost, "/v1/compute/fleet/jobs", "acme", map[string]any{"gpu": dgxID, "type": typ})
+		if code != http.StatusUnprocessableEntity {
+			t.Errorf("a caller submitting %q: %d %s, want 422", typ, code, body)
+		}
+	}
+	for typ, want := range map[string]bool{"eval.run": true, "Eval.Run": true, "research.bench": false, "evaluate": false, "": false} {
+		if got := isEvalJob(typ); got != want {
+			t.Errorf("isEvalJob(%q) = %v, want %v", typ, got, want)
+		}
+	}
+}

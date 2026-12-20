@@ -46,7 +46,7 @@ func listingRuns() []Run {
 
 func seedListing(t *testing.T, app *zip.App) {
 	t.Helper()
-	if code, m := do(t, app, http.MethodPost, "/v1/research/runs", "acme", "kai", runBatch{Runs: listingRuns()}); code != http.StatusOK {
+	if code, m := do(t, app, http.MethodPost, serverRuns, "acme", "kai", runBatch{Runs: listingRuns()}); code != http.StatusOK {
 		t.Fatalf("POST runs status=%d body=%v", code, m)
 	}
 }
@@ -302,7 +302,7 @@ func TestAListingNamingNoLimitIsAPage(t *testing.T) {
 		for i := range runs {
 			runs[i] = Run{ID: fmt.Sprintf("run-%03d", i), Benchmark: "b", System: "s"}
 		}
-		if code, m := do(t, app, http.MethodPost, "/v1/research/runs", "acme", "kai", runBatch{Runs: runs}); code != http.StatusOK {
+		if code, m := do(t, app, http.MethodPost, serverRuns, "acme", "kai", runBatch{Runs: runs}); code != http.StatusOK {
 			t.Fatalf("POST runs status=%d body=%v", code, m)
 		}
 		code, m := do(t, app, http.MethodGet, "/v1/research/runs", "acme", "kai", nil)

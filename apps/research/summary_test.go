@@ -101,7 +101,7 @@ func TestSummaryRouteContractAndOrgIsolation(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("post studies = %d %v", code, m)
 		}
-		code, m = do(t, app, http.MethodPost, "/v1/research/runs", "acme", "proj-a", map[string]any{
+		code, m = do(t, app, http.MethodPost, serverRuns, "acme", "proj-a", map[string]any{
 			"runs": []map[string]any{
 				{"id": "run-complete", "benchmark": "gpqa-diamond", "system": "zen-1", "study": "study-1", "questions": 198, "answered": 198, "ended_at": 1700000000},
 				{"id": "run-partial", "benchmark": "gpqa-diamond", "system": "zen-2", "study": "study-1", "questions": 198, "answered": 40},

@@ -89,7 +89,7 @@ func TestKeyListsTheHeldMeasurement(t *testing.T) {
 		held.ID, held.Questions, held.Answered, held.Ended = "locomo-all-k20-enso-flash", new(282), new(282), "2026-09-10T21:24:01Z"
 		held.Key = "forged"
 		other := Run{ID: "coding-held-dev", Benchmark: "coding.repair", Split: "held", System: "hanzo-dev"}
-		if code, m := do(t, app, http.MethodPost, "/v1/research/runs", "acme", "enso-bench", runBatch{Runs: []Run{held, other}}); code != http.StatusOK {
+		if code, m := do(t, app, http.MethodPost, serverRuns, "acme", "enso-bench", runBatch{Runs: []Run{held, other}}); code != http.StatusOK {
 			t.Fatalf("record: %d %v", code, m)
 		}
 

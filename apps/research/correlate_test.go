@@ -37,13 +37,13 @@ func TestCrossAgentProvenanceAndDuplicateRunIDRetry(t *testing.T) {
 			When:            "2026-12-18T10:00:00Z",
 			Measures:        []Measure{{Category: "all", Metric: "pass@1", Value: 0.70}},
 		}
-		code, m := do(t, app, http.MethodPost, "/v1/research/runs", "hanzo", "science", runBatch{Runs: []Run{r1Partial}})
+		code, m := do(t, app, http.MethodPost, serverRuns, "hanzo", "science", runBatch{Runs: []Run{r1Partial}})
 		if code != http.StatusOK || m["recorded"].(float64) != 1 {
 			t.Fatalf("r1 partial post: %d %v", code, m)
 		}
 
 		// 2. Exact same-agent byte-identical retry is an idempotent no-op (recorded=0, 200 OK).
-		code, m = do(t, app, http.MethodPost, "/v1/research/runs", "hanzo", "science", runBatch{Runs: []Run{r1Partial}})
+		code, m = do(t, app, http.MethodPost, serverRuns, "hanzo", "science", runBatch{Runs: []Run{r1Partial}})
 		if code != http.StatusOK || m["recorded"].(float64) != 0 {
 			t.Fatalf("r1 identical retry: %d %v, want 200 recorded=0", code, m)
 		}
@@ -55,7 +55,7 @@ func TestCrossAgentProvenanceAndDuplicateRunIDRetry(t *testing.T) {
 		r1Complete.CostUSD = &costAstra
 		r1Complete.DurationMS = &durAstra
 		r1Complete.Measures = []Measure{{Category: "all", Metric: "pass@1", Value: 0.82}}
-		code, m = do(t, app, http.MethodPost, "/v1/research/runs", "hanzo", "science", runBatch{Runs: []Run{r1Complete}})
+		code, m = do(t, app, http.MethodPost, serverRuns, "hanzo", "science", runBatch{Runs: []Run{r1Complete}})
 		if code != http.StatusOK || m["recorded"].(float64) != 1 || m["canonical"].(float64) != 1 {
 			t.Fatalf("r1 complete retry: %d %v, want recorded=1 canonical=1", code, m)
 		}
@@ -79,7 +79,7 @@ func TestCrossAgentProvenanceAndDuplicateRunIDRetry(t *testing.T) {
 			DurationMS:      &durFable,
 			Measures:        []Measure{{Category: "all", Metric: "pass@1", Value: 0.85}},
 		}
-		code, m = do(t, app, http.MethodPost, "/v1/research/runs", "hanzo", "science", runBatch{Runs: []Run{r2}})
+		code, m = do(t, app, http.MethodPost, serverRuns, "hanzo", "science", runBatch{Runs: []Run{r2}})
 		if code != http.StatusOK || m["recorded"].(float64) != 1 || m["canonical"].(float64) != 2 {
 			t.Fatalf("r2 different-agent same-id: %d %v, want recorded=1 canonical=2", code, m)
 		}
@@ -89,7 +89,7 @@ func TestCrossAgentProvenanceAndDuplicateRunIDRetry(t *testing.T) {
 		}
 
 		// 5. Re-sending r2 with the original colliding id resolves identically and stays idempotent (recorded=0).
-		code, m = do(t, app, http.MethodPost, "/v1/research/runs", "hanzo", "science", runBatch{Runs: []Run{r2}})
+		code, m = do(t, app, http.MethodPost, serverRuns, "hanzo", "science", runBatch{Runs: []Run{r2}})
 		if code != http.StatusOK || m["recorded"].(float64) != 0 || m["canonical"].(float64) != 2 {
 			t.Fatalf("r2 retry: %d %v, want recorded=0 canonical=2", code, m)
 		}
@@ -130,7 +130,7 @@ func TestCrossAgentProvenanceAndDuplicateRunIDRetry(t *testing.T) {
 			DurationMS:      &durZen,
 			Measures:        []Measure{{Category: "all", Metric: "pass@1", Value: 0.78}},
 		}
-		code, m = do(t, app, http.MethodPost, "/v1/research/runs", "hanzo", "science", runBatch{Runs: []Run{r3, r4}})
+		code, m = do(t, app, http.MethodPost, serverRuns, "hanzo", "science", runBatch{Runs: []Run{r3, r4}})
 		if code != http.StatusOK || m["recorded"].(float64) != 2 || m["canonical"].(float64) != 4 {
 			t.Fatalf("r3+r4 batch: %d %v, want recorded=2 canonical=4", code, m)
 		}
@@ -513,7 +513,7 @@ func TestCorrelateScientistV1ByFallbackAndFilters(t *testing.T) {
 			},
 		}
 
-		code, m := do(t, app, http.MethodPost, "/v1/research/runs", "hanzo", "science", runBatch{Runs: runs})
+		code, m := do(t, app, http.MethodPost, serverRuns, "hanzo", "science", runBatch{Runs: runs})
 		if code != http.StatusOK || m["recorded"].(float64) != float64(len(runs)) {
 			t.Fatalf("post runs: %d %v", code, m)
 		}

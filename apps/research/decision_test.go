@@ -64,6 +64,7 @@ func mountThread(t *testing.T) *zip.App {
 	if err := Use(app, cloud.Deps{}); err != nil {
 		t.Fatalf("Use: %v", err)
 	}
+	mountServerRuns(app)
 	return app
 }
 
@@ -925,7 +926,7 @@ func TestGrantNamesTheKind(t *testing.T) {
 		export := map[string]json.RawMessage{}
 		_ = json.Unmarshal(file(t, "ddt.export.json"), &export)
 		must(t, app, "key", "POST", "/v1/research/evaluations", map[string]any{"evaluationRun": export["evaluationRun"]})
-		must(t, app, "key", "POST", "/v1/research/runs", map[string]any{"runs": []map[string]any{{"id": "RUN_KAI_08B02A2DE43C89D7", "benchmark": "apu"}}})
+		must(t, app, "key", "POST", serverRuns, map[string]any{"runs": []map[string]any{{"id": "RUN_KAI_08B02A2DE43C89D7", "benchmark": "apu"}}})
 		if code, m := as(t, app, "person", "POST", "/v1/research/grants", map[string]any{"id": "RUN_KAI_08B02A2DE43C89D7", "visibility": "public"}); code != http.StatusConflict {
 			t.Errorf("a grant of an id a run and an evaluation share, naming no kind: %d %v, want 409", code, m)
 		}
@@ -1135,7 +1136,7 @@ func TestAKindlessGrantSeesARunInAnyProject(t *testing.T) {
 		_ = json.Unmarshal(file(t, "ddt.export.json"), &export)
 		must(t, app, "key", "POST", "/v1/research/evaluations", map[string]any{"evaluationRun": export["evaluationRun"]})
 		bench := func(r *http.Request) { r.Header.Set("X-Project-Id", "bench") }
-		if code, m := asWith(t, app, "key", "POST", "/v1/research/runs", map[string]any{"runs": []map[string]any{{"id": "RUN_KAI_08B02A2DE43C89D7", "benchmark": "apu"}}}, bench); code != http.StatusOK {
+		if code, m := asWith(t, app, "key", "POST", serverRuns, map[string]any{"runs": []map[string]any{{"id": "RUN_KAI_08B02A2DE43C89D7", "benchmark": "apu"}}}, bench); code != http.StatusOK {
 			t.Fatalf("run ingest in project bench: %d %v", code, m)
 		}
 		if code, m := as(t, app, "person", "POST", "/v1/research/grants", map[string]any{"id": "RUN_KAI_08B02A2DE43C89D7", "visibility": "public"}); code != http.StatusConflict {
@@ -1423,7 +1424,7 @@ func TestOnlyAPersonPublishesTheThread(t *testing.T) {
 				t.Errorf("GET %s after refused grants: %d, want 404", path, code)
 			}
 		}
-		must(t, app, "key", "POST", "/v1/research/runs", map[string]any{"runs": []map[string]any{{"id": "run-1", "benchmark": "apu"}}})
+		must(t, app, "key", "POST", serverRuns, map[string]any{"runs": []map[string]any{{"id": "run-1", "benchmark": "apu"}}})
 		if g := must(t, app, "key", "POST", "/v1/research/grants", map[string]any{"kind": "run", "id": "run-1", "visibility": "public"}); g["updated"].(float64) < 1 {
 			t.Errorf("an API key granting its run = %v", g)
 		}

@@ -523,6 +523,7 @@ func mountResearch(t *testing.T) *zip.App {
 	if err := Use(app, cloud.Deps{}); err != nil {
 		t.Fatalf("Use:  %v", err)
 	}
+	mountServerRuns(app)
 	return app
 }
 

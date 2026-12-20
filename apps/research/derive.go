@@ -18,7 +18,7 @@ package research
 //	                  any project of the org, retracted or not, had scored that
 //	                  dataset before the hypothesis was registered.
 //	provenance_clean  the decontamination record the run (or its candidate) names
-//	                  has a recorded filer, lives in this project, covers the run's
+//	                  was produced by the eval service on the server, has a recorded filer, lives in this project, covers the run's
 //	                  dataset digest and every training data digest the candidate
 //	                  names, and its own counts show no 13-gram, semantic or
 //	                  duplicate overlap. The record's own verdict flag is never read.
@@ -28,9 +28,11 @@ package research
 //	                  nothing with each other or with the candidate's filer. An API
 //	                  key, an application and an agent acting for a person do not count.
 //
-// What a derivation cannot reach is stated, not hidden: a run's start is the time
-// its harness reports, and a decontamination record is a report its producer
-// wrote; the server checks them against what it holds and says so in the basis.
+// What a derivation cannot reach is stated, not hidden: a run filed through the
+// client door starts when the server received it, a run the eval service filed
+// starts when the service accepted the request, and a decontamination record
+// counts only when the eval service produced it on the server (a record a caller
+// filed is a claim and shows as one in the basis).
 
 import (
 	"context"
@@ -55,6 +57,9 @@ const (
 // What a decontamination record must show: the 13-gram window and the semantic
 // ceiling the gate holds training to (hanzo autopilot decontam's defaults).
 const (
+	// producerEval is the Producer of an artifact the eval service made itself.
+	producerEval = "eval"
+
 	decontamMinNgram  = 13
 	decontamMaxCosine = 0.55
 )
@@ -118,10 +123,11 @@ type reads struct {
 // store recorded as filing it; a record with none was not filed by a caller the
 // store validated.
 type auditRead struct {
-	found   bool
-	ref     string
-	filer   string
-	content []byte
+	found    bool
+	ref      string
+	filer    string
+	producer string
+	content  []byte
 }
 
 // looks is when each dataset was first scored, over every run the org's store
@@ -171,7 +177,7 @@ func (x *reads) find(ref string) auditRead {
 	if x.db.Get(x.ctx, x.db.NewKey(kindArt, artKeyID(hex), 0, nil), &meta) == nil && meta.Project == x.project {
 		var blob artBlob
 		if x.db.Get(x.ctx, x.db.NewKey(kindArtBlob, artBlobKeyID(hex), 0, nil), &blob) == nil {
-			return auditRead{found: true, ref: ref, filer: strings.TrimSpace(meta.FiledBy), content: blob.Content}
+			return auditRead{found: true, ref: ref, filer: strings.TrimSpace(meta.FiledBy), producer: meta.Producer, content: blob.Content}
 		}
 	}
 	if !x.evsRead {
@@ -375,6 +381,9 @@ func (x *reads) provenanceClean(r Run, cand candidateRecord) Derivation {
 	if !rec.found {
 		return no("decontamination record %s is not in this project's store", ref)
 	}
+	if rec.producer != producerEval {
+		return no("decontamination record %s was filed by a caller: a filer's report is a claim, and only a record the eval service made on the server counts", ref)
+	}
 	if rec.filer == "" {
 		return no("decontamination record %s has no recorded filer", ref)
 	}
@@ -386,7 +395,7 @@ func (x *reads) provenanceClean(r Run, cand candidateRecord) Derivation {
 		return no("%s", why)
 	}
 	d.Value = true
-	d.Basis = fmt.Sprintf("decontamination record %s, filed by %s, covers the run's dataset digest and the candidate's %d training data digest(s) and shows no overlap (%d-gram window, no semantic hit, similarity under %.2f); the record is its filer's report, which the server cannot recompute", ref, rec.filer, len(cand.TrainingDataRefs), *rep.NgramSize, decontamMaxCosine)
+	d.Basis = fmt.Sprintf("decontamination record %s, filed by %s, covers the run's dataset digest and the candidate's %d training data digest(s) and shows no overlap (%d-gram window, no semantic hit, similarity under %.2f); the record was made by the eval service on the server", ref, rec.filer, len(cand.TrainingDataRefs), *rep.NgramSize, decontamMaxCosine)
 	return d
 }
 

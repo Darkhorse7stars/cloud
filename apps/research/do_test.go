@@ -84,7 +84,7 @@ func TestHIP1403PreRegistrationReplicationAndRetraction(t *testing.T) {
 		nTotal := 100
 
 		// Record an early run BEFORE registering the hypothesis.
-		code, m := doAs(t, app, http.MethodPost, "/v1/research/runs", "acme", "alice", "do-lab", runBatch{
+		code, m := doAs(t, app, http.MethodPost, serverRuns, "acme", "alice", "do-lab", runBatch{
 			Runs: []Run{{
 				ID:        "run-before-hyp",
 				Benchmark: "swe-bench-verified",
@@ -138,7 +138,7 @@ func TestHIP1403PreRegistrationReplicationAndRetraction(t *testing.T) {
 
 		// Execute a fresh primary run AFTER hypothesis registration.
 		lo1, hi1 := 0.73, 0.79
-		code, _ = doAs(t, app, http.MethodPost, "/v1/research/runs", "acme", "alice", "do-lab", runBatch{
+		code, _ = doAs(t, app, http.MethodPost, serverRuns, "acme", "alice", "do-lab", runBatch{
 			Runs: []Run{{
 				ID:        "run-primary-1",
 				Benchmark: "swe-bench-verified",
@@ -177,7 +177,7 @@ func TestHIP1403PreRegistrationReplicationAndRetraction(t *testing.T) {
 
 		// Record independent clean-room replication run by bob.
 		lo2, hi2 := 0.74, 0.78
-		code, _ = doAs(t, app, http.MethodPost, "/v1/research/runs", "acme", "bob", "do-lab", runBatch{
+		code, _ = doAs(t, app, http.MethodPost, serverRuns, "acme", "bob", "do-lab", runBatch{
 			Runs: []Run{{
 				ID:        "run-rep-bob-1",
 				Benchmark: "swe-bench-verified",
@@ -433,6 +433,7 @@ func TestOneExperimentThreeDevicesEndToEndWithRestart(t *testing.T) {
 			if err := Use(app, cloud.Deps{}); err != nil {
 				t.Fatalf("Use: %v", err)
 			}
+			mountServerRuns(app)
 			return app
 		}
 
@@ -468,7 +469,7 @@ func TestOneExperimentThreeDevicesEndToEndWithRestart(t *testing.T) {
 
 		nQ := 50
 		lo, hi := 0.85, 0.91
-		code, _ = doAs(t, app1, http.MethodPost, "/v1/research/runs", "acme", "web-researcher", "cross-device", runBatch{
+		code, _ = doAs(t, app1, http.MethodPost, serverRuns, "acme", "web-researcher", "cross-device", runBatch{
 			Runs: []Run{{
 				ID:          "exp-three-devices-1",
 				Benchmark:   "swe-bench-verified",
@@ -552,7 +553,7 @@ func TestOneExperimentThreeDevicesEndToEndWithRestart(t *testing.T) {
 		}
 		claimID := cl["claim_id"].(string)
 
-		code, _ = doAs(t, app1, http.MethodPost, "/v1/research/runs", "acme", "independent-qualifier", "cross-device", runBatch{
+		code, _ = doAs(t, app1, http.MethodPost, serverRuns, "acme", "independent-qualifier", "cross-device", runBatch{
 			Runs: []Run{{
 				ID:        "exp-three-devices-rep",
 				Benchmark: "swe-bench-verified",
