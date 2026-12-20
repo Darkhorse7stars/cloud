@@ -57,10 +57,26 @@ func TestRequireTLSPinsPQAndFailsClosedWhenRequirePQSet(t *testing.T) {
 	if err := requireTLS(cfg); err != nil {
 		t.Fatalf("requireTLS(sslmode=require): %v", err)
 	}
-	wantCurves := []tls.CurveID{tls.MLKEM1024, tls.X25519MLKEM768}
+	wantCurves := []tls.CurveID{tls.MLKEM1024}
 	if cfg.TLSConfig == nil || cfg.TLSConfig.MinVersion != tls.VersionTLS13 ||
 		!slices.Equal(cfg.TLSConfig.CurvePreferences, wantCurves) {
-		t.Fatalf("pgx TLSConfig not PQ-pinned: %+v", cfg.TLSConfig)
+		t.Fatalf("pgx TLSConfig not pinned to ML-KEM-1024 alone: %+v", cfg.TLSConfig)
+	}
+
+	many, err := pgx.ParseConfig("postgres://u@db.example.com,other.example.com/x?sslmode=require")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := requireTLS(many); err != nil {
+		t.Fatal(err)
+	}
+	if len(many.Fallbacks) == 0 {
+		t.Fatal("a two-host DSN parsed with no fallback")
+	}
+	for _, f := range many.Fallbacks {
+		if f.TLSConfig == nil || !slices.Equal(f.TLSConfig.CurvePreferences, wantCurves) {
+			t.Fatalf("fallback %s not pinned to ML-KEM-1024 alone: %+v", f.Host, f.TLSConfig)
+		}
 	}
 
 	t.Setenv(pq.RequirePQEnv, "true")

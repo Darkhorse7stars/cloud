@@ -22,6 +22,7 @@ package postgres
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"database/sql"
 	"encoding/base32"
 	"errors"
@@ -280,22 +281,31 @@ func requireTLS(cfg *pgx.ConnConfig) error {
 	if !local(cfg.Host) && cfg.TLSConfig == nil {
 		return fmt.Errorf("%s names %s without sslmode=require: tenant data and money would cross the network in the clear. Turn ssl on at that server and say sslmode=require (encrypts), or sslmode=verify-full with the server's CA (encrypts and proves the server is the one named)", Env, cfg.Host)
 	}
-	pinned, err := pq.EnforceTLS(cfg.TLSConfig)
+	mlkem, err := pureMLKEM(cfg.TLSConfig)
 	if err != nil {
 		return fmt.Errorf("%s names %s without TLS: %w", Env, cfg.Host, err)
 	}
-	cfg.TLSConfig = pinned
+	cfg.TLSConfig = mlkem
 	for _, f := range cfg.Fallbacks {
 		if !local(f.Host) && f.TLSConfig == nil {
 			return fmt.Errorf("%s names %s without sslmode=require: tenant data and money would cross the network in the clear. Turn ssl on at that server and say sslmode=require (encrypts), or sslmode=verify-full with the server's CA (encrypts and proves the server is the one named)", Env, f.Host)
 		}
-		fp, err := pq.EnforceTLS(f.TLSConfig)
+		fp, err := pureMLKEM(f.TLSConfig)
 		if err != nil {
 			return fmt.Errorf("%s names %s without TLS: %w", Env, f.Host, err)
 		}
 		f.TLSConfig = fp
 	}
 	return nil
+}
+
+// pureMLKEM offers the SQL server one key exchange, ML-KEM-1024 alone: its listener
+// takes no hybrid group, so a client that offered one would only be asking for it.
+func pureMLKEM(c *tls.Config) (*tls.Config, error) {
+	if c != nil {
+		c.CurvePreferences = []tls.CurveID{tls.MLKEM1024}
+	}
+	return pq.EnforceTLS(c)
 }
 
 // local reports whether a host is this machine: a unix socket directory, localhost
