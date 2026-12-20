@@ -51,6 +51,11 @@ func permsFor(read bool) map[string]string {
 // early rather than guarding a path.
 var ghName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
 
+// ghRepo is the shape of a repository name, which unlike an account's may begin
+// with one dot (.github, .profile) but is never "." or "..", so the name cannot
+// stand for a directory.
+var ghRepo = regexp.MustCompile(`^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,99}|\.[A-Za-z0-9_-][A-Za-z0-9._-]{0,98})$`)
+
 // exposeGrant publishes the mint on the internal plane. Mount calls it.
 func exposeGrant() {
 	cloud.Plane().Post("/integrations/github/grant", planeGitHubGrant,
@@ -71,7 +76,7 @@ func planeGitHubGrant(ctx context.Context, in *client.GitHubGrantIn) (*client.Gi
 	if org == "" {
 		return nil, zip.ErrForbidden("github grant: no org on the call")
 	}
-	if in == nil || !ghName.MatchString(in.Owner) || !ghName.MatchString(in.Repo) {
+	if in == nil || !ghName.MatchString(in.Owner) || !ghRepo.MatchString(in.Repo) {
 		return nil, zip.ErrBadRequest("github grant: owner and repo are required")
 	}
 	if mounted == nil {
@@ -153,7 +158,7 @@ func canonicalConn(ctx context.Context, org, owner, repo string) (string, string
 		}
 		ok := resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r) == nil
 		_ = resp.Body.Close()
-		if o, n, found := strings.Cut(r.FullName, "/"); ok && found && ghName.MatchString(o) && ghName.MatchString(n) {
+		if o, n, found := strings.Cut(r.FullName, "/"); ok && found && ghName.MatchString(o) && ghRepo.MatchString(n) {
 			return o, n, r.DefaultBranch, conn, nil
 		}
 		why = append(why, fmt.Sprintf("%s (installation %d): GitHub answered HTTP %d for the repository", label, id, resp.StatusCode))

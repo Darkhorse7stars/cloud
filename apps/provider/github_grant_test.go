@@ -257,3 +257,19 @@ func TestGitHubGrant_ATransferredRepositoryIsMintedWhereItLivesNow(t *testing.T)
 		t.Fatal("a token for the old name was accepted for the resolved repository")
 	}
 }
+
+func TestRepoNameShape(t *testing.T) {
+	for _, ok := range []string{"cloud", "a", ".github", ".profile", "x.y_z-1", "hanzo.ai"} {
+		if !ghRepo.MatchString(ok) {
+			t.Errorf("%q is a repository name", ok)
+		}
+	}
+	for _, bad := range []string{"", ".", "..", "..x", "-x", "a/b", "a b", ".git/x"} {
+		if ghRepo.MatchString(bad) {
+			t.Errorf("%q is not a repository name", bad)
+		}
+	}
+	if ghName.MatchString(".github") {
+		t.Error("an account name never begins with a dot")
+	}
+}
