@@ -198,6 +198,12 @@ func (s *server) administrator() (*sql.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("postgres: parse %s: %w", AdminEnv, err)
 	}
+	// Schemas, schema grants, and object ownership are database-local in PostgreSQL;
+	// CLOUD_SQL_ADMIN_DSN typically targets the maintenance database ("postgres"), so
+	// bind the administrator connection to the broker's actual database (e.g. "cloud").
+	if s.cfg != nil && s.cfg.Database != "" {
+		cfg.Database = s.cfg.Database
+	}
 	if err := requireTLS(cfg); err != nil {
 		return nil, err
 	}
