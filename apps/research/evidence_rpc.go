@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/principal"
 	"zap-proto.io/zip"
 )
 
@@ -14,6 +16,9 @@ func exposeEvidence(o ops) {
 	cloud.Plane().Post("/research/evidence/record", o.recordEvidence,
 		zip.WithOperationID(client.ResearchEvidenceRecord),
 		zip.WithSummary("Record a product's experiment outcomes in its own org's durable research store"))
+	cloud.Plane().Post("/research/snapshot", o.snapshot,
+		zip.WithOperationID(client.ResearchSnapshot),
+		zip.WithSummary("Read a visibility-enforced snapshot of canonical research runs, studies, benchmarks, artifacts, and experiments"))
 }
 
 // recordEvidence is Record across the peer plane: the tenant always comes from
@@ -43,4 +48,164 @@ func (o ops) recordEvidence(ctx context.Context, in *client.ResearchEvidenceIn) 
 		return nil, err
 	}
 	return &client.ResearchEvidenceRecorded{Recorded: n}, nil
+}
+
+// snapshot answers a read-only visibility-enforced snapshot of canonical runs,
+// studies, benchmarks, artifacts, and experiments over the internal plane.
+// Public callers receive ONLY visibility=="public" records filtered by served();
+// IncludePrivate requires a validated platform SuperAdmin or org-scoped caller.
+func (o ops) snapshot(ctx context.Context, in *client.ResearchSnapshotIn) (*client.ResearchSnapshotOut, error) {
+	if in == nil {
+		in = &client.ResearchSnapshotIn{}
+	}
+	targetOrg := strings.TrimSpace(in.Org)
+	publicOnly := !in.IncludePrivate
+
+	if in.IncludePrivate {
+		isSuper := principal.SuperFrom(ctx)
+		callerOrg, hasOrg := principal.OrgFrom(ctx)
+		if !isSuper && (!hasOrg || strings.TrimSpace(callerOrg) == "") {
+			return nil, zip.ErrForbidden("private research snapshot requires authenticated organization or SuperAdmin")
+		}
+		if !isSuper && targetOrg != "" && !strings.EqualFold(targetOrg, callerOrg) {
+			return nil, zip.ErrForbidden("cannot read private research records for another organization")
+		}
+		if targetOrg == "" {
+			if hasOrg && strings.TrimSpace(callerOrg) != "" {
+				targetOrg = callerOrg
+			} else {
+				targetOrg = "hanzo"
+			}
+		}
+	} else if targetOrg == "" {
+		targetOrg = "hanzo"
+	}
+
+	empty := &client.ResearchSnapshotOut{
+		Org:         targetOrg,
+		PublicOnly:  publicOnly,
+		Runs:        json.RawMessage("[]"),
+		Studies:     json.RawMessage("[]"),
+		Benchmarks:  json.RawMessage("[]"),
+		Artifacts:   json.RawMessage("[]"),
+		Experiments: json.RawMessage("[]"),
+	}
+
+	st, ok, err := published(o.s.State.stores, targetOrg)
+	if err != nil {
+		o.s.Log.Error("research snapshot store open failed", "org", targetOrg, "err", err)
+		return nil, zip.Errorf(http.StatusInternalServerError, "research store unavailable")
+	}
+	if !ok {
+		return empty, nil
+	}
+
+	allRuns, err := st.runs(ctx, runFilter{})
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "research runs read failed")
+	}
+	allStudies, err := st.studies(ctx, "", "")
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "research studies read failed")
+	}
+	allBenchmarks, err := st.benchmarks(ctx, "", "")
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "research benchmarks read failed")
+	}
+	allArtifacts, err := st.listArtifacts(ctx, "", "", 0, maxArtifactPage)
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "research artifacts read failed")
+	}
+	allExps, err := st.listExperiments(ctx, "", "")
+	if err != nil {
+		return nil, zip.Errorf(http.StatusInternalServerError, "research experiments read failed")
+	}
+
+	runs := allRuns
+	studies := allStudies
+	benchmarks := allBenchmarks
+	artifacts := allArtifacts
+	exps := allExps
+
+	if publicOnly {
+		prices := tierPrices(ctx)
+		pubRuns := make([]Run, 0, len(allRuns))
+		pubStudyIDs := map[string]bool{}
+		pubBenchIDs := map[string]bool{}
+		for _, r := range allRuns {
+			if r.Visibility != "public" {
+				continue
+			}
+			s, keep := served(r, prices)
+			if !keep {
+				continue
+			}
+			pubRuns = append(pubRuns, s)
+			if s.Study != "" {
+				pubStudyIDs[s.Study] = true
+			}
+			if s.Benchmark != "" {
+				pubBenchIDs[s.Benchmark] = true
+			}
+		}
+
+		pubExps := make([]Experiment, 0, len(allExps))
+		for _, e := range allExps {
+			if e.Visibility != "public" {
+				continue
+			}
+			if base(e.Subject) || base(e.Task) || base(e.ID) {
+				continue
+			}
+			pubExps = append(pubExps, e)
+		}
+
+		pubStudies := make([]Study, 0, len(allStudies))
+		for _, st := range allStudies {
+			if pubStudyIDs[st.ID] {
+				pubStudies = append(pubStudies, st)
+			}
+		}
+
+		pubBenchmarks := make([]ResearchBenchmark, 0, len(allBenchmarks))
+		for _, b := range allBenchmarks {
+			if pubBenchIDs[b.ID] {
+				pubBenchmarks = append(pubBenchmarks, b)
+			}
+		}
+
+		pubArtifacts := make([]ResearchArtifact, 0, len(allArtifacts))
+		for _, a := range allArtifacts {
+			if a.Visibility == "public" {
+				pubArtifacts = append(pubArtifacts, a)
+			}
+		}
+
+		runs = pubRuns
+		studies = pubStudies
+		benchmarks = pubBenchmarks
+		artifacts = pubArtifacts
+		exps = pubExps
+	}
+
+	return &client.ResearchSnapshotOut{
+		Org:         targetOrg,
+		PublicOnly:  publicOnly,
+		Runs:        marshalArray(runs),
+		Studies:     marshalArray(studies),
+		Benchmarks:  marshalArray(benchmarks),
+		Artifacts:   marshalArray(artifacts),
+		Experiments: marshalArray(exps),
+	}, nil
+}
+
+func marshalArray[T any](v []T) json.RawMessage {
+	if len(v) == 0 {
+		return json.RawMessage("[]")
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return json.RawMessage("[]")
+	}
+	return json.RawMessage(b)
 }

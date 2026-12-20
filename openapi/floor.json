@@ -1,6 +1,6 @@
 {
-  "paths": 2331,
-  "operations": 3220,
+  "paths": 2343,
+  "operations": 3232,
   "products": {
     "account": 11,
     "ad": 7,
@@ -139,6 +139,7 @@
     "workflow": 10,
     "world": 6,
     "worlds": 8,
-    "x402": 4
+    "x402": 4,
+    "zoo": 12
   }
 }

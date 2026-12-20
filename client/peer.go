@@ -654,6 +654,9 @@ const (
 	// prices and the guard live in the ai process, which bills them and records
 	// every call (hanzoai/ai rates.go).
 	AIRates = "ai_rates"
+	// AICatalog returns the visible public model catalog rows as GET /v1/models
+	// serves them, excluding hidden routes and upstream secrets.
+	AICatalog = "ai_catalog"
 	// AIPlanCovers answers (read-only) whether a payer's active paid plan currently
 	// covers a call to a model with remaining allowance, so the sibling meter skips
 	// its pre-call wallet balance hold when the plan pays.

@@ -610,6 +610,7 @@ var Apps = []App{
 	{Name: "benchmark", Prefixes: []string{"/v1/benchmark"}},
 	{Name: "research", Prefixes: []string{"/v1/research"}, Embedded: true},
 	{Name: "science", Prefixes: []string{"/v1/science"}, Embedded: true},
+	{Name: "zoo", Prefixes: []string{"/v1/zoo"}, Embedded: true},
 	// train is ga for every org: a job on Hanzo's devices needs funds and a budget
 	// and is stopped by the clock inside them (apps/train/money.go); the engine's
 	// clients are a SuperAdmin's by their own check, not by a stage.

@@ -261,6 +261,7 @@ var SQLStores = map[string]string{
 	"tasks-world":        "world",
 	"tasks-worlds":       "worlds",
 	"tasks-x402":         "x402",
+	"tasks-zoo":          "zoo",
 	"tax":                "tax",
 	"taxonomy":           "taxonomy",
 	"tel":                "tel",

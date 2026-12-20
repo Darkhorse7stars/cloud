@@ -20,6 +20,7 @@ const App = "ai"
 // from source without the document drifting away from the program. See
 // plane_registry_test.go.
 var Ops = []string{
+	client.AICatalog,
 	client.AIChat,
 	client.AIChatStream,
 	client.AIEmbed,
@@ -32,6 +33,13 @@ var Ops = []string{
 	client.AIRoutingApply,
 	client.AISpend,
 	client.AITranscribe,
+}
+
+// AICatalog the visible public model catalog as GET /v1/models lists it.
+//
+// Calls client.AICatalog on ai over the peer plane.
+func AICatalog(ctx context.Context, in *client.AICatalogIn) (*client.AICatalogOut, error) {
+	return plane.Call[client.AICatalogIn, client.AICatalogOut](ctx, App, client.AICatalog, in)
 }
 
 // AIChat one chat completion, bought for the caller.
