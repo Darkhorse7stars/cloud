@@ -331,13 +331,14 @@ func Open(base string, src oauth2.TokenSource, roots *x509.CertPool) (sdkzt.Cont
 		return nil, fmt.Errorf("open the fabric context: %w", err)
 	}
 	ctrl := ztx.(*sdkzt.ContextImpl).CtrlClt
-	// POST /authenticate?method=ext-jwt is the one way in, so the SDK never
-	// takes the OIDC flow it would pick when the controller offers one.
-	ctrl.SetUseOidc(false)
-	// Building the context started a background read of the controller's
-	// version, and every login rewrites the TLS config that read dials with.
-	// Waiting for the read here orders the two.
-	ctrl.API.ControllerSupportsOidc()
+	// Wait for controller version discovery before Authenticate() (every login
+	// rewrites the TLS config that version discovery dials with). When the
+	// controller advertises edge-oidc (zt >= 1.7), keep OIDC mode enabled so
+	// service sessions are stateless signed JWTs (z_leg=false): concurrent
+	// striped dials (e.g. zt://s3 multi-lane ZAP) never race on legacy BoltDB
+	// session rows and long-lived pods never trip the 30m BoltDB session TTL.
+	// Controllers without edge-oidc fall back to legacy ext-jwt.
+	ctrl.SetUseOidc(ctrl.API.ControllerSupportsOidc())
 	return ztx, nil
 }
 
