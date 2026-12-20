@@ -16,10 +16,10 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/apps/kms"
 	"hanzo.ai/cloud/sdk"
 	luxlog "lux.network/log"
@@ -27,7 +27,7 @@ import (
 )
 
 var allCloudInfraIDs = []string{
-	"digitalocean", "gcp", "azure", "aws", "hetzner",
+	"gcp", "azure", "aws", "hetzner",
 	"vercel", "netlify", "vultr", "linode", "fly",
 	"render", "railway", "coreweave",
 }
@@ -56,7 +56,7 @@ func testRSAPrivateKeyPEM(t *testing.T) string {
 
 func testJWT(t *testing.T, claims map[string]any) string {
 	t.Helper()
-	hdr := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
+	hdr := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"` + authz.AlgMLDSA65 + `","typ":"JWT"}`))
 	body, err := json.Marshal(claims)
 	if err != nil {
 		t.Fatalf("marshal jwt claims: %v", err)
@@ -68,10 +68,10 @@ func testJWT(t *testing.T, claims map[string]any) string {
 
 func TestCloudInfraProvidersRegistered(t *testing.T) {
 	oauthIDs := map[string]bool{
-		"digitalocean": true, "gcp": true, "azure": true, "vercel": true, "netlify": true,
+		"gcp": true, "azure": true, "vercel": true, "netlify": true,
 	}
 	refreshIDs := map[string]bool{
-		"digitalocean": true, "gcp": true, "azure": true, "netlify": true,
+		"gcp": true, "azure": true, "netlify": true,
 	}
 
 	for _, id := range allCloudInfraIDs {
@@ -121,243 +121,12 @@ func TestCloudInfraRequiresOrgAdmin(t *testing.T) {
 	kc := newKMS(t)
 	app := newApp(t, kc)
 
-	for _, id := range []string{"digitalocean", "gcp", "azure", "aws", "hetzner"} {
+	for _, id := range []string{"gcp", "azure", "aws", "hetzner"} {
 		res := cfReq(t, app, http.MethodPost, "/v1/provider/"+id+"/connect", "acme", false,
 			map[string]any{"token": "non-admin-token-12345678"})
 		if res.Code != http.StatusForbidden {
 			t.Errorf("%s non-admin connect want 403, got %d (%s)", id, res.Code, res.Body)
 		}
-	}
-}
-
-// ── DigitalOcean: Dual-Path OAuth2 + Refresh + API Token ─────────────────────
-
-func TestDigitalOceanOAuthFlowAndRefresh(t *testing.T) {
-	const (
-		clientID     = "do-client-id"
-		clientSecret = "do-client-SECRET-012345"
-		accessTok    = "do-oauth-access-SECRET-aaa111"
-		refreshTok   = "do-oauth-refresh-SECRET-bbb222"
-		rotatedTok   = "do-oauth-access-SECRET-ccc333"
-		rotatedRef   = "do-oauth-refresh-SECRET-ddd444"
-	)
-
-	var (
-		mu             sync.Mutex
-		refreshCalled  int
-		lastGrantType  string
-		lastTokenQuery string
-	)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/v1/oauth/token":
-			_ = r.ParseForm()
-			mu.Lock()
-			lastGrantType = r.FormValue("grant_type")
-			lastTokenQuery = r.URL.RawQuery
-			mu.Unlock()
-			if r.FormValue("client_id") != clientID || r.FormValue("client_secret") != clientSecret {
-				w.WriteHeader(http.StatusUnauthorized)
-				_, _ = w.Write([]byte(`{"error":"invalid_client"}`))
-				return
-			}
-			switch r.FormValue("grant_type") {
-			case "authorization_code":
-				if r.FormValue("code") == "bad-code" {
-					w.WriteHeader(http.StatusBadRequest)
-					_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
-					return
-				}
-				_, _ = w.Write([]byte(`{"access_token":"` + accessTok + `","refresh_token":"` + refreshTok + `","expires_in":3600,"scope":"read write"}`))
-			case "refresh_token":
-				mu.Lock()
-				refreshCalled++
-				mu.Unlock()
-				if r.FormValue("refresh_token") != refreshTok {
-					w.WriteHeader(http.StatusBadRequest)
-					_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
-					return
-				}
-				_, _ = w.Write([]byte(`{"access_token":"` + rotatedTok + `","refresh_token":"` + rotatedRef + `","expires_in":7200,"scope":"read write"}`))
-			default:
-				w.WriteHeader(http.StatusBadRequest)
-			}
-		case "/v2/account":
-			if r.Header.Get("Authorization") != "Bearer "+accessTok {
-				w.WriteHeader(http.StatusUnauthorized)
-				return
-			}
-			_, _ = w.Write([]byte(`{"account":{"uuid":"do-uuid-999","email":"ops@acme.io","status":"active"}}`))
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	t.Cleanup(srv.Close)
-
-	t.Setenv("DIGITALOCEAN_OAUTH_BASE", srv.URL+"/v1/oauth")
-	t.Setenv("DIGITALOCEAN_API_BASE", srv.URL)
-	t.Setenv(doOAuthClientIDEnv, clientID)
-	t.Setenv(doOAuthClientSecretEnv, clientSecret)
-
-	kc := newKMS(t)
-	app := newApp(t, kc)
-
-	// 1. Tokenless /connect produces authorizeUrl without leaking client_secret.
-	res := cfReq(t, app, http.MethodPost, "/v1/provider/digitalocean/connect", "acme", true, map[string]any{})
-	if res.Code != http.StatusOK {
-		t.Fatalf("connect want 200, got %d (%s)", res.Code, res.Body)
-	}
-	var out struct {
-		AuthorizeURL string `json:"authorizeUrl"`
-	}
-	if err := json.Unmarshal(res.Body, &out); err != nil || out.AuthorizeURL == "" {
-		t.Fatalf("missing authorizeUrl: %s", res.Body)
-	}
-	if strings.Contains(out.AuthorizeURL, clientSecret) {
-		t.Fatalf("client_secret leaked in authorizeUrl")
-	}
-	u, err := url.Parse(out.AuthorizeURL)
-	if err != nil {
-		t.Fatalf("parse authorizeUrl: %v", err)
-	}
-	q := u.Query()
-	if q.Get("client_id") != clientID || q.Get("scope") != "read write" || q.Get("response_type") != "code" {
-		t.Fatalf("unexpected authorize query: %v", q)
-	}
-	if !strings.HasSuffix(q.Get("redirect_uri"), "/v1/provider/digitalocean/callback") {
-		t.Fatalf("unexpected redirect_uri: %q", q.Get("redirect_uri"))
-	}
-
-	// 2. Callback exchanges code, seals access_token, api_token, and refresh_token.
-	cb := "/v1/provider/digitalocean/callback?code=good-code&state=" + url.QueryEscape(q.Get("state"))
-	r := cfReq(t, app, http.MethodGet, cb, "", false, nil)
-	if r.Code != http.StatusFound || !strings.Contains(r.Location, "connected=digitalocean") {
-		t.Fatalf("callback want 302 connected=digitalocean, got %d loc=%q", r.Code, r.Location)
-	}
-	mu.Lock()
-	if lastGrantType != "authorization_code" || lastTokenQuery != "" {
-		t.Fatalf("token exchange grant=%q query=%q", lastGrantType, lastTokenQuery)
-	}
-	mu.Unlock()
-
-	if got, ok := cloudKMSGet(t, kc, "acme", "digitalocean", accessSecret); !ok || got != accessTok {
-		t.Fatalf("KMS access_token mismatch: ok=%v", ok)
-	}
-	if got, ok := cloudKMSGet(t, kc, "acme", "digitalocean", cloudTokenSecret); !ok || got != accessTok {
-		t.Fatalf("KMS api_token mismatch: ok=%v", ok)
-	}
-	if got, ok := cloudKMSGet(t, kc, "acme", "digitalocean", refreshSecret); !ok || got != refreshTok {
-		t.Fatalf("KMS refresh_token mismatch: ok=%v", ok)
-	}
-	conn, ok := ConnectionFor("acme", "digitalocean", "")
-	if !ok || conn.ExternalID != "do-uuid-999" || conn.AccountLabel != "ops@acme.io" {
-		t.Fatalf("unexpected connection metadata: ok=%v conn=%+v", ok, conn)
-	}
-
-	// 3. Force expiry and verify TokenFor triggers freshOrg automatic refresh.
-	conn.ExpiresAt = time.Now().Add(-5 * time.Minute).Unix()
-	if err := mounted.State.store.Upsert(context.Background(), conn); err != nil {
-		t.Fatalf("expire conn: %v", err)
-	}
-	gotTok, err := TokenFor(context.Background(), "acme", "digitalocean", accessSecret)
-	if err != nil {
-		t.Fatalf("TokenFor refresh: %v", err)
-	}
-	if string(gotTok) != rotatedTok {
-		t.Fatalf("TokenFor want rotated token, got %q", string(gotTok))
-	}
-	mu.Lock()
-	if refreshCalled != 1 {
-		t.Fatalf("want 1 refresh call, got %d", refreshCalled)
-	}
-	mu.Unlock()
-	if got, ok := cloudKMSGet(t, kc, "acme", "digitalocean", cloudTokenSecret); !ok || got != rotatedTok {
-		t.Fatalf("refresh must also update api_token in KMS")
-	}
-	if got, ok := cloudKMSGet(t, kc, "acme", "digitalocean", refreshSecret); !ok || got != rotatedRef {
-		t.Fatalf("refresh must rotate refresh_token in KMS")
-	}
-
-	// 4. Fail-closed on bad authorization code.
-	res2 := cfReq(t, app, http.MethodPost, "/v1/provider/digitalocean/connect", "beta", true, map[string]any{})
-	var out2 struct {
-		AuthorizeURL string `json:"authorizeUrl"`
-	}
-	_ = json.Unmarshal(res2.Body, &out2)
-	u2, _ := url.Parse(out2.AuthorizeURL)
-	cb2 := "/v1/provider/digitalocean/callback?code=bad-code&state=" + url.QueryEscape(u2.Query().Get("state"))
-	r2 := cfReq(t, app, http.MethodGet, cb2, "", false, nil)
-	if r2.Code != http.StatusFound || !strings.Contains(r2.Location, "error=digitalocean") {
-		t.Fatalf("bad code callback want error redirect, got %d loc=%q", r2.Code, r2.Location)
-	}
-	if _, ok := cloudKMSGet(t, kc, "beta", "digitalocean", accessSecret); ok {
-		t.Fatal("failed exchange must seal nothing")
-	}
-}
-
-func TestDigitalOceanAPITokenVerifyAndFailClosed(t *testing.T) {
-	const goodTok = "dop_v1_SECRET_valid_token_001"
-	const badTok = "dop_v1_SECRET_rejected_token_002"
-	const lockedTok = "dop_v1_SECRET_locked_token_003"
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.Header.Get("Authorization") {
-		case "Bearer " + goodTok:
-			_, _ = w.Write([]byte(`{"account":{"uuid":"do-acc-42","email":"cloud@acme.io","status":"active"}}`))
-		case "Bearer " + lockedTok:
-			_, _ = w.Write([]byte(`{"account":{"uuid":"do-acc-43","email":"locked@acme.io","status":"locked"}}`))
-		default:
-			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"id":"unauthorized","message":"Unable to authenticate you."}`))
-		}
-	}))
-	t.Cleanup(srv.Close)
-	t.Setenv("DIGITALOCEAN_API_BASE", srv.URL)
-
-	kc := newKMS(t)
-	app := newApp(t, kc)
-
-	// Without OAuth creds configured, tokenless connect is 503, API token still works.
-	if r := cfReq(t, app, http.MethodPost, "/v1/provider/digitalocean/connect", "acme", true, map[string]any{}); r.Code != http.StatusServiceUnavailable {
-		t.Fatalf("unconfigured oauth want 503, got %d", r.Code)
-	}
-
-	// Valid API token seals both access_token and api_token.
-	r := cfReq(t, app, http.MethodPost, "/v1/provider/digitalocean/connect", "acme", true, map[string]any{"token": goodTok})
-	if r.Code != http.StatusOK {
-		t.Fatalf("good token connect want 200, got %d (%s)", r.Code, r.Body)
-	}
-	if bytes.Contains(r.Body, []byte(goodTok)) {
-		t.Fatal("token leaked in response body")
-	}
-	if got, ok := cloudKMSGet(t, kc, "acme", "digitalocean", cloudTokenSecret); !ok || got != goodTok {
-		t.Fatalf("api_token not sealed in KMS")
-	}
-	if got, ok := cloudKMSGet(t, kc, "acme", "digitalocean", accessSecret); !ok || got != goodTok {
-		t.Fatalf("access_token not sealed in KMS")
-	}
-
-	// Rejected token fails closed and stores nothing.
-	rBad := cfReq(t, app, http.MethodPost, "/v1/provider/digitalocean/connect", "beta", true, map[string]any{"token": badTok})
-	if rBad.Code != http.StatusBadRequest {
-		t.Fatalf("bad token want 400, got %d", rBad.Code)
-	}
-	if bytes.Contains(rBad.Body, []byte(badTok)) {
-		t.Fatal("bad token leaked in error body")
-	}
-	if _, ok := cloudKMSGet(t, kc, "beta", "digitalocean", cloudTokenSecret); ok {
-		t.Fatal("rejected token must not be sealed")
-	}
-
-	// Locked account fails closed.
-	rLocked := cfReq(t, app, http.MethodPost, "/v1/provider/digitalocean/connect", "gamma", true, map[string]any{"token": lockedTok})
-	if rLocked.Code != http.StatusBadRequest {
-		t.Fatalf("locked account want 400, got %d", rLocked.Code)
-	}
-	if _, ok := ConnectionFor("gamma", "digitalocean", ""); ok {
-		t.Fatal("locked account must not create a connection row")
 	}
 }
 
@@ -532,15 +301,15 @@ func TestGCPServiceAccountJSONVerifyAndFailClosed(t *testing.T) {
 
 func TestAzureOAuthFlowFallbackRefreshAndServicePrincipal(t *testing.T) {
 	const (
-		msCID        = "ms-fallback-cid"
-		msSecret     = "ms-fallback-SECRET"
-		accessTok    = "eyJ.azure-SECRET-access-1"
-		refreshTok   = "0.azure-SECRET-refresh-1"
-		rotatedTok   = "eyJ.azure-SECRET-access-2"
-		spSecret     = "sp-client-SECRET-98765"
-		spAccessTok  = "eyJ.azure-sp-SECRET-token"
-		subID        = "11111111-2222-3333-4444-555555555555"
-		tenantID     = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+		msCID       = "ms-fallback-cid"
+		msSecret    = "ms-fallback-SECRET"
+		accessTok   = "eyJ.azure-SECRET-access-1"
+		refreshTok  = "0.azure-SECRET-refresh-1"
+		rotatedTok  = "eyJ.azure-SECRET-access-2"
+		spSecret    = "sp-client-SECRET-98765"
+		spAccessTok = "eyJ.azure-sp-SECRET-token"
+		subID       = "11111111-2222-3333-4444-555555555555"
+		tenantID    = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	)
 
 	idTok := testJWT(t, map[string]any{"oid": "az-oid-1", "preferred_username": "admin@acme.onmicrosoft.com"})
@@ -1143,7 +912,6 @@ func TestFlyRailwayAndCoreWeaveVerify(t *testing.T) {
 
 func TestCloudConnectorsNoSecretLeakage(t *testing.T) {
 	secrets := []string{
-		"do-SECRET-leak-check-111",
 		"hetzner-SECRET-leak-check-222",
 		"wJalrXUtnFEMI/K7MDENG/bPxRfiCYLEAKCHECK333",
 		"az-sp-SECRET-leak-check-444",
@@ -1156,7 +924,6 @@ func TestCloudConnectorsNoSecretLeakage(t *testing.T) {
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	t.Setenv("CLOUD_DOMAIN", "api.hanzo.ai")
 	// Unroutable endpoints force transport-error paths without leaving localhost.
-	t.Setenv("DIGITALOCEAN_API_BASE", "http://127.0.0.1:1")
 	t.Setenv("HETZNER_API_BASE", "http://127.0.0.1:1")
 	t.Setenv("AWS_STS_ENDPOINT", "http://127.0.0.1:1")
 	t.Setenv("AZURE_LOGIN_BASE", "http://127.0.0.1:1")
@@ -1166,16 +933,15 @@ func TestCloudConnectorsNoSecretLeakage(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = Shutdown(context.Background()) })
 
-	r1 := cfReq(t, app, http.MethodPost, "/v1/provider/digitalocean/connect", "acme", true, map[string]any{"token": secrets[0]})
-	r2 := cfReq(t, app, http.MethodPost, "/v1/provider/hetzner/connect", "acme", true, map[string]any{"token": secrets[1]})
-	r3 := cfReq(t, app, http.MethodPost, "/v1/provider/aws/connect", "acme", true, map[string]any{
-		"fields": map[string]string{awsAccessKeyIDSecret: "AKIAIOSFODNN7EXAMPLE", awsSecretAccessKeySecret: secrets[2]},
+	r1 := cfReq(t, app, http.MethodPost, "/v1/provider/hetzner/connect", "acme", true, map[string]any{"token": secrets[0]})
+	r2 := cfReq(t, app, http.MethodPost, "/v1/provider/aws/connect", "acme", true, map[string]any{
+		"fields": map[string]string{awsAccessKeyIDSecret: "AKIAIOSFODNN7EXAMPLE", awsSecretAccessKeySecret: secrets[1]},
 	})
-	r4 := cfReq(t, app, http.MethodPost, "/v1/provider/azure/connect", "acme", true, map[string]any{
-		"fields": map[string]string{azureTenantIDSecret: "tenant-1", azureClientIDSecret: "client-1", azureClientSecretName: secrets[3]},
+	r3 := cfReq(t, app, http.MethodPost, "/v1/provider/azure/connect", "acme", true, map[string]any{
+		"fields": map[string]string{azureTenantIDSecret: "tenant-1", azureClientIDSecret: "client-1", azureClientSecretName: secrets[2]},
 	})
 
-	combined := logs.String() + string(r1.Body) + string(r2.Body) + string(r3.Body) + string(r4.Body)
+	combined := logs.String() + string(r1.Body) + string(r2.Body) + string(r3.Body)
 	for _, s := range secrets {
 		if strings.Contains(combined, s) {
 			t.Fatalf("secret %q leaked into logs or HTTP responses", s)

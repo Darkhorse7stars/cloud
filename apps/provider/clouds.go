@@ -6,8 +6,8 @@ package provider
 // /orgs/{org}/integrations/<id>/* so hanzoai/compute and other services
 // discover them automatically via provider.TokenFor.
 //
-// Providers that support upstream OAuth2 (DigitalOcean, Google Cloud, Microsoft
-// Azure, Vercel, Netlify) are dual-path following cloudflare.go:
+// Providers that support upstream OAuth2 (Google Cloud, Microsoft Azure,
+// Vercel, Netlify) are dual-path following cloudflare.go:
 //   - a tokenless POST /v1/provider/<id>/connect starts the 3-legged OAuth2
 //     Authorization Code flow when app creds are configured in ENV (otherwise
 //     answers an honest 503 pointing at the credential path);
@@ -21,7 +21,6 @@ package provider
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
@@ -58,7 +57,6 @@ const (
 	azureSubscriptionIDSecret = "subscription_id"
 
 	// AWS KMS secret names (picked up directly by hanzoai/compute).
-	awsAccessKeyIDSecret     = "access_key_id"
 	awsSecretAccessKeySecret = "secret_access_key"
 	awsRegionSecret          = "region"
 	awsRoleARNSecret         = "role_arn"
@@ -75,43 +73,19 @@ var (
 	// identity calls. A tight timeout ensures a slow upstream never wedges connect.
 	cloudHTTP = &http.Client{Timeout: 15 * time.Second}
 
-	digitaloceanScopes = []string{"read", "write"}
-	gcpScopes          = []string{"openid", "email", "https://www.googleapis.com/auth/cloud-platform"}
-	azureScopes        = []string{"openid", "profile", "offline_access", "https://management.azure.com/.default"}
-	awsScopes          = []string{"sts:GetCallerIdentity", "sts:AssumeRoleWithWebIdentity"}
-	vercelScopes       = []string{"user:read", "projects:write", "deployments:write"}
-	netlifyScopes      = []string{"sites", "deploys"}
+	gcpScopes     = []string{"openid", "email", "https://www.googleapis.com/auth/cloud-platform"}
+	azureScopes   = []string{"openid", "profile", "offline_access", "https://management.azure.com/.default"}
+	awsScopes     = []string{"sts:GetCallerIdentity", "sts:AssumeRoleWithWebIdentity"}
+	vercelScopes  = []string{"user:read", "projects:write", "deployments:write"}
+	netlifyScopes = []string{"sites", "deploys"}
 
 	// awsRoleARNRE validates cross-account IAM Role ARNs for OIDC AssumeRoleWithWebIdentity.
 	awsRoleARNRE = regexp.MustCompile(`^arn:aws(-cn|-us-gov)?:iam::([0-9]{12}):role/([A-Za-z0-9_+=,.@/-]{1,512})$`)
-	awsRegionRE  = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]+$`)
 	awsKeyIDRE   = regexp.MustCompile(`^[A-Z0-9]{16,128}$`)
 	azureSegRE   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 )
 
 func init() {
-	// 1. DigitalOcean — dual-path OAuth2 (with refresh) + scoped API token.
-	register(&Provider{
-		ID:           "digitalocean",
-		Name:         "DigitalOcean",
-		Description:  "Droplets, DOKS Kubernetes, volumes, and VPCs via OAuth2 or a scoped API token.",
-		Category:     cloudCategory,
-		Kind:         apiKeyKind,
-		AdminOnly:    true,
-		Scopes:       digitaloceanScopes,
-		Secrets:      []string{accessSecret, cloudTokenSecret, refreshSecret},
-		Configured:   func() bool { return true },
-		RedirectPath: callbackPath("digitalocean"),
-		Creds:        digitaloceanCreds,
-		Authorize:    digitaloceanAuthorize,
-		Exchange:     digitaloceanExchange,
-		Refresh:      digitaloceanRefresh,
-		Verify:       digitaloceanVerify,
-		Fields: []Field{
-			{Name: "token", Label: "API Token", Secret: true, Required: true, Help: "Create a personal access token in DigitalOcean → API → Tokens."},
-		},
-	})
-
 	// 2. Google Cloud — dual-path OAuth2 (offline refresh) + Service Account JSON.
 	register(&Provider{
 		ID:           "gcp",
@@ -485,152 +459,6 @@ func cloudBearerGetJSON(ctx context.Context, provider, endpoint, token string, o
 	return resp.StatusCode, nil
 }
 
-// ── 1. DigitalOcean ──────────────────────────────────────────────────────────
-
-const (
-	doOAuthClientIDEnv     = "DIGITALOCEAN_OAUTH_CLIENT_ID"
-	doOAuthClientSecretEnv = "DIGITALOCEAN_OAUTH_CLIENT_SECRET"
-)
-
-func doOAuthBase() string { return cloudOrigin("DIGITALOCEAN_OAUTH_BASE", "https://cloud.digitalocean.com/v1/oauth") }
-func doAPIBase() string   { return cloudOrigin("DIGITALOCEAN_API_BASE", "https://api.digitalocean.com") }
-
-func digitaloceanCreds() OAuthConfig {
-	return OAuthConfig{
-		ClientID:     env.Or(doOAuthClientIDEnv, ""),
-		ClientSecret: env.Or(doOAuthClientSecretEnv, ""),
-	}
-}
-
-func digitaloceanAuthorize(creds OAuthConfig, redirectURI, state string) (string, error) {
-	q := url.Values{
-		"client_id":     {creds.ClientID},
-		"redirect_uri":  {redirectURI},
-		"response_type": {"code"},
-		"scope":         {strings.Join(digitaloceanScopes, " ")},
-		"state":         {state},
-	}
-	return doOAuthBase() + "/authorize?" + q.Encode(), nil
-}
-
-type doAccountResp struct {
-	Account struct {
-		UUID   string `json:"uuid"`
-		Email  string `json:"email"`
-		Status string `json:"status"`
-	} `json:"account"`
-}
-
-func doFetchAccount(ctx context.Context, token string) (uuid, email, status string, err error) {
-	var r doAccountResp
-	if _, err := cloudBearerGetJSON(ctx, "digitalocean", doAPIBase()+"/v2/account", token, &r); err != nil {
-		return "", "", "", err
-	}
-	return strings.TrimSpace(r.Account.UUID), strings.TrimSpace(r.Account.Email), strings.ToLower(strings.TrimSpace(r.Account.Status)), nil
-}
-
-func digitaloceanExchange(ctx context.Context, creds OAuthConfig, redirectURI, code string) (*ExchangeResult, error) {
-	if strings.TrimSpace(creds.ClientSecret) == "" {
-		return nil, fmt.Errorf("digitalocean oauth is not fully configured: %s is not set", doOAuthClientSecretEnv)
-	}
-	tok, err := cloudPostFormToken(ctx, "digitalocean", doOAuthBase()+"/token", url.Values{
-		"grant_type":    {"authorization_code"},
-		"client_id":     {creds.ClientID},
-		"client_secret": {creds.ClientSecret},
-		"redirect_uri":  {redirectURI},
-		"code":          {code},
-	})
-	if err != nil {
-		return nil, err
-	}
-	access := strings.TrimSpace(tok.AccessToken)
-	tokens := map[string]string{
-		accessSecret:     access,
-		cloudTokenSecret: access,
-	}
-	if rt := strings.TrimSpace(tok.RefreshToken); rt != "" {
-		tokens[refreshSecret] = rt
-	}
-	// Best-effort account identity via GET /v2/account.
-	extID, email, _, _ := doFetchAccount(ctx, access)
-	scopes := digitaloceanScopes
-	if granted := strings.Fields(strings.TrimSpace(tok.Scope)); len(granted) > 0 {
-		scopes = granted
-	}
-	var expiresAt int64
-	if tok.ExpiresIn > 0 {
-		expiresAt = time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second).Unix()
-	}
-	return &ExchangeResult{
-		Tokens:       tokens,
-		ExternalID:   extID,
-		AccountLabel: email,
-		Scopes:       scopes,
-		ExpiresAt:    expiresAt,
-	}, nil
-}
-
-func digitaloceanRefresh(ctx context.Context, refresh string) (*ExchangeResult, error) {
-	creds := cloudRefreshCreds(ctx, "digitalocean", digitaloceanCreds)
-	if creds.ClientID == "" || creds.ClientSecret == "" {
-		return nil, fmt.Errorf("digitalocean oauth client is not configured")
-	}
-	tok, err := cloudPostFormToken(ctx, "digitalocean", doOAuthBase()+"/token", url.Values{
-		"grant_type":    {"refresh_token"},
-		"refresh_token": {refresh},
-		"client_id":     {creds.ClientID},
-		"client_secret": {creds.ClientSecret},
-	})
-	if err != nil {
-		return nil, err
-	}
-	access := strings.TrimSpace(tok.AccessToken)
-	nextRefresh := strings.TrimSpace(tok.RefreshToken)
-	if nextRefresh == "" {
-		nextRefresh = refresh
-	}
-	var expiresAt int64
-	if tok.ExpiresIn > 0 {
-		expiresAt = time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second).Unix()
-	}
-	return &ExchangeResult{
-		Tokens: map[string]string{
-			accessSecret:     access,
-			cloudTokenSecret: access,
-			refreshSecret:    nextRefresh,
-		},
-		Scopes:    strings.Fields(strings.TrimSpace(tok.Scope)),
-		ExpiresAt: expiresAt,
-	}, nil
-}
-
-func digitaloceanVerify(ctx context.Context, in VerifyInput) (*ExchangeResult, error) {
-	token := cloudInputToken(in, "token", cloudTokenSecret)
-	if token == "" {
-		return nil, fmt.Errorf("digitalocean: empty token")
-	}
-	uuid, email, status, err := doFetchAccount(ctx, token)
-	if err != nil {
-		return nil, err
-	}
-	if status != "" && status != "active" {
-		return nil, fmt.Errorf("digitalocean account is not active (status %q)", status)
-	}
-	extID := firstNonEmpty(strings.TrimSpace(in.AccountID), uuid, email)
-	if extID == "" {
-		return nil, fmt.Errorf("digitalocean verify: account response missing uuid")
-	}
-	return &ExchangeResult{
-		Tokens: map[string]string{
-			accessSecret:     token,
-			cloudTokenSecret: token,
-		},
-		ExternalID:   extID,
-		AccountLabel: email,
-		Scopes:       digitaloceanScopes,
-	}, nil
-}
-
 // ── 2. Google Cloud (GCP) ────────────────────────────────────────────────────
 
 const (
@@ -638,10 +466,18 @@ const (
 	gcpOAuthClientSecretEnv = "GCP_OAUTH_CLIENT_SECRET"
 )
 
-func gcpAuthURL() string     { return cloudOrigin("GCP_OAUTH_AUTH_URL", "https://accounts.google.com/o/oauth2/v2/auth") }
-func gcpTokenURL() string    { return cloudOrigin("GCP_OAUTH_TOKEN_URL", "https://oauth2.googleapis.com/token") }
-func gcpRevokeURL() string   { return cloudOrigin("GCP_OAUTH_REVOKE_URL", "https://oauth2.googleapis.com/revoke") }
-func gcpUserinfoURL() string { return cloudOrigin("GCP_USERINFO_URL", "https://www.googleapis.com/oauth2/v2/userinfo") }
+func gcpAuthURL() string {
+	return cloudOrigin("GCP_OAUTH_AUTH_URL", "https://accounts.google.com/o/oauth2/v2/auth")
+}
+func gcpTokenURL() string {
+	return cloudOrigin("GCP_OAUTH_TOKEN_URL", "https://oauth2.googleapis.com/token")
+}
+func gcpRevokeURL() string {
+	return cloudOrigin("GCP_OAUTH_REVOKE_URL", "https://oauth2.googleapis.com/revoke")
+}
+func gcpUserinfoURL() string {
+	return cloudOrigin("GCP_USERINFO_URL", "https://www.googleapis.com/oauth2/v2/userinfo")
+}
 
 func gcpCreds() OAuthConfig {
 	return OAuthConfig{
@@ -855,8 +691,10 @@ func azureAuthURL() string {
 func azureTokenURL() string {
 	return cloudOrigin("AZURE_OAUTH_TOKEN_URL", "https://login.microsoftonline.com/common/oauth2/v2.0/token")
 }
-func azureLoginBase() string { return cloudOrigin("AZURE_LOGIN_BASE", "https://login.microsoftonline.com") }
-func azureARMBase() string   { return cloudOrigin("AZURE_ARM_BASE", "https://management.azure.com") }
+func azureLoginBase() string {
+	return cloudOrigin("AZURE_LOGIN_BASE", "https://login.microsoftonline.com")
+}
+func azureARMBase() string { return cloudOrigin("AZURE_ARM_BASE", "https://management.azure.com") }
 
 func azureCreds() OAuthConfig {
 	return OAuthConfig{
@@ -1273,12 +1111,6 @@ func signAWSV4(req *http.Request, accessKeyID, secretAccessKey, region, service 
 	))
 }
 
-func hmacSHA256(key []byte, data string) []byte {
-	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write([]byte(data))
-	return mac.Sum(nil)
-}
-
 func parseAWSCallerIdentity(body []byte) (account, arn string) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
@@ -1417,9 +1249,13 @@ const (
 	netlifyOAuthClientSecretEnv = "NETLIFY_OAUTH_CLIENT_SECRET"
 )
 
-func netlifyAuthURL() string  { return cloudOrigin("NETLIFY_OAUTH_AUTH_URL", "https://app.netlify.com/authorize") }
-func netlifyTokenURL() string { return cloudOrigin("NETLIFY_OAUTH_TOKEN_URL", "https://api.netlify.com/oauth/token") }
-func netlifyAPIBase() string  { return cloudOrigin("NETLIFY_API_BASE", "https://api.netlify.com") }
+func netlifyAuthURL() string {
+	return cloudOrigin("NETLIFY_OAUTH_AUTH_URL", "https://app.netlify.com/authorize")
+}
+func netlifyTokenURL() string {
+	return cloudOrigin("NETLIFY_OAUTH_TOKEN_URL", "https://api.netlify.com/oauth/token")
+}
+func netlifyAPIBase() string { return cloudOrigin("NETLIFY_API_BASE", "https://api.netlify.com") }
 
 func netlifyCreds() OAuthConfig {
 	return OAuthConfig{
