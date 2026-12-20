@@ -106,21 +106,22 @@ func TestReservationGateBlocksWorkerClaimAndDirectEnqueue(t *testing.T) {
 	// 2. Worker on reserved dgx polling shared gpu-jobs lane gets 204 No Content (cannot steal pre-queued bg-job-1).
 	code, body = req(t, mux, http.MethodPost, claim, "acme", map[string]any{
 		"taskQueue":    "gpu-jobs",
-		"identity":     "dgx",
+		"identity":     dgxID,
 		"leaseSeconds": 60,
 	})
 	if code != http.StatusNoContent {
 		t.Fatalf("reserved worker dgx claim = %d (%s), want 204", code, body)
 	}
 
-	// 3. A worker that is no machine of its owner's CAN claim from gpu-jobs immediately.
+	// 3. A worker with no device id is a machine nobody linked, which nothing holds: it CAN
+	// claim from gpu-jobs immediately.
 	code, body = req(t, mux, http.MethodPost, claim, "acme", map[string]any{
 		"taskQueue":    "gpu-jobs",
 		"identity":     "spark",
 		"leaseSeconds": 60,
 	})
 	if code != http.StatusOK {
-		t.Fatalf("a worker that is none of its owner's machines = %d (%s), want 200", code, body)
+		t.Fatalf("a worker that has no device id = %d (%s), want 200", code, body)
 	}
 
 	// 4. Pre-queue a job pinned to dgx's queue; worker dgx WITHOUT reservation_id gets 204, WITH reservation_id gets 200.
@@ -131,14 +132,14 @@ func TestReservationGateBlocksWorkerClaimAndDirectEnqueue(t *testing.T) {
 	}
 	code, _ = req(t, mux, http.MethodPost, claim, "acme", map[string]any{
 		"taskQueue": "gpu:" + dgxID,
-		"identity":  "dgx",
+		"identity":  dgxID,
 	})
 	if code != http.StatusNoContent {
 		t.Fatalf("dgx claim without reservation_id = %d, want 204", code)
 	}
 	code, body = req(t, mux, http.MethodPost, claim, "acme", map[string]any{
 		"taskQueue":      "gpu:" + dgxID,
-		"identity":       "dgx",
+		"identity":       dgxID,
 		"reservation_id": activeLeaseID,
 	})
 	if code != http.StatusOK {
@@ -154,7 +155,7 @@ func TestReservationGateBlocksWorkerClaimAndDirectEnqueue(t *testing.T) {
 	dgxReserved.Store(false)
 	code, body = req(t, mux, http.MethodPost, claim, "acme", map[string]any{
 		"taskQueue": "gpu:" + dgxID,
-		"identity":  "dgx",
+		"identity":  dgxID,
 	})
 	if code != http.StatusOK {
 		t.Fatalf("dgx claim after release = %d (%s), want 200", code, body)
@@ -162,8 +163,8 @@ func TestReservationGateBlocksWorkerClaimAndDirectEnqueue(t *testing.T) {
 }
 
 // A lease is on a device, not on what its owner calls it: another device of the org that
-// carries the name dgx is not held by a lease on this one, and a lane claim from a worker
-// whose name two of its owner's machines carry is refused rather than guessed.
+// carries the name dgx is not held by a lease on this one, and a lane claim is held or let
+// through by the id it is made under, never by a name.
 func TestAReservationOnOneDeviceDoesNotHoldAnotherOfTheSameName(t *testing.T) {
 	const lease = "res-1"
 	held, free := machineID("dgx"), "dev_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -189,17 +190,54 @@ func TestAReservationOnOneDeviceDoesNotHoldAnotherOfTheSameName(t *testing.T) {
 	if code := enqueue("b", "queue:"+free+".p2"); code != http.StatusOK {
 		t.Fatalf("an echo to the other device named dgx = %d, want 200: the lease is on a device", code)
 	}
-	claim := "/v1/workflow/namespaces/gpu-jobs/activities/claim"
-	if code, body := req(t, mux, http.MethodPost, claim, "acme", map[string]any{"taskQueue": "gpu-jobs", "identity": "dgx"}); code != http.StatusConflict {
-		t.Fatalf("a lane claim by a name two machines carry = %d (%s), want 409", code, body)
+	for _, id := range []string{"lane-1", "lane-2"} {
+		if code := enqueue(id, "gpu-jobs"); code != http.StatusOK {
+			t.Fatalf("an echo to the shared lane = %d, want 200", code)
+		}
 	}
-	// A claim on a machine's own queue names the machine, so the name is not asked: the
+	claim := "/v1/workflow/namespaces/gpu-jobs/activities/claim"
+	if code, body := req(t, mux, http.MethodPost, claim, "acme", map[string]any{"taskQueue": "gpu-jobs", "identity": held}); code != http.StatusNoContent {
+		t.Fatalf("a lane claim by the held device = %d (%s), want 204", code, body)
+	}
+	if code, body := req(t, mux, http.MethodPost, claim, "acme", map[string]any{"taskQueue": "gpu-jobs", "identity": free}); code != http.StatusOK {
+		t.Fatalf("a lane claim by the other device named dgx = %d (%s), want the job on the lane", code, body)
+	}
+	// A claim on a machine's own queue names the machine, so the identity is not asked: the
 	// free device takes the job sent to it, and the held one takes nothing.
 	if code, body := req(t, mux, http.MethodPost, claim, "acme", map[string]any{"taskQueue": "queue:" + free + ".p2", "identity": "dgx"}); code != http.StatusOK {
 		t.Fatalf("a claim on the free device's own queue = %d (%s), want the job sent to it", code, body)
 	}
 	if code, body := req(t, mux, http.MethodPost, claim, "acme", map[string]any{"taskQueue": "queue:" + held + ".p2", "identity": "dgx"}); code != http.StatusNoContent {
 		t.Fatalf("a claim on the held device's own queue = %d (%s), want 204", code, body)
+	}
+}
+
+// A worker that claims the shared lane under a device id the token's owner does not own
+// is refused, whether the registry has never heard of it or it is another person's: an
+// id that fits no machine of the owner's is no way past a reservation.
+func TestALaneClaimUnderADeviceThatIsNotTheCallersIsRefused(t *testing.T) {
+	const mine, theirs, nobody = "dev_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "dev_cccccccccccccccccccccccccccccccc", "dev_dddddddddddddddddddddddddddddddd"
+	computePeer(t, holding("res-1", theirs))
+	install(t,
+		machine{org: "acme", host: "mine", owner: "u-acme", id: mine},
+		machine{org: "acme", host: "theirs", owner: "u-bob", id: theirs},
+	)
+	srv := testEngine(t)
+	prev := engine
+	engine = func() *tasks.Embedded { return srv }
+	t.Cleanup(func() { engine = prev })
+	if err := srv.View(tasks.Org("acme")).RegisterNamespace(tasks.Namespace{NamespaceInfo: tasks.NamespaceInfo{Name: "gpu-jobs"}}); err != nil {
+		t.Fatal(err)
+	}
+	mux := httpMux(srv)
+	claim := "/v1/workflow/namespaces/gpu-jobs/activities/claim"
+	for name, id := range map[string]string{"another person's device": theirs, "a device nobody linked": nobody} {
+		if code, body := req(t, mux, http.MethodPost, claim, "acme", map[string]any{"taskQueue": "gpu-jobs", "identity": id}); code != http.StatusForbidden {
+			t.Errorf("a lane claim under %s = %d (%s), want 403", name, code, body)
+		}
+	}
+	if code, body := req(t, mux, http.MethodPost, claim, "acme", map[string]any{"taskQueue": "gpu-jobs", "identity": mine}); code != http.StatusNoContent {
+		t.Fatalf("a lane claim under the caller's own device, nothing on the lane = %d (%s), want 204", code, body)
 	}
 }
 
@@ -242,9 +280,9 @@ func TestAnEchoToAReservedDeviceIsHeldWhileTheRegistryIsDown(t *testing.T) {
 	if code != http.StatusConflict {
 		t.Fatalf("an echo to a reserved device with the registry down = %d (%s), want 409", code, body)
 	}
-	// A worker that has to be found among its owner's machines by name is refused while the
-	// registry cannot say which it is.
-	if code, body := req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities/claim", "acme", map[string]any{"taskQueue": "gpu-jobs", "identity": "dgx"}); code != http.StatusServiceUnavailable {
+	// A worker that claims under a device id is refused while the registry cannot say whose
+	// the id is.
+	if code, body := req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities/claim", "acme", map[string]any{"taskQueue": "gpu-jobs", "identity": dgxID}); code != http.StatusServiceUnavailable {
 		t.Fatalf("a lane claim with the registry down = %d (%s), want 503", code, body)
 	}
 }

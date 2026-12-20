@@ -60,6 +60,9 @@ const (
 // a name, is not one a worker polls.
 const deviceToken = `(?:dev|src)_[0-9a-f]{32}`
 
+// deviceID is a device id alone: what a worker claims the shared lane under once it is linked.
+var deviceID = regexp.MustCompile(`^` + deviceToken + `$`)
+
 var (
 	hostQueue   = regexp.MustCompile(`^queue:(` + deviceToken + `)\.p[1-4]$`)
 	legacyQueue = regexp.MustCompile(`^(?:gpu|hanzod):(` + deviceToken + `)(?:\.(?:high|low))?$`)

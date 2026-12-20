@@ -108,6 +108,29 @@ func TestGPUQueueLaneName(t *testing.T) {
 	}
 }
 
+// A claim names its machine by the id the registry issued it, which the shared lane's
+// reservation check reads; a machine with no id yet claims under its name.
+func TestAClaimIsMadeUnderTheDeviceIDOnceThereIsOne(t *testing.T) {
+	var identity string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Identity string `json:"identity"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		identity = body.Identity
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	w := testWorker(t, srv.URL)
+	if _, _, err := w.claimFrom(context.Background(), w.jobsNS); err != nil || identity != testDevice {
+		t.Fatalf("a linked worker claimed as %q (%v), want %s", identity, err, testDevice)
+	}
+	w.device = ""
+	if _, _, err := w.claimFrom(context.Background(), w.jobsNS); err != nil || identity != "spark" {
+		t.Fatalf("an unlinked worker claimed as %q (%v), want its name", identity, err)
+	}
+}
+
 // A worker finds its id among the devices its own token owns, by the name it goes by,
 // and by nothing else: a device that is not the token owner's is not this machine
 // however it is called, a device of another name is some other machine, and a name two of

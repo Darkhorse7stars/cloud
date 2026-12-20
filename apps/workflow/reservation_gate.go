@@ -11,8 +11,8 @@ package workflow
 //
 // A reservation holds a device, by the id the registry issued it, and the id is read off
 // the queue the work is for: no registry is asked, so a registry that cannot answer
-// cannot let work through to a reserved machine. A claim on the shared lane is found
-// among its token owner's own machines by the name it claims under (claimedBy).
+// cannot let work through to a reserved machine. A claim on the shared lane names its
+// machine by the id the registry issued it, which the token's owner must own (claimedBy).
 // An answer the check cannot give, for work that names a device or asks to wait for
 // an idle fleet, is a refusal, never a pass.
 
@@ -186,29 +186,22 @@ func reservedDevice(taskQueue string) string {
 }
 
 // claimedBy is the device a worker claiming the shared lane is, so that a machine under an
-// exclusive reservation takes no shared work: the one device of its token's owner that goes
-// by the name it claims under, and "" when the owner holds none. A name is only how a
-// worker is found among its owner's own machines. Two of them may carry one, and a claim
-// that could be either is refused, so a reservation is never applied to the wrong machine
-// nor skipped for the right one, and a registry that cannot answer refuses too.
+// exclusive reservation takes no shared work. A worker claims under the id the registry
+// issued its machine, once it has one; that id is the machine, and it must be the token
+// owner's: an id the registry does not know, or one that is another person's, is refused
+// and never passed, and a registry that cannot answer refuses too. A worker that claims
+// under anything else has no id yet: it is a machine nobody linked, and nothing holds it.
 func claimedBy(ctx context.Context, org, user, identity string) (string, *refusal) {
-	name := strings.ToLower(strings.TrimSpace(identity))
-	if name == "" || user == "" {
+	id := strings.TrimSpace(identity)
+	if !deviceID.MatchString(id) {
 		return "", nil
 	}
-	devs, err := hostsOf(ctx, org, user, "", user)
+	devs, err := hostsOf(ctx, org, user, id, "")
 	if err != nil {
 		return "", refused(http.StatusServiceUnavailable, "the device registry cannot be reached")
 	}
-	id := ""
-	for _, d := range devs {
-		switch {
-		case d.Name != name:
-		case id != "":
-			return "", refused(http.StatusConflict, "two of your machines go by that name: rename one")
-		default:
-			id = d.ID
-		}
+	if !slices.ContainsFunc(devs, func(d client.HostDevice) bool { return d.ID == id && user != "" && d.Owner == user }) {
+		return "", refused(http.StatusForbidden, noHost)
 	}
 	return id, nil
 }

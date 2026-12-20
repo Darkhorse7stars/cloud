@@ -1932,7 +1932,7 @@ func (w *worker) claimFrom(ctx context.Context, taskQueue string) (claimedActivi
 	var act claimedActivity
 	code, err := w.call(ctx, http.MethodPost, engineAPI+"/namespaces/"+w.jobsNS+"/activities/claim", map[string]any{
 		"taskQueue":    taskQueue,
-		"identity":     w.identity,
+		"identity":     cmp.Or(w.device, w.identity),
 		"leaseSeconds": claimLeaseSecs,
 	}, &act)
 	if err != nil {

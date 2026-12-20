@@ -95,7 +95,7 @@ may carry one. `deviceOf` asks the registry for exactly one device of the org an
 else, a registry that cannot answer is 503, and nothing falls back to a name. Only the device's owner may
 hold it, or an org admin for a machine of the org's fleet (`mayReserve`); a person's private machine is
 theirs alone, an org admin's included. The workflow gate reads the same id off a queue
-(`queue:dev_….p2`, `gpu:dev_…`); a worker claiming the shared lane is found among its token owner's own
-machines by the name it claims under, and a name two of them carry is refused (409), not guessed. A
-reservation check that errors refuses targeted work (503); only an app that is not part of the deployment
+(`queue:dev_….p2`, `gpu:dev_…`); a worker claiming the shared lane claims under its device id once linked,
+which its token's owner must own (403 otherwise); a worker with no id is an unlinked machine and nothing
+holds it. A reservation check that errors refuses targeted work (503); only an app that is not part of the deployment
 lets it through.
