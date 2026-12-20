@@ -261,7 +261,6 @@ type laneModel struct {
 // (desktop UI / visor) and loaded here via HANZO_GPU_POLICY (inline JSON) or
 // HANZO_GPU_POLICY_FILE (path).
 type SharePolicy struct {
-	AllowedOrgs     []string `json:"allowedOrgs,omitempty"`     // org owners allowed to run here (empty = any)
 	AllowedProjects []string `json:"allowedProjects,omitempty"` // project ids allowed (empty = any)
 	AllowedJobTypes []string `json:"allowedJobTypes,omitempty"` // e.g. ["studio.render"] (empty = any this worker handles)
 	AllowedModels   []string `json:"allowedModels,omitempty"`   // model ids allowed (empty = any)
@@ -289,7 +288,9 @@ func loadSharePolicy() (*SharePolicy, error) {
 		return nil, nil
 	}
 	var p SharePolicy
-	if err := json.Unmarshal([]byte(raw), &p); err != nil {
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
 		return nil, fmt.Errorf("parse share policy: %w", err)
 	}
 	if p.AcceptOthers {
@@ -334,21 +335,16 @@ func (w *worker) foreign(ctx context.Context, act claimedActivity) string {
 }
 
 // reject returns a non-empty reason when this machine's policy forbids running the
-// claimed job, or "" to allow it. org is the org cloud's gate says the job was claimed
-// in (Vouched.Org), which is the one fact of it the sender did not write: the org the
-// input names is the sender's to choose, so it is never read. A machine with an org
-// allow-list runs no job whose org the gate did not vouch for. The project and model are
-// read from the job input (best-effort: an absent field skips its gate). Enforcement point
-// is the claim loop, so a declined job is failed back for an eligible worker to take.
-func (p *SharePolicy) reject(jobType, org string, input json.RawMessage) string {
+// claimed job, or "" to allow it. A worker claims in the org its own token is in, so
+// there is no other org for a policy to name. The project and model are read from the job
+// input (best-effort: an absent field skips its gate). Enforcement point is the claim
+// loop, so a declined job is failed back for an eligible worker to take.
+func (p *SharePolicy) reject(jobType string, input json.RawMessage) string {
 	if p == nil {
 		return ""
 	}
 	if len(p.AllowedJobTypes) > 0 && !slices.Contains(p.AllowedJobTypes, jobType) {
 		return fmt.Sprintf("job type %q not allowed", jobType)
-	}
-	if len(p.AllowedOrgs) > 0 && !slices.Contains(p.AllowedOrgs, org) {
-		return fmt.Sprintf("org %q not allowed", org)
 	}
 	var meta struct {
 		Project string `json:"project"`
@@ -1409,7 +1405,7 @@ func runConnect(cmd *cobra.Command, env *Env, opts connectOpts) error {
 	w.refreshStudioReady(ctx)
 	w.refreshLanes(ctx)
 	if !w.learnDevice(ctx) {
-		fmt.Fprintf(cmd.ErrOrStderr(), "no device of yours answers to %q: serving the shared lane only until this machine is linked as one\n", w.identity)
+		fmt.Fprintf(cmd.ErrOrStderr(), "no one device of yours answers to %q: serving the shared lane only until this machine is linked as exactly one\n", w.identity)
 	}
 
 	if err := w.register(ctx); err != nil {
@@ -1899,8 +1895,9 @@ var deviceID = regexp.MustCompile(`^(?:dev|src)_[0-9a-f]{32}$`)
 // learnDevice asks the registry which of the token owner's own devices is this machine
 // and keeps its id: the queue is named by it. The list is the caller's own and no
 // one else's, so a name another person took in the org is not in it and cannot be
-// matched here; where several of the owner's devices carry this machine's name, as a
-// reinstall leaves, the one that beat last is this one. It answers whether a device
+// matched here. A name is not unique, though: where two of the owner's devices carry this
+// machine's name, which one this is cannot be told, and the machine is none of them and
+// serves the shared lane only, never another machine's queue. It answers whether a device
 // is known.
 func (w *worker) learnDevice(ctx context.Context) bool {
 	var list struct {
@@ -1914,15 +1911,19 @@ func (w *worker) learnDevice(ctx context.Context) bool {
 	if _, err := w.call(ctx, http.MethodGet, "/v1/devices", nil, &list); err != nil {
 		return w.device != ""
 	}
+	var found []string
 	for _, d := range list.Devices {
 		label, _, _ := strings.Cut(strings.TrimSpace(d.Name), ".")
 		if d.Owned && deviceID.MatchString(d.ID) && sanitizeID(label) == w.identity {
-			w.device = d.ID
-			return true
+			found = append(found, d.ID)
 		}
 	}
-	w.device = ""
-	return false
+	if len(found) != 1 {
+		w.device = ""
+		return false
+	}
+	w.device = found[0]
+	return true
 }
 
 // claimFrom claims the next job on ONE task-queue value within w.jobsNS. Returns
@@ -2009,7 +2010,7 @@ func (w *worker) claimAndRun(ctx context.Context, out io.Writer) error {
 
 	// Sharing policy: decline (fail back) a job this machine isn't allowed to run,
 	// so an eligible worker can take it. Enforced once, here, at claim.
-	if reason := w.policy.reject(act.Type.Name, act.Vouched.Org, act.Input); reason != "" {
+	if reason := w.policy.reject(act.Type.Name, act.Input); reason != "" {
 		_, _ = w.report(ctx, act, "fail", map[string]any{"cause": "share policy: " + reason})
 		fmt.Fprintf(out, "  → declined (share policy: %s)\n", reason)
 		return nil

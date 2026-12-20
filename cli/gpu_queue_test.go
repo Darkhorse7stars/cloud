@@ -110,7 +110,8 @@ func TestGPUQueueLaneName(t *testing.T) {
 
 // A worker finds its id among the devices its own token owns, by the name it goes by,
 // and by nothing else: a device that is not the token owner's is not this machine
-// however it is called, and a device of another name is some other machine.
+// however it is called, a device of another name is some other machine, and a name two of
+// the owner's devices carry is none of them.
 func TestWorkerLearnsItsDeviceFromItsOwnDevices(t *testing.T) {
 	const mine, theirs, other = "dev_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "dev_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "dev_cccccccccccccccccccccccccccccccc"
 	type row struct {
@@ -128,6 +129,8 @@ func TestWorkerLearnsItsDeviceFromItsOwnDevices(t *testing.T) {
 		"a machine of another name is not it":                  {[]row{{other, "dgx", true}}, ""},
 		"no device":                                            {nil, ""},
 		"an id the registry does not issue is not an id":       {[]row{{"spark", "spark", true}, {"dev_nothex", "spark", true}}, ""},
+		"two devices of the owner's go by that name":           {[]row{{mine, "spark", true}, {other, "Spark.local", true}}, ""},
+		"two by that name, one of them another person's":       {[]row{{theirs, "spark", false}, {mine, "spark", true}}, mine},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -381,30 +384,20 @@ func TestTerminalReportsHitCorrectActivityPath(t *testing.T) {
 
 // SharePolicy.reject's fallback: an ABSENT or unparseable input field skips the project and
 // model gates (permissive), never a hard error, so those only ever narrow on fields they
-// can read. The org gate reads the gate's vouched org and nothing the input says.
+// can read.
 func TestSharePolicyRejectFallback(t *testing.T) {
 	var nilp *SharePolicy
-	if r := nilp.reject("studio.render", "acme", nil); r != "" {
+	if r := nilp.reject("studio.render", nil); r != "" {
 		t.Fatalf("nil policy must allow everything: %q", r)
 	}
 	p := &SharePolicy{AllowedJobTypes: []string{"studio.render"}}
-	if p.reject("echo", "acme", nil) == "" {
+	if p.reject("echo", nil) == "" {
 		t.Fatal("a disallowed job type must be rejected")
 	}
-	if r := p.reject("studio.render", "acme", nil); r != "" {
+	if r := p.reject("studio.render", nil); r != "" {
 		t.Fatalf("an allowed job type must pass: %q", r)
 	}
-	p2 := &SharePolicy{AllowedOrgs: []string{"acme"}}
-	if r := p2.reject("studio.render", "acme", json.RawMessage(`{}`)); r != "" {
-		t.Fatalf("a vouched allowed org must pass: %q", r)
-	}
-	if p2.reject("studio.render", "other", json.RawMessage(`{"org":"acme"}`)) == "" {
-		t.Fatal("an org the sender wrote must not stand in for the vouched one")
-	}
-	if p2.reject("studio.render", "", json.RawMessage(`{"org":"acme"}`)) == "" {
-		t.Fatal("an org nobody vouched for must be rejected where an allow-list stands")
-	}
-	if r := p2.reject("studio.render", "acme", json.RawMessage(`not json`)); r != "" {
+	if r := p.reject("studio.render", json.RawMessage(`not json`)); r != "" {
 		t.Fatalf("unparseable input must skip input gates, not reject: %q", r)
 	}
 }

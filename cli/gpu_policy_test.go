@@ -13,81 +13,54 @@ func TestSharePolicyReject(t *testing.T) {
 		name    string
 		policy  *SharePolicy
 		jobType string
-		org     string // the org the gate vouched the job was claimed in
 		input   json.RawMessage
 		allow   bool // true == reject() returns ""
 	}{
-		{"nil policy is permissive", nil, "studio.render", "karma", studioInput, true},
-		{"empty policy is permissive", &SharePolicy{}, "studio.render", "karma", studioInput, true},
+		{"nil policy is permissive", nil, "studio.render", studioInput, true},
+		{"empty policy is permissive", &SharePolicy{}, "studio.render", studioInput, true},
 		{
 			"job type allowed",
 			&SharePolicy{AllowedJobTypes: []string{"studio.render"}},
-			"studio.render", "karma", studioInput, true,
+			"studio.render", studioInput, true,
 		},
 		{
 			"job type not allowed",
 			&SharePolicy{AllowedJobTypes: []string{"engine.serve"}},
-			"studio.render", "karma", studioInput, false,
-		},
-		{
-			"org allowed",
-			&SharePolicy{AllowedOrgs: []string{"karma", "hanzo"}},
-			"studio.render", "karma", studioInput, true,
-		},
-		{
-			"org not allowed",
-			&SharePolicy{AllowedOrgs: []string{"hanzo"}},
-			"studio.render", "karma", studioInput, false,
-		},
-		{
-			"an org the sender wrote in the input is not the org",
-			&SharePolicy{AllowedOrgs: []string{"hanzo"}},
-			"studio.render", "karma", json.RawMessage(`{"org":"hanzo"}`), false,
-		},
-		{
-			"an org the sender left out of the input is not an escape",
-			&SharePolicy{AllowedOrgs: []string{"hanzo"}},
-			"studio.render", "karma", json.RawMessage(`{}`), false,
-		},
-		{
-			"an org the gate did not vouch for is refused where an allow-list stands",
-			&SharePolicy{AllowedOrgs: []string{"karma"}},
-			"studio.render", "", studioInput, false,
+			"studio.render", studioInput, false,
 		},
 		{
 			"project not allowed",
 			&SharePolicy{AllowedProjects: []string{"lifestyle"}},
-			"studio.render", "karma", studioInput, false,
+			"studio.render", studioInput, false,
 		},
 		{
 			"model allowed",
 			&SharePolicy{AllowedModels: []string{"Qwen/Qwen3-4B"}},
-			"engine.serve", "hanzo", engineInput, true,
+			"engine.serve", engineInput, true,
 		},
 		{
 			"model not allowed",
 			&SharePolicy{AllowedModels: []string{"meta/llama-3"}},
-			"engine.serve", "hanzo", engineInput, false,
+			"engine.serve", engineInput, false,
 		},
 		{
 			"absent field skips its gate (input has no project)",
 			&SharePolicy{AllowedProjects: []string{"lifestyle"}},
-			"engine.serve", "hanzo", engineInput, true,
+			"engine.serve", engineInput, true,
 		},
 		{
 			"combined: all gates pass",
 			&SharePolicy{
 				AllowedJobTypes: []string{"studio.render"},
-				AllowedOrgs:     []string{"karma"},
 				AllowedProjects: []string{"swimwear"},
 			},
-			"studio.render", "karma", studioInput, true,
+			"studio.render", studioInput, true,
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			reason := tc.policy.reject(tc.jobType, tc.org, tc.input)
+			reason := tc.policy.reject(tc.jobType, tc.input)
 			if got := reason == ""; got != tc.allow {
 				t.Fatalf("reject()=%q; want allow=%v", reason, tc.allow)
 			}
@@ -96,7 +69,7 @@ func TestSharePolicyReject(t *testing.T) {
 }
 
 func TestLoadSharePolicyInline(t *testing.T) {
-	t.Setenv("HANZO_GPU_POLICY", `{"allowedJobTypes":["studio.render"],"allowedOrgs":["karma"],"maxConcurrent":2}`)
+	t.Setenv("HANZO_GPU_POLICY", `{"allowedJobTypes":["studio.render"],"maxConcurrent":2}`)
 	p, err := loadSharePolicy()
 	if err != nil {
 		t.Fatalf("loadSharePolicy: %v", err)
@@ -110,7 +83,7 @@ func TestLoadSharePolicyInline(t *testing.T) {
 	if p.MaxConcurrent != 2 {
 		t.Fatalf("MaxConcurrent=%d", p.MaxConcurrent)
 	}
-	if p.reject("engine.serve", "karma", json.RawMessage(`{}`)) == "" {
+	if p.reject("engine.serve", json.RawMessage(`{}`)) == "" {
 		t.Fatal("expected engine.serve to be rejected by studio.render-only policy")
 	}
 }
@@ -121,5 +94,14 @@ func TestLoadSharePolicyUnset(t *testing.T) {
 	p, err := loadSharePolicy()
 	if err != nil || p != nil {
 		t.Fatalf("unset policy: got (%v, %v), want (nil, nil)", p, err)
+	}
+}
+
+// A key the policy does not read is refused, so a file written for the org allow-list that
+// once stood does not start a worker that believes it is restricted.
+func TestLoadSharePolicyRefusesWhatItDoesNotRead(t *testing.T) {
+	t.Setenv("HANZO_GPU_POLICY", `{"allowedOrgs":["karma"]}`)
+	if p, err := loadSharePolicy(); err == nil {
+		t.Fatalf("a policy naming allowedOrgs was read: %+v", p)
 	}
 }
