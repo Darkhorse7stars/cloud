@@ -3,11 +3,13 @@ package host
 import (
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"fmt"
 	"net"
 	"time"
 
 	"github.com/valyala/fasthttp"
+	cloud "hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/edge"
 	"hanzo.ai/cloud/sdk/env"
@@ -30,6 +32,13 @@ const peerScheme = "peer"
 // when it answers.
 func joinDeployment(log luxlog.Logger) (*coord.Coord, []string, error) {
 	cfg := coord.Env()
+	if len(cfg.Secret) == 0 {
+		if raw := cloud.MasterB64(); raw != "" {
+			if k, err := base64.StdEncoding.DecodeString(raw); err == nil && len(k) == 32 {
+				cfg.Secret = k
+			}
+		}
+	}
 	cfg.Root = true
 	cfg.Log = log
 	c, err := coord.New(cfg)

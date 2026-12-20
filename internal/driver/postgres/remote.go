@@ -26,6 +26,7 @@ import (
 	"time"
 
 	link "hanzo.ai/cloud/internal/session"
+	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/namespace"
 )
@@ -37,9 +38,14 @@ var errHostMoves = errors.New("postgres: a plugin child does not move stores to 
 func init() { dialect.Server(remoteDriver{}) }
 
 // inSession reports whether this process reaches hanzo-sql through the host: it was
-// started by one (it has a socket from it) and stores live on hanzo-sql.
+// started by one (it has a socket and runtime dir from it) and the host explicitly
+// placed the session marker in CLOUD_SQL_DSN. When the host preserves the real DSN
+// (direct SQL mode), the child connects to hanzo-sql directly instead of routing
+// through an unconfigured broker.
 func inSession() bool {
-	return isPluginSubprocess() && DSN() != "" && strings.TrimSpace(os.Getenv("ZIP_RUNTIME_DIR")) != ""
+	return isPluginSubprocess() &&
+		strings.TrimSpace(os.Getenv("ZIP_RUNTIME_DIR")) != "" &&
+		DSN() == manifest.SQLSessionMarker
 }
 
 var (

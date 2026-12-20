@@ -17,7 +17,7 @@ import (
 // The launcher is not looked for here. If it is not beside the host the plugin
 // fails to start and the error names the path.
 func confined(a manifest.App, p zip.Plugin) zip.Plugin {
-	if p.Addr != "" || manifest.Direct(a.Name) || confine.Platform() == confine.None {
+	if p.Addr != "" || manifest.Direct(a.Name) || manifest.DirectSQLRequired() || confine.Platform() == confine.None {
 		return p
 	}
 	src, sum := p.Path, ""

@@ -17,12 +17,14 @@ type Peer struct {
 	PID int
 }
 
-// Cred is what the kernel says about the process on the other end of the socket: its id
-// and when it started. The start time is what tells a process from an earlier one that
-// had the same id.
+// Cred is what the kernel says about the process on the other end of the socket: its id,
+// parent id, executable path, and when it started. The start time and parent id distinguish
+// a live direct child of this host from an unrelated process or a reused pid.
 type Cred struct {
 	PID   int
+	PPID  int
 	Start time.Time
+	Exe   string
 }
 
 // Handler serves one stream. It returns when the exchange is over; the stream is closed
@@ -202,9 +204,9 @@ func (s *Server) identify(nc net.Conn) (Peer, error) {
 	deadline := time.Now().Add(s.cfg.IdentifyWait)
 	for {
 		var app string
-		start, serr := procStart(pid)
+		start, ppid, exe, serr := procInfo(pid)
 		if serr == nil {
-			app, err = s.cfg.Identify(Cred{PID: pid, Start: start})
+			app, err = s.cfg.Identify(Cred{PID: pid, PPID: ppid, Start: start, Exe: exe})
 		} else {
 			err = fmt.Errorf("session: process %d: %w", pid, serr)
 		}

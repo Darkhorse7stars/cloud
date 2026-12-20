@@ -71,6 +71,7 @@ type pluginState struct {
 	// acquire another lock while holding mu.
 	mu             sync.Mutex
 	started        bool
+	booting        bool
 	evicted        bool
 	evicting       bool
 	httpInFlight   int64
@@ -427,6 +428,15 @@ func (rt *pluginRuntime) EnsureRunning(ctx context.Context, name string) (string
 	// Enforce Warm ceiling and memory pressure BEFORE spawning another child.
 	rt.makeRoomFor(name)
 
+	st.mu.Lock()
+	st.booting = true
+	st.mu.Unlock()
+	defer func() {
+		st.mu.Lock()
+		st.booting = false
+		st.mu.Unlock()
+	}()
+
 	startTime := rt.now()
 	if wasEvicted {
 		if err := rt.backend.Reload(name, zip.Plugin{}); err != nil {
@@ -589,6 +599,25 @@ func (rt *pluginRuntime) RecordActivity(in plane.ActivityIn) plane.ActivityAck {
 		NeedsWake: needsWake,
 		Active:    st.activeCountLocked(),
 	}
+}
+
+// Booting returns the names of out-of-process plugins currently inside a
+// cold start or post-eviction reload. Used by session peer identification to
+// disambiguate booting children when multiple plugins share one executable.
+func (rt *pluginRuntime) Booting() []string {
+	if rt == nil {
+		return nil
+	}
+	var out []string
+	for name, st := range rt.plugins {
+		st.mu.Lock()
+		b := st.booting
+		st.mu.Unlock()
+		if b {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // Snapshot returns a point-in-time view of one plugin's runtime accounting.

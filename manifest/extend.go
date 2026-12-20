@@ -1,5 +1,23 @@
 package manifest
 
+import "slices"
+
+func registerExternalDefaults(a App) {
+	if a.Coresident || a.Name == "" {
+		return
+	}
+	SQLStores["tasks-"+a.Name] = a.Name
+	if !SQLRefExemptApps[a.Name] && len(SQLSystemGrants[a.Name]) == 0 {
+		SQLSystemGrants[a.Name] = standard
+	}
+	if !slices.Contains(kvGlobalSpaces, a.Name) {
+		kvGlobalSpaces = append(kvGlobalSpaces, a.Name)
+	}
+	if a.Pkg != "" && !slices.Contains(kvGlobalSpaces, a.Pkg) {
+		kvGlobalSpaces = append(kvGlobalSpaces, a.Pkg)
+	}
+}
+
 // Register adds or updates subsystem rows on Apps (preserving order for
 // replacements and appending new rows before "ai" by default so specific
 // prefixes precede ai's "/v1" remainder, or at the tail for Coresident rows),
@@ -37,9 +55,7 @@ func Register(apps ...App) {
 				Apps = append(Apps, a)
 			}
 		}
-		if !a.Coresident {
-			SQLStores["tasks-"+a.Name] = a.Name
-		}
+		registerExternalDefaults(a)
 	}
 	rebuildAliases()
 }
@@ -79,9 +95,7 @@ func InsertBefore(target string, apps ...App) {
 	out = append(out, filtered[idx:]...)
 	Apps = out
 	for _, a := range apps {
-		if !a.Coresident {
-			SQLStores["tasks-"+a.Name] = a.Name
-		}
+		registerExternalDefaults(a)
 	}
 	rebuildAliases()
 }

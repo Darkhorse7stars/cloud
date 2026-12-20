@@ -39,6 +39,7 @@ func TestKVGlobalSpacesOnlyShrink(t *testing.T) {
 
 func TestOnlyTheAppsThatHoldTheirOwnKVKeepItsAddress(t *testing.T) {
 	t.Setenv("KV_URL", "zap+pq://kv:9653")
+	t.Setenv("ZIP_RUNTIME_DIR", t.TempDir())
 	for _, a := range Apps {
 		got := a.kvEnv()
 		if slices.Contains(kvDirectApps, a.Name) {

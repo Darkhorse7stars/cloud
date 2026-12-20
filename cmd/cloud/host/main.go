@@ -259,6 +259,12 @@ func run(addr, zapAddr string) (runErr error) {
 	}
 	defer func() { _ = releaseLease() }()
 
+	// Load the data-plane master key before joining the deployment or starting
+	// the session server so both coord signing (joinDeployment) and SQL broker
+	// store-login derivation (postgres/role.go) have the master key before any
+	// child connects.
+	cloud.BootMaster(env.DataDir())
+
 	// THE POD'S PLACE IN THE DEPLOYMENT, taken here for the lease's reason: the
 	// live set says "this pod is alive at this address", which is the root's to
 	// say, before any child starts and until the last one has stopped
@@ -278,7 +284,8 @@ func run(addr, zapAddr string) (runErr error) {
 	// so teardown never races with new child starts or leaks background tickers.
 	hostCtx, stopHost := context.WithCancel(context.Background())
 	refs := session.NewRefTable()
-	if err := startSession(hostCtx, app, co, refs); err != nil {
+	children := newChildRegistry(rt)
+	if err := startSession(hostCtx, app, co, refs, children); err != nil {
 		stopHost()
 		return err
 	}
@@ -469,7 +476,7 @@ func run(addr, zapAddr string) (runErr error) {
 		if embeddedSet[a.Name] {
 			continue
 		}
-		if err := mountManaged(app, a); err != nil {
+		if err := mountManagedWithRegistry(app, a, children); err != nil {
 			return err
 		}
 	}
@@ -881,17 +888,27 @@ func shutdownWithRuntime(app *zip.App, rt *pluginRuntime, grace time.Duration) {
 // 200 text/html. Among them is iam's /login/oauth: an OAuth client would receive
 // the console shell instead of a redirect.
 func mountManaged(app *zip.App, a manifest.App) error {
-	return mount(app, a, true)
+	return mountWithRegistry(app, a, true, nil)
+}
+
+func mountManagedWithRegistry(app *zip.App, a manifest.App, reg *childRegistry) error {
+	return mountWithRegistry(app, a, true, reg)
 }
 
 func mount(app *zip.App, a manifest.App, pinned bool) error {
+	return mountWithRegistry(app, a, pinned, nil)
+}
+
+func mountWithRegistry(app *zip.App, a manifest.App, pinned bool, reg *childRegistry) error {
 	// A co-resident app routes no prefix of its own: it is middleware on another
 	// app's router and decides per request whether to serve or Next. There is
 	// nothing for the host to claim or spawn, so there is nothing to mount.
 	if a.Coresident {
 		return nil
 	}
-	p := confined(a, a.Plugin())
+	raw := a.Plugin()
+	reg.register(a.Name, raw)
+	p := confined(a, raw)
 	p.Lazy = true
 	if pinned {
 		p.IdleAfter = 0

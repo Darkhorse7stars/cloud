@@ -288,8 +288,9 @@ var SQLStores = map[string]string{
 }
 
 const (
-	sqlDSNEnv   = "CLOUD_SQL_DSN"
-	sqlConnsEnv = "CLOUD_SQL_CONNS"
+	sqlDSNEnv      = "CLOUD_SQL_DSN"
+	sqlAdminDSNEnv = "CLOUD_SQL_ADMIN_DSN"
+	sqlConnsEnv    = "CLOUD_SQL_CONNS"
 	// sqlConnsDefault is the replica's budget when none is stated.
 	sqlConnsDefault = 50
 	// sqlShareFloor is the least a child that opens stores can work on: an administrative
@@ -341,13 +342,41 @@ func SQLOwned(app string) []string {
 // the variable only says that stores live on hanzo-sql.
 const sqlMarker = "postgres://session@localhost/session?sslmode=disable"
 
+// SQLSessionMarker is the CLOUD_SQL_DSN sentinel passed to plugin children when
+// the host is brokering hanzo-sql over session.sock.
+const SQLSessionMarker = sqlMarker
+
+// SQLSessionReady reports whether this host has everything required to broker
+// hanzo-sql for plugin children over session.sock: a deployment DSN, an
+// administrator DSN for per-store logins (internal/driver/postgres/role.go),
+// and a runtime directory holding the session socket.
+func SQLSessionReady() bool {
+	return strings.TrimSpace(os.Getenv(sqlDSNEnv)) != "" &&
+		strings.TrimSpace(os.Getenv(sqlAdminDSNEnv)) != "" &&
+		strings.TrimSpace(os.Getenv("ZIP_RUNTIME_DIR")) != ""
+}
+
+// DirectSQLRequired reports whether hanzo-sql is configured on this host while
+// session brokering is not ready, so plugin children inherit the real
+// CLOUD_SQL_DSN and dial hanzo-sql directly.
+func DirectSQLRequired() bool {
+	return strings.TrimSpace(os.Getenv(sqlDSNEnv)) != "" && !SQLSessionReady()
+}
+
 // sqlEnv is what this app's child is started with to reach hanzo-sql, or nothing when
-// the deployment keeps no stores on hanzo-sql.
+// the deployment keeps no stores on hanzo-sql. When the host cannot broker SQL
+// over session.sock (for example, CLOUD_SQL_ADMIN_DSN or ZIP_RUNTIME_DIR is
+// unset), CLOUD_SQL_DSN is left untouched so the child inherits the host's real
+// DSN instead of dialling the synthetic localhost marker.
 func (a App) sqlEnv() []string {
 	if strings.TrimSpace(os.Getenv(sqlDSNEnv)) == "" {
 		return nil
 	}
-	return []string{sqlDSNEnv + "=" + sqlMarker, sqlConnsEnv + "=" + strconv.Itoa(SQLShare(a.Name))}
+	share := sqlConnsEnv + "=" + strconv.Itoa(SQLShare(a.Name))
+	if !SQLSessionReady() {
+		return []string{share}
+	}
+	return []string{sqlDSNEnv + "=" + sqlMarker, share}
 }
 
 // SQLRefExemptApps names the apps whose statements the host still runs with no request

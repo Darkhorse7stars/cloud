@@ -209,6 +209,17 @@ func KVGlobal(app string) []string {
 // the variable only says that the deployment shares a KV.
 const kvMarker = "kv://session@localhost"
 
+// KVSessionMarker is the KV_URL sentinel passed to plugin children when the
+// host relays KV coordination over session.sock.
+const KVSessionMarker = kvMarker
+
+// KVSessionReady reports whether this host has a deployment KV_URL and a
+// runtime directory for the session socket over which children relay KV calls.
+func KVSessionReady() bool {
+	return strings.TrimSpace(os.Getenv("KV_URL")) != "" &&
+		strings.TrimSpace(os.Getenv("ZIP_RUNTIME_DIR")) != ""
+}
+
 // kvDirectApps still hold their own connection to the KV for the values they cache, because
 // the host's ZAP backend (a pure-PQ KV_URL) serves coordination but not values yet
 // (coord.Valued). They keep the real KV_URL; every other child is handed the marker. The
@@ -216,9 +227,9 @@ const kvMarker = "kv://session@localhost"
 var kvDirectApps = []string{"analytics", "node"}
 
 // kvEnv is what a child is started with in place of the KV's address, or nothing when
-// the deployment shares no KV.
+// the deployment shares no KV or no host session runtime directory exists.
 func (a App) kvEnv() []string {
-	if strings.TrimSpace(os.Getenv("KV_URL")) == "" || slices.Contains(kvDirectApps, a.Name) {
+	if !KVSessionReady() || slices.Contains(kvDirectApps, a.Name) {
 		return nil
 	}
 	return []string{"KV_URL=" + kvMarker}
