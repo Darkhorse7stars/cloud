@@ -118,21 +118,22 @@ struct EvolutionCandidate {
     HoldoutInfluencedSelection bool        @104
     ProvenanceClean            list<bool>  @112
     ProvenanceAuditRef         text        @120
-    WasReplicated              list<bool>  @128
-    Derived                    list<bytes> @136
-    Signature                  text        @144
-    Attestations               list<bytes> @152
-    ProductFitness             bytes       @160
-    EvolutionFitness           bytes       @168
-    Status                     text        @176
-    WasQualified               bool        @184
-    QualifiedBy                text        @192
-    QualifiedAt                text        @200
-    RollbackTarget             text        @208
-    RetractedBy                text        @216
-    FiledBy                    text        @224
-    ContentHash                text        @232
-    Seq                        i64         @240
+    TrainingDataRefs           list<text>  @128
+    WasReplicated              list<bool>  @136
+    Derived                    list<bytes> @144
+    Signature                  text        @152
+    Attestations               list<bytes> @160
+    ProductFitness             bytes       @168
+    EvolutionFitness           bytes       @176
+    Status                     text        @184
+    WasQualified               bool        @192
+    QualifiedBy                text        @200
+    QualifiedAt                text        @208
+    RollbackTarget             text        @216
+    RetractedBy                text        @224
+    FiledBy                    text        @232
+    ContentHash                text        @240
+    Seq                        i64         @248
 }
 
 struct GrantRequest {

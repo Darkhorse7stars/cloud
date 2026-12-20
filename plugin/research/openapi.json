@@ -4681,12 +4681,19 @@
             "description": "Status is proposed, qualified, promoted, retired, or retracted.",
             "type": "string"
           },
+          "training_data_refs": {
+            "description": "TrainingDataRefs are the sha256:\u003chex\u003e digests of the data this candidate was\ntrained, tuned or selected on. The decontamination record must name every one\nof them, among the dev_digests it compared against the scored dataset, or\nprovenance_clean derives false. They are fixed when the candidate is first\nfiled; a candidate that names none cannot derive provenance_clean.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "was_qualified": {
             "description": "WasQualified records whether this candidate passed independent qualification\nbefore any subsequent retraction, enabling exact XP reversal.",
             "type": "boolean"
           },
           "was_replicated": {
-            "description": "WasReplicated is DERIVED, never taken from a write: true only when two runs\nthat name this candidate, over one study, benchmark, split and dataset\ndigest, were filed by identities that share nothing with each other or with\nthis candidate's filer. A value sent in a write is ignored; `derived` carries\nthe basis.",
+            "description": "WasReplicated is DERIVED, never taken from a write: true only when two runs\nthat name this candidate, over one study, benchmark, split and dataset\ndigest, were each filed by a person signed in as themselves, under identities\nthat share nothing with each other or with this candidate's filer. A value sent in a write is ignored; `derived` carries\nthe basis.",
             "type": "boolean"
           }
         },

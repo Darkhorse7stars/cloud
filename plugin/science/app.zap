@@ -4,20 +4,28 @@
 
 package science
 
-struct Operation {
-    ID                text  @0
-    Project           text  @8
-    ProgramID         text  @16
-    Kind              text  @24
-    Surface           text  @32
-    UpstreamRef       text  @40
-    Ref               bytes @48
-    Status            text  @56
-    ConfirmatoryClaim bool  @64
-    Summary           text  @72
-    Metadata          bytes @80
-    RecordedBy        text  @88
-    RecordedAt        text  @96
+struct CanonicalBenchmarkSpec {
+    ID                             text       @0
+    ProgramID                      text       @8
+    Name                           text       @16
+    Version                        text       @24
+    Description                    text       @32
+    Tracks                         list<text> @40
+    AblationArms                   list<text> @48
+    EfficiencyAndAttributionFields list<text> @56
+    RequiredIntegrityGates         list<text> @64
+}
+
+struct CanonicalProtocolSpec {
+    ID                     text       @0
+    Name                   text       @8
+    Version                text       @16
+    Description            text       @24
+    LoopSteps              list<text> @32
+    HardInvariants         bytes      @40
+    RequiredIntegrityGates list<text> @48
+    ExpectedRunsEndpoint   text       @56
+    FairQueueName          text       @64
 }
 
 struct Program {
@@ -34,19 +42,6 @@ struct Program {
     CreatedBy        text       @80
     CreatedAt        text       @88
     UpdatedAt        text       @96
-}
-
-struct RunLineage {
-    RunID              text        @0
-    StudyIDs           list<text>  @8
-    BenchmarkIDs       list<text>  @16
-    CandidateIDs       list<text>  @24
-    ItemIDs            list<text>  @32
-    TraceIDs           list<text>  @40
-    StagesCovered      list<text>  @48
-    SurfacesTouched    list<text>  @56
-    HasFailedOrPartial bool        @64
-    Operations         list<bytes> @72
 }
 
 struct Study {
@@ -66,14 +61,17 @@ struct Study {
 }
 
 struct StudyReconciliation {
-    Study                bytes       @0
-    ReadyForConfirmatory bool        @8
-    Blocks               list<text>  @16
-    Expected             list<bytes> @24
-    Complete             i64         @32
-    Missing              i64         @40
-    FailedOrPartial      i64         @48
-    TotalOperations      i64         @56
+    Study                    bytes       @0
+    ReadyForConfirmatory     bool        @8
+    Blocks                   list<text>  @16
+    Expected                 list<bytes> @24
+    Complete                 i64         @32
+    Missing                  i64         @40
+    FailedOrPartial          i64         @48
+    TotalOperations          i64         @56
+    ConfirmedImprovements    i64         @64
+    FalsificationDiscoveries i64         @72
+    ScientificCredit         i64         @80
 }
 
 struct Topology {
@@ -83,6 +81,19 @@ struct Topology {
     StudyModes             list<text>  @24
     Operations             list<bytes> @32
     Programs               list<text>  @40
+    Benchmarks             list<text>  @48
+    Protocols              list<text>  @56
+}
+
+struct benchmarkSpecList {
+    Data  list<bytes> @0
+    Total i64         @8
+}
+
+struct creditsFilter {
+    ProgramID       text @0
+    StudyID         text @8
+    ExperimentGroup text @16
 }
 
 struct healthOut {
@@ -108,23 +119,6 @@ struct operationFilter {
     Status          text @80
 }
 
-struct operationIn {
-    ProgramID         text  @0
-    Kind              text  @8
-    Surface           text  @16
-    UpstreamRef       text  @24
-    Ref               bytes @32
-    Status            text  @40
-    ConfirmatoryClaim bool  @48
-    Summary           text  @56
-    Metadata          bytes @64
-}
-
-struct operationList {
-    Data  list<bytes> @0
-    Total i64         @8
-}
-
 struct programIn {
     ID               text       @0
     Name             text       @8
@@ -137,6 +131,11 @@ struct programIn {
 }
 
 struct programList {
+    Data  list<bytes> @0
+    Total i64         @8
+}
+
+struct protocolSpecList {
     Data  list<bytes> @0
     Total i64         @8
 }
@@ -166,20 +165,24 @@ struct studyList {
 }
 
 interface science {
+    # Returns the canonical model-agnostic Hanzo Science benchmark
+    # specifications (including recursive-si-v1 with its 6 tracks, 6 ablation arms,
+    # and efficiency/attribution schema).
+    get_science_benchmarks() returns (rep: benchmarkSpecList)
+    # Returns one canonical Hanzo Science benchmark specification by id.
+    get_science_benchmarks_by_id(req: idRef) returns (rep: CanonicalBenchmarkSpec)
     # Reports liveness of the /v1/science composition surface.
     get_science_health() returns (rep: healthOut)
-    # Returns append-only science operation pointers filtered by
-    # program, runId, studyId, benchmarkId, candidateId, kind, or status.
-    get_science_operations(req: operationFilter) returns (rep: operationList)
     # Returns every Hanzo Science program for the caller's org and
     # project, overlaying tenant customizations onto the canonical eight default programs.
     get_science_programs() returns (rep: programList)
     # Returns one Hanzo Science program by slug.
     get_science_programs_by_id(req: idRef) returns (rep: Program)
-    # Returns the complete cross-surface lineage for one shared
-    # run_id, preserving distinct study_id, benchmark_id, candidate_id, item_id,
-    # and trace_id links as well as every retained failed or partial operation.
-    get_science_runs_by_run_id(req: runIDRef) returns (rep: RunLineage)
+    # Returns all canonical model-agnostic Hanzo Science autopilot
+    # protocol specifications (including surgical-1by1-autopilot-v1).
+    get_science_protocols() returns (rep: protocolSpecList)
+    # Returns one canonical Hanzo Science autopilot protocol specification by id.
+    get_science_protocols_by_id(req: idRef) returns (rep: CanonicalProtocolSpec)
     # Lists scientific studies in the caller's org and project.
     get_science_studies(req: studyFilter) returns (rep: studyList)
     # Returns one study definition by id.
@@ -191,11 +194,6 @@ interface science {
     # canonical operations (design..publish) onto the eight existing Hanzo APIs
     # with zero duplicate evidence databases.
     get_science_topology() returns (rep: Topology)
-    # Appends one composable science operation pointer linking a
-    # shared RunRef to its authoritative existing Hanzo API surface. Failed and
-    # partial runs are retained permanently, and confirmatory review/publish claims
-    # are refused for exploratory studies or studies with missing/incomplete expected runs.
-    post_science_operations(req: operationIn) returns (rep: Operation)
     # Registers or updates a Hanzo Science program (owner, charter,
     # compute budget, and acceptance policy) for the caller's org and project.
     post_science_programs(req: programIn) returns (rep: Program)
@@ -207,19 +205,25 @@ interface science {
 }
 
 # ---------------------------------------------------------------------
-# 12 op(s) here. What follows is what this schema does not carry.
+# 13 op(s) here. What follows is what this schema does not carry.
 #
-# opaque (13) — crosses, arrives without its name:
-#   Operation.Ref  science.RunRef
+# blocked (5) — the op is absent; the field has no wire form:
+#   get_science_credits  ScientificCreditsOut.Agents  []science.AgentCreditRow  (no wire form)
+#   get_science_operations  operationList.Data  []science.Operation  (no wire form)
+#   get_science_runs_by_run_id  RunLineage.Operations  []science.Operation  (no wire form)
+#   post_science_operations  Operation.Integrity  science.IntegrityAttestation  (reaches one)
+#   post_science_operations  operationIn.Integrity  science.IntegrityAttestation  (reaches one)
+#
+# opaque (12) — crosses, arrives without its name:
+#   CanonicalProtocolSpec.HardInvariants  science.ProtocolHardInvariants
 #   Program.AcceptancePolicy  science.AcceptancePolicy
-#   RunLineage.Operations  science.Operation (list element)
 #   Study.ExpectedRuns  science.PlannedRun (list element)
 #   StudyReconciliation.Expected  science.ExpectedRunState (list element)
 #   StudyReconciliation.Study  science.Study
 #   Topology.Operations  science.OperationBinding (list element)
-#   operationIn.Ref  science.RunRef
-#   operationList.Data  science.Operation (list element)
+#   benchmarkSpecList.Data  science.CanonicalBenchmarkSpec (list element)
 #   programIn.AcceptancePolicy  science.AcceptancePolicy
 #   programList.Data  science.Program (list element)
+#   protocolSpecList.Data  science.CanonicalProtocolSpec (list element)
 #   studyIn.ExpectedRuns  science.PlannedRun (list element)
 #   studyList.Data  science.Study (list element)

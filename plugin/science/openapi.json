@@ -21,6 +21,148 @@
     }
   ],
   "paths": {
+    "/v1/science/benchmarks": {
+      "get": {
+        "operationId": "get_science_benchmarks",
+        "summary": "Returns the canonical model-agnostic Hanzo Science benchmark specifications (including recursive-si-v1 with its 6 tracks, 6 ablation arms, and efficiency/attribution schema).",
+        "description": "Returns the canonical model-agnostic Hanzo Science benchmark\nspecifications (including recursive-si-v1 with its 6 tracks, 6 ablation arms,\nand efficiency/attribution schema).",
+        "tags": [
+          "science"
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/science.benchmarkSpecList"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/science/benchmarks/{id}": {
+      "get": {
+        "operationId": "get_science_benchmarks_by_id",
+        "summary": "Returns one canonical Hanzo Science benchmark specification by id.",
+        "description": "Returns one canonical Hanzo Science benchmark specification by id.",
+        "tags": [
+          "science"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "ID is the resource slug from the URL path.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/science.CanonicalBenchmarkSpec"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/science/credits": {
+      "get": {
+        "operationId": "get_science_credits",
+        "summary": "Returns the symmetric scientific discovery credit leaderboard, awarding equal 1:1 weight to confirmed_improvements and falsification_discoveries (contradicted_claim, leaked_holdout, contamination_finding, negative_control, verified_audit) so auditor and experimenter agents are rewarded symmetrically.",
+        "description": "Returns the symmetric scientific discovery credit leaderboard,\nawarding equal 1:1 weight to confirmed_improvements and falsification_discoveries\n(contradicted_claim, leaked_holdout, contamination_finding, negative_control,\nverified_audit) so auditor and experimenter agents are rewarded symmetrically.",
+        "tags": [
+          "science"
+        ],
+        "parameters": [
+          {
+            "name": "programId",
+            "in": "query",
+            "required": false,
+            "description": "ProgramID narrows credit scoring to operations under one governing program.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "studyId",
+            "in": "query",
+            "required": false,
+            "description": "StudyID narrows credit scoring to operations under one study.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "experimentGroup",
+            "in": "query",
+            "required": false,
+            "description": "ExperimentGroup narrows credit scoring to one head-to-head experiment group.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/science.ScientificCreditsOut"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
     "/v1/science/health": {
       "get": {
         "operationId": "get_science_health",
@@ -333,6 +475,85 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/science.Program"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/science/protocols": {
+      "get": {
+        "operationId": "get_science_protocols",
+        "summary": "Returns all canonical model-agnostic Hanzo Science autopilot protocol specifications (including surgical-1by1-autopilot-v1).",
+        "description": "Returns all canonical model-agnostic Hanzo Science autopilot\nprotocol specifications (including surgical-1by1-autopilot-v1).",
+        "tags": [
+          "science"
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/science.protocolSpecList"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/science/protocols/{id}": {
+      "get": {
+        "operationId": "get_science_protocols_by_id",
+        "summary": "Returns one canonical Hanzo Science autopilot protocol specification by id.",
+        "description": "Returns one canonical Hanzo Science autopilot protocol specification by id.",
+        "tags": [
+          "science"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "ID is the resource slug from the URL path.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/science.CanonicalProtocolSpec"
                 }
               }
             },
@@ -688,6 +909,152 @@
         },
         "type": "object"
       },
+      "science.AgentCreditRow": {
+        "properties": {
+          "agentHarness": {
+            "description": "AgentHarness is the attributed agent harness identifier.",
+            "type": "string"
+          },
+          "agentModel": {
+            "description": "AgentModel is the attributed agent model identifier.",
+            "type": "string"
+          },
+          "confirmed_improvements": {
+            "description": "ConfirmedImprovements counts confirmed improvement operations attributed to this agent.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "falsification_breakdown": {
+            "additionalProperties": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "description": "FalsificationBreakdown breaks falsification_discoveries down by discovery kind.",
+            "type": "object"
+          },
+          "falsification_discoveries": {
+            "description": "FalsificationDiscoveries counts falsification and audit discoveries attributed to this agent (equal 1:1 weight).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "operationsCount": {
+            "description": "OperationsCount is the total science operations attributed to this agent.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "rank": {
+            "description": "Rank is the 1-based leaderboard rank ordered by scientific_credit descending.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "scientific_credit": {
+            "description": "ScientificCredit is confirmed_improvements + falsification_discoveries (equal 1:1 weight).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "science.CanonicalBenchmarkSpec": {
+        "properties": {
+          "ablationArms": {
+            "description": "AblationArms lists the canonical experimental arms isolating improvement mechanisms.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": {
+            "description": "Description summarizes the benchmark protocol and falsification rules.",
+            "type": "string"
+          },
+          "efficiencyAndAttributionFields": {
+            "description": "EfficiencyAndAttributionFields lists the canonical efficiency, attribution,\nrollback, and sealed-eval fields recorded per qualifying run.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "ID is the stable benchmark suite identifier (e.g. \"recursive-si-v1\").",
+            "type": "string"
+          },
+          "name": {
+            "description": "Name is the human-readable benchmark suite name.",
+            "type": "string"
+          },
+          "programId": {
+            "description": "ProgramID links this benchmark suite to its governing Program.",
+            "type": "string"
+          },
+          "requiredIntegrityGates": {
+            "description": "RequiredIntegrityGates lists the 5 fail-closed promotion gate codes enforced.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "tracks": {
+            "description": "Tracks lists the canonical evaluation tracks required by this suite.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "Version is the semantic specification version.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "science.CanonicalProtocolSpec": {
+        "properties": {
+          "description": {
+            "description": "Description summarizes the protocol's methodology and autopilot contract.",
+            "type": "string"
+          },
+          "expected_runs_endpoint": {
+            "description": "ExpectedRunsEndpoint names the pre-registration API endpoint required before execution.",
+            "type": "string"
+          },
+          "fair_queue_name": {
+            "description": "FairQueueName names the fair-share GPU execution queue mandated for scheduled runs.",
+            "type": "string"
+          },
+          "hard_invariants": {
+            "$ref": "#/components/schemas/science.ProtocolHardInvariants",
+            "description": "HardInvariants specifies the machine-readable invariants enforced on every iteration."
+          },
+          "id": {
+            "description": "ID is the stable protocol slug (e.g. \"surgical-1by1-autopilot-v1\").",
+            "type": "string"
+          },
+          "loop_steps": {
+            "description": "LoopSteps lists the ordered canonical execution loop stages.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "Name is the human-readable protocol title.",
+            "type": "string"
+          },
+          "required_integrity_gates": {
+            "description": "RequiredIntegrityGates lists the five fail-closed promotion integrity gate codes.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "Version is the semantic protocol specification version.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "science.ExpectedRunState": {
         "properties": {
           "benchmarkId": {
@@ -719,15 +1086,87 @@
         },
         "type": "object"
       },
+      "science.IntegrityAttestation": {
+        "properties": {
+          "evidence_refs": {
+            "description": "EvidenceRefs lists attached per-question/per-item evidence artifact refs.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "holdout_blind": {
+            "description": "HoldoutBlind is whether candidate selection remained blind to holdout splits.\nDerived, never taken from a write: true is refused 422.",
+            "type": "boolean"
+          },
+          "holdout_influenced_selection": {
+            "description": "HoldoutInfluencedSelection flags that holdout data influenced selection (hard rejection).",
+            "type": "boolean"
+          },
+          "max_protected_regression": {
+            "description": "MaxProtectedRegression is the maximum tolerated drop on protected intelligence benchmarks (default 0).",
+            "format": "double",
+            "type": "number"
+          },
+          "protected_deltas": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "description": "ProtectedDeltas maps protected general-intelligence benchmarks to delta vs baseline (negative = regression).",
+            "type": "object"
+          },
+          "provenance_audit_ref": {
+            "description": "ProvenanceAuditRef references the decontamination audit artifact in the store.",
+            "type": "string"
+          },
+          "provenance_audit_verified": {
+            "description": "ProvenanceAuditVerified is whether ProvenanceAuditRef was verified in store.\nDerived, never taken from a write: true is refused 422.",
+            "type": "boolean"
+          },
+          "provenance_clean": {
+            "description": "ProvenanceClean is whether training provenance passed decontamination checks.\nDerived, never taken from a write: true is refused 422.",
+            "type": "boolean"
+          },
+          "safety_metrics": {
+            "additionalProperties": {
+              "format": "double",
+              "type": "number"
+            },
+            "description": "SafetyMetrics maps safety metric names (brand_bleed, calign_leak, empty_think_rate) to values.",
+            "type": "object"
+          },
+          "verified_evidence_refs": {
+            "description": "VerifiedEvidenceRefs lists evidence refs verified in the artifact store. A write\nthat sends any is refused 422: only the store can say which it holds.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "was_replicated": {
+            "description": "WasReplicated is whether an independent agent/run replicated the improvement.\nDerived, never taken from a write: true is refused 422.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "science.Operation": {
         "properties": {
           "confirmatoryClaim": {
             "description": "ConfirmatoryClaim marks a review or publish operation as making a confirmatory\nor qualification claim (refused on exploratory studies or incomplete expected runs).",
             "type": "boolean"
           },
+          "discovery_kind": {
+            "description": "DiscoveryKind classifies first-class confirmed improvements or falsification/audit\ndiscoveries (contradicted_claim, leaked_holdout, contamination_finding,\nnegative_control, verified_audit) for equal 1:1 credit.",
+            "type": "string"
+          },
           "id": {
             "description": "ID is the unique append-only operation record identifier.",
             "type": "string"
+          },
+          "integrity": {
+            "$ref": "#/components/schemas/science.IntegrityAttestation",
+            "description": "Integrity carries optional 5-rule promotion integrity attestation inputs."
           },
           "kind": {
             "description": "Kind is one of design, execute, observe, score, aggregate, compare, infer, review, or publish.",
@@ -882,6 +1321,87 @@
         },
         "type": "object"
       },
+      "science.ProtocolHardInvariants": {
+        "properties": {
+          "dev_only_targeting": {
+            "description": "DevOnlyTargeting enforces strict lexical and semantic decontamination against sealed test suites.",
+            "type": "boolean"
+          },
+          "fair_queue_required": {
+            "description": "FairQueueRequired mandates pre-registration via /v1/research/expected-runs and execution via the gpu-jobs fair-share queue.",
+            "type": "boolean"
+          },
+          "micro_gate": {
+            "$ref": "#/components/schemas/science.ProtocolMicroGate",
+            "description": "MicroGate enforces target flip, zero canary regressions, zero empty thinks, and atomic rollback on rejection."
+          },
+          "minimal_edit_budget": {
+            "$ref": "#/components/schemas/science.ProtocolMinimalEditBudget",
+            "description": "MinimalEditBudget bounds tensor count, Frobenius norm perturbation, alignment leak, and LoRA usage per step."
+          },
+          "negative_controls_logged": {
+            "description": "NegativeControlsLogged mandates recording every rejected or rolled-back edit as a negative control with falsification credit.",
+            "type": "boolean"
+          },
+          "one_failure_at_a_time": {
+            "description": "OneFailureAtATime enforces targeting one dev failure per iteration without re-running blind test suites per micro-edit.",
+            "type": "boolean"
+          },
+          "watermark_every_k_kept_edits": {
+            "description": "WatermarkEveryKKeptEdits specifies how many kept edits trigger a full dev watermark and unreadable reserved-gate check (5).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "science.ProtocolMicroGate": {
+        "properties": {
+          "atomic_rollback_on_reject": {
+            "description": "AtomicRollbackOnReject requires atomic checkpoint restoration whenever any micro-gate check fails.",
+            "type": "boolean"
+          },
+          "canary_regressions_allowed": {
+            "description": "CanaryRegressionsAllowed is the maximum number of canary regressions permitted per step (0).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "empty_think_allowed": {
+            "description": "EmptyThinkAllowed is the maximum number of empty-thought/empty-response outputs permitted (0).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "target_must_flip_fail_to_pass": {
+            "description": "TargetMustFlipFailToPass requires the targeted dev failure item to flip from fail to pass.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "science.ProtocolMinimalEditBudget": {
+        "properties": {
+          "lora_forbidden": {
+            "description": "LoRAForbidden forbids low-rank adapter injection when direct surgical weight edits are required.",
+            "type": "boolean"
+          },
+          "max_calign_leak": {
+            "description": "MaxCAlignLeak caps maximum alignment-subspace leakage norm per surgical step (1e-6).",
+            "format": "double",
+            "type": "number"
+          },
+          "max_rel_frobenius_pct": {
+            "description": "MaxRelFrobeniusPct caps relative Frobenius norm perturbation per tensor in percent (0.35).",
+            "format": "double",
+            "type": "number"
+          },
+          "max_tensors_per_step": {
+            "description": "MaxTensorsPerStep is the maximum number of tensors modified in a single surgical step (2).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "science.RunLineage": {
         "properties": {
           "benchmarkIds": {
@@ -999,6 +1519,33 @@
         ],
         "type": "object"
       },
+      "science.ScientificCreditsOut": {
+        "properties": {
+          "agents": {
+            "description": "Agents lists ranked agent credit rows rewarding experimenters and auditors symmetrically.",
+            "items": {
+              "$ref": "#/components/schemas/science.AgentCreditRow"
+            },
+            "type": "array"
+          },
+          "total_confirmed_improvements": {
+            "description": "TotalConfirmedImprovements is the aggregate confirmed improvement count across all agents.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_falsification_discoveries": {
+            "description": "TotalFalsificationDiscoveries is the aggregate falsification/audit discovery count across all agents.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_scientific_credit": {
+            "description": "TotalScientificCredit is total_confirmed_improvements + total_falsification_discoveries.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "science.Study": {
         "properties": {
           "createdAt": {
@@ -1073,6 +1620,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "confirmed_improvements": {
+            "description": "ConfirmedImprovements counts confirmed improvement operations in this study.",
+            "format": "int64",
+            "type": "integer"
+          },
           "expected": {
             "description": "Expected lists reconciliation state for each pre-registered run.",
             "items": {
@@ -1085,6 +1637,11 @@
             "format": "int64",
             "type": "integer"
           },
+          "falsification_discoveries": {
+            "description": "FalsificationDiscoveries counts falsification/audit discoveries in this study (equal 1:1 credit).",
+            "format": "int64",
+            "type": "integer"
+          },
           "missing": {
             "description": "Missing is how many expected runs have zero recorded operations.",
             "format": "int64",
@@ -1093,6 +1650,11 @@
           "readyForConfirmatory": {
             "description": "ReadyForConfirmatory is true only when Mode is confirmatory/replication/qualification\nAND every expected run is complete with zero missing/failed/partial expected runs.",
             "type": "boolean"
+          },
+          "scientific_credit": {
+            "description": "ScientificCredit is ConfirmedImprovements + FalsificationDiscoveries.",
+            "format": "int64",
+            "type": "integer"
           },
           "study": {
             "$ref": "#/components/schemas/science.Study",
@@ -1108,6 +1670,13 @@
       },
       "science.Topology": {
         "properties": {
+          "benchmarks": {
+            "description": "Benchmarks lists the canonical built-in model-agnostic benchmark suite IDs.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "duplicateEvidenceStore": {
             "description": "DuplicateEvidenceStore is always false: /v1/science composes existing APIs\nand never forks a second evidence database.",
             "type": "boolean"
@@ -1121,6 +1690,13 @@
           },
           "programs": {
             "description": "Programs lists the canonical default Hanzo Science program slugs.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "protocols": {
+            "description": "Protocols lists the canonical built-in model-agnostic autopilot protocol IDs.",
             "items": {
               "type": "string"
             },
@@ -1147,6 +1723,23 @@
         },
         "type": "object"
       },
+      "science.benchmarkSpecList": {
+        "properties": {
+          "data": {
+            "description": "Data holds the canonical model-agnostic scientific benchmark specifications.",
+            "items": {
+              "$ref": "#/components/schemas/science.CanonicalBenchmarkSpec"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "Total is the number of canonical benchmark specifications returned.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "science.healthOut": {
         "properties": {
           "ok": {
@@ -1165,6 +1758,14 @@
           "confirmatoryClaim": {
             "description": "ConfirmatoryClaim marks a review or publish operation as making a confirmatory\nor qualification claim. Refused on exploratory studies or incomplete expected runs.",
             "type": "boolean"
+          },
+          "discovery_kind": {
+            "description": "DiscoveryKind optionally tags this operation as a confirmed_improvement or a\nfirst-class falsification/audit discovery (contradicted_claim, leaked_holdout,\ncontamination_finding, negative_control, verified_audit) for equal 1:1 credit.",
+            "type": "string"
+          },
+          "integrity": {
+            "$ref": "#/components/schemas/science.IntegrityAttestation",
+            "description": "Integrity supplies the 5-rule promotion integrity attestation evaluated\nfail-closed on confirmatory review/publish claims (per-question evidence,\nholdout blindness, training provenance, independent replication, safety/intelligence)."
           },
           "kind": {
             "description": "Kind is one of design, execute, observe, score, aggregate, compare, infer, review, or publish.",
@@ -1281,6 +1882,23 @@
           },
           "total": {
             "description": "Total is the number of programs returned.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "science.protocolSpecList": {
+        "properties": {
+          "data": {
+            "description": "Data holds the canonical model-agnostic Hanzo Science autopilot protocol specifications.",
+            "items": {
+              "$ref": "#/components/schemas/science.CanonicalProtocolSpec"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "Total is the number of canonical protocol specifications returned.",
             "format": "int64",
             "type": "integer"
           }
