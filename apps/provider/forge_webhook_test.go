@@ -162,7 +162,8 @@ func TestForgeWebhookIgnoresPodlessHostLabels(t *testing.T) {
 }
 
 // A push to an estate account reaches git for the org that account maps to, as a
-// push to a forge-table namespace does, so the sync mirroring it out runs at once.
+// push to a forge-table namespace does, and reaches the sync engine, so the sync
+// mirroring it out runs at once.
 func TestAForgePushInAnEstateAccountTellsGit(t *testing.T) {
 	dir, err := os.MkdirTemp("", "fgit") // a unix socket path is capped near 104 bytes
 	if err != nil {
@@ -194,6 +195,7 @@ func TestAForgePushInAnEstateAccountTellsGit(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = stop() })
 
+	engine := useSyncEngine(t)
 	const owner = "hanzo-ml"
 	if _, err := forge.Org(owner); err == nil {
 		t.Fatalf("%s is in the forge table: pick an estate-only account", owner)
@@ -216,6 +218,10 @@ func TestAForgePushInAnEstateAccountTellsGit(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("push: got %d, want 200", resp.StatusCode)
+	}
+	syncWG.Wait()
+	if len(engine.events) != 1 || engine.events[0].Org != want || engine.events[0].Ref != "refs/heads/main" {
+		t.Fatalf("the sync engine was sent %+v, want one push for %s", engine.events, want)
 	}
 	mu.Lock()
 	defer mu.Unlock()

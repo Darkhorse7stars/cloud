@@ -293,7 +293,7 @@ func forgePush(s *cloud.Service[state], c *zip.Ctx, body []byte) error {
 		Locator: ev.Repository.CloneURL, Repo: ev.Repository.Name,
 		Ref: ev.Ref, Before: ev.Before, After: ev.After, Actor: actor,
 	}
-	gateRun(s, owner, "sending a push on to its synced upstream", func(ctx context.Context) error {
+	syncRun(s, owner, "sending a push on to its synced upstream", func(ctx context.Context) error {
 		_, err := cloud.Sync(ctx, pushed)
 		if errors.Is(err, cloud.ErrSyncUnavailable) || errors.Is(err, cloud.ErrNoPeer) {
 			return nil
