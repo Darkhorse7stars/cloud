@@ -93,8 +93,8 @@ func emit(t *testing.T, endpoint, id, org, token string) {
 	_ = tp.Shutdown(context.Background())
 }
 
-// iam stands in for the validator: tokens it knows are IAM applications' tokens.
-func iam(token string) (string, error) {
+// knownTokens stands in for the validator: tokens it knows are IAM applications' tokens.
+func knownTokens(token string) (string, error) {
 	switch token {
 	case "agent-token":
 		return "hanzo", nil
@@ -123,7 +123,7 @@ func (r *rig) wait(t *testing.T, n int) [][]any {
 func attrsOf(row []any) map[string]string { return row[len(row)-1].(map[string]string) }
 
 func TestSenders(t *testing.T) {
-	r := newRig(t, admitHost(luxlog.NewNoOpLogger()), iam)
+	r := newRig(t, admitHost(luxlog.NewNoOpLogger()), knownTokens)
 	before := unproven.Load()
 
 	// A process on the pod's socket stamps the org it holds; it is kept, and marked.
@@ -159,7 +159,7 @@ func TestSenders(t *testing.T) {
 
 // A connection the admit function refuses never reaches a receiver.
 func TestAnUnknownSocketPeerIsRefused(t *testing.T) {
-	r := newRig(t, func(net.Conn) bool { return false }, iam)
+	r := newRig(t, func(net.Conn) bool { return false }, knownTokens)
 	emit(t, r.hostPath, "stranger", "acme", "")
 	time.Sleep(300 * time.Millisecond)
 	if rows := r.wait(t, 0); len(rows) != 0 {
