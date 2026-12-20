@@ -11,7 +11,7 @@ func init() {
 		Description: "Returns live on-chain Zoo/Hanzo L1 and Quasar consensus state (15s TTL\ncached, graceful degradation on timeout), PoAI anchor receipts, and ZIP links.",
 	})
 	zip.Describe("hanzo.ai/cloud/apps/zoo GET /v1/zoo/commons", zip.Doc{
-		Description: "Returns the unified zoo.network Open Network Social Commons feed\nacross all shareable AI artifact kinds (weight, hmem, agent, dataset, policy,\nsystem, study).",
+		Description: "Returns the unified zoo.network Open Network Social Commons feed\nacross all shareable AI artifact kinds (weight, mem, agent, dataset, policy,\nsystem, study). Accepts ?kind=hmem as a backwards-compatible alias for mem.",
 	})
 	zip.Describe("hanzo.ai/cloud/apps/zoo GET /v1/zoo/commons/:id", zip.Doc{
 		Description: "Returns one Open Network Social Commons artifact by ID.",

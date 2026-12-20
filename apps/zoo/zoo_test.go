@@ -636,7 +636,7 @@ func TestRunsPaginationAndCommonsEndpoints(t *testing.T) {
 	if commonsOut.Total == 0 {
 		t.Fatalf("expected commons artifacts > 0")
 	}
-	for _, wantKind := range []string{ArtifactKindWeight, ArtifactKindHMEM, ArtifactKindAgent, ArtifactKindDataset, ArtifactKindStudy} {
+	for _, wantKind := range []string{ArtifactKindWeight, ArtifactKindMem, ArtifactKindAgent, ArtifactKindDataset, ArtifactKindStudy} {
 		if commonsOut.ByKind[wantKind] == 0 {
 			t.Errorf("expected at least 1 commons artifact of kind %q, got %+v", wantKind, commonsOut.ByKind)
 		}
@@ -657,10 +657,21 @@ func TestRunsPaginationAndCommonsEndpoints(t *testing.T) {
 		t.Fatalf("GET /v1/zoo/commons/%s status = %d: %s", firstID, st, rawItem)
 	}
 
-	// Single memory bank lookup
-	st, rawMBItem := doGET(t, app, "/v1/zoo/memory-banks/hmem-commons-episodic-v2")
+	// Single memory bank lookup (canonical mem-commons-episodic-v2 + backwards-compat alias)
+	st, rawMBItem := doGET(t, app, "/v1/zoo/memory-banks/mem-commons-episodic-v2")
 	if st != http.StatusOK {
-		t.Fatalf("GET /v1/zoo/memory-banks/hmem-commons-episodic-v2 status = %d: %s", st, rawMBItem)
+		t.Fatalf("GET /v1/zoo/memory-banks/mem-commons-episodic-v2 status = %d: %s", st, rawMBItem)
+	}
+	var mbItem MemoryBank
+	if err := json.Unmarshal(rawMBItem, &mbItem); err != nil {
+		t.Fatalf("unmarshal mem-commons-episodic-v2: %v", err)
+	}
+	if mbItem.Kind != MemoryKindMemEpisodic || mbItem.SchemaVersion != "mem.v2" {
+		t.Fatalf("unexpected mem bank contract: kind=%q schema=%q", mbItem.Kind, mbItem.SchemaVersion)
+	}
+	st, _ = doGET(t, app, "/v1/zoo/memory-banks/hmem-commons-episodic-v2")
+	if st != http.StatusOK {
+		t.Fatalf("GET /v1/zoo/memory-banks/hmem-commons-episodic-v2 compat alias status = %d, want 200", st)
 	}
 
 	// Federated honest spec_and_reference when no federated rounds recorded
@@ -843,19 +854,39 @@ func TestFederatedLiveRoundsDatasetsAndFilters(t *testing.T) {
 		}
 	}
 
-	// Commons kind filter
-	st, rawHmem := doGET(t, app, "/v1/zoo/commons?kind=hmem&compatible_model=zen7-pro")
-	if st != http.StatusOK {
-		t.Fatalf("commons kind=hmem status = %d", st)
+	// Commons kind filter: both canonical ?kind=mem and backwards-compat alias ?kind=hmem
+	for _, qKind := range []string{"mem", "hmem"} {
+		st, rawMem := doGET(t, app, "/v1/zoo/commons?kind="+qKind+"&compatible_model=zen7-pro")
+		if st != http.StatusOK {
+			t.Fatalf("commons kind=%s status = %d", qKind, st)
+		}
+		var memOut CommonsOut
+		_ = json.Unmarshal(rawMem, &memOut)
+		if memOut.Total == 0 {
+			t.Fatalf("expected >=1 mem commons artifact for kind=%s compatible with zen7-pro", qKind)
+		}
+		for _, a := range memOut.Data {
+			if a.Kind != ArtifactKindMem {
+				t.Errorf("kind=%s returned %q, want %q", qKind, a.Kind, ArtifactKindMem)
+			}
+		}
 	}
-	var hmemOut CommonsOut
-	_ = json.Unmarshal(rawHmem, &hmemOut)
-	if hmemOut.Total == 0 {
-		t.Fatalf("expected >=1 hmem commons artifact compatible with zen7-pro")
-	}
-	for _, a := range hmemOut.Data {
-		if a.Kind != ArtifactKindHMEM {
-			t.Errorf("expected kind=hmem, got %q", a.Kind)
+
+	// Memory banks kind filter: both mem_episodic and backwards-compat hmem_episodic
+	for _, qKind := range []string{"mem_episodic", "hmem_episodic"} {
+		st, rawMB := doGET(t, app, "/v1/zoo/memory-banks?kind="+qKind)
+		if st != http.StatusOK {
+			t.Fatalf("memory-banks kind=%s status = %d", qKind, st)
+		}
+		var mbOut MemoryBanksOut
+		_ = json.Unmarshal(rawMB, &mbOut)
+		if mbOut.Total == 0 {
+			t.Fatalf("expected >=1 memory bank for kind=%s", qKind)
+		}
+		for _, b := range mbOut.Data {
+			if b.Kind != MemoryKindMemEpisodic {
+				t.Errorf("memory-banks kind=%s returned %q, want %q", qKind, b.Kind, MemoryKindMemEpisodic)
+			}
 		}
 	}
 

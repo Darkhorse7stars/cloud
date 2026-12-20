@@ -6,15 +6,17 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	luxlog "lux.network/log"
 
-	"github.com/hanzoai/kafka/protocol"
-	"github.com/hanzoai/kafka/types"
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/bus"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/readiness"
+	cloudzt "hanzo.ai/cloud/sdk/zt"
+	"hanzo.ai/kafka/protocol"
+	"hanzo.ai/kafka/types"
 )
 
 // Mount order is the row position in manifest/apps.go: this must stay AFTER
@@ -45,9 +47,16 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		return fmt.Errorf("kafka.Use:  CLOUD_KAFKA_RETENTION_BYTES: %w", err)
 	}
 
+	rawURL := bus.URL()
+	credFile := env.Or("CLOUD_KAFKA_PUBSUB_CREDS", "")
+	dialURL, natsOpts, err := preparePubSubDial(rawURL, credFile)
+	if err != nil {
+		return fmt.Errorf("kafka.Use:  %w", err)
+	}
+
 	cfg := &types.Configuration{
-		PubSubUrl:         bus.URL(),
-		PubSubCredFile:    env.Or("CLOUD_KAFKA_PUBSUB_CREDS", ""),
+		PubSubUrl:         dialURL,
+		PubSubCredFile:    credFile,
 		BrokerHost:        env.Or("CLOUD_KAFKA_HOST", "cloud"),
 		BrokerPort:        port,
 		AdminPort:         adminPort,
@@ -61,7 +70,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	b := protocol.NewBroker(cfg)
 	// Fail closed on the bus BEFORE the listener exists, so a start that cannot
 	// reach it never accepts a client it cannot serve.
-	if err := b.Connect(); err != nil {
+	if err := b.Connect(natsOpts...); err != nil {
 		b.Shutdown()
 		return fmt.Errorf("kafka.Use:  connect to the bus (fail-closed): %w", err)
 	}
@@ -84,8 +93,30 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		}
 	}()
 
-	log.Info("kafka adaptor serving", "listen", where, "advertise", fmt.Sprintf("%s:%d", cfg.BrokerHost, cfg.BrokerPort), "pubsub_url", cfg.PubSubUrl)
+	log.Info("kafka adaptor serving", "listen", where, "advertise", fmt.Sprintf("%s:%d", cfg.BrokerHost, cfg.BrokerPort), "pubsub_url", bus.Display())
 	return nil
+}
+
+// preparePubSubDial builds the canonical NATS dial URL and options using
+// bus.TLSConfig and cloudzt.PreparePubSubURL so *.zt and zt://pubsub addresses
+// dial the hanzozt fabric directly with zero CoreDNS lookup.
+func preparePubSubDial(rawURL, credFile string) (string, []nats.Option, error) {
+	opts := []nats.Option{nats.Name("cloud-kafka")}
+	if credFile != "" {
+		opts = append(opts, nats.UserCredentials(credFile))
+	}
+	tlsCfg, err := bus.TLSConfig(rawURL)
+	if err != nil {
+		return "", nil, fmt.Errorf("pq-tls %s (fail-closed): %w", bus.Display(), err)
+	}
+	dialURL, ztDialer := cloudzt.PreparePubSubURL(rawURL, tlsCfg)
+	if tlsCfg != nil {
+		opts = append(opts, nats.Secure(tlsCfg))
+	}
+	if ztDialer != nil {
+		opts = append(opts, nats.SetCustomDialer(ztDialer))
+	}
+	return dialURL, opts, nil
 }
 
 // Shutdown stops the embedded broker on graceful cloud shutdown. Idempotent.

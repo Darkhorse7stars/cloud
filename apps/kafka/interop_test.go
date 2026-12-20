@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanzoai/kafka/protocol"
-	"github.com/hanzoai/kafka/types"
+	"hanzo.ai/kafka/protocol"
+	"hanzo.ai/kafka/types"
 	natsio "github.com/nats-io/nats.go"
 	psembed "hanzo.ai/pubsub/embed"
 )

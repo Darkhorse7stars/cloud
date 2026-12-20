@@ -126,7 +126,7 @@ func radarAxisForBenchmark(benchmark, category, metric string) string {
 		return "coding"
 	case containsAny(text, "safety", "truthfulqa", "harmbench", "strongreject", "redteam", "refusal", "calibration", "toxicity"):
 		return "safety"
-	case containsAny(text, "ttt", "continual", "locomo", "longmemeval", "hmem", "mab", "memory", "satori", "neural_edit", "neural-edit", "adaptation"):
+	case containsAny(text, "ttt", "continual", "locomo", "longmemeval", "hmem", ".mem", "mab", "memory", "satori", "neural_edit", "neural-edit", "adaptation"):
 		return "continual_learning"
 	case containsAny(text, "efficiency", "score_per_dollar", "kv_compression", "compression_ratio"):
 		return "efficiency"
@@ -151,7 +151,7 @@ func classifyRunDomain(r researchRun) string {
 	switch {
 	case containsAny(text, "federated", "dso", "zip-0410", "zip-0423", "byzantine"):
 		return "federated"
-	case containsAny(text, "hmem", "locomo", "longmemeval", "memory", "neural-edit", "neural_edit"):
+	case containsAny(text, "hmem", ".mem", "locomo", "longmemeval", "memory", "neural-edit", "neural_edit"):
 		return "memory"
 	case containsAny(text, "evolve", "evolution", "pareto", "mutation", "candidate"):
 		return "evolution"
@@ -656,7 +656,7 @@ func classifyDatasetDomain(text string) string {
 		return "math"
 	case containsAny(low, "gpqa", "hle", "science", "scibench", "mmlu"):
 		return "science"
-	case containsAny(low, "locomo", "longmemeval", "hmem", "mab", "memory", "ttt", "satori", "neural"):
+	case containsAny(low, "locomo", "longmemeval", "hmem", ".mem", "mab", "memory", "ttt", "satori", "neural"):
 		return "memory"
 	case containsAny(low, "safety", "truthful", "harm", "redteam"):
 		return "safety"
@@ -787,11 +787,11 @@ func buildSatoriMilestones(research ResearchData) []SatoriMilestone {
 		},
 		{
 			ID:           "M1",
-			Title:        "Cross-Model Latent Frame & HMEM v2 Portability",
+			Title:        "Cross-Model Latent Frame & Mem (.mem) Portability",
 			Status:       "in_progress",
 			EvidenceRuns: 0,
 			StudyIDs:     []string{},
-			Summary:      "Schema & cross-model episodic memory bank specification (hmem.v2 / hanzo.satori.latent_frame.v1).",
+			Summary:      "Schema & cross-model episodic memory bank specification (mem.v2 / .mem / hanzo.satori.latent_frame.v1).",
 		},
 		{
 			ID:           "M2",
@@ -965,7 +965,7 @@ func memoryKindForText(text string) string {
 	case containsAny(low, "swe-smith", "swe_smith", "trace", "verified-trace", "trajectory"):
 		return MemoryKindVerifiedTraces
 	default:
-		return MemoryKindHMEMEpisodic
+		return MemoryKindMemEpisodic
 	}
 }
 
@@ -976,12 +976,12 @@ func schemaVersionForMemoryKind(kind string) string {
 	case MemoryKindVerifiedTraces:
 		return "hanzo.verified_trace.v1"
 	default:
-		return "hmem.v2"
+		return "mem.v2"
 	}
 }
 
 // buildCommonsArtifacts derives ALL shareable AI artifacts across
-// weight | hmem | agent | dataset | policy | system | study strictly from live
+// weight | mem | agent | dataset | policy | system | study strictly from live
 // visible research studies/runs/models/artifacts plus canonical public commons
 // specifications (ZERO fabricated social counts or fake earnings).
 func buildCommonsArtifacts(research ResearchData, models []ZooModel, publicOnly bool) []CommonsArtifact {
@@ -1011,27 +1011,27 @@ func buildCommonsArtifacts(research ResearchData, models []ZooModel, publicOnly 
 		out = append(out, a)
 	}
 
-	// 1. Canonical open-commons HMEM & Satori memory bank foundations (public).
+	// 1. Canonical open-commons Mem (.mem) & Satori memory bank foundations (public).
 	add(CommonsArtifact{
-		ID:                 "hmem-commons-episodic-v2",
-		Kind:               ArtifactKindHMEM,
-		SubKind:            MemoryKindHMEMEpisodic,
-		Name:               "HMEM v2 Open Episodic Commons",
-		Description:        "Cross-model hierarchical episodic memory bank conforming to hmem.v2 for mountable long-horizon recall across Zen, Satori, Enso, and Zoo models.",
+		ID:                 "mem-commons-episodic-v2",
+		Kind:               ArtifactKindMem,
+		SubKind:            MemoryKindMemEpisodic,
+		Name:               "Mem v2 (.mem) Open Episodic Commons",
+		Description:        "Cross-model hierarchical episodic memory bank conforming to mem.v2 (.mem) for mountable long-horizon recall across Zen, Satori, Enso, and Zoo models.",
 		Creator:            "zoo-labs",
 		Scope:              ScopeZooNetwork,
 		CompatibleModels:   allCompat,
 		VerificationStatus: "verified",
-		SchemaVersion:      "hmem.v2",
+		SchemaVersion:      "mem.v2",
 		EntryCount:         0,
 		LinkedStudies:      []string{},
-		Tags:               []string{"hmem", "episodic", "cross-model", "zoo.network"},
+		Tags:               []string{"mem", ".mem", "episodic", "cross-model", "zoo.network"},
 		Monetization:       defaultMonetization("open_commons", nil),
 		PrivacyGuarantee:   PrivacyGuaranteeOptIn,
 	})
 	add(CommonsArtifact{
-		ID:                 "hmem-commons-verified-traces",
-		Kind:               ArtifactKindHMEM,
+		ID:                 "mem-commons-verified-traces",
+		Kind:               ArtifactKindMem,
 		SubKind:            MemoryKindVerifiedTraces,
 		Name:               "Verified Engineering & Science Trace Bank",
 		Description:        "Opt-in published verification traces and reproducible tool-use trajectories shareable across compatible coding and science models.",
@@ -1047,7 +1047,7 @@ func buildCommonsArtifacts(research ResearchData, models []ZooModel, publicOnly 
 		PrivacyGuarantee:   PrivacyGuaranteeOptIn,
 	})
 
-	// 2. Derive HMEM / Memory Banks & Study / Policy / System / Agent artifacts from live research runs & studies.
+	// 2. Derive Mem (.mem) / Memory Banks & Study / Policy / System / Agent artifacts from live research runs & studies.
 	studyMap := map[string]researchStudy{}
 	for _, s := range research.Studies {
 		studyMap[s.ID] = s
@@ -1102,8 +1102,8 @@ func buildCommonsArtifacts(research ResearchData, models []ZooModel, publicOnly 
 			linkedStudies = []string{r.Study}
 		}
 
-		// Memory bank / HMEM / Neural Edit / SWE-smith trace pool detection.
-		if containsAny(text, "hmem", "memory", "locomo", "longmemeval", "neural-edit", "neural_edit", "swe-smith", "swe_smith", "satori", "latent-ttt", "latent_ttt", "trace") {
+		// Memory bank / Mem (.mem) / Neural Edit / SWE-smith trace pool detection.
+		if containsAny(text, "hmem", ".mem", "memory", "locomo", "longmemeval", "neural-edit", "neural_edit", "swe-smith", "swe_smith", "satori", "latent-ttt", "latent_ttt", "trace") {
 			subKind := memoryKindForText(text)
 			compat := allCompat
 			if r.System != "" && !slices.Contains(compat, r.System) {
@@ -1118,7 +1118,7 @@ func buildCommonsArtifacts(research ResearchData, models []ZooModel, publicOnly 
 			}
 			add(CommonsArtifact{
 				ID:                 "mb-" + sanitizeSlug(r.ID),
-				Kind:               ArtifactKindHMEM,
+				Kind:               ArtifactKindMem,
 				SubKind:            subKind,
 				Name:               r.ID,
 				Description:        desc,
@@ -1131,7 +1131,7 @@ func buildCommonsArtifacts(research ResearchData, models []ZooModel, publicOnly 
 				SchemaVersion:      schemaVersionForMemoryKind(subKind),
 				EntryCount:         entries,
 				LinkedStudies:      linkedStudies,
-				Tags:               []string{"hmem", subKind, classifyRunDomain(r)},
+				Tags:               []string{"mem", ".mem", subKind, classifyRunDomain(r)},
 				Monetization:       defaultMonetization("poai_royalty", nil),
 				PrivacyGuarantee:   PrivacyGuaranteeOptIn,
 			})
@@ -1299,18 +1299,18 @@ func buildCommonsArtifacts(research ResearchData, models []ZooModel, publicOnly 
 	return out
 }
 
-// buildMemoryBanks projects kind=="hmem" artifacts from the unified commons
+// buildMemoryBanks projects kind=="mem" artifacts from the unified commons
 // into the typed MemoryBank contract (DRY — single derivation path).
 func buildMemoryBanks(research ResearchData, models []ZooModel, publicOnly bool) []MemoryBank {
 	commons := buildCommonsArtifacts(research, models, publicOnly)
 	banks := make([]MemoryBank, 0)
 	for _, a := range commons {
-		if a.Kind != ArtifactKindHMEM {
+		if a.Kind != ArtifactKindMem {
 			continue
 		}
 		mk := a.SubKind
 		if mk == "" {
-			mk = MemoryKindHMEMEpisodic
+			mk = MemoryKindMemEpisodic
 		}
 		sv := a.SchemaVersion
 		if sv == "" {

@@ -532,7 +532,7 @@ func (o ops) listMemoryBanks(ctx context.Context, in *MemoryBanksIn) (*MemoryBan
 	models := buildZooModels(o.loadCatalog(ctx), res, publicOnly)
 	all := buildMemoryBanks(res, models, publicOnly)
 
-	kindF := strings.ToLower(strings.TrimSpace(in.Kind))
+	kindF := normalizeMemoryKindFilter(in.Kind)
 	modelF := strings.ToLower(strings.TrimSpace(in.CompatibleModel))
 	q := strings.ToLower(strings.TrimSpace(in.Q))
 
@@ -575,7 +575,7 @@ func (o ops) getMemoryBank(ctx context.Context, in *MemoryBankIDIn) (*MemoryBank
 		return nil, err
 	}
 	models := buildZooModels(o.loadCatalog(ctx), res, publicOnly)
-	want := strings.TrimSpace(in.ID)
+	want := normalizeMemCommonsID(strings.TrimSpace(in.ID))
 	for _, b := range buildMemoryBanks(res, models, publicOnly) {
 		if b.ID == want || strings.EqualFold(b.ID, want) {
 			bc := b
@@ -586,8 +586,8 @@ func (o ops) getMemoryBank(ctx context.Context, in *MemoryBankIDIn) (*MemoryBank
 }
 
 // listCommons returns the unified zoo.network Open Network Social Commons feed
-// across all shareable AI artifact kinds (weight, hmem, agent, dataset, policy,
-// system, study).
+// across all shareable AI artifact kinds (weight, mem, agent, dataset, policy,
+// system, study). Accepts ?kind=hmem as a backwards-compatible alias for mem.
 func (o ops) listCommons(ctx context.Context, in *CommonsIn) (*CommonsOut, error) {
 	if in == nil {
 		in = &CommonsIn{}
@@ -605,14 +605,14 @@ func (o ops) listCommons(ctx context.Context, in *CommonsIn) (*CommonsOut, error
 	models := buildZooModels(o.loadCatalog(ctx), res, publicOnly)
 	all := buildCommonsArtifacts(res, models, publicOnly)
 
-	kindF := strings.ToLower(strings.TrimSpace(in.Kind))
+	kindF := normalizeCommonsKindFilter(in.Kind)
 	modelF := strings.ToLower(strings.TrimSpace(in.CompatibleModel))
 	q := strings.ToLower(strings.TrimSpace(in.Q))
 
 	filtered := make([]CommonsArtifact, 0, len(all))
 	byKind := map[string]int{
 		ArtifactKindWeight:  0,
-		ArtifactKindHMEM:    0,
+		ArtifactKindMem:     0,
 		ArtifactKindAgent:   0,
 		ArtifactKindDataset: 0,
 		ArtifactKindPolicy:  0,
@@ -659,7 +659,7 @@ func (o ops) getCommonsArtifact(ctx context.Context, in *CommonsIDIn) (*CommonsA
 		return nil, err
 	}
 	models := buildZooModels(o.loadCatalog(ctx), res, publicOnly)
-	want := strings.TrimSpace(in.ID)
+	want := normalizeMemCommonsID(strings.TrimSpace(in.ID))
 	for _, a := range buildCommonsArtifacts(res, models, publicOnly) {
 		if a.ID == want || strings.EqualFold(a.ID, want) {
 			ac := a
@@ -667,6 +667,29 @@ func (o ops) getCommonsArtifact(ctx context.Context, in *CommonsIDIn) (*CommonsA
 		}
 	}
 	return nil, zip.ErrNotFound("commons artifact not found")
+}
+
+func normalizeCommonsKindFilter(kind string) string {
+	k := strings.ToLower(strings.TrimSpace(kind))
+	if k == "hmem" || k == ".mem" {
+		return ArtifactKindMem
+	}
+	return k
+}
+
+func normalizeMemoryKindFilter(kind string) string {
+	k := strings.ToLower(strings.TrimSpace(kind))
+	if k == "hmem_episodic" {
+		return MemoryKindMemEpisodic
+	}
+	return k
+}
+
+func normalizeMemCommonsID(id string) string {
+	if strings.HasPrefix(strings.ToLower(id), "hmem-commons-") {
+		return "mem-commons-" + id[len("hmem-commons-"):]
+	}
+	return id
 }
 
 func containsModelFold(models []string, want string) bool {

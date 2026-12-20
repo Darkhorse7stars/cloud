@@ -1948,6 +1948,7 @@
    "get_research_compare",
    "get_research_correlate",
    "get_research_decisions",
+   "get_research_dispatch_by_id",
    "get_research_evaluations",
    "get_research_evidence",
    "get_research_evidence_by_id",
@@ -1960,6 +1961,7 @@
    "get_research_papers",
    "get_research_projects",
    "get_research_promotions",
+   "get_research_receipts",
    "get_research_regressions",
    "get_research_runs",
    "get_research_standard",
@@ -1981,6 +1983,9 @@
    "post_research_claims_by_id_retract",
    "post_research_commitments",
    "post_research_decisions",
+   "post_research_dispatch",
+   "post_research_dispatch_by_id_cancel",
+   "post_research_dispatch_by_id_resume",
    "post_research_evaluations",
    "post_research_evidence",
    "post_research_evidence_sysml",
@@ -1991,7 +1996,8 @@
    "post_research_papers",
    "post_research_regressions",
    "post_research_runs",
-   "post_research_studies"
+   "post_research_studies",
+   "post_research_verify-input"
   ]
  },
  "review": {
@@ -2072,10 +2078,15 @@
  },
  "science": {
   "ops": [
+   "get_science_benchmarks",
+   "get_science_benchmarks_by_id",
+   "get_science_credits",
    "get_science_health",
    "get_science_operations",
    "get_science_programs",
    "get_science_programs_by_id",
+   "get_science_protocols",
+   "get_science_protocols_by_id",
    "get_science_runs_by_run_id",
    "get_science_studies",
    "get_science_studies_by_id",

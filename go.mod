@@ -36,7 +36,6 @@ require (
 	github.com/hanzoai/flags/go v0.1.1
 	github.com/hanzoai/flow/core v0.1.0
 	github.com/hanzoai/go-openai v1.41.0
-	github.com/hanzoai/kafka v1.3.6
 	github.com/hanzoai/notify v1.7.3
 	github.com/hanzoai/personas v1.3.2
 	github.com/hanzoai/pubsub-go v1.53.0
@@ -86,9 +85,9 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 	hanzo.ai/account v0.3.4
 	hanzo.ai/agent v1.0.19
-	hanzo.ai/ai v1.833.397
+	hanzo.ai/ai v1.833.400
 	hanzo.ai/amqp v0.4.5
-	hanzo.ai/authz v1.10.51-0.20261220113807-0663c7c9426f
+	hanzo.ai/authz v1.10.59
 	hanzo.ai/base v1.5.114-0.20261220064010-c4ab521e3122
 	hanzo.ai/cek v0.2.13-0.20261220063739-d68ae1ff9ba9
 	hanzo.ai/ci v1.0.134-0.20261114032131-e71377ee80a3
@@ -100,6 +99,7 @@ require (
 	hanzo.ai/framework v0.1.15
 	hanzo.ai/ha v1.1.4
 	hanzo.ai/iam v1.34.227
+	hanzo.ai/kafka v1.3.8
 	hanzo.ai/kms v0.159.13
 	hanzo.ai/money v0.2.6
 	hanzo.ai/namespace v1.2.1

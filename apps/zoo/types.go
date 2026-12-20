@@ -14,7 +14,7 @@ const (
 // Canonical artifact kinds in the zoo.network Open Network Social Commons.
 const (
 	ArtifactKindWeight  = "weight"
-	ArtifactKindHMEM    = "hmem"
+	ArtifactKindMem     = "mem"
 	ArtifactKindAgent   = "agent"
 	ArtifactKindDataset = "dataset"
 	ArtifactKindPolicy  = "policy"
@@ -24,7 +24,7 @@ const (
 
 // Canonical MemoryBank kinds.
 const (
-	MemoryKindHMEMEpisodic    = "hmem_episodic"
+	MemoryKindMemEpisodic     = "mem_episodic"
 	MemoryKindSemanticSkills  = "semantic_skills"
 	MemoryKindNeuralEditDelta = "neural_edit_delta"
 	MemoryKindVerifiedTraces  = "verified_traces"
@@ -542,7 +542,7 @@ type MemoryBanksOut struct {
 }
 
 // CommonsArtifact represents any shareable AI artifact in the zoo.network Open
-// Network Social Commons (weights, hmem, agents, datasets, policies, systems, studies).
+// Network Social Commons (weights, mem / .mem, agents, datasets, policies, systems, studies).
 type CommonsArtifact struct {
 	ID                 string           `json:"id"`
 	Kind               string           `json:"kind"`

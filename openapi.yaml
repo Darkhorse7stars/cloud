@@ -208351,8 +208351,8 @@ paths:
     get:
       description: |-
         Returns the unified zoo.network Open Network Social Commons feed
-        across all shareable AI artifact kinds (weight, hmem, agent, dataset, policy,
-        system, study).
+        across all shareable AI artifact kinds (weight, mem, agent, dataset, policy,
+        system, study). Accepts ?kind=hmem as a backwards-compatible alias for mem.
       operationId: get_zoo_commons
       parameters:
       - in: query
@@ -208394,7 +208394,7 @@ paths:
                 $ref: '#/components/schemas/problem-details'
           description: refused
       summary: Returns the unified zoo.network Open Network Social Commons feed across
-        all shareable AI artifact kinds (weight, hmem, agent, dataset, policy, system,
+        all shareable AI artifact kinds (weight, mem, agent, dataset, policy, system,
         study).
       tags:
       - zoo
