@@ -12,20 +12,15 @@ package provider
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"hanzo.ai/cloud/sdk/env"
-	"hanzo.ai/iam/pkg/pkce"
 )
 
 const (
@@ -157,7 +152,8 @@ func init() {
 		Creds:          func() OAuthConfig { return OAuthConfig{} },
 		AuthorizeReady: func() bool { return true },
 		Authorize:      openrouterAuthorize,
-		Exchange:       openrouterExchange,
+		PKCE:           true,
+		ExchangeQuery:  openrouterExchange,
 		Verify: keyVerify(keySpec{
 			provider: openrouterProvider,
 			origin:   constOrigin("OPENROUTER_API_BASE", "https://openrouter.ai"),
@@ -457,11 +453,6 @@ func init() {
 
 // ── OpenRouter 1-click OAuth PKCE ──────────────────────────────────────────────
 
-var (
-	openrouterFallbackOnce   sync.Once
-	openrouterFallbackSecret []byte
-)
-
 func openrouterBase() string {
 	if v := envBase("OPENROUTER_API_BASE"); v != "" {
 		return v
@@ -469,50 +460,27 @@ func openrouterBase() string {
 	return "https://openrouter.ai"
 }
 
-// openrouterPKCEVerifier computes a 43-character RFC-7636 PKCE verifier bound
-// to this deployment's secret state key (or OPENROUTER_PKCE_SECRET when set).
-// Only its S256 challenge rides the public authorize URL; the verifier stays
-// server-side and is sent on the POST /api/v1/auth/keys exchange.
-func openrouterPKCEVerifier() string {
-	var seed []byte
-	switch {
-	case env.Or("OPENROUTER_PKCE_SECRET", "") != "":
-		seed = []byte(env.Or("OPENROUTER_PKCE_SECRET", ""))
-	case mounted != nil && len(mounted.State.stateKey) > 0:
-		seed = mounted.State.stateKey
-	default:
-		openrouterFallbackOnce.Do(func() {
-			b := make([]byte, 32)
-			_, _ = rand.Read(b)
-			openrouterFallbackSecret = b
-		})
-		seed = openrouterFallbackSecret
-	}
-	h := sha256.New()
-	_, _ = h.Write(seed)
-	_, _ = h.Write([]byte("|hanzo-openrouter-pkce-v1"))
-	return base64.RawURLEncoding.EncodeToString(h.Sum(nil))
-}
-
-// openrouterAuthorize builds OpenRouter's 1-click PKCE consent URL. OpenRouter
+// openrouterAuthorize builds OpenRouter's 1-click consent URL. OpenRouter
 // redirects back to callback_url with &code=<code>, so the signed CSRF state is
 // carried on callback_url and arrives back at /v1/provider/openrouter/callback.
+// The PKCE challenge of this sign-in is added by connect (Provider.PKCE).
 func openrouterAuthorize(_ OAuthConfig, redirectURI, state string) (string, error) {
 	cb := redirectURI + "?state=" + url.QueryEscape(state)
-	q := url.Values{
-		"callback_url":          {cb},
-		"code_challenge":        {pkce.Challenge(openrouterPKCEVerifier())},
-		"code_challenge_method": {"S256"},
-	}
+	q := url.Values{"callback_url": {cb}}
 	return openrouterBase() + "/auth?" + q.Encode(), nil
 }
 
 // openrouterExchange trades OpenRouter's PKCE authorization code for a scoped
-// user API key via POST /api/v1/auth/keys and seals it under api_key.
-func openrouterExchange(ctx context.Context, _ OAuthConfig, _, code string) (*ExchangeResult, error) {
+// user API key via POST /api/v1/auth/keys and seals it under api_key. The verifier
+// is this sign-in's own, taken from the flow's store row by the callback.
+func openrouterExchange(ctx context.Context, _ OAuthConfig, _, code string, query url.Values) (*ExchangeResult, error) {
+	verifier := query.Get("code_verifier")
+	if verifier == "" {
+		return nil, fmt.Errorf("openrouter oauth: no verifier for this sign-in")
+	}
 	payload, err := json.Marshal(map[string]string{
 		"code":                  code,
-		"code_verifier":         openrouterPKCEVerifier(),
+		"code_verifier":         verifier,
 		"code_challenge_method": "S256",
 	})
 	if err != nil {

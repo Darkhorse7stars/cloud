@@ -93,6 +93,9 @@ const subsystem = "integrations"
 //	                      and never read back, so the table holds its BLIND index (internal/org,
 //	                      field.go), a keyed hash that cannot be turned back into the nonce, and
 //	                      not the nonce itself: there is no secret here to keep in KMS.
+//	oauth_flows.verifier  the PKCE verifier of one sign-in, which only the callback of that
+//	                      sign-in may read back: sealed (internal/org, field.go) under the row's
+//	                      nonce index, org, person and provider, and taken once.
 //
 // Left plain: ids, the provider vocabulary, scopes, user_code (the short code shown to the
 // person who authorizes the device), timestamps and the return address.
@@ -329,6 +332,21 @@ CREATE TABLE IF NOT EXISTS oauth_nonces (
   back       TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS ix_nonces_created ON oauth_nonces(created_at);
+
+-- oauth_flows holds the PKCE verifier of one in-flight sign-in, for a provider whose
+-- consent leg takes a challenge. blind is the nonce's blind index, the same key the
+-- nonce is held under; the row is bound to the org and person that began the flow, and
+-- verifier is sealed under that binding, so it opens for no other (org, user, provider).
+-- The row is taken once at the callback and reaped with the nonces.
+CREATE TABLE IF NOT EXISTS oauth_flows (
+  blind      TEXT PRIMARY KEY,
+  org        TEXT NOT NULL,
+  "user"     TEXT NOT NULL,
+  provider   TEXT NOT NULL,
+  verifier   TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_flows_created ON oauth_flows(created_at);
 
 -- bridge_events is the ChatBridge's durable, provider-keyed event-dedupe table
 -- (see bridge_dedupe.go) shared by EVERY chat platform (Slack/Teams/Discord/Telegram).
@@ -916,12 +934,56 @@ func (s *Store) ClaimNonce(ctx context.Context, nonce, provider string) (string,
 	return org, true, nil
 }
 
-// GCNonces deletes nonces created before `before` (unix seconds). Returns how
-// many were reaped. Called opportunistically on connect so abandoned flows don't
-// GCNonces deletes nonces created before `before` (unix seconds). Returns how
-// many were reaped. Called opportunistically on connect so abandoned flows don't
+// PutFlow keeps the PKCE verifier of the flow whose nonce is `nonce`, bound to the org,
+// person and provider that began it. The verifier is sealed under that binding.
+func (s *Store) PutFlow(ctx context.Context, nonce, org, user, provider, verifier string) error {
+	if err := dialect.Text(nonce, org, user, provider, verifier); err != nil {
+		return fmt.Errorf("put flow: %w", err)
+	}
+	blind := s.nonce(nonce)
+	row := s.fields.Row("oauth_flows", blind, org, user, provider)
+	sealed := row.Seal("verifier", verifier)
+	if err := row.Err(); err != nil {
+		return fmt.Errorf("put flow: %w", err)
+	}
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO oauth_flows (blind,org,"user",provider,verifier,created_at) VALUES ($1,$2,$3,$4,$5,$6)`,
+		blind, org, user, provider, sealed, time.Now().Unix())
+	if err != nil {
+		return fmt.Errorf("put flow: %w", err)
+	}
+	return nil
+}
+
+// TakeFlow atomically deletes the flow's row and answers its verifier. A second take, or
+// one by another org, person or provider than began the flow, finds nothing: taken=false.
+func (s *Store) TakeFlow(ctx context.Context, nonce, org, user, provider string) (verifier string, taken bool, err error) {
+	blind := s.nonce(nonce)
+	var sealed string
+	err = s.db.QueryRowContext(ctx,
+		`DELETE FROM oauth_flows WHERE blind=$1 AND org=$2 AND "user"=$3 AND provider=$4 RETURNING verifier`,
+		blind, org, user, provider).Scan(&sealed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("take flow: %w", err)
+	}
+	row := s.fields.Row("oauth_flows", blind, org, user, provider)
+	verifier = row.Open("verifier", sealed)
+	if err := row.Err(); err != nil {
+		return "", false, fmt.Errorf("take flow: %w", err)
+	}
+	return verifier, true, nil
+}
+
+// GCNonces deletes nonces and flows created before `before` (unix seconds). Returns how
+// many nonces were reaped. Called opportunistically on connect so abandoned flows don't
 // accrete.
 func (s *Store) GCNonces(ctx context.Context, before int64) (int64, error) {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM oauth_flows WHERE created_at < $1`, before); err != nil {
+		return 0, fmt.Errorf("gc flows: %w", err)
+	}
 	res, err := s.db.ExecContext(ctx, `DELETE FROM oauth_nonces WHERE created_at < $1`, before)
 	if err != nil {
 		return 0, fmt.Errorf("gc nonces: %w", err)

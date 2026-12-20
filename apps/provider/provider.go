@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -30,6 +31,7 @@ import (
 	"hanzo.ai/cloud/sdk/iam"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/cloud/sdk/spec"
+	"hanzo.ai/iam/pkg/pkce"
 	"zap-proto.io/zip"
 )
 
@@ -272,6 +274,13 @@ type Provider struct {
 	Creds func() OAuthConfig
 	// Authorize builds the provider's consent URL for (creds, redirectURI, state).
 	Authorize func(creds OAuthConfig, redirectURI, state string) (string, error)
+	// PKCE marks a provider whose consent leg takes an RFC 7636 challenge. connect
+	// then draws a fresh verifier for each sign-in, keeps it server-side under the
+	// flow's nonce and adds its S256 challenge to the URL Authorize returns; the
+	// callback takes the verifier back once and hands it to ExchangeQuery as
+	// query["code_verifier"], replacing anything the callback URL carried. The
+	// verifier never rides a URL.
+	PKCE bool
 	// AuthorizeReady reports whether the Authorize leg has the credentials it
 	// needs. OPTIONAL: when nil the leg is standard OAuth2 and readiness is
 	// ClientID being set. A provider whose authorize leg is NOT OAuth sets this
@@ -1596,7 +1605,42 @@ func connectFor(ctx context.Context, s *cloud.Service[state], org, who string, i
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "authorize: %v", err)
 	}
+	if p.PKCE {
+		verifier, err := newVerifier()
+		if err != nil {
+			return nil, zip.Errorf(http.StatusInternalServerError, "rng: %v", err)
+		}
+		if err := s.State.store.PutFlow(ctx, nonce, org, who, p.ID, verifier); err != nil {
+			return nil, zip.Errorf(http.StatusInternalServerError, "flow: %v", err)
+		}
+		if authorizeURL, err = withChallenge(authorizeURL, verifier); err != nil {
+			return nil, zip.Errorf(http.StatusInternalServerError, "authorize: %v", err)
+		}
+	}
 	return &connectOut{AuthorizeURL: authorizeURL}, nil
+}
+
+// newVerifier draws one sign-in's PKCE verifier: 32 random bytes, 43 characters of
+// RFC 7636's unreserved alphabet.
+func newVerifier() (string, error) {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b[:]), nil
+}
+
+// withChallenge adds the S256 challenge of verifier to a consent URL.
+func withChallenge(authorizeURL, verifier string) (string, error) {
+	u, err := url.Parse(authorizeURL)
+	if err != nil {
+		return "", err
+	}
+	q := u.Query()
+	q.Set("code_challenge", pkce.Challenge(verifier))
+	q.Set("code_challenge_method", "S256")
+	u.RawQuery = q.Encode()
+	return u.String(), nil
 }
 
 // connectIn is the /connect request: which connector, and optionally the customer
@@ -1855,7 +1899,17 @@ func callbackFor(s *cloud.Service[state], c *zip.Ctx, pid string) error {
 			return failRedirect(s, c, back, p.ID, "the installation could not be verified", fmt.Errorf("org %s: %w", payload.Org, err))
 		}
 	} else if p.ExchangeQuery != nil {
-		res, err = p.ExchangeQuery(c.Context(), creds, redirectURI(s, p), code, queryValues(c))
+		query := queryValues(c)
+		query.Del("code_verifier")
+		if p.PKCE {
+			verifier, taken, terr := s.State.store.TakeFlow(c.Context(), payload.Nonce, payload.Org, payload.User, p.ID)
+			if terr != nil || !taken {
+				return failRedirect(s, c, back, p.ID, "state already used or expired",
+					fmt.Errorf("org %s: no verifier for this sign-in (%v)", payload.Org, terr))
+			}
+			query.Set("code_verifier", verifier)
+		}
+		res, err = p.ExchangeQuery(c.Context(), creds, redirectURI(s, p), code, query)
 		if err != nil || res == nil {
 			return failRedirect(s, c, back, p.ID, "token exchange failed", fmt.Errorf("org %s: %w", payload.Org, err))
 		}
