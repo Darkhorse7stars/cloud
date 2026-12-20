@@ -33,7 +33,7 @@ func DevicesDispatch(ctx context.Context, in *client.SourceDispatchIn) (*client.
 	return plane.Call[client.SourceDispatchIn, client.SourceRouteOut](ctx, App, client.DevicesDispatch, in)
 }
 
-// DevicesHosts which live devices of the org answer to a host name or belong to a person.
+// DevicesHosts which live device of the org an id names, or which belong to a person.
 //
 // Calls client.DevicesHosts on devices over the peer plane.
 func DevicesHosts(ctx context.Context, in *client.HostIn) (*client.HostDevices, error) {

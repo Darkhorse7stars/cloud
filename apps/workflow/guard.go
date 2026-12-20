@@ -26,7 +26,7 @@ import (
 //
 // What it reads is what the engine reads, and it reads it the way the engine does.
 // encoding/json matches a key to a field without regard to case and takes the last
-// of a repeated key, so `{"TASKQUEUE":"queue:dgx.p3"}` starts work on dgx and a
+// of a repeated key, so `{"TASKQUEUE":"queue:dev_….p3"}` starts work on that machine and a
 // gate that looked for `taskQueue` would see none. Every body it decides on is
 // therefore decoded into the engine's own field names, and every body it lets
 // through after addressing work is REBUILT with each such key written once, from the
@@ -38,8 +38,9 @@ import (
 // worker polls, everything else that changes state is an org admin's. The MCP door
 // starts workflows and schedules too, and is read the same way, and the event stream
 // carries every job's input and lease, so it is cut to the events its caller may see.
-func guarded(srv *tasks.Embedded, next http.Handler) http.Handler {
+func guarded(srv *tasks.Embedded, door http.Handler) http.Handler {
 	g := guard{srv: srv}
+	next := vetted(door)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ref := callerHTTP(r)
 		if ref != nil {
@@ -73,6 +74,24 @@ func guarded(srv *tasks.Embedded, next http.Handler) http.Handler {
 }
 
 type guard struct{ srv *tasks.Embedded }
+
+// passed marks, in a request's context, that guarded forwarded it. Whatever reaches the
+// engine through guarded carries it, so a door mounted without guarded is the one
+// whose requests do not.
+type passed struct{}
+
+// vetted is next, entered only by a request guarded forwarded.
+func vetted(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), passed{}, true)))
+	})
+}
+
+// wasVetted says whether guarded forwarded the request ctx belongs to.
+func wasVetted(ctx context.Context) bool {
+	v, _ := ctx.Value(passed{}).(bool)
+	return v
+}
 
 // path is an engine address as the engine splits it: a namespace, a kind of thing
 // in it, and the segments below.
@@ -333,7 +352,7 @@ func (g guard) bridge(ctx context.Context, c who, ns string, in activityStart) (
 	if ref != nil {
 		return deny(ref.status, ref.msg)
 	}
-	if ref := record(ctx, c, "activity.bridge", in.TaskQueue, named(in.ActivityType.Name), grant{host: q.host}, out, nil); ref != nil {
+	if ref := record(ctx, c, "activity.bridge", in.TaskQueue, named(in.ActivityType.Name), grant{device: q.device}, out, nil); ref != nil {
 		return nil, nil, false, ref
 	}
 	return out, &bridgeOf{Workflow: wf.Execution.WorkflowId, Run: wf.Execution.RunId}, true, nil
@@ -1096,10 +1115,15 @@ func (g guard) seen(v *viewer, frame []byte) bool {
 	return v.may(o.queue, o.typ, o.raw()) == nil
 }
 
-// mcp admits the two tools that start work, and keeps the rest out of the fleet's
-// namespaces. The envelope is read as the engine reads it — params through a generic
-// value and back, so that a repeated or re-cased key resolves the way it does there —
-// and a call that starts work is rebuilt from what was decided on.
+// mcp decides every tool the engine offers. The two that start work are admitted as
+// their HTTP routes are; the ones that read, signal, cancel or terminate a workflow, or
+// pause a schedule, are decided on the object they name as touch decides it, and the
+// two listings are cut as the HTTP listings are; the two that read namespaces carry no
+// work. A tool this file does not name is refused, so a tool the engine adds is nobody's
+// until it is decided here (TestEveryEngineRouteIsDecidedBeforeTheEngine reads the
+// engine's own catalogue). The envelope is read as the engine reads it — params through
+// a generic value and back, so that a repeated or re-cased key resolves the way it does
+// there — and a call that starts work is rebuilt from what was decided on.
 func (g guard) mcp(w http.ResponseWriter, r *http.Request, next http.Handler, c who) {
 	if r.Method != http.MethodPost {
 		next.ServeHTTP(w, r)
@@ -1137,12 +1161,15 @@ func (g guard) mcp(w http.ResponseWriter, r *http.Request, next http.Handler, c 
 		types = named(str("workflow_type"))
 	case "create_schedule":
 		types = named(str("workflow_type"), str("activity_type"))
-	default:
-		if polled(ns) && !c.admin() {
-			refuse(w, refused(http.StatusForbidden, "this namespace is the fleet's: an org admin works in it"))
-			return
-		}
+	case "list_namespaces", "describe_namespace":
 		forward(w, r, next, b)
+		return
+	case "describe_workflow", "signal_workflow", "cancel_workflow", "terminate_workflow", "pause_schedule",
+		"list_workflows", "list_schedules":
+		g.mcpOn(w, r, next, c, b, p.Name, ns, str("workflow_id"), str("schedule_id"), str("run_id"))
+		return
+	default:
+		refuse(w, refused(http.StatusForbidden, "that tool is not one this gate has decided"))
 		return
 	}
 	queueName := str("task_queue")
@@ -1177,4 +1204,124 @@ func (g guard) mcp(w http.ResponseWriter, r *http.Request, next http.Handler, c 
 		b = out
 	}
 	forward(w, r, next, b)
+}
+
+// mcpOn decides a tool that reads or changes work already in the engine, or lists it.
+// In a namespace a worker polls it is an org admin's, as every verb that is not decided
+// on its object is; anywhere, a tool naming a workflow or a schedule is decided on that
+// object as the HTTP route for it is, in every run it may mean, and a listing is cut to
+// what its caller may see.
+func (g guard) mcpOn(w http.ResponseWriter, r *http.Request, next http.Handler, c who, b []byte, tool, ns, workflow, schedule, run string) {
+	if polled(ns) && !c.admin() {
+		refuse(w, refused(http.StatusForbidden, "this namespace is the fleet's: an org admin works in it"))
+		return
+	}
+	switch tool {
+	case "list_workflows":
+		g.cutList(w, r, next, c, b, "executions", func(row json.RawMessage) (string, string, json.RawMessage) {
+			var wf struct {
+				Type      tasks.TypeRef   `json:"type"`
+				TaskQueue string          `json:"taskQueue"`
+				Input     json.RawMessage `json:"input"`
+			}
+			_ = json.Unmarshal(row, &wf)
+			return wf.TaskQueue, wf.Type.Name, wf.Input
+		})
+		return
+	case "list_schedules":
+		g.cutList(w, r, next, c, b, "schedules", func(row json.RawMessage) (string, string, json.RawMessage) {
+			var s struct {
+				Action scheduleAction `json:"action"`
+			}
+			_ = json.Unmarshal(row, &s)
+			typ := s.Action.WorkflowType.Name
+			if s.Action.ActivityType.Name != "" {
+				typ = s.Action.ActivityType.Name
+			}
+			return s.Action.TaskQueue, typ, s.Action.Input
+		})
+		return
+	}
+	kind, id, runs := "workflows", workflow, []string{"", run}
+	if tool == "pause_schedule" {
+		kind, id, runs = "schedules", schedule, []string{""}
+	}
+	v := newViewer(r.Context(), c)
+	for _, run := range runs {
+		o, found, ref := g.look(c, path{ns: ns, kind: kind, rest: []string{id}}, run)
+		if ref == nil && found {
+			if ref = v.may(o.queue, o.typ, o.raw()); ref != nil {
+				record(r.Context(), c, "mcp."+tool, o.queue, named(o.typ), grant{}, nil, ref)
+			}
+		}
+		if ref != nil {
+			refuse(w, ref)
+			return
+		}
+	}
+	forward(w, r, next, b)
+}
+
+// cutList is a listing tool's answer with the rows under key that its caller may not
+// see taken out. The engine answers a tool call with its JSON in the text of the
+// result's content, so the rows are cut there; an answer that cannot be read is
+// refused, never passed on whole.
+func (g guard) cutList(w http.ResponseWriter, r *http.Request, next http.Handler, c who, b []byte, key string,
+	read func(json.RawMessage) (rawQueue, typ string, input json.RawMessage)) {
+	cp := &capture{h: http.Header{}}
+	forward(cp, r, next, b)
+	out := cp.buf.Bytes()
+	if cp.status == http.StatusOK {
+		cut, err := cutResult(out, key, newViewer(r.Context(), c), read)
+		if err != nil {
+			refuse(w, refused(http.StatusBadGateway, "the listing could not be read"))
+			return
+		}
+		out = cut
+	}
+	for k, v := range cp.h {
+		w.Header()[k] = v
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(out)))
+	w.WriteHeader(cmp.Or(cp.status, http.StatusOK))
+	_, _ = w.Write(out)
+}
+
+// cutResult is a tool call's answer with every row under key, in the JSON its content
+// carries as text, that v does not let its caller touch taken out.
+func cutResult(out []byte, key string, v *viewer, read func(json.RawMessage) (string, string, json.RawMessage)) ([]byte, error) {
+	var env map[string]json.RawMessage
+	if err := json.Unmarshal(out, &env); err != nil {
+		return nil, err
+	}
+	if _, failed := env["error"]; failed {
+		return out, nil
+	}
+	var res map[string]json.RawMessage
+	if err := json.Unmarshal(env["result"], &res); err != nil {
+		return nil, err
+	}
+	var content []map[string]any
+	if err := json.Unmarshal(res["content"], &content); err != nil {
+		return nil, err
+	}
+	for _, item := range content {
+		text, ok := item["text"].(string)
+		if !ok {
+			continue
+		}
+		cut, _, err := cutRows([]byte(text), key, v, read)
+		if err != nil {
+			return nil, err
+		}
+		item["text"] = string(cut)
+	}
+	var err error
+	if res["content"], err = marshal(content); err != nil {
+		return nil, err
+	}
+	if env["result"], err = marshal(res); err != nil {
+		return nil, err
+	}
+	return marshal(env)
 }

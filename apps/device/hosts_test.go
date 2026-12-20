@@ -16,8 +16,8 @@ import (
 	"zap-proto.io/zip"
 )
 
-// A queue and a device meet on the string a worker derives from its own hostname.
-func TestHostNameIsTheWorkersQueueName(t *testing.T) {
+// A device's name is spelled for display as its first DNS label, lowercased.
+func TestHostNameIsTheDisplaySpelling(t *testing.T) {
 	for in, want := range map[string]string{
 		"dgx":               "dgx",
 		"DGX":               "dgx",
@@ -83,43 +83,43 @@ func TestHostsAnswersWhoOwnsTheMachine(t *testing.T) {
 			t.Fatalf("revoke: %d %s", code, body)
 		}
 
-		ask := func(org, host, subject string) []client.HostDevice {
+		ask := func(org, id, subject string) []client.HostDevice {
 			t.Helper()
 			ctx := zip.WithCaller(context.Background(), zip.Caller{Org: org, User: "anyone"})
-			out, err := hostsRPC(ctx, &client.HostIn{Host: host, Subject: subject})
+			out, err := hostsRPC(ctx, &client.HostIn{ID: id, Subject: subject})
 			if err != nil {
-				t.Fatalf("hosts %s/%q/%q: %v", org, host, subject, err)
+				t.Fatalf("hosts %s/%q/%q: %v", org, id, subject, err)
 			}
 			return out.Devices
 		}
 
-		// The name a worker queues under is the one the device answers to, whatever case
-		// or domain either side wrote.
-		got := ask("acme", "dgx-alice", "")
-		if len(got) != 1 || got[0].ID != aliceID || got[0].Owner != "alice" || got[0].Fleet || got[0].Open {
+		// A queue names a device by the id the registry issued it, and the answer says who
+		// the machine belongs to and what it is called.
+		got := ask("acme", aliceID, "")
+		if len(got) != 1 || got[0].ID != aliceID || got[0].Owner != "alice" || got[0].Fleet || got[0].Open || got[0].Name != "dgx-alice" {
 			t.Fatalf("alice's machine: %+v", got)
 		}
-		if got := ask("acme", "DGX-ALICE.lan", ""); len(got) != 1 || got[0].ID != aliceID {
-			t.Fatalf("the same machine under another spelling: %+v", got)
-		}
-		if got := ask("acme", "bob-laptop", ""); len(got) != 1 || got[0].ID != bobID || got[0].Owner != "bob" {
+		if got := ask("acme", bobID, ""); len(got) != 1 || got[0].ID != bobID || got[0].Owner != "bob" || got[0].Name != "bob-laptop" {
 			t.Fatalf("bob's machine: %+v", got)
 		}
-		if got := ask("acme", "dgx", ""); len(got) != 1 || got[0].ID != nodeID || got[0].Owner != grid || !got[0].Fleet || got[0].Open {
+		if got := ask("acme", nodeID, ""); len(got) != 1 || got[0].ID != nodeID || got[0].Owner != grid || !got[0].Fleet || got[0].Open {
 			t.Fatalf("the fleet node: %+v", got)
 		}
 
-		// A revoked device, a name nobody linked and another org's device are not answers.
-		for _, host := range []string{"old-box", "nowhere"} {
-			if got := ask("acme", host, ""); len(got) != 0 {
-				t.Errorf("%q answered %+v", host, got)
+		// A revoked device, an id nobody was issued and another org's device are not answers.
+		for _, id := range []string{goneID, "dev_00000000000000000000000000000000"} {
+			if got := ask("acme", id, ""); len(got) != 0 {
+				t.Errorf("%q answered %+v", id, got)
 			}
 		}
-		if got := ask("other", "dgx-alice", ""); len(got) != 1 || got[0].ID != foreign {
+		if got := ask("other", foreign, ""); len(got) != 1 || got[0].ID != foreign {
 			t.Fatalf("the other org's own machine: %+v", got)
 		}
-		if got := ask("other", "bob-laptop", ""); len(got) != 0 {
+		if got := ask("acme", foreign, ""); len(got) != 0 {
 			t.Fatalf("another org's machine leaked: %+v", got)
+		}
+		if got := ask("other", bobID, ""); len(got) != 0 {
+			t.Fatalf("another org's machine leaked by id: %+v", got)
 		}
 
 		// By person: every live device they own, and only those.
@@ -130,7 +130,7 @@ func TestHostsAnswersWhoOwnsTheMachine(t *testing.T) {
 		if !slices.Equal(ids, []string{aliceID}) {
 			t.Fatalf("alice's devices: %v, want just %s (the revoked one is gone)", ids, aliceID)
 		}
-		if got := ask("acme", "dgx-alice", "bob"); len(got) != 0 {
+		if got := ask("acme", aliceID, "bob"); len(got) != 0 {
 			t.Fatalf("host and subject narrow together: %+v", got)
 		}
 
@@ -144,7 +144,7 @@ func TestHostsAnswersWhoOwnsTheMachine(t *testing.T) {
 		if code, body := r.as(http.MethodPost, "/v1/devices/"+aliceID+"/heartbeat", "alice", "acme", mine.beat(aliceID, r.now, []SourceProvider{login})); code != http.StatusOK {
 			t.Fatalf("heartbeat: %d %s", code, body)
 		}
-		if got := ask("acme", "dgx-alice", ""); len(got) != 1 || got[0].Open {
+		if got := ask("acme", aliceID, ""); len(got) != 1 || got[0].Open {
 			t.Fatalf("a team share and an offered login opened the machine to jobs: %+v", got)
 		}
 		jobs := func(user string, on bool) (int, string) {
@@ -153,27 +153,27 @@ func TestHostsAnswersWhoOwnsTheMachine(t *testing.T) {
 		if code, _ := jobs("bob", true); code != http.StatusNotFound {
 			t.Fatalf("a teammate turned on jobs on alice's machine: %d", code)
 		}
-		if got := ask("acme", "dgx-alice", ""); got[0].Open {
+		if got := ask("acme", aliceID, ""); got[0].Open {
 			t.Fatalf("a refused switch opened the machine: %+v", got)
 		}
 		if code, body := jobs("alice", true); code != http.StatusOK {
 			t.Fatalf("alice's own switch: %d %s", code, body)
 		}
-		if got := ask("acme", "dgx-alice", ""); len(got) != 1 || !got[0].Open {
+		if got := ask("acme", aliceID, ""); len(got) != 1 || !got[0].Open {
 			t.Fatalf("the owner's switch did not open the machine: %+v", got)
 		}
 		// Unsharing leaves the switch where the owner put it; turning it off closes it.
 		if code, body := jobs("alice", false); code != http.StatusOK {
 			t.Fatalf("switch off: %d %s", code, body)
 		}
-		if got := ask("acme", "dgx-alice", ""); len(got) != 1 || got[0].Open {
+		if got := ask("acme", aliceID, ""); len(got) != 1 || got[0].Open {
 			t.Fatalf("a machine whose owner turned jobs off is still open: %+v", got)
 		}
 		// The fleet is the org's, not an application's to open.
 		if code, _ := r.as(http.MethodPatch, "/v1/devices/"+nodeID+"/jobs", grid, "acme", map[string]bool{"run_jobs": true}); code != http.StatusForbidden {
 			t.Fatalf("an application opened a fleet node: %d", code)
 		}
-		if got := ask("acme", "dgx", ""); got[0].Open {
+		if got := ask("acme", nodeID, ""); got[0].Open {
 			t.Fatalf("a fleet node is open: %+v", got)
 		}
 		// Both changes are on the owner's audit trail.
@@ -212,14 +212,17 @@ func TestHostsRefusesWhatItCannotAnswer(t *testing.T) {
 			}
 			return http.StatusOK
 		}
-		if got := status("", client.HostIn{Host: "dgx"}); got != http.StatusUnauthorized {
+		if got := status("", client.HostIn{ID: "dev_00000000000000000000000000000000"}); got != http.StatusUnauthorized {
 			t.Errorf("no org: %d, want 401", got)
 		}
 		if got := status("acme", client.HostIn{}); got != http.StatusBadRequest {
-			t.Errorf("no host and no subject: %d, want 400", got)
+			t.Errorf("no id and no subject: %d, want 400", got)
+		}
+		if got := status("acme", client.HostIn{ID: "dgx"}); got != http.StatusBadRequest {
+			t.Errorf("a name where an id goes: %d, want 400", got)
 		}
 		mounted = nil
-		if got := status("acme", client.HostIn{Host: "dgx"}); got != http.StatusServiceUnavailable {
+		if got := status("acme", client.HostIn{ID: "dev_00000000000000000000000000000000"}); got != http.StatusServiceUnavailable {
 			t.Errorf("an unmounted registry: %d, want 503", got)
 		}
 	})
@@ -239,53 +242,56 @@ func (r *rig) as1(t *testing.T, user, org string, body map[string]any) string {
 	return linked.ID
 }
 
-// A name is one person's in an org: a worker queues its work under it, so a second
-// person answering to it would be handed, or hand out, the first one's work. Squatting
-// a name does not lock its holder out, at link or by renaming.
-func TestANameIsOnePersonsInAnOrg(t *testing.T) {
+// A name is display only. Another person may take the name a machine goes by, in the org or
+// by renaming onto it, and neither the holder nor the taker is refused or heard for the
+// other: each machine is its own id, and a lookup by that id answers for that machine.
+func TestANameIsDisplayOnly(t *testing.T) {
 	sqlite(t, func(t *testing.T) {
 		r := mount(t)
-		link := func(user, org string, d device, name string) int {
-			code, _ := r.as(http.MethodPost, "/v1/devices", user, org, d.link(name))
-			return code
-		}
+		mounted = r.svc
+		t.Cleanup(func() { mounted = nil })
 		aliceKey, bobKey := newDevice(t), newDevice(t)
-		if code := link("alice", "acme", aliceKey, "dgx-alice"); code != http.StatusCreated {
-			t.Fatalf("alice links: %d", code)
+		aliceID := r.as1(t, "alice", "acme", aliceKey.link("dgx-alice"))
+		// The same machine under another spelling is another machine with the same name.
+		bobID := r.as1(t, "bob", "acme", bobKey.link("DGX-Alice.local"))
+		if aliceID == bobID {
+			t.Fatal("two people's machines of one name were issued one id")
 		}
-		// The same machine under another spelling is the same name.
-		if code := link("bob", "acme", bobKey, "DGX-Alice.local"); code != http.StatusConflict {
-			t.Fatalf("bob took alice's name: %d, want 409", code)
-		}
-		if code := link("bob", "other", bobKey, "dgx-alice"); code != http.StatusCreated {
-			t.Fatalf("another org's own name: %d, want 201", code)
-		}
-		if code := link("bob", "acme", bobKey, "bob-laptop"); code != http.StatusCreated {
-			t.Fatalf("bob's own name: %d, want 201", code)
-		}
-		// Relinking the same install under alice's name is a rename onto it, and refused;
-		// the name it had stays.
-		if code := link("bob", "acme", bobKey, "dgx-alice"); code != http.StatusConflict {
-			t.Fatalf("bob renamed onto alice's name: %d, want 409", code)
-		}
-		if got := r.list("bob", "?scope=mine").Devices; len(got) != 1 || got[0].Name != "bob-laptop" {
-			t.Fatalf("a refused rename changed the name: %+v", got)
-		}
-		// One person's second install and a plain relink are not conflicts.
-		if code := link("alice", "acme", newDevice(t), "dgx-alice"); code != http.StatusCreated {
-			t.Fatalf("alice's second install under her own name: %d, want 201", code)
-		}
-		if code := link("alice", "acme", aliceKey, "dgx-alice"); code != http.StatusCreated && code != http.StatusOK {
-			t.Fatalf("alice relinks: %d", code)
-		}
-		// Revoking frees the name.
-		for _, d := range r.list("alice", "?scope=mine").Devices {
-			if code, body := r.as(http.MethodDelete, "/v1/devices/"+d.ID, "alice", "acme", nil); code != http.StatusOK {
-				t.Fatalf("revoke: %d %s", code, body)
+		// A rename onto the holder's name is allowed and changes nothing for the holder.
+		relink := func(user string, d device, name string) {
+			t.Helper()
+			if code, body := r.as(http.MethodPost, "/v1/devices", user, "acme", d.link(name)); code != http.StatusCreated && code != http.StatusOK {
+				t.Fatalf("%s links %q: %d %s", user, name, code, body)
 			}
 		}
-		if code := link("bob", "acme", newDevice(t), "dgx-alice"); code != http.StatusCreated {
-			t.Fatalf("a freed name: %d, want 201", code)
+		relink("bob", bobKey, "dgx-alice")
+		ask := func(id string) []client.HostDevice {
+			t.Helper()
+			ctx := zip.WithCaller(context.Background(), zip.Caller{Org: "acme", User: "anyone"})
+			out, err := hostsRPC(ctx, &client.HostIn{ID: id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return out.Devices
+		}
+		if got := ask(aliceID); len(got) != 1 || got[0].Owner != "alice" || got[0].Name != "dgx-alice" {
+			t.Fatalf("alice's machine, with bob answering to her name: %+v", got)
+		}
+		if got := ask(bobID); len(got) != 1 || got[0].Owner != "bob" {
+			t.Fatalf("bob's machine: %+v", got)
+		}
+		// Alice may still link another install under her own name, and relink hers.
+		relink("alice", newDevice(t), "dgx-alice")
+		relink("alice", aliceKey, "dgx-alice")
+		// Revoking a machine frees nothing and breaks nothing: its id answers nobody.
+		if code, body := r.as(http.MethodDelete, "/v1/devices/"+bobID, "bob", "acme", nil); code != http.StatusOK {
+			t.Fatalf("revoke: %d %s", code, body)
+		}
+		if got := ask(bobID); len(got) != 0 {
+			t.Fatalf("a revoked machine answered: %+v", got)
+		}
+		if got := ask(aliceID); len(got) != 1 {
+			t.Fatalf("alice's machine after bob's revoke: %+v", got)
 		}
 	})
 }

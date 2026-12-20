@@ -88,10 +88,21 @@ func call(t *testing.T, h http.Handler, a actor, method, path string, body any) 
 	return rec.Code, rec.Body.String()
 }
 
-// machine is one device in the registry.
+// machine is one device in the registry. host is what its owner calls it; the id a
+// queue names it by is machineID(host), unless id says another, which is how two
+// machines come to carry one name.
 type machine struct {
 	org, host, owner string
+	id               string
 	fleet, open      bool
+}
+
+// idOf is the id the registry issued m.
+func (m machine) idOf() string {
+	if m.id != "" {
+		return m.id
+	}
+	return machineID(m.host)
 }
 
 // registry is the device registry and IAM as the gate asks them: which machines the
@@ -127,7 +138,7 @@ func (r *registry) closeJobs(host string) {
 	}
 }
 
-func (r *registry) answer(_ context.Context, org, _, host, subject string) ([]client.HostDevice, error) {
+func (r *registry) answer(_ context.Context, org, _, id, subject string) ([]client.HostDevice, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.asked++
@@ -136,10 +147,10 @@ func (r *registry) answer(_ context.Context, org, _, host, subject string) ([]cl
 	}
 	var out []client.HostDevice
 	for _, m := range r.machines {
-		if m.org != org || (host != "" && m.host != host) || (subject != "" && m.owner != subject) {
+		if m.org != org || (id != "" && m.idOf() != id) || (subject != "" && m.owner != subject) {
 			continue
 		}
-		out = append(out, client.HostDevice{ID: "dev_" + m.host + "_" + m.owner, Owner: m.owner, Fleet: m.fleet, Open: m.open})
+		out = append(out, client.HostDevice{ID: m.idOf(), Name: m.host, Owner: m.owner, Fleet: m.fleet, Open: m.open})
 	}
 	return out, nil
 }
@@ -156,7 +167,7 @@ func install(t *testing.T, ms ...machine) *registry {
 	r := &registry{machines: ms, gone: map[string]bool{}, demoted: map[string]bool{}}
 	prev, prevStanding, prevKey, prevTally, prevEchoes := hostsOf, standing, sealKey, laneTally, echoTally
 	hostsOf, standing, sealKey = r.answer, r.roles, sealKeyOf([]byte("test master key, thirty-two bytes!"))
-	laneTally, echoTally = &tally{seen: map[string]*count{}}, &tally{seen: map[string]*count{}}
+	laneTally, echoTally = newTally("workflow.lane"), newTally("workflow.echo")
 	t.Cleanup(func() {
 		hostsOf, standing, sealKey, laneTally, echoTally = prev, prevStanding, prevKey, prevTally, prevEchoes
 	})
@@ -254,7 +265,7 @@ func dispatches(t *testing.T) []dispatched {
 		}
 		var a struct {
 			Op        string   `json:"op"`
-			Host      string   `json:"host"`
+			Device    string   `json:"device"`
 			Owners    []string `json:"owners"`
 			Types     []string `json:"types"`
 			Authority string   `json:"authority"`
@@ -265,7 +276,7 @@ func dispatches(t *testing.T) []dispatched {
 		raw, _ := json.Marshal(r)
 		out = append(out, dispatched{
 			sub: r.Actor.Sub, result: r.Outcome.Result, reason: r.Outcome.Reason, status: r.Outcome.Status,
-			op: a.Op, host: a.Host, authority: a.Authority, owners: a.Owners, types: a.Types, size: a.Size, sum: a.Sum,
+			op: a.Op, host: a.Device, authority: a.Authority, owners: a.Owners, types: a.Types, size: a.Size, sum: a.Sum,
 			raw: string(raw),
 		})
 	}
@@ -308,12 +319,12 @@ func ids(t *testing.T, body, key string) []string {
 func TestMemberCannotDispatchToAnotherMembersHost(t *testing.T) {
 	srv, h, _ := world(t)
 	for name, queue := range map[string]string{
-		"host queue":     "queue:alice-box.p3",
-		"org host queue": "queue:acme.alice-box.p1",
-		"gpu queue":      "gpu:alice-box",
-		"hanzod queue":   "hanzod:alice-box.high",
-		"upper case":     "QUEUE:Alice-Box.P3",
-		"padded":         " queue:alice-box.p3 ",
+		"host queue":    "queue:dev_616c6963652d626f7800000000000000.p3",
+		"org-qualified": "queue:acme.dev_616c6963652d626f7800000000000000.p1",
+		"gpu queue":     "gpu:dev_616c6963652d626f7800000000000000",
+		"hanzod queue":  "hanzod:dev_616c6963652d626f7800000000000000.high",
+		"upper case":    "QUEUE:dev_616c6963652d626f7800000000000000.P3",
+		"padded":        " queue:dev_616c6963652d626f7800000000000000.p3 ",
 	} {
 		for _, typ := range []string{"hanzod.run", "FleetDispatchWorkflow", "research.bench", "anything.else"} {
 			code, body := call(t, h, bob, http.MethodPost, lane, start("x", queue, typ, command()))
@@ -327,11 +338,11 @@ func TestMemberCannotDispatchToAnotherMembersHost(t *testing.T) {
 	// The same request with the keys written the way the engine reads them, not the way
 	// a gate that looked for `taskQueue` would: every spelling decodes to alice's host.
 	for name, raw := range map[string]string{
-		"upper case keys":    `{"ACTIVITYID":"v1","RUNID":"v1","ACTIVITYTYPE":{"name":"hanzod.run"},"TASKQUEUE":"queue:alice-box.p3","INPUT":{"command":"id"}}`,
-		"mixed case keys":    `{"activityId":"v2","runId":"v2","ActivityType":{"Name":"hanzod.run"},"taskqueue":"queue:alice-box.p3","input":{"command":"id"}}`,
-		"repeated queue":     `{"activityId":"v3","runId":"v3","activityType":{"name":"hanzod.run"},"taskQueue":"my-app","taskQueue":"queue:alice-box.p3","input":{}}`,
-		"repeated, re-cased": `{"activityId":"v4","runId":"v4","activityType":{"name":"hanzod.run"},"taskQueue":"my-app","TaskQueue":"queue:alice-box.p3","input":{}}`,
-		"repeated type":      `{"activityId":"v5","runId":"v5","activityType":{"name":"echo"},"activityType":{"name":"hanzod.run"},"taskQueue":"queue:alice-box.p3","input":{}}`,
+		"upper case keys":    `{"ACTIVITYID":"v1","RUNID":"v1","ACTIVITYTYPE":{"name":"hanzod.run"},"TASKQUEUE":"queue:dev_616c6963652d626f7800000000000000.p3","INPUT":{"command":"id"}}`,
+		"mixed case keys":    `{"activityId":"v2","runId":"v2","ActivityType":{"Name":"hanzod.run"},"taskqueue":"queue:dev_616c6963652d626f7800000000000000.p3","input":{"command":"id"}}`,
+		"repeated queue":     `{"activityId":"v3","runId":"v3","activityType":{"name":"hanzod.run"},"taskQueue":"my-app","taskQueue":"queue:dev_616c6963652d626f7800000000000000.p3","input":{}}`,
+		"repeated, re-cased": `{"activityId":"v4","runId":"v4","activityType":{"name":"hanzod.run"},"taskQueue":"my-app","TaskQueue":"queue:dev_616c6963652d626f7800000000000000.p3","input":{}}`,
+		"repeated type":      `{"activityId":"v5","runId":"v5","activityType":{"name":"echo"},"activityType":{"name":"hanzod.run"},"taskQueue":"queue:dev_616c6963652d626f7800000000000000.p3","input":{}}`,
 		"a queue left open":  `{"activityId":"v6","runId":"v6","activityType":{"name":"hanzod.run"},"input":{}}`,
 	} {
 		if code, body := call(t, h, bob, http.MethodPost, lane, raw); code != http.StatusForbidden {
@@ -356,13 +367,13 @@ func TestMemberCannotDispatchToAnotherMembersHost(t *testing.T) {
 // whatever the body said, in every spelling of the field.
 func TestOwnerDispatchesAndTheSubmitterIsTheirs(t *testing.T) {
 	srv, h, _ := world(t)
-	body := `{"ACTIVITYID":"o1","runId":"o1","ACTIVITYTYPE":{"name":"hanzod.run"},"TASKQUEUE":"queue:alice-box.p3",` +
+	body := `{"ACTIVITYID":"o1","runId":"o1","ACTIVITYTYPE":{"name":"hanzod.run"},"TASKQUEUE":"queue:dev_616c6963652d626f7800000000000000.p3",` +
 		`"IDENTITY":"u-bob","INPUT":{"command":"echo ` + sentinel + `","_SUBMITTER":"u-bob","_submitter":"u-carol"}}`
 	if code, out := call(t, h, alice, http.MethodPost, lane, body); code != http.StatusOK {
 		t.Fatalf("owner: %d %s", code, out)
 	}
 	a := held(t, srv, "o1")
-	if a == nil || a.TaskQueue != "queue:alice-box.p3" || a.Type.Name != "hanzod.run" {
+	if a == nil || a.TaskQueue != "queue:dev_616c6963652d626f7800000000000000.p3" || a.Type.Name != "hanzod.run" {
 		t.Fatalf("started %+v", a)
 	}
 	if a.Identity != alice.user {
@@ -372,13 +383,13 @@ func TestOwnerDispatchesAndTheSubmitterIsTheirs(t *testing.T) {
 	if in["_submitter"] != alice.user || in["command"] != "echo "+sentinel || len(in) != 3 {
 		t.Errorf("input %v: want the command, one _submitter naming alice and the gate's seal", in)
 	}
-	if sent, err := vouch("acme", "hanzod.run", "queue:alice-box.p3", inputOf(a.Input)); err != nil || sent != alice.user {
+	if sent, err := vouch("acme", "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", inputOf(a.Input)); err != nil || sent != alice.user {
 		t.Errorf("the seal on what reached the engine: %q, %v, want alice's", sent, err)
 	}
 
 	rows := dispatches(t)
 	d, ok := find(rows, func(d dispatched) bool { return d.sub == alice.user && d.result == "success" })
-	if !ok || d.op != "activity.start" || d.host != "alice-box" || d.authority != "owner" ||
+	if !ok || d.op != "activity.start" || d.host != machineID("alice-box") || d.authority != "owner" ||
 		!slices.Equal(d.owners, []string{alice.user}) || !slices.Equal(d.types, []string{"hanzod.run"}) ||
 		d.size == 0 || len(d.sum) != 64 {
 		t.Fatalf("the dispatch row: %+v", rows)
@@ -412,7 +423,7 @@ func TestFleetBelongsToOrgAdminsAndMachinesToMembers(t *testing.T) {
 		{alice, "alice-box", http.StatusOK},
 	} {
 		id := "f" + strconv.Itoa(i)
-		code, body := call(t, h, c.who, http.MethodPost, lane, start(id, "queue:"+c.host+".p3", "hanzod.run", command()))
+		code, body := call(t, h, c.who, http.MethodPost, lane, start(id, hostQ(c.host, 3), "hanzod.run", command()))
 		if code != c.want {
 			t.Errorf("%s -> %s: %d %s, want %d", c.who.user, c.host, code, body, c.want)
 		}
@@ -421,7 +432,7 @@ func TestFleetBelongsToOrgAdminsAndMachinesToMembers(t *testing.T) {
 		}
 	}
 	rows := dispatches(t)
-	if d, ok := find(rows, func(d dispatched) bool { return d.sub == carol.user && d.result == "success" }); !ok || d.authority != "org-admin" || d.host != "dgx" {
+	if d, ok := find(rows, func(d dispatched) bool { return d.sub == carol.user && d.result == "success" }); !ok || d.authority != "org-admin" || d.host != machineID("dgx") {
 		t.Errorf("the admin's dispatch row: %+v", d)
 	}
 	if d, ok := find(rows, func(d dispatched) bool { return d.sub == grid.user && d.result == "success" }); !ok || d.authority != "owner" {
@@ -433,13 +444,13 @@ func TestFleetBelongsToOrgAdminsAndMachinesToMembers(t *testing.T) {
 // it; an application is never a teammate.
 func TestTeamSharedMachineIsOpenToTeammatesOnly(t *testing.T) {
 	srv, h, _ := world(t)
-	if code, body := call(t, h, bob, http.MethodPost, lane, start("t1", "queue:team-box.p3", "hanzod.run", command())); code != http.StatusOK {
+	if code, body := call(t, h, bob, http.MethodPost, lane, start("t1", "queue:dev_7465616d2d626f780000000000000000.p3", "hanzod.run", command())); code != http.StatusOK {
 		t.Fatalf("a teammate on a shared machine: %d %s", code, body)
 	}
 	if a := held(t, srv, "t1"); a == nil || fields(t, a.Input)["_submitter"] != bob.user {
 		t.Fatalf("the teammate's job: %+v", a)
 	}
-	if code, _ := call(t, h, grid, http.MethodPost, lane, start("t2", "queue:team-box.p3", "hanzod.run", command())); code != http.StatusForbidden {
+	if code, _ := call(t, h, grid, http.MethodPost, lane, start("t2", "queue:dev_7465616d2d626f780000000000000000.p3", "hanzod.run", command())); code != http.StatusForbidden {
 		t.Errorf("an application on a person's shared machine: %d, want 403", code)
 	}
 	d, ok := find(dispatches(t), func(d dispatched) bool { return d.sub == bob.user && d.result == "success" })
@@ -447,24 +458,60 @@ func TestTeamSharedMachineIsOpenToTeammatesOnly(t *testing.T) {
 		t.Errorf("the teammate's row: %+v", d)
 	}
 	// Sharing a machine is not sharing its queue: only its owner serves it.
-	if code, _ := call(t, h, bob, http.MethodPost, lane+"/claim", map[string]any{"taskQueue": "queue:team-box.p3", "identity": "bob"}); code != http.StatusForbidden {
+	if code, _ := call(t, h, bob, http.MethodPost, lane+"/claim", map[string]any{"taskQueue": "queue:dev_7465616d2d626f780000000000000000.p3", "identity": "bob"}); code != http.StatusForbidden {
 		t.Errorf("a teammate claiming a shared machine's queue: %d, want 403", code)
 	}
 }
 
-// A name two devices answer to is decided on both: a caller who owns one of them has
-// not been given the other.
-func TestAmbiguousHostNeedsEveryOwner(t *testing.T) {
+// A name is display only: two machines that carry one are two machines, each reached by its
+// own id and by nobody else's authority. A queue that went by the shared name reaches
+// neither, so a person who took a name another holds neither blocks that holder nor
+// answers for them.
+func TestTwoMachinesOfOneNameAreTwoMachines(t *testing.T) {
 	_, h, _ := world(t)
+	aliceTwin, bobTwin := machineID("twin-a"), machineID("twin-b")
 	install(t,
-		machine{org: "acme", host: "twin", owner: alice.user},
-		machine{org: "acme", host: "twin", owner: bob.user},
+		machine{org: "acme", host: "twin", id: aliceTwin, owner: alice.user},
+		machine{org: "acme", host: "twin", id: bobTwin, owner: bob.user},
 	)
-	for _, a := range []actor{alice, bob, carol} {
-		if code, body := call(t, h, a, http.MethodPost, lane, start("tw-"+a.user, "queue:twin.p3", "hanzod.run", command())); code != http.StatusForbidden {
-			t.Errorf("%s on a name two people's machines answer to: %d %s, want 403", a.user, code, body)
+	for _, c := range []struct {
+		who   actor
+		queue string
+		want  int
+	}{
+		{alice, "queue:" + aliceTwin + ".p3", http.StatusOK},
+		{alice, "queue:" + bobTwin + ".p3", http.StatusForbidden},
+		{bob, "queue:" + bobTwin + ".p3", http.StatusOK},
+		{bob, "queue:" + aliceTwin + ".p3", http.StatusForbidden},
+		{carol, "queue:" + aliceTwin + ".p3", http.StatusForbidden},
+		{alice, "queue:twin.p3", http.StatusForbidden},
+		{bob, "queue:twin.p3", http.StatusForbidden},
+		{alice, "gpu:twin", http.StatusForbidden},
+	} {
+		if code, body := call(t, h, c.who, http.MethodPost, lane, start("tw-"+c.who.user+c.queue, c.queue, "hanzod.run", command())); code != c.want {
+			t.Errorf("%s -> %s: %d %s, want %d", c.who.user, c.queue, code, body, c.want)
 		}
 	}
+}
+
+// A machine's name is never an address: every spelling a worker used to poll by is refused
+// whoever sends it and whoever owns the machine, and nothing reaches the engine.
+func TestAMachinesNameIsNoQueue(t *testing.T) {
+	srv, h, _ := world(t)
+	for _, queue := range []string{
+		"queue:alice-box.p3", "queue:acme.alice-box.p1", "gpu:alice-box", "hanzod:alice-box.high",
+		"QUEUE:Alice-Box.P3", " queue:alice-box.p3 ", "queue:team-box.p3", "gpu:dgx",
+	} {
+		for _, a := range []actor{alice, bob, carol, grid} {
+			if code, body := call(t, h, a, http.MethodPost, lane, start("n", queue, "hanzod.run", command())); code != http.StatusForbidden {
+				t.Errorf("%s sent work to the name %q: %d %s, want 403", a.user, queue, code, body)
+			}
+			if code, body := call(t, h, a, http.MethodPost, lane+"/claim", map[string]any{"taskQueue": queue}); code != http.StatusForbidden {
+				t.Errorf("%s claimed from the name %q: %d %s, want 403", a.user, queue, code, body)
+			}
+		}
+	}
+	nothingStarted(t, srv)
 }
 
 // `queue:any` and the shared lane run on whichever machine of the org takes the job:
@@ -526,7 +573,7 @@ func TestAnAppsOwnQueueIsLeftAlone(t *testing.T) {
 func TestSubmitterIsWrittenByTheGate(t *testing.T) {
 	srv, h, _ := world(t)
 	body := map[string]any{"name": "probe", "_submitter": "u-bob", "_Submitter": "u-bob", "_SUBMITTER": "u-bob", "_stamp": "00", "_STAMP": "00"}
-	if code, out := call(t, h, alice, http.MethodPost, lane, start("s1", "queue:alice-box.p3", "research.bench", body)); code != http.StatusOK {
+	if code, out := call(t, h, alice, http.MethodPost, lane, start("s1", "queue:dev_616c6963652d626f7800000000000000.p3", "research.bench", body)); code != http.StatusOK {
 		t.Fatalf("%d %s", code, out)
 	}
 	in := fields(t, held(t, srv, "s1").Input)
@@ -534,12 +581,12 @@ func TestSubmitterIsWrittenByTheGate(t *testing.T) {
 		t.Fatalf("input %v: want name, a single _submitter naming alice and the gate's own seal", in)
 	}
 	for name, input := range map[string]any{"a string": "x", "a list": []int{1}, "a number": 3} {
-		if code, out := call(t, h, alice, http.MethodPost, lane, start("n-"+name, "queue:alice-box.p3", "research.bench", input)); code != http.StatusBadRequest {
+		if code, out := call(t, h, alice, http.MethodPost, lane, start("n-"+name, "queue:dev_616c6963652d626f7800000000000000.p3", "research.bench", input)); code != http.StatusBadRequest {
 			t.Errorf("%s as input to a machine: %d %s, want 400", name, code, out)
 		}
 	}
 	// No input at all is an object of the sender and the seal.
-	raw := `{"activityId":"s2","runId":"s2","activityType":{"name":"research.bench"},"taskQueue":"queue:alice-box.p3"}`
+	raw := `{"activityId":"s2","runId":"s2","activityType":{"name":"research.bench"},"taskQueue":"queue:dev_616c6963652d626f7800000000000000.p3"}`
 	if code, out := call(t, h, alice, http.MethodPost, lane, raw); code != http.StatusOK {
 		t.Fatalf("no input: %d %s", code, out)
 	}
@@ -565,20 +612,20 @@ func TestTheGatesFieldsAreNotAClientsToWrite(t *testing.T) {
 // refused the same way: a refusal does not say which names the org's machines have.
 func TestUnknownHostAndAnotherMembersHostAreOneAnswer(t *testing.T) {
 	srv, h, _ := world(t)
-	codeA, bodyA := call(t, h, bob, http.MethodPost, lane, start("u1", "queue:nowhere.p3", "hanzod.run", command()))
-	codeB, bodyB := call(t, h, bob, http.MethodPost, lane, start("u2", "queue:alice-box.p3", "hanzod.run", command()))
-	codeC, bodyC := call(t, h, bob, http.MethodPost, lane, start("u3", "queue:eve-box.p3", "hanzod.run", command()))
+	codeA, bodyA := call(t, h, bob, http.MethodPost, lane, start("u1", "queue:dev_6e6f7768657265000000000000000000.p3", "hanzod.run", command()))
+	codeB, bodyB := call(t, h, bob, http.MethodPost, lane, start("u2", "queue:dev_616c6963652d626f7800000000000000.p3", "hanzod.run", command()))
+	codeC, bodyC := call(t, h, bob, http.MethodPost, lane, start("u3", "queue:dev_6576652d626f78000000000000000000.p3", "hanzod.run", command()))
 	if codeA != http.StatusForbidden || codeB != codeA || codeC != codeA || bodyA != bodyB || bodyA != bodyC {
 		t.Fatalf("unknown %d %s / another's %d %s / another org's %d %s", codeA, bodyA, codeB, bodyB, codeC, bodyC)
 	}
-	if code, _ := call(t, h, alice, http.MethodPost, lane, start("u4", "queue:nowhere.p3", "hanzod.run", command())); code != http.StatusForbidden {
+	if code, _ := call(t, h, alice, http.MethodPost, lane, start("u4", "queue:dev_6e6f7768657265000000000000000000.p3", "hanzod.run", command())); code != http.StatusForbidden {
 		t.Errorf("an owner naming a host nobody linked: %d, want 403", code)
 	}
 	// Another org's admin cannot reach acme's machine from their own shard.
-	if code, _ := call(t, h, eve, http.MethodPost, lane, start("u5", "queue:alice-box.p3", "hanzod.run", command())); code != http.StatusForbidden {
+	if code, _ := call(t, h, eve, http.MethodPost, lane, start("u5", "queue:dev_616c6963652d626f7800000000000000.p3", "hanzod.run", command())); code != http.StatusForbidden {
 		t.Errorf("another org naming acme's machine: %d, want 403", code)
 	}
-	if code, _ := call(t, h, eve, http.MethodPost, lane, start("u6", "queue:eve-box.p3", "hanzod.run", command())); code != http.StatusOK {
+	if code, _ := call(t, h, eve, http.MethodPost, lane, start("u6", "queue:dev_6576652d626f78000000000000000000.p3", "hanzod.run", command())); code != http.StatusOK {
 		t.Errorf("another org's own machine: %d, want 200", code)
 	}
 	nothingStarted(t, srv)
@@ -589,20 +636,20 @@ func TestUnknownHostAndAnotherMembersHostAreOneAnswer(t *testing.T) {
 func TestRegistryDownFailsClosed(t *testing.T) {
 	srv, h, reg := world(t)
 	reg.fail(true)
-	if code, body := call(t, h, alice, http.MethodPost, lane, start("d1", "queue:alice-box.p3", "hanzod.run", command())); code != http.StatusServiceUnavailable {
+	if code, body := call(t, h, alice, http.MethodPost, lane, start("d1", "queue:dev_616c6963652d626f7800000000000000.p3", "hanzod.run", command())); code != http.StatusServiceUnavailable {
 		t.Fatalf("an owner while the registry is down: %d %s, want 503", code, body)
 	}
-	if code, _ := call(t, h, alice, http.MethodPost, lane+"/claim", map[string]any{"taskQueue": "queue:alice-box.p3", "identity": "alice"}); code != http.StatusServiceUnavailable {
+	if code, _ := call(t, h, alice, http.MethodPost, lane+"/claim", map[string]any{"taskQueue": "queue:dev_616c6963652d626f7800000000000000.p3", "identity": "alice"}); code != http.StatusServiceUnavailable {
 		t.Errorf("a claim while the registry is down: %d, want 503", code)
 	}
 	nothingStarted(t, srv)
-	echo := start("d2", "queue:alice-box.p3", "echo", map[string]any{"say": "hi"})
+	echo := start("d2", "queue:dev_616c6963652d626f7800000000000000.p3", "echo", map[string]any{"say": "hi"})
 	if code, body := call(t, h, bob, http.MethodPost, lane, echo); code != http.StatusOK {
 		t.Errorf("an echo needs no machine's say: %d %s", code, body)
 	}
 	// A render graph is not an echo: the worker that takes it posts its owner's token to
 	// a URL the graph names, so it needs the machine's owner's say like a command.
-	render := start("d2r", "queue:alice-box.p3", "studio.render", map[string]any{"prompt": map[string]any{}})
+	render := start("d2r", "queue:dev_616c6963652d626f7800000000000000.p3", "studio.render", map[string]any{"prompt": map[string]any{}})
 	if code, body := call(t, h, bob, http.MethodPost, lane, render); code != http.StatusServiceUnavailable {
 		t.Errorf("a render job for another's machine with the registry down: %d %s, want 503", code, body)
 	}
@@ -645,11 +692,11 @@ func TestTheLaneServesASenderOnlyWhereItsAuthorityReaches(t *testing.T) {
 // next job of any queue.
 func TestOnlyTheOwnerServesAMachinesQueue(t *testing.T) {
 	srv, h, _ := world(t)
-	if code, body := call(t, h, alice, http.MethodPost, lane, start("j1", "queue:alice-box.p3", "hanzod.run", command())); code != http.StatusOK {
+	if code, body := call(t, h, alice, http.MethodPost, lane, start("j1", "queue:dev_616c6963652d626f7800000000000000.p3", "hanzod.run", command())); code != http.StatusOK {
 		t.Fatalf("dispatch: %d %s", code, body)
 	}
 	claim := func(a actor, body any) (int, string) { return call(t, h, a, http.MethodPost, lane+"/claim", body) }
-	worker := map[string]any{"taskQueue": "queue:alice-box.p3", "identity": "alice-box", "leaseSeconds": 60}
+	worker := map[string]any{"taskQueue": "queue:dev_616c6963652d626f7800000000000000.p3", "identity": "alice-box", "leaseSeconds": 60}
 
 	for _, a := range []actor{bob, carol, grid, root, eve} {
 		if code, body := claim(a, worker); code != http.StatusForbidden {
@@ -657,11 +704,11 @@ func TestOnlyTheOwnerServesAMachinesQueue(t *testing.T) {
 		}
 	}
 	for name, raw := range map[string]string{
-		"upper case key":        `{"TASKQUEUE":"queue:alice-box.p3"}`,
-		"re-cased after empty":  `{"taskQueue":"","TASKqueue":"queue:alice-box.p3"}`,
-		"legacy spelling":       `{"taskQueue":"gpu:alice-box"}`,
-		"another legacy":        `{"taskQueue":"hanzod:alice-box.low"}`,
-		"padded and upper case": `{"taskQueue":" QUEUE:ALICE-BOX.P3 "}`,
+		"upper case key":        `{"TASKQUEUE":"queue:dev_616c6963652d626f7800000000000000.p3"}`,
+		"re-cased after empty":  `{"taskQueue":"","TASKqueue":"queue:dev_616c6963652d626f7800000000000000.p3"}`,
+		"legacy spelling":       `{"taskQueue":"gpu:dev_616c6963652d626f7800000000000000"}`,
+		"another legacy":        `{"taskQueue":"hanzod:dev_616c6963652d626f7800000000000000.low"}`,
+		"padded and upper case": `{"taskQueue":" QUEUE:dev_616c6963652d626f7800000000000000.P3 "}`,
 	} {
 		if code, body := claim(bob, raw); code != http.StatusForbidden {
 			t.Errorf("%s: %d %s, want 403", name, code, body)
@@ -672,7 +719,7 @@ func TestOnlyTheOwnerServesAMachinesQueue(t *testing.T) {
 		"no queue":      `{}`,
 		"empty queue":   `{"taskQueue":""}`,
 		"blank queue":   `{"taskQueue":"   "}`,
-		"queue emptied": `{"taskQueue":"queue:alice-box.p3","taskqueue":""}`,
+		"queue emptied": `{"taskQueue":"queue:dev_616c6963652d626f7800000000000000.p3","taskqueue":""}`,
 		"not JSON":      `not json`,
 	} {
 		for _, a := range []actor{bob, alice} {
@@ -778,7 +825,7 @@ func TestOnlyTheOwnerServesAMachinesQueue(t *testing.T) {
 // owner and an org admin.
 func TestSenderTouchesTheirOwnWork(t *testing.T) {
 	srv, h, _ := world(t)
-	if code, body := call(t, h, bob, http.MethodPost, lane, start("b1", "queue:team-box.p3", "hanzod.run", command())); code != http.StatusOK {
+	if code, body := call(t, h, bob, http.MethodPost, lane, start("b1", "queue:dev_7465616d2d626f780000000000000000.p3", "hanzod.run", command())); code != http.StatusOK {
 		t.Fatalf("dispatch: %d %s", code, body)
 	}
 	job := lane + "/b1/b1"
@@ -808,21 +855,21 @@ func TestWorkflowScheduleAndMCPAreAdmittedLikeAnActivity(t *testing.T) {
 		}
 	}
 	const workflows = "/v1/workflow/namespaces/gpu-jobs/workflows"
-	if code, body := call(t, h, bob, http.MethodPost, workflows, wf("w1", "queue:alice-box.p3")); code != http.StatusForbidden {
+	if code, body := call(t, h, bob, http.MethodPost, workflows, wf("w1", "queue:dev_616c6963652d626f7800000000000000.p3")); code != http.StatusForbidden {
 		t.Errorf("a member's workflow on another's host: %d %s, want 403", code, body)
 	}
 	if code, body := call(t, h, bob, http.MethodPost, workflows+"/signal-with-start",
-		`{"workflowId":"w2","WORKFLOWTYPE":{"name":"hanzod.run"},"TASKQUEUE":{"name":"queue:alice-box.p3"},"signalName":"go"}`); code != http.StatusForbidden {
+		`{"workflowId":"w2","WORKFLOWTYPE":{"name":"hanzod.run"},"TASKQUEUE":{"name":"queue:dev_616c6963652d626f7800000000000000.p3"},"signalName":"go"}`); code != http.StatusForbidden {
 		t.Errorf("a member's signal-with-start: %d %s, want 403", code, body)
 	}
-	if code, body := call(t, h, alice, http.MethodPost, workflows, wf("w3", "queue:alice-box.p3")); code != http.StatusOK {
+	if code, body := call(t, h, alice, http.MethodPost, workflows, wf("w3", "queue:dev_616c6963652d626f7800000000000000.p3")); code != http.StatusOK {
 		t.Fatalf("the owner's workflow: %d %s", code, body)
 	}
 	if w, ok, err := view.DescribeWorkflow("gpu-jobs", "w3", ""); err != nil || !ok || fields(t, w.Input)["_submitter"] != alice.user {
 		t.Fatalf("the owner's workflow input: %+v %v %v", w, ok, err)
 	}
 	if w, _, _ := view.DescribeWorkflow("gpu-jobs", "w3", ""); true {
-		if sent, err := vouch("acme", "hanzod.run", "queue:alice-box.p3", inputOf(w.Input)); err != nil || sent != alice.user {
+		if sent, err := vouch("acme", "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", inputOf(w.Input)); err != nil || sent != alice.user {
 			t.Errorf("the workflow's seal: %q, %v, want alice's", sent, err)
 		}
 	}
@@ -834,25 +881,25 @@ func TestWorkflowScheduleAndMCPAreAdmittedLikeAnActivity(t *testing.T) {
 			"action": map[string]any{"activityType": map[string]string{"name": "hanzod.run"}, "taskQueue": queue, "input": command()},
 		}
 	}
-	if code, body := call(t, h, bob, http.MethodPost, schedules, sched("s1", "queue:alice-box.p3")); code != http.StatusForbidden {
+	if code, body := call(t, h, bob, http.MethodPost, schedules, sched("s1", "queue:dev_616c6963652d626f7800000000000000.p3")); code != http.StatusForbidden {
 		t.Errorf("a member's schedule on another's host: %d %s, want 403", code, body)
 	}
-	if code, body := call(t, h, alice, http.MethodPost, schedules, sched("s2", "queue:alice-box.p3")); code != http.StatusOK {
+	if code, body := call(t, h, alice, http.MethodPost, schedules, sched("s2", "queue:dev_616c6963652d626f7800000000000000.p3")); code != http.StatusOK {
 		t.Fatalf("the owner's schedule: %d %s", code, body)
 	}
 	if s, ok, err := view.DescribeSchedule("gpu-jobs", "s2"); err != nil || !ok || fields(t, s.Action.Input)["_submitter"] != alice.user {
 		t.Fatalf("the owner's schedule input: %+v %v %v", s, ok, err)
 	}
 	if sc, _, _ := view.DescribeSchedule("gpu-jobs", "s2"); true {
-		if sent, err := vouch("acme", "hanzod.run", "queue:alice-box.p3", inputOf(sc.Action.Input)); err != nil || sent != alice.user {
+		if sent, err := vouch("acme", "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", inputOf(sc.Action.Input)); err != nil || sent != alice.user {
 			t.Errorf("the schedule's seal: %q, %v, want alice's", sent, err)
 		}
 	}
 	// Pointing one's own schedule at another's machine is a new address, and refused.
-	if code, body := call(t, h, alice, http.MethodPost, schedules+"/s2", sched("s2", "queue:team-box.p3")); code != http.StatusOK {
+	if code, body := call(t, h, alice, http.MethodPost, schedules+"/s2", sched("s2", "queue:dev_7465616d2d626f780000000000000000.p3")); code != http.StatusOK {
 		t.Errorf("an owner moving a schedule between their own machines: %d %s", code, body)
 	}
-	if code, body := call(t, h, bob, http.MethodPost, schedules+"/s2", sched("s2", "queue:team-box.p3")); code != http.StatusForbidden {
+	if code, body := call(t, h, bob, http.MethodPost, schedules+"/s2", sched("s2", "queue:dev_7465616d2d626f780000000000000000.p3")); code != http.StatusForbidden {
 		t.Errorf("a member rewriting another's schedule: %d %s, want 403", code, body)
 	}
 	if code, _ := call(t, h, bob, http.MethodDelete, schedules+"/s2", nil); code != http.StatusForbidden {
@@ -869,21 +916,21 @@ func TestWorkflowScheduleAndMCPAreAdmittedLikeAnActivity(t *testing.T) {
 	args := func(id, queue string) map[string]any {
 		return map[string]any{"namespace": "gpu-jobs", "workflow_id": id, "workflow_type": "hanzod.run", "task_queue": queue, "input": command()}
 	}
-	if code, body := call(t, h, bob, http.MethodPost, mcp, rpc("start_workflow", args("m1", "queue:alice-box.p3"))); code != http.StatusForbidden {
+	if code, body := call(t, h, bob, http.MethodPost, mcp, rpc("start_workflow", args("m1", "queue:dev_616c6963652d626f7800000000000000.p3"))); code != http.StatusForbidden {
 		t.Errorf("a member's MCP start on another's host: %d %s, want 403", code, body)
 	}
 	if code, body := call(t, h, bob, http.MethodPost, mcp, rpc("create_schedule", map[string]any{
-		"namespace": "gpu-jobs", "schedule_id": "m2", "cron": "@every 1h", "activity_type": "hanzod.run", "task_queue": "queue:alice-box.p3"})); code != http.StatusForbidden {
+		"namespace": "gpu-jobs", "schedule_id": "m2", "cron": "@every 1h", "activity_type": "hanzod.run", "task_queue": "queue:dev_616c6963652d626f7800000000000000.p3"})); code != http.StatusForbidden {
 		t.Errorf("a member's MCP schedule on another's host: %d %s, want 403", code, body)
 	}
-	if code, body := call(t, h, alice, http.MethodPost, mcp, rpc("start_workflow", args("m3", "queue:alice-box.p3"))); code != http.StatusOK {
+	if code, body := call(t, h, alice, http.MethodPost, mcp, rpc("start_workflow", args("m3", "queue:dev_616c6963652d626f7800000000000000.p3"))); code != http.StatusOK {
 		t.Fatalf("the owner's MCP start: %d %s", code, body)
 	}
 	if w, ok, err := view.DescribeWorkflow("gpu-jobs", "m3", ""); err != nil || !ok || fields(t, w.Input)["_submitter"] != alice.user {
 		t.Fatalf("the owner's MCP workflow input: %+v %v %v", w, ok, err)
 	}
 	if w, _, _ := view.DescribeWorkflow("gpu-jobs", "m3", ""); true {
-		if sent, err := vouch("acme", "hanzod.run", "queue:alice-box.p3", inputOf(w.Input)); err != nil || sent != alice.user {
+		if sent, err := vouch("acme", "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", inputOf(w.Input)); err != nil || sent != alice.user {
 			t.Errorf("the MCP workflow's seal: %q, %v, want alice's", sent, err)
 		}
 	}
@@ -947,14 +994,14 @@ func TestPlaneWritesAreAdmittedLikeTheSurface(t *testing.T) {
 		_, err := planeEnqueue(as(a), in)
 		return err
 	}
-	if err := enqueue(bob, "p1", "queue:alice-box.p3", "hanzod.run"); httpStatus(err) != http.StatusForbidden {
+	if err := enqueue(bob, "p1", "queue:dev_616c6963652d626f7800000000000000.p3", "hanzod.run"); httpStatus(err) != http.StatusForbidden {
 		t.Fatalf("a member enqueueing to another's host: %v, want 403", err)
 	}
 	if err := enqueue(bob, "p2", "gpu-jobs", "hanzod.run"); httpStatus(err) != http.StatusForbidden {
 		t.Fatalf("a member's command for any host: %v, want 403", err)
 	}
 	nothingStarted(t, srv)
-	if err := enqueue(alice, "p3", "queue:alice-box.p3", "hanzod.run"); err != nil {
+	if err := enqueue(alice, "p3", "queue:dev_616c6963652d626f7800000000000000.p3", "hanzod.run"); err != nil {
 		t.Fatalf("the owner: %v", err)
 	}
 	if err := enqueue(carol, "p4", "gpu-jobs", "hanzod.run"); err != nil {
@@ -968,7 +1015,7 @@ func TestPlaneWritesAreAdmittedLikeTheSurface(t *testing.T) {
 	if err := enqueue(bob, "p3", "gpu-jobs", "echo"); httpStatus(err) != http.StatusConflict {
 		t.Errorf("a member re-using another's job id: %v, want 409", err)
 	}
-	if err := enqueue(alice, "p3", "queue:alice-box.p3", "hanzod.run"); err != nil {
+	if err := enqueue(alice, "p3", "queue:dev_616c6963652d626f7800000000000000.p3", "hanzod.run"); err != nil {
 		t.Errorf("the owner's own retry: %v", err)
 	}
 
@@ -1025,34 +1072,44 @@ func TestPlaneWritesAreAdmittedLikeTheSurface(t *testing.T) {
 // What a worker polls is told from what an app names, whatever its case and however
 // many orgs and tiers it carries.
 func TestClassifyReadsQueuesAsWorkersPollThem(t *testing.T) {
+	dgx := machineID("dgx")
 	for raw, want := range map[string]struct {
 		q  queue
 		ok bool
 	}{
-		"queue:dgx.p3":      {queue{shapeHost, "dgx"}, true},
-		"queue:acme.dgx.p1": {queue{shapeHost, "dgx"}, true},
-		"QUEUE:DGX.P4":      {queue{shapeHost, "dgx"}, true},
-		"queue:any.p2":      {queue{shapeLane, ""}, true},
-		"queue:acme.any.p4": {queue{shapeLane, ""}, true},
-		"gpu:dgx":           {queue{shapeHost, "dgx"}, true},
-		"gpu:dgx.high":      {queue{shapeHost, "dgx"}, true},
-		"hanzod:dgx.low":    {queue{shapeHost, "dgx"}, true},
-		"gpu-jobs":          {queue{shapeLane, ""}, true},
-		"gpu-jobs.low":      {queue{shapeLane, ""}, true},
-		"fleet":             {queue{}, true},
-		"my-app":            {queue{}, true},
-		"default":           {queue{}, true},
-		"":                  {queue{}, true},
-		"gpu:dgx.p3":        {queue{}, false},
-		"gpu:dg_x":          {queue{}, false},
-		"gpu:My Mac.local":  {queue{}, false},
-		"hanzod:dgx_1":      {queue{}, false},
-		"gpu:":              {queue{}, false},
-		"queue:":            {queue{}, false},
-		"queue:dgx":         {queue{}, false},
-		"queue:dgx.p9":      {queue{}, false},
-		"queue:a.b.c.p1":    {queue{}, false},
-		"queue:dg_x.p1":     {queue{}, false},
+		"queue:" + dgx + ".p3":                  {queue{shapeHost, dgx}, true},
+		"QUEUE:" + strings.ToUpper(dgx) + ".P4": {queue{shapeHost, dgx}, true},
+		"queue:any.p2":                          {queue{shapeLane, ""}, true},
+		"gpu:" + dgx:                            {queue{shapeHost, dgx}, true},
+		"gpu:" + dgx + ".high":                  {queue{shapeHost, dgx}, true},
+		"hanzod:" + dgx + ".low":                {queue{shapeHost, dgx}, true},
+		"gpu-jobs":                              {queue{shapeLane, ""}, true},
+		"gpu-jobs.low":                          {queue{shapeLane, ""}, true},
+		"fleet":                                 {queue{}, true},
+		"my-app":                                {queue{}, true},
+		"default":                               {queue{}, true},
+		"":                                      {queue{}, true},
+		// A machine is named by its id and by nothing it is called, and an org is no part of
+		// a queue: each of these claims a worker's prefix and addresses nobody.
+		"queue:dgx.p3":              {queue{}, false},
+		"queue:acme.dgx.p1":         {queue{}, false},
+		"queue:acme." + dgx + ".p1": {queue{}, false},
+		"queue:acme.any.p4":         {queue{}, false},
+		"gpu:dgx":                   {queue{}, false},
+		"gpu:dgx.high":              {queue{}, false},
+		"hanzod:dgx.low":            {queue{}, false},
+		"gpu:" + dgx + ".p3":        {queue{}, false},
+		"gpu:dev_ABC":               {queue{}, false},
+		"gpu:dg_x":                  {queue{}, false},
+		"gpu:My Mac.local":          {queue{}, false},
+		"hanzod:dgx_1":              {queue{}, false},
+		"gpu:":                      {queue{}, false},
+		"queue:":                    {queue{}, false},
+		"queue:dgx":                 {queue{}, false},
+		"queue:" + dgx:              {queue{}, false},
+		"queue:" + dgx + ".p9":      {queue{}, false},
+		"queue:a.b.c.p1":            {queue{}, false},
+		"queue:dg_x.p1":             {queue{}, false},
 	} {
 		if got, ok := classify(raw); got != want.q || ok != want.ok {
 			t.Errorf("classify(%q) = %+v %v, want %+v %v", raw, got, ok, want.q, want.ok)
@@ -1122,10 +1179,10 @@ func TestEventStreamHidesAnotherMembersWork(t *testing.T) {
 	forCarol, stopCarol := watch(t, h, carol)
 	defer stopCarol()
 
-	if code, body := call(t, h, alice, http.MethodPost, lane, start("e1", "queue:alice-box.p3", "hanzod.run", command())); code != http.StatusOK {
+	if code, body := call(t, h, alice, http.MethodPost, lane, start("e1", "queue:dev_616c6963652d626f7800000000000000.p3", "hanzod.run", command())); code != http.StatusOK {
 		t.Fatalf("dispatch: %d %s", code, body)
 	}
-	code, body := call(t, h, alice, http.MethodPost, lane+"/claim", map[string]any{"taskQueue": "queue:alice-box.p3", "identity": "alice-box", "leaseSeconds": 60})
+	code, body := call(t, h, alice, http.MethodPost, lane+"/claim", map[string]any{"taskQueue": "queue:dev_616c6963652d626f7800000000000000.p3", "identity": "alice-box", "leaseSeconds": 60})
 	var got tasks.StandaloneActivity
 	if code != http.StatusOK || json.Unmarshal([]byte(body), &got) != nil {
 		t.Fatalf("claim: %d %s", code, body)
@@ -1149,7 +1206,7 @@ func TestEventStreamHidesAnotherMembersWork(t *testing.T) {
 		sees bool
 	}{{"the owner", forAlice, true}, {"an org admin", forCarol, true}, {"another member", forBob, false}} {
 		text := c.s.text()
-		for _, leak := range []string{sentinel, "alice-box", "leaseToken", `"_submitter":"u-alice"`} {
+		for _, leak := range []string{sentinel, machineID("alice-box"), "leaseToken", `"_submitter":"u-alice"`} {
 			if strings.Contains(text, leak) != c.sees {
 				t.Errorf("%s: the stream carrying %q = %v, want %v\n%s", c.name, leak, !c.sees, c.sees, text)
 			}
@@ -1166,7 +1223,7 @@ func TestPlaneCancelNamesTheRun(t *testing.T) {
 	srv, h, _ := world(t)
 	body := map[string]any{
 		"activityId": "r1", "runId": "run-9", "activityType": map[string]string{"name": "hanzod.run"},
-		"taskQueue": "queue:alice-box.p3", "input": command(),
+		"taskQueue": "queue:dev_616c6963652d626f7800000000000000.p3", "input": command(),
 	}
 	if code, out := call(t, h, alice, http.MethodPost, lane, body); code != http.StatusOK {
 		t.Fatalf("dispatch: %d %s", code, out)

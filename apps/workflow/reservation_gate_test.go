@@ -77,7 +77,7 @@ func TestReservationGateBlocksWorkerClaimAndDirectEnqueue(t *testing.T) {
 		"activityId":   "direct-1",
 		"runId":        "direct-1",
 		"activityType": map[string]any{"name": "hanzod.run"},
-		"taskQueue":    "queue:dgx.p2",
+		"taskQueue":    "queue:dev_64677800000000000000000000000000.p2",
 		"input":        map[string]any{"target": "dgx", "class": "p2"},
 	})
 	if code != http.StatusConflict {
@@ -104,21 +104,21 @@ func TestReservationGateBlocksWorkerClaimAndDirectEnqueue(t *testing.T) {
 		t.Fatalf("unreserved worker spark claim = %d (%s), want 200", code, body)
 	}
 
-	// 4. Pre-queue a job pinned to gpu:dgx; worker dgx WITHOUT reservation_id gets 204, WITH reservation_id gets 200.
+	// 4. Pre-queue a job pinned to gpu:dev_64677800000000000000000000000000; worker dgx WITHOUT reservation_id gets 204, WITH reservation_id gets 200.
 	if _, err := srv.View(tasks.Org("acme")).StartActivity("gpu-jobs", "pinned-1", "pinned-1",
-		tasks.TypeRef{Name: "echo"}, "gpu:dgx", json.RawMessage(`{"class":"p1"}`),
+		tasks.TypeRef{Name: "echo"}, "gpu:dev_64677800000000000000000000000000", json.RawMessage(`{"class":"p1"}`),
 		&tasks.RetryPolicy{MaximumAttempts: 1}, "", "1h", "10m", "2m", "u-alice", "pinned-1"); err != nil {
 		t.Fatalf("queue pinned-1: %v", err)
 	}
 	code, _ = req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities/claim", "acme", map[string]any{
-		"taskQueue": "gpu:dgx",
+		"taskQueue": "gpu:dev_64677800000000000000000000000000",
 		"identity":  "dgx",
 	})
 	if code != http.StatusNoContent {
 		t.Fatalf("dgx claim without reservation_id = %d, want 204", code)
 	}
 	code, body = req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities/claim", "acme", map[string]any{
-		"taskQueue":      "gpu:dgx",
+		"taskQueue":      "gpu:dev_64677800000000000000000000000000",
 		"identity":       "dgx",
 		"reservation_id": activeLeaseID,
 	})
@@ -128,13 +128,13 @@ func TestReservationGateBlocksWorkerClaimAndDirectEnqueue(t *testing.T) {
 
 	// 5. Once reservation releases, worker dgx claims queued work normally without reservation_id.
 	if _, err := srv.View(tasks.Org("acme")).StartActivity("gpu-jobs", "after-1", "after-1",
-		tasks.TypeRef{Name: "echo"}, "gpu:dgx", json.RawMessage(`{}`),
+		tasks.TypeRef{Name: "echo"}, "gpu:dev_64677800000000000000000000000000", json.RawMessage(`{}`),
 		&tasks.RetryPolicy{MaximumAttempts: 1}, "", "1h", "10m", "2m", "u-bob", "after-1"); err != nil {
 		t.Fatalf("queue after-1: %v", err)
 	}
 	dgxReserved.Store(false)
 	code, body = req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities/claim", "acme", map[string]any{
-		"taskQueue": "gpu:dgx",
+		"taskQueue": "gpu:dev_64677800000000000000000000000000",
 		"identity":  "dgx",
 	})
 	if code != http.StatusOK {

@@ -87,7 +87,7 @@ func TestTwoReplicasEnqueueOneIdOnce(t *testing.T) {
 
 		// A worker claims one through one pod; a late enqueue through either leaves it claimed.
 		code, body := req(t, httpMux(a), http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities/claim", "acme",
-			map[string]any{"taskQueue": "gpu:dgx", "identity": "dgx", "leaseSeconds": 120})
+			map[string]any{"taskQueue": "gpu:dev_64677800000000000000000000000000", "identity": "dgx", "leaseSeconds": 120})
 		if code != http.StatusOK {
 			t.Fatalf("claim = %d %s", code, body)
 		}

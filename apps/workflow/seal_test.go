@@ -14,7 +14,7 @@ import (
 
 func sealed1(t *testing.T, input string) json.RawMessage {
 	t.Helper()
-	out, ref := seal("acme", "u-alice", "hanzod.run", "queue:alice-box.p3", json.RawMessage(input))
+	out, ref := seal("acme", "u-alice", "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", json.RawMessage(input))
 	if ref != nil {
 		t.Fatalf("seal(%s): %v", input, ref)
 	}
@@ -43,7 +43,7 @@ func TestASealNamesOneSenderAndDropsEverySpellingOfItsFields(t *testing.T) {
 				t.Errorf("%s: %s: a spelling of a gate field survived: %q", name, out, k)
 			}
 		}
-		if got, err := vouch("acme", "hanzod.run", "queue:alice-box.p3", out); err != nil || got != "u-alice" {
+		if got, err := vouch("acme", "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", out); err != nil || got != "u-alice" {
 			t.Errorf("%s: vouch = %q, %v, want u-alice", name, got, err)
 		}
 	}
@@ -85,33 +85,33 @@ func TestASealIsWorthNothingOnAnotherJob(t *testing.T) {
 		input           json.RawMessage
 		want            error
 	}{
-		"another sender":         {"acme", "hanzod.run", "queue:alice-box.p3", with("_submitter", `"u-eve"`), errBadSeal},
-		"another org":            {"other", "hanzod.run", "queue:alice-box.p3", good, errBadSeal},
-		"another type":           {"acme", "coding.run", "queue:alice-box.p3", good, errBadSeal},
-		"another queue":          {"acme", "hanzod.run", "queue:bob-box.p3", good, errBadSeal},
-		"another input":          {"acme", "hanzod.run", "queue:alice-box.p3", with("command", `"rm -rf /"`), errBadSeal},
-		"an added field":         {"acme", "hanzod.run", "queue:alice-box.p3", with("sandbox", `"workspace"`), errBadSeal},
-		"a case variant":         {"acme", "hanzod.run", "queue:alice-box.p3", with("_Stamp", `"00"`), errBadSeal},
-		"no seal":                {"acme", "hanzod.run", "queue:alice-box.p3", with("_stamp", ``), errUnsealed},
-		"no sender":              {"acme", "hanzod.run", "queue:alice-box.p3", with("_submitter", ``), errBadSeal},
-		"a forged seal":          {"acme", "hanzod.run", "queue:alice-box.p3", with("_stamp", `"`+strings.Repeat("ab", 32)+`"`), errBadSeal},
-		"a seal that is not hex": {"acme", "hanzod.run", "queue:alice-box.p3", with("_stamp", `"zz"`), errBadSeal},
-		"not an object":          {"acme", "hanzod.run", "queue:alice-box.p3", json.RawMessage(`[1]`), errUnsealed},
+		"another sender":         {"acme", "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", with("_submitter", `"u-eve"`), errBadSeal},
+		"another org":            {"other", "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", good, errBadSeal},
+		"another type":           {"acme", "coding.run", "queue:dev_616c6963652d626f7800000000000000.p3", good, errBadSeal},
+		"another queue":          {"acme", "hanzod.run", "queue:dev_626f622d626f78000000000000000000.p3", good, errBadSeal},
+		"another input":          {"acme", "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", with("command", `"rm -rf /"`), errBadSeal},
+		"an added field":         {"acme", "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", with("sandbox", `"workspace"`), errBadSeal},
+		"a case variant":         {"acme", "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", with("_Stamp", `"00"`), errBadSeal},
+		"no seal":                {"acme", "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", with("_stamp", ``), errUnsealed},
+		"no sender":              {"acme", "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", with("_submitter", ``), errBadSeal},
+		"a forged seal":          {"acme", "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", with("_stamp", `"`+strings.Repeat("ab", 32)+`"`), errBadSeal},
+		"a seal that is not hex": {"acme", "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", with("_stamp", `"zz"`), errBadSeal},
+		"not an object":          {"acme", "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", json.RawMessage(`[1]`), errUnsealed},
 	} {
 		if got, err := vouch(c.org, c.typ, c.queue, c.input); !errors.Is(err, c.want) || got != "" {
 			t.Errorf("%s: vouch = %q, %v, want %v", name, got, err, c.want)
 		}
 	}
-	if got, err := vouch("acme", "hanzod.run", " QUEUE:alice-box.p3 ", good); err != nil || got != "u-alice" {
+	if got, err := vouch("acme", "hanzod.run", " QUEUE:dev_616c6963652d626f7800000000000000.p3 ", good); err != nil || got != "u-alice" {
 		t.Errorf("a queue read the way a worker reads it: %q, %v", got, err)
 	}
 	// Another key is another gate: a seal made under it is not this one's.
 	sealKey = sealKeyOf([]byte("another deployment's master key!!"))
-	if _, err := vouch("acme", "hanzod.run", "queue:alice-box.p3", good); !errors.Is(err, errBadSeal) {
+	if _, err := vouch("acme", "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", good); !errors.Is(err, errBadSeal) {
 		t.Errorf("a seal under another key: %v, want errBadSeal: a stamp that does not check, not no stamp", err)
 	}
 	sealKey = nil
-	if _, err := vouch("acme", "hanzod.run", "queue:alice-box.p3", good); !errors.Is(err, errNoSeal) {
+	if _, err := vouch("acme", "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", good); !errors.Is(err, errNoSeal) {
 		t.Errorf("no key: %v, want errNoSeal", err)
 	}
 	if _, ref := seal("acme", "u-alice", "hanzod.run", "q", json.RawMessage(`{}`)); ref == nil || ref.status != http.StatusServiceUnavailable {
@@ -132,7 +132,7 @@ func TestASealSurvivesTheEnginesRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := vouch("acme", "hanzod.run", "queue:alice-box.p3", back); err != nil || got != "u-alice" {
+	if got, err := vouch("acme", "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", back); err != nil || got != "u-alice" {
 		t.Errorf("after a round trip through a generic value: %q, %v, want u-alice (%s)", got, err, back)
 	}
 }

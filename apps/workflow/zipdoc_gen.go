@@ -53,7 +53,7 @@ func init() {
 			"EnqueueIn.heartbeat": "Heartbeat, Start and Close are durations in Go syntax (\"1h0m0s\"), each\npositive and at most 30 days: the lease a claimer keeps by heartbeating, how\nlong the job may wait to be claimed, and how long one claim may run.",
 			"EnqueueIn.input":     "Input is the job's JSON input, at most 1 MiB, handed to the claimer verbatim.",
 			"EnqueueIn.namespace": "Namespace is the lane, and only gpu-jobs is accepted.",
-			"EnqueueIn.queue":     "Queue is the task queue within the lane a worker claims from: gpu-jobs, or\ngpu:<identity> for one machine.",
+			"EnqueueIn.queue":     "Queue is the task queue within the lane a worker claims from: gpu-jobs, or\ngpu:<device id> for one machine.",
 			"EnqueueIn.type":      "Type is the job type a worker dispatches on, and only studio.render is accepted.",
 		},
 	})

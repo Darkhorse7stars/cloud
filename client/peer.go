@@ -1121,9 +1121,9 @@ const (
 	FlagsHold = "flags_hold"
 	// DevicesOwns answers whether a person owns a linked device that is not revoked.
 	DevicesOwns = "devices_owns"
-	// DevicesHosts answers which active devices of the caller's org answer to a host
-	// name, or belong to one person: who a machine belongs to, asked by whatever
-	// puts work on its queue or serves it.
+	// DevicesHosts answers which active device of the caller's org a queue's id names,
+	// or which belong to one person: who a machine belongs to, asked by whatever puts
+	// work on its queue or serves it.
 	DevicesHosts = "devices_hosts"
 	// DevicesDispatch resolves and leases a linked desktop login for a /v1/dev session.
 	DevicesDispatch = "devices_dispatch"
@@ -2171,10 +2171,12 @@ type SourceOwned struct {
 	PublicKey string `json:"publicKey,omitempty"`
 }
 
-// HostIn asks the device registry about machines of the caller's org: those that
-// answer to Host, those Subject owns, or both together. At least one is named.
+// HostIn asks the device registry about machines of the caller's org: the one
+// device a queue names by id, those Subject owns, or both together. At least one is
+// named. A machine is its id and nothing it was called: a name is whatever its
+// owner typed, and two machines may carry one.
 type HostIn struct {
-	Host    string `json:"host"`    // the name a worker queues work under: first DNS label, lowercased
+	ID      string `json:"id"`      // the device a queue names: the id the registry issued at link, dev_ and 32 hex digits
 	Subject string `json:"subject"` // an owner's IAM subject, `app:<owner>/<name>` for the org's fleet
 }
 
@@ -2182,6 +2184,7 @@ type HostIn struct {
 // work on it needs.
 type HostDevice struct {
 	ID    string `json:"id"`
+	Name  string `json:"name"`  // what its owner calls it, for display and for the fleet's reservations: never an address
 	Owner string `json:"owner"` // the subject that linked it
 	Fleet bool   `json:"fleet"` // the org's application identity linked it: the org owns it
 	Open  bool   `json:"open"`  // its owner let teammates' jobs run on it: a switch of its own, off at link
@@ -3611,7 +3614,7 @@ type EnqueueIn struct {
 	// Type is the job type a worker dispatches on, and only studio.render is accepted.
 	Type string `json:"type" validate:"required"`
 	// Queue is the task queue within the lane a worker claims from: gpu-jobs, or
-	// gpu:<identity> for one machine.
+	// gpu:<device id> for one machine.
 	Queue string `json:"queue" validate:"required"`
 	// Input is the job's JSON input, at most 1 MiB, handed to the claimer verbatim.
 	Input []byte `json:"input"`

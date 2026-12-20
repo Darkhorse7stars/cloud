@@ -13,8 +13,8 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"hanzo.ai/authz"
@@ -23,6 +23,7 @@ import (
 	iampeer "hanzo.ai/cloud/client/iam"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
+	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/principal"
 	"zap-proto.io/zip"
 )
@@ -48,17 +49,21 @@ const (
 	submitter = "_submitter"
 	// registryWithin bounds one question to the device registry.
 	registryWithin = 5 * time.Second
-	// hostAny is the host a worker's `queue:any.pN` names: every machine of the org.
-	hostAny = "any"
 )
 
-// The queue spellings that name a machine are the ones a worker polls
-// (hanzod tasks_worker claim_queues): `queue:<host>.p1..p4`,
-// `queue:<org>.<host>.p1..p4`, `queue:any.p1..p4`, `gpu:<host>` and `hanzod:<host>`
-// with an optional `.high` or `.low`, and the shared lane `gpu-jobs`.
+// A machine is named in a queue by the id the device registry issued it at link, and
+// by nothing its owner typed: a name is display, two machines may carry one, and a
+// queue that went by it would hand work to whoever took the name first. The
+// spellings a worker polls are `queue:<id>.p1..p4`, `gpu:<id>` and `hanzod:<id>`
+// with an optional `.high` or `.low`, `queue:any.p1..p4` for every machine of the
+// org, and the shared lane `gpu-jobs`. A queue that went by a name, or by an org and
+// a name, is not one a worker polls.
+const deviceToken = `(?:dev|src)_[0-9a-f]{32}`
+
 var (
-	hostQueue   = regexp.MustCompile(`^queue:(?:[a-z0-9-]+\.)?([a-z0-9-]+)\.p[1-4]$`)
-	legacyQueue = regexp.MustCompile(`^(?:gpu|hanzod):([a-z0-9-]+)(?:\.(?:high|low))?$`)
+	hostQueue   = regexp.MustCompile(`^queue:(` + deviceToken + `)\.p[1-4]$`)
+	legacyQueue = regexp.MustCompile(`^(?:gpu|hanzod):(` + deviceToken + `)(?:\.(?:high|low))?$`)
+	anyQueue    = regexp.MustCompile(`^queue:any\.p[1-4]$`)
 	sharedLane  = regexp.MustCompile(`^gpu-jobs(?:\.(?:high|low))?$`)
 )
 
@@ -68,7 +73,7 @@ type shape int
 const (
 	// shapeOpen is work for no machine in particular: an app's own queue.
 	shapeOpen shape = iota
-	// shapeHost is work for one named machine.
+	// shapeHost is work for one machine, named by its device id.
 	shapeHost
 	// shapeLane is work for whichever machine of the org takes it.
 	shapeLane
@@ -76,31 +81,28 @@ const (
 
 // queue is a task queue name read for what it addresses.
 type queue struct {
-	shape shape
-	host  string
+	shape  shape
+	device string
 }
 
 // classify reads a queue name as a worker would. It answers false for a name that
 // claims a prefix a worker polls by (`queue:`, `gpu:`, `hanzod:`) and is not one a worker
-// writes: that is refused rather than treated as an app's own queue. A machine whose name
-// has a character outside a-z, 0-9 and `-` would otherwise queue its work where nobody
-// asks who it is for, and the worker would refuse even its owner's jobs.
+// writes: that is refused rather than treated as an app's own queue. A machine's name in
+// one is such a name, and so is an org's: neither addresses a machine, and a queue that
+// went by one would be work for whoever typed it first.
 func classify(raw string) (queue, bool) {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	switch {
+	case anyQueue.MatchString(s), sharedLane.MatchString(s):
+		return queue{shape: shapeLane}, true
 	case strings.HasPrefix(s, "queue:"):
 		m := hostQueue.FindStringSubmatch(s)
 		if m == nil {
 			return queue{}, false
 		}
-		if m[1] == hostAny {
-			return queue{shape: shapeLane}, true
-		}
-		return queue{shape: shapeHost, host: m[1]}, true
+		return queue{shape: shapeHost, device: m[1]}, true
 	case legacyQueue.MatchString(s):
-		return queue{shape: shapeHost, host: legacyQueue.FindStringSubmatch(s)[1]}, true
-	case sharedLane.MatchString(s):
-		return queue{shape: shapeLane}, true
+		return queue{shape: shapeHost, device: legacyQueue.FindStringSubmatch(s)[1]}, true
 	case strings.HasPrefix(s, "gpu:") || strings.HasPrefix(s, "hanzod:"):
 		return queue{}, false
 	}
@@ -184,14 +186,14 @@ func callerPlane(ctx context.Context) who {
 }
 
 // hostsOf is the device registry's answer, asked on the plane because the registry
-// is the devices app's store: the active devices of org that answer to host, or that
-// subject owns. A registry that cannot answer is an error, never an empty list. A
+// is the devices app's store: the active device of org that id names, or the devices
+// that subject owns. A registry that cannot answer is an error, never an empty list. A
 // test replaces it.
-var hostsOf = func(ctx context.Context, org, user, host, subject string) ([]client.HostDevice, error) {
+var hostsOf = func(ctx context.Context, org, user, id, subject string) ([]client.HostDevice, error) {
 	ctx, cancel := context.WithTimeout(cloud.For(ctx, org), registryWithin)
 	defer cancel()
 	out, err := devicespeer.DevicesHosts(zip.WithCaller(ctx, zip.Caller{Org: org, User: user}),
-		&client.HostIn{Host: host, Subject: subject})
+		&client.HostIn{ID: id, Subject: subject})
 	if err != nil {
 		return nil, err
 	}
@@ -203,8 +205,9 @@ type grant struct {
 	// authority is the basis: member (work no machine owner answers for), owner,
 	// org-admin, or team.
 	authority string
-	host      string
-	owners    []string
+	// device is the id of the machine the work is for, and the audit trail's name for it.
+	device string
+	owners []string
 }
 
 // authorityOver is the basis on which w may put work on device d, "" for none.
@@ -249,13 +252,13 @@ func mayAddress(ctx context.Context, w who, q queue, types ...string) (grant, *r
 		return grant{authority: "member"}, nil
 	}
 	if harmlessAll(types) {
-		return grant{authority: "member", host: q.host}, nil
+		return grant{authority: "member", device: q.device}, nil
 	}
-	devs, ref := hostDevices(ctx, w, q.host, "")
+	devs, ref := hostDevices(ctx, w, q.device, "")
 	if ref != nil {
 		return grant{}, ref
 	}
-	g := grant{host: q.host}
+	g := grant{device: q.device}
 	var bases []string
 	for _, d := range devs {
 		a := authorityOver(w, d)
@@ -274,18 +277,18 @@ func mayAddress(ctx context.Context, w who, q queue, types ...string) (grant, *r
 }
 
 // notAQueue is the answer for a name that claims a worker's prefix and is not one a worker
-// writes, and says what a host's name is made of.
-const notAQueue = "that is not a queue name a worker polls: a machine's name in one has only a-z, 0-9 and -"
+// writes, and says what a machine is called in one.
+const notAQueue = "that is not a queue name a worker polls: a machine is named in one by its device id, never by what it is called"
 
-// noHost is the one answer for a host nobody linked and a host that is somebody
+// noHost is the one answer for a machine nobody linked and a machine that is somebody
 // else's, so a refusal does not tell a caller which names the org's machines have.
-const noHost = "no host of this org that you may use answers to that name"
+const noHost = "no machine of this org that you may use has that id"
 
-// hostDevices is the active devices of w's org that answer to host, or that subject
-// owns; none is a refusal, because work for a machine nobody linked has nobody to be
-// safe against.
-func hostDevices(ctx context.Context, w who, host, subject string) ([]client.HostDevice, *refusal) {
-	devs, err := hostsOf(ctx, w.org, w.user, host, subject)
+// hostDevices is the active device of w's org that id names, or the devices that
+// subject owns; none is a refusal, because work for a machine nobody linked has nobody
+// to be safe against.
+func hostDevices(ctx context.Context, w who, id, subject string) ([]client.HostDevice, *refusal) {
+	devs, err := hostsOf(ctx, w.org, w.user, id, subject)
 	if err != nil {
 		return nil, refused(http.StatusServiceUnavailable, "the device registry cannot be reached")
 	}
@@ -310,7 +313,7 @@ func mayServe(ctx context.Context, w who, q queue) *refusal {
 		_, ref := hostDevices(ctx, w, "", w.user)
 		return ref
 	}
-	devs, ref := hostDevices(ctx, w, q.host, "")
+	devs, ref := hostDevices(ctx, w, q.device, "")
 	if ref != nil {
 		return ref
 	}
@@ -381,7 +384,7 @@ const (
 // gate sealed it: a job with no seal, or one that does not check, is not one the gate
 // admitted and is cancelled, whatever its input says of its sender. Work for a host runs
 // only on that host's owner's worker and only while its sender still has authority over
-// every device that answers to the host. Work for the lane runs only where servesLane
+// the device the queue names. Work for the lane runs only where servesLane
 // says, for an org admin who still is one; an application never sends it.
 func mayRun(ctx context.Context, c who, rawQueue, typ string, input json.RawMessage) (ruling, string, string) {
 	q, ok := classify(rawQueue)
@@ -422,13 +425,13 @@ func mayRun(ctx context.Context, c who, rawQueue, typ string, input json.RawMess
 }
 
 // placed decides whether the machines c owns are ones sender s's authority reaches:
-// every device that answers to the host, or every device c owns for the lane.
+// the device the queue names, or every device c owns for the lane.
 func placed(ctx context.Context, c who, q queue, s who) (ruling, string) {
-	host, owner := q.host, ""
+	device, owner := q.device, ""
 	if q.shape == shapeLane {
-		host, owner = "", c.user
+		device, owner = "", c.user
 	}
-	devs, ref := hostDevices(ctx, c, host, owner)
+	devs, ref := hostDevices(ctx, c, device, owner)
 	if ref != nil {
 		return notHere, ref.msg
 	}
@@ -555,41 +558,30 @@ var (
 	laneWindow = time.Minute
 )
 
-// tally counts what each sender put on a queue in the window it is in.
-type tally struct {
-	mu   sync.Mutex
-	seen map[string]*count
-}
+// tally counts what each sender put on a queue in the window it is in. The count is
+// the deployment's (coord): every replica charges the same window, so a sender spread
+// across replicas is held to the cap and not to the cap times the replicas. While the
+// shared count cannot be asked, each replica admits its share of the cap rounded up
+// (coord.Ceiling), so a sender's most is the cap plus one a window for each replica
+// beyond the first, and a ceiling the count cannot read never refuses everyone.
+type tally struct{ w *cloud.Window }
 
-type count struct {
-	n     int
-	since time.Time
-}
+func newTally(name string) *tally { return &tally{w: cloud.NewWindow(name, 0, 0)} }
 
 var (
-	laneTally = &tally{seen: map[string]*count{}}
-	echoTally = &tally{seen: map[string]*count{}}
+	laneTally = newTally("workflow.lane")
+	echoTally = newTally("workflow.echo")
 )
 
-// take counts one more for key, and says whether it was within limit.
+// take counts one more for key, and says whether it was within limit. Over the limit
+// nothing is charged.
 func (t *tally) take(key string, limit int) bool {
-	now := time.Now()
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if len(t.seen) > 4096 {
-		for k, c := range t.seen {
-			if now.Sub(c.since) >= laneWindow {
-				delete(t.seen, k)
-			}
-		}
-	}
-	c := t.seen[key]
-	if c == nil || now.Sub(c.since) >= laneWindow {
-		c = &count{since: now}
-		t.seen[key] = c
-	}
-	c.n++
-	return c.n <= limit
+	sum := sha256.Sum256([]byte(key))
+	window := strconv.FormatInt(time.Now().Unix()/int64(laneWindow/time.Second), 10)
+	_, _, ok := t.w.Ceiling([]coord.Window{{
+		Key: hex.EncodeToString(sum[:16]) + ":" + window, Limit: limit, TTL: 2 * laneWindow,
+	}})
+	return ok
 }
 
 // record appends one `workflow.dispatch` row: who, the host and its owners, the basis
@@ -603,13 +595,13 @@ func record(ctx context.Context, w who, op, rawQueue string, types []string, g g
 	}
 	sum := sha256.Sum256(input)
 	after := map[string]any{
-		"op": op, "queue": rawQueue, "types": types, "host": g.host, "owners": g.owners,
+		"op": op, "queue": rawQueue, "types": types, "device": g.device, "owners": g.owners,
 		"authority": g.authority, "input_bytes": len(input), "input_sha256": hex.EncodeToString(sum[:]),
 	}
 	rec := audit.Record{
 		Actor:    audit.Actor{Org: w.org, Sub: w.user},
 		Action:   "workflow.dispatch",
-		Resource: audit.Resource{Type: "workflow", ID: cmp.Or(g.host, rawQueue)},
+		Resource: audit.Resource{Type: "workflow", ID: cmp.Or(g.device, rawQueue)},
 		Auth:     audit.AuthContext{Method: "jwt"},
 		Outcome:  audit.Outcome{Result: "success", Status: http.StatusOK},
 	}

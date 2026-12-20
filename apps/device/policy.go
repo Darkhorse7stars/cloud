@@ -148,11 +148,10 @@ func isProviderTeamShared(deviceScope string, p prov) bool {
 // org's, never a person's to open.
 func opened(r row) bool { return r.RunJobs && !fleet(r.Subject) }
 
-// hostName is the name work is queued under for a device named raw: the first DNS
-// label, lowercased to ASCII letters and digits, with runs of `-` and `_` folded to
-// one `-`. It is the rule a worker applies to its own hostname when it names its
-// queues (hanzod tasks_worker sanitize_hostname), so a queue and a device meet on
-// the same string whatever case or domain the machine reports.
+// hostName is a device's name as the fleet spells a machine for display and for its
+// reservations: the first DNS label, lowercased to ASCII letters and digits, with
+// runs of `-` and `_` folded to one `-`. It is never an address: no queue is named by
+// it and no decision reads it, so two devices may carry one.
 func hostName(raw string) string {
 	var b strings.Builder
 	dash := false

@@ -12,6 +12,7 @@ package workflow
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -55,7 +56,7 @@ func reservationGate(next http.Handler) http.Handler {
 		}
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 
-		in := buildReservationCheckIn(r, raw, isClaim)
+		in := buildReservationCheckIn(r, org, raw, isClaim)
 		if in.Target == "" && !in.WhenIdleOnly {
 			next.ServeHTTP(w, r)
 			return
@@ -106,7 +107,7 @@ func reservationGate(next http.Handler) http.Handler {
 	})
 }
 
-func buildReservationCheckIn(r *http.Request, raw []byte, isClaim bool) *client.FleetReservationCheckIn {
+func buildReservationCheckIn(r *http.Request, org string, raw []byte, isClaim bool) *client.FleetReservationCheckIn {
 	user := tasksauth.UserID(r.Context())
 	isSuper := strings.EqualFold(strings.TrimSpace(r.Header.Get("X-User-IsAdmin")), "true")
 	hdrResID := strings.TrimSpace(r.Header.Get("X-Fleet-Reservation-Id"))
@@ -118,7 +119,7 @@ func buildReservationCheckIn(r *http.Request, raw []byte, isClaim bool) *client.
 			ReservationID string `json:"reservation_id"`
 		}
 		_ = json.Unmarshal(raw, &body)
-		target := parseQueueNode(body.TaskQueue)
+		target := reservedNode(r.Context(), org, user, body.TaskQueue)
 		if target == "" {
 			target = normalizeNodeName(body.Identity)
 		}
@@ -141,7 +142,7 @@ func buildReservationCheckIn(r *http.Request, raw []byte, isClaim bool) *client.
 		} `json:"input"`
 	}
 	_ = json.Unmarshal(raw, &body)
-	target := parseQueueNode(body.TaskQueue)
+	target := reservedNode(r.Context(), org, user, body.TaskQueue)
 	if target == "" {
 		target = normalizeNodeName(body.Input.Target)
 	}
@@ -154,24 +155,28 @@ func buildReservationCheckIn(r *http.Request, raw []byte, isClaim bool) *client.
 	}
 }
 
-// parseQueueNode extracts a specific machine name from gpu-jobs task queues:
-//   - "gpu:dgx"       -> "dgx"
-//   - "queue:dgx.p2"  -> "dgx"
-//   - "queue:any.p2"  -> ""
-//   - "gpu-jobs"      -> ""
-func parseQueueNode(taskQueue string) string {
-	q := strings.ToLower(strings.TrimSpace(taskQueue))
-	if q == "" || q == laneNS || q == "shared" {
+// reservedNode is the fleet machine a queue's work is for, spelled as the fleet's
+// reservations spell a machine: its name. A queue names a device by its id, which a
+// reservation does not know, so the registry is asked what the device is called. A
+// name is only how the reservation finds the machine; who may use it is decided
+// from the id, behind this. It is "" for the shared lane, for a queue that names
+// no device of the org, and when the registry cannot answer: the decision behind
+// refuses what the registry cannot vouch for.
+//
+//   - "gpu:dev_…"       -> the device's name
+//   - "queue:dev_….p2"  -> the device's name
+//   - "queue:any.p2"    -> ""
+//   - "gpu-jobs"        -> ""
+func reservedNode(ctx context.Context, org, user, taskQueue string) string {
+	q, ok := classify(taskQueue)
+	if !ok || q.shape != shapeHost {
 		return ""
 	}
-	if node, ok := strings.CutPrefix(q, "gpu:"); ok {
-		return normalizeNodeName(node)
+	devs, err := hostsOf(ctx, org, user, q.device, "")
+	if err != nil || len(devs) != 1 {
+		return ""
 	}
-	if rest, ok := strings.CutPrefix(q, "queue:"); ok {
-		node, _, _ := strings.Cut(rest, ".")
-		return normalizeNodeName(node)
-	}
-	return ""
+	return normalizeNodeName(devs[0].Name)
 }
 
 func normalizeNodeName(raw string) string {

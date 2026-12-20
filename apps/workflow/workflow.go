@@ -276,14 +276,29 @@ func (s *surface) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 //   - the catch-all, the MCP door and the event stream are then guarded (dispatch.go,
 //     guard.go): work addressed to a machine is the machine owner's to allow, not
 //     every member's.
-func httpMux(srv *tasks.Embedded) http.Handler {
+func httpMux(srv *tasks.Embedded) http.Handler { return mount(srv, doorsOf(srv)) }
+
+// doors are the engine's four handlers, the only ways in to it. The engine hands
+// cloud its surface as http.Handler and nothing finer, so these are where a request
+// enters it, and mount is the one place that decides what stands in front of each:
+// a handler is not mounted anywhere else.
+type doors struct{ api, cluster, mcp, events http.Handler }
+
+func doorsOf(srv *tasks.Embedded) doors {
+	return doors{api: srv.HTTPHandler(), cluster: srv.ClusterHandler(), mcp: srv.MCPHandler(), events: srv.EventsHandler()}
+}
+
+// mount puts the gate in front of every door but the three reads that carry no tenant's
+// data. They are open to a GET and to nothing else: any other method on those addresses
+// falls to the subtree and its gate.
+func mount(srv *tasks.Embedded, d doors) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/v1/workflow/settings", rebased(srv.HTTPHandler()))
-	mux.Handle("/v1/workflow/cluster", rebased(srv.ClusterHandler()))
-	mux.Handle("/v1/workflow/cluster/health", rebased(srv.ClusterHandler()))
-	mux.Handle("/v1/workflow/mcp", gate(guarded(srv, rebased(srv.MCPHandler()))))
-	mux.Handle("/v1/workflow/events", gate(guarded(srv, rebased(srv.EventsHandler()))))
-	mux.Handle(subtree, gate(reservationGate(guarded(srv, rebasedForOrg(srv, srv.HTTPHandler())))))
+	mux.Handle("GET /v1/workflow/settings", rebased(d.api))
+	mux.Handle("GET /v1/workflow/cluster", rebased(d.cluster))
+	mux.Handle("GET /v1/workflow/cluster/health", rebased(d.cluster))
+	mux.Handle("/v1/workflow/mcp", gate(guarded(srv, rebased(d.mcp))))
+	mux.Handle("/v1/workflow/events", gate(guarded(srv, rebased(d.events))))
+	mux.Handle(subtree, gate(reservationGate(guarded(srv, rebasedForOrg(srv, d.api)))))
 	return mux
 }
 

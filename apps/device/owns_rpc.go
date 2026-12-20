@@ -60,40 +60,42 @@ func owns(ctx context.Context, in *client.SourceOwnsIn) (*client.SourceOwned, er
 	return &client.SourceOwned{Owned: true, PublicKey: pub}, nil
 }
 
-// hostsRPC answers, for the caller's org, which active devices answer to a host
-// name (the string a worker queues its work under) or belong to a subject; either
-// narrows, and neither is a refusal. Each carries its owner, whether it is the
-// org's fleet, and whether its owner let teammates' jobs run on it. It is
-// the registry's half of one decision: whoever puts work on a machine's queue, or
-// serves one, asks here who the machine belongs to, and decides there. A device of
-// another org is never in the answer, and a fault reaching the registry is an error
-// (503), never an empty list a caller could read as "no such host".
+// hostsRPC answers, for the caller's org, which active device a queue's id names
+// or which belong to a subject; either narrows, and neither is a refusal. Each
+// carries its name for display, its owner, whether it is the org's fleet, and
+// whether its owner let teammates' jobs run on it. It is the registry's half of one
+// decision: whoever puts work on a machine's queue, or serves one, asks here who
+// the machine belongs to, and decides there. A queue names a device by the id this
+// registry issued at link and by nothing its owner typed, so no name another person
+// took can stand in front of it or answer for it. A device of another org is never
+// in the answer, and a fault reaching the registry is an error (503), never an empty
+// list a caller could read as "no such host".
 func hostsRPC(ctx context.Context, in *client.HostIn) (*client.HostDevices, error) {
 	org := strings.TrimSpace(cloud.Who(ctx).Org)
 	if org == "" {
 		return nil, zip.ErrUnauthorized("hosts: no org on the call")
 	}
-	host, subject := strings.TrimSpace(in.Host), strings.TrimSpace(in.Subject)
-	if host == "" && subject == "" {
-		return nil, zip.ErrBadRequest("hosts: a host or a subject is required")
+	id, subject := strings.TrimSpace(in.ID), strings.TrimSpace(in.Subject)
+	if id == "" && subject == "" {
+		return nil, zip.ErrBadRequest("hosts: a device id or a subject is required")
+	}
+	if id != "" && !deviceID(id) {
+		return nil, zip.ErrBadRequest("hosts: that is not a device id")
 	}
 	if mounted == nil {
 		return nil, zip.Errorf(http.StatusServiceUnavailable, "source: not mounted")
-	}
-	if host != "" {
-		host = hostName(host)
 	}
 	sto, err := ops{s: mounted}.open(org)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := sto.Hosts(ctx, host, subject)
+	rows, err := sto.Hosts(ctx, id, subject)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusServiceUnavailable, "hosts: %v", err)
 	}
 	out := &client.HostDevices{Devices: make([]client.HostDevice, 0, len(rows))}
 	for _, r := range rows {
-		out.Devices = append(out.Devices, client.HostDevice{ID: r.ID, Owner: r.Subject, Fleet: fleet(r.Subject), Open: opened(r)})
+		out.Devices = append(out.Devices, client.HostDevice{ID: r.ID, Name: hostName(r.Name), Owner: r.Subject, Fleet: fleet(r.Subject), Open: opened(r)})
 	}
 	return out, nil
 }

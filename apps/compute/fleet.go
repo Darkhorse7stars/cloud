@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/client"
+	devicespeer "hanzo.ai/cloud/client/devices"
 	"hanzo.ai/cloud/client/workflow"
 	"hanzo.ai/cloud/samples"
 	"hanzo.ai/cloud/sdk"
@@ -150,7 +151,8 @@ type byoWorker struct {
 	Version string `json:"version,omitempty"`
 	// JobQueue is the tasks NAMESPACE this worker claims render jobs out of —
 	// "gpu-jobs" unless `hanzo link` was pointed at another. Within it, a job aimed
-	// at this node alone rides the task-queue value "gpu:<id>".
+	// at this node alone rides the task-queue value "gpu:<device id>", the id the device
+	// registry issued it.
 	JobQueue string `json:"jobQueue,omitempty"`
 	// Capabilities is what this worker offers the org: "studio.render" when the
 	// node can render, "engine.serve" when it serves a model endpoint. A node
@@ -414,7 +416,7 @@ func byoGPUSummary(gpus []byoGPU) string {
 // ---- gpu-jobs queue: the org's per-GPU render queue, visible + manageable ----
 //
 // The render queue lives in the tasks namespace `gpu-jobs`. A job's TARGET is the
-// taskQueue VALUE: "gpu:<node>" is claimed only by that node (cli/gpu.go claims its
+// taskQueue VALUE: "gpu:<device id>" is claimed only by that machine (cli/gpu.go claims its
 // own lane first), the shared value "gpu-jobs" is the any-GPU broadcast. This reads
 // that queue org-scoped (the SAME ActivitiesForOrg primitive byoWorkers uses) and
 // serves it on GET /v1/compute/fleet/jobs, with POST /v1/compute/fleet/jobs/:id/cancel to manage it.
@@ -450,7 +452,7 @@ type gpuJob struct {
 	// this surface does not recognize passes through lower-cased rather than being
 	// coerced into one of these.
 	Status string `json:"status"`
-	// GPU is the node this job is aimed AT — the lane "gpu:<node>" it was submitted
+	// GPU is the device id of the machine this job is aimed AT — the lane "gpu:<id>" it was submitted
 	// on. Empty means the shared any-GPU lane: it was not aimed anywhere and the
 	// first free worker takes it.
 	GPU string `json:"gpu,omitempty"`
@@ -485,7 +487,7 @@ type gpuJob struct {
 	Result json.RawMessage `json:"result,omitempty"`
 }
 
-// gpuTarget parses the GPU a job targets from its taskQueue: "gpu:<node>" → "<node>";
+// gpuTarget parses the GPU a job targets from its taskQueue: "gpu:<id>" → "<id>";
 // the shared lane (or any non-prefixed queue) → "".
 func gpuTarget(taskQueue string) string {
 	if id, ok := strings.CutPrefix(taskQueue, gpuQueuePrefix); ok {
@@ -765,7 +767,7 @@ func gpuJobCounts(jobs []gpuJob) map[string]jobCount {
 // jobFilter narrows the queue WITHIN the caller's tenant. Both are optional; the
 // org is never one of them.
 type jobFilter struct {
-	// GPU selects one node's lane: jobs TARGETED at it (gpu:<node>) or CLAIMED by
+	// GPU selects one machine's lane: jobs TARGETED at it (gpu:<device id>) or CLAIMED by
 	// it. The literal "shared" selects the any-GPU lane — no target, no claimant.
 	// Matched case-insensitively.
 	GPU string `json:"gpu"`
@@ -826,6 +828,43 @@ func fleetTarget(raw string) (string, error) {
 	return node, nil
 }
 
+// deviceRE is the id the device registry issues a machine at link: dev_ (or src_, for
+// one linked before /v1/devices) and 32 lowercase hex digits. A queue names a machine
+// by it and by nothing its owner typed.
+var deviceRE = regexp.MustCompile(`^(?:dev|src)_[0-9a-f]{32}$`)
+
+// jobTarget reads the machine a job is aimed at: "" for the shared lane, else the
+// device id. A node's name is how the fleet shows it, never where work for it goes:
+// two machines may carry one, and a queue that went by a name would hand a job to
+// whoever took it first.
+func jobTarget(raw string) (string, error) {
+	id := strings.ToLower(strings.TrimSpace(raw))
+	switch id {
+	case "", "shared", jobsNamespace:
+		return "", nil
+	}
+	id = strings.TrimPrefix(id, gpuQueuePrefix)
+	if !deviceRE.MatchString(id) {
+		return "", zip.ErrBadRequest("invalid gpu: a machine is named by its device id (dev_…), or shared")
+	}
+	return id, nil
+}
+
+// deviceNode is the name the fleet's reservations keep for the device id names, which
+// is how a reservation finds the machine. A device the org does not hold is a refusal
+// and a registry that cannot answer is an error, never a job that skips the
+// reservation. A test replaces it.
+var deviceNode = func(ctx context.Context, org, id string) (string, error) {
+	out, err := devicespeer.DevicesHosts(asCaller(ctx, org), &client.HostIn{ID: id})
+	if err != nil {
+		return "", zip.Errorf(http.StatusServiceUnavailable, "device registry: %v", err)
+	}
+	if len(out.Devices) != 1 {
+		return "", zip.ErrBadRequest("invalid gpu: no machine of this org has that device id")
+	}
+	return fleetTarget(out.Devices[0].Name)
+}
+
 func mintFleetJobID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
@@ -840,8 +879,9 @@ type jobSubmit struct {
 	// Type is the worker handler to invoke: "research.bench", "studio.render",
 	// "fn.run", or "echo". Defaults to "research.bench" when omitted.
 	Type string `json:"type,omitempty"`
-	// GPU targets one linked BYO node by its sanitized hostname (routing to "gpu:<node>").
-	// Omit or pass "shared" to broadcast on the shared "gpu-jobs" lane.
+	// GPU targets one linked machine by its device id (routing to "gpu:<id>"): the id the
+	// device registry issued it, never what it is called. Omit or pass "shared" to
+	// broadcast on the shared "gpu-jobs" lane.
 	GPU string `json:"gpu,omitempty"`
 	// Input is the handler-specific JSON payload handed verbatim to the claiming worker
 	// (at most 1 MiB; defaults to {} when empty).
@@ -868,18 +908,18 @@ type jobSubmitted struct {
 	Type string `json:"type"`
 	// Status is the job's current normalized lifecycle state ("queued" on fresh submission).
 	Status string `json:"status"`
-	// GPU is the targeted node id when pinned to "gpu:<node>", or omitted for the shared lane.
+	// GPU is the targeted device id when pinned to "gpu:<id>", or omitted for the shared lane.
 	GPU string `json:"gpu,omitempty"`
 }
 
 // submitFleetJob enqueues a job onto the caller org's `gpu-jobs` fleet queue —
-// targeting a specific linked node (`gpu: "dgx"` → queue `gpu:dgx`) or broadcasting
+// targeting a specific linked machine (`gpu: "dev_…"` → queue `gpu:dev_…`) or broadcasting
 // on `gpu-jobs` when `gpu` is omitted. `type` defaults to `research.bench` when
 // omitted. Idempotent on `id`: re-submitting an existing job id returns that job
 // without duplicating or resetting an active claim.
 //
-// Example: {"gpu":"dgx","type":"research.bench","input":{"name":"gb10-probe","command":["nvidia-smi"]}}
-// Response: {"id":"job-1","runId":"job-1","type":"research.bench","status":"queued","gpu":"dgx"}
+// Example: {"gpu":"dev_0123456789abcdef0123456789abcdef","type":"research.bench","input":{"name":"gb10-probe","command":["nvidia-smi"]}}
+// Response: {"id":"job-1","runId":"job-1","type":"research.bench","status":"queued","gpu":"dev_0123456789abcdef0123456789abcdef"}
 func (o ops) submitFleetJob(ctx context.Context, in *jobSubmit) (*jobSubmitted, error) {
 	c, org, err := scope(ctx)
 	if err != nil {
@@ -892,13 +932,16 @@ func (o ops) submitFleetJob(ctx context.Context, in *jobSubmit) (*jobSubmitted, 
 		return nil, zip.ErrBadRequest("invalid job id")
 	}
 	jobType := cmp.Or(strings.TrimSpace(in.Type), "research.bench")
-	target, err := fleetTarget(in.GPU)
+	target, err := jobTarget(in.GPU)
 	if err != nil {
 		return nil, err
 	}
-	queue := jobsNamespace
+	queue, node := jobsNamespace, ""
 	if target != "" {
 		queue = gpuQueuePrefix + target
+		if node, err = deviceNode(ctx, org, target); err != nil {
+			return nil, err
+		}
 	}
 	rawInput := bytes.TrimSpace(in.Input)
 	if len(rawInput) == 0 {
@@ -928,7 +971,7 @@ func (o ops) submitFleetJob(ctx context.Context, in *jobSubmit) (*jobSubmitted, 
 		}
 		resID, whenIdle := fleetJobLeaseHints(in, rawInput)
 		callerUser, _ := reservationHolder(c)
-		if err := st.checkJobAdmission(ctx, target, resID, callerUser, principal.Super(c), whenIdle, o.now()); err != nil {
+		if err := st.checkJobAdmission(ctx, node, resID, callerUser, principal.Super(c), whenIdle, o.now()); err != nil {
 			var conflict *ReservationConflictError
 			if errors.As(err, &conflict) {
 				c.SetHeader("Retry-After", strconv.Itoa(conflict.RetryAfterSeconds))

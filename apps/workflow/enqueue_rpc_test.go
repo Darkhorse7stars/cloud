@@ -41,7 +41,7 @@ func linked(t *testing.T) *tasks.Embedded {
 // job is a well-formed lane job.
 func job(id string) *client.EnqueueIn {
 	return &client.EnqueueIn{
-		Namespace: "gpu-jobs", ID: id, Type: "echo", Queue: "gpu:dgx",
+		Namespace: "gpu-jobs", ID: id, Type: "echo", Queue: "gpu:dev_64677800000000000000000000000000",
 		Input:    []byte(`{"prompt":{"1":{"class_type":"SaveImage","inputs":{}}},"org":"acme"}`),
 		Attempts: 1, Heartbeat: "1h0m0s", Start: "168h0m0s", Close: "4h0m0s",
 	}
@@ -65,7 +65,7 @@ func TestEnqueuedJobIsTheOneTheFleetClaims(t *testing.T) {
 	// The fleet claims it through the HTTP surface, as the org it belongs to.
 	mux := httpMux(srv)
 	code, body := req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities/claim", "acme",
-		map[string]any{"taskQueue": "gpu:dgx", "identity": "dgx", "leaseSeconds": 120})
+		map[string]any{"taskQueue": "gpu:dev_64677800000000000000000000000000", "identity": "dgx", "leaseSeconds": 120})
 	if code != http.StatusOK {
 		t.Fatalf("claim = %d %s", code, body)
 	}
@@ -188,7 +188,7 @@ func TestPlaneWritesOverTheSocket(t *testing.T) {
 		t.Fatalf("read: %v", err)
 	}
 	var row tasks.StandaloneActivity
-	if err := json.Unmarshal(a.Row, &row); err != nil || row.TaskQueue != "gpu:dgx" || row.MaximumAttempts != 1 {
+	if err := json.Unmarshal(a.Row, &row); err != nil || row.TaskQueue != "gpu:dev_64677800000000000000000000000000" || row.MaximumAttempts != 1 {
 		t.Fatalf("row %s (%v)", a.Row, err)
 	}
 	if row.Input != nil {
@@ -265,7 +265,7 @@ func TestEnqueueNeverResetsAJob(t *testing.T) {
 		t.Fatalf("16 concurrent enqueues of one id left %d jobs (%v)", len(rows), err)
 	}
 	code, body := req(t, httpMux(srv), http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities/claim", "acme",
-		map[string]any{"taskQueue": "gpu:dgx", "identity": "dgx", "leaseSeconds": 120})
+		map[string]any{"taskQueue": "gpu:dev_64677800000000000000000000000000", "identity": "dgx", "leaseSeconds": 120})
 	if code != http.StatusOK {
 		t.Fatalf("claim = %d %s", code, body)
 	}

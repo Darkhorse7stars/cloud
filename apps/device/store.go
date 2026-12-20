@@ -37,7 +37,6 @@ type Store struct {
 var (
 	errKind       = errors.New("source: kind cannot change after link")
 	errKeyRevoked = errors.New("source: key revoked")
-	errNameTaken  = errors.New("source: another person's device in this org answers to that name")
 	errNotFound   = errors.New("source: not found")
 	errRevoked    = errors.New("source: revoked")
 	errCap        = errors.New("source: too many linked sources")
@@ -351,29 +350,6 @@ func encodeExecutionClasses(ecs []string) (string, error) {
 	return string(b), nil
 }
 
-// nameFree is errNameTaken when an active device of another subject in this org
-// already answers to name (hostName): a worker queues its work under that name, so a
-// second holder of it would be handed, or hand out, the first one's work. Several
-// devices of one subject may share a name, as reinstalls do. q is the write transaction.
-func nameFree(ctx context.Context, q query, subject, name string) error {
-	rows, err := q.QueryContext(ctx, `SELECT name FROM sources WHERE revoked_at=0 AND subject<>$1`, subject)
-	if err != nil {
-		return fmt.Errorf("name: %w", err)
-	}
-	defer rows.Close()
-	want := hostName(name)
-	for rows.Next() {
-		var held string
-		if err := rows.Scan(&held); err != nil {
-			return fmt.Errorf("name: %w", err)
-		}
-		if hostName(held) == want {
-			return errNameTaken
-		}
-	}
-	return rows.Err()
-}
-
 // Link registers d for its subject, or refreshes the subject's active source that
 // already holds the same device key (idempotent on subject+key) and reports
 // created=false. A banned key (banned) is errKeyRevoked either way: a row linked
@@ -401,11 +377,6 @@ func (s *Store) Link(ctx context.Context, owner string, d row, id string, now ti
 	case err == nil:
 		if got.Kind != d.Kind {
 			return row{}, false, errKind
-		}
-		if hostName(d.Name) != hostName(got.Name) {
-			if err := nameFree(ctx, tx, d.Subject, d.Name); err != nil {
-				return row{}, false, err
-			}
 		}
 		ecs := got.ExecutionClasses
 		if d.ExecutionClasses != nil {
@@ -441,9 +412,6 @@ func (s *Store) Link(ctx context.Context, owner string, d row, id string, now ti
 		return row{}, false, fmt.Errorf("lookup: %w", err)
 	}
 
-	if err := nameFree(ctx, tx, d.Subject, d.Name); err != nil {
-		return row{}, false, err
-	}
 	capActive, capHourly := limits(d.Subject)
 	var active, recent int
 	if err := tx.QueryRowContext(ctx,
@@ -520,14 +488,18 @@ func (s *Store) readRows(ctx context.Context, rows *sql.Rows) ([]row, error) {
 	return out, nil
 }
 
-// Hosts is the org's active devices that answer to host, or that subject owns;
-// either narrows and both together narrow further. host is a name as hostName
-// writes it: the one a worker queues work under, so two devices whose names
-// differ only in case, domain or punctuation answer to the same host.
-func (s *Store) Hosts(ctx context.Context, host, subject string) ([]row, error) {
+// Hosts is the org's active devices that id names, or that subject owns; either
+// narrows and both together narrow further. A device is its id: its name is
+// whatever its owner typed, and nothing here looks at it.
+func (s *Store) Hosts(ctx context.Context, id, subject string) ([]row, error) {
 	q, args := `SELECT `+cols+` FROM sources WHERE revoked_at=0`, []any{}
+	if id != "" {
+		args = append(args, id)
+		q += fmt.Sprintf(` AND id=$%d`, len(args))
+	}
 	if subject != "" {
-		q, args = q+` AND subject=$1`, append(args, subject)
+		args = append(args, subject)
+		q += fmt.Sprintf(` AND subject=$%d`, len(args))
 	}
 	rows, err := s.db.QueryContext(ctx, q+` ORDER BY id`, args...)
 	if err != nil {
@@ -540,9 +512,7 @@ func (s *Store) Hosts(ctx context.Context, host, subject string) ([]row, error) 
 			_ = rows.Close()
 			return nil, fmt.Errorf("hosts: %w", err)
 		}
-		if host == "" || hostName(d.Name) == host {
-			out = append(out, d)
-		}
+		out = append(out, d)
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()

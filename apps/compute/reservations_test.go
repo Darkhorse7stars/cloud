@@ -375,6 +375,7 @@ func TestFleetJobAdmissionGate(t *testing.T) {
 
 	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 	app := mountReservationApp(t, func() time.Time { return now })
+	machines(t, map[string]string{dgxID: "dgx", evoID: "evo", sparkID: "spark"})
 
 	var enqueued atomic.Int32
 	peer := zip.New(zip.Config{Logger: luxlog.New("test")})
@@ -411,7 +412,7 @@ func TestFleetJobAdmissionGate(t *testing.T) {
 	// 1. Bob's unheld job targeting dgx is refused 409 and never enqueued.
 	code, _, raw = doAs(t, app, http.MethodPost, "/v1/compute/fleet/jobs",
 		"acme", "u-bob", "", false, nil,
-		map[string]any{"gpu": "dgx", "type": "research.bench", "input": map[string]any{"cmd": "echo 1"}})
+		map[string]any{"gpu": dgxID, "type": "research.bench", "input": map[string]any{"cmd": "echo 1"}})
 	if code != http.StatusConflict {
 		t.Fatalf("unheld job on reserved dgx = %d (%s), want 409", code, string(raw))
 	}
@@ -430,7 +431,7 @@ func TestFleetJobAdmissionGate(t *testing.T) {
 	// 3. Bob passing Alice's reservation_id is still refused 409 (wrong holder).
 	code, _, _ = doAs(t, app, http.MethodPost, "/v1/compute/fleet/jobs",
 		"acme", "u-bob", "", false, nil,
-		map[string]any{"gpu": "dgx", "reservation_id": lease.ID})
+		map[string]any{"gpu": dgxID, "reservation_id": lease.ID})
 	if code != http.StatusConflict {
 		t.Fatalf("bob using alice's reservation_id = %d, want 409", code)
 	}
@@ -438,7 +439,7 @@ func TestFleetJobAdmissionGate(t *testing.T) {
 	// 4. Job targeting unreserved machine spark is admitted immediately.
 	code, _, raw = doAs(t, app, http.MethodPost, "/v1/compute/fleet/jobs",
 		"acme", "u-bob", "", false, nil,
-		map[string]any{"gpu": "spark"})
+		map[string]any{"gpu": sparkID})
 	if code != http.StatusOK {
 		t.Fatalf("job on unreserved spark = %d (%s), want 200", code, string(raw))
 	}
@@ -446,7 +447,7 @@ func TestFleetJobAdmissionGate(t *testing.T) {
 	// 5. Alice's job passing her matching reservation_id is admitted immediately.
 	code, _, raw = doAs(t, app, http.MethodPost, "/v1/compute/fleet/jobs",
 		"acme", "u-alice", "alice@acme.io", false, nil,
-		map[string]any{"gpu": "dgx", "reservation_id": lease.ID})
+		map[string]any{"gpu": dgxID, "reservation_id": lease.ID})
 	if code != http.StatusOK {
 		t.Fatalf("alice job with matching reservation_id = %d (%s), want 200", code, string(raw))
 	}
@@ -462,7 +463,7 @@ func TestFleetJobAdmissionGate(t *testing.T) {
 	}
 	code, _, raw = doAs(t, app, http.MethodPost, "/v1/compute/fleet/jobs",
 		"acme", "u-bob", "", false, nil,
-		map[string]any{"gpu": "dgx"})
+		map[string]any{"gpu": dgxID})
 	if code != http.StatusOK {
 		t.Fatalf("bob job after release = %d (%s), want 200", code, string(raw))
 	}

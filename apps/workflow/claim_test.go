@@ -233,8 +233,8 @@ func TestAJobWhoseSenderLostAuthorityIsCancelledNotRun(t *testing.T) {
 	}
 	// While the authority holds, the worker is handed what it may run, and the answer says
 	// whose job it is.
-	send(bob, "kept", "queue:team-box.p3", "hanzod.run")
-	code, body := take(t, h, alice, "queue:team-box.p3")
+	send(bob, "kept", "queue:dev_7465616d2d626f780000000000000000.p3", "hanzod.run")
+	code, body := take(t, h, alice, "queue:dev_7465616d2d626f780000000000000000.p3")
 	if code != http.StatusOK || !strings.Contains(body, `"kept"`) {
 		t.Fatalf("the owner's claim while teammates' jobs are on: %d %s", code, body)
 	}
@@ -252,8 +252,8 @@ func TestAJobWhoseSenderLostAuthorityIsCancelledNotRun(t *testing.T) {
 		t.Fatalf("the fleet's claim while the admin holds: %d %s", code, body)
 	}
 
-	send(dana, "unshared", "queue:team-box.p3", "hanzod.run")
-	send(bob, "left", "queue:open-box.p3", "hanzod.run")
+	send(dana, "unshared", "queue:dev_7465616d2d626f780000000000000000.p3", "hanzod.run")
+	send(bob, "left", "queue:dev_6f70656e2d626f780000000000000000.p3", "hanzod.run")
 	send(carol, "demoted", "gpu-jobs", "hanzod.run")
 	reg.closeJobs("team-box") // alice turns the switch off
 	reg.revoke(bob.user)      // bob leaves the org
@@ -262,7 +262,7 @@ func TestAJobWhoseSenderLostAuthorityIsCancelledNotRun(t *testing.T) {
 	for _, c := range []struct {
 		who   actor
 		queue string
-	}{{alice, "queue:team-box.p3"}, {dana, "queue:open-box.p3"}, {grid, "gpu-jobs"}} {
+	}{{alice, "queue:dev_7465616d2d626f780000000000000000.p3"}, {dana, "queue:dev_6f70656e2d626f780000000000000000.p3"}, {grid, "gpu-jobs"}} {
 		if code, body := take(t, h, c.who, c.queue); code != http.StatusNoContent {
 			t.Fatalf("%s's claim after the senders lost authority: %d %s, want 204", c.who.user, code, body)
 		}
@@ -287,10 +287,10 @@ func TestAJobWhoseSenderLostAuthorityIsCancelledNotRun(t *testing.T) {
 // sender is a member who has not gone, on a machine whose switch is on, runs.
 func TestAJobWhoseSenderStillHoldsAuthorityRuns(t *testing.T) {
 	_, h, _ := fleetWorld(t)
-	if code, body := call(t, h, bob, http.MethodPost, lane, start("ok-1", "queue:team-box.p3", "hanzod.run", command())); code != http.StatusOK {
+	if code, body := call(t, h, bob, http.MethodPost, lane, start("ok-1", "queue:dev_7465616d2d626f780000000000000000.p3", "hanzod.run", command())); code != http.StatusOK {
 		t.Fatalf("sending: %d %s", code, body)
 	}
-	if code, body := take(t, h, alice, "queue:team-box.p3"); code != http.StatusOK || !strings.Contains(body, "ok-1") {
+	if code, body := take(t, h, alice, "queue:dev_7465616d2d626f780000000000000000.p3"); code != http.StatusOK || !strings.Contains(body, "ok-1") {
 		t.Fatalf("the owner of an open machine claiming a teammate's job: %d %s", code, body)
 	}
 }
@@ -326,15 +326,15 @@ func TestAJobTheGateDidNotSealIsCancelledNotRun(t *testing.T) {
 		moved[k] = v
 	}
 	moved["command"] = "echo something else" // a seal taken off one job and put on another
-	plant(t, srv, "forged-host", "queue:alice-box.p3", "hanzod.run", map[string]any{"command": "echo " + sentinel, "_submitter": alice.user})
+	plant(t, srv, "forged-host", "queue:dev_616c6963652d626f7800000000000000.p3", "hanzod.run", map[string]any{"command": "echo " + sentinel, "_submitter": alice.user})
 	plant(t, srv, "forged-lane", "gpu-jobs", "coding.run", map[string]any{"command": "x", "_submitter": carol.user})
 	plant(t, srv, "forged-seal", "gpu-jobs", "research.bench", map[string]any{"_submitter": carol.user, "_stamp": strings.Repeat("ab", 32)})
-	plant(t, srv, "moved-seal", "queue:alice-box.p3", "hanzod.run", moved)
+	plant(t, srv, "moved-seal", "queue:dev_616c6963652d626f7800000000000000.p3", "hanzod.run", moved)
 	plant(t, srv, "no-sender", "gpu-jobs", "research.bench", map[string]any{"n": 1})
 	for _, c := range []struct {
 		who   actor
 		queue string
-	}{{alice, "queue:alice-box.p3"}, {grid, "gpu-jobs"}} {
+	}{{alice, "queue:dev_616c6963652d626f7800000000000000.p3"}, {grid, "gpu-jobs"}} {
 		if code, body := take(t, h, c.who, c.queue); code != http.StatusNoContent {
 			t.Fatalf("%s's claim over unsealed jobs: %d %s, want 204", c.who.user, code, body)
 		}
@@ -352,8 +352,8 @@ func TestAJobTheGateDidNotSealIsCancelledNotRun(t *testing.T) {
 		}
 	}
 	// What the gate sealed for alice-box's queue runs there.
-	plant(t, srv, "sealed-here", "queue:alice-box.p3", "hanzod.run", json.RawMessage(sealed1(t, `{"command":"echo hi"}`)))
-	if code, body := take(t, h, alice, "queue:alice-box.p3"); code != http.StatusOK || !strings.Contains(body, "sealed-here") {
+	plant(t, srv, "sealed-here", "queue:dev_616c6963652d626f7800000000000000.p3", "hanzod.run", json.RawMessage(sealed1(t, `{"command":"echo hi"}`)))
+	if code, body := take(t, h, alice, "queue:dev_616c6963652d626f7800000000000000.p3"); code != http.StatusOK || !strings.Contains(body, "sealed-here") {
 		t.Errorf("the owner's claim of the job the gate sealed for them: %d %s", code, body)
 	}
 }
@@ -366,21 +366,21 @@ func TestAJobWhoseSealDoesNotCheckIsPutBackAndAlarmed(t *testing.T) {
 	srv, h, _ := fleetWorld(t)
 	mine := sealKey
 	sealKey = sealKeyOf([]byte("another deployment's master key!!"))
-	other, ref := seal("acme", alice.user, "hanzod.run", "queue:alice-box.p3", json.RawMessage(`{"command":"echo from the other replica"}`))
+	other, ref := seal("acme", alice.user, "hanzod.run", "queue:dev_616c6963652d626f7800000000000000.p3", json.RawMessage(`{"command":"echo from the other replica"}`))
 	otherLane, ref2 := seal("acme", carol.user, "research.bench", "gpu-jobs", json.RawMessage(`{"n":1}`))
 	sealKey = mine
 	if ref != nil || ref2 != nil {
 		t.Fatal(ref, ref2)
 	}
-	plant(t, srv, "other-host", "queue:alice-box.p3", "hanzod.run", json.RawMessage(other))
+	plant(t, srv, "other-host", "queue:dev_616c6963652d626f7800000000000000.p3", "hanzod.run", json.RawMessage(other))
 	plant(t, srv, "other-lane", "gpu-jobs", "research.bench", json.RawMessage(otherLane))
-	plant(t, srv, "bogus", "queue:alice-box.p3", "hanzod.run", map[string]any{"command": "x", "_submitter": alice.user, "_stamp": "not hex"})
-	plant(t, srv, "stampless", "queue:alice-box.p3", "hanzod.run", map[string]any{"command": "x", "_submitter": alice.user})
+	plant(t, srv, "bogus", "queue:dev_616c6963652d626f7800000000000000.p3", "hanzod.run", map[string]any{"command": "x", "_submitter": alice.user, "_stamp": "not hex"})
+	plant(t, srv, "stampless", "queue:dev_616c6963652d626f7800000000000000.p3", "hanzod.run", map[string]any{"command": "x", "_submitter": alice.user})
 
 	for _, c := range []struct {
 		who   actor
 		queue string
-	}{{alice, "queue:alice-box.p3"}, {grid, "gpu-jobs"}} {
+	}{{alice, "queue:dev_616c6963652d626f7800000000000000.p3"}, {grid, "gpu-jobs"}} {
 		if code, body := take(t, h, c.who, c.queue); code != http.StatusNoContent {
 			t.Fatalf("%s's claim over jobs another key sealed: %d %s, want 204", c.who.user, code, body)
 		}
@@ -407,7 +407,7 @@ func TestAJobWhoseSealDoesNotCheckIsPutBackAndAlarmed(t *testing.T) {
 	// The replica that holds the key they were sealed with takes them.
 	sealKey = sealKeyOf([]byte("another deployment's master key!!"))
 	until(t, srv, "other-host")
-	if code, body := take(t, h, alice, "queue:alice-box.p3"); code != http.StatusOK || !strings.Contains(body, "other-host") {
+	if code, body := take(t, h, alice, "queue:dev_616c6963652d626f7800000000000000.p3"); code != http.StatusOK || !strings.Contains(body, "other-host") {
 		t.Errorf("the gate that holds the key: %d %s, want the job", code, body)
 	}
 }
@@ -492,7 +492,7 @@ func TestTheBridgeCarriesTheWorkflowsSenderAndInput(t *testing.T) {
 		t.Helper()
 		wf := map[string]any{
 			"workflowId": id, "runId": id, "workflowType": map[string]string{"name": "hanzod.run"},
-			"taskQueue": map[string]string{"name": "queue:dgx.p3"}, "input": map[string]any{"command": "echo carols"},
+			"taskQueue": map[string]string{"name": "queue:dev_64677800000000000000000000000000.p3"}, "input": map[string]any{"command": "echo carols"},
 		}
 		if code, body := call(t, h, carol, http.MethodPost, workflows, wf); code != http.StatusOK {
 			t.Fatalf("an admin's workflow for the fleet: %d %s", code, body)
@@ -503,7 +503,7 @@ func TestTheBridgeCarriesTheWorkflowsSenderAndInput(t *testing.T) {
 		input["_bridge_wf_id"], input["_bridge_run_id"] = wf, wf
 		return call(t, h, a, http.MethodPost, lane, start(id, queue, typ, input))
 	}
-	if code, body := bridge(grid, "b1", "bw1", "queue:dgx.p3", "hanzod.run", map[string]any{"command": "echo the-workers", "_submitter": grid.user, "_stamp": "00"}); code != http.StatusOK {
+	if code, body := bridge(grid, "b1", "bw1", "queue:dev_64677800000000000000000000000000.p3", "hanzod.run", map[string]any{"command": "echo the-workers", "_submitter": grid.user, "_stamp": "00"}); code != http.StatusOK {
 		t.Fatalf("the fleet's bridge: %d %s", code, body)
 	}
 	// The job is the workflow's run: its id is the workflow's, whatever the worker called it.
@@ -515,12 +515,12 @@ func TestTheBridgeCarriesTheWorkflowsSenderAndInput(t *testing.T) {
 	if in["_submitter"] != carol.user || in["command"] != "echo carols" || in["_bridge_wf_id"] != "bw1" {
 		t.Errorf("the bridged activity's input is %v, want the workflow's: its sender and its command", in)
 	}
-	sent, err := vouch("acme", "hanzod.run", "queue:dgx.p3", inputOf(a.Input))
+	sent, err := vouch("acme", "hanzod.run", "queue:dev_64677800000000000000000000000000.p3", inputOf(a.Input))
 	if err != nil || sent != carol.user {
 		t.Errorf("the bridged activity's seal: %q, %v, want the admin who sent the workflow", sent, err)
 	}
 	// A second bridge of the same run, by anyone who serves the queue, makes no second job.
-	if code, body := bridge(grid, "b1-again", "bw1", "queue:dgx.p3", "hanzod.run", map[string]any{"command": "echo again"}); code != http.StatusOK {
+	if code, body := bridge(grid, "b1-again", "bw1", "queue:dev_64677800000000000000000000000000.p3", "hanzod.run", map[string]any{"command": "echo again"}); code != http.StatusOK {
 		t.Errorf("a second bridge: %d %s, want the job it already made", code, body)
 	}
 	rows, _, err := srv.ActivitiesPageForOrg("acme", "gpu-jobs", "", 0)
@@ -538,14 +538,14 @@ func TestTheBridgeCarriesTheWorkflowsSenderAndInput(t *testing.T) {
 	}
 	// The job ends and the workflow is still running: a bridge of it again is the same job,
 	// and the job does not run twice.
-	got := handed(t, func() string { _, b := take(t, h, grid, "queue:dgx.p3"); return b }())
+	got := handed(t, func() string { _, b := take(t, h, grid, "queue:dev_64677800000000000000000000000000.p3"); return b }())
 	if got.Execution.WorkflowId != "bw1" {
 		t.Fatalf("the fleet's claim: %+v", got)
 	}
 	if code, body := call(t, h, grid, http.MethodPost, lane+"/bw1/bw1/complete", map[string]any{"result": 1, "leaseToken": got.LeaseToken}); code != http.StatusOK {
 		t.Fatalf("complete: %d %s", code, body)
 	}
-	if code, _ := bridge(grid, "b1-late", "bw1", "queue:dgx.p3", "hanzod.run", map[string]any{}); code != http.StatusOK {
+	if code, _ := bridge(grid, "b1-late", "bw1", "queue:dev_64677800000000000000000000000000.p3", "hanzod.run", map[string]any{}); code != http.StatusOK {
 		t.Errorf("a bridge of a finished job's run: %d, want the finished job back, not a new one", code)
 	}
 	if s := state(t, srv, "bw1"); s == running || s == "ACTIVITY_TASK_STATE_SCHEDULED" {
@@ -556,10 +556,10 @@ func TestTheBridgeCarriesTheWorkflowsSenderAndInput(t *testing.T) {
 		wf         string
 		queue, typ string
 	}{
-		"a worker that does not serve the queue": {bob, "bw1", "queue:dgx.p3", "hanzod.run"},
-		"another queue than the workflow's":      {grid, "bw1", "queue:alice-box.p3", "hanzod.run"},
-		"another type than the workflow's":       {grid, "bw1", "queue:dgx.p3", "coding.run"},
-		"a workflow that does not exist":         {grid, "ghost", "queue:dgx.p3", "hanzod.run"},
+		"a worker that does not serve the queue": {bob, "bw1", "queue:dev_64677800000000000000000000000000.p3", "hanzod.run"},
+		"another queue than the workflow's":      {grid, "bw1", "queue:dev_616c6963652d626f7800000000000000.p3", "hanzod.run"},
+		"another type than the workflow's":       {grid, "bw1", "queue:dev_64677800000000000000000000000000.p3", "coding.run"},
+		"a workflow that does not exist":         {grid, "ghost", "queue:dev_64677800000000000000000000000000.p3", "hanzod.run"},
 	} {
 		id := "b-" + strings.ReplaceAll(name, " ", "-")
 		if code, body := bridge(c.who, id, c.wf, c.queue, c.typ, map[string]any{}); code != http.StatusForbidden {
@@ -574,18 +574,18 @@ func TestTheBridgeCarriesTheWorkflowsSenderAndInput(t *testing.T) {
 	if code, body := call(t, h, carol, http.MethodPost, workflows+"/bw2/terminate?runId=bw2", map[string]any{"reason": "done"}); code != http.StatusOK {
 		t.Fatalf("terminate: %d %s", code, body)
 	}
-	if code, body := bridge(grid, "b2", "bw2", "queue:dgx.p3", "hanzod.run", map[string]any{}); code != http.StatusConflict {
+	if code, body := bridge(grid, "b2", "bw2", "queue:dev_64677800000000000000000000000000.p3", "hanzod.run", map[string]any{}); code != http.StatusConflict {
 		t.Errorf("a bridge of a finished workflow: %d %s, want 409", code, body)
 	}
 	if held(t, srv, "bw2") != nil {
 		t.Error("a finished workflow was made a job")
 	}
 	// A workflow the gate did not seal is not bridged: its input can name anyone.
-	if _, err := srv.View(tasks.Org("acme")).StartWorkflow("gpu-jobs", "fw1", "fw1", tasks.TypeRef{Name: "hanzod.run"}, "queue:dgx.p3",
+	if _, err := srv.View(tasks.Org("acme")).StartWorkflow("gpu-jobs", "fw1", "fw1", tasks.TypeRef{Name: "hanzod.run"}, "queue:dev_64677800000000000000000000000000.p3",
 		map[string]any{"command": "echo forged", "_submitter": carol.user}); err != nil {
 		t.Fatal(err)
 	}
-	if code, body := bridge(grid, "b3", "fw1", "queue:dgx.p3", "hanzod.run", map[string]any{}); code != http.StatusForbidden {
+	if code, body := bridge(grid, "b3", "fw1", "queue:dev_64677800000000000000000000000000.p3", "hanzod.run", map[string]any{}); code != http.StatusForbidden {
 		t.Errorf("a bridge of an unsealed workflow: %d %s, want 403", code, body)
 	}
 	if held(t, srv, "fw1") != nil {
@@ -598,7 +598,7 @@ func TestTheBridgeCarriesTheWorkflowsSenderAndInput(t *testing.T) {
 func TestOneSenderCannotFillTheLane(t *testing.T) {
 	_, h, _ := fleetWorld(t)
 	prev, prevTally := laneCap, laneTally
-	laneCap, laneTally = 3, &tally{seen: map[string]*count{}}
+	laneCap, laneTally = 3, newTally("workflow.lane")
 	t.Cleanup(func() { laneCap, laneTally = prev, prevTally })
 	for i := range 3 {
 		if code, body := call(t, h, carol, http.MethodPost, lane, start("f"+string(rune('a'+i)), "gpu-jobs", "research.bench", map[string]any{"n": 1})); code != http.StatusOK {
@@ -611,7 +611,7 @@ func TestOneSenderCannotFillTheLane(t *testing.T) {
 	if code, body := call(t, h, carol, http.MethodPost, lane, start("f-echo", "gpu-jobs", "echo", map[string]any{"n": 1})); code != http.StatusOK {
 		t.Errorf("an echo over the cap: %d %s, want 200", code, body)
 	}
-	if code, body := call(t, h, carol, http.MethodPost, lane, start("f-host", "queue:carol-box.p3", "research.bench", map[string]any{"n": 1})); code != http.StatusOK {
+	if code, body := call(t, h, carol, http.MethodPost, lane, start("f-host", "queue:dev_6361726f6c2d626f7800000000000000.p3", "research.bench", map[string]any{"n": 1})); code != http.StatusOK {
 		t.Errorf("work for a host is not the lane's: %d %s, want 200", code, body)
 	}
 }
@@ -621,19 +621,19 @@ func TestOneSenderCannotFillTheLane(t *testing.T) {
 func TestOneSenderCannotFloodAQueueWithEchoes(t *testing.T) {
 	_, h, _ := fleetWorld(t)
 	prev, prevTally := echoCap, echoTally
-	echoCap, echoTally = 3, &tally{seen: map[string]*count{}}
+	echoCap, echoTally = 3, newTally("workflow.echo")
 	t.Cleanup(func() { echoCap, echoTally = prev, prevTally })
 	for i := range 3 {
-		if code, body := call(t, h, alice, http.MethodPost, lane, start("e"+string(rune('a'+i)), "queue:alice-box.p3", "echo", map[string]any{"n": 1})); code != http.StatusOK {
+		if code, body := call(t, h, alice, http.MethodPost, lane, start("e"+string(rune('a'+i)), "queue:dev_616c6963652d626f7800000000000000.p3", "echo", map[string]any{"n": 1})); code != http.StatusOK {
 			t.Fatalf("echo %d: %d %s", i, code, body)
 		}
 	}
-	for _, queue := range []string{"queue:alice-box.p3", "gpu-jobs"} {
+	for _, queue := range []string{"queue:dev_616c6963652d626f7800000000000000.p3", "gpu-jobs"} {
 		if code, body := call(t, h, alice, http.MethodPost, lane, start("e-over-"+queue, queue, "echo", map[string]any{"n": 1})); code != http.StatusTooManyRequests {
 			t.Errorf("an echo to %s over the cap: %d %s, want 429", queue, code, body)
 		}
 	}
-	if code, body := call(t, h, bob, http.MethodPost, lane, start("e-bob", "queue:team-box.p3", "echo", map[string]any{"n": 1})); code != http.StatusOK {
+	if code, body := call(t, h, bob, http.MethodPost, lane, start("e-bob", "queue:dev_7465616d2d626f780000000000000000.p3", "echo", map[string]any{"n": 1})); code != http.StatusOK {
 		t.Errorf("another sender's echo: %d %s, want 200", code, body)
 	}
 }
@@ -671,7 +671,7 @@ func TestEventStreamChecksOnceAndHidesWhatItCannotFind(t *testing.T) {
 		ev, _ := json.Marshal(map[string]any{"kind": kind, "namespace": "gpu-jobs", "workflow_id": id, "run_id": id, "data": json.RawMessage(raw)})
 		return []byte("data: " + string(ev) + "\n\n")
 	}
-	about := map[string]any{"taskQueue": "queue:alice-box.p3", "type": map[string]string{"name": "hanzod.run"}, "input": map[string]any{"_submitter": alice.user}}
+	about := map[string]any{"taskQueue": "queue:dev_616c6963652d626f7800000000000000.p3", "type": map[string]string{"name": "hanzod.run"}, "input": map[string]any{"_submitter": alice.user}}
 	v := newViewer(context.Background(), asWho(bob))
 	reg.mu.Lock()
 	reg.asked = 0
@@ -706,7 +706,7 @@ func TestAScheduleFiresWorkAsItsSender(t *testing.T) {
 	srv, h, _ := fleetWorld(t)
 	const schedules = "/v1/workflow/namespaces/gpu-jobs/schedules"
 	sched := func(id string, action map[string]any) map[string]any {
-		action["taskQueue"], action["input"] = "queue:alice-box.p3", command()
+		action["taskQueue"], action["input"] = "queue:dev_616c6963652d626f7800000000000000.p3", command()
 		return map[string]any{"scheduleId": id, "spec": map[string]any{"interval": []map[string]string{{"interval": "1h"}}}, "action": action}
 	}
 	for id, action := range map[string]map[string]any{
@@ -720,7 +720,7 @@ func TestAScheduleFiresWorkAsItsSender(t *testing.T) {
 			t.Fatalf("%s: trigger: %v", id, err)
 		}
 	}
-	code, body := take(t, h, alice, "queue:alice-box.p3")
+	code, body := take(t, h, alice, "queue:dev_616c6963652d626f7800000000000000.p3")
 	got := handed(t, body)
 	if code != http.StatusOK || !strings.HasPrefix(got.Execution.WorkflowId, "every-act") {
 		t.Fatalf("the owner's claim of what a schedule fired: %d %s", code, body)

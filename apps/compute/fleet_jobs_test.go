@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,11 +25,11 @@ import (
 
 func TestGPUTarget(t *testing.T) {
 	for in, want := range map[string]string{
-		"gpu:spark": "spark",
-		"gpu:evo-2": "evo-2",
-		"gpu-jobs":  "", // the shared any-GPU lane
-		"":          "",
-		"gpu:":      "", // prefix only → no node
+		"gpu:" + sparkID: sparkID,
+		"gpu:" + evoID:   evoID,
+		"gpu-jobs":       "", // the shared any-GPU lane
+		"":               "",
+		"gpu:":           "", // prefix only → no node
 	} {
 		if got := gpuTarget(in); got != want {
 			t.Fatalf("gpuTarget(%q) = %q, want %q", in, got, want)
@@ -147,7 +148,7 @@ func TestFleetJobsRequiresTenant(t *testing.T) {
 	if code, _ := do(t, app, http.MethodGet, "/v1/compute/fleet/jobs", "", nil); code != http.StatusUnauthorized {
 		t.Fatalf("no-org /v1/fleet/jobs want 401, got %d", code)
 	}
-	if code, _ := do(t, app, http.MethodPost, "/v1/compute/fleet/jobs", "", map[string]any{"gpu": "dgx"}); code != http.StatusUnauthorized {
+	if code, _ := do(t, app, http.MethodPost, "/v1/compute/fleet/jobs", "", map[string]any{"gpu": dgxID}); code != http.StatusUnauthorized {
 		t.Fatalf("no-org POST /v1/fleet/jobs want 401, got %d", code)
 	}
 	if code, _ := do(t, app, http.MethodGet, "/v1/compute/fleet/jobs/j1", "", nil); code != http.StatusUnauthorized {
@@ -192,7 +193,7 @@ func TestFleetJobsFailSoftAndIngest(t *testing.T) {
 	if code, _ := do(t, app, http.MethodPost, "/v1/compute/fleet/jobs/j1/cancel", "acme", nil); code != http.StatusServiceUnavailable {
 		t.Fatalf("cancel with unwired engine want 503, got %d", code)
 	}
-	for _, gpu := range []string{"gpu:", "---", "!!!", "gpu:shared", "dgx,evo", "gpu:gpu:dgx", "dgx/2"} {
+	for _, gpu := range []string{"gpu:", "---", "!!!", "gpu:shared", "dgx,evo", "gpu:gpu:dgx", "dgx/2", "dgx", "gpu:dgx", "dev_short"} {
 		if code, _ := do(t, app, http.MethodPost, "/v1/compute/fleet/jobs", "acme", map[string]any{"gpu": gpu}); code != http.StatusBadRequest {
 			t.Errorf("gpu=%q want 400, got %d", gpu, code)
 		}
@@ -203,7 +204,8 @@ func TestFleetJobsFailSoftAndIngest(t *testing.T) {
 	t.Setenv("ZIP_RUNTIME_DIR", sockDir)
 	plane.Unbind()
 	defer plane.Unbind()
-	if code, _ := do(t, app, http.MethodPost, "/v1/compute/fleet/jobs", "acme", map[string]any{"gpu": "dgx", "input": map[string]any{"name": "probe"}}); code != http.StatusServiceUnavailable {
+	machines(t, map[string]string{dgxID: "dgx"})
+	if code, _ := do(t, app, http.MethodPost, "/v1/compute/fleet/jobs", "acme", map[string]any{"gpu": dgxID, "input": map[string]any{"name": "probe"}}); code != http.StatusServiceUnavailable {
 		t.Fatalf("submit with unwired workflow peer want 503, got %d", code)
 	}
 	if code, _ := do(t, app, http.MethodGet, "/v1/compute/fleet/jobs/j1", "acme", nil); code != http.StatusServiceUnavailable {
@@ -242,7 +244,7 @@ func TestSubmitAndGetFleetJobRoundTrip(t *testing.T) {
 		row, _ := json.Marshal(tasks.StandaloneActivity{
 			Execution:    tasks.ExecutionRef{WorkflowId: in.ID, RunId: in.ID},
 			Type:         tasks.TypeRef{Name: "research.bench"},
-			TaskQueue:    "gpu:dgx",
+			TaskQueue:    "gpu:" + dgxID,
 			Identity:     "dgx",
 			Status:       "ACTIVITY_TASK_STATE_COMPLETED",
 			Attempt:      1,
@@ -265,11 +267,12 @@ func TestSubmitAndGetFleetJobRoundTrip(t *testing.T) {
 	}
 
 	app := mountApp(t, &fakeVisor{})
+	machines(t, map[string]string{dgxID: "dgx", evoID: "evo"})
 
-	// Submit omitting type: defaults to research.bench and routes gpu="DGX" -> "gpu:dgx".
+	// Submit omitting type: defaults to research.bench and routes gpu=<DGX's id, any case> -> "gpu:<id>".
 	code, body := do(t, app, http.MethodPost, "/v1/compute/fleet/jobs", "acme", map[string]any{
 		"id":             "bench-2026-11-22",
-		"gpu":            "DGX",
+		"gpu":            strings.ToUpper(dgxID),
 		"timeoutSeconds": 600,
 		"input":          map[string]any{"name": "gb10-probe-2026-11-22", "command": []string{"nvidia-smi"}},
 	})
@@ -280,16 +283,16 @@ func TestSubmitAndGetFleetJobRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(body, &sub); err != nil {
 		t.Fatalf("decode submit: %v", err)
 	}
-	if sub.ID != "bench-2026-11-22" || sub.RunID != "bench-2026-11-22" || sub.Type != "research.bench" || sub.Status != "queued" || sub.GPU != "dgx" {
+	if sub.ID != "bench-2026-11-22" || sub.RunID != "bench-2026-11-22" || sub.Type != "research.bench" || sub.Status != "queued" || sub.GPU != dgxID {
 		t.Fatalf("submit response = %+v", sub)
 	}
-	if lastEnq.Namespace != "gpu-jobs" || lastEnq.Queue != "gpu:dgx" || lastEnq.Type != "research.bench" || lastEnq.Close != "10m0s" {
+	if lastEnq.Namespace != "gpu-jobs" || lastEnq.Queue != "gpu:"+dgxID || lastEnq.Type != "research.bench" || lastEnq.Close != "10m0s" {
 		t.Fatalf("enqueued payload = %+v", lastEnq)
 	}
 
 	// A repeated ID must describe the existing job even if the request changes.
 	code, body = do(t, app, http.MethodPost, "/v1/compute/fleet/jobs", "acme", map[string]any{
-		"id": sub.ID, "gpu": "evo", "type": "echo",
+		"id": sub.ID, "gpu": evoID, "type": "echo",
 	})
 	var replay jobSubmitted
 	if code != http.StatusOK || json.Unmarshal(body, &replay) != nil || replay != sub {
@@ -305,7 +308,7 @@ func TestSubmitAndGetFleetJobRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(body, &got); err != nil {
 		t.Fatalf("decode getFleetJob: %v", err)
 	}
-	if got.Status != "completed" || got.GPU != "dgx" || got.Worker != "dgx" || len(got.Result) == 0 {
+	if got.Status != "completed" || got.GPU != dgxID || got.Worker != "dgx" || len(got.Result) == 0 {
 		t.Fatalf("getFleetJob = %+v", got)
 	}
 

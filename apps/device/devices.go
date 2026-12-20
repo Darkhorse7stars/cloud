@@ -320,8 +320,6 @@ func (o ops) linkDevice(ctx context.Context, in *DeviceLink) (*DeviceLinked, err
 		return nil, zip.Errorf(http.StatusConflict, "this key is already linked as another device kind")
 	case errors.Is(err, errKeyRevoked):
 		return nil, keyGone()
-	case errors.Is(err, errNameTaken):
-		return nil, zip.Errorf(http.StatusConflict, "another device of this org already answers to that name: name this one differently")
 	case errors.Is(err, errCap):
 		active, _ := limits(subject)
 		return nil, zip.Errorf(http.StatusConflict, "at most %d devices can be linked: revoke one first", active)
