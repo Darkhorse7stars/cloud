@@ -1023,14 +1023,40 @@ func readCgroupMemory() (used, limit int64, ok bool) {
 	// cgroup v2
 	if u, err := readInt64File("/sys/fs/cgroup/memory.current"); err == nil && u > 0 {
 		lim, _ := readCgroupLimitFile("/sys/fs/cgroup/memory.max")
-		return u, lim, true
+		return workingSet(u, "/sys/fs/cgroup/memory.stat", "inactive_file"), lim, true
 	}
 	// cgroup v1
 	if u, err := readInt64File("/sys/fs/cgroup/memory/memory.usage_in_bytes"); err == nil && u > 0 {
 		lim, _ := readCgroupLimitFile("/sys/fs/cgroup/memory/memory.limit_in_bytes")
-		return u, lim, true
+		return workingSet(u, "/sys/fs/cgroup/memory/memory.stat", "total_inactive_file"), lim, true
 	}
 	return 0, 0, false
+}
+
+// workingSet is a cgroup's usage less the file pages the kernel can drop on its
+// own, which is the figure the kubelet holds against a request. Stopping a plugin
+// returns its anonymous memory and none of the page cache its reads left behind,
+// so counting the cache as pressure evicts every idle plugin and relieves nothing.
+func workingSet(usage int64, statPath, key string) int64 {
+	b, err := os.ReadFile(statPath)
+	if err != nil {
+		return usage
+	}
+	return usage - min(inactiveFile(string(b), key), usage)
+}
+
+// inactiveFile reads one counter out of a memory.stat body; 0 when it is absent.
+func inactiveFile(stat, key string) int64 {
+	for _, line := range strings.Split(stat, "\n") {
+		if k, v, ok := strings.Cut(line, " "); ok && k == key {
+			n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			if err != nil || n < 0 {
+				return 0
+			}
+			return n
+		}
+	}
+	return 0
 }
 
 func readInt64File(path string) (int64, error) {
