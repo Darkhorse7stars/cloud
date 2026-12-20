@@ -70,6 +70,10 @@ const (
 	fixtureDataset        = "frozen-data"
 )
 
+// fixtureTraining is the digest of the training data every fixture candidate names
+// and every fixture decontamination record compares against the scored dataset.
+var fixtureTraining = artifact("training data")
+
 func boolPtr(v bool) *bool { return &v }
 
 // fixtureHypothesis is the pre-registration of one gate over one dataset, as the
@@ -91,7 +95,7 @@ func fixtureHypothesisID(gate, dataset string) string {
 // above zero. It is what gen writes, without its own verdict.
 func decontamination(dataset string, hits int) map[string]any {
 	return map[string]any{
-		"dataset_digest": dataset, "ngram_size": 13, "dev_count": 100, "reserved_count": 100,
+		"dataset_digest": dataset, "dev_digests": []string{fixtureTraining}, "ngram_size": 13, "dev_count": 100, "reserved_count": 100,
 		"max_tfidf_cosine_threshold": 0.55, "max_observed_cosine": 0.2,
 		"lexical_hits": hits, "semantic_hits": 0, "duplicate_ids": []string{}, "hits": []any{},
 	}
@@ -173,13 +177,23 @@ func runOf(id, art string, accuracy, latency float64) Run {
 	return r
 }
 
-// The harness files runs with its own key: neither a candidate's filer nor its
-// approver in these tests. Replicator is a distinct independent agent key.
+// The harness files runs as a person of its own: neither a candidate's filer nor
+// its approver in these tests. The replicator is another person, independent of it,
+// and only a person signed in as themselves replicates. Mallory's key, a second key
+// and a second application stand for what does not count as a replicator.
 func init() {
-	credentials["harness"] = principal.Principal{Org: "acme", User: "acme/harness", Subject: "acme/harness", Stable: true, Kind: principal.Key, Key: "k2"}
+	credentials["harness"] = principal.Principal{Org: "acme", User: harnessSubject, Subject: harnessSubject, Stable: true, Kind: principal.Person, Holder: "acme/harness", Client: "hanzo-app"}
 	credentials["mallory"] = principal.Principal{Org: "acme", User: "acme/mallory", Subject: "acme/mallory", Stable: true, Kind: principal.Key, Key: "k3"}
-	credentials["replicator"] = principal.Principal{Org: "acme", User: "acme/replicator", Subject: "acme/replicator", Stable: true, Kind: principal.Key, Key: "k4"}
+	credentials["replicator"] = principal.Principal{Org: "acme", User: replicatorSubject, Subject: replicatorSubject, Stable: true, Kind: principal.Person, Holder: "acme/replicator", Client: "hanzo-app"}
+	credentials["key2"] = principal.Principal{Org: "acme", User: "acme/ops", Subject: "acme/ops", Stable: true, Kind: principal.Key, Key: "k5"}
+	credentials["app2"] = principal.Principal{Org: "acme", User: "app:acme/kai-two", Subject: "acme/kai-two", Stable: true, Kind: principal.App, Holder: "acme-kai-two", Client: "acme-kai-two"}
 }
+
+// The two people who file runs in these tests, by IAM subject.
+const (
+	harnessSubject    = "4f1c0e8a-0000-4000-8000-0000000000b1"
+	replicatorSubject = "4f1c0e8a-0000-4000-8000-0000000000b2"
+)
 
 // studyAndRuns files the fixture study, its baseline, runs, and an independent
 // replication run for each candidate run so fixture promotions satisfy the
@@ -250,7 +264,8 @@ func proposeOn(t *testing.T, app *zip.App, who, art, surface, proposer string) s
 	code, out := asWith(t, app, who, "POST", "/v1/research/candidates", EvolutionCandidate{
 		ParentIDs: []string{"root"}, MutationSurface: surface, Proposer: proposer,
 		ArtifactDigest: artifact(art), DiffRef: artifact("diff " + art), GateRef: "held-out@1",
-		ProductFitness: &ProductFitness{VerifiedSuccess: 0.8, Robustness: 0.8, Safety: 1},
+		ProductFitness:   &ProductFitness{VerifiedSuccess: 0.8, Robustness: 0.8, Safety: 1},
+		TrainingDataRefs: []string{fixtureTraining},
 	}, inProject)
 	if code != http.StatusOK {
 		t.Fatalf("propose: %d %v", code, out)

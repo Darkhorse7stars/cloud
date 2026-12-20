@@ -6,11 +6,17 @@ package research
 // holds, with the rule and the basis it rests on.
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 
 	"hanzo.ai/cloud/internal/sqltest"
+	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/principal"
 	"zap-proto.io/zip"
 )
 
@@ -190,18 +196,17 @@ func TestProvenanceCleanIsDerivedFromTheRecordsCounts(t *testing.T) {
 				t.Fatalf("%s: %d %v", tc.name, code, out)
 			}
 			r := runOf("run-"+strings.ReplaceAll(tc.name, " ", "-"), "art-prov", 78, 92)
-			r.Candidate, r.ProvenanceAuditRef = "", uri
+			r.ProvenanceAuditRef = uri
 			fileRuns(t, app, r)
 			t.Run(tc.name, func(t *testing.T) { derivedFalse(t, runRow(t, app, r.ID), "provenance_clean", tc.why) })
 		}
 
 		missing := runOf("run-missing", "art-prov", 78, 92)
-		missing.Candidate, missing.ProvenanceAuditRef = "", "evidence://fixture/never-filed"
+		missing.ProvenanceAuditRef = "evidence://fixture/never-filed"
 		fileRuns(t, app, missing)
 		derivedFalse(t, runRow(t, app, "run-missing"), "provenance_clean", "not in this project's store")
 
 		clean := runOf("run-clean", "art-prov", 78, 92)
-		clean.Candidate = ""
 		fileRuns(t, app, clean)
 		derivedTrue(t, runRow(t, app, "run-clean"), "provenance_clean", "decontam_record_clean")
 	})
@@ -291,6 +296,225 @@ func TestAHypothesisIsProposedByTheCaller(t *testing.T) {
 		h.Proposer = ""
 		if code, out := asWith(t, app, "harness", "POST", "/v1/research/hypotheses", h, inProject); code != http.StatusOK || out["proposer"] != canonicalDID(credentials["harness"].User) {
 			t.Errorf("a hypothesis with no proposer: %d %v, want the caller", code, out)
+		}
+	})
+}
+
+// A run that scored a dataset before its hypothesis was registered has shown the
+// design the scores: a run filed afterwards under another id, in another project, a
+// retracted one or one that recorded no digest cannot make the registration earlier.
+func TestAnEarlierLookDefeatsHoldoutBlind(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		quietDelivery(t)
+		elsewhere := func(r *http.Request) { r.Header.Set("X-Project-Id", "elsewhere") }
+		for _, tc := range []struct {
+			name  string
+			look  func(r *Run)
+			where func(r *http.Request)
+			after func(t *testing.T, app *zip.App, r Run)
+			blind bool
+		}{
+			{"a run of another id", func(r *Run) {}, inProject, nil, false},
+			{"a run of another project", func(r *Run) {}, elsewhere, nil, false},
+			{"a run retracted since", func(r *Run) {}, inProject, func(t *testing.T, app *zip.App, r Run) {
+				r.Revision = "retracted"
+				fileRuns(t, app, r)
+			}, false},
+			{"a run that recorded no digest of that benchmark", func(r *Run) { r.DatasetDigest = "" }, inProject, nil, false},
+			{"the same digest under another benchmark", func(r *Run) { r.Benchmark = "relabelled" }, inProject, nil, false},
+			{"a run of another dataset", func(r *Run) { r.DatasetDigest = "other-data" }, inProject, nil, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				app := mountThread(t)
+				s, base, _ := improvementFixture()
+				if code, out := asWith(t, app, "harness", "POST", "/v1/research/studies", studyBatch{Studies: []Study{s}}, inProject); code != http.StatusOK {
+					t.Fatalf("study: %d %v", code, out)
+				}
+				// R1 is scored and its score looked at, naming no hypothesis. Then the
+				// design is registered, and R2 is filed under another id naming it.
+				first := runOf("looked-at", "art-look", 78, 92)
+				first.Hypothesis, first.Candidate = "", ""
+				tc.look(&first)
+				if code, out := asWith(t, app, "harness", "POST", "/v1/research/runs", runBatch{Runs: []Run{first}}, tc.where); code != http.StatusOK {
+					t.Fatalf("first look: %d %v", code, out)
+				}
+				if tc.after != nil {
+					tc.after(t, app, first)
+				}
+				registerFixture(t, app, fixtureGate, fixtureDataset, fixtureProvenanceURI)
+				fileRuns(t, app, base)
+				second := runOf("filed-after", "art-after", 78, 92)
+				fileRuns(t, app, second)
+				row := runRow(t, app, "filed-after")
+				if tc.blind {
+					derivedTrue(t, row, "holdout_blind", "registered_before_start")
+					return
+				}
+				derivedFalse(t, row, "holdout_blind", "before the hypothesis was registered")
+			})
+		}
+	})
+}
+
+// provenance_clean needs a decontamination record that names the training data the
+// candidate says it was built from, and that the store recorded a filer for. A
+// record anyone uploaded that shows zero hits over data nobody named shows nothing.
+func TestProvenanceNeedsTheCandidatesTrainingData(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		quietDelivery(t)
+		app := mountThread(t)
+		studyAndRuns(t, app)
+		file := func(art string, training []string, record map[string]any) map[string]any {
+			t.Helper()
+			uri := "evidence://fixture/training-" + art
+			if code, out := asWith(t, app, "harness", "POST", "/v1/research/evidence", map[string]any{"uri": uri, "kind": "document", "content": record}, inProject); code != http.StatusOK {
+				t.Fatalf("record %s: %d %v", art, code, out)
+			}
+			if code, out := asWith(t, app, "app", "POST", "/v1/research/candidates", EvolutionCandidate{
+				ParentIDs: []string{"root"}, MutationSurface: "harness.policy", ArtifactDigest: artifact(art), DiffRef: artifact("diff " + art), GateRef: "held-out@1",
+				ProductFitness: &ProductFitness{VerifiedSuccess: 0.8, Robustness: 0.8, Safety: 1}, TrainingDataRefs: training,
+			}, inProject); code != http.StatusOK {
+				t.Fatalf("candidate %s: %d %v", art, code, out)
+			}
+			r := runOf("run-"+art, art, 78, 92)
+			r.ProvenanceAuditRef = uri
+			fileRuns(t, app, r)
+			return runRow(t, app, r.ID)
+		}
+		other := artifact("somebody else's data")
+
+		// Zero hits over a dataset, uploaded as a report that names no training data.
+		bare := decontamination(fixtureDataset, 0)
+		delete(bare, "dev_digests")
+		derivedFalse(t, file("bare", []string{fixtureTraining}, bare), "provenance_clean", "does not name every training data digest")
+
+		// The record names training data, and not the data the candidate named.
+		derivedFalse(t, file("elsewhere", []string{other}, decontamination(fixtureDataset, 0)), "provenance_clean", "does not name every training data digest")
+
+		// One of two training sets is covered and the other is not.
+		derivedFalse(t, file("half", []string{fixtureTraining, other}, decontamination(fixtureDataset, 0)), "provenance_clean", "does not name every training data digest")
+
+		// A candidate that names no training data has nothing to cover.
+		derivedFalse(t, file("none", nil, decontamination(fixtureDataset, 0)), "provenance_clean", "names no training data")
+
+		// The record names all of what the candidate named, in any spelling.
+		both := decontamination(fixtureDataset, 0)
+		both["dev_digests"] = []string{strings.TrimPrefix(other, "sha256:"), fixtureTraining}
+		d := derivedTrue(t, file("both", []string{fixtureTraining, other}, both), "provenance_clean", "decontam_record_clean")
+		if b, _ := d["basis"].(string); !strings.Contains(b, "filed by") {
+			t.Errorf("provenance_clean basis = %q, want it to say who filed the record", b)
+		}
+	})
+}
+
+// A record is read in the project that filed it: evidence filed in another project
+// shows nothing here, however clean it is, and an artifact with no recorded filer
+// shows nothing in its own project.
+func TestAProvenanceRecordIsReadInItsOwnProject(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		quietDelivery(t)
+		app := mountThread(t)
+		studyAndRuns(t, app)
+
+		const uri = "evidence://fixture/another-projects-record"
+		if code, out := asWith(t, app, "harness", "POST", "/v1/research/evidence", map[string]any{"uri": uri, "kind": "document", "content": decontamination(fixtureDataset, 0)},
+			func(r *http.Request) { r.Header.Set("X-Project-Id", "elsewhere") }); code != http.StatusOK {
+			t.Fatalf("evidence in another project: %d %v", code, out)
+		}
+		r := runOf("run-borrowed", "art-borrowed", 78, 92)
+		r.ProvenanceAuditRef = uri
+		fileRuns(t, app, r)
+		derivedFalse(t, runRow(t, app, "run-borrowed"), "provenance_clean", "not in this project's store")
+	})
+}
+
+// find reads a stored artifact only when the store recorded who filed it and the
+// project it was filed in is this one.
+func TestAnArtifactWithNoFilerOrInAnotherProjectShowsNothing(t *testing.T) {
+	ctx := context.Background()
+	stores := cloud.NewOrgStore(cloud.Base{DataDir: t.TempDir()}, "research", openStore)
+	t.Cleanup(func() { _ = stores.CloseAll() })
+	st, err := stores.For(principal.MustOrgNamespace("acme", ""))
+	if err != nil {
+		t.Fatalf("For: %v", err)
+	}
+	// put stores a clean decontamination report as an artifact of project, filed by
+	// filer, and answers the digest that names it; note makes its bytes its own.
+	put := func(project, filer, note string) string {
+		t.Helper()
+		report := decontamination(fixtureDataset, 0)
+		report["note"] = note
+		raw, err := json.Marshal(report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(raw)
+		h := hex.EncodeToString(sum[:])
+		if _, _, err := st.putArtifact(ctx, project, filer, ResearchArtifact{SHA256: h, Ref: "sha256:" + h, Kind: "result"}, raw); err != nil {
+			t.Fatalf("putArtifact %s: %v", note, err)
+		}
+		return "sha256:" + h
+	}
+	cand := candidateRecord{TrainingDataRefs: []string{fixtureTraining}}
+	for _, tc := range []struct {
+		name, project, filer, why string
+	}{
+		{"filed by a caller", proj, "acme/harness", ""},
+		{"filed by none", proj, "", "no recorded filer"},
+		{"filed in another project", "elsewhere", "acme/harness", "not in this project's store"},
+		{"filed in no project", "", "acme/harness", "not in this project's store"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := Run{DatasetDigest: fixtureDataset, ProvenanceAuditRef: put(tc.project, tc.filer, tc.name)}
+			x, err := newReads(ctx, st.db, proj)
+			if err != nil {
+				t.Fatalf("newReads: %v", err)
+			}
+			d := x.provenanceClean(run, cand)
+			if tc.why == "" && !d.Value || tc.why != "" && (d.Value || !strings.Contains(d.Basis, tc.why)) {
+				t.Errorf("provenance_clean = %v (%s), want %v %q", d.Value, d.Basis, tc.why == "", tc.why)
+			}
+		})
+	}
+}
+
+// Only a person signed in as themselves replicates. An application, an API key or
+// two of them made by one admin are one filer's work however many names they carry.
+func TestOnlyPeopleReplicate(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		quietDelivery(t)
+		for _, tc := range []struct {
+			name         string
+			first, other string
+			replicated   bool
+		}{
+			{"two applications", "app2", "app", false},
+			{"two keys", "key", "key2", false},
+			{"a key and a person", "key", "replicator", false},
+			{"a person and an application", "replicator", "app2", false},
+			{"an agent acting for a person and a person", "agent", "replicator", false},
+			{"two people", "harness", "replicator", true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				app := mountThread(t)
+				studyAndRuns(t, app)
+				// Mallory's key files the candidate, so that no replicator is its filer.
+				id := idOf("mallory", "art-people", "harness.policy")
+				one := runOf("people-1", "art-people", 78, 92)
+				two := runOf("people-2", "art-people", 78, 92)
+				one.Candidate, two.Candidate = id, id
+				for who, r := range map[string]Run{tc.first: one, tc.other: two} {
+					if code, out := asWith(t, app, who, "POST", "/v1/research/runs", runBatch{Runs: prepared(t, app, []Run{r})}, inProject); code != http.StatusOK {
+						t.Fatalf("%s files %s: %d %v", who, r.ID, code, out)
+					}
+				}
+				cand := candidate(t, app, id)
+				if tc.replicated {
+					derivedTrue(t, cand, "was_replicated", "independent_filers")
+					return
+				}
+				derivedFalse(t, cand, "was_replicated", "has a partner")
+			})
 		}
 	})
 }

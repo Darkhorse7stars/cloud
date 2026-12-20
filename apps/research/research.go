@@ -1055,7 +1055,7 @@ func (o ops) postArtifact(ctx context.Context, in *ResearchArtifact) (*artifactO
 	if err := holdable(a); err != nil {
 		return nil, err
 	}
-	created, stored, err := st.putArtifact(ctx, proj, a, content)
+	created, stored, err := st.putArtifact(ctx, proj, by(ctx), a, content)
 	if err != nil {
 		o.s.Log.Error("research artifact failed", "org", org, "err", err)
 		return nil, zip.Errorf(http.StatusInternalServerError, "research artifact failed")

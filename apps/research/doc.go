@@ -66,12 +66,17 @@
 // was_replicated are never taken from a write: research derives them from what it
 // holds and returns each with its rule and basis under `derived`. holdout_blind
 // is a run whose hypothesis was registered, by the server's clock and sequence,
-// before the run started, for the run's benchmark and dataset digest;
-// provenance_clean is a stored decontamination record whose own counts are clean
-// for the run's dataset; was_replicated is two runs of one study, benchmark,
-// split and dataset filed by identities that share nothing with each other or
-// with the candidate's filer. A run names its candidate and its hypothesis by id,
-// and a name research does not hold is refused.
+// before the run started, for the run's benchmark and dataset digest, when no
+// run of any project of the org, retracted or not, had scored that dataset
+// before the registration; provenance_clean is a decontamination record of the
+// run's project, with a recorded filer, that names the run's dataset and every
+// training data digest the candidate named (training_data_refs) and whose own
+// counts are clean; was_replicated is two runs of one study, benchmark, split
+// and dataset, each filed by a person signed in as themselves, under identities
+// that share nothing with each other or with the candidate's filer. An API key,
+// an application and an agent acting for a person do not replicate: two made by
+// one admin are one replicator. A run names its candidate and its hypothesis by
+// id, and a name research does not hold is refused.
 //
 // Known limits, not closed here. A run counts toward a candidate only when its
 // filer records the candidate's candidate_id on it; nothing can make a filer do

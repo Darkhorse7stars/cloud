@@ -403,7 +403,10 @@ func topic(org string) string { return bus.Phys(org, "research.reconsider") }
 // ── stored shapes ─────────────────────────────────────────────────────────────
 
 type evidenceRecord struct {
-	URI string `json:"uri"`
+	// Project is the project the caller was scoped to when it filed this version.
+	// A record filed before projects were recorded has none, and no project reads it.
+	Project string `json:"project,omitempty"`
+	URI     string `json:"uri"`
 	// Version is the ordinal the write decided, inside the transaction that read
 	// the uri's newest.
 	Version    int    `json:"version"`
@@ -1290,7 +1293,8 @@ func (o ops) postEvidence(ctx context.Context, in *Evidence) (*Evidence, error) 
 		return nil, err
 	}
 	rec := evidenceRecord{
-		URI: strings.TrimSpace(in.URI), Kind: in.Kind, Source: in.Source, Links: in.Links,
+		Project: project(ctx),
+		URI:     strings.TrimSpace(in.URI), Kind: in.Kind, Source: in.Source, Links: in.Links,
 		Time: now(), By: by(ctx), Visibility: "private",
 	}
 	if rec.URI == "" {

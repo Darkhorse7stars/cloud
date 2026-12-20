@@ -68,7 +68,7 @@ func TestVerifyRecoveryAcrossFailoverAndDivergence(t *testing.T) {
 	if _, err := src.putRunsBy(ctx, "p1", []Run{{
 		ID: "run-1", Benchmark: "gpqa", Study: "study-1", System: "zen-1",
 		Questions: new(10), Answered: new(10), Ended: "2026-10-24T01:00:00Z",
-	}}, "harness", []string{"acme/harness"}); err != nil {
+	}}, "harness", []string{"acme/harness"}, false); err != nil {
 		t.Fatalf("putRunsBy: %v", err)
 	}
 	if _, err := src.putExpectedRuns(ctx, "p1", []ExpectedRun{{
@@ -103,7 +103,7 @@ func TestVerifyRecoveryAcrossFailoverAndDivergence(t *testing.T) {
 	// Append a record ONLY on source without shipping — VerifyRecovery must detect divergence.
 	if _, err := src.putRunsBy(ctx, "p1", []Run{{
 		ID: "run-2", Benchmark: "gpqa", Study: "study-1", System: "zen-2",
-	}}, "harness", []string{"acme/harness"}); err != nil {
+	}}, "harness", []string{"acme/harness"}, false); err != nil {
 		t.Fatalf("putRunsBy unshipped: %v", err)
 	}
 	diverged, err := VerifyRecovery(ctx, src, rec)
@@ -132,7 +132,7 @@ func TestReconcileWarehouseOutageAndCheckpoint(t *testing.T) {
 	}
 	if _, err := st.putRunsBy(ctx, "p1", []Run{{
 		ID: "run-1", Benchmark: "gpqa", Study: "study-1", System: "zen-1",
-	}}, "harness", []string{"acme/harness"}); err != nil {
+	}}, "harness", []string{"acme/harness"}, false); err != nil {
 		t.Fatalf("putRunsBy: %v", err)
 	}
 

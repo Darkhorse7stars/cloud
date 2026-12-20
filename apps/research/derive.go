@@ -14,14 +14,19 @@ package research
 //	holdout_blind     the hypothesis the run names was registered, by the server's
 //	                  clock and its append sequence, before the run's reported start
 //	                  and before the run was first filed, for the benchmark the run
-//	                  measured and over the dataset digest it scored.
+//	                  measured and over the dataset digest it scored, and no run of
+//	                  any project of the org, retracted or not, had scored that
+//	                  dataset before the hypothesis was registered.
 //	provenance_clean  the decontamination record the run (or its candidate) names
-//	                  covers the run's dataset digest and its own counts show no
-//	                  13-gram, semantic or duplicate overlap. The record's own
-//	                  verdict flag is never read.
+//	                  has a recorded filer, lives in this project, covers the run's
+//	                  dataset digest and every training data digest the candidate
+//	                  names, and its own counts show no 13-gram, semantic or
+//	                  duplicate overlap. The record's own verdict flag is never read.
 //	was_replicated    two runs that name the candidate, over the same study,
-//	                  benchmark, split and dataset digest, were filed by identities
-//	                  that share nothing with each other or with the candidate's filer.
+//	                  benchmark, split and dataset digest, were each filed by a
+//	                  person signed in as themselves, under identities that share
+//	                  nothing with each other or with the candidate's filer. An API
+//	                  key, an application and an agent acting for a person do not count.
 //
 // What a derivation cannot reach is stated, not hidden: a run's start is the time
 // its harness reports, and a decontamination record is a report its producer
@@ -106,14 +111,29 @@ type reads struct {
 	audits  map[string]auditRead
 	evs     []evidenceRecord
 	evsRead bool
+	looks   *looks
 }
 
-// auditRead is a stored record a provenance_audit_ref named.
+// auditRead is a stored record a provenance_audit_ref named. filer is who the
+// store recorded as filing it; a record with none was not filed by a caller the
+// store validated.
 type auditRead struct {
 	found   bool
 	ref     string
+	filer   string
 	content []byte
 }
+
+// looks is when each dataset was first scored, over every run the org's store
+// holds: any project, every version, retracted runs included. A run that recorded
+// no dataset digest is a look at every dataset its benchmark has.
+type looks struct {
+	err      error
+	byDigest map[string]int64
+	byBench  map[string]int64
+}
+
+func benchKey(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
 
 func newReads(ctx context.Context, db orm.DB, project string) (*reads, error) {
 	var recs []hypothesisRecord
@@ -148,10 +168,10 @@ func (x *reads) audit(ref string) auditRead {
 func (x *reads) find(ref string) auditRead {
 	hex := strings.TrimPrefix(strings.ToLower(ref), "sha256:")
 	var meta artRecord
-	if x.db.Get(x.ctx, x.db.NewKey(kindArt, artKeyID(hex), 0, nil), &meta) == nil && (meta.Project == "" || meta.Project == x.project) {
+	if x.db.Get(x.ctx, x.db.NewKey(kindArt, artKeyID(hex), 0, nil), &meta) == nil && meta.Project == x.project {
 		var blob artBlob
 		if x.db.Get(x.ctx, x.db.NewKey(kindArtBlob, artBlobKeyID(hex), 0, nil), &blob) == nil {
-			return auditRead{found: true, ref: ref, content: blob.Content}
+			return auditRead{found: true, ref: ref, filer: strings.TrimSpace(meta.FiledBy), content: blob.Content}
 		}
 	}
 	if !x.evsRead {
@@ -162,7 +182,7 @@ func (x *reads) find(ref string) auditRead {
 	}
 	var pick evidenceRecord
 	for _, e := range x.evs {
-		if (e.Hash == hex || e.URI == ref || e.id() == ref) && e.Version >= pick.Version {
+		if e.Project == x.project && (e.Hash == hex || e.URI == ref || e.id() == ref) && e.Version >= pick.Version {
 			pick = e
 		}
 	}
@@ -173,7 +193,45 @@ func (x *reads) find(ref string) auditRead {
 	if x.db.Get(x.ctx, x.db.NewKey(kindArtBlob, artBlobKeyID(pick.Hash), 0, nil), &blob) != nil {
 		return auditRead{ref: ref}
 	}
-	return auditRead{found: true, ref: ref, content: blob.Content}
+	return auditRead{found: true, ref: ref, filer: strings.TrimSpace(pick.By), content: blob.Content}
+}
+
+// firstLook is the append sequence at which a run first scored dataset digest on
+// benchmark, and whether any did. It reads every run version of the org once.
+func (x *reads) firstLook(benchmark, digest string) (int64, bool, error) {
+	if x.looks == nil {
+		l := &looks{byDigest: map[string]int64{}, byBench: map[string]int64{}}
+		var recs []runRecord
+		if _, err := x.db.Query(kindRun).GetAll(x.ctx, &recs); err != nil {
+			l.err = err
+		}
+		earlier := func(m map[string]int64, k string, seq int64) {
+			if s, ok := m[k]; !ok || seq < s {
+				m[k] = seq
+			}
+		}
+		for _, r := range recs {
+			if d := bareDigest(r.DatasetDigest); d != "" {
+				earlier(l.byDigest, d, r.Seq)
+			} else {
+				earlier(l.byBench, benchKey(r.Benchmark), r.Seq)
+			}
+		}
+		x.looks = l
+	}
+	if x.looks.err != nil {
+		return 0, false, x.looks.err
+	}
+	var first int64
+	for _, s := range []struct {
+		m map[string]int64
+		k string
+	}{{x.looks.byDigest, bareDigest(digest)}, {x.looks.byBench, benchKey(benchmark)}} {
+		if seq, ok := s.m[s.k]; ok && (first == 0 || seq < first) {
+			first = seq
+		}
+	}
+	return first, first != 0, nil
 }
 
 // gateID is the benchmark a hypothesis' gate_ref names: benchmark://swe-bench@1.2
@@ -224,6 +282,13 @@ func (x *reads) holdoutBlind(r Run, firstSeq int64) Derivation {
 	if firstSeq > 0 && h.Seq >= firstSeq {
 		return no("the hypothesis (seq %d) was registered after the run was first filed (seq %d)", h.Seq, firstSeq)
 	}
+	look, scored, err := x.firstLook(r.Benchmark, r.DatasetDigest)
+	switch {
+	case err != nil:
+		return no("the runs the org holds could not be read to check that none scored this dataset first")
+	case scored && look < h.Seq:
+		return no("a run over this dataset was filed (seq %d) before the hypothesis was registered (seq %d): its scores had been seen when the design was fixed", look, h.Seq)
+	}
 	start, err := time.Parse(time.RFC3339, strings.TrimSpace(r.When))
 	if err != nil {
 		return no("the run records no start time the hypothesis' registration can be compared with")
@@ -238,10 +303,12 @@ func (x *reads) holdoutBlind(r Run, firstSeq int64) Derivation {
 }
 
 // decontamReport is the part of a decontamination report the server reads: gen's
-// DecontamReport, with the digest of the dataset it was run against. Every number
-// is a pointer so a report that omits one is a report that does not show it.
+// DecontamReport, with the digest of the dataset it was run against and the
+// digests of the training data it compared that dataset with. Every number is a
+// pointer so a report that omits one is a report that does not show it.
 type decontamReport struct {
 	DatasetDigest *string           `json:"dataset_digest"`
+	DevDigests    []string          `json:"dev_digests"`
 	NgramSize     *int              `json:"ngram_size"`
 	DevCount      *int              `json:"dev_count"`
 	ReservedCount *int              `json:"reserved_count"`
@@ -254,10 +321,16 @@ type decontamReport struct {
 
 // shows reports why a decontamination report does not show dataset clean, or "".
 // The report's own `clean` is never read: the counts are.
-func (c decontamReport) shows(dataset string) string {
+func (c decontamReport) shows(dataset string, training []string) string {
+	named := make([]string, len(c.DevDigests))
+	for i, d := range c.DevDigests {
+		named[i] = bareDigest(d)
+	}
 	switch {
 	case c.DatasetDigest == nil || bareDigest(*c.DatasetDigest) != bareDigest(dataset):
 		return "the record does not name the dataset digest the run scored"
+	case slices.ContainsFunc(training, func(t string) bool { return !slices.Contains(named, bareDigest(t)) }):
+		return "the record does not name every training data digest the candidate was built from"
 	case c.NgramSize == nil || *c.NgramSize < decontamMinNgram:
 		return fmt.Sprintf("the record's n-gram window is not at least %d", decontamMinNgram)
 	case c.DevCount == nil || c.ReservedCount == nil || *c.DevCount <= 0 || *c.ReservedCount <= 0:
@@ -274,9 +347,11 @@ func (c decontamReport) shows(dataset string) string {
 	return ""
 }
 
-// provenanceClean derives whether the run's dataset was decontaminated, from the
-// record the run names, or from audit when it names none (the candidate's).
-func (x *reads) provenanceClean(r Run, audit string) Derivation {
+// provenanceClean derives whether what the candidate was built from was checked
+// against the dataset the run scored, from the record the run names, or from the
+// candidate's when it names none. A run that names no candidate has no training
+// data to check.
+func (x *reads) provenanceClean(r Run, cand candidateRecord) Derivation {
 	d := Derivation{Flag: flagProvenanceClean, Rule: "decontam_record_clean", Refs: []string{}, At: x.at}
 	no := func(format string, a ...any) Derivation {
 		d.Basis = fmt.Sprintf(format, a...)
@@ -284,7 +359,7 @@ func (x *reads) provenanceClean(r Run, audit string) Derivation {
 	}
 	ref := strings.TrimSpace(r.ProvenanceAuditRef)
 	if ref == "" {
-		ref = strings.TrimSpace(audit)
+		ref = strings.TrimSpace(cand.ProvenanceAuditRef)
 	}
 	if ref == "" {
 		return no("neither the run nor its candidate names a decontamination record")
@@ -293,32 +368,39 @@ func (x *reads) provenanceClean(r Run, audit string) Derivation {
 	if strings.TrimSpace(r.DatasetDigest) == "" {
 		return no("the run records no dataset digest for the decontamination record to cover")
 	}
+	if len(cand.TrainingDataRefs) == 0 {
+		return no("the run's candidate names no training data (training_data_refs) for the decontamination record to cover")
+	}
 	rec := x.audit(ref)
 	if !rec.found {
 		return no("decontamination record %s is not in this project's store", ref)
+	}
+	if rec.filer == "" {
+		return no("decontamination record %s has no recorded filer", ref)
 	}
 	var rep decontamReport
 	if err := json.Unmarshal(rec.content, &rep); err != nil {
 		return no("decontamination record %s is not a decontamination report", ref)
 	}
-	if why := rep.shows(r.DatasetDigest); why != "" {
+	if why := rep.shows(r.DatasetDigest, cand.TrainingDataRefs); why != "" {
 		return no("%s", why)
 	}
 	d.Value = true
-	d.Basis = fmt.Sprintf("decontamination record %s covers the run's dataset digest and shows no overlap (%d-gram window, no semantic hit, similarity under %.2f)", ref, *rep.NgramSize, decontamMaxCosine)
+	d.Basis = fmt.Sprintf("decontamination record %s, filed by %s, covers the run's dataset digest and the candidate's %d training data digest(s) and shows no overlap (%d-gram window, no semantic hit, similarity under %.2f); the record is its filer's report, which the server cannot recompute", ref, rec.filer, len(cand.TrainingDataRefs), *rep.NgramSize, decontamMaxCosine)
 	return d
 }
 
 // run derives the attestations of one run. versions are every stored version of
-// it, oldest or newest in any order; none is a run not filed yet.
-func (x *reads) run(r Run, versions []runRecord, audit string) []Derivation {
+// it, oldest or newest in any order; none is a run not filed yet. cand is the
+// candidate it names, the zero candidate when it names none.
+func (x *reads) run(r Run, versions []runRecord, cand candidateRecord) []Derivation {
 	var first int64
 	for _, v := range versions {
 		if first == 0 || v.Seq < first {
 			first = v.Seq
 		}
 	}
-	return []Derivation{x.holdoutBlind(r, first), x.provenanceClean(r, audit)}
+	return []Derivation{x.holdoutBlind(r, first), x.provenanceClean(r, cand)}
 }
 
 // counted is one run that names a candidate, with every version of it and what
@@ -333,7 +415,7 @@ type counted struct {
 func (x *reads) count(cur candidateRecord, runs []runRecord, versions map[string][]runRecord) []counted {
 	out := make([]counted, 0, len(runs))
 	for _, r := range runs {
-		out = append(out, counted{rec: r, versions: versions[r.stable()], derived: x.run(r.toRun(), versions[r.stable()], cur.ProvenanceAuditRef)})
+		out = append(out, counted{rec: r, versions: versions[r.stable()], derived: x.run(r.toRun(), versions[r.stable()], cur)})
 	}
 	slices.SortFunc(out, func(a, b counted) int { return strings.Compare(a.rec.ID, b.rec.ID) })
 	return out
@@ -374,8 +456,11 @@ func (x *reads) candidateFlag(runs []counted, flag, rule string, leaked bool) De
 
 // replicated derives whether two runs of the candidate, over the same study,
 // benchmark, split and dataset, were filed by identities that share nothing with
-// each other, as filed, or with the candidate's filer, as ever filed. An identity is whatever the validated
-// credential names it: nothing here reads a name the harness chose.
+// each other, as filed, or with the candidate's filer, as ever filed. Only a
+// person signed in as themselves counts as a replicator: an application, an API key
+// or an agent acting for a person is not known to be anyone but whoever made it,
+// so two of them made by one admin would be one replicator. An identity is whatever
+// the validated credential names it: nothing here reads a name the harness chose.
 func (x *reads) replicated(cur candidateRecord, runs []counted) Derivation {
 	d := Derivation{Flag: flagWasReplicated, Rule: "independent_filers", Refs: []string{}, At: x.at}
 	if len(runs) < 2 {
@@ -391,6 +476,9 @@ func (x *reads) replicated(cur candidateRecord, runs []counted) Derivation {
 		}
 		return ids
 	}
+	people := func(c counted) bool {
+		return len(c.versions) > 0 && !slices.ContainsFunc(c.versions, func(v runRecord) bool { return !v.FiledPerson })
+	}
 	for i, a := range runs {
 		for _, b := range runs[i+1:] {
 			if a.rec.Study != b.rec.Study || a.rec.Benchmark != b.rec.Benchmark || a.rec.Split != b.rec.Split ||
@@ -398,16 +486,16 @@ func (x *reads) replicated(cur candidateRecord, runs []counted) Derivation {
 				continue
 			}
 			fa, fb := a.rec.FiledAs, b.rec.FiledAs
-			if len(fa) == 0 || len(fb) == 0 || shares(fa, fb) || shares(who(a), cur.FiledAs) || shares(who(b), cur.FiledAs) {
+			if !people(a) || !people(b) || len(fa) == 0 || len(fb) == 0 || shares(fa, fb) || shares(who(a), cur.FiledAs) || shares(who(b), cur.FiledAs) {
 				continue
 			}
 			d.Value = true
 			d.Refs = []string{a.rec.ID, b.rec.ID}
-			d.Basis = fmt.Sprintf("runs %q and %q measured study %q, benchmark %q, split %q over one dataset digest and were filed by identities that share nothing with each other or with the candidate's filer", a.rec.ID, b.rec.ID, a.rec.Study, a.rec.Benchmark, a.rec.Split)
+			d.Basis = fmt.Sprintf("runs %q and %q measured study %q, benchmark %q, split %q over one dataset digest and were each filed by a person signed in as themselves, under identities that share nothing with each other or with the candidate's filer", a.rec.ID, b.rec.ID, a.rec.Study, a.rec.Benchmark, a.rec.Split)
 			return d
 		}
 	}
-	d.Basis = fmt.Sprintf("none of the %d runs that name this candidate has a partner over the same study, benchmark, split and dataset digest filed by an independent identity", len(runs))
+	d.Basis = fmt.Sprintf("none of the %d runs that name this candidate has a partner over the same study, benchmark, split and dataset digest filed by an independent person", len(runs))
 	return d
 }
 
@@ -482,20 +570,20 @@ func (o ops) deriveRuns(ctx context.Context, st *store, org, proj string, runs [
 	}
 	for i := range runs {
 		r := &runs[i]
-		var audit string
+		var cand candidateRecord
 		if r.Candidate != "" {
 			c, ok := held[r.Candidate]
 			if !ok {
 				return zip.Errorf(http.StatusUnprocessableEntity, "run %q names candidate %s, which this project does not hold", r.ID, r.Candidate)
 			}
-			audit = c.ProvenanceAuditRef
+			cand = c
 		}
 		if r.Hypothesis != "" {
 			if _, ok := x.hyps[r.Hypothesis]; !ok {
 				return zip.Errorf(http.StatusUnprocessableEntity, "run %q names hypothesis %s, which this project does not hold", r.ID, r.Hypothesis)
 			}
 		}
-		r.Derived = x.run(*r, versions[proj+"\x00"+r.ID], audit)
+		r.Derived = x.run(*r, versions[proj+"\x00"+r.ID], cand)
 		r.HoldoutBlind = attested(r.Derived, flagHoldoutBlind)
 		r.ProvenanceClean = attested(r.Derived, flagProvenanceClean)
 	}

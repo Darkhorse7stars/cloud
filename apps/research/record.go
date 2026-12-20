@@ -899,7 +899,7 @@ func (o ops) postRuns(ctx context.Context, in *runBatch) (*recordBatch, error) {
 	if err := o.deriveRuns(ctx, st, org, proj, runs); err != nil {
 		return nil, err
 	}
-	added, err := st.putRunsBy(ctx, proj, runs, by(ctx), callerIdentities(ctx))
+	added, err := st.putRunsBy(ctx, proj, runs, by(ctx), callerIdentities(ctx), callerIsPerson(ctx))
 	if err != nil {
 		o.s.Log.Error("research run write failed", "org", org, "err", err)
 		return nil, zip.Errorf(http.StatusInternalServerError, "research run write failed")

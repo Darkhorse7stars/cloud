@@ -31,6 +31,7 @@ package research
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -61,6 +62,30 @@ func callerIdentities(ctx context.Context) []string {
 		p, _ = principal.Minted(c)
 	}
 	return identitiesOf(p, by(ctx))
+}
+
+// digestsOf spells each of refs as sha256:<64 lowercase hex>, once each, in the
+// order given; a ref that is not a sha256 digest is an error.
+func digestsOf(refs []string) ([]string, error) {
+	var out []string
+	for _, r := range refs {
+		h := bareDigest(r)
+		if !isDigest(h) {
+			return nil, fmt.Errorf("%q is not a sha256 digest", r)
+		}
+		if d := "sha256:" + h; !slices.Contains(out, d) {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+// callerIsPerson is whether the validated caller is a person signed in as
+// themselves (principal.Signed): not an API key, an application, an agent acting
+// for a person or an operator inspecting the org.
+func callerIsPerson(ctx context.Context) bool {
+	_, err := signed(ctx)
+	return err == nil
 }
 
 // shares reports whether two identity sets name anyone in common.

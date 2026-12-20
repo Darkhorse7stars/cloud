@@ -183,6 +183,9 @@ type artRecord struct {
 	LibVersions      json.RawMessage `json:"lib_versions,omitempty"`
 	ReceivedAt       int64           `json:"received_at"`
 	TS               int64           `json:"ts"`
+	// FiledBy is the validated caller who first stored these bytes. A record with
+	// none was stored before callers were recorded, or by none the store validated.
+	FiledBy string `json:"filed_by,omitempty"`
 }
 
 // artBlob is one artifact's stored bytes, hash-addressed by the same sha256 as its
@@ -1098,7 +1101,7 @@ func (a ambiguous) Error() string {
 // diary never loads blobs. project is the SERVER's value; visibility is FORCED
 // private (a grant is separate). Returns 1 when a new artifact was recorded, 0 on a
 // dup (same bytes → same hash → a no-op).
-func (s *store) putArtifact(ctx context.Context, project string, a ResearchArtifact, content []byte) (int, artRecord, error) {
+func (s *store) putArtifact(ctx context.Context, project, filedBy string, a ResearchArtifact, content []byte) (int, artRecord, error) {
 	created := 0
 	now := time.Now().Unix()
 	var stored artRecord
@@ -1131,6 +1134,7 @@ func (s *store) putArtifact(ctx context.Context, project string, a ResearchArtif
 			LibVersions:      json.RawMessage(jsonObj(a.LibVersions)),
 			ReceivedAt:       now,
 			TS:               ts,
+			FiledBy:          strings.TrimSpace(filedBy),
 		}
 		key := tx.NewKey(kindArt, artKeyID(a.SHA256), 0, nil)
 		madeMeta, e := tx.CreateIfAbsent(ctx, key, &rec)
@@ -1802,6 +1806,9 @@ type runRecord struct {
 	// a candidate's are (candidate.go); neither is part of the run's identity.
 	FiledBy string   `json:"filed_by,omitempty"`
 	FiledAs []string `json:"filed_as,omitempty"`
+	// FiledPerson is whether that caller was a person signed in as themselves, and
+	// not an API key, an application or an agent acting for one.
+	FiledPerson bool `json:"filed_person,omitempty"`
 }
 
 func (r runRecord) stable() string { return r.Project + "\x00" + r.ID }
@@ -1938,11 +1945,11 @@ func (s *store) putBenchmarks(ctx context.Context, project string, in []Research
 // FORCED private/withheld — recording a run grants nothing, exactly as ingesting
 // an experiment does not.
 func (s *store) putRuns(ctx context.Context, project string, in []Run) (int, error) {
-	return s.putRunsBy(ctx, project, in, "", nil)
+	return s.putRunsBy(ctx, project, in, "", nil, false)
 }
 
 // putRunsBy is putRuns recording the validated caller who filed each version.
-func (s *store) putRunsBy(ctx context.Context, project string, in []Run, by string, as []string) (int, error) {
+func (s *store) putRunsBy(ctx context.Context, project string, in []Run, by string, as []string, person bool) (int, error) {
 	recs := make([]runRecord, len(in))
 	for i, r := range in {
 		recs[i] = runRecord{
@@ -1966,7 +1973,7 @@ func (s *store) putRunsBy(ctx context.Context, project string, in []Run, by stri
 			Derived:                    r.Derived,
 			Measures:                   r.Measures, Notes: r.Notes,
 			Visibility: "private", Trainable: false, Publishable: false,
-			FiledBy: by, FiledAs: as,
+			FiledBy: by, FiledAs: as, FiledPerson: person,
 		}
 	}
 	return tally(putAll(ctx, s, kindRun, recs, func(r *runRecord, seq int64) { r.Seq = seq }))

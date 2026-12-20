@@ -186,15 +186,15 @@ func TestTheGateCountsOnlyIndependentRuns(t *testing.T) {
 		sawHarness := false
 		for _, item := range evs {
 			ev := item.(map[string]any)
-			if ev["baseline_filed_by"] != "acme/harness" {
-				t.Errorf("receipt evidence = %v, want baseline filed by acme/harness", ev)
+			if ev["baseline_filed_by"] != harnessSubject {
+				t.Errorf("receipt evidence = %v, want baseline filed by the harness %s", ev, harnessSubject)
 			}
-			if ev["run_filed_by"] == "acme/harness" {
+			if ev["run_filed_by"] == harnessSubject {
 				sawHarness = true
 			}
 		}
 		if !sawHarness {
-			t.Errorf("receipt evidence = %v, want acme/harness run attribution", evs)
+			t.Errorf("receipt evidence = %v, want the harness's run attribution", evs)
 		}
 	})
 }
@@ -216,7 +216,7 @@ func TestQualifyAndRetractStayInTheProject(t *testing.T) {
 		// Only the filer or an org admin signed in as themselves retracts: not
 		// another member, not an agent, not a member who is not an admin.
 		body := map[string]any{"evidence_ref": "sha256:" + strings.Repeat("1", 64), "summary": "wrong"}
-		for _, who := range []string{"mallory", "harness", "agent", "key"} {
+		for _, who := range []string{"mallory", "key2", "agent", "key"} {
 			if code, m := asWith(t, app, who, "POST", "/v1/research/candidates/"+id+"/retract", body, orgAdmin); code != http.StatusForbidden {
 				t.Errorf("%s retracts another member's pending candidate: %d %v, want 403", who, code, m)
 			}

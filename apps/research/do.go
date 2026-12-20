@@ -1103,10 +1103,16 @@ type EvolutionCandidate struct {
 	// artifact by its sha256 or a piece of evidence by its uri, hash or id. Its
 	// runs fall back to it when they name none.
 	ProvenanceAuditRef string `json:"provenance_audit_ref,omitempty"`
+	// TrainingDataRefs are the sha256:<hex> digests of the data this candidate was
+	// trained, tuned or selected on. The decontamination record must name every one
+	// of them, among the dev_digests it compared against the scored dataset, or
+	// provenance_clean derives false. They are fixed when the candidate is first
+	// filed; a candidate that names none cannot derive provenance_clean.
+	TrainingDataRefs []string `json:"training_data_refs,omitempty"`
 	// WasReplicated is DERIVED, never taken from a write: true only when two runs
 	// that name this candidate, over one study, benchmark, split and dataset
-	// digest, were filed by identities that share nothing with each other or with
-	// this candidate's filer. A value sent in a write is ignored; `derived` carries
+	// digest, were each filed by a person signed in as themselves, under identities
+	// that share nothing with each other or with this candidate's filer. A value sent in a write is ignored; `derived` carries
 	// the basis.
 	WasReplicated *bool `json:"was_replicated,omitempty"`
 	// Derived is how the server decided holdout_blind, provenance_clean and
@@ -1164,6 +1170,7 @@ type candidateRecord struct {
 	HoldoutInfluencedSelection bool                   `json:"holdout_influenced_selection,omitempty"`
 	ProvenanceClean            *bool                  `json:"provenance_clean,omitempty"`
 	ProvenanceAuditRef         string                 `json:"provenance_audit_ref,omitempty"`
+	TrainingDataRefs           []string               `json:"training_data_refs,omitempty"`
 	WasReplicated              *bool                  `json:"was_replicated,omitempty"`
 	Derived                    []Derivation           `json:"derived,omitempty"`
 	Signature                  string                 `json:"signature,omitempty"`
@@ -1196,6 +1203,7 @@ func (r *candidateRecord) seal() error {
 		HoldoutInfluencedSelection bool                   `json:"holdout_influenced_selection,omitempty"`
 		ProvenanceClean            *bool                  `json:"provenance_clean,omitempty"`
 		ProvenanceAuditRef         string                 `json:"provenance_audit_ref,omitempty"`
+		TrainingDataRefs           []string               `json:"training_data_refs,omitempty"`
 		WasReplicated              *bool                  `json:"was_replicated,omitempty"`
 		Attestations               []CandidateAttestation `json:"attestations"`
 		ProductFitness             *ProductFitness        `json:"product_fitness,omitempty"`
@@ -1212,6 +1220,7 @@ func (r *candidateRecord) seal() error {
 		HoldoutInfluencedSelection: r.HoldoutInfluencedSelection,
 		ProvenanceClean:            r.ProvenanceClean,
 		ProvenanceAuditRef:         r.ProvenanceAuditRef,
+		TrainingDataRefs:           r.TrainingDataRefs,
 		WasReplicated:              r.WasReplicated,
 		Attestations:               r.Attestations,
 		ProductFitness:             r.ProductFitness,
@@ -1263,6 +1272,7 @@ func (r candidateRecord) wire() EvolutionCandidate {
 		HoldoutInfluencedSelection: r.HoldoutInfluencedSelection,
 		ProvenanceClean:            r.ProvenanceClean,
 		ProvenanceAuditRef:         r.ProvenanceAuditRef,
+		TrainingDataRefs:           r.TrainingDataRefs,
 		WasReplicated:              r.WasReplicated,
 		Derived:                    r.Derived,
 		Signature:                  r.Signature,
@@ -1354,6 +1364,10 @@ func (o ops) postCandidate(ctx context.Context, in *EvolutionCandidate) (*Evolut
 	if err := validateProductFitness(in.ProductFitness); err != nil {
 		return nil, zip.Errorf(http.StatusUnprocessableEntity, "%s", err.Error())
 	}
+	training, err := digestsOf(in.TrainingDataRefs)
+	if err != nil {
+		return nil, zip.Errorf(http.StatusUnprocessableEntity, "training_data_refs: %s", err.Error())
+	}
 
 	rec := candidateRecord{
 		Project:                    proj,
@@ -1369,6 +1383,7 @@ func (o ops) postCandidate(ctx context.Context, in *EvolutionCandidate) (*Evolut
 		EvidenceRefs:               cleanStrings(in.EvidenceRefs),
 		HoldoutInfluencedSelection: in.HoldoutInfluencedSelection,
 		ProvenanceAuditRef:         strings.TrimSpace(in.ProvenanceAuditRef),
+		TrainingDataRefs:           training,
 		Signature:                  strings.TrimSpace(in.Signature),
 		Attestations:               []CandidateAttestation{},
 		ProductFitness:             in.ProductFitness,
