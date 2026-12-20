@@ -283,3 +283,35 @@ func TestEngineCursorKeepsEveryRefThatLandedTogether(t *testing.T) {
 		}
 	})
 }
+
+// A push on the forge resolves every sync that sends, and only the one it names
+// waits for a reconcile slot: with every slot held, the others answer at once.
+func TestEngineForgePushTakesNoSlotForASyncItDoesNotConcern(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		mountSync(t)
+		st := testStore(t)
+		other := seed(t, st, Sync{
+			ID: "other", Kind: "git", Direction: dirPush, Actor: "bot",
+			Source: Endpoint{Provider: provGitHub, Locator: "https://github.com/acme-gh/other.git"},
+			Target: Endpoint{Provider: provNative, Locator: "other"},
+		})
+		for range cap(reconcileSem) {
+			reconcileSem <- struct{}{}
+		}
+		t.Cleanup(func() {
+			for range cap(reconcileSem) {
+				<-reconcileSem
+			}
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		ev := Event{Provider: provForge, Org: "acme", Repo: "widgets", Ref: "refs/heads/main", After: "aaa"}
+		began := time.Now()
+		if runBounded(ctx, st, other, ev) {
+			t.Fatal("a push for another repository ran a sync")
+		}
+		if waited := time.Since(began); waited > time.Second {
+			t.Fatalf("a sync the push does not concern waited %v for a slot", waited)
+		}
+	})
+}

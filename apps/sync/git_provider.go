@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"hanzo.ai/cloud/client"
 	providerpeer "hanzo.ai/cloud/client/provider"
@@ -113,9 +115,26 @@ func (g gitProvider) Reconcile(ctx context.Context, sy Sync, ev Event) (bool, er
 	// The held forge credential was refused. It is re-minted on its own window,
 	// so until then every reconcile of the process would present the same token.
 	if s := mounted.Load(); s != nil {
-		s.State.forge.Invalidate()
+		invalidateForge(s)
 	}
 	return g.reconcile(ctx, sy, ev)
+}
+
+// forgeInvalidated is when the held credential was last dropped, in unix nanos.
+var forgeInvalidated atomic.Int64
+
+// forgeRemint is the least time between two drops of the held credential. Reconciles
+// refused together hold one stale token between them; the first drops it and the
+// rest find the one just minted, so a burst is one mint and not one per reconcile.
+const forgeRemint = 10 * time.Second
+
+func invalidateForge(s *cloud.Service[state]) {
+	now := time.Now().UnixNano()
+	last := forgeInvalidated.Load()
+	if now-last < int64(forgeRemint) || !forgeInvalidated.CompareAndSwap(last, now) {
+		return
+	}
+	s.State.forge.Invalidate()
 }
 
 // forgeRefused reports whether err is the forge refusing this process's machine

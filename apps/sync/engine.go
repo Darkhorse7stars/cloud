@@ -119,6 +119,11 @@ func runBounded(ctx context.Context, st *store, sy Sync, ev Event) bool {
 	if !onForge(ev.Provider) {
 		return runOne(ctx, st, sy, ev)
 	}
+	// A push names one repository, but every sync that sends is resolved for it.
+	// The slot is for the one it concerns, so the rest do not queue for it.
+	if sy.Kind == "git" && !resolve(sy, ev).do {
+		return false
+	}
 	select {
 	case reconcileSem <- struct{}{}:
 		defer func() { <-reconcileSem }()
