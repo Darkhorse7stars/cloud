@@ -3302,8 +3302,8 @@
       },
       "post": {
         "operationId": "post_research_runs",
-        "summary": "Records executions: what ran, against which task and split, under which configuration, frozen at which commit, over which dataset bytes, with the numbers it produced and — the field the rest is in service of — whether it reached the end of the questions it set out to answer.",
-        "description": "Records executions: what ran, against which task and split,\nunder which configuration, frozen at which commit, over which dataset bytes,\nwith the numbers it produced and — the field the rest is in service of —\nwhether it reached the end of the questions it set out to answer.\n\nCompletion is DERIVED from `questions`, `answered` and `ended`, never taken\nfrom the body. A record that omits a count leaves completion `unknown` rather\nthan reading as finished, which is the whole difference between this and a\nharness checkpoint published as a result. Consent is forced private: recording\na run grants no training or publication right, which is a separate call.",
+        "summary": "Registers an execution before it is measured: what is to run, against which task and split, under which configuration, frozen at which commit, over which dataset bytes.",
+        "description": "Registers an execution before it is measured: what is to run,\nagainst which task and split, under which configuration, frozen at which commit,\nover which dataset bytes.\n\nA run filed here carries no number. `measures`, `questions`, `answered`, `ended`,\n`when`, `by`, cost, duration and evidence are made by the server and refused\nwith 422 when a body sets them: a scored run has one producer, the eval service\n(POST /v1/eval/runs), which files verdicts it graded itself and stamps the times\nfrom its own clock. `when` is the server's clock at this call and `by` is the\nvalidated caller. Completion is derived, so a run filed here reads `unknown`.\nConsent is forced private: recording a run grants no training or publication\nright, which is a separate call.",
         "tags": [
           "research"
         ],
@@ -3313,13 +3313,10 @@
               "example": {
                 "runs": [
                   {
-                    "answered": 282,
-                    "benchmark": "locomo",
-                    "ended": "2026-09-10T21:24:01Z",
-                    "id": "locomo-all-context-k20-enso-flash",
-                    "questions": 282,
+                    "benchmark": "gpqa-diamond",
+                    "id": "gpqa-diamond-zen7",
                     "split": "all",
-                    "system": "enso-flash"
+                    "system": "zen7"
                   }
                 ]
               },
@@ -6259,6 +6256,10 @@
             "description": "Canonical is DERIVED on read, never stored: a version is canonical when\nit is the latest-appended non-retracted version of its id.",
             "type": "boolean"
           },
+          "checkpoint_sha256": {
+            "description": "CheckpointSHA256 is the checkpoint the engine that answered was pinned to, 64\nlowercase hex, for an eval run served by our own engine. Only the eval service\nsets it.",
+            "type": "string"
+          },
           "commit": {
             "description": "Commit is the commit the harness was frozen at. Together with the\ndigests above and the knobs beside them it is what \"re-runnable from its\nown record\" means.",
             "type": "string"
@@ -6327,9 +6328,18 @@
             "description": "Hypothesis is the hypothesis_id (sha256:\u003chex\u003e) of the pre-registered\nhypothesis this run tests, when it tests one. A write that names one the\nproject does not hold is refused; holdout_blind is derived from it.",
             "type": "string"
           },
+          "hypothesis_id": {
+            "description": "HypothesisID is the id of the pre-registered hypothesis an eval run tests, as\nthe caller of the eval service named it: the ledger's own sha256:\u003chex\u003e id or\nthe id a science lineage registered it under. Only the eval service sets it.",
+            "type": "string"
+          },
           "id": {
             "description": "ID is the run's stable id — the run directory's name by convention,\n`\u003cbenchmark\u003e-\u003csplit\u003e-\u003cconfig\u003e-\u003csystem\u003e`, carrying no date. It is the key\nversions accrue under: a correction re-sent with this id appends a new\nversion beside the old rather than replacing it, which is how a run\npublished from a checkpoint is fixed without erasing what was published.\nRequired on a write.",
             "type": "string"
+          },
+          "infra_errors": {
+            "description": "InfraErrors is how many of those items came back with no answer the eval\nservice could verify, each of which scores wrong. Only the eval service sets\nit.",
+            "format": "int64",
+            "type": "integer"
           },
           "k": {
             "description": "K is the retrieval depth. Null means the record does not say — never 0,\nwhich would claim the run retrieved nothing.",
@@ -6338,6 +6348,10 @@
           },
           "key": {
             "description": "Key is the measurement's identity, DERIVED on read and never taken from\na write: sha256 over what decides the number — benchmark, split, system,\nversion, k, temperature, max_tokens, embedder, reader and the four\ndigests — and over nothing about who ran it, when, at which commit or\nwhat it found. Two runs with one key measured the same thing, so a\nharness asks ?key= before it spends and measures again only when told to.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Kind is what the run is: eval for a run the eval service graded. Only the eval\nservice sets it; a write that sets it is refused.",
             "type": "string"
           },
           "max_tokens": {
@@ -6350,7 +6364,7 @@
             "type": "string"
           },
           "measures": {
-            "description": "Measures are the run's numbers, one row per (category, metric), with the\nintervals the harness reported.",
+            "description": "Measures are the run's numbers, one row per (category, metric), with the\ninterval the ledger derived from the verdicts. Only the eval service files\nthem, in the scored-run op on the plane; a write to /v1/research/runs that\nsets one is refused.",
             "items": {
               "$ref": "#/components/schemas/research.Measure"
             },
@@ -6393,6 +6407,10 @@
             "description": "Reader is the model that produced the answers. Empty means the record\ndoes not say; the literal `none` means the run measured retrieval and\nread nothing.",
             "type": "string"
           },
+          "receipt_sha256": {
+            "description": "ReceiptSHA256 is the content address (64 lowercase hex) of the run receipt the\neval service made for this run, stored in the ledger's artifacts. Only the\neval service sets it.",
+            "type": "string"
+          },
           "replicated_from": {
             "description": "ReplicatedFrom names a prior run ID independently replicated by this run.",
             "type": "string"
@@ -6421,6 +6439,11 @@
             "description": "Temperature is the reader's sampling temperature. Null means the record\ndoes not say — never 0, which is a deliberate and common setting and so\nthe most expensive possible default.",
             "format": "double",
             "type": "number"
+          },
+          "total_samples": {
+            "description": "TotalSamples is how many items the eval run drew. Only the eval service sets it.",
+            "format": "int64",
+            "type": "integer"
           },
           "trainable": {
             "description": "Trainable is consent to train on this run. A write forces false; only a\ngrant sets it. Recording a run conveys no training right.",

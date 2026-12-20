@@ -4,6 +4,18 @@
 
 package eval
 
+struct BenchmarkRun {
+    Eval      text        @0
+    Benchmark text        @8
+    Status    text        @16
+    Items     i64         @24
+    Created   text        @32
+    Updated   text        @40
+    Arms      list<bytes> @48
+    Pair      bytes       @56
+    Reason    text        @64
+}
+
 struct Board {
     Scope   bytes       @0
     Range   bytes       @8
@@ -12,6 +24,10 @@ struct Board {
     ByModel list<bytes> @32
     Other   bytes       @40
     Latency bytes       @48
+}
+
+struct benchmarkRef {
+    ID text @0
 }
 
 struct boardQuery {
@@ -56,13 +72,20 @@ struct runFilter {
 }
 
 struct runRequest {
-    Dataset       text  @0
-    Model         text  @8
-    RunName       text  @16
-    Limit         i64   @24
-    Judge         bytes @32
-    Ref           bytes @40
-    Authorization text  @48
+    Dataset        text       @0
+    Benchmark      text       @8
+    Arms           list<text> @16
+    N              i64        @24
+    Candidate      text       @32
+    Hypothesis     text       @40
+    Study          text       @48
+    Model          text       @56
+    RunName        text       @64
+    Limit          i64        @72
+    Judge          bytes      @80
+    Ref            bytes      @88
+    Authorization  text       @96
+    IdempotencyKey text       @104
 }
 
 struct runSummary {
@@ -74,6 +97,8 @@ struct runSummary {
     Scored     i64         @40
     AvgScore   f64         @48
     Results    list<bytes> @56
+    Eval       text        @64
+    Status     text        @72
 }
 
 struct runs {
@@ -193,6 +218,12 @@ interface eval {
     # so they are readable on a deployment with no telemetry wired — but a run's
     # traces and scores are not.
     get_eval_runs(req: runFilter) returns (rep: runs)
+    # Answers a benchmark run of the caller's org: its status, and
+    # once graded each arm's counts, share and Wilson interval, the pair's exact
+    # McNemar p, and the ledger ids and receipts. It never carries an item, a prompt,
+    # a gold answer or a completion; the items are sealed. Any run that is not the
+    # caller org's is 404, which is what another tenant's run looks like from here.
+    get_eval_runs_by_id(req: benchmarkRef) returns (rep: BenchmarkRun)
     # Is the score events your org has recorded, narrowed by any of name,
     # runName and traceId.
     # The org is bound as an authoritative predicate on the query, never taken from a
@@ -224,6 +255,12 @@ interface eval {
     # output or error) alongside items, scored and avgScore.
     # The dataset must belong to the caller's org (404 otherwise) and must have at
     # least one ACTIVE example (422 otherwise).
+    # A body that names a `benchmark` instead of a dataset starts a benchmark run: the
+    # cloud draws the items from a registry the caller cannot read, has a worker answer
+    # them, grades the answers with the registry's pinned grader and files the verdicts
+    # in the research ledger, which derives every number. It answers 202 with the eval
+    # id and the run is read back with GET /v1/eval/runs/{id}. A caller sends no item,
+    # no score, no grader and no time, and has no field to.
     # It runs as YOU: the caller's own Authorization bearer drives the model gateway,
     # so a request without one is 401 rather than a run made anonymously or under a
     # service identity. Only a non-reversible hash of that credential is recorded on
@@ -253,7 +290,7 @@ interface eval {
 }
 
 # ---------------------------------------------------------------------
-# 10 op(s) here. What follows is what this schema does not carry.
+# 11 op(s) here. What follows is what this schema does not carry.
 #
 # dropped (4) — the value does not cross, and nothing fails:
 #   itemPage.page  eval.page  (promoted, not carried)
@@ -273,7 +310,9 @@ interface eval {
 #   post_eval_datasets_by_name_items  itemView.Input  interface {}  (any)
 #   post_eval_datasets_by_name_items  itemView.Metadata  map[string]interface {}  (map)
 #
-# opaque (16) — crosses, arrives without its name:
+# opaque (18) — crosses, arrives without its name:
+#   BenchmarkRun.Arms  eval.BenchmarkArm (list element)
+#   BenchmarkRun.Pair  eval.BenchmarkPair
 #   Board.ByModel  eval.ModelStat (list element)
 #   Board.Latency  eval.LatencyStat
 #   Board.Other  eval.ModelStat

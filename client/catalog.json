@@ -2791,6 +2791,11 @@
    "read": true
   },
   {
+   "id": "get_eval_runs_by_id",
+   "doc": "Answers a benchmark run of the caller's org: its status, and\nonce graded each arm's counts, share and Wilson interval, the pair's exact\nMcNemar p, and the ledger ids and receipts. It never carries an item, a prompt,\na gold answer or a completion; the items are sealed. Any run that is not the\ncaller org's is 404, which is what another tenant's run looks like from here.",
+   "read": true
+  },
+  {
    "id": "get_eval_scores",
    "doc": "Is the score events your org has recorded, narrowed by any of name,\nrunName and traceId.\n\nThe org is bound as an authoritative predicate on the query, never taken from a\nheader, so a filter can narrow the caller's own scores but can never widen past\nthem. Requires a validated principal; 401 without one. Scores live in the\ndatastore, so a deployment with none wired answers 503 rather than an empty\npage that would read as \"no scores\".",
    "read": true
@@ -2818,7 +2823,7 @@
   },
   {
    "id": "post_eval_runs",
-   "doc": "Runs a real evaluation and answers the summary when it is finished —\nthis is synchronous work, not a job id.\n\nFor each ACTIVE example in the dataset it calls the model under test, records a\ntrace, calls the LLM-as-judge, and records the judge's score with its\nreasoning. The answer carries the per-item results (item id, trace id, score,\noutput or error) alongside items, scored and avgScore.\n\nThe dataset must belong to the caller's org (404 otherwise) and must have at\nleast one ACTIVE example (422 otherwise).\n\nIt runs as YOU: the caller's own Authorization bearer drives the model gateway,\nso a request without one is 401 rather than a run made anonymously or under a\nservice identity. Only a non-reversible hash of that credential is recorded on\nthe traces.\n\nBounded and honest about it: an org may have at most 4 runs in flight and the\nfifth is 429 rather than queued, and the whole run is capped at 10 minutes —\nexamples past the deadline come back with an error instead of a score, and\nscored counts only real successes. A run where NOTHING scored answers 502, not\na 200 that looks like an evaluation. A run must be able to persist what it\nproduces, so a deployment with no datastore wired is 503 up front. Requires a\nvalidated principal; 401 without one."
+   "doc": "Runs a real evaluation and answers the summary when it is finished —\nthis is synchronous work, not a job id.\n\nFor each ACTIVE example in the dataset it calls the model under test, records a\ntrace, calls the LLM-as-judge, and records the judge's score with its\nreasoning. The answer carries the per-item results (item id, trace id, score,\noutput or error) alongside items, scored and avgScore.\n\nThe dataset must belong to the caller's org (404 otherwise) and must have at\nleast one ACTIVE example (422 otherwise).\n\nA body that names a `benchmark` instead of a dataset starts a benchmark run: the\ncloud draws the items from a registry the caller cannot read, has a worker answer\nthem, grades the answers with the registry's pinned grader and files the verdicts\nin the research ledger, which derives every number. It answers 202 with the eval\nid and the run is read back with GET /v1/eval/runs/{id}. A caller sends no item,\nno score, no grader and no time, and has no field to.\n\nIt runs as YOU: the caller's own Authorization bearer drives the model gateway,\nso a request without one is 401 rather than a run made anonymously or under a\nservice identity. Only a non-reversible hash of that credential is recorded on\nthe traces.\n\nBounded and honest about it: an org may have at most 4 runs in flight and the\nfifth is 429 rather than queued, and the whole run is capped at 10 minutes —\nexamples past the deadline come back with an error instead of a score, and\nscored counts only real successes. A run where NOTHING scored answers 502, not\na 200 that looks like an evaluation. A run must be able to persist what it\nproduces, so a deployment with no datastore wired is 503 up front. Requires a\nvalidated principal; 401 without one."
   },
   {
    "id": "post_eval_scores",
@@ -8057,7 +8062,7 @@
   },
   {
    "id": "post_research_runs",
-   "doc": "Records executions: what ran, against which task and split,\nunder which configuration, frozen at which commit, over which dataset bytes,\nwith the numbers it produced and — the field the rest is in service of —\nwhether it reached the end of the questions it set out to answer.\n\nCompletion is DERIVED from `questions`, `answered` and `ended`, never taken\nfrom the body. A record that omits a count leaves completion `unknown` rather\nthan reading as finished, which is the whole difference between this and a\nharness checkpoint published as a result. Consent is forced private: recording\na run grants no training or publication right, which is a separate call."
+   "doc": "Registers an execution before it is measured: what is to run,\nagainst which task and split, under which configuration, frozen at which commit,\nover which dataset bytes.\n\nA run filed here carries no number. `measures`, `questions`, `answered`, `ended`,\n`when`, `by`, cost, duration and evidence are made by the server and refused\nwith 422 when a body sets them: a scored run has one producer, the eval service\n(POST /v1/eval/runs), which files verdicts it graded itself and stamps the times\nfrom its own clock. `when` is the server's clock at this call and `by` is the\nvalidated caller. Completion is derived, so a run filed here reads `unknown`.\nConsent is forced private: recording a run grants no training or publication\nright, which is a separate call."
   },
   {
    "id": "post_research_studies",

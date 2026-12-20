@@ -584,13 +584,21 @@
       "post": {
         "operationId": "post_eval_runs",
         "summary": "Runs a real evaluation and answers the summary when it is finished — this is synchronous work, not a job id.",
-        "description": "Runs a real evaluation and answers the summary when it is finished —\nthis is synchronous work, not a job id.\n\nFor each ACTIVE example in the dataset it calls the model under test, records a\ntrace, calls the LLM-as-judge, and records the judge's score with its\nreasoning. The answer carries the per-item results (item id, trace id, score,\noutput or error) alongside items, scored and avgScore.\n\nThe dataset must belong to the caller's org (404 otherwise) and must have at\nleast one ACTIVE example (422 otherwise).\n\nIt runs as YOU: the caller's own Authorization bearer drives the model gateway,\nso a request without one is 401 rather than a run made anonymously or under a\nservice identity. Only a non-reversible hash of that credential is recorded on\nthe traces.\n\nBounded and honest about it: an org may have at most 4 runs in flight and the\nfifth is 429 rather than queued, and the whole run is capped at 10 minutes —\nexamples past the deadline come back with an error instead of a score, and\nscored counts only real successes. A run where NOTHING scored answers 502, not\na 200 that looks like an evaluation. A run must be able to persist what it\nproduces, so a deployment with no datastore wired is 503 up front. Requires a\nvalidated principal; 401 without one.",
+        "description": "Runs a real evaluation and answers the summary when it is finished —\nthis is synchronous work, not a job id.\n\nFor each ACTIVE example in the dataset it calls the model under test, records a\ntrace, calls the LLM-as-judge, and records the judge's score with its\nreasoning. The answer carries the per-item results (item id, trace id, score,\noutput or error) alongside items, scored and avgScore.\n\nThe dataset must belong to the caller's org (404 otherwise) and must have at\nleast one ACTIVE example (422 otherwise).\n\nA body that names a `benchmark` instead of a dataset starts a benchmark run: the\ncloud draws the items from a registry the caller cannot read, has a worker answer\nthem, grades the answers with the registry's pinned grader and files the verdicts\nin the research ledger, which derives every number. It answers 202 with the eval\nid and the run is read back with GET /v1/eval/runs/{id}. A caller sends no item,\nno score, no grader and no time, and has no field to.\n\nIt runs as YOU: the caller's own Authorization bearer drives the model gateway,\nso a request without one is 401 rather than a run made anonymously or under a\nservice identity. Only a non-reversible hash of that credential is recorded on\nthe traces.\n\nBounded and honest about it: an org may have at most 4 runs in flight and the\nfifth is 429 rather than queued, and the whole run is capped at 10 minutes —\nexamples past the deadline come back with an error instead of a score, and\nscored counts only real successes. A run where NOTHING scored answers 502, not\na 200 that looks like an evaluation. A run must be able to persist what it\nproduces, so a deployment with no datastore wired is 503 up front. Requires a\nvalidated principal; 401 without one.",
         "tags": [
           "eval"
         ],
         "parameters": [
           {
             "name": "Authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
             "in": "header",
             "required": false,
             "schema": {
@@ -619,6 +627,16 @@
             },
             "description": "ok"
           },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/eval.runSummary"
+                }
+              }
+            },
+            "description": "accepted"
+          },
           "502": {
             "content": {
               "application/json": {
@@ -628,6 +646,51 @@
               }
             },
             "description": "bad gateway"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-public": true,
+        "x-tool": true
+      }
+    },
+    "/v1/eval/runs/{id}": {
+      "get": {
+        "operationId": "get_eval_runs_by_id",
+        "summary": "Answers a benchmark run of the caller's org: its status, and once graded each arm's counts, share and Wilson interval, the pair's exact McNemar p, and the ledger ids and receipts.",
+        "description": "Answers a benchmark run of the caller's org: its status, and\nonce graded each arm's counts, share and Wilson interval, the pair's exact\nMcNemar p, and the ledger ids and receipts. It never carries an item, a prompt,\na gold answer or a completion; the items are sealed. Any run that is not the\ncaller org's is 404, which is what another tenant's run looks like from here.",
+        "tags": [
+          "eval"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "ID is the run's eval id, from the URL.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/eval.BenchmarkRun"
+                }
+              }
+            },
+            "description": "ok"
           },
           "default": {
             "content": {
@@ -907,6 +970,150 @@
   },
   "components": {
     "schemas": {
+      "eval.BenchmarkArm": {
+        "properties": {
+          "accuracy": {
+            "description": "Accuracy is Correct over the items drawn. An item with no answer is wrong.\nAbsent until the arm is graded.",
+            "format": "double",
+            "type": "number"
+          },
+          "answered": {
+            "description": "Answered is how many items came back with an answer the cloud accepted.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "correct": {
+            "description": "Correct is how many answers the pinned grader marked right.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "hi": {
+            "description": "Hi is the upper end of the 95% Wilson interval of Accuracy.",
+            "format": "double",
+            "type": "number"
+          },
+          "kind": {
+            "description": "Kind is engine for a model served by our own engine, and provider for a\nbaseline a provider served.",
+            "type": "string"
+          },
+          "lo": {
+            "description": "Lo is the lower end of the 95% Wilson interval of Accuracy.",
+            "format": "double",
+            "type": "number"
+          },
+          "model": {
+            "description": "Model is the catalog name the arm was asked for.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Name is the arm's label in the run: a is the model asked for, then b, c, d.",
+            "type": "string"
+          },
+          "receipt": {
+            "description": "Receipt is the content address (sha256:\u003chex\u003e) of the arm's run receipt.",
+            "type": "string"
+          },
+          "run": {
+            "description": "Run is the research ledger's id for the arm's run.",
+            "type": "string"
+          },
+          "served": {
+            "description": "Served is the SHA-256 (64 lowercase hex) over the canonical JSON of the\nidentity that answered, verified by the cloud. For an engine arm it names the\ncheckpoint.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "eval.BenchmarkPair": {
+        "properties": {
+          "a_only": {
+            "description": "AOnly is the items only arm a answered correctly.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "b_only": {
+            "description": "BOnly is the items only arm b answered correctly.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "both": {
+            "description": "Both is the items both arms answered correctly.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "delta": {
+            "description": "Delta is arm b's accuracy minus arm a's, in fractions of one, over the items\nboth were measured on.",
+            "format": "double",
+            "type": "number"
+          },
+          "hi": {
+            "description": "Hi is the upper end of the 95% interval of Delta, matched pairs.",
+            "format": "double",
+            "type": "number"
+          },
+          "lo": {
+            "description": "Lo is the lower end of the 95% interval of Delta, matched pairs.",
+            "format": "double",
+            "type": "number"
+          },
+          "neither": {
+            "description": "Neither is the items neither arm answered correctly.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "p": {
+            "description": "P is the exact two-sided McNemar p-value over the discordant items.",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "eval.BenchmarkRun": {
+        "properties": {
+          "arms": {
+            "description": "Arms are the models measured, in the order asked.",
+            "items": {
+              "$ref": "#/components/schemas/eval.BenchmarkArm"
+            },
+            "type": "array"
+          },
+          "benchmark": {
+            "description": "Benchmark is the registry id the items were drawn from.",
+            "type": "string"
+          },
+          "created": {
+            "description": "Created is when the cloud accepted the request, RFC 3339 UTC, on its own\nclock.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Eval is the run's id, `ev_` and 32 lowercase hex digits.",
+            "type": "string"
+          },
+          "items": {
+            "description": "Items is how many items the run drew.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "pair": {
+            "$ref": "#/components/schemas/eval.BenchmarkPair",
+            "description": "Pair is the paired comparison of arms a and b, once both are graded."
+          },
+          "reason": {
+            "description": "Reason is why a run failed, in words that name no internals.",
+            "type": "string"
+          },
+          "status": {
+            "description": "Status is queued, running, done, partial or failed. Partial is a run some of\nwhose items were never answered or never attested: it is scored with those\nitems wrong, and says so.",
+            "type": "string"
+          },
+          "updated": {
+            "description": "Updated is when the run last changed, RFC 3339 UTC, on the cloud's clock.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "eval.Board": {
         "properties": {
           "byModel": {
@@ -1479,8 +1686,27 @@
       },
       "eval.runRequest": {
         "properties": {
+          "arms": {
+            "description": "Arms are baseline models measured on the same benchmark items as Model, so the\nresult is a paired comparison. Only with a benchmark.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "benchmark": {
+            "description": "Benchmark is the registry id of a published benchmark to run instead of a\ndataset. Its items and grader are the registry's: the run is asynchronous, is\nanswered 202 with an eval id, and is read back with GET /v1/eval/runs/{id}.",
+            "type": "string"
+          },
+          "candidate": {
+            "description": "Candidate is the candidate_id (sha256:\u003chex\u003e) a benchmark run evaluates, when\nthe project holds one. Only with a benchmark.",
+            "type": "string"
+          },
           "dataset": {
-            "description": "Dataset is the set to score, which must belong to the caller's org and hold\nat least one ACTIVE example.",
+            "description": "Dataset is the set to score, which must belong to the caller's org and hold\nat least one ACTIVE example. A run names a dataset or a benchmark, not both.",
+            "type": "string"
+          },
+          "hypothesis": {
+            "description": "Hypothesis is the hypothesis_id (sha256:\u003chex\u003e) a benchmark run tests, when\nthe project holds one. Only with a benchmark.",
             "type": "string"
           },
           "judge": {
@@ -1496,6 +1722,11 @@
             "description": "Model is the model under test.",
             "type": "string"
           },
+          "n": {
+            "description": "N is how many benchmark items to draw; zero draws the whole set. The cloud\nchooses which. Only with a benchmark.",
+            "format": "int64",
+            "type": "integer"
+          },
           "runName": {
             "description": "RunName labels the run and is generated from the clock when omitted. It\nmust match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$.",
             "type": "string"
@@ -1503,10 +1734,13 @@
           "runRef": {
             "$ref": "#/components/schemas/eval.RunRef",
             "description": "Ref optionally binds every trace and score emitted by this run to a shared\ntyped execution reference (run_id, study_id, benchmark_id, candidate_id)."
+          },
+          "study": {
+            "description": "Study is the study a benchmark run's results belong to: a lineage's slug, 3 to\n63 lowercase letters, digits and hyphens. Only with a benchmark.",
+            "type": "string"
           }
         },
         "required": [
-          "dataset",
           "model"
         ],
         "type": "object"
@@ -1520,6 +1754,10 @@
           },
           "dataset": {
             "description": "Dataset is the set that was scored.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Eval is the id of a benchmark run, `ev_` and 32 hex digits; empty for a\ndataset run. A benchmark run's counts and scores are read from\nGET /v1/eval/runs/{id}, never from this answer: Items is how many items it\ndrew, and Scored and AvgScore stay zero while Status is not done.",
             "type": "string"
           },
           "items": {
@@ -1550,6 +1788,10 @@
             "description": "Scored is how many produced a real score. It counts successes only, so a\npartial run is honest about what it achieved.",
             "format": "int64",
             "type": "integer"
+          },
+          "status": {
+            "description": "Status is where a benchmark run is: queued, running, done, partial or failed.\nEmpty for a dataset run.",
+            "type": "string"
           }
         },
         "type": "object"

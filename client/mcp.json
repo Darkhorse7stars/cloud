@@ -748,6 +748,7 @@
    "get_eval_metrics",
    "get_eval_rubrics",
    "get_eval_runs",
+   "get_eval_runs_by_id",
    "get_eval_scores",
    "get_eval_traces",
    "post_eval_datasets",

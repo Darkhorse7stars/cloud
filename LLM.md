@@ -138,7 +138,7 @@ Moved here so far: `blueprint`, `template`, `x402`. The private build deletes it
 | environment | OSS | what a codebase is before its agent starts |
 | erp | OSS | ERP business model fixtures |
 | esign | OSS | documents out for signature |
-| eval | OSS | scoring a model on your own data |
+| eval | OSS | scoring a model on your own data and requesting a registered benchmark |
 | event | OSS | product analytics |
 | exec | OSS | code interpreter (a local twin already ships) |
 | experiment | OSS | A/B testing |
@@ -236,6 +236,14 @@ Moved here so far: `blueprint`, `template`, `x402`. The private build deletes it
 | zen | OSS | model-serving layer; billing comes in through a seam |
 
 Three more apps have a plugin and no source directory in the private build, because each is an external module: `authz` and `metrics` are OSS modules, `licensing` is private.
+
+## Benchmark results
+
+`POST /v1/eval/runs` selects a registered benchmark and `GET /v1/eval/runs/{id}` returns its progress.
+Only the deployment's evaluator can submit a scored run on the internal plane. Its worker job is
+readable only through Eval. Research computes counts, Wilson intervals, paired differences and exact
+McNemar probabilities from verdicts. Complete native runs may include mean time to first token,
+aggregate decoding throughput and total request time. Unsigned evidence stays unqualified.
 
 ## x402: charge per request (`apps/x402`)
 

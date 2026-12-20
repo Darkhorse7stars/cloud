@@ -44,8 +44,8 @@
       "url": "/.well-known/agent-skills/eval_rubrics/SKILL.md"
     },
     {
-      "description": "Read eval runs: Is your past runs and how they scored — the dataset and model, the judge model, how many examples were attempted and how many scored, the average score, and when it happened..",
-      "digest": "sha256:03de02e1867e340341f045fd953c527c8d892c8e6fb6a8f83f2982e1a0f5379d",
+      "description": "Read eval runs: Is your past runs and how they scored — the dataset and model, the judge model, how many examples were attempted and how many scored, the average score, and when it happened., Answers a benchmark run of the caller's org: its status, and once graded each arm's coun",
+      "digest": "sha256:1311d0af994c7d0d97b9caa963eeaaacdbdc4a5f5d1c4725963c8be6cfa7cea2",
       "name": "eval_runs",
       "service": "eval",
       "type": "skill-md",

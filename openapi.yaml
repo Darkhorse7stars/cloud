@@ -23072,7 +23072,8 @@ components:
         type:
           description: |-
             Type is the worker handler to invoke: "research.bench", "studio.render",
-            "fn.run", or "echo". Defaults to "research.bench" when omitted.
+            "fn.run", or "echo". Defaults to "research.bench" when omitted. Types that
+            begin "eval." are the eval service's own and are refused here.
           type: string
         when_idle_only:
           description: |-
@@ -29931,6 +29932,135 @@ components:
             Reason is why the document is being voided. Optional, stored on the audit
             trail with the void event.
       type: object
+    eval.BenchmarkArm:
+      properties:
+        accuracy:
+          description: |-
+            Accuracy is Correct over the items drawn. An item with no answer is wrong.
+            Absent until the arm is graded.
+          format: double
+          type: number
+        answered:
+          description: Answered is how many items came back with an answer the cloud
+            accepted.
+          format: int64
+          type: integer
+        correct:
+          description: Correct is how many answers the pinned grader marked right.
+          format: int64
+          type: integer
+        hi:
+          description: Hi is the upper end of the 95% Wilson interval of Accuracy.
+          format: double
+          type: number
+        kind:
+          description: |-
+            Kind is engine for a model served by our own engine, and provider for a
+            baseline a provider served.
+          type: string
+        lo:
+          description: Lo is the lower end of the 95% Wilson interval of Accuracy.
+          format: double
+          type: number
+        model:
+          description: Model is the catalog name the arm was asked for.
+          type: string
+        name:
+          description: 'Name is the arm''s label in the run: a is the model asked
+            for, then b, c, d.'
+          type: string
+        receipt:
+          description: Receipt is the content address (sha256:<hex>) of the arm's
+            run receipt.
+          type: string
+        run:
+          description: Run is the research ledger's id for the arm's run.
+          type: string
+        served:
+          description: |-
+            Served is the SHA-256 (64 lowercase hex) over the canonical JSON of the
+            identity that answered, verified by the cloud. For an engine arm it names the
+            checkpoint.
+          type: string
+      type: object
+    eval.BenchmarkPair:
+      properties:
+        a_only:
+          description: AOnly is the items only arm a answered correctly.
+          format: int64
+          type: integer
+        b_only:
+          description: BOnly is the items only arm b answered correctly.
+          format: int64
+          type: integer
+        both:
+          description: Both is the items both arms answered correctly.
+          format: int64
+          type: integer
+        delta:
+          description: |-
+            Delta is arm b's accuracy minus arm a's, in fractions of one, over the items
+            both were measured on.
+          format: double
+          type: number
+        hi:
+          description: Hi is the upper end of the 95% interval of Delta, matched pairs.
+          format: double
+          type: number
+        lo:
+          description: Lo is the lower end of the 95% interval of Delta, matched pairs.
+          format: double
+          type: number
+        neither:
+          description: Neither is the items neither arm answered correctly.
+          format: int64
+          type: integer
+        p:
+          description: P is the exact two-sided McNemar p-value over the discordant
+            items.
+          format: double
+          type: number
+      type: object
+    eval.BenchmarkRun:
+      properties:
+        arms:
+          description: Arms are the models measured, in the order asked.
+          items:
+            $ref: '#/components/schemas/eval.BenchmarkArm'
+          type: array
+        benchmark:
+          description: Benchmark is the registry id the items were drawn from.
+          type: string
+        created:
+          description: |-
+            Created is when the cloud accepted the request, RFC 3339 UTC, on its own
+            clock.
+          type: string
+        id:
+          description: Eval is the run's id, `ev_` and 32 lowercase hex digits.
+          type: string
+        items:
+          description: Items is how many items the run drew.
+          format: int64
+          type: integer
+        pair:
+          $ref: '#/components/schemas/eval.BenchmarkPair'
+          description: Pair is the paired comparison of arms a and b, once both are
+            graded.
+        reason:
+          description: Reason is why a run failed, in words that name no internals.
+          type: string
+        status:
+          description: |-
+            Status is queued, running, done, partial or failed. Partial is a run some of
+            whose items were never answered or never attested: it is scored with those
+            items wrong, and says so.
+          type: string
+        updated:
+          description: Updated is when the run last changed, RFC 3339 UTC, on the
+            cloud's clock.
+          type: string
+      type: object
     eval.Board:
       properties:
         byModel:
@@ -30397,10 +30527,33 @@ components:
       type: object
     eval.runRequest:
       properties:
+        arms:
+          description: |-
+            Arms are baseline models measured on the same benchmark items as Model, so the
+            result is a paired comparison. Only with a benchmark.
+          items:
+            type: string
+          type: array
+        benchmark:
+          description: |-
+            Benchmark is the registry id of a published benchmark to run instead of a
+            dataset. Its items and grader are the registry's: the run is asynchronous, is
+            answered 202 with an eval id, and is read back with GET /v1/eval/runs/{id}.
+          type: string
+        candidate:
+          description: |-
+            Candidate is the candidate_id (sha256:<hex>) a benchmark run evaluates, when
+            the project holds one. Only with a benchmark.
+          type: string
         dataset:
           description: |-
             Dataset is the set to score, which must belong to the caller's org and hold
-            at least one ACTIVE example.
+            at least one ACTIVE example. A run names a dataset or a benchmark, not both.
+          type: string
+        hypothesis:
+          description: |-
+            Hypothesis is the hypothesis_id (sha256:<hex>) a benchmark run tests, when
+            the project holds one. Only with a benchmark.
           type: string
         judge:
           $ref: '#/components/schemas/eval.judgeSpec'
@@ -30417,6 +30570,12 @@ components:
         model:
           description: Model is the model under test.
           type: string
+        "n":
+          description: |-
+            N is how many benchmark items to draw; zero draws the whole set. The cloud
+            chooses which. Only with a benchmark.
+          format: int64
+          type: integer
         runName:
           description: |-
             RunName labels the run and is generated from the clock when omitted. It
@@ -30427,8 +30586,12 @@ components:
           description: |-
             Ref optionally binds every trace and score emitted by this run to a shared
             typed execution reference (run_id, study_id, benchmark_id, candidate_id).
+        study:
+          description: |-
+            Study is the study a benchmark run's results belong to: a lineage's slug, 3 to
+            63 lowercase letters, digits and hyphens. Only with a benchmark.
+          type: string
       required:
-      - dataset
       - model
       type: object
     eval.runSummary:
@@ -30440,6 +30603,13 @@ components:
           type: number
         dataset:
           description: Dataset is the set that was scored.
+          type: string
+        id:
+          description: |-
+            Eval is the id of a benchmark run, `ev_` and 32 hex digits; empty for a
+            dataset run. A benchmark run's counts and scores are read from
+            GET /v1/eval/runs/{id}, never from this answer: Items is how many items it
+            drew, and Scored and AvgScore stay zero while Status is not done.
           type: string
         items:
           description: Items is how many examples the run attempted.
@@ -30466,6 +30636,11 @@ components:
             partial run is honest about what it achieved.
           format: int64
           type: integer
+        status:
+          description: |-
+            Status is where a benchmark run is: queued, running, done, partial or failed.
+            Empty for a dataset run.
+          type: string
       type: object
     eval.runs:
       properties:
@@ -75735,6 +75910,12 @@ components:
             Canonical is DERIVED on read, never stored: a version is canonical when
             it is the latest-appended non-retracted version of its id.
           type: boolean
+        checkpoint_sha256:
+          description: |-
+            CheckpointSHA256 is the checkpoint the engine that answered was pinned to, 64
+            lowercase hex, for an eval run served by our own engine. Only the eval service
+            sets it.
+          type: string
         commit:
           description: |-
             Commit is the commit the harness was frozen at. Together with the
@@ -75824,6 +76005,12 @@ components:
             hypothesis this run tests, when it tests one. A write that names one the
             project does not hold is refused; holdout_blind is derived from it.
           type: string
+        hypothesis_id:
+          description: |-
+            HypothesisID is the id of the pre-registered hypothesis an eval run tests, as
+            the caller of the eval service named it: the ledger's own sha256:<hex> id or
+            the id a science lineage registered it under. Only the eval service sets it.
+          type: string
         id:
           description: |-
             ID is the run's stable id — the run directory's name by convention,
@@ -75833,6 +76020,13 @@ components:
             published from a checkpoint is fixed without erasing what was published.
             Required on a write.
           type: string
+        infra_errors:
+          description: |-
+            InfraErrors is how many of those items came back with no answer the eval
+            service could verify, each of which scores wrong. Only the eval service sets
+            it.
+          format: int64
+          type: integer
         k:
           description: |-
             K is the retrieval depth. Null means the record does not say — never 0,
@@ -75848,6 +76042,11 @@ components:
             what it found. Two runs with one key measured the same thing, so a
             harness asks ?key= before it spends and measures again only when told to.
           type: string
+        kind:
+          description: |-
+            Kind is what the run is: eval for a run the eval service graded. Only the eval
+            service sets it; a write that sets it is refused.
+          type: string
         max_tokens:
           description: |-
             MaxTokens is the reader's answer cap. Null means the record does not
@@ -75862,7 +76061,9 @@ components:
         measures:
           description: |-
             Measures are the run's numbers, one row per (category, metric), with the
-            intervals the harness reported.
+            interval the ledger derived from the verdicts. Only the eval service files
+            them, in the scored-run op on the plane; a write to /v1/research/runs that
+            sets one is refused.
           items:
             $ref: '#/components/schemas/research.Measure'
           type: array
@@ -75919,6 +76120,12 @@ components:
             does not say; the literal `none` means the run measured retrieval and
             read nothing.
           type: string
+        receipt_sha256:
+          description: |-
+            ReceiptSHA256 is the content address (64 lowercase hex) of the run receipt the
+            eval service made for this run, stored in the ledger's artifacts. Only the
+            eval service sets it.
+          type: string
         replicated_from:
           description: ReplicatedFrom names a prior run ID independently replicated
             by this run.
@@ -75961,6 +76168,11 @@ components:
             the most expensive possible default.
           format: double
           type: number
+        total_samples:
+          description: TotalSamples is how many items the eval run drew. Only the
+            eval service sets it.
+          format: int64
+          type: integer
         trainable:
           description: |-
             Trainable is consent to train on this run. A write forces false; only a
@@ -137038,6 +137250,13 @@ paths:
         The dataset must belong to the caller's org (404 otherwise) and must have at
         least one ACTIVE example (422 otherwise).
 
+        A body that names a `benchmark` instead of a dataset starts a benchmark run: the
+        cloud draws the items from a registry the caller cannot read, has a worker answer
+        them, grades the answers with the registry's pinned grader and files the verdicts
+        in the research ledger, which derives every number. It answers 202 with the eval
+        id and the run is read back with GET /v1/eval/runs/{id}. A caller sends no item,
+        no score, no grader and no time, and has no field to.
+
         It runs as YOU: the caller's own Authorization bearer drives the model gateway,
         so a request without one is 401 rather than a run made anonymously or under a
         service identity. Only a non-reversible hash of that credential is recorded on
@@ -137057,6 +137276,11 @@ paths:
         required: false
         schema:
           type: string
+      - in: header
+        name: Idempotency-Key
+        required: false
+        schema:
+          type: string
       requestBody:
         content:
           application/json:
@@ -137070,6 +137294,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/eval.runSummary'
           description: ok
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/eval.runSummary'
+          description: accepted
         "502":
           content:
             application/json:
@@ -137084,6 +137314,43 @@ paths:
           description: refused
       summary: Runs a real evaluation and answers the summary when it is finished
         — this is synchronous work, not a job id.
+      tags:
+      - eval
+      x-app: eval
+      x-public: true
+      x-tool: true
+  /v1/eval/runs/{id}:
+    get:
+      description: |-
+        Answers a benchmark run of the caller's org: its status, and
+        once graded each arm's counts, share and Wilson interval, the pair's exact
+        McNemar p, and the ledger ids and receipts. It never carries an item, a prompt,
+        a gold answer or a completion; the items are sealed. Any run that is not the
+        caller org's is 404, which is what another tenant's run looks like from here.
+      operationId: get_eval_runs_by_id
+      parameters:
+      - description: ID is the run's eval id, from the URL.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/eval.BenchmarkRun'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: 'Answers a benchmark run of the caller''s org: its status, and once
+        graded each arm''s counts, share and Wilson interval, the pair''s exact McNemar
+        p, and the ledger ids and receipts.'
       tags:
       - eval
       x-app: eval
@@ -192045,29 +192312,28 @@ paths:
       x-tool: true
     post:
       description: |-
-        Records executions: what ran, against which task and split,
-        under which configuration, frozen at which commit, over which dataset bytes,
-        with the numbers it produced and — the field the rest is in service of —
-        whether it reached the end of the questions it set out to answer.
+        Registers an execution before it is measured: what is to run,
+        against which task and split, under which configuration, frozen at which commit,
+        over which dataset bytes.
 
-        Completion is DERIVED from `questions`, `answered` and `ended`, never taken
-        from the body. A record that omits a count leaves completion `unknown` rather
-        than reading as finished, which is the whole difference between this and a
-        harness checkpoint published as a result. Consent is forced private: recording
-        a run grants no training or publication right, which is a separate call.
+        A run filed here carries no number. `measures`, `questions`, `answered`, `ended`,
+        `when`, `by`, cost, duration and evidence are made by the server and refused
+        with 422 when a body sets them: a scored run has one producer, the eval service
+        (POST /v1/eval/runs), which files verdicts it graded itself and stamps the times
+        from its own clock. `when` is the server's clock at this call and `by` is the
+        validated caller. Completion is derived, so a run filed here reads `unknown`.
+        Consent is forced private: recording a run grants no training or publication
+        right, which is a separate call.
       operationId: post_research_runs
       requestBody:
         content:
           application/json:
             example:
               runs:
-              - answered: 282
-                benchmark: locomo
-                ended: "2026-09-10T21:24:01Z"
-                id: locomo-all-context-k20-enso-flash
-                questions: 282
+              - benchmark: gpqa-diamond
+                id: gpqa-diamond-zen7
                 split: all
-                system: enso-flash
+                system: zen7
             schema:
               $ref: '#/components/schemas/research.runBatch'
         required: true
@@ -192084,10 +192350,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/problem-details'
           description: refused
-      summary: 'Records executions: what ran, against which task and split, under
-        which configuration, frozen at which commit, over which dataset bytes, with
-        the numbers it produced and — the field the rest is in service of — whether
-        it reached the end of the questions it set out to answer.'
+      summary: 'Registers an execution before it is measured: what is to run, against
+        which task and split, under which configuration, frozen at which commit, over
+        which dataset bytes.'
       tags:
       - research
       x-app: research

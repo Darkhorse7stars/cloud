@@ -2734,7 +2734,7 @@
             "type": "integer"
           },
           "type": {
-            "description": "Type is the worker handler to invoke: \"research.bench\", \"studio.render\",\n\"fn.run\", or \"echo\". Defaults to \"research.bench\" when omitted.",
+            "description": "Type is the worker handler to invoke: \"research.bench\", \"studio.render\",\n\"fn.run\", or \"echo\". Defaults to \"research.bench\" when omitted. Types that\nbegin \"eval.\" are the eval service's own and are refused here.",
             "type": "string"
           },
           "when_idle_only": {

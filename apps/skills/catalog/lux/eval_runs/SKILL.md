@@ -1,7 +1,7 @@
 ---
 name: eval_runs
 version: "8.0.0"
-description: "Read eval runs: Is your past runs and how they scored — the dataset and model, the judge model, how many examples were attempted and how many scored, the average score, and when it happened.."
+description: "Read eval runs: Is your past runs and how they scored — the dataset and model, the judge model, how many examples were attempted and how many scored, the average score, and when it happened., Answers a benchmark run of the caller's org: its status, and once graded each arm's coun"
 ---
 
 # Lux · EVAL · runs
@@ -15,17 +15,20 @@ Bearer JWT issued by Lux IAM (OIDC issuer `https://lux.id`). Send it as `Authori
 ## Endpoints
 
 - `GET https://api.lux.network/v1/eval/runs` — Is your past runs and how they scored — the dataset and model, the judge model, how many examples were attempted and how many scored, the average score, and when it happened.
+- `GET https://api.lux.network/v1/eval/runs/{id}` — Answers a benchmark run of the caller's org: its status, and once graded each arm's counts, share and Wilson interval, the pair's exact McNemar p, and the ledger ids and receipts.
 
 ## Parameters
 
 | Name | In | Required | Type | Description |
 |---|---|---|---|---|
+| `id` | path | yes | string | ID is the run's eval id, from the URL. |
 | `datasetName` | query | no | string | Dataset narrows to the runs against one dataset. |
 | `limit` | query | no | integer | Limit caps the rows returned. It defaults to 100 and is capped at 500; a non-positive or unparseable value falls back to the default rather than failing, because a typo about paging is not a reason to refuse a read. |
 
 ## Response
 
 - `/v1/eval/runs` → `eval.runs` object with fields: `data`.
+- `/v1/eval/runs/{id}` → `eval.BenchmarkRun` object with fields: `arms`, `benchmark`, `created`, `id`, `items`, `pair`, `reason`, `status`, `updated`.
 
 ## Example
 
