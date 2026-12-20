@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/namespace"
+	"hanzo.ai/ttl"
 	_ "hanzo.ai/sqlite" // the ONE "sqlite" driver.
 )
 
@@ -230,13 +230,7 @@ type Store struct {
 	adminOrg string
 	static   Policy
 
-	mu    sync.Mutex
-	cache map[string]cacheEntry // key "" = platform; key org = that org's effective row.
-}
-
-type cacheEntry struct {
-	pol    Policy
-	expiry time.Time
+	cache *ttl.Cache[string, Policy] // key "" = platform; key org = that org's effective row.
 }
 
 // New opens (or creates) the deployment's gateway policy database under dataDir and
@@ -244,7 +238,7 @@ type cacheEntry struct {
 // logs nothing here (the caller owns logging) and returns a static-only Store plus the
 // error, so the caller can wire the edge middleware with a working fallback regardless.
 func New(dataDir, adminOrg string, static Policy) (*Store, error) {
-	s := &Store{adminOrg: adminOrg, static: static, cache: map[string]cacheEntry{}}
+	s := &Store{adminOrg: adminOrg, static: static, cache: ttl.New[string, Policy](4096, resolveTTL)}
 	if dataDir == "" {
 		return s, fmt.Errorf("edge: empty dataDir; running static-only")
 	}
@@ -467,9 +461,7 @@ func (s *Store) orgMode(org string) string {
 }
 
 func (s *Store) invalidate() {
-	s.mu.Lock()
-	s.cache = map[string]cacheEntry{}
-	s.mu.Unlock()
+	s.cache.Clear()
 }
 
 // Platform returns the effective PLATFORM policy — the admin-org row merged over
@@ -593,18 +585,10 @@ func longestPrefixTTL(m map[string]int, path string) (int, bool) {
 
 // resolve returns the cached policy for key, recomputing via load on a miss/expiry.
 func (s *Store) resolve(key string, load func() Policy) Policy {
-	now := time.Now()
-	s.mu.Lock()
-	if e, ok := s.cache[key]; ok && now.Before(e.expiry) {
-		s.mu.Unlock()
-		return e.pol
+	if pol, ok := s.cache.Get(key); ok {
+		return pol
 	}
-	s.mu.Unlock()
-
 	pol := load()
-
-	s.mu.Lock()
-	s.cache[key] = cacheEntry{pol: pol, expiry: now.Add(resolveTTL)}
-	s.mu.Unlock()
+	s.cache.Set(key, pol)
 	return pol
 }

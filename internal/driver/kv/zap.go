@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk/coord"
+	"hanzo.ai/cloud/sdk/env"
 	cloudzt "hanzo.ai/cloud/sdk/zt"
 	"zap-proto.io/go/transport"
 )
@@ -138,31 +139,22 @@ func ParseZAPURL(rawURL string) (ZAPOptions, error) {
 	return opts, nil
 }
 
-func firstEnv(keys ...string) string {
-	for _, k := range keys {
-		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 func resolveKVZAPTLSEnv(opts *ZAPOptions) error {
 	cert := opts.CertFile
 	if cert == "" {
-		cert = firstEnv(envKVZAPTLSCert)
+		cert = env.First(envKVZAPTLSCert)
 	}
 	key := opts.KeyFile
 	if key == "" {
-		key = firstEnv(envKVZAPTLSKey)
+		key = env.First(envKVZAPTLSKey)
 	}
 	ca := opts.CAFile
 	if ca == "" {
-		ca = firstEnv(envKVZAPTLSCA)
+		ca = env.First(envKVZAPTLSCA)
 	}
 	sn := opts.ServerName
 	if sn == "" {
-		sn = firstEnv(envKVZAPTLSServerName)
+		sn = env.First(envKVZAPTLSServerName)
 	}
 	resolved, err := cloudzt.ResolvePQTLSFiles(cloudzt.PQTLSFiles{
 		CertFile:   cert,

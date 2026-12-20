@@ -18,6 +18,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+
+	"hanzo.ai/cloud/sdk/env"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -661,9 +663,9 @@ func (z *PurePQZAPTransport) loadClientTLS(addr string) (*tls.Config, error) {
 		return z.hardenInjectedTLS(addr)
 	}
 
-	certFile := firstEnv(z.certEnvs...)
-	keyFile := firstEnv(z.keyEnvs...)
-	caFile := firstEnv(z.caEnvs...)
+	certFile := env.First(z.certEnvs...)
+	keyFile := env.First(z.keyEnvs...)
+	caFile := env.First(z.caEnvs...)
 	if dir := strings.TrimSpace(os.Getenv("HANZO_PQ_TLS_DIR")); dir != "" {
 		if certFile == "" {
 			certFile = filepath.Join(dir, "tls.crt")
@@ -683,7 +685,7 @@ func (z *PurePQZAPTransport) loadClientTLS(addr string) (*tls.Config, error) {
 			strings.Join(z.caEnvs, "/"))
 	}
 
-	envServerName := firstEnv("FORGE_ZAP_TLS_SERVER_NAME", "HANZO_ZAP_TLS_SERVER_NAME")
+	envServerName := env.First("FORGE_ZAP_TLS_SERVER_NAME", "HANZO_ZAP_TLS_SERVER_NAME")
 	cacheKey := addr + "|" + envServerName
 
 	now := time.Now()
@@ -941,15 +943,6 @@ func parsePQCAPool(caPEM []byte) (*x509.CertPool, error) {
 		return nil, fmt.Errorf("%w: forge zap CA bundle contains no certificates", transport.ErrPurePQRequired)
 	}
 	return pool, nil
-}
-
-func firstEnv(keys ...string) string {
-	for _, k := range keys {
-		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 func isStaleZAPConnErr(err error) bool {

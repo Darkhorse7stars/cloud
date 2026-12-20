@@ -548,16 +548,19 @@ func ServerTLSConfig(cert tls.Certificate) *tls.Config {
 }
 
 // ClientTLSConfig returns a mutual-TLS 1.3 client configuration that verifies
-// the remote server's Ed25519 self-certifying PeerID.
+// the remote server's Ed25519 self-certifying PeerID. Fails closed if expectedPeer is empty.
 func ClientTLSConfig(cert tls.Certificate, expectedPeer PeerID) *tls.Config {
 	return &tls.Config{
 		Certificates:       []tls.Certificate{cert},
 		MinVersion:         tls.VersionTLS13,
 		MaxVersion:         tls.VersionTLS13,
 		CurvePreferences:   []tls.CurveID{tls.MLKEM1024},
-		InsecureSkipVerify: true, // Verified via VerifyPeerCertificate self-certifying Ed25519 check.
+		InsecureSkipVerify: true, // libp2p self-certifying Ed25519 PeerID; strictly verified below.
 		NextProtos:         []string{ProtocolVersion},
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+			if expectedPeer == "" {
+				return fmt.Errorf("%w: expected peer ID is required for client TLS", ErrPeerIDMismatch)
+			}
 			_, _, err := VerifyPeerCert(rawCerts, expectedPeer)
 			return err
 		},

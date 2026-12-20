@@ -81,7 +81,7 @@ func newQdrant(deps cloud.Deps) *qdrantProvisioner {
 		key:      string(deps.SecretFromEnv(context.Background(), "CLOUD_VECTOR_ADMIN_KEY_REF")),
 		host:     host,
 		port:     port,
-		dim:      atoiEnv("CLOUD_VECTOR_DEFAULT_DIM", 1536),
+		dim:      env.Int("CLOUD_VECTOR_DEFAULT_DIM", 1536),
 		distance: env.Or("CLOUD_VECTOR_DISTANCE", "Cosine"),
 	}
 }
@@ -294,24 +294,6 @@ func genToken(n int) (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(b), nil
-}
-
-func atoiEnv(key string, def int) int {
-	if v := env.Or(key, ""); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			return n
-		}
-	}
-	return def
-}
-
-func boolEnv(key string, def bool) bool {
-	if v := env.Or(key, ""); v != "" {
-		if b, err := strconv.ParseBool(v); err == nil {
-			return b
-		}
-	}
-	return def
 }
 
 func hostPortFromURL(raw string, def int) (string, int) {

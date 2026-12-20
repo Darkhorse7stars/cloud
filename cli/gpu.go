@@ -33,6 +33,8 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+
+	"hanzo.ai/cloud/sdk/egress"
 	"net/netip"
 	"net/url"
 	"os"
@@ -3376,19 +3378,17 @@ func (w *worker) fetchInput(ctx context.Context, cl *http.Client, rawURL string)
 // network (loopback, private, link-local), checked where the connection is made so a
 // name that resolves there is refused as an address that is.
 func fetcher() *http.Client {
-	return &http.Client{
-		Timeout: 10 * time.Minute,
-		Transport: &http.Transport{
-			Proxy:       nil,
-			DialContext: (&net.Dialer{Timeout: 15 * time.Second, Control: refuseLocal}).DialContext,
-		},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 || req.URL.Scheme != "https" {
-				return fmt.Errorf("an input redirects only to https, at most three times")
-			}
-			return nil
-		},
+	c := egress.ClientWithTransport(10*time.Minute, func(tr *http.Transport) {
+		tr.Proxy = nil
+		tr.DialContext = (&net.Dialer{Timeout: 15 * time.Second, Control: refuseLocal}).DialContext
+	})
+	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 3 || req.URL.Scheme != "https" {
+			return fmt.Errorf("an input redirects only to https, at most three times")
+		}
+		return nil
 	}
+	return c
 }
 
 // notPublic is what a public host's address is not, beyond what netip names: the shared

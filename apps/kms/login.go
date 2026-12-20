@@ -31,6 +31,7 @@ import (
 
 	"golang.org/x/oauth2"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/egress"
 	"hanzo.ai/cloud/sdk/iam"
 )
 
@@ -68,21 +69,15 @@ const (
 // HTTP/2 so that cap is a real concurrency bound on the public login broker's
 // outbound fan-out. Timeouts are set so a slow or absent IAM cannot wedge a
 // connection open indefinitely.
-var loginHTTPClient = &http.Client{
-	Timeout: loginHTTPTimeout,
-	Transport: &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		MaxConnsPerHost:       loginMaxConnsPerHost,
-		MaxIdleConns:          loginMaxConnsPerHost,
-		MaxIdleConnsPerHost:   loginMaxConnsPerHost,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ExpectContinueTimeout: 1 * time.Second,
-		// Disable HTTP/2 so MaxConnsPerHost bounds CONCURRENCY: h2 would multiplex
-		// many in-flight exchanges over a single connection, defeating the ceiling.
-		TLSNextProto: map[string]func(string, *tls.Conn) http.RoundTripper{},
-	},
-}
+var loginHTTPClient = egress.ClientWithTransport(loginHTTPTimeout, func(tr *http.Transport) {
+	tr.MaxConnsPerHost = loginMaxConnsPerHost
+	tr.MaxIdleConns = loginMaxConnsPerHost
+	tr.MaxIdleConnsPerHost = loginMaxConnsPerHost
+	// Disable HTTP/2 so MaxConnsPerHost bounds CONCURRENCY: h2 would multiplex
+	// many in-flight exchanges over a single connection, defeating the ceiling.
+	tr.ForceAttemptHTTP2 = false
+	tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+})
 
 // kmsLogin is the operator's universalAuth credential (kmsapi.Client.Login posts
 // exactly this shape). Both fields carry url:"-" because they have always been

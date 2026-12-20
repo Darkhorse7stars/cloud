@@ -33,6 +33,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+
+	"hanzo.ai/cloud/sdk/egress"
 	"net/netip"
 	"net/url"
 	"regexp"
@@ -180,9 +182,9 @@ func isPublic(ip netip.Addr) bool {
 // proxy and reuses no connection.
 func newClient(allow func(netip.Addr) bool) *http.Client {
 	dialer := &net.Dialer{Timeout: fetchTimeout}
-	tr := &http.Transport{
-		Proxy: nil,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+	c := egress.ClientWithTransport(fetchTimeout, func(tr *http.Transport) {
+		tr.Proxy = nil
+		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(addr)
 			if err != nil {
 				return nil, errShape
@@ -210,19 +212,16 @@ func newClient(allow func(netip.Addr) bool) *http.Client {
 				last = err
 			}
 			return nil, last
-		},
-		TLSHandshakeTimeout:    fetchTimeout,
-		ResponseHeaderTimeout:  fetchTimeout,
-		DisableKeepAlives:      true,
-		MaxResponseHeaderBytes: 64 << 10,
+		}
+		tr.TLSHandshakeTimeout = fetchTimeout
+		tr.ResponseHeaderTimeout = fetchTimeout
+		tr.DisableKeepAlives = true
+		tr.MaxResponseHeaderBytes = 64 << 10
+	})
+	c.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
 	}
-	return &http.Client{
-		Transport: tr,
-		Timeout:   fetchTimeout,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	return c
 }
 
 // rooted is host as the absolute name it is, so the resolver asks for that name

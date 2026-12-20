@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+
+	"hanzo.ai/cloud/sdk/egress"
 	"net/url"
 	"os"
 	"os/exec"
@@ -481,7 +483,7 @@ func verifyUserInfo(ctx context.Context, env *Env, token string) error {
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("User-Agent", "hanzo-cli/"+Version)
-	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+	resp, err := egress.Client(20 * time.Second).Do(req)
 	if err != nil {
 		return err
 	}

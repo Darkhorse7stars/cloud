@@ -10,6 +10,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+
+	"hanzo.ai/cloud/sdk/egress"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -248,17 +250,8 @@ func (e *egressRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 				var tr *http.Transport
 				if bt, ok := e.base.(*http.Transport); ok && bt != nil {
 					tr = bt.Clone()
-				} else if dt, ok := http.DefaultTransport.(*http.Transport); ok && dt != nil {
-					tr = dt.Clone()
 				} else {
-					tr = &http.Transport{
-						Proxy:                 http.ProxyFromEnvironment,
-						ForceAttemptHTTP2:     true,
-						MaxIdleConns:          100,
-						IdleConnTimeout:       90 * time.Second,
-						TLSHandshakeTimeout:   10 * time.Second,
-						ExpectContinueTimeout: 1 * time.Second,
-					}
+					tr = egress.CloneTransport()
 				}
 				tr.TLSClientConfig = tlsCfg
 				e.pq = tr

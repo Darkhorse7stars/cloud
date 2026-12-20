@@ -31,6 +31,7 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/cloud/sdk/egress"
 	"hanzo.ai/cloud/sdk/env"
 )
 
@@ -229,7 +230,7 @@ func absent(err error) bool {
 // client has NO timeout of its own: a unary Do bounds itself with callTimeout and
 // a Stream is bounded by its caller's ctx, so a deadline here would cut a
 // legitimate long stream.
-var client = &http.Client{}
+var client = egress.Client(30 * time.Second)
 
 // status maps the runtime's answer onto the transport-agnostic outcome: success,
 // ErrNotFound, ErrNotServed, ErrRefused (carrying the status and the runtime's

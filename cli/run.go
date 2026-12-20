@@ -23,6 +23,9 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
+
+	"hanzo.ai/cloud/sdk/egress"
 
 	"github.com/spf13/cobra"
 )
@@ -54,7 +57,7 @@ func cloudCall(ctx context.Context, env *Env, method, path string, body, out any
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := (&http.Client{}).Do(req)
+	resp, err := egress.Client(30 * time.Second).Do(req)
 	if err != nil {
 		return err
 	}

@@ -17,6 +17,7 @@ import (
 	"hanzo.ai/cloud/forge"
 	_ "hanzo.ai/cloud/internal/driver/postgres"
 	_ "hanzo.ai/cloud/internal/driver/s3"
+	"hanzo.ai/cloud/sdk/egress"
 	"hanzo.ai/cloud/sdk/locus"
 	"hanzo.ai/cloud/sdk/object"
 	"hanzo.ai/cloud/sdk/principal"
@@ -119,7 +120,10 @@ func run(ctx context.Context, log *slog.Logger, host string, list bool, repos st
 			if token != "" {
 				r.User, r.Password = "hanzo", token
 			}
-			r.HTTP = &http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 5 * time.Minute, MaxIdleConnsPerHost: 16}}
+			r.HTTP = egress.ClientWithTransport(-1, func(tr *http.Transport) {
+				tr.ResponseHeaderTimeout = 5 * time.Minute
+				tr.MaxIdleConnsPerHost = 16
+			})
 			return r
 		},
 		Workers: workers,

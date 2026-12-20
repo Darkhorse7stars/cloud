@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/cloud/sdk/env"
 	cloudiam "hanzo.ai/cloud/sdk/iam"
 	"hanzo.ai/iam/pkg/model"
 	"hanzo.ai/iam/pkg/schema"
@@ -532,15 +533,6 @@ var devOAuthProviderSpecs = []devOAuthProviderSpec{
 	},
 }
 
-func firstNonEmptyEnv(names []string) string {
-	for _, n := range names {
-		if v := strings.TrimSpace(os.Getenv(n)); v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 // seedDevOAuthProviders upserts local-dev GitHub and Google OAuth providers and
 // attaches them to hanzo-app and hanzo-console when the corresponding
 // GITHUB_CLIENT_ID/SECRET and GOOGLE_CLIENT_ID/SECRET env vars are both set.
@@ -552,11 +544,11 @@ func seedDevOAuthProviders(ctx context.Context, db orm.DB) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	var attached []string
 	for _, spec := range devOAuthProviderSpecs {
-		clientSecret := firstNonEmptyEnv(spec.secretEnvs)
+		clientSecret := env.First(spec.secretEnvs...)
 		if clientSecret == "" {
 			continue
 		}
-		clientID := firstNonEmptyEnv(spec.idEnvs)
+		clientID := env.First(spec.idEnvs...)
 		if clientID == "" {
 			clientID = spec.defaultClientID
 		}

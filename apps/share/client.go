@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"golang.org/x/oauth2"
+	"hanzo.ai/cloud/sdk/egress"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/iam"
 )
@@ -30,7 +31,7 @@ const defaultURLTemplate = "https://share-{token}.hanzo.app"
 
 // apiBase is the zrok controller API base path: /v1, overridable by ZROK_API_BASE.
 func apiBase() string {
-	if v := envTrim("ZROK_API_BASE"); v != "" {
+	if v := env.Or("ZROK_API_BASE", ""); v != "" {
 		return "/" + strings.Trim(v, "/")
 	}
 	return "/v1"
@@ -45,10 +46,8 @@ const maxBody = 4 << 20
 // consumes/produces (specs/zrok.yml). application/json returns 415/500.
 const zrokMediaType = "application/zrok.v1+json"
 
-func envTrim(k string) string { return env.Or(k, "") }
-
 func controllerBase() string {
-	if v := envTrim("ZROK_CONTROLLER_URL"); v != "" {
+	if v := env.Or("ZROK_CONTROLLER_URL", ""); v != "" {
 		return strings.TrimRight(v, "/")
 	}
 	return defaultController
@@ -59,14 +58,14 @@ func controllerBase() string {
 // surface itself uses. The client enables against it with the provisioned
 // account token; the ziti tunnel then dials the public edge router.
 func publicController() string {
-	if v := envTrim("SHARE_PUBLIC_CONTROLLER"); v != "" {
+	if v := env.Or("SHARE_PUBLIC_CONTROLLER", ""); v != "" {
 		return strings.TrimRight(v, "/")
 	}
 	return "https://zrok-api.hanzo.ai"
 }
 
 func urlTemplate() string {
-	if v := envTrim("SHARE_URL_TEMPLATE"); v != "" {
+	if v := env.Or("SHARE_URL_TEMPLATE", ""); v != "" {
 		return v
 	}
 	return defaultURLTemplate
@@ -75,7 +74,7 @@ func urlTemplate() string {
 // namespaceToken is the zrok namespace the public frontend is mapped into; the
 // share CLI selects it. Empty is allowed (default namespace) but production
 // pins it via SHARE_NAMESPACE so shares land on share-<token>.hanzo.app.
-func namespaceToken() string { return envTrim("SHARE_NAMESPACE") }
+func namespaceToken() string { return env.Or("SHARE_NAMESPACE", "") }
 
 // controller is the slice of the zrok control API this surface needs; an
 // interface so handlers unit-test against a fake with no network.
@@ -109,7 +108,7 @@ type httpController struct {
 func newController() *httpController {
 	base := controllerBase()
 	var fallback string
-	if envTrim("ZROK_CONTROLLER_URL") == "" {
+	if env.Or("ZROK_CONTROLLER_URL", "") == "" {
 		if pub := publicController(); pub != "" && pub != base {
 			fallback = pub
 		}
@@ -118,17 +117,13 @@ func newController() *httpController {
 		base:     base,
 		fallback: fallback,
 		iam:      iam.Machine(),
-		secret:   []byte(envTrim("SHARE_ACCOUNT_SECRET")),
-		cc: &http.Client{
-			Timeout: 20 * time.Second,
-			Transport: &http.Transport{
-				Proxy:                 http.ProxyFromEnvironment,
-				DialContext:           (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
-				DisableKeepAlives:     true,
-				TLSHandshakeTimeout:   5 * time.Second,
-				ResponseHeaderTimeout: 15 * time.Second,
-			},
-		},
+		secret:   []byte(env.Or("SHARE_ACCOUNT_SECRET", "")),
+		cc: egress.ClientWithTransport(20*time.Second, func(tr *http.Transport) {
+			tr.DialContext = (&net.Dialer{Timeout: 5 * time.Second}).DialContext
+			tr.DisableKeepAlives = true
+			tr.TLSHandshakeTimeout = 5 * time.Second
+			tr.ResponseHeaderTimeout = 15 * time.Second
+		}),
 	}
 }
 

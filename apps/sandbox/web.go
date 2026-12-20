@@ -54,6 +54,7 @@ import (
 	"hanzo.ai/cloud/apps/sites"
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/preview"
+	"hanzo.ai/cloud/sdk/egress"
 	"hanzo.ai/cloud/sdk/principal"
 )
 
@@ -329,19 +330,16 @@ type dialKey struct{}
 
 func newRelay(rt *runtime) *relay {
 	r := &relay{seen: map[string]time.Time{}, tunnels: map[string]int{}}
-	r.client = &http.Client{
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				t, _ := ctx.Value(dialKey{}).(target)
-				return r.dial(rt, t)
-			},
-			MaxIdleConnsPerHost: 8,
-			MaxConnsPerHost:     streamsPer,
-			IdleConnTimeout:     90 * time.Second,
-			DisableCompression:  true,
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	r.client = egress.ClientWithTransport(-1, func(tr *http.Transport) {
+		tr.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			t, _ := ctx.Value(dialKey{}).(target)
+			return r.dial(rt, t)
+		}
+		tr.MaxIdleConnsPerHost = 8
+		tr.MaxConnsPerHost = streamsPer
+		tr.DisableCompression = true
+	})
+	r.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return r
 }
 

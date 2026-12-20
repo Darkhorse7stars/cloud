@@ -41,6 +41,7 @@ import (
 	"fmt"
 	"hanzo.ai/backoff"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/egress"
 	"io"
 	"net"
 	"net/http"
@@ -147,19 +148,7 @@ func newRetryTransport(budget time.Duration, log luxlog.Logger) *retryTransport 
 	if budget <= 0 {
 		budget = 25 * time.Second
 	}
-	var base http.RoundTripper
-	if dt, ok := http.DefaultTransport.(*http.Transport); ok && dt != nil {
-		base = dt.Clone()
-	} else {
-		base = &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			ForceAttemptHTTP2:     true,
-			MaxIdleConns:          100,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ExpectContinueTimeout: 1 * time.Second,
-		}
-	}
+	base := egress.CloneTransport()
 	return &retryTransport{
 		base:            base,
 		budget:          budget,

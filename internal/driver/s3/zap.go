@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"hanzo.ai/cloud/sdk/env"
+
 	"hanzo.ai/cloud/sdk/object"
 	cloudzt "hanzo.ai/cloud/sdk/zt"
 	objectwire "hanzo.ai/s3/s3/wire/object"
@@ -137,21 +139,12 @@ func parseZAPEndpoint(raw string) (addr, ztService string, err error) {
 	return addr, "", nil
 }
 
-func firstEnv(keys ...string) string {
-	for _, k := range keys {
-		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 func resolveZAPTLSEnv() (certFile, keyFile, caFile, serverName string, err error) {
 	resolved, err := cloudzt.ResolvePQTLSFiles(cloudzt.PQTLSFiles{
-		CertFile:   firstEnv(envS3ZAPTLSCert),
-		KeyFile:    firstEnv(envS3ZAPTLSKey),
-		CAFile:     firstEnv(envS3ZAPTLSCA),
-		ServerName: firstEnv(envS3ZAPTLSServerName),
+		CertFile:   env.First(envS3ZAPTLSCert),
+		KeyFile:    env.First(envS3ZAPTLSKey),
+		CAFile:     env.First(envS3ZAPTLSCA),
+		ServerName: env.First(envS3ZAPTLSServerName),
 	})
 	if err != nil {
 		return "", "", "", "", fmt.Errorf("s3 zap: %w", err)

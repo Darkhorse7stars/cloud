@@ -4,6 +4,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Or returns the variable named by key, or def when it is unset or blank.
@@ -22,6 +23,16 @@ func Or(key, def string) string {
 	return def
 }
 
+// First returns the first non-blank trimmed value among keys, or "" if none is set.
+func First(keys ...string) string {
+	for _, k := range keys {
+		if v := Or(k, ""); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 // Int returns the variable named by key as a positive integer, or def when it is
 // unset, blank, unparseable, or not positive.
 //
@@ -36,6 +47,67 @@ func Int(key string, def int) int {
 		return def
 	}
 	return n
+}
+
+// Int64 returns the variable named by key as a positive int64, or def when it is
+// unset, blank, unparseable, or not positive.
+func Int64(key string, def int64) int64 {
+	n, err := strconv.ParseInt(Or(key, ""), 10, 64)
+	if err != nil || n <= 0 {
+		return def
+	}
+	return n
+}
+
+// Float returns the variable named by key as a float64, or def when unset, blank,
+// or unparseable.
+func Float(key string, def float64) float64 {
+	if v := Or(key, ""); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			return f
+		}
+	}
+	return def
+}
+
+// Bool returns the variable named by key parsed as a boolean ("1", "true", "yes",
+// "on" => true; "0", "false", "no", "off" => false), or def when unset/blank/unrecognized.
+func Bool(key string, def bool) bool {
+	switch strings.ToLower(Or(key, "")) {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return def
+	}
+}
+
+// Duration returns the variable named by key parsed as a positive time.Duration,
+// or def when unset, blank, unparseable, or not positive.
+func Duration(key string, def time.Duration) time.Duration {
+	if v := Or(key, ""); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			return d
+		}
+	}
+	return def
+}
+
+// List splits a comma-separated environment variable into trimmed non-empty items.
+func List(key string) []string {
+	raw := Or(key, "")
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if s := strings.TrimSpace(p); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // Cents returns the variable named by key as a non-negative minor-unit amount,

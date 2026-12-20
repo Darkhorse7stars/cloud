@@ -15,6 +15,7 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/o11y/pkg/types/llmobstypes"
+	"hanzo.ai/ttl"
 	zaplogreceiver "hanzo.ai/o11y/pkg/zaplogreceiver"
 	zapreceiver "hanzo.ai/o11y/pkg/zapreceiver"
 )
@@ -76,22 +77,12 @@ type Identify func(token string) (org string, err error)
 // remembers a verdict until the token expires (or a minute, whichever is first) so a
 // busy sender costs one verification, not one per batch.
 func iamIdentify(v *cloud.TokenValidator) Identify {
-	type verdict struct {
-		org   string
-		until time.Time
-	}
-	var (
-		mu    sync.Mutex
-		known = map[string]verdict{}
-	)
+	known := ttl.New[string, string](512, time.Minute)
 	return func(token string) (string, error) {
-		now := time.Now()
-		mu.Lock()
-		k, ok := known[token]
-		mu.Unlock()
-		if ok && now.Before(k.until) {
-			return k.org, nil
+		if org, ok := known.Get(token); ok {
+			return org, nil
 		}
+		now := time.Now()
 		id, err := v.Validate(token)
 		if err != nil {
 			return "", err
@@ -102,16 +93,15 @@ func iamIdentify(v *cloud.TokenValidator) Identify {
 		if id.Owner == "" {
 			return "", errors.New("the token names no org")
 		}
-		until := now.Add(time.Minute)
-		if !id.Expiry.IsZero() && id.Expiry.Before(until) {
-			until = id.Expiry
+		ttlDur := time.Minute
+		if !id.Expiry.IsZero() {
+			if rem := id.Expiry.Sub(now); rem < ttlDur {
+				ttlDur = rem
+			}
 		}
-		mu.Lock()
-		if len(known) >= 512 {
-			clear(known)
+		if ttlDur > 0 {
+			known.SetWithTTL(token, id.Owner, ttlDur)
 		}
-		known[token] = verdict{id.Owner, until}
-		mu.Unlock()
 		return id.Owner, nil
 	}
 }

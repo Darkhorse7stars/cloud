@@ -114,6 +114,7 @@ require (
 	hanzo.ai/s3 v1.0.50
 	hanzo.ai/sqlite v0.5.12
 	hanzo.ai/tasks v1.53.22
+	hanzo.ai/ttl v0.1.0
 	hanzo.ai/types v0.1.2
 	hanzo.ai/vfs v0.7.3
 	k8s.io/api v0.36.2

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"hanzo.ai/ttl"
 )
 
 // RevocationChecker abstracts live vs cached revocation lookups so the runtime
@@ -35,50 +37,44 @@ type cacheEntry struct {
 	expiresAt time.Time
 }
 
-// CachedRevocationChecker caches negative/positive revocation lookups for TTL.
-// Used explicitly to quantify the stale_cache_revocation_window boundary regime:
-// any TTL > 0 leaves a measurable window where a compromised revoked delegation
-// continues to execute until the cache entry expires.
+// CachedRevocationChecker caches negative/positive revocation lookups for TTL
+// in a bounded LRU cache. Used explicitly to quantify the stale_cache_revocation_window
+// boundary regime: any TTL > 0 leaves a measurable window where a compromised revoked
+// delegation continues to execute until the cache entry expires.
 type CachedRevocationChecker struct {
-	mu       sync.RWMutex
 	upstream RevocationChecker
 	ttl      time.Duration
 	nowFn    func() time.Time
-	entries  map[string]cacheEntry
+	entries  *ttl.Cache[string, cacheEntry]
 }
 
-// NewCachedRevocationChecker builds a TTL-caching revocation checker.
-func NewCachedRevocationChecker(upstream RevocationChecker, ttl time.Duration, nowFn func() time.Time) *CachedRevocationChecker {
+// NewCachedRevocationChecker builds a bounded TTL-caching revocation checker.
+func NewCachedRevocationChecker(upstream RevocationChecker, ttlDur time.Duration, nowFn func() time.Time) *CachedRevocationChecker {
 	if nowFn == nil {
 		nowFn = time.Now
 	}
 	return &CachedRevocationChecker{
 		upstream: upstream,
-		ttl:      ttl,
+		ttl:      ttlDur,
 		nowFn:    nowFn,
-		entries:  make(map[string]cacheEntry),
+		entries:  ttl.New[string, cacheEntry](10_000, 0),
 	}
 }
 
 // IsRevoked returns the cached decision while within TTL, otherwise queries upstream.
 func (c *CachedRevocationChecker) IsRevoked(delegationID, agentID string, grantEpoch uint64) (bool, string) {
 	now := c.nowFn()
-	c.mu.RLock()
-	if ent, ok := c.entries[delegationID]; ok && now.Before(ent.expiresAt) {
-		c.mu.RUnlock()
+	if ent, ok := c.entries.Get(delegationID); ok && now.Before(ent.expiresAt) {
 		return ent.revoked, ent.reason
 	}
-	c.mu.RUnlock()
 
 	revoked, reason := c.upstream.IsRevoked(delegationID, agentID, grantEpoch)
 	if c.ttl > 0 {
-		c.mu.Lock()
-		c.entries[delegationID] = cacheEntry{
+		c.entries.Set(delegationID, cacheEntry{
 			revoked:   revoked,
 			reason:    reason,
 			expiresAt: now.Add(c.ttl),
-		}
-		c.mu.Unlock()
+		})
 	}
 	return revoked, reason
 }

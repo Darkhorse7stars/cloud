@@ -29,6 +29,7 @@ import (
 	"hanzo.ai/cloud/preview"
 	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/edge"
+	"hanzo.ai/cloud/sdk/egress"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/geo"
 	"hanzo.ai/cloud/sdk/inflight"
@@ -1176,22 +1177,21 @@ func probeChildHealth(ctx context.Context, addr, path string) error {
 	)
 	switch {
 	case strings.HasPrefix(addr, "http://"), strings.HasPrefix(addr, "https://"):
-		client = &http.Client{}
+		client = egress.Client(30 * time.Second)
 		target = strings.TrimRight(addr, "/") + path
 	case strings.HasPrefix(addr, "/"):
 		// Local zip plugin child: plain HTTP rides on the <sock>.http sibling.
 		sock := addr + ".http"
-		tr := &http.Transport{
-			DisableKeepAlives: true,
-			DialContext: func(dctx context.Context, _, _ string) (net.Conn, error) {
+		client = egress.ClientWithTransport(30*time.Second, func(tr *http.Transport) {
+			tr.DisableKeepAlives = true
+			tr.DialContext = func(dctx context.Context, _, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(dctx, "unix", sock)
-			},
-		}
-		defer tr.CloseIdleConnections()
-		client = &http.Client{Transport: tr}
+			}
+		})
+		defer client.CloseIdleConnections()
 		target = "http://plugin" + path
 	default:
-		client = &http.Client{}
+		client = egress.Client(30 * time.Second)
 		target = "http://" + addr + path
 	}
 

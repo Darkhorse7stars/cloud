@@ -43,6 +43,7 @@ import (
 	providerpeer "hanzo.ai/cloud/client/provider"
 	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/egress"
 	"hanzo.ai/cloud/sdk/mint"
 	"hanzo.ai/cloud/sdk/plane"
 	"hanzo.ai/cloud/sdk/principal"
@@ -197,7 +198,7 @@ func revoke(tok string) {
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Accept", "application/vnd.github+json")
-	if resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req); err == nil {
+	if resp, err := egress.Client(10 * time.Second).Do(req); err == nil {
 		_ = resp.Body.Close()
 	}
 }

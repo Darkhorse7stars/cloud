@@ -48,6 +48,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/egress"
 	"hanzo.ai/cloud/sdk/iam"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/types"
@@ -100,7 +101,7 @@ var account = func(c *zip.Ctx, owner, name string) (id, email string, err error)
 	if auth := c.Header("Authorization"); auth != "" {
 		req.Header.Set("Authorization", auth)
 	}
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	resp, err := egress.Client(15 * time.Second).Do(req)
 	if err != nil {
 		return "", "", fmt.Errorf("iam unreachable: %w", err)
 	}

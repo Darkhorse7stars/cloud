@@ -87,9 +87,7 @@ func TestIdentityCache_Bounded(t *testing.T) {
 	for i := range maxIdentityCacheEntries + 500 {
 		c.put(string(rune(i%1114111))+"-"+time.Now().String()+string(rune(i)), claimsExpiring(time.Hour))
 	}
-	c.mu.RLock()
-	n := len(c.entries)
-	c.mu.RUnlock()
+	n := c.entries.Len()
 	if n > maxIdentityCacheEntries {
 		t.Fatalf("cache grew to %d, want <= %d", n, maxIdentityCacheEntries)
 	}
@@ -98,13 +96,12 @@ func TestIdentityCache_Bounded(t *testing.T) {
 // Expired entries are reclaimed rather than pinning memory until overflow.
 func TestIdentityCache_SweepsExpired(t *testing.T) {
 	c := newIdentityCache()
-	c.put("short", claimsExpiring(time.Millisecond))
+	c.put("short", claimsExpiring(5*time.Millisecond))
 	c.put("long", claimsExpiring(time.Hour))
 
-	c.mu.Lock()
-	c.sweepLocked(time.Now().Add(time.Second))
-	n := len(c.entries)
-	c.mu.Unlock()
+	time.Sleep(15 * time.Millisecond)
+	c.entries.PurgeExpired()
+	n := c.entries.Len()
 
 	if n != 1 {
 		t.Fatalf("after sweep len=%d, want 1 (only the unexpired entry)", n)

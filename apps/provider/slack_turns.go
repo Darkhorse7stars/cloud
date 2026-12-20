@@ -8,10 +8,10 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"hanzo.ai/cloud/client"
+	"hanzo.ai/ttl"
 )
 
 // slack_turns.go is the Slack adapter's READ edge: the conversation a message
@@ -123,12 +123,7 @@ type slackHistoryResponse struct {
 	Messages []slackHistoryMessage `json:"messages"`
 }
 
-type slackUserSeen struct {
-	name string
-	at   time.Time
-}
-
-var slackUsers sync.Map
+var slackUsers = ttl.New[string, string](4096, slackUserCacheTTL)
 
 // slackTurns is the conversation `in` arrived in, oldest first and WITHOUT the
 // message being answered.
@@ -384,10 +379,8 @@ func slackResolveUserName(ctx context.Context, botToken, org, userID string, loo
 		return ""
 	}
 	key := slackWebAPIBase + ":" + org + ":" + userID
-	if v, ok := slackUsers.Load(key); ok {
-		if seen := v.(slackUserSeen); time.Since(seen.at) < slackUserCacheTTL {
-			return cmp.Or(seen.name, userID)
-		}
+	if name, ok := slackUsers.Get(key); ok {
+		return cmp.Or(name, userID)
 	}
 	if lookups != nil && *lookups >= slackUserLookupCap {
 		return userID
@@ -418,7 +411,7 @@ func slackResolveUserName(ctx context.Context, botToken, org, userID string, loo
 			strings.TrimSpace(r.User.Name),
 		)
 	}
-	slackUsers.Store(key, slackUserSeen{name: name, at: time.Now()})
+	slackUsers.Set(key, name)
 	return cmp.Or(name, userID)
 }
 

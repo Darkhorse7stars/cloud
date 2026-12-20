@@ -17,6 +17,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+
+	"hanzo.ai/cloud/sdk/egress"
 	"slices"
 	"time"
 )
@@ -80,7 +82,7 @@ func (s *state) head(ctx context.Context, it Item) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("Range", fmt.Sprintf("bytes=0-%d", sniffLen-1))
-	resp, err := (&http.Client{Timeout: time.Minute}).Do(req)
+	resp, err := egress.Client(time.Minute).Do(req)
 	if err != nil {
 		return nil, err
 	}

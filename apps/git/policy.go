@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +26,7 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/principal"
+	"hanzo.ai/ttl"
 	"zap-proto.io/zip"
 )
 
@@ -104,17 +104,19 @@ func isEstateStaff(ctx context.Context, org string, admin bool) bool {
 	return err == nil
 }
 
-type cachedLimitSheet struct {
-	sheet *client.LimitSheet
-	at    time.Time
-}
-
 type gitLimitCache struct {
-	mu sync.Mutex
-	m  map[string]cachedLimitSheet
+	once  sync.Once
+	cache *ttl.Cache[string, *client.LimitSheet]
 }
 
 var liveGitLimits gitLimitCache
+
+func (c *gitLimitCache) store() *ttl.Cache[string, *client.LimitSheet] {
+	c.once.Do(func() {
+		c.cache = ttl.New[string, *client.LimitSheet](gitLimitCacheKept, gitLimitCacheTTL)
+	})
+	return c.cache
+}
 
 // askGitLimits fetches dynamic limits from Commerce (managed via /v1/admin/limits).
 // Overridable in tests so unit tests can exercise dynamic overrides deterministically.
@@ -127,40 +129,21 @@ func (c *gitLimitCache) get(ctx context.Context, org, user string) *client.Limit
 		return nil
 	}
 	key := org + "\x00" + strings.TrimSpace(user)
-	now := time.Now()
-	c.mu.Lock()
-	entry, ok := c.m[key]
-	c.mu.Unlock()
-	if ok && now.Sub(entry.at) < gitLimitCacheTTL {
-		return entry.sheet
-	}
-	sheet, err := askGitLimits(ctx, org, user)
-	if err != nil || sheet == nil {
-		if ok {
-			return entry.sheet
+	sheet, err := c.store().GetOrDo(ctx, key, func(ctx context.Context) (*client.LimitSheet, error) {
+		s, err := askGitLimits(ctx, org, user)
+		if err != nil || s == nil {
+			return nil, errors.New("commerce unavailable")
 		}
+		return s, nil
+	})
+	if err != nil {
 		return nil
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.m == nil {
-		c.m = make(map[string]cachedLimitSheet)
-	}
-	if len(c.m) >= gitLimitCacheKept {
-		for k, v := range c.m {
-			if now.Sub(v.at) >= gitLimitCacheTTL {
-				delete(c.m, k)
-			}
-		}
-	}
-	c.m[key] = cachedLimitSheet{sheet: sheet, at: now}
 	return sheet
 }
 
 func (c *gitLimitCache) clear() {
-	c.mu.Lock()
-	c.m = nil
-	c.mu.Unlock()
+	c.store().Clear()
 }
 
 func applyDynamicLimits(q gitQuota, sheet *client.LimitSheet) gitQuota {
@@ -221,45 +204,21 @@ func resolveQuota(s *cloud.Service[state], ctx context.Context, org, user string
 func freeQuota() gitQuota {
 	return gitQuota{
 		paid:         false,
-		maxRepos:     intEnv("CLOUD_GIT_FREE_MAX_REPOS", defaultFreeMaxRepos),
-		maxPushBytes: int64Env("CLOUD_GIT_FREE_MAX_PUSH_BYTES", defaultFreeMaxPushBytes),
-		maxRepoBytes: int64Env("CLOUD_GIT_FREE_MAX_REPO_BYTES", defaultFreeMaxRepoBytes),
-		maxOrgBytes:  int64Env("CLOUD_GIT_FREE_MAX_ORG_BYTES", defaultFreeMaxOrgBytes),
+		maxRepos:     env.Int("CLOUD_GIT_FREE_MAX_REPOS", defaultFreeMaxRepos),
+		maxPushBytes: env.Int64("CLOUD_GIT_FREE_MAX_PUSH_BYTES", defaultFreeMaxPushBytes),
+		maxRepoBytes: env.Int64("CLOUD_GIT_FREE_MAX_REPO_BYTES", defaultFreeMaxRepoBytes),
+		maxOrgBytes:  env.Int64("CLOUD_GIT_FREE_MAX_ORG_BYTES", defaultFreeMaxOrgBytes),
 	}
 }
 
 func paidQuota() gitQuota {
 	return gitQuota{
 		paid:         true,
-		maxRepos:     intEnv("CLOUD_GIT_PAID_MAX_REPOS", defaultPaidMaxRepos),
-		maxPushBytes: int64Env("CLOUD_GIT_PAID_MAX_PUSH_BYTES", defaultPaidMaxPushBytes),
-		maxRepoBytes: int64Env("CLOUD_GIT_PAID_MAX_REPO_BYTES", defaultPaidMaxRepoBytes),
-		maxOrgBytes:  int64Env("CLOUD_GIT_PAID_MAX_ORG_BYTES", defaultPaidMaxOrgBytes),
+		maxRepos:     env.Int("CLOUD_GIT_PAID_MAX_REPOS", defaultPaidMaxRepos),
+		maxPushBytes: env.Int64("CLOUD_GIT_PAID_MAX_PUSH_BYTES", defaultPaidMaxPushBytes),
+		maxRepoBytes: env.Int64("CLOUD_GIT_PAID_MAX_REPO_BYTES", defaultPaidMaxRepoBytes),
+		maxOrgBytes:  env.Int64("CLOUD_GIT_PAID_MAX_ORG_BYTES", defaultPaidMaxOrgBytes),
 	}
-}
-
-func intEnv(key string, def int) int {
-	raw := strings.TrimSpace(env.Or(key, ""))
-	if raw == "" {
-		return def
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n <= 0 {
-		return def
-	}
-	return n
-}
-
-func int64Env(key string, def int64) int64 {
-	raw := strings.TrimSpace(env.Or(key, ""))
-	if raw == "" {
-		return def
-	}
-	n, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || n <= 0 {
-		return def
-	}
-	return n
 }
 
 // requirePaidPrivate enforces that private repository operations require paid

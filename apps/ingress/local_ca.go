@@ -1,6 +1,7 @@
 package ingress
 
 import (
+	"context"
 	"crypto"
 	"crypto/mldsa"
 	"crypto/rand"
@@ -16,10 +17,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
+	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/fqdn"
+	"hanzo.ai/ttl"
 	luxlog "lux.network/log"
 )
 
@@ -42,15 +44,6 @@ func isProductionEnv() bool {
 	}
 }
 
-type cachedLeaf struct {
-	cert     *tls.Certificate
-	notAfter time.Time
-}
-
-// localCA is a local-development-only TLS certificate authority that mints
-// short-lived post-quantum ML-DSA-65 leaf certificates on demand for loopback
-// and local dev domains (*.zt, *.hanzo.zt, *.hanzo.local, *.localhost) plus
-// hosts configured in Engine.TLSHost. It NEVER activates in production CLOUD_ENV.
 type localCA struct {
 	cert     *x509.Certificate
 	certPEM  []byte
@@ -58,8 +51,7 @@ type localCA struct {
 	certPath string
 	engine   *Engine
 
-	mu    sync.RWMutex
-	cache map[string]*cachedLeaf
+	cache *ttl.Cache[string, *tls.Certificate]
 }
 
 // localCAFromEnv resolves the local dev CA from environment variables:
@@ -69,7 +61,7 @@ type localCA struct {
 // Always returns (nil, nil) when CLOUD_ENV is mainnet, prod, or production
 // (fail-closed) or when neither trigger is configured.
 func localCAFromEnv(engine *Engine, dataDir string, log luxlog.Logger) (*localCA, error) {
-	enabled := boolEnv("CLOUD_INGRESS_LOCAL_CA")
+	enabled := env.Bool("CLOUD_INGRESS_LOCAL_CA", false)
 	certPath := strings.TrimSpace(os.Getenv("CLOUD_INGRESS_LOCAL_CA_CERT"))
 	keyPath := strings.TrimSpace(os.Getenv("CLOUD_INGRESS_LOCAL_CA_KEY"))
 	dir := strings.TrimSpace(os.Getenv("CLOUD_INGRESS_LOCAL_CA_DIR"))
@@ -138,7 +130,7 @@ func loadLocalCAFiles(certPath, keyPath string, engine *Engine) (*localCA, error
 		key:      signer,
 		certPath: certPath,
 		engine:   engine,
-		cache:    make(map[string]*cachedLeaf),
+		cache:    ttl.New[string, *tls.Certificate](localCACacheLimit, localCALeafTTL-localCARenewMargin),
 	}, nil
 }
 
@@ -220,7 +212,7 @@ func loadOrCreateLocalCA(dir string, engine *Engine) (*localCA, error) {
 		key:      key,
 		certPath: certPath,
 		engine:   engine,
-		cache:    make(map[string]*cachedLeaf),
+		cache:    ttl.New[string, *tls.Certificate](localCACacheLimit, localCALeafTTL-localCARenewMargin),
 	}, nil
 }
 
@@ -256,29 +248,10 @@ func (c *localCA) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, 
 }
 
 func (c *localCA) certFor(canonical string, ip net.IP) (*tls.Certificate, error) {
-	now := time.Now()
-	c.mu.RLock()
-	if entry, ok := c.cache[canonical]; ok && now.Add(localCARenewMargin).Before(entry.notAfter) {
-		c.mu.RUnlock()
-		return entry.cert, nil
-	}
-	c.mu.RUnlock()
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if entry, ok := c.cache[canonical]; ok && now.Add(localCARenewMargin).Before(entry.notAfter) {
-		return entry.cert, nil
-	}
-
-	leaf, notAfter, err := c.mintLeaf(canonical, ip, now)
-	if err != nil {
-		return nil, err
-	}
-	if len(c.cache) >= localCACacheLimit {
-		c.cache = make(map[string]*cachedLeaf, 64)
-	}
-	c.cache[canonical] = &cachedLeaf{cert: leaf, notAfter: notAfter}
-	return leaf, nil
+	return c.cache.GetOrDo(context.Background(), canonical, func(context.Context) (*tls.Certificate, error) {
+		leaf, _, err := c.mintLeaf(canonical, ip, time.Now())
+		return leaf, err
+	})
 }
 
 func (c *localCA) mintLeaf(canonical string, ip net.IP, now time.Time) (*tls.Certificate, time.Time, error) {

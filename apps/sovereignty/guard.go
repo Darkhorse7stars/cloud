@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+
+	"hanzo.ai/cloud/sdk/egress"
 	"net/url"
 	"strings"
 	"sync"
@@ -35,16 +37,15 @@ type HostBlocker struct {
 
 // NewHostBlocker creates a HostBlocker pre-seeded with api.hanzo.ai and .hanzo.ai.
 func NewHostBlocker() *HostBlocker {
-	tr := &http.Transport{
-		Proxy: nil,
-		DialContext: (&net.Dialer{
-			Timeout:   2 * time.Second,
-			KeepAlive: 30 * time.Second,
-		}).DialContext,
-		MaxIdleConns:        128,
-		MaxIdleConnsPerHost: 32,
-		IdleConnTimeout:     30 * time.Second,
-	}
+	tr := egress.CloneTransport()
+	tr.Proxy = nil
+	tr.DialContext = (&net.Dialer{
+		Timeout:   2 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}).DialContext
+	tr.MaxIdleConns = 128
+	tr.MaxIdleConnsPerHost = 32
+	tr.IdleConnTimeout = 30 * time.Second
 	return &HostBlocker{
 		hanzoHosts: map[string]struct{}{
 			"hanzo.ai":          {},

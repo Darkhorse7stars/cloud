@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"strconv"
 	"strings"
 
 	hs3 "github.com/hanzos3/go"
@@ -78,7 +77,7 @@ func New() Admin {
 	if ep == "" {
 		ep = "s3.hanzo.svc:9000"
 	}
-	zapEP := firstEnv("S3_ZAP_ENDPOINT", "S3_ZAP_ADDR")
+	zapEP := env.First("S3_ZAP_ENDPOINT", "S3_ZAP_ADDR")
 	if zapEP == "" {
 		if explicitAdminEP == "" && cloudzt.InClusterMode() {
 			zapEP = cloudzt.DefaultS3Endpoint
@@ -94,8 +93,8 @@ func New() Admin {
 		publicEndpoint: hostOnly(publicHost()),
 		ak:             env.Or("S3_ADMIN_ACCESS_KEY", ""),
 		sk:             env.Or("S3_ADMIN_SECRET_KEY", ""),
-		secure:         boolEnv("S3_SECURE", false),
-		publicSecure:   boolEnv("S3_PUBLIC_SECURE", true),
+		secure:         env.Bool("S3_SECURE", false),
+		publicSecure:   env.Bool("S3_PUBLIC_SECURE", true),
 		region:         env.Or("S3_REGION", "us-east-1"),
 	}
 }
@@ -212,15 +211,6 @@ func hostOnly(s string) string {
 	s = strings.TrimPrefix(s, "https://")
 	s = strings.TrimPrefix(s, "http://")
 	return strings.TrimRight(s, "/")
-}
-
-func boolEnv(key string, def bool) bool {
-	if v := env.Or(key, ""); v != "" {
-		if b, err := strconv.ParseBool(v); err == nil {
-			return b
-		}
-	}
-	return def
 }
 
 // Delegate is what a process that writes into the store ITSELF needs: the address,

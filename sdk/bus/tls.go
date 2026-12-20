@@ -7,9 +7,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
+	"hanzo.ai/cloud/sdk/env"
 	zaptransport "zap-proto.io/go/transport"
 )
 
@@ -62,7 +62,7 @@ func URLRequiresTLS(rawURL string) bool {
 // fails closed. Plaintext nats:// URLs return (nil, nil) when
 // HANZO_ZAP_REQUIRE_PQ is not true.
 func TLSConfig(rawURL string) (*tls.Config, error) {
-	requirePQ := parseBoolEnv(envZAPRequirePQ)
+	requirePQ := env.Bool(envZAPRequirePQ, false)
 	if !URLRequiresTLS(rawURL) && !requirePQ {
 		return nil, nil
 	}
@@ -138,13 +138,4 @@ func resolveTLSEnvPaths() (certFile, keyFile, caFile string, err error) {
 			envZAPTLSCert, certFile != "", envZAPTLSKey, keyFile != "")
 	}
 	return certFile, keyFile, caFile, nil
-}
-
-func parseBoolEnv(key string) bool {
-	v := strings.TrimSpace(os.Getenv(key))
-	if v == "" {
-		return false
-	}
-	b, err := strconv.ParseBool(v)
-	return err == nil && b
 }

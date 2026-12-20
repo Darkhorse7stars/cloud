@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -50,13 +49,13 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		return fmt.Errorf("ingress.Use:  open store: %w", err)
 	}
 
-	edgeEnabled := boolEnv("CLOUD_INGRESS_EDGE_ENABLED")
+	edgeEnabled := env.Bool("CLOUD_INGRESS_EDGE_ENABLED", false)
 	ecfg := edgeConfig{
 		httpAddr:  env.Or("CLOUD_INGRESS_HTTP_ADDR", ":80"),
 		httpsAddr: env.Or("CLOUD_INGRESS_HTTPS_ADDR", ":443"),
 		cacheName: acmeTable + " (the ingress store)",
 		email:     env.Or("CLOUD_INGRESS_ACME_EMAIL", ""),
-		staging:   boolEnv("CLOUD_INGRESS_ACME_STAGING"),
+		staging:   env.Bool("CLOUD_INGRESS_ACME_STAGING", false),
 	}
 	role := "app"
 	if edgeEnabled {
@@ -713,11 +712,6 @@ func genID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
-}
-
-func boolEnv(key string) bool {
-	v := strings.ToLower(env.Or(key, ""))
-	return v == "true" || v == "1"
 }
 
 func sortedKeys(m map[string]struct{}) []string { return slices.Sorted(maps.Keys(m)) }

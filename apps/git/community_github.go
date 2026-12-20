@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/internal/gitcred"
+	"hanzo.ai/cloud/sdk/egress"
 	"hanzo.ai/cloud/sdk/env"
 )
 
@@ -149,7 +150,7 @@ func call(ctx context.Context, method, endpoint string, body any) (int, error) {
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+	resp, err := egress.Client(20 * time.Second).Do(req)
 	if err != nil {
 		return 0, err
 	}

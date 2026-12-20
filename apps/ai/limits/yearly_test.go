@@ -38,7 +38,7 @@ func yearly(w *world, yearCents int64) {
 func moveTo(w *world, t time.Time) {
 	w.now = t
 	w.l.mu.Lock()
-	clear(w.l.plans)
+	w.l.plans.Clear()
 	w.l.mu.Unlock()
 }
 

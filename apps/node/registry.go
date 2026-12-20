@@ -65,6 +65,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+
+	"hanzo.ai/cloud/sdk/egress"
 	"net/url"
 	"strings"
 	"sync"
@@ -877,15 +879,12 @@ func NewHTTPHop(resolve func(replica string) (addr string, ok bool), token strin
 	return &httpHop{
 		resolve: resolve,
 		token:   token,
-		client: &http.Client{
-			Transport: &http.Transport{
-				// No Proxy: pod-to-pod traffic must never be routed through an
-				// egress proxy that HTTP_PROXY happens to name.
-				Proxy:               nil,
-				MaxIdleConnsPerHost: 32,
-				IdleConnTimeout:     90 * time.Second,
-			},
-		},
+		client: egress.ClientWithTransport(-1, func(tr *http.Transport) {
+			// No Proxy: pod-to-pod traffic must never be routed through an
+			// egress proxy that HTTP_PROXY happens to name.
+			tr.Proxy = nil
+			tr.MaxIdleConnsPerHost = 32
+		}),
 	}
 }
 

@@ -15,8 +15,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
+
+	"hanzo.ai/ttl"
 
 	"zap-proto.io/zip"
 )
@@ -39,18 +40,15 @@ type cachedSVG struct {
 }
 
 type rewardBadgeCache struct {
-	mu      sync.Mutex
-	entries map[string]cachedSVG
+	entries *ttl.Cache[string, cachedSVG]
 }
 
 func newRewardBadgeCache() *rewardBadgeCache {
-	return &rewardBadgeCache{entries: make(map[string]cachedSVG)}
+	return &rewardBadgeCache{entries: ttl.New[string, cachedSVG](rewardBadgeCacheMax, 0)}
 }
 
 func (bc *rewardBadgeCache) get(key string, now time.Time) (cachedSVG, bool) {
-	bc.mu.Lock()
-	defer bc.mu.Unlock()
-	e, ok := bc.entries[key]
+	e, ok := bc.entries.Get(key)
 	if !ok || now.Sub(e.at) >= rewardBadgeTTL {
 		return cachedSVG{}, false
 	}
@@ -58,34 +56,11 @@ func (bc *rewardBadgeCache) get(key string, now time.Time) (cachedSVG, bool) {
 }
 
 func (bc *rewardBadgeCache) set(key string, svg []byte, etag string, now time.Time) {
-	bc.mu.Lock()
-	defer bc.mu.Unlock()
-	if _, exists := bc.entries[key]; !exists && len(bc.entries) >= rewardBadgeCacheMax {
-		for k, v := range bc.entries {
-			if now.Sub(v.at) >= rewardBadgeTTL {
-				delete(bc.entries, k)
-			}
-		}
-		if len(bc.entries) >= rewardBadgeCacheMax {
-			var oldestKey string
-			var oldestAt time.Time
-			for k, v := range bc.entries {
-				if oldestKey == "" || v.at.Before(oldestAt) {
-					oldestKey, oldestAt = k, v.at
-				}
-			}
-			if oldestKey != "" {
-				delete(bc.entries, oldestKey)
-			}
-		}
-	}
-	bc.entries[key] = cachedSVG{svg: svg, etag: etag, at: now}
+	bc.entries.Set(key, cachedSVG{svg: svg, etag: etag, at: now})
 }
 
 func (bc *rewardBadgeCache) reset() {
-	bc.mu.Lock()
-	bc.entries = make(map[string]cachedSVG)
-	bc.mu.Unlock()
+	bc.entries.Clear()
 }
 
 func (bc *rewardBadgeCache) middleware(c *zip.Ctx) error {

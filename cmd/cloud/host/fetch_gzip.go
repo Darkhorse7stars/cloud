@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+
+	"hanzo.ai/cloud/sdk/egress"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -47,7 +49,7 @@ func defaultHTTPTransport() *http.Transport {
 	if tr, ok := rt.(*http.Transport); ok {
 		return tr
 	}
-	return &http.Transport{Proxy: http.ProxyFromEnvironment}
+	return egress.CloneTransport()
 }
 
 type gzipFetchTransport struct {

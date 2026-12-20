@@ -858,7 +858,7 @@ func TestTheAllowanceIsTheBillingPeriods(t *testing.T) {
 		w.rows[0].CurrentPeriodStart, w.rows[0].CurrentPeriodEnd = next.Format(time.RFC3339), next.AddDate(0, 1, 0).Format(time.RFC3339)
 		w.now = next.Add(time.Hour)
 		w.l.mu.Lock()
-		clear(w.l.plans)
+		w.l.plans.Clear()
 		w.l.mu.Unlock()
 		if g, _ := w.priced("zen5-pro", ClassOurs); g == nil || g.Pays != PaysPlan {
 			t.Fatal("the next period paid nothing")
@@ -966,7 +966,7 @@ func TestACappedModelTakesOnlyItsShareOfThePlan(t *testing.T) {
 		w.now = periodStart.AddDate(0, 1, 1)
 		w.rows[0].CurrentPeriodStart = periodStart.AddDate(0, 1, 0).Format(time.RFC3339)
 		w.rows[0].CurrentPeriodEnd = periodStart.AddDate(0, 2, 0).Format(time.RFC3339)
-		w.l.plans = map[string]cachedPlan{}
+		w.l.plans.Clear()
 		if g, hit := w.priced(opus, ClassPremium); hit != nil || g == nil || g.Pays != PaysPlan {
 			t.Fatalf("opus in the next period: grant %+v hit %+v", g, hit)
 		}

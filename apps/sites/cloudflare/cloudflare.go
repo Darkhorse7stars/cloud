@@ -134,19 +134,10 @@ func WithEndpoint(token, zoneID, apiBase string, client *http.Client, log luxlog
 		api:     strings.TrimRight(strings.TrimSpace(apiBase), "/"),
 		client:  client,
 		log:     log.New("component", "cf-purge"),
-		window:  envDuration("CLOUD_EDGE_PURGE_WINDOW", 10*time.Second),
+		window:  env.Duration("CLOUD_EDGE_PURGE_WINDOW", 10*time.Second),
 		ceiling: env.Int("CLOUD_EDGE_PURGE_PER_MINUTE", 120),
 		pending: make(map[string]*purgeState),
 	}
-}
-
-func envDuration(key string, def time.Duration) time.Duration {
-	if v := env.Or(key, ""); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			return d
-		}
-	}
-	return def
 }
 
 // Stop cancels every scheduled trailing purge and makes further scheduling a

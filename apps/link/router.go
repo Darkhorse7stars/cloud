@@ -47,6 +47,8 @@ import (
 	"sync"
 	"time"
 
+	"hanzo.ai/ttl"
+
 	luxlog "lux.network/log"
 )
 
@@ -394,14 +396,14 @@ func rotate(cs []RouteCandidate, n int) []RouteCandidate {
 // error so the router does not immediately re-hammer an account it just saw 429. It
 // is process-local and best-effort: it never persists, and an absent entry always
 // means "available". Bounded by opportunistic pruning of expired entries.
+// health tracks short-lived account cooldowns in a bounded O(1) LRU cache.
 type health struct {
-	mu       sync.Mutex
 	cooldown time.Duration
-	until    map[string]time.Time
+	until    *ttl.Cache[string, time.Time]
 }
 
 func newHealth(cooldown time.Duration) *health {
-	return &health{cooldown: cooldown, until: make(map[string]time.Time)}
+	return &health{cooldown: cooldown, until: ttl.New[string, time.Time](4096, 0)}
 }
 
 func healthKey(org, subject string, a Account) string {
@@ -410,35 +412,21 @@ func healthKey(org, subject string, a Account) string {
 
 // trip cools an account down for the configured window from now.
 func (h *health) trip(org, subject string, a Account, now time.Time) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.until[healthKey(org, subject, a)] = now.Add(h.cooldown)
-	h.pruneLocked(now)
+	h.until.Set(healthKey(org, subject, a), now.Add(h.cooldown))
 }
 
 // down reports whether an account is currently cooled down.
 func (h *health) down(org, subject string, a Account, now time.Time) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	until, ok := h.until[healthKey(org, subject, a)]
+	key := healthKey(org, subject, a)
+	until, ok := h.until.Get(key)
 	if !ok {
 		return false
 	}
 	if !now.Before(until) {
-		delete(h.until, healthKey(org, subject, a))
+		h.until.Delete(key)
 		return false
 	}
 	return true
-}
-
-// pruneLocked drops expired entries so the map cannot grow unbounded. Cheap: the map
-// only ever holds accounts seen 429 within one cooldown window.
-func (h *health) pruneLocked(now time.Time) {
-	for k, until := range h.until {
-		if !now.Before(until) {
-			delete(h.until, k)
-		}
-	}
 }
 
 // ── round-robin offset ────────────────────────────────────────────────────────────

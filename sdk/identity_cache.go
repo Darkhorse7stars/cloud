@@ -2,8 +2,9 @@ package cloud
 
 import (
 	"crypto/sha256"
-	"sync"
 	"time"
+
+	"hanzo.ai/ttl"
 )
 
 // identity_cache.go — parse an IAM access token ONCE, then never again while it
@@ -33,8 +34,7 @@ import (
 // The key is a SHA-256 of the token rather than the token itself: fixed size, and
 // a credential never sits in a map key where a dump or a stray log could surface it.
 type identityCache struct {
-	mu      sync.RWMutex
-	entries map[[32]byte]identityEntry
+	entries *ttl.Cache[[32]byte, identityEntry]
 }
 
 type identityEntry struct {
@@ -42,23 +42,19 @@ type identityEntry struct {
 	expiry time.Time
 }
 
-// maxIdentityCacheEntries bounds the map so a flood of distinct tokens cannot grow
-// it without limit. On overflow the cache is swept of expired entries first, and
-// only cleared wholesale if that frees nothing — a clear costs re-verification,
-// never admission.
+// maxIdentityCacheEntries bounds the cache via O(1) LRU eviction so a flood of
+// distinct tokens cannot grow it without limit.
 const maxIdentityCacheEntries = 8192
 
 func newIdentityCache() *identityCache {
-	return &identityCache{entries: make(map[[32]byte]identityEntry)}
+	return &identityCache{entries: ttl.New[[32]byte, identityEntry](maxIdentityCacheEntries, 0)}
 }
 
 // get returns the cached claims for token when they were verified and have not
 // expired. A miss returns nil, and the caller verifies for real.
 func (c *identityCache) get(token string, now time.Time) *idClaims {
 	k := sha256.Sum256([]byte(token))
-	c.mu.RLock()
-	e, ok := c.entries[k]
-	c.mu.RUnlock()
+	e, ok := c.entries.Get(k)
 	if !ok || !now.Before(e.expiry) {
 		return nil
 	}
@@ -73,27 +69,10 @@ func (c *identityCache) put(token string, claims *idClaims) {
 		return
 	}
 	exp := claims.ExpiresAt.Time
-	if !time.Now().Before(exp) {
+	rem := time.Until(exp)
+	if rem <= 0 {
 		return
 	}
 	k := sha256.Sum256([]byte(token))
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.entries) >= maxIdentityCacheEntries {
-		c.sweepLocked(time.Now())
-		if len(c.entries) >= maxIdentityCacheEntries {
-			c.entries = make(map[[32]byte]identityEntry)
-		}
-	}
-	c.entries[k] = identityEntry{claims: claims, expiry: exp}
-}
-
-// sweepLocked drops every entry whose token has expired. Callers hold c.mu.
-func (c *identityCache) sweepLocked(now time.Time) {
-	for k, e := range c.entries {
-		if !now.Before(e.expiry) {
-			delete(c.entries, k)
-		}
-	}
+	c.entries.SetWithTTL(k, identityEntry{claims: claims, expiry: exp}, rem)
 }

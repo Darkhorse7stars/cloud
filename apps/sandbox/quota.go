@@ -32,6 +32,7 @@ import (
 	commercepeer "hanzo.ai/cloud/client/commerce"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/principal"
+	"hanzo.ai/ttl"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
@@ -51,11 +52,18 @@ const quotaTTL = 15 * time.Second
 // quotaKept is how many accounts' answers are kept before the stale ones go.
 const quotaKept = 10_000
 
-// quotas is the last answer commerce gave for each account. The zero value is
-// ready to use.
+// quotas is the last answer commerce gave for each account, bounded by an O(1) LRU.
+// The zero value is ready to use.
 type quotas struct {
-	mu sync.Mutex
-	m  map[string]quotaAt
+	once  sync.Once
+	cache *ttl.Cache[string, quotaAt]
+}
+
+func (q *quotas) store() *ttl.Cache[string, quotaAt] {
+	q.once.Do(func() {
+		q.cache = ttl.New[string, quotaAt](quotaKept, 0)
+	})
+	return q.cache
 }
 
 // quotaAt is one answer and when it was given.
@@ -88,9 +96,7 @@ var askQuota = func(ctx context.Context, org, acct string) (int64, error) {
 func (q *quotas) of(ctx context.Context, log luxlog.Logger, org, acct string) int64 {
 	key := org + "\x00" + acct
 	now := time.Now()
-	q.mu.Lock()
-	last, ok := q.m[key]
-	q.mu.Unlock()
+	last, ok := q.store().Get(key)
 	if ok && now.Sub(last.at) < quotaTTL {
 		return last.n
 	}
@@ -106,19 +112,7 @@ func (q *quotas) of(ctx context.Context, log luxlog.Logger, org, acct string) in
 		}
 		return last.n
 	}
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.m == nil {
-		q.m = map[string]quotaAt{}
-	}
-	if len(q.m) >= quotaKept {
-		for k, v := range q.m {
-			if now.Sub(v.at) >= quotaTTL {
-				delete(q.m, k)
-			}
-		}
-	}
-	q.m[key] = quotaAt{n: n, at: now}
+	q.store().Set(key, quotaAt{n: n, at: now})
 	return n
 }
 

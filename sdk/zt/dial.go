@@ -29,6 +29,7 @@ import (
 	sdkzt "github.com/hanzozt/sdk-golang/zt"
 	"golang.org/x/oauth2"
 
+	"hanzo.ai/cloud/sdk/egress"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/iam"
 )
@@ -420,21 +421,26 @@ func DialAddr(ctx context.Context, _ string, addr string) (net.Conn, error) {
 // hosts through the shared hanzozt fabric (and registers the "zt" scheme so
 // zt://<service>/... URLs dial over the fabric too), while all non-ZT hosts
 // continue dialing through base.
+// HTTPClient returns a timed-out *http.Client using the ZT-aware transport.
+func HTTPClient(timeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = egress.DefaultTimeout
+	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: HTTPTransport(nil),
+	}
+}
+
+// HTTPTransport returns an *http.Transport cloned from base (or egress.CloneTransport)
+// whose DialContext routes *.zt and zt://<service> over the OpenZiti fabric while
+// all non-ZT hosts continue dialing through base.
 func HTTPTransport(base *http.Transport) *http.Transport {
 	var tr *http.Transport
 	if base != nil {
 		tr = base.Clone()
-	} else if def, ok := http.DefaultTransport.(*http.Transport); ok && def != nil {
-		tr = def.Clone()
 	} else {
-		tr = &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			ForceAttemptHTTP2:     true,
-			MaxIdleConns:          100,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ExpectContinueTimeout: 1 * time.Second,
-		}
+		tr = egress.CloneTransport()
 	}
 	fallback := tr.DialContext
 	if fallback == nil {

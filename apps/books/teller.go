@@ -34,6 +34,7 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/cloud/sdk/egress"
 	"hanzo.ai/cloud/sdk/secret"
 )
 
@@ -250,15 +251,12 @@ func buildTellerClient(certPEM, keyPEM []byte) (doer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("teller: load client cert: %w", err)
 	}
-	return &http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				Certificates: []tls.Certificate{cert},
-				MinVersion:   tls.VersionTLS12,
-			},
-		},
-	}, nil
+	return egress.ClientWithTransport(30*time.Second, func(tr *http.Transport) {
+		tr.TLSClientConfig = &tls.Config{
+			Certificates: []tls.Certificate{cert},
+			MinVersion:   tls.VersionTLS12,
+		}
+	}), nil
 }
 
 // exchange is the link-flow's server side: it persists a Teller enrollment's access_token to

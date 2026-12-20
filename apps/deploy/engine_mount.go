@@ -13,7 +13,6 @@ package deploy
 import (
 	"context"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -38,17 +37,8 @@ func enginePrune() bool   { return env.Or("DEPLOY_ENGINE_PRUNE", "") == "true" }
 func pruneFuse() PruneFuse {
 	return PruneFuse{
 		MaxDeletions: env.Int("DEPLOY_ENGINE_PRUNE_MAX", 10),
-		MaxRatio:     envFloat("DEPLOY_ENGINE_PRUNE_MAX_RATIO", 0.20),
+		MaxRatio:     env.Float("DEPLOY_ENGINE_PRUNE_MAX_RATIO", 0.20),
 	}
-}
-
-func envFloat(k string, d float64) float64 {
-	if v := env.Or(k, ""); v != "" {
-		if f, err := strconv.ParseFloat(v, 64); err == nil {
-			return f
-		}
-	}
-	return d
 }
 func engineRepo() string {
 	return env.Or("DEPLOY_ENGINE_REPO", "https://github.com/hanzoai/universe")

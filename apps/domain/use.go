@@ -110,47 +110,17 @@ type ops struct{ s *cloud.Service[state] }
 // ── config ───────────────────────────────────────────────────────────────────────
 
 func configFromEnv() Config {
+	ns := env.List("HANZO_NAMESERVERS")
+	if len(ns) == 0 {
+		ns = []string{"ns1.hanzo.ai", "ns2.hanzo.ai"}
+	}
 	return Config{
 		Markup: Markup{
-			Multiplier:     floatEnv("DOMAIN_MARKUP", 1.15),
-			MinMarginCents: intEnv("DOMAIN_MIN_MARGIN_CENTS", 300),
+			Multiplier:     env.Float("DOMAIN_MARKUP", 1.15),
+			MinMarginCents: env.Int64("DOMAIN_MIN_MARGIN_CENTS", 300),
 		},
-		Nameservers: nsEnv("HANZO_NAMESERVERS", []string{"ns1.hanzo.ai", "ns2.hanzo.ai"}),
+		Nameservers: ns,
 	}
-}
-
-func floatEnv(key string, def float64) float64 {
-	if v := env.Or(key, ""); v != "" {
-		if f, err := strconv.ParseFloat(v, 64); err == nil {
-			return f
-		}
-	}
-	return def
-}
-
-func intEnv(key string, def int64) int64 {
-	if v := env.Or(key, ""); v != "" {
-		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
-			return n
-		}
-	}
-	return def
-}
-
-func nsEnv(key string, def []string) []string {
-	if v := env.Or(key, ""); v != "" {
-		parts := strings.Split(v, ",")
-		out := make([]string, 0, len(parts))
-		for _, p := range parts {
-			if p = strings.TrimSpace(p); p != "" {
-				out = append(out, p)
-			}
-		}
-		if len(out) > 0 {
-			return out
-		}
-	}
-	return def
 }
 
 // ── billing adapter (Meter → Biller) ──────────────────────────────────────

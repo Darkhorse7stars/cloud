@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"hanzo.ai/cloud/sdk/egress"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/principal"
 	"zap-proto.io/zip"
@@ -32,15 +33,13 @@ func basePublicHostEnabled() bool {
 // (which SanitizeIdentity strips from every external request).
 func planeBaseHost() func(org string, c *zip.Ctx) error {
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
-	client := &http.Client{
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return dialer.DialContext(ctx, "unix", zip.SocketPath("base"))
-			},
-			ResponseHeaderTimeout: 30 * time.Second,
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	client := egress.ClientWithTransport(-1, func(tr *http.Transport) {
+		tr.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "unix", zip.SocketPath("base"))
+		}
+		tr.ResponseHeaderTimeout = 30 * time.Second
+	})
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return func(org string, c *zip.Ctx) error {
 		if org == "" || principal.OrgHasUnsafeRune(org) {
 			return zip.ErrNotFound("site base not found")

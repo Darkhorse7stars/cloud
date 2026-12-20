@@ -20,6 +20,7 @@ import (
 	projectpeer "hanzo.ai/cloud/client/project"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/principal"
+	"hanzo.ai/ttl"
 	"zap-proto.io/zip"
 )
 
@@ -56,15 +57,10 @@ type ghAppState struct {
 	mu        sync.Mutex
 	tr        *ghinstallation.AppsTransport
 	loadedFor string // fingerprint of (appID, key length, base) — rebuild on change
-	tokens    map[int64]cachedInstallToken
+	tokens    *ttl.Cache[int64, string]
 }
 
-type cachedInstallToken struct {
-	token string
-	exp   time.Time
-}
-
-var ghApp = &ghAppState{tokens: map[int64]cachedInstallToken{}}
+var ghApp = &ghAppState{tokens: ttl.New[int64, string](4096, 40*time.Minute)}
 
 // transport returns the App JWT transport, (re)building it from the current ENV.
 // Fails closed when the App is not configured. The build fingerprint includes the
@@ -92,34 +88,26 @@ func (g *ghAppState) transport() (*ghinstallation.AppsTransport, error) {
 	}
 	tr.BaseURL = base
 	g.tr, g.loadedFor = tr, fp
-	g.tokens = map[int64]cachedInstallToken{} // creds/base changed → drop stale tokens
+	g.tokens.Clear() // creds/base changed → drop stale tokens
 	return tr, nil
 }
 
 // installationToken mints (or returns a cached) installation access token for id.
-// Cached until 10m before expiry so a burst of operations reuses one token.
+// Cached for 40m (20m safety margin on GitHub's 1h TTL) with singleflight coalescing.
 func (g *ghAppState) installationToken(ctx context.Context, id int64) (string, error) {
-	g.mu.Lock()
-	if c, ok := g.tokens[id]; ok && time.Until(c.exp) > 10*time.Minute {
-		t := c.token
-		g.mu.Unlock()
-		return t, nil
-	}
-	g.mu.Unlock()
-	tr, err := g.transport()
-	if err != nil {
-		return "", err
-	}
-	itr := ghinstallation.NewFromAppsTransport(tr, id)
-	itr.BaseURL = strings.TrimRight(githubAPIBase, "/")
-	tok, err := itr.Token(ctx)
-	if err != nil {
-		return "", fmt.Errorf("mint installation token: %w", err)
-	}
-	g.mu.Lock()
-	g.tokens[id] = cachedInstallToken{token: tok, exp: time.Now().Add(50 * time.Minute)} // TTL=1h
-	g.mu.Unlock()
-	return tok, nil
+	return g.tokens.GetOrDo(ctx, id, func(ctx context.Context) (string, error) {
+		tr, err := g.transport()
+		if err != nil {
+			return "", err
+		}
+		itr := ghinstallation.NewFromAppsTransport(tr, id)
+		itr.BaseURL = strings.TrimRight(githubAPIBase, "/")
+		tok, err := itr.Token(ctx)
+		if err != nil {
+			return "", fmt.Errorf("mint installation token: %w", err)
+		}
+		return tok, nil
+	})
 }
 
 // InstallationToken mints a fresh short-lived GitHub App installation token for
@@ -301,7 +289,9 @@ func githubUninstall(ctx context.Context, conn Connection) error {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	_ = resp.Body.Close()
 	ghApp.mu.Lock()
-	delete(ghApp.tokens, id)
+	if ghApp.tokens != nil {
+		ghApp.tokens.Delete(id)
+	}
 	ghApp.mu.Unlock()
 	if resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusNotFound {
 		return fmt.Errorf("github http %d: %s", resp.StatusCode, truncateBody(body))

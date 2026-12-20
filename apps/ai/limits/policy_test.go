@@ -219,7 +219,7 @@ func TestAFlagOutageKeepsANamedPlansFigures(t *testing.T) {
 
 		for how, flag := range map[string]Flag{"a flag plane that cannot answer": down, "a flag plane answering unset": policy(nil)} {
 			l.flag = flag
-			l.plans = map[string]cachedPlan{}
+			l.plans.Clear()
 			want(t, l, how)
 			if g, hit, err := l.Admit(context.Background(), Ask{Subject: "acme", Org: "acme", Model: premium, Class: ClassPremium, Priced: true, Spend: true}); err != nil || hit != nil || g == nil || g.Pays != PaysPlan {
 				t.Fatalf("%s: grant %+v hit %+v err %v, want the plan paying", how, g, hit, err)

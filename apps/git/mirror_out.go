@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"hanzo.ai/cloud/sdk/egress"
 	"hanzo.ai/cloud/sdk/env"
 
 	"hanzo.ai/cloud/client"
@@ -527,7 +528,7 @@ func revokeGrant(ctx context.Context, tok string) {
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	if resp, err := (&http.Client{Timeout: grantCall}).Do(req); err == nil {
+	if resp, err := egress.Client(grantCall).Do(req); err == nil {
 		_ = resp.Body.Close()
 	}
 }

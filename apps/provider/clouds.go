@@ -338,15 +338,6 @@ func cloudOrigin(envKey, def string) string {
 	return def
 }
 
-func cloudFirstEnv(keys ...string) string {
-	for _, k := range keys {
-		if v := strings.TrimSpace(env.Or(k, "")); v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
 func cloudInputToken(in VerifyInput, fieldNames ...string) string {
 	if tok := strings.TrimSpace(in.Token); tok != "" {
 		return tok
@@ -481,8 +472,8 @@ func gcpUserinfoURL() string {
 
 func gcpCreds() OAuthConfig {
 	return OAuthConfig{
-		ClientID:     cloudFirstEnv(gcpOAuthClientIDEnv, googleClientIDEnv),
-		ClientSecret: cloudFirstEnv(gcpOAuthClientSecretEnv, googleClientSecretEnv),
+		ClientID:     env.First(gcpOAuthClientIDEnv, googleClientIDEnv),
+		ClientSecret: env.First(gcpOAuthClientSecretEnv, googleClientSecretEnv),
 	}
 }
 
@@ -698,8 +689,8 @@ func azureARMBase() string { return cloudOrigin("AZURE_ARM_BASE", "https://manag
 
 func azureCreds() OAuthConfig {
 	return OAuthConfig{
-		ClientID:     cloudFirstEnv(azureOAuthClientIDEnv, microsoftOAuthClientIDEnv),
-		ClientSecret: cloudFirstEnv(azureOAuthClientSecretEnv, microsoftOAuthSecretEnv),
+		ClientID:     env.First(azureOAuthClientIDEnv, microsoftOAuthClientIDEnv),
+		ClientSecret: env.First(azureOAuthClientSecretEnv, microsoftOAuthSecretEnv),
 	}
 }
 

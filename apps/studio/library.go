@@ -23,6 +23,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+
+	"hanzo.ai/cloud/sdk/egress"
 	"strings"
 	"time"
 )
@@ -177,7 +179,7 @@ func putTo(ctx context.Context, up upload, data []byte) error {
 		req.Header.Set(k, v)
 	}
 	req.ContentLength = int64(len(data))
-	resp, err := (&http.Client{Timeout: 10 * time.Minute}).Do(req)
+	resp, err := egress.Client(10 * time.Minute).Do(req)
 	if err != nil {
 		return fmt.Errorf("upload the file: %w", err)
 	}
@@ -207,7 +209,7 @@ func (s *state) read(ctx context.Context, it Item) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Do(req)
+	resp, err := egress.Client(5 * time.Minute).Do(req)
 	if err != nil {
 		return nil, err
 	}

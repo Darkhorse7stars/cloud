@@ -40,6 +40,7 @@ import (
 	"hanzo.ai/cloud/sdk/network"
 	"hanzo.ai/cloud/sdk/plane"
 	"hanzo.ai/cloud/sdk/principal"
+	"hanzo.ai/ttl"
 )
 
 // nanosPerCent converts cents to the store's nano-dollars.
@@ -351,7 +352,7 @@ type Limiter struct {
 	holderOf func(ctx context.Context, person, org string) account.Account
 
 	mu    sync.Mutex
-	plans map[string]cachedPlan
+	plans *ttl.Cache[string, cachedPlan]
 	ways  cachedWays
 	known map[string]string // each usage policy switch's last value the flag plane gave (value)
 	rates map[string]int    // each organization's own requests a minute per person (rate.go)
@@ -423,7 +424,7 @@ func Open(dir string, rung Rung, subs Subs, catalog Catalog, funds Funds, flag F
 		_ = store.Close()
 		return nil, err
 	}
-	l := &Limiter{store: store, now: time.Now, rung: rung, subs: subs, catalog: catalog, funds: funds, plans: map[string]cachedPlan{},
+	l := &Limiter{store: store, now: time.Now, rung: rung, subs: subs, catalog: catalog, funds: funds, plans: ttl.New[string, cachedPlan](10_000, 0),
 		credit: credit, flag: flag, holderOf: cloud.Holder, known: known, rates: rates, minute: cloud.NewWindow("rpm", 0, 0)}
 	l.policy = l.rules
 	return l, nil
@@ -536,12 +537,9 @@ var perSeat = map[string]bool{"team": true, "team-premium": true}
 func (l *Limiter) planOf(ctx context.Context, subject, org string) (plan, error) {
 	key := org + "\x00" + subject
 	now := l.now()
-	l.mu.Lock()
-	if c, ok := l.plans[key]; ok && now.Sub(c.at) < planTTL && (c.p.end.IsZero() || now.Before(c.p.end)) {
-		l.mu.Unlock()
+	if c, ok := l.plans.Get(key); ok && now.Sub(c.at) < planTTL && (c.p.end.IsZero() || now.Before(c.p.end)) {
 		return c.p, nil
 	}
-	l.mu.Unlock()
 
 	served, rowID, err := l.rung(ctx, subject, org)
 	if err != nil {
@@ -591,9 +589,7 @@ func (l *Limiter) planOf(ctx context.Context, subject, org string) (plan, error)
 			break
 		}
 	}
-	l.mu.Lock()
-	l.plans[key] = cachedPlan{p: p, at: now}
-	l.mu.Unlock()
+	l.plans.Set(key, cachedPlan{p: p, at: now})
 	return p, nil
 }
 

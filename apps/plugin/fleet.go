@@ -14,6 +14,7 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/cloud/sdk/coord"
+	"hanzo.ai/cloud/sdk/egress"
 	"hanzo.ai/cloud/sdk/geo"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/ha"
@@ -119,7 +120,12 @@ func (o *ops) ask(ctx context.Context, c *zip.Ctx, m ha.Member, method, path str
 	if creds.Cookie != "" {
 		req.Header.Set("Cookie", creds.Cookie)
 	}
-	resp, err := (&http.Client{Transport: &http.Transport{TLSClientConfig: tlsCfg, Proxy: nil}}).Do(req)
+	client := egress.ClientWithTransport(30*time.Second, func(tr *http.Transport) {
+		tr.TLSClientConfig = tlsCfg
+		tr.Proxy = nil
+	})
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}

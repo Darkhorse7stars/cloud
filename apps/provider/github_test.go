@@ -41,7 +41,9 @@ func resetGithubApp() {
 	ghApp.mu.Lock()
 	ghApp.tr = nil
 	ghApp.loadedFor = ""
-	ghApp.tokens = map[int64]cachedInstallToken{}
+	if ghApp.tokens != nil {
+		ghApp.tokens.Clear()
+	}
 	ghApp.mu.Unlock()
 	resetGrantCache() // the per-installation grant-set cache is App state too
 }

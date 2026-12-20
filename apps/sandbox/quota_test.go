@@ -188,9 +188,7 @@ func TestTheQuotaFailsOpenToTheLastAnswerOrTheDefault(t *testing.T) {
 		}
 
 		*down = errors.New("commerce unreachable")
-		s.State.quotas.mu.Lock()
-		s.State.quotas.m["acme\x00acme"] = quotaAt{n: 5, at: time.Now().Add(-time.Hour)}
-		s.State.quotas.mu.Unlock()
+		s.State.quotas.store().Set("acme\x00acme", quotaAt{n: 5, at: time.Now().Add(-time.Hour)})
 		if q := s.State.quotas.of(ctx, s.Log, "acme", "acme"); q != 5 {
 			t.Fatalf("commerce down with a last answer: %d, want the last answer 5", q)
 		}
