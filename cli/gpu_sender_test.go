@@ -49,7 +49,7 @@ func cloudWith(t *testing.T, job *claimedActivity, rep *reports) *httptest.Serve
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			served := false
-			if body.TaskQueue == "gpu:spark" {
+			if body.TaskQueue == testQueue {
 				once.Do(func() { served = true })
 			}
 			if served {

@@ -63,7 +63,7 @@ const (
 	fleetNS       = "fleet"
 	defaultJobsNS = "gpu-jobs"
 	// gpuQueuePrefix names a per-GPU lane WITHIN the gpu-jobs namespace: a job whose
-	// taskQueue is "gpu:<identity>" is claimed ONLY by that node; the shared
+	// taskQueue is "gpu:<device id>" is claimed ONLY by that node; the shared
 	// "gpu-jobs" value stays the any-GPU broadcast. ONE convention (shared with the
 	// studio dispatcher + clients/visor), so targeting is the taskQueue VALUE — not a
 	// second store, a new namespace, or a new endpoint.
@@ -129,18 +129,22 @@ const (
 // ---------------------------------------------------------------------------
 
 type worker struct {
-	env         *Env
-	http        *http.Client
-	baseURL     string
-	identity    string // sanitized node id == fleet activityId == runId
-	hostname    string
-	rawHostname string // OS hostname prior to --name / HANZO_NODE_ID override (for -wsl alias queues)
-	jobsNS      string
-	gpus        []gpuInfo
-	arch        string // CPU arch (`uname -m`), detected once at newWorker
-	cpuModel    string // CPU model name (/proc/cpuinfo | sysctl), detected once at newWorker
-	memory      int64  // total system RAM in bytes, detected once at newWorker
-	handlers    map[string]jobHandler
+	env      *Env
+	http     *http.Client
+	baseURL  string
+	identity string // sanitized node id == fleet activityId == runId
+	hostname string
+	// device is the id the device registry issued this machine, which is the only
+	// thing a queue names it by (see learnDevice). Empty while no device of the
+	// token's owner answers to this machine's name: the worker then serves the shared
+	// lane and nothing addressed to a machine.
+	device   string
+	jobsNS   string
+	gpus     []gpuInfo
+	arch     string // CPU arch (`uname -m`), detected once at newWorker
+	cpuModel string // CPU model name (/proc/cpuinfo | sysctl), detected once at newWorker
+	memory   int64  // total system RAM in bytes, detected once at newWorker
+	handlers map[string]jobHandler
 
 	// studioUploadURL is the org studio base that receives finished render outputs
 	// (POST /upload/output). Falls back to defaultStudioUploadURL; a job cannot override it.
@@ -330,25 +334,27 @@ func (w *worker) foreign(ctx context.Context, act claimedActivity) string {
 }
 
 // reject returns a non-empty reason when this machine's policy forbids running the
-// claimed job, or "" to allow it. It reads org/project/model from the job input
-// (best-effort: an absent field skips its gate). Enforcement point is the claim loop,
-// so a declined job is failed back for an eligible worker to take.
-func (p *SharePolicy) reject(jobType string, input json.RawMessage) string {
+// claimed job, or "" to allow it. org is the org cloud's gate says the job was claimed
+// in (Vouched.Org), which is the one fact of it the sender did not write: the org the
+// input names is the sender's to choose, so it is never read. A machine with an org
+// allow-list runs no job whose org the gate did not vouch for. The project and model are
+// read from the job input (best-effort: an absent field skips its gate). Enforcement point
+// is the claim loop, so a declined job is failed back for an eligible worker to take.
+func (p *SharePolicy) reject(jobType, org string, input json.RawMessage) string {
 	if p == nil {
 		return ""
 	}
 	if len(p.AllowedJobTypes) > 0 && !slices.Contains(p.AllowedJobTypes, jobType) {
 		return fmt.Sprintf("job type %q not allowed", jobType)
 	}
+	if len(p.AllowedOrgs) > 0 && !slices.Contains(p.AllowedOrgs, org) {
+		return fmt.Sprintf("org %q not allowed", org)
+	}
 	var meta struct {
-		Org     string `json:"org"`
 		Project string `json:"project"`
 		Model   string `json:"model"`
 	}
 	_ = json.Unmarshal(input, &meta)
-	if len(p.AllowedOrgs) > 0 && meta.Org != "" && !slices.Contains(p.AllowedOrgs, meta.Org) {
-		return fmt.Sprintf("org %q not allowed", meta.Org)
-	}
 	if len(p.AllowedProjects) > 0 && meta.Project != "" && !slices.Contains(p.AllowedProjects, meta.Project) {
 		return fmt.Sprintf("project %q not allowed", meta.Project)
 	}
@@ -381,7 +387,6 @@ func newNamedWorker(env *Env, jobsNS, nodeID string) (*worker, error) {
 		baseURL:         env.CloudURL,
 		identity:        id,
 		hostname:        host,
-		rawHostname:     rawHost,
 		jobsNS:          cmp.Or(jobsNS, defaultJobsNS),
 		gpus:            detectGPUs(),
 		arch:            detectArch(),
@@ -1403,6 +1408,9 @@ func runConnect(cmd *cobra.Command, env *Env, opts connectOpts) error {
 	w.launchesStudio = opts.studioDir != ""
 	w.refreshStudioReady(ctx)
 	w.refreshLanes(ctx)
+	if !w.learnDevice(ctx) {
+		fmt.Fprintf(cmd.ErrOrStderr(), "no device of yours answers to %q: serving the shared lane only until this machine is linked as one\n", w.identity)
+	}
 
 	if err := w.register(ctx); err != nil {
 		return fmt.Errorf("register: %w", err)
@@ -1467,6 +1475,9 @@ func runConnect(cmd *cobra.Command, env *Env, opts connectOpts) error {
 			fmt.Fprintln(out, "\nstopping (node will go offline; run `hanzo unlink` to remove it)")
 			return nil
 		case <-hb.C:
+			// The queue is the registry's id for this machine: a reinstall or a revoke
+			// changes it, so it is asked again with every beat.
+			w.learnDevice(ctx)
 			// Re-probe the engine; if its reachability or model set changed, rewrite
 			// the presence record so the fleet advertisement stays honest (e.g. the
 			// engine came up after connect, or loaded a new model).
@@ -1860,39 +1871,58 @@ func (w *worker) deferClaimedJob(ctx context.Context, out io.Writer, act claimed
 }
 
 // gpuQueue is this worker's OWN task-queue lane — the value a job names to target
-// THIS machine ("gpu:spark"). Targeted jobs land here; the shared w.jobsNS
+// THIS machine ("gpu:dev_…"). Targeted jobs land here; the shared w.jobsNS
 // ("gpu-jobs") lane stays the any-GPU broadcast. ONE namespace (w.jobsNS), two
-// queue VALUES — targeting is the string, not a second store or endpoint.
-func (w *worker) gpuQueue() string { return gpuQueuePrefix + w.identity }
+// queue VALUES — targeting is the string, not a second store or endpoint. A machine
+// is named by the id the device registry issued it and never by what it is called, so
+// the lane is empty until that id is known.
+func (w *worker) gpuQueue() string {
+	if w.device == "" {
+		return ""
+	}
+	return gpuQueuePrefix + w.device
+}
 
-// targetedQueues returns this worker's primary targeted queue ("gpu:<identity>")
-// plus any host alias queues — notably trimming a trailing "-wsl" suffix (so a
-// WSL2 guest whose hostname is "evo-wsl" also claims "gpu:evo", and vice versa).
+// targetedQueues is the queues this worker serves for work addressed to this machine:
+// its own lane, and none while its device is unknown.
 func (w *worker) targetedQueues() []string {
-	seen := map[string]bool{}
-	var qs []string
-	add := func(id string) {
-		id = sanitizeID(id)
-		if id == "" || id == "worker" && w.identity != "worker" {
-			return
-		}
-		q := gpuQueuePrefix + id
-		if !seen[q] {
-			seen[q] = true
-			qs = append(qs, q)
+	if q := w.gpuQueue(); q != "" {
+		return []string{q}
+	}
+	return nil
+}
+
+// deviceID is the shape of an id the registry issues: dev_ (or src_, for a machine
+// linked before /v1/devices) and 32 lowercase hex digits.
+var deviceID = regexp.MustCompile(`^(?:dev|src)_[0-9a-f]{32}$`)
+
+// learnDevice asks the registry which of the token owner's own devices is this machine
+// and keeps its id: the queue is named by it. The list is the caller's own and no
+// one else's, so a name another person took in the org is not in it and cannot be
+// matched here; where several of the owner's devices carry this machine's name, as a
+// reinstall leaves, the one that beat last is this one. It answers whether a device
+// is known.
+func (w *worker) learnDevice(ctx context.Context) bool {
+	var list struct {
+		Devices []struct {
+			ID    string `json:"id"`
+			Name  string `json:"name"`
+			Owned bool   `json:"owned"`
+			Fleet bool   `json:"fleet"`
+		} `json:"devices"`
+	}
+	if _, err := w.call(ctx, http.MethodGet, "/v1/devices", nil, &list); err != nil {
+		return w.device != ""
+	}
+	for _, d := range list.Devices {
+		label, _, _ := strings.Cut(strings.TrimSpace(d.Name), ".")
+		if d.Owned && deviceID.MatchString(d.ID) && sanitizeID(label) == w.identity {
+			w.device = d.ID
+			return true
 		}
 	}
-	add(w.identity)
-	for _, cand := range []string{w.identity, w.hostname, w.rawHostname} {
-		lc := strings.ToLower(strings.TrimSpace(cand))
-		if trimmed, ok := strings.CutSuffix(lc, "-wsl"); ok && trimmed != "" {
-			add(trimmed)
-		}
-	}
-	if w.rawHostname != "" && sanitizeID(w.rawHostname) != w.identity {
-		add(w.rawHostname)
-	}
-	return qs
+	w.device = ""
+	return false
 }
 
 // claimFrom claims the next job on ONE task-queue value within w.jobsNS. Returns
@@ -1910,7 +1940,7 @@ func (w *worker) claimFrom(ctx context.Context, taskQueue string) (claimedActivi
 	return act, code != http.StatusNoContent, nil
 }
 
-// claimAndRun claims the next job — this machine's OWN lane first (gpu:<identity>),
+// claimAndRun claims the next job — this machine's OWN lane first (gpu:<device id>),
 // then the shared any-GPU lane — runs its handler, and reports the terminal result.
 // Both lanes empty is a no-op. Targeted-lane-first guarantees a job pinned to THIS
 // GPU is never starved by shared work; a job is only ever claimed under an explicit
@@ -1979,7 +2009,7 @@ func (w *worker) claimAndRun(ctx context.Context, out io.Writer) error {
 
 	// Sharing policy: decline (fail back) a job this machine isn't allowed to run,
 	// so an eligible worker can take it. Enforced once, here, at claim.
-	if reason := w.policy.reject(act.Type.Name, act.Input); reason != "" {
+	if reason := w.policy.reject(act.Type.Name, act.Vouched.Org, act.Input); reason != "" {
 		_, _ = w.report(ctx, act, "fail", map[string]any{"cause": "share policy: " + reason})
 		fmt.Fprintf(out, "  → declined (share policy: %s)\n", reason)
 		return nil

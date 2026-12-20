@@ -368,7 +368,7 @@ func TestBusyClaimDeferralReleaseAndLeaseLapse(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			claims = append(claims, body.TaskQueue)
 			claimLeaseGot = body.LeaseSeconds
-			if body.TaskQueue == "gpu:spark" && nextTargetedJob != nil {
+			if body.TaskQueue == testQueue && nextTargetedJob != nil {
 				job := nextTargetedJob
 				nextTargetedJob = nil
 				_ = json.NewEncoder(rw).Encode(job)
@@ -416,7 +416,7 @@ func TestBusyClaimDeferralReleaseAndLeaseLapse(t *testing.T) {
 	if err := w.claimAndRun(context.Background(), io.Discard); err != nil {
 		t.Fatalf("busy shared skip: %v", err)
 	}
-	if !slices.Equal(claims, []string{"gpu:spark"}) || completeCalls != 0 || failCalls != 0 {
+	if !slices.Equal(claims, []string{testQueue}) || completeCalls != 0 || failCalls != 0 {
 		t.Fatalf("busy worker polled shared lane: claims=%v complete=%d fail=%d", claims, completeCalls, failCalls)
 	}
 	if claimLeaseGot != 30 {
@@ -567,7 +567,7 @@ func TestWatchEventsSSEWakeupAndReconnect(t *testing.T) {
 	}
 }
 
-func TestEvoWSLAliasQueuesAndZeroLatencySlotWakeup(t *testing.T) {
+func TestSlotWakeupIsImmediateWhenAJobFinishes(t *testing.T) {
 	t.Setenv("HANZO_NODE_ID", "evo")
 	named, err := newWorker(&Env{CloudURL: "https://api.hanzo.ai"}, "")
 	if err != nil {
@@ -577,24 +577,23 @@ func TestEvoWSLAliasQueuesAndZeroLatencySlotWakeup(t *testing.T) {
 		t.Fatalf("HANZO_NODE_ID=evo -> identity=%q hostname=%q, want evo/evo", named.identity, named.hostname)
 	}
 
-	// A worker on `evo-wsl` claims both `gpu:evo-wsl` and `gpu:evo` before shared `gpu-jobs`,
-	// and signals `wakeCh` immediately when the job finishes!
+	// A worker signals `wakeCh` immediately when its job finishes, so the next one is
+	// claimed without waiting for the poll.
 	var claims []string
-	srv := stubJobsCloud(t, &claims, map[string]*claimedActivity{"gpu:evo": echoJob("evo-job-1")})
+	srv := stubJobsCloud(t, &claims, map[string]*claimedActivity{testQueue: echoJob("evo-job-1")})
 	defer srv.Close()
 
 	w := testWorker(t, srv.URL)
 	w.identity = "evo-wsl"
 	w.hostname = "evo-wsl"
-	w.rawHostname = "evo-wsl"
 	wakeCh := make(chan struct{}, 1)
 	w.wakeCh = wakeCh
 
 	if err := w.claimAndRun(context.Background(), io.Discard); err != nil {
-		t.Fatalf("evo-wsl claimAndRun: %v", err)
+		t.Fatalf("claimAndRun: %v", err)
 	}
-	if !slices.Equal(claims, []string{"gpu:evo-wsl", "gpu:evo"}) {
-		t.Fatalf("evo-wsl claims = %v, want [gpu:evo-wsl gpu:evo]", claims)
+	if !slices.Equal(claims, []string{testQueue}) {
+		t.Fatalf("claims = %v, want [%s]: a machine is claimed under its registry id, and its name has no lane", claims, testQueue)
 	}
 	select {
 	case <-wakeCh:

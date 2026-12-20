@@ -1,7 +1,7 @@
 package cli
 
 // gpu_queue_test.go — the per-GPU claim contract: a job pinned to THIS machine's
-// lane ("gpu:<identity>") is claimed BEFORE the shared any-GPU lane ("gpu-jobs"),
+// lane ("gpu:<device id>") is claimed BEFORE the shared any-GPU lane ("gpu-jobs"),
 // both within the gpu-jobs namespace. A stub cloud records the taskQueue of every
 // claim so the ORDER is the assertion.
 
@@ -56,6 +56,13 @@ func echoJob(id string) *claimedActivity {
 // testOwner is who the test worker's token names, and so whose jobs it runs.
 const testOwner = "u-owner"
 
+// testDevice is the id the device registry issued the test worker's machine, and
+// testQueue the lane a job names it by.
+const (
+	testDevice = "dev_0123456789abcdef0123456789abcdef"
+	testQueue  = gpuQueuePrefix + testDevice
+)
+
 // testJWT is an unsigned token naming sub: the worker reads its owner off the claims
 // and the stub cloud accepts any bearer.
 func testJWT(sub string) string {
@@ -78,16 +85,86 @@ func testWorker(t *testing.T, url string) *worker {
 		baseURL:     url,
 		identity:    "spark",
 		hostname:    "spark",
+		device:      testDevice,
 		jobsNS:      "gpu-jobs",
 		handlers:    map[string]jobHandler{"echo": echoHandler},
 		studioReady: true, // a render-capable node (preflight passed)
 	}
 }
 
+// A machine's lane is named by the id the registry issued it. What it is called is not
+// in it, and a machine whose id is not known yet has no lane to serve.
 func TestGPUQueueLaneName(t *testing.T) {
-	w := &worker{identity: "spark"}
-	if got := w.gpuQueue(); got != "gpu:spark" {
-		t.Fatalf("gpuQueue() = %q, want gpu:spark", got)
+	w := &worker{identity: "spark", device: testDevice}
+	if got := w.gpuQueue(); got != "gpu:"+testDevice {
+		t.Fatalf("gpuQueue() = %q, want gpu:%s", got, testDevice)
+	}
+	if got := w.targetedQueues(); !slices.Equal(got, []string{"gpu:" + testDevice}) {
+		t.Fatalf("targetedQueues() = %v, want just the device's lane", got)
+	}
+	w.device = ""
+	if got := w.gpuQueue(); got != "" || len(w.targetedQueues()) != 0 {
+		t.Fatalf("a machine with no registry id served %q / %v: a name is not an address", got, w.targetedQueues())
+	}
+}
+
+// A worker finds its id among the devices its own token owns, by the name it goes by,
+// and by nothing else: a device that is not the token owner's is not this machine
+// however it is called, and a device of another name is some other machine.
+func TestWorkerLearnsItsDeviceFromItsOwnDevices(t *testing.T) {
+	const mine, theirs, other = "dev_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "dev_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "dev_cccccccccccccccccccccccccccccccc"
+	type row struct {
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		Owned bool   `json:"owned"`
+	}
+	for name, c := range map[string]struct {
+		devices []row
+		want    string
+	}{
+		"the owner's own machine, however the OS spells it":    {[]row{{mine, "Spark.local", true}}, mine},
+		"another person's device of that name is not it":       {[]row{{theirs, "spark", false}, {mine, "spark", true}}, mine},
+		"another person's device of that name alone is not it": {[]row{{theirs, "spark", false}}, ""},
+		"a machine of another name is not it":                  {[]row{{other, "dgx", true}}, ""},
+		"no device":                                            {nil, ""},
+		"an id the registry does not issue is not an id":       {[]row{{"spark", "spark", true}, {"dev_nothex", "spark", true}}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/devices" {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"devices": c.devices})
+			}))
+			defer srv.Close()
+			w := testWorker(t, srv.URL)
+			w.device = ""
+			w.learnDevice(context.Background())
+			if w.device != c.want {
+				t.Fatalf("device = %q, want %q", w.device, c.want)
+			}
+			if (c.want == "") != (len(w.targetedQueues()) == 0) {
+				t.Fatalf("lanes = %v for device %q", w.targetedQueues(), c.want)
+			}
+		})
+	}
+}
+
+// A machine the registry has no id for claims the shared lane and nothing addressed to
+// it: the queue it would have claimed under its name is refused by the gate, and
+// asking for it anyway would only be asking for the refusal.
+func TestAMachineWithoutADeviceClaimsOnlyTheSharedLane(t *testing.T) {
+	var claims []string
+	srv := stubJobsCloud(t, &claims, map[string]*claimedActivity{})
+	defer srv.Close()
+	w := testWorker(t, srv.URL)
+	w.device = ""
+	if err := w.claimAndRun(context.Background(), io.Discard); err != nil {
+		t.Fatalf("claimAndRun: %v", err)
+	}
+	if !slices.Equal(claims, []string{"gpu-jobs"}) {
+		t.Fatalf("claims = %v, want [gpu-jobs]", claims)
 	}
 }
 
@@ -95,13 +172,13 @@ func TestGPUQueueLaneName(t *testing.T) {
 // polled that cycle.
 func TestClaimPrefersTargetedLane(t *testing.T) {
 	var claims []string
-	srv := stubJobsCloud(t, &claims, map[string]*claimedActivity{"gpu:spark": echoJob("j1")})
+	srv := stubJobsCloud(t, &claims, map[string]*claimedActivity{testQueue: echoJob("j1")})
 	defer srv.Close()
 	if err := testWorker(t, srv.URL).claimAndRun(context.Background(), io.Discard); err != nil {
 		t.Fatalf("claimAndRun: %v", err)
 	}
-	if len(claims) != 1 || claims[0] != "gpu:spark" {
-		t.Fatalf("claims = %v, want exactly [gpu:spark] (targeted first; shared not polled)", claims)
+	if len(claims) != 1 || claims[0] != testQueue {
+		t.Fatalf("claims = %v, want exactly [testQueue] (targeted first; shared not polled)", claims)
 	}
 }
 
@@ -113,8 +190,8 @@ func TestClaimFallsBackToSharedLane(t *testing.T) {
 	if err := testWorker(t, srv.URL).claimAndRun(context.Background(), io.Discard); err != nil {
 		t.Fatalf("claimAndRun: %v", err)
 	}
-	if len(claims) != 2 || claims[0] != "gpu:spark" || claims[1] != "gpu-jobs" {
-		t.Fatalf("claims = %v, want [gpu:spark gpu-jobs] (targeted, then shared)", claims)
+	if len(claims) != 2 || claims[0] != testQueue || claims[1] != "gpu-jobs" {
+		t.Fatalf("claims = %v, want [testQueue gpu-jobs] (targeted, then shared)", claims)
 	}
 }
 
@@ -126,8 +203,8 @@ func TestClaimBothLanesEmpty(t *testing.T) {
 	if err := testWorker(t, srv.URL).claimAndRun(context.Background(), io.Discard); err != nil {
 		t.Fatalf("claimAndRun: %v", err)
 	}
-	if len(claims) != 2 || claims[0] != "gpu:spark" || claims[1] != "gpu-jobs" {
-		t.Fatalf("claims = %v, want [gpu:spark gpu-jobs]", claims)
+	if len(claims) != 2 || claims[0] != testQueue || claims[1] != "gpu-jobs" {
+		t.Fatalf("claims = %v, want [testQueue gpu-jobs]", claims)
 	}
 }
 
@@ -180,7 +257,7 @@ func TestReportSampleNeverBlocksLoop(t *testing.T) {
 // loop). It still heartbeats presence; it just stays idle.
 func TestNotStudioReadyClaimsNothing(t *testing.T) {
 	var claims []string
-	srv := stubJobsCloud(t, &claims, map[string]*claimedActivity{"gpu:spark": echoJob("j1")})
+	srv := stubJobsCloud(t, &claims, map[string]*claimedActivity{testQueue: echoJob("j1")})
 	defer srv.Close()
 	w := testWorker(t, srv.URL)
 	w.studioReady = false
@@ -211,7 +288,7 @@ func TestDecliningARenderReturnsItInsteadOfFailingIt(t *testing.T) {
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			claims = append(claims, body.TaskQueue)
-			if body.TaskQueue == "gpu:spark" {
+			if body.TaskQueue == testQueue {
 				a := &claimedActivity{Input: json.RawMessage(`{}`)}
 				a.Execution.WorkflowId, a.Execution.RunId = "wf1", "wf1"
 				a.Type.Name = studioCap // a RENDER, on a node whose studio is down
@@ -254,7 +331,7 @@ func TestTerminalReportsHitCorrectActivityPath(t *testing.T) {
 				TaskQueue string `json:"taskQueue"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			if body.TaskQueue != "gpu:spark" {
+			if body.TaskQueue != testQueue {
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
@@ -302,31 +379,32 @@ func TestTerminalReportsHitCorrectActivityPath(t *testing.T) {
 	}
 }
 
-// SharePolicy.reject's fallback: an ABSENT or unparseable input field skips its gate
-// (permissive), never a hard error, so a policy only ever narrows on fields it can read.
+// SharePolicy.reject's fallback: an ABSENT or unparseable input field skips the project and
+// model gates (permissive), never a hard error, so those only ever narrow on fields they
+// can read. The org gate reads the gate's vouched org and nothing the input says.
 func TestSharePolicyRejectFallback(t *testing.T) {
 	var nilp *SharePolicy
-	if r := nilp.reject("studio.render", nil); r != "" {
+	if r := nilp.reject("studio.render", "acme", nil); r != "" {
 		t.Fatalf("nil policy must allow everything: %q", r)
 	}
 	p := &SharePolicy{AllowedJobTypes: []string{"studio.render"}}
-	if p.reject("echo", nil) == "" {
+	if p.reject("echo", "acme", nil) == "" {
 		t.Fatal("a disallowed job type must be rejected")
 	}
-	if r := p.reject("studio.render", nil); r != "" {
+	if r := p.reject("studio.render", "acme", nil); r != "" {
 		t.Fatalf("an allowed job type must pass: %q", r)
 	}
 	p2 := &SharePolicy{AllowedOrgs: []string{"acme"}}
-	if r := p2.reject("studio.render", json.RawMessage(`{}`)); r != "" {
-		t.Fatalf("absent org must SKIP the org gate (fallback), not reject: %q", r)
+	if r := p2.reject("studio.render", "acme", json.RawMessage(`{}`)); r != "" {
+		t.Fatalf("a vouched allowed org must pass: %q", r)
 	}
-	if r := p2.reject("studio.render", json.RawMessage(`{"org":"acme"}`)); r != "" {
-		t.Fatalf("a matching org must pass: %q", r)
+	if p2.reject("studio.render", "other", json.RawMessage(`{"org":"acme"}`)) == "" {
+		t.Fatal("an org the sender wrote must not stand in for the vouched one")
 	}
-	if p2.reject("studio.render", json.RawMessage(`{"org":"other"}`)) == "" {
-		t.Fatal("a non-allowed org must be rejected")
+	if p2.reject("studio.render", "", json.RawMessage(`{"org":"acme"}`)) == "" {
+		t.Fatal("an org nobody vouched for must be rejected where an allow-list stands")
 	}
-	if r := p2.reject("studio.render", json.RawMessage(`not json`)); r != "" {
+	if r := p2.reject("studio.render", "acme", json.RawMessage(`not json`)); r != "" {
 		t.Fatalf("unparseable input must skip input gates, not reject: %q", r)
 	}
 }
