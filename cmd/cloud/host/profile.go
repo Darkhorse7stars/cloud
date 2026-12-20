@@ -99,7 +99,7 @@ func hasApp(apps []manifest.App, name string) bool {
 func isHostPath(path string) bool {
 	switch path {
 	case "", "/", "/healthz", "/health", "/readyz",
-		"/v1", "/v1/", "/v1/openapi.json", "/v1/platform/capabilities",
+		"/v1", "/v1/", "/v1/health", "/v1/openapi.json", "/v1/platform/capabilities",
 		"/v1/graphql", manifest.MCPPath, "/mcp":
 		return true
 	}

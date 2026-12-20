@@ -87,6 +87,7 @@ func VerifyRegistry(selected []manifest.App) (err error) {
 			return merr
 		}
 	}
+	health(app)
 	if len(embeddedPlugins) > 0 {
 		emb, merr := inthost.MountEmbedded(embeddedPlugins, inthost.EmbeddedOptions{
 			Logger: app.Logger(),

@@ -117,6 +117,7 @@ func TestNotEnabledMiddleware(t *testing.T) {
 	for _, allowed := range []string{
 		"/healthz",
 		"/health",
+		"/v1/health",
 		"/readyz",
 		"/v1/openapi.json",
 		"/v1/platform/capabilities",
@@ -152,6 +153,7 @@ func TestNotEnabledMiddleware(t *testing.T) {
 		path string
 		want int
 	}{
+		{"/v1/health", http.StatusOK},
 		{"/v1/iam/health", http.StatusOK},
 		{"/v1/commerce/health", http.StatusOK},
 		{"/v1/object/b/k", http.StatusOK},
@@ -213,5 +215,51 @@ func TestFullProfileRouteRegistryNoCollisions(t *testing.T) {
 	}
 	if err := VerifyRegistry(selected); err != nil {
 		t.Fatalf("full profile route registry collision: %v", err)
+	}
+}
+
+func TestV1HealthEndpointAndCoreRegistryNoCollisions(t *testing.T) {
+	app := zip.New(zip.Config{AppName: "cloud", DisableStartupMessage: true})
+	health(app)
+
+	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/v1/health", nil))
+	if err != nil {
+		t.Fatalf("GET /v1/health: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/health = %d %s, want 200", resp.StatusCode, body)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		t.Fatalf("GET /v1/health non-JSON body: %s", body)
+	}
+	if payload["status"] != "ok" {
+		t.Fatalf("GET /v1/health status = %v, want ok (body=%s)", payload["status"], body)
+	}
+	if _, ok := payload["revision"]; !ok {
+		t.Fatalf("GET /v1/health missing revision key (body=%s)", body)
+	}
+
+	// Verify core profile also passes VerifyRegistry with health(app) registered.
+	t.Setenv("CLOUD_BRAND", "hanzo")
+	t.Setenv("CLOUD_IAM_ISSUER", "https://hanzo.id")
+	t.Setenv("IAM_ISSUER", "https://hanzo.id")
+	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
+	t.Setenv("ZIP_RUNTIME_DIR", kit.Sockets(t))
+	t.Setenv("CLOUD_MASTER_KEY", base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
+	t.Setenv("CLOUD_SQL_DSN", "")
+	t.Setenv("CLOUD_KMS_ADDR", "http://127.0.0.1:1")
+	t.Setenv("CLOUD_PROFILE", "core")
+	t.Setenv("CLOUD_PLUGINS", "")
+
+	core.Register(Register)
+	selected, err := selectApps(manifest.Apps, profile.Core, "")
+	if err != nil {
+		t.Fatalf("selectApps(core): %v", err)
+	}
+	if err := VerifyRegistry(selected); err != nil {
+		t.Fatalf("core profile route registry collision: %v", err)
 	}
 }

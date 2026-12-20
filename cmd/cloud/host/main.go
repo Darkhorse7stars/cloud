@@ -1074,6 +1074,21 @@ func health(app *zip.App) {
 	app.Get("/health", alive, zip.WithStatus(200),
 		zip.WithSummary("Report whether this host process is alive"))
 
+	// /v1/health is the public API liveness + build-revision endpoint probed by
+	// K8s startupProbe/livenessProbe and release smoke across both core and full
+	// profiles. Owned directly by the host so it answers 200 regardless of
+	// whether ai is embedded, out-of-process, or disabled. Registered via
+	// app.Raw (matching internal/host/serve.go) so it never collides with
+	// /health's derived "get_health" OpenAPI operation ID.
+	app.Raw(http.MethodGet, "/v1/health", func(c *zip.Ctx) error {
+		body := map[string]any{"revision": env.Revision(), "status": "ok"}
+		if d := readiness.Degradations(); len(d) > 0 {
+			body["status"] = "degraded"
+			body["degraded"] = d
+		}
+		return c.JSON(http.StatusOK, body)
+	})
+
 	app.Get("/readyz", func(ctx context.Context, _ *probeIn) (*probeOut, error) {
 		// Draining first: a pod on its way out is not ready regardless of what
 		// it is still able to serve. drain.go describes this contract for the
