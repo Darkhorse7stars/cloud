@@ -913,12 +913,12 @@ func (o ops) postRuns(ctx context.Context, in *runBatch) (*recordBatch, error) {
 	if err := o.deliverImprovementEvents(ctx, st, org); err != nil {
 		return nil, err
 	}
-	// Roll up best-effort, exactly as the experiment ingest does: the SQLite
-	// write above is the source of truth, so a datastore outage degrades the
-	// cross-project view and never fails a recorded run.
-	if err := o.s.State.wh.rollUpRuns(ctx, org, proj, runs, time.Now()); err != nil {
-		o.s.Log.Warn("research run roll-up skipped; SQLite retains the write", "org", org, "err", err)
-	}
+	// The warehouse projection is not awaited, exactly as the experiment ingest's:
+	// the SQLite write above is the source of truth, so a datastore outage degrades
+	// the cross-project view and never fails or delays a recorded run.
+	o.mirror(org, "runs", func(ctx context.Context, w RollupSink) error {
+		return w.rollUpRuns(ctx, org, proj, runs, time.Now())
+	})
 	all, err := st.runs(ctx, runFilter{})
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "research run count failed")
