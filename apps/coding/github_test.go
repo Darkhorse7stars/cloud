@@ -20,6 +20,7 @@ import (
 	providerpeer "hanzo.ai/cloud/client/provider"
 	sandboxpeer "hanzo.ai/cloud/client/sandbox"
 	"hanzo.ai/cloud/forge"
+	cloud "hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/forgetest"
 	"hanzo.ai/cloud/sdk/plane"
 	"zap-proto.io/zip"
@@ -91,6 +92,7 @@ func newRig() *rig {
 func (r *rig) serve(t *testing.T) {
 	t.Helper()
 	t.Setenv("ZIP_RUNTIME_DIR", socketDir(t))
+	t.Cleanup(SetStorageCheck(func() cloud.PressureAssessment { return cloud.PressureAssessment{} }))
 
 	fg := forgetest.Serve(t, http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		r.mu.Lock()

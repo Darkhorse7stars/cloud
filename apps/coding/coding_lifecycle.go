@@ -80,7 +80,7 @@ func (d Dispatcher) routed(ctx context.Context, req Req, org, repo, prompt strin
 	sessionID := strings.TrimSpace(req.SessionID)
 	if sessionID == "" {
 		var err error
-		sessionID, err = d.Sessions.OpenOn(ctx, org, actor, agentRef, codingTitle(repo, prompt), target, "")
+		sessionID, err = openSessionWithBudget(ctx, d.Sessions, org, actor, agentRef, codingTitle(repo, prompt), target, "", req.BudgetMicroUSD)
 		if err != nil {
 			res.Error = "could not start a session: " + err.Error()
 			return res

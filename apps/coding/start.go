@@ -480,8 +480,8 @@ func startSession(ctx context.Context, org, subject string, in client.CodingStar
 		// billingActor(org, subject). State the bare subject here so it does not
 		// prefix an already composite value a second time — a key's subject is
 		// hanzo/z and must own its sessions as hanzo/hanzo/z (agents.owner_test).
-		sessionID, err = d.Sessions.OpenOn(ctx, org, subject, agentRefOr(in.AgentRef),
-			codingTitle(cmp.Or(name, direct.name, "workspace"), prompt), req.TargetID, within)
+		sessionID, err = openSessionWithBudget(ctx, d.Sessions, org, subject, agentRefOr(in.AgentRef),
+			codingTitle(cmp.Or(name, direct.name, "workspace"), prompt), req.TargetID, within, in.BudgetMicroUSD)
 		if err != nil {
 			return Accepted{}, fmt.Errorf("coding: could not start a session: %w", err)
 		}

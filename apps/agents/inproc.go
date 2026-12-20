@@ -53,6 +53,18 @@ func OpenSession(ctx context.Context, org, actor, agent, title string) (string, 
 // writes the run in between. It must be actor's own conversation; anything else is
 // not found and no session is opened.
 func OpenSessionOn(ctx context.Context, org, actor, agent, title, target, conversation string) (string, error) {
+	return OpenSessionWithBudget(ctx, org, actor, agent, title, target, conversation, 0)
+}
+
+// OpenSessionWithBudget is OpenSessionOn with a per-session spending ceiling in
+// micro-USD. Negative values are refused. When budgetMicroUSD is zero and agent
+// resolves to a registered agent in org with MaxTaskMicroUSD > 0, that per-task
+// ceiling is inherited onto the session so POST /v1/agent/sessions/:id/budget
+// can raise or remove it later. Bare labels with no matching agent row keep 0.
+func OpenSessionWithBudget(ctx context.Context, org, actor, agent, title, target, conversation string, budgetMicroUSD int64) (string, error) {
+	if budgetMicroUSD < 0 {
+		return "", zip.ErrBadRequest("agents: budget_micro_usd must be non-negative")
+	}
 	sto, org, err := mountedStore(org)
 	if err != nil {
 		return "", err
@@ -82,6 +94,14 @@ func OpenSessionOn(ctx context.Context, org, actor, agent, title, target, conver
 			return "", fmt.Errorf("agents: resolve target: %w", err)
 		}
 	}
+	if budgetMicroUSD == 0 {
+		a, err := sto.Resolve(ctx, org, agent)
+		if err == nil && a.MaxTaskMicroUSD > 0 {
+			budgetMicroUSD = a.MaxTaskMicroUSD
+		} else if err != nil && !errors.Is(err, errNotFound) {
+			return "", fmt.Errorf("agents: resolve agent budget: %w", err)
+		}
+	}
 	id := mint.ID("sess")
 	now := time.Now().Unix()
 	x := Session{
@@ -92,6 +112,7 @@ func OpenSessionOn(ctx context.Context, org, actor, agent, title, target, conver
 		// as the agent is working — so it is the one the sweep bills hour after
 		// hour, and the one whose payer has to be right.
 		Payer: payerOf(ctx, org).Subject(), MeteredAt: now,
+		BudgetMicroUSD: budgetMicroUSD,
 	}
 	if conversation = strings.TrimSpace(conversation); conversation != "" {
 		c, err := sto.GetSession(ctx, org, conversation)

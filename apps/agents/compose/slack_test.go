@@ -51,6 +51,7 @@ import (
 	"hanzo.ai/cloud/sdk/kit"
 
 	"hanzo.ai/cloud/apps/agents"
+	"hanzo.ai/cloud/apps/coding"
 	"hanzo.ai/cloud/apps/transport"
 	"hanzo.ai/cloud/client"
 	agentpeer "hanzo.ai/cloud/client/agent"
@@ -185,6 +186,7 @@ func bringUp(t *testing.T) *deployment {
 	// declare every op on a plane nothing else in this binary has written to.
 	cloud.ResetPlane()
 	t.Cleanup(cloud.ResetPlane)
+	t.Cleanup(coding.SetStorageCheck(func() cloud.PressureAssessment { return cloud.PressureAssessment{} }))
 
 	d := &deployment{slack: &room{}, sandbox: newPods(t), forge: newForge(t)}
 	t.Setenv("CLOUD_FACTORY_HOST", d.forge.srv.URL)

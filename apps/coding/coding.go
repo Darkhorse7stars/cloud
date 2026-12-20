@@ -188,6 +188,20 @@ type Sessions interface {
 	Tag(ctx context.Context, org, sessionID string, t Tag) error
 }
 
+// budgetedSessions is an optional extension of Sessions implemented by
+// planeSessions so coding runs persist their per-session budget_micro_usd on
+// the agent session at creation time without breaking existing test fakes.
+type budgetedSessions interface {
+	OpenOnWithBudget(ctx context.Context, org, actor, agent, title, target, conversation string, budgetMicroUSD int64) (string, error)
+}
+
+func openSessionWithBudget(ctx context.Context, s Sessions, org, actor, agent, title, target, conversation string, budgetMicroUSD int64) (string, error) {
+	if bs, ok := s.(budgetedSessions); ok {
+		return bs.OpenOnWithBudget(ctx, org, actor, agent, title, target, conversation, budgetMicroUSD)
+	}
+	return s.OpenOn(ctx, org, actor, agent, title, target, conversation)
+}
+
 // Tag is what a session says about the run it is the view of. Environment is
 // "sandbox" for a Hanzo sandbox and the machine's id for a routed run; Mode is
 // what the run may do, "build" or "plan"; Sandbox is the id of the sandbox it

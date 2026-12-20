@@ -370,7 +370,7 @@ func TestStart_CloudIsThePrivateBackend(t *testing.T) {
 		"https://api.hanzo.ai/v1/git/hanzo/cloud": "hanzo-inc/cloud",
 		"universe":                        "hanzo-inc/universe",
 		"github.com/" + "hanzo-inc/cloud": "hanzo-inc/cloud",
-		"hanzo.ai/cloud":                  "hanzoai/cloud",
+		"github.com/hanzoai/cloud":        "hanzoai/cloud",
 	} {
 		t.Run(ref, func(t *testing.T) {
 			r := newRig()
