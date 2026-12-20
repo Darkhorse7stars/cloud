@@ -32,7 +32,7 @@ package sandbox
 
 import (
 	"context"
-	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -41,6 +41,7 @@ import (
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/namespace"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"zap-proto.io/zip"
 )
 
 // holding reports whether this lease is occupying capacity right now.
@@ -214,11 +215,29 @@ func rate(ctx context.Context, class string) int64 {
 // already over, and a debit that could not be recorded must never turn ending a
 // sandbox into a refusal. It is the same posture Record takes.
 func retire(s *Service, ctx context.Context, st *Store, m Sandbox, purge bool) {
+	_ = retireFor(s, ctx, st, m, purge, s.State.stores.Owned)
+}
+
+// retireFor runs the retirement settlement under the caller's ownership
+// predicate and returns any error that prevented durable retirement.
+//
+// Background sweeps pass stores.Owned so only the org's single elected sweeper
+// reaps leases. Caller-initiated End passes stores.Writable so any stateless
+// replica connected to shared hanzo-sql can delete durably, while a file-backed
+// non-owner refuses with 409 Conflict instead of silently returning 204.
+func retireFor(s *Service, ctx context.Context, st *Store, m Sandbox, purge bool, allow func(namespace.Namespace) bool) error {
 	ns, err := principal.OrgNamespace(m.Org, "")
 	if err != nil {
 		s.Log.Warn("the lease names no namespace, so it can be neither billed nor retired",
 			"sandbox", m.ID, "org", m.Org, "err", err)
-		return
+		return zip.Errorf(http.StatusInternalServerError, "the lease names no namespace: %v", err)
+	}
+	// Check write/ownership eligibility BEFORE RuntimeSweep advances watermarks,
+	// so a replica that cannot settle never mutates metered_at on a shared store.
+	if !allow(ns) {
+		err := zip.Errorf(http.StatusConflict, "sandbox: %s is no longer this replica's to end", ns)
+		s.Log.Warn("the lease could not be retired", "sandbox", m.ID, "org", m.Org, "err", err)
+		return err
 	}
 	// The claim, the two destructions and the ship are ONE settlement, so the
 	// destructions ride inside it: RuntimeSweep's contract is claim → make durable →
@@ -229,13 +248,13 @@ func retire(s *Service, ctx context.Context, st *Store, m Sandbox, purge bool) {
 	shipped := false
 	_, err = cloud.RuntimeSweep(ctx, spans(ctx, m), time.Now().Unix(),
 		advance(st, m.Org),
-		func() (bool, error) { shipped = true; return settle(s, ctx, st, ns, m, purge) },
+		func() (bool, error) { shipped = true; return settleWith(s, ctx, st, ns, m, purge, allow) },
 		s.State.debit,
 	)
 	if err != nil {
-		s.Log.Warn("the lease was retired and its tail not billed (nothing is durable, so the next owner bills it)",
+		s.Log.Warn("the lease could not be retired and its tail was not billed",
 			"sandbox", m.ID, "org", m.Org, "err", err)
-		return
+		return refused(err, "end sandbox")
 	}
 	// A lease that owed nothing still has to be retired, and RuntimeSweep does not
 	// ship a pass that claimed nothing — rightly, since an idle org owes no round
@@ -243,10 +262,18 @@ func retire(s *Service, ctx context.Context, st *Store, m Sandbox, purge bool) {
 	// a row that never came up, and a row retired inside the second its watermarks
 	// last moved, which claims nothing and was otherwise left standing, pod and all.
 	if !shipped {
-		if _, serr := settle(s, ctx, st, ns, m, purge); serr != nil {
+		acked, serr := settleWith(s, ctx, st, ns, m, purge, allow)
+		if serr != nil {
 			s.Log.Warn("the lease could not be retired", "sandbox", m.ID, "org", m.Org, "err", serr)
+			return refused(serr, "end sandbox")
+		}
+		if !acked {
+			err := zip.Errorf(http.StatusServiceUnavailable, "end sandbox %s: retirement could not be made durable", m.ID)
+			s.Log.Warn("the lease could not be retired", "sandbox", m.ID, "org", m.Org, "err", err)
+			return err
 		}
 	}
+	return nil
 }
 
 // settle stops the sandbox, drops its row, and ships the file that now says so.
@@ -256,6 +283,10 @@ func retire(s *Service, ctx context.Context, st *Store, m Sandbox, purge bool) {
 // orphan sweep and the reaper are both built to converge; a row deleted while its
 // pod runs is a pod nothing will ever ask about again.
 func settle(s *Service, ctx context.Context, st *Store, ns namespace.Namespace, m Sandbox, purge bool) (bool, error) {
+	return settleWith(s, ctx, st, ns, m, purge, s.State.stores.Owned)
+}
+
+func settleWith(s *Service, ctx context.Context, st *Store, ns namespace.Namespace, m Sandbox, purge bool, allow func(namespace.Namespace) bool) (bool, error) {
 	// ASKED AGAIN, HERE, because this is the line that cannot be undone. The sweep
 	// asked before it began and then walked a whole org's rows; a lease can be
 	// re-elected away inside that walk, and the answer that mattered was the one at
@@ -266,8 +297,8 @@ func settle(s *Service, ctx context.Context, st *Store, ns namespace.Namespace, 
 	// answers during an object-store outage, on the store's last answer while this
 	// pod is live, which is exactly when a replica must go on ending its own expired
 	// leases.
-	if !s.State.stores.Owned(ns) {
-		return false, fmt.Errorf("sandbox: %s is no longer this replica's to end", ns)
+	if !allow(ns) {
+		return false, zip.Errorf(http.StatusConflict, "sandbox: %s is no longer this replica's to end", ns)
 	}
 	if serr := s.State.rt.stop(ctx, m); serr != nil {
 		s.Log.Warn("stop sandbox", "id", m.ID, "err", serr)

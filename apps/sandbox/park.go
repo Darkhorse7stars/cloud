@@ -11,6 +11,7 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/activation"
 	"hanzo.ai/cloud/sdk/principal"
+	"hanzo.ai/namespace"
 	"zap-proto.io/zip"
 )
 
@@ -94,16 +95,22 @@ func Park(s *Service, ctx context.Context, org, id string) (Sandbox, error) {
 	if err != nil {
 		return Sandbox{}, err
 	}
-	return park(s, ctx, store, m, "")
+	return parkFor(s, ctx, store, m, "", s.State.stores.Writable)
 }
 
-// park parks m: the one park, for a caller who holds it (Park) and for the
-// reaper, which parks a sandbox whose own disk would otherwise go with its pod
-// (reap.go). why is why the reaper took the park. An explicit pause passes ""
-// and the row keeps parkHold. A reaper park records why on the row, and that
-// mark is the short clock (lifecycle.go): a failed or abandoned run is the
-// first thing the next sweep retires, ahead of a pause someone asked for.
+// park parks m for the background reaper, gated by stores.Owned so only the
+// org's elected sweeper stops pods.
 func park(s *Service, ctx context.Context, store *Store, m Sandbox, why string) (Sandbox, error) {
+	return parkFor(s, ctx, store, m, why, s.State.stores.Owned)
+}
+
+// parkFor parks m under allow: stores.Writable for caller-initiated Park (so
+// any replica on shared hanzo-sql can park), stores.Owned for the reaper.
+// why is why the reaper took the park. An explicit pause passes "" and the row
+// keeps parkHold. A reaper park records why on the row, and that mark is the
+// short clock (lifecycle.go): a failed or abandoned run is the first thing the
+// next sweep retires, ahead of a pause someone asked for.
+func parkFor(s *Service, ctx context.Context, store *Store, m Sandbox, why string, allow func(namespace.Namespace) bool) (Sandbox, error) {
 	if parked(m) {
 		return m, nil // already parked: asking twice is the same answer
 	}
@@ -113,6 +120,9 @@ func park(s *Service, ctx context.Context, store *Store, m Sandbox, why string) 
 	ns, err := principal.OrgNamespace(m.Org, "")
 	if err != nil {
 		return Sandbox{}, zip.Errorf(http.StatusInternalServerError, "the lease names no namespace: %v", err)
+	}
+	if !allow(ns) {
+		return Sandbox{}, zip.Errorf(http.StatusConflict, "sandbox: %s is no longer this replica's to park", ns)
 	}
 
 	was := m
@@ -132,7 +142,7 @@ func park(s *Service, ctx context.Context, store *Store, m Sandbox, why string) 
 	committed := false
 	commit := func() (bool, error) {
 		committed = true
-		if !s.State.stores.Owned(ns) {
+		if !allow(ns) {
 			return false, zip.Errorf(http.StatusConflict, "sandbox: %s is no longer this replica's to park", ns)
 		}
 		// A POD THAT DID NOT STOP IS NOT PARKED. A parked row answers to one clock
@@ -163,8 +173,12 @@ func park(s *Service, ctx context.Context, store *Store, m Sandbox, why string) 
 	// claimed nothing, rightly, so the state change is taken directly whenever the
 	// sweep did not take it (retire says when that is).
 	if !committed {
-		if _, cerr := commit(); cerr != nil {
+		acked, cerr := commit()
+		if cerr != nil {
 			return Sandbox{}, refused(cerr, "park sandbox")
+		}
+		if !acked {
+			return Sandbox{}, zip.Errorf(http.StatusServiceUnavailable, "park sandbox %s: park could not be made durable", m.ID)
 		}
 	}
 	return m, nil

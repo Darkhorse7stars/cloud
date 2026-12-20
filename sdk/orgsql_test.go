@@ -394,6 +394,9 @@ func TestTwoReplicasDoNotBothOwnAStore(t *testing.T) {
 		if b.Owned(ns) {
 			t.Fatal("two replicas own one store")
 		}
+		if !b.Writable(ns) {
+			t.Fatal("a non-owner replica on hanzo-sql must remain Writable for direct caller mutations")
+		}
 		if !a.Owned(ns) || b.Owned(ns) {
 			t.Fatal("ownership changed hands without a reason")
 		}
@@ -401,6 +404,9 @@ func TestTwoReplicasDoNotBothOwnAStore(t *testing.T) {
 		// The owner shuts down. The refusal b was given is remembered for a few seconds
 		// (denialMax), so the test lets it lapse as the seconds would.
 		_ = a.CloseAll()
+		if a.Writable(ns) {
+			t.Fatal("a closed hanzo-sql store must not report Writable")
+		}
 		b.leaseMu.Lock()
 		delete(b.denied, ns)
 		b.leaseMu.Unlock()

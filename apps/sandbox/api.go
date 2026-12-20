@@ -761,9 +761,9 @@ func End(s *Service, ctx context.Context, org, id string, purge bool) error {
 	// The tail, the stop, the delete and the ship are ONE settlement (meter.go), in
 	// that order: the snapshot that carries the advanced watermark has to carry the
 	// deletion too, or a successor hydrates a lease this caller ended and bills them
-	// for it until it notices.
-	retire(s, ctx, store, m, purge)
-	return nil
+	// for it until it notices. On hanzo-sql any live replica can end durably; on
+	// file-backed stores a non-owner returns 409 rather than silently answering 204.
+	return retireFor(s, ctx, store, m, purge, s.State.stores.Writable)
 }
 
 // holder is who asks for a sandbox, reduced to the facts that decide whether they
@@ -898,6 +898,7 @@ func endedLine(e tombstone) string {
 // endedWhy is each reason in plain words.
 var endedWhy = map[string]string{
 	"start-failed":      "it never came up",
+	"pod-lost":          "its pod exited or was evicted",
 	"max-life":          "it reached the longest a sandbox may live",
 	"lease-expired":     "its lease ran out",
 	"idle-connected":    "nothing ran in it for the idle allowance, though it was open",

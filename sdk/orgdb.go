@@ -1349,6 +1349,21 @@ func (c *OrgStore[T]) Owned(ns namespace.Namespace) bool {
 	return d != nil && d.Owned()
 }
 
+// Writable reports whether this replica may serve a direct caller-initiated
+// write for ns. On hanzo-sql, PostgreSQL is the single writer and every live
+// replica serves every org directly (while Owned arbitrates once-per-org
+// background sweeps). On file-backed stores, only the replica that owns ns's
+// durable file may write it.
+func (c *OrgStore[T]) Writable(ns namespace.Namespace) bool {
+	if c.sql {
+		c.mu.Lock()
+		closed := c.closed
+		c.mu.Unlock()
+		return !closed
+	}
+	return c.Owned(ns)
+}
+
 // The lease's clocks. leaseTerm is how long a lease lasts without renewal; leaseSlack
 // is how much earlier than that this process stops trusting a grant, since it is
 // judged by the database's clock and trusted by this one. denialMax is the longest a

@@ -143,6 +143,7 @@ func sweepHasWork(ctx context.Context, s *cloud.Service[state]) bool {
 	now := time.Now()
 	read := balances{}
 	ask := budgets{s: s, silent: map[string]bool{}}
+	deadPods := finishedPods(ctx, s.State.rt)
 	hasWork := false
 	_ = s.State.stores.Each(func(ns namespace.Namespace, st *Store, openErr error) {
 		if ctx.Err() != nil {
@@ -194,6 +195,28 @@ func sweepHasWork(ctx context.Context, s *cloud.Service[state]) bool {
 				}
 				end(ctx, s, st, m, why, detail)
 				continue
+			}
+			// Reconcile running leases whose home-cluster pod has already terminated
+			// (Evicted, OOMKilled, Failed, Succeeded). Without this, an evicted pod
+			// stays "running" in the store and continues accruing compute charges and
+			// holding quota until its idle or TTL clock expires.
+			if m.Status == statusRunning && m.Cluster == "" && m.Pod != "" {
+				if detail, dead := deadPods[m.Pod]; dead {
+					cur, gerr := st.Get(ctx, m.Org, m.ID)
+					if gerr != nil || cur.Status != statusRunning || cur.Pod != m.Pod {
+						continue
+					}
+					if suspends(cur) {
+						if _, err := park(s, ctx, st, cur, "pod-lost"); err != nil {
+							s.Log.Warn("reap: park lost pod", "id", cur.ID, "org", cur.Org, "detail", detail, "err", err)
+						} else {
+							s.Log.Info("parked sandbox after pod termination", "id", cur.ID, "org", cur.Org, "detail", detail)
+						}
+						continue
+					}
+					end(ctx, s, st, cur, "pod-lost", detail)
+					continue
+				}
 			}
 			// A SANDBOX THAT IS WORKING KEEPS ITS COMPUTER.
 			//
@@ -633,6 +656,32 @@ func mountedDisks(ctx context.Context, s *cloud.Service[state]) map[string]bool 
 func podOver(p *unstructured.Unstructured) bool {
 	phase, _, _ := unstructured.NestedString(p.Object, "status", "phase")
 	return phase == "Failed" || phase == "Succeeded"
+}
+
+// finishedPods returns a map of pod name -> cluster reason for every sandbox pod
+// in the home cluster whose phase is terminal (Failed or Succeeded, including
+// kubelet Evicted pods). A single list call covers the whole sweep; nil when the
+// cluster is unconfigured or unreachable so the sweep fails safe.
+func finishedPods(ctx context.Context, rt *runtime) map[string]string {
+	if rt == nil || rt.ready() != nil {
+		return nil
+	}
+	list, err := rt.pods().List(ctx, rt.bound.list())
+	if err != nil {
+		return nil
+	}
+	var dead map[string]string
+	for i := range list.Items {
+		p := &list.Items[i]
+		if !podOver(p) {
+			continue
+		}
+		if dead == nil {
+			dead = make(map[string]string)
+		}
+		dead[p.GetName()] = ended(p)
+	}
+	return dead
 }
 
 // owns answers ownership for an org the sweep did not visit because it had

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/namespace"
@@ -369,5 +370,40 @@ func TestTheTwoGatesWithoutAFence(t *testing.T) {
 				t.Fatal("a ship that cannot be ordered by any round reported success")
 			}
 		})
+	}
+}
+
+// Writable reports direct write capability: on hanzo-sql every live replica
+// writes directly to PostgreSQL even when another replica holds the per-org
+// background sweep lease (Owned == false). After CloseAll, Writable is false.
+func TestOrgStoreWritableDistinguishesSharedSQLFromFileBacked(t *testing.T) {
+	ns := principal.MustOrgNamespace("acme", "")
+
+	// File-backed local store: Writable tracks Owned.
+	local := NewOrgStore(Base{DataDir: t.TempDir()}, "probe",
+		func(db *sql.DB) (*sql.DB, error) { return db, nil })
+	t.Cleanup(func() { _ = local.CloseAll() })
+	if !local.Writable(ns) {
+		t.Fatal("local store Writable(ns) = false, want true")
+	}
+
+	// Shared hanzo-sql store whose sweep lease is held by another replica:
+	// Owned(ns) is false, yet direct caller writes are still Writable(ns) == true.
+	shared := &OrgStore[*sql.DB]{
+		sql:    true,
+		leases: map[namespace.Namespace]time.Time{},
+		denied: map[namespace.Namespace]time.Time{ns: time.Now().Add(time.Minute)},
+	}
+	if shared.Owned(ns) {
+		t.Fatal("shared store with denied lease reported Owned(ns) = true")
+	}
+	if !shared.Writable(ns) {
+		t.Fatal("shared hanzo-sql store reported Writable(ns) = false while live")
+	}
+	shared.mu.Lock()
+	shared.closed = true
+	shared.mu.Unlock()
+	if shared.Writable(ns) {
+		t.Fatal("closed hanzo-sql store reported Writable(ns) = true")
 	}
 }
