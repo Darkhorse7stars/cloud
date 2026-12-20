@@ -51,10 +51,24 @@ func fleetWorld(t *testing.T) (*tasks.Embedded, http.Handler, *registry) {
 	return srv, h, reg
 }
 
+// claimant is the identity a's worker claims the shared lane under: the id of its machine
+// once the registry issued it one, and its name until then.
+func claimant(t *testing.T, a actor) string {
+	t.Helper()
+	devs, err := hostsOf(context.Background(), a.org, a.user, "", a.user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(devs) > 0 {
+		return devs[0].ID
+	}
+	return a.user
+}
+
 // take is a worker's claim of the shared lane.
 func take(t *testing.T, h http.Handler, a actor, queue string) (int, string) {
 	t.Helper()
-	return call(t, h, a, http.MethodPost, lane+"/claim", map[string]any{"taskQueue": queue, "identity": a.user, "leaseSeconds": 60})
+	return call(t, h, a, http.MethodPost, lane+"/claim", map[string]any{"taskQueue": queue, "identity": claimant(t, a), "leaseSeconds": 60})
 }
 
 // handed is the activity a 200 claim answers with.
@@ -429,14 +443,14 @@ func TestAnAppsJobOnTheLaneIsCancelled(t *testing.T) {
 	}
 }
 
-// Whatever name a worker gives a claim, the job is held by the principal that took it,
+// Whatever name a worker gives a report, the job is held by the principal that took it,
 // and only that principal reports on it, holding the lease it was handed.
 func TestAReportIsTheClaimantsWithTheLease(t *testing.T) {
 	srv, h, _ := fleetWorld(t)
 	if code, body := call(t, h, carol, http.MethodPost, lane, start("rp-1", "gpu-jobs", "research.bench", map[string]any{"n": 1})); code != http.StatusOK {
 		t.Fatalf("sending: %d %s", code, body)
 	}
-	code, body := call(t, h, grid, http.MethodPost, lane+"/claim", map[string]any{"taskQueue": "gpu-jobs", "identity": "any-name-i-like", "leaseSeconds": 60})
+	code, body := call(t, h, grid, http.MethodPost, lane+"/claim", map[string]any{"taskQueue": "gpu-jobs", "identity": machineID("dgx"), "leaseSeconds": 60})
 	got := handed(t, body)
 	if code != http.StatusOK || got.Execution.WorkflowId != "rp-1" {
 		t.Fatalf("the fleet's claim: %d %s", code, body)

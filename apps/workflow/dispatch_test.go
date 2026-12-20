@@ -758,7 +758,7 @@ func TestOnlyTheOwnerServesAMachinesQueue(t *testing.T) {
 	// the fleet's, so what was sent goes back and she is told there is nothing. A claim of
 	// the lane reaches the owner of a machine, and a job reaches a machine only where the
 	// lane allows.
-	if code, body := claim(alice, map[string]any{"taskQueue": "gpu-jobs", "identity": "alice-box", "leaseSeconds": 60}); code != http.StatusNoContent {
+	if code, body := claim(alice, map[string]any{"taskQueue": "gpu-jobs", "identity": machineID("alice-box"), "leaseSeconds": 60}); code != http.StatusNoContent {
 		t.Errorf("an owner of a machine claiming an admin's job from the shared lane: %d %s, want 204", code, body)
 	}
 	if a := held(t, srv, "l1"); a == nil || a.Status == "ACTIVITY_TASK_STATE_STARTED" || a.LeaseToken != "" {

@@ -12,7 +12,8 @@ package workflow
 // A reservation holds a device, by the id the registry issued it, and the id is read off
 // the queue the work is for: no registry is asked, so a registry that cannot answer
 // cannot let work through to a reserved machine. A claim on the shared lane names its
-// machine by the id the registry issued it, which the token's owner must own (claimedBy).
+// machine by the id the registry issued it, which the token's owner must own, and an
+// owner with a linked machine claims under no other (claimedBy).
 // An answer the check cannot give, for work that names a device or asks to wait for
 // an idle fleet, is a refusal, never a pass.
 
@@ -137,10 +138,11 @@ func buildReservationCheckIn(r *http.Request, org string, raw []byte, isClaim bo
 			ReservationID string `json:"reservation_id"`
 		}
 		_ = json.Unmarshal(raw, &body)
+		q, _ := classify(body.TaskQueue)
 		target := reservedDevice(body.TaskQueue)
 		if target == "" {
 			var ref *refusal
-			if target, ref = claimedBy(r.Context(), org, user, body.Identity); ref != nil {
+			if target, ref = claimedBy(r.Context(), org, user, body.Identity, q.shape == shapeLane); ref != nil {
 				return nil, ref
 			}
 		}
@@ -190,10 +192,24 @@ func reservedDevice(taskQueue string) string {
 // issued its machine, once it has one; that id is the machine, and it must be the token
 // owner's: an id the registry does not know, or one that is another person's, is refused
 // and never passed, and a registry that cannot answer refuses too. A worker that claims
-// under anything else has no id yet: it is a machine nobody linked, and nothing holds it.
-func claimedBy(ctx context.Context, org, user, identity string) (string, *refusal) {
+// under anything else has no id yet: it is a machine nobody linked, and nothing holds it,
+// unless its token's owner has a linked machine. An owner with one has no machine without
+// an id, so a claim on the shared lane from such an owner that is not a device id is
+// refused, never passed: a name is no way past a reservation. A claim that is not for the
+// lane takes nothing a reservation holds, and the guard answers for it.
+func claimedBy(ctx context.Context, org, user, identity string, lane bool) (string, *refusal) {
 	id := strings.TrimSpace(identity)
 	if !deviceID.MatchString(id) {
+		if !lane || user == "" {
+			return "", nil
+		}
+		devs, err := hostsOf(ctx, org, user, "", user)
+		if err != nil {
+			return "", refused(http.StatusServiceUnavailable, "the device registry cannot be reached")
+		}
+		if slices.ContainsFunc(devs, func(d client.HostDevice) bool { return d.Owner == user }) {
+			return "", refused(http.StatusForbidden, "a machine of yours is linked: claim under its device id")
+		}
 		return "", nil
 	}
 	devs, err := hostsOf(ctx, org, user, id, "")

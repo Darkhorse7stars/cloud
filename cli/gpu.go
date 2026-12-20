@@ -136,8 +136,8 @@ type worker struct {
 	hostname string
 	// device is the id the device registry issued this machine, which is the only
 	// thing a queue names it by (see learnDevice). Empty while no device of the
-	// token's owner answers to this machine's name: the worker then serves the shared
-	// lane and nothing addressed to a machine.
+	// token's owner answers to this machine's name: the worker then claims nothing
+	// addressed to a machine, and the shared lane only while its owner has linked no device.
 	device   string
 	jobsNS   string
 	gpus     []gpuInfo
@@ -1405,7 +1405,7 @@ func runConnect(cmd *cobra.Command, env *Env, opts connectOpts) error {
 	w.refreshStudioReady(ctx)
 	w.refreshLanes(ctx)
 	if !w.learnDevice(ctx) {
-		fmt.Fprintf(cmd.ErrOrStderr(), "no one device of yours answers to %q: serving the shared lane only until this machine is linked as exactly one\n", w.identity)
+		fmt.Fprintf(cmd.ErrOrStderr(), "no one device of yours answers to %q: link this machine as exactly one device; until then the shared lane refuses its claims if any device of yours is linked\n", w.identity)
 	}
 
 	if err := w.register(ctx); err != nil {
@@ -1896,9 +1896,9 @@ var deviceID = regexp.MustCompile(`^(?:dev|src)_[0-9a-f]{32}$`)
 // and keeps its id: the queue is named by it. The list is the caller's own and no
 // one else's, so a name another person took in the org is not in it and cannot be
 // matched here. A name is not unique, though: where two of the owner's devices carry this
-// machine's name, which one this is cannot be told, and the machine is none of them and
-// serves the shared lane only, never another machine's queue. It answers whether a device
-// is known.
+// machine's name, which one this is cannot be told, and the machine is none of them: it
+// claims no machine's queue, and the shared lane only while its owner has linked no device.
+// It answers whether a device is known.
 func (w *worker) learnDevice(ctx context.Context) bool {
 	var list struct {
 		Devices []struct {

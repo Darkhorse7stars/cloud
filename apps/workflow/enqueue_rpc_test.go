@@ -120,7 +120,7 @@ func TestCancelAQueuedJob(t *testing.T) {
 	}
 	// Nothing claims a cancelled job.
 	code, _ := req(t, httpMux(srv), http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities/claim", "acme",
-		map[string]any{"taskQueue": "gpu-jobs", "identity": "dgx", "leaseSeconds": 120})
+		map[string]any{"taskQueue": "gpu-jobs", "identity": machineID("dgx"), "leaseSeconds": 120})
 	if code != http.StatusNoContent {
 		t.Fatalf("claim after cancel = %d, want 204", code)
 	}

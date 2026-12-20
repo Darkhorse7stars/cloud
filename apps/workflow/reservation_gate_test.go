@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -113,15 +114,15 @@ func TestReservationGateBlocksWorkerClaimAndDirectEnqueue(t *testing.T) {
 		t.Fatalf("reserved worker dgx claim = %d (%s), want 204", code, body)
 	}
 
-	// 3. A worker with no device id is a machine nobody linked, which nothing holds: it CAN
-	// claim from gpu-jobs immediately.
+	// 3. The owner of a linked machine has no machine without an id: a worker of theirs that
+	// claims under a name is refused, not let past the reservation as a machine nobody linked.
 	code, body = req(t, mux, http.MethodPost, claim, "acme", map[string]any{
 		"taskQueue":    "gpu-jobs",
 		"identity":     "spark",
 		"leaseSeconds": 60,
 	})
-	if code != http.StatusOK {
-		t.Fatalf("a worker that has no device id = %d (%s), want 200", code, body)
+	if code != http.StatusForbidden {
+		t.Fatalf("a worker with no device id from an owner with a linked machine = %d (%s), want 403", code, body)
 	}
 
 	// 4. Pre-queue a job pinned to dgx's queue; worker dgx WITHOUT reservation_id gets 204, WITH reservation_id gets 200.
@@ -238,6 +239,70 @@ func TestALaneClaimUnderADeviceThatIsNotTheCallersIsRefused(t *testing.T) {
 	}
 	if code, body := req(t, mux, http.MethodPost, claim, "acme", map[string]any{"taskQueue": "gpu-jobs", "identity": mine}); code != http.StatusNoContent {
 		t.Fatalf("a lane claim under the caller's own device, nothing on the lane = %d (%s), want 204", code, body)
+	}
+}
+
+// An owner with a linked machine claims the shared lane under its device id and under no
+// other identity: a name, a worker id, nothing and a malformed id are refused, and a
+// registry that cannot answer refuses too. An owner who has linked no machine is not asked
+// for an id by the gate, and another person's machines do not make one's own worker a linked machine.
+func TestAnOwnerWithALinkedMachineClaimsTheLaneUnderItsDeviceIdAlone(t *testing.T) {
+	const mine, theirs = "dev_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "dev_cccccccccccccccccccccccccccccccc"
+	reg := install(t,
+		machine{org: "acme", host: "mine", owner: "u-acme", id: mine},
+		machine{org: "acme", host: "theirs", owner: "u-bob", id: theirs},
+	)
+	srv := testEngine(t)
+	prev := engine
+	engine = func() *tasks.Embedded { return srv }
+	t.Cleanup(func() { engine = prev })
+	for _, org := range []string{"acme", "other"} {
+		if err := srv.View(tasks.Org(org)).RegisterNamespace(tasks.Namespace{NamespaceInfo: tasks.NamespaceInfo{Name: "gpu-jobs"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mux := httpMux(srv)
+	claim := "/v1/workflow/namespaces/gpu-jobs/activities/claim"
+	as := func(org, identity string) int {
+		code, _ := req(t, mux, http.MethodPost, claim, org, map[string]any{"taskQueue": "gpu-jobs", "identity": identity})
+		return code
+	}
+	for _, identity := range []string{"mine", "dgx-hanzod", "dgx-hanzod-queue", "u-acme", "", "  ", "dev_short", strings.ToUpper(mine)} {
+		if code := as("acme", identity); code != http.StatusForbidden {
+			t.Errorf("a lane claim under %q from an owner with a linked machine = %d, want 403", identity, code)
+		}
+	}
+	if code := as("acme", mine); code != http.StatusNoContent {
+		t.Errorf("a lane claim under the owner's device id = %d, want 204", code)
+	}
+	// Another org's owner has linked nothing: the gate asks it for no id, and the lane's own
+	// rule refuses it, as it refuses every claim of the lane without a linked machine.
+	if code, body := req(t, mux, http.MethodPost, claim, "other", map[string]any{"taskQueue": "gpu-jobs", "identity": "any-name"}); code != http.StatusForbidden || !strings.Contains(body, noHost) {
+		t.Errorf("a lane claim by an owner with no linked machine = %d (%s), want the lane's 403", code, body)
+	}
+	// A claim that names no queue takes nothing: the guard answers it, whoever sends it.
+	if code, _ := req(t, mux, http.MethodPost, claim, "acme", map[string]any{"identity": "mine"}); code != http.StatusBadRequest {
+		t.Errorf("a claim with no queue from an owner with a linked machine = %d, want 400", code)
+	}
+	reg.fail(true)
+	if code := as("acme", "mine"); code != http.StatusServiceUnavailable {
+		t.Errorf("a lane claim under a name with the registry down = %d, want 503", code)
+	}
+}
+
+func TestAnotherPersonsMachineDoesNotMakeAWorkerALinkedOne(t *testing.T) {
+	install(t, machine{org: "acme", host: "theirs", owner: "u-bob", id: "dev_cccccccccccccccccccccccccccccccc"})
+	srv := testEngine(t)
+	prev := engine
+	engine = func() *tasks.Embedded { return srv }
+	t.Cleanup(func() { engine = prev })
+	if err := srv.View(tasks.Org("acme")).RegisterNamespace(tasks.Namespace{NamespaceInfo: tasks.NamespaceInfo{Name: "gpu-jobs"}}); err != nil {
+		t.Fatal(err)
+	}
+	code, body := req(t, httpMux(srv), http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities/claim", "acme",
+		map[string]any{"taskQueue": "gpu-jobs", "identity": "spark"})
+	if code != http.StatusForbidden || !strings.Contains(body, noHost) {
+		t.Fatalf("a worker whose owner linked nothing = %d (%s), want the lane's 403, not the gate's demand for an id", code, body)
 	}
 }
 
