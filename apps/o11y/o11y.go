@@ -531,7 +531,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	})
 
 	// READ/SERVE plane — specific routes before the wildcard.
-	mountScope(a)      // GET logs/metrics/status + vm/{query,query_range} + flat builder query + sessions
+	mountScope(a) // GET logs/metrics/status + vm/{query,query_range} + flat builder query + sessions
 	startAlertToken(luxlog.Default().New("subsystem", "o11y-alerts"))
 	mountAlerts(a)     // POST /v1/o11y/alerts/:receiver + GET /v1/o11y/alerts/last + GET /v1/o11y/alerts/heartbeat
 	mountPoAIIngest(a) // POST /v1/o11y/poai/ingest -> poaireceipt.IngestHandler (ML-DSA-65 verified)

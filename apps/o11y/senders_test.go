@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	luxlog "lux.network/log"
-	luxtrace "lux.network/trace"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	zapreceiver "hanzo.ai/o11y/pkg/zapreceiver"
+	luxlog "lux.network/log"
+	luxtrace "lux.network/trace"
 )
 
 // rig is the sink's two kinds of receiver and the relays in front of them, writing rows
