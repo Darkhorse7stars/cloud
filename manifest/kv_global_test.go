@@ -36,3 +36,24 @@ func TestKVGlobalSpacesOnlyShrink(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyTheAppsThatHoldTheirOwnKVKeepItsAddress(t *testing.T) {
+	t.Setenv("KV_URL", "zap+pq://kv:9653")
+	for _, a := range Apps {
+		got := a.kvEnv()
+		if slices.Contains(kvDirectApps, a.Name) {
+			if got != nil {
+				t.Errorf("%s holds its own KV connection and was handed %v", a.Name, got)
+			}
+			continue
+		}
+		if len(got) != 1 || got[0] != "KV_URL="+kvMarker {
+			t.Errorf("%s was handed %v, want the marker", a.Name, got)
+		}
+	}
+	for _, n := range kvDirectApps {
+		if _, ok := Named(n); !ok {
+			t.Errorf("%s is listed as holding its own KV and is not an app", n)
+		}
+	}
+}

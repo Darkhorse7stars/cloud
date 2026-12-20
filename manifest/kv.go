@@ -209,10 +209,16 @@ func KVGlobal(app string) []string {
 // the variable only says that the deployment shares a KV.
 const kvMarker = "kv://session@localhost"
 
+// kvDirectApps still hold their own connection to the KV for the values they cache, because
+// the host's ZAP backend (a pure-PQ KV_URL) serves coordination but not values yet
+// (coord.Valued). They keep the real KV_URL; every other child is handed the marker. The
+// list only shrinks, and empties when the ZAP backend implements Valued.
+var kvDirectApps = []string{"analytics", "node"}
+
 // kvEnv is what a child is started with in place of the KV's address, or nothing when
 // the deployment shares no KV.
 func (a App) kvEnv() []string {
-	if strings.TrimSpace(os.Getenv("KV_URL")) == "" {
+	if strings.TrimSpace(os.Getenv("KV_URL")) == "" || slices.Contains(kvDirectApps, a.Name) {
 		return nil
 	}
 	return []string{"KV_URL=" + kvMarker}
