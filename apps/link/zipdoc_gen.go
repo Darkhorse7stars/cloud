@@ -33,6 +33,13 @@ func init() {
 			"revokeResp.sessionsStopped": "SessionsStopped is how many of the caller's own agent sessions stopped. A\nstop that fails does not fail the revoke, so this may honestly report fewer.",
 		},
 	})
+	zip.Describe("hanzo.ai/cloud/apps/link DELETE /v1/link/activity", zip.Doc{
+		Description: "Deletes everything the signed-in person imported, and their consent.\n\nIt removes every event and device observation under the caller's own org and subject, and the\nconsent the imports rested on, then audits the erasure with the counts. Nothing of another\nsubject or org is reachable. Erasing nothing answers zeros. Imports are refused again until\nconsent is granted anew. A support session cannot erase.",
+		Fields: map[string]string{
+			"activityErasure.devices": "Devices counts the device observations removed.",
+			"activityErasure.events":  "Events counts the events removed.",
+		},
+	})
 	zip.Describe("hanzo.ai/cloud/apps/link GET /v1/link", zip.Doc{
 		Description: "Lists your linked accounts and the devices they sit on.\n\nIt answers the caller's own links plus a devices projection of the same rows\nfolded per machine — the cross-machine \"AI Providers / Accounts\" view. With\n`scope=team` or `scope=all`, it also includes active (`status='linked'`) links\nin the same org whose `share_scope` is `team` or `org`, marking `owned: false`\non teammates' links. Private links of teammates and links from other orgs are\nnever returned. Revoked own links are INCLUDED rather than dropped, because a\nlogged-out account keeps its usage history and audit trail. Scoped to the\ncaller: a validated principal and a non-empty org, else 403.",
 		Fields: map[string]string{
@@ -294,7 +301,7 @@ func init() {
 	zip.Describe("hanzo.ai/cloud/apps/link POST /v1/link/activity", zip.Doc{
 		Description: "Imports explicitly opted-in metadata from an active Muse\nlink in a configured pilot org. Device observations affect source coverage,\nnot event or session identity. No prompts, logs or usage counters are accepted.",
 		Fields: map[string]string{
-			"activityBatch.consent":     "Consent must be true for every explicit metadata sync batch.",
+			"activityBatch.consent":     "Consent is ignored. Consent is the account's own, recorded by POST /v1/link/activity/consent,\nand an import without it is refused whatever a batch asserts.",
 			"activityBatch.events":      "Events contains at most 100 metadata-only events; other fields are refused.",
 			"activityBatch.linkId":      "LinkID selects the caller's existing active Muse provider account and device.",
 			"activityEvent.eventId":     "EventID is the stable original Muse run record ID, not a copied envelope ID.",
@@ -303,6 +310,14 @@ func init() {
 			"activityReceipt.duplicate": "Duplicate counts already committed events whose identity and time match.",
 			"activityReceipt.inserted":  "Inserted counts new event IDs committed by this batch.",
 			"activityReceipt.watermark": "Watermark is an immutable read cutoff for this subject.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/link POST /v1/link/activity/consent", zip.Doc{
+		Description: "Records the signed-in person's consent to import Muse activity metadata.\n\nThe server records it, audited, and an import is accepted only for an account that has it.\nAsserting consent in a batch grants nothing. Imported events are kept for 90 days from the\nmoment they are stored. Granting again is a no-op that returns the first grant. A support\nsession cannot grant it.",
+		Fields: map[string]string{
+			"activityConsent.consented":     "Consented is true once this account's consent is recorded.",
+			"activityConsent.grantedMs":     "GrantedMs is when the server recorded the consent, in UTC Unix milliseconds.",
+			"activityConsent.retentionDays": "RetentionDays is how long an imported event is kept from the moment it is stored.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/link POST /v1/link/devices/:machine/revoke", zip.Doc{

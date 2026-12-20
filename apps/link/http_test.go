@@ -20,7 +20,9 @@ import (
 // testTimeout bounds one in-process request. It is generous on purpose — see req().
 const testTimeout = 60 * time.Second
 
-func mountLink(t *testing.T) *zip.App {
+func mountLink(t *testing.T) *zip.App { return mountLinkWith(t, cloud.Deps{}) }
+
+func mountLinkWith(t *testing.T, deps cloud.Deps) *zip.App {
 	t.Helper()
 	app := zip.New(zip.Config{Logger: luxlog.New("test")})
 	// cloud.Bridge parks the validated request on the context a typed op
@@ -28,7 +30,7 @@ func mountLink(t *testing.T) *zip.App {
 	// — so this package does not install its own and a test app owes it.
 	app.Use(cloud.Bridge())
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
-	if err := Use(app, cloud.Deps{}); err != nil {
+	if err := Use(app, deps); err != nil {
 		t.Fatalf("Use:  %v", err)
 	}
 	t.Cleanup(func() { _ = Shutdown(context.Background()) })
@@ -40,6 +42,12 @@ func mountLink(t *testing.T) *zip.App {
 // prod — injected here as the gateway would). An empty user is the anonymous forge
 // (org header, no validated principal) that every route must refuse.
 func req(t *testing.T, app *zip.App, method, path, org, user string, body any) (int, []byte) {
+	t.Helper()
+	return reqWith(t, app, method, path, org, user, nil, body)
+}
+
+// reqWith is req with extra request headers.
+func reqWith(t *testing.T, app *zip.App, method, path, org, user string, hdr map[string]string, body any) (int, []byte) {
 	t.Helper()
 	var r io.Reader
 	if body != nil {
@@ -55,6 +63,9 @@ func req(t *testing.T, app *zip.App, method, path, org, user string, body any) (
 	}
 	if user != "" {
 		rq.Header.Set("X-User-Id", user)
+	}
+	for k, v := range hdr {
+		rq.Header.Set(k, v)
 	}
 	// The default test timeout is ONE SECOND, which measures the build box's load
 	// rather than this package: on a busy machine a handler that returns in

@@ -17,6 +17,7 @@ import (
 	luxlog "lux.network/log"
 
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/cloud/sdk/principal"
 	"zap-proto.io/zip"
 )
@@ -94,6 +95,10 @@ type state struct {
 	store            *Store
 	sessions         Sessions
 	activityPilotOrg string
+	// audit is the trail a consent and an erasure are recorded in; nil refuses both.
+	audit *audit.Recorder
+	// stop ends the retention purge.
+	stop context.CancelFunc
 }
 
 var mounted *cloud.Service[state]
@@ -114,7 +119,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	}
 	s := &cloud.Service[state]{
 		Base:  cloud.NewBase(deps, "link"),
-		State: state{store: store, sessions: sessionAdapter{}, activityPilotOrg: trim(os.Getenv(activityPilotEnv))},
+		State: state{store: store, sessions: sessionAdapter{}, activityPilotOrg: trim(os.Getenv(activityPilotEnv)), audit: deps.Audit},
 	}
 	mounted = s
 
@@ -141,7 +146,12 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	g.Get("/usage", o.usageDash)
 	if s.State.activityPilotOrg != "" {
 		g.Post("/activity", o.reportActivity, zip.WithStatus(http.StatusCreated))
+		g.Post("/activity/consent", o.grantActivityConsent, zip.WithStatus(http.StatusCreated))
+		g.Delete("/activity", o.eraseActivity)
 		g.Get("/activity/summary", o.activitySummary)
+		purge, stop := context.WithCancel(context.Background())
+		s.State.stop = stop
+		s.Go("link.activity.purge", nil, func() { o.purgeLoop(purge) })
 	}
 	g.Get("/devices/:machine", o.deviceDetail)
 	g.Post("/devices/:machine/revoke", o.revokeDevice)
@@ -157,6 +167,9 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 func Shutdown(context.Context) error {
 	if mounted == nil {
 		return nil
+	}
+	if mounted.State.stop != nil {
+		mounted.State.stop()
 	}
 	err := mounted.State.store.Close()
 	mounted = nil
