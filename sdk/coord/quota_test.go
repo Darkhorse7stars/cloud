@@ -102,9 +102,18 @@ func TestABoundIsTheDeploymentsOrRefused(t *testing.T) {
 		if _, ok := c.Bound(ctx, "cap", ws); ok {
 			t.Fatalf("%d writers declared, KV down: a bound was admitted", declared)
 		}
-		if got := c.Counted(ctx, "bound:cap", []string{"u"}); got[0] != 0 {
-			t.Fatalf("a refused bound was counted in the pod: %v", got)
+		if got := inPod(t, c, "cap", "u"); got != 0 {
+			t.Fatalf("a refused bound was counted in the pod: %d", got)
 		}
+	}
+	// Several writers and no shared KV at all is no deployment's count either: refused, not
+	// a panic on the share a bound does not have.
+	several := over(down{ErrUnavailable}, newMem(), false, Config{Periods: fast, Self: Member{ID: "x"}, Secret: secret, Declared: 3})
+	if _, ok := several.Bound(ctx, "cap", ws); ok {
+		t.Fatal("three writers declared, no shared KV: a bound was admitted")
+	}
+	if got := inPod(t, several, "cap", "u"); got != 0 {
+		t.Fatalf("a refused bound was counted in the pod: %d", got)
 	}
 	kv := newMem()
 	a, b := pod(t, kv, "cloud-0", true, nil), pod(t, kv, "cloud-1", true, nil)
@@ -121,7 +130,23 @@ func TestABoundIsTheDeploymentsOrRefused(t *testing.T) {
 	if admitted != 5 {
 		t.Fatalf("12 calls over two pods against a bound of 5 admitted %d", admitted)
 	}
-	if _, ok := Alone().Bound(ctx, "cap", []Window{{Key: "u", Limit: 1, TTL: time.Hour}}); !ok {
+	alone := Alone()
+	if _, ok := alone.Bound(ctx, "cap", []Window{{Key: "u", Limit: 1, TTL: time.Hour}}); !ok {
 		t.Fatal("a process counting alone refused its first call")
 	}
+	// The read above sees what a bound charges: a call that was admitted is counted.
+	if got := inPod(t, alone, "cap", "u"); got != 1 {
+		t.Fatalf("an admitted bound reads %d in the pod, want 1: the check reads the wrong key", got)
+	}
+}
+
+// inPod is what a bound under name has charged to key in this pod's own count, read
+// without charging, under the key Bound charges it to.
+func inPod(t *testing.T, c *Coord, name, key string) int {
+	t.Helper()
+	used, err := c.local.Counted(context.Background(), []string{c.Key("bound:"+name, key)})
+	if err != nil || len(used) != 1 {
+		t.Fatalf("the pod's count could not be read: %v %v", used, err)
+	}
+	return used[0]
 }
