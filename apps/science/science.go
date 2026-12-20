@@ -756,6 +756,10 @@ func (o ops) recordOperation(ctx context.Context, in *operationIn) (*Operation, 
 	if !in.Kind.Valid() {
 		return nil, zip.Errorf(http.StatusUnprocessableEntity, "invalid operation kind %q", in.Kind)
 	}
+	if v := in.Integrity.vouches(); len(v) > 0 {
+		return nil, zip.Errorf(http.StatusUnprocessableEntity,
+			"%s are derived from the /v1/research ledger and never taken from a write; send them false or leave them out", strings.Join(v, ", "))
+	}
 	surface := strings.TrimSpace(in.Surface)
 	if !slices.Contains(operationSurfaces[in.Kind], surface) {
 		return nil, zip.Errorf(http.StatusUnprocessableEntity,

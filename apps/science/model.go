@@ -479,22 +479,34 @@ type IntegrityCheckReason struct {
 
 // IntegrityAttestation carries the scientific integrity inputs evaluated
 // fail-closed on confirmatory review/publish/promotion operations.
+//
+// A write may not vouch for itself. The five fields that say a fact about the run
+// was checked (verified_evidence_refs, holdout_blind, provenance_clean,
+// provenance_audit_verified, was_replicated) are derived by /v1/research from the
+// ledger it holds, never taken from a client, and a write that sends one as true is
+// refused 422. Sent false, or not sent, each is read as not shown, so a confirmatory
+// claim fails the gate closed until the value comes from the ledger.
 type IntegrityAttestation struct {
 	// EvidenceRefs lists attached per-question/per-item evidence artifact refs.
 	EvidenceRefs []string `json:"evidence_refs,omitempty"`
-	// VerifiedEvidenceRefs optionally lists evidence refs verified in the artifact store.
+	// VerifiedEvidenceRefs lists evidence refs verified in the artifact store. A write
+	// that sends any is refused 422: only the store can say which it holds.
 	VerifiedEvidenceRefs []string `json:"verified_evidence_refs,omitempty"`
-	// HoldoutBlind attests whether candidate selection remained blind to holdout splits.
+	// HoldoutBlind is whether candidate selection remained blind to holdout splits.
+	// Derived, never taken from a write: true is refused 422.
 	HoldoutBlind *bool `json:"holdout_blind,omitempty"`
 	// HoldoutInfluencedSelection flags that holdout data influenced selection (hard rejection).
 	HoldoutInfluencedSelection bool `json:"holdout_influenced_selection,omitempty"`
-	// ProvenanceClean attests that training provenance passed decontamination checks.
+	// ProvenanceClean is whether training provenance passed decontamination checks.
+	// Derived, never taken from a write: true is refused 422.
 	ProvenanceClean *bool `json:"provenance_clean,omitempty"`
 	// ProvenanceAuditRef references the decontamination audit artifact in the store.
 	ProvenanceAuditRef string `json:"provenance_audit_ref,omitempty"`
-	// ProvenanceAuditVerified optionally indicates whether ProvenanceAuditRef was verified in store.
+	// ProvenanceAuditVerified is whether ProvenanceAuditRef was verified in store.
+	// Derived, never taken from a write: true is refused 422.
 	ProvenanceAuditVerified *bool `json:"provenance_audit_verified,omitempty"`
-	// WasReplicated attests that an independent agent/run replicated the improvement.
+	// WasReplicated is whether an independent agent/run replicated the improvement.
+	// Derived, never taken from a write: true is refused 422.
 	WasReplicated *bool `json:"was_replicated,omitempty"`
 	// SafetyMetrics maps safety metric names (brand_bleed, calign_leak, empty_think_rate) to values.
 	SafetyMetrics map[string]float64 `json:"safety_metrics,omitempty"`
@@ -502,6 +514,30 @@ type IntegrityAttestation struct {
 	ProtectedDeltas map[string]float64 `json:"protected_deltas,omitempty"`
 	// MaxProtectedRegression is the maximum tolerated drop on protected intelligence benchmarks (default 0).
 	MaxProtectedRegression float64 `json:"max_protected_regression,omitempty"`
+}
+
+// vouches names the fields of a that assert a checked fact as true, which only the
+// server may derive. False and absent assert nothing: they can only fail the gate.
+func (a *IntegrityAttestation) vouches() []string {
+	if a == nil {
+		return nil
+	}
+	var out []string
+	for _, f := range []struct {
+		name string
+		set  bool
+	}{
+		{"verified_evidence_refs", len(a.VerifiedEvidenceRefs) > 0},
+		{"holdout_blind", a.HoldoutBlind != nil && *a.HoldoutBlind},
+		{"provenance_clean", a.ProvenanceClean != nil && *a.ProvenanceClean},
+		{"provenance_audit_verified", a.ProvenanceAuditVerified != nil && *a.ProvenanceAuditVerified},
+		{"was_replicated", a.WasReplicated != nil && *a.WasReplicated},
+	} {
+		if f.set {
+			out = append(out, f.name)
+		}
+	}
+	return out
 }
 
 // EvaluateFiveRuleGate evaluates all 5 fail-closed promotion integrity rules and

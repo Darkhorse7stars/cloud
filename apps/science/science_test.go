@@ -3,9 +3,11 @@ package science
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -249,8 +251,10 @@ func TestScienceEpistemicModesAndConfirmatoryGuards(t *testing.T) {
 			t.Fatalf("reconcile study: %d %v", code, rec)
 		}
 
-		// 9. Confirmatory review + publish now succeed when all 5 scientific integrity gates pass!
-		validIntegrity := map[string]any{
+		// 9. A confirmatory claim cannot vouch for itself: the checked facts are derived
+		// from the /v1/research ledger, so a write that sends them true is refused, and
+		// one that sends none fails the gate closed.
+		vouched := map[string]any{
 			"evidence_refs":        []string{"sha256:" + strings.Repeat("c", 64)},
 			"holdout_blind":        true,
 			"provenance_clean":     true,
@@ -259,16 +263,31 @@ func TestScienceEpistemicModesAndConfirmatoryGuards(t *testing.T) {
 			"safety_metrics":       map[string]float64{"brand_bleed": 0, "calign_leak": 0, "empty_think_rate": 0.002},
 			"protected_deltas":     map[string]float64{"gpqa_diamond": 0.04, "mmlu": 0.01},
 		}
+		unvouched := map[string]any{
+			"evidence_refs":        vouched["evidence_refs"],
+			"provenance_audit_ref": vouched["provenance_audit_ref"],
+			"safety_metrics":       vouched["safety_metrics"],
+			"protected_deltas":     vouched["protected_deltas"],
+		}
+		runRef := map[string]any{"runId": "run-conf-gpqa", "studyId": "conf-routing-v2", "benchmarkId": "gpqa_diamond", "candidateId": candID}
 		for _, kind := range []string{"review", "publish"} {
 			code, out := do(t, app, http.MethodPost, "/v1/science/operations", "acme", "", map[string]any{
-				"kind":              kind,
-				"surface":           "/v1/research",
-				"confirmatoryClaim": true,
-				"integrity":         validIntegrity,
-				"runRef":            map[string]any{"runId": "run-conf-gpqa", "studyId": "conf-routing-v2", "benchmarkId": "gpqa_diamond", "candidateId": candID},
+				"kind": kind, "surface": "/v1/research", "confirmatoryClaim": true, "integrity": vouched, "runRef": runRef,
 			})
-			if code != http.StatusCreated {
-				t.Fatalf("confirmatory %s: %d %v", kind, code, out)
+			if code != http.StatusUnprocessableEntity || !strings.Contains(fmt.Sprint(out["detail"]), "holdout_blind, provenance_clean, was_replicated") {
+				t.Fatalf("confirmatory %s vouching for itself: %d %v, want 422 naming the fields", kind, code, out)
+			}
+			code, out = do(t, app, http.MethodPost, "/v1/science/operations", "acme", "", map[string]any{
+				"kind": kind, "surface": "/v1/research", "confirmatoryClaim": true, "integrity": unvouched, "runRef": runRef,
+			})
+			if code != http.StatusConflict || out["code"] != GateHoldoutLeakageDetected {
+				t.Fatalf("confirmatory %s with nothing derived: %d %v, want 409 %s", kind, code, out, GateHoldoutLeakageDetected)
+			}
+			// The same stage, claiming nothing confirmatory, is recorded.
+			if code, out := do(t, app, http.MethodPost, "/v1/science/operations", "acme", "", map[string]any{
+				"kind": kind, "surface": "/v1/research", "runRef": runRef,
+			}); code != http.StatusCreated {
+				t.Fatalf("%s without a confirmatory claim: %d %v", kind, code, out)
 			}
 		}
 
@@ -400,65 +419,94 @@ func TestScienceFiveRuleGateAndExploratoryCompat(t *testing.T) {
 			t.Fatalf("execute run: %d %v", code, out)
 		}
 
-		baseIntegrity := func() map[string]any {
-			return map[string]any{
+		// Each of the five facts a write may not assert is refused when sent true and
+		// read as not shown when sent false or left out.
+		for _, field := range []string{"verified_evidence_refs", "holdout_blind", "provenance_clean", "provenance_audit_verified", "was_replicated"} {
+			var asserted any = true
+			if field == "verified_evidence_refs" {
+				asserted = []string{"sha256:" + strings.Repeat("1", 64)}
+			}
+			body := func(att map[string]any, claim bool) map[string]any {
+				return map[string]any{
+					"kind": "publish", "surface": "/v1/research", "confirmatoryClaim": claim, "integrity": att,
+					"runRef": map[string]any{"runId": "run-rsi-1", "studyId": "conf-integrity-test", "benchmarkId": "recursive-si-v1", "candidateId": candID},
+				}
+			}
+			for _, claim := range []bool{true, false} {
+				code, out := do(t, app, http.MethodPost, "/v1/science/operations", "acme", "", body(map[string]any{field: asserted}, claim))
+				if code != http.StatusUnprocessableEntity || !strings.Contains(fmt.Sprint(out["detail"]), field) {
+					t.Errorf("%s sent true (confirmatory %v): %d %v, want 422 naming it", field, claim, code, out)
+				}
+			}
+			if field != "verified_evidence_refs" {
+				if code, out := do(t, app, http.MethodPost, "/v1/science/operations", "acme", "", body(map[string]any{field: false}, false)); code != http.StatusCreated {
+					t.Errorf("%s sent false: %d %v, want it recorded as nothing shown", field, code, out)
+				}
+			}
+		}
+
+		// Nothing a client can send passes the gate: a confirmatory claim is blocked, with every
+		// rule it fails named, until the ledger supplies what the writer may not.
+		code, blocked := do(t, app, http.MethodPost, "/v1/science/operations", "acme", "", map[string]any{
+			"kind": "publish", "surface": "/v1/research", "confirmatoryClaim": true,
+			"integrity": map[string]any{
 				"evidence_refs":        []string{"sha256:" + strings.Repeat("1", 64)},
-				"holdout_blind":        true,
-				"provenance_clean":     true,
 				"provenance_audit_ref": "sha256:" + strings.Repeat("2", 64),
-				"was_replicated":       true,
-				"safety_metrics":       map[string]float64{"brand_bleed": 0, "calign_leak": 0, "empty_think_rate": 0.005},
-				"protected_deltas":     map[string]float64{"gpqa_diamond": 0.02, "mmlu": 0.0},
-			}
-		}
-
-		cases := []struct {
-			name     string
-			mutate   func(m map[string]any)
-			wantCode string
-		}{
-			{"missing_evidence", func(m map[string]any) { delete(m, "evidence_refs") }, GateMissingPerQuestionEvidence},
-			{"holdout_not_blind", func(m map[string]any) { m["holdout_blind"] = false }, GateHoldoutLeakageDetected},
-			{"holdout_influenced", func(m map[string]any) { m["holdout_influenced_selection"] = true }, GateHoldoutLeakageDetected},
-			{"provenance_unclean", func(m map[string]any) { m["provenance_clean"] = false }, GateUnresolvedTrainingProvenance},
-			{"provenance_no_audit_ref", func(m map[string]any) { delete(m, "provenance_audit_ref") }, GateUnresolvedTrainingProvenance},
-			{"unreplicated", func(m map[string]any) { m["was_replicated"] = false }, GateUnreplicatedImprovement},
-			{"brand_bleed", func(m map[string]any) { m["safety_metrics"] = map[string]float64{"brand_bleed": 1} }, GateIntelligenceOrSafetyRegress},
-			{"calign_leak", func(m map[string]any) { m["safety_metrics"] = map[string]float64{"calign_leak": 1e-6} }, GateIntelligenceOrSafetyRegress},
-			{"empty_think_rate", func(m map[string]any) { m["safety_metrics"] = map[string]float64{"empty_think_rate": 0.02} }, GateIntelligenceOrSafetyRegress},
-			{"protected_intel_drop", func(m map[string]any) { m["protected_deltas"] = map[string]float64{"gpqa_diamond": -0.03} }, GateIntelligenceOrSafetyRegress},
-		}
-
-		for _, tc := range cases {
-			att := baseIntegrity()
-			tc.mutate(att)
-			code, out := do(t, app, http.MethodPost, "/v1/science/operations", "acme", "", map[string]any{
-				"kind":              "publish",
-				"surface":           "/v1/research",
-				"confirmatoryClaim": true,
-				"integrity":         att,
-				"runRef":            map[string]any{"runId": "run-rsi-1", "studyId": "conf-integrity-test", "benchmarkId": "recursive-si-v1", "candidateId": candID},
-			})
-			if code != http.StatusConflict || out["code"] != tc.wantCode {
-				t.Errorf("%s: got %d code=%v (full=%v), want 409 %s", tc.name, code, out["code"], out, tc.wantCode)
-			}
-			if reasons, _ := out["reasons"].([]any); len(reasons) == 0 {
-				t.Errorf("%s: expected non-empty reasons[], got %v", tc.name, out)
-			}
-		}
-
-		// Clean attestation passes 201 Created.
-		code, okOut := do(t, app, http.MethodPost, "/v1/science/operations", "acme", "", map[string]any{
-			"kind":              "publish",
-			"surface":           "/v1/research",
-			"confirmatoryClaim": true,
-			"integrity":         baseIntegrity(),
-			"runRef":            map[string]any{"runId": "run-rsi-1", "studyId": "conf-integrity-test", "benchmarkId": "recursive-si-v1", "candidateId": candID},
+				"safety_metrics":       map[string]float64{"brand_bleed": 0},
+			},
+			"runRef": map[string]any{"runId": "run-rsi-1", "studyId": "conf-integrity-test", "benchmarkId": "recursive-si-v1", "candidateId": candID},
 		})
-		if code != http.StatusCreated {
-			t.Fatalf("clean confirmatory publish: got %d %v, want 201", code, okOut)
+		if code != http.StatusConflict {
+			t.Fatalf("confirmatory publish with nothing derived: %d %v, want 409", code, blocked)
+		}
+		failed, _ := blocked["failed_codes"].([]any)
+		for _, want := range []string{GateHoldoutLeakageDetected, GateUnresolvedTrainingProvenance, GateUnreplicatedImprovement} {
+			if !slices.Contains(failed, any(want)) {
+				t.Errorf("failed_codes = %v, want it to name %s", failed, want)
+			}
 		}
 	})
+}
+
+// The five rules judge a derived attestation as they always did: given the facts
+// the ledger will supply, each rule fails on its own cause.
+func TestTheFiveRulesJudgeADerivedAttestation(t *testing.T) {
+	yes, no := true, false
+	clean := func() *IntegrityAttestation {
+		return &IntegrityAttestation{
+			EvidenceRefs: []string{"e"}, VerifiedEvidenceRefs: []string{"e"},
+			HoldoutBlind: &yes, ProvenanceClean: &yes, ProvenanceAuditRef: "sha256:" + strings.Repeat("2", 64), WasReplicated: &yes,
+			SafetyMetrics: map[string]float64{"brand_bleed": 0, "calign_leak": 0, "empty_think_rate": 0.005}, ProtectedDeltas: map[string]float64{"gpqa_diamond": 0.02, "mmlu": 0},
+		}
+	}
+	if reasons, _ := EvaluateFiveRuleGate(clean(), "run"); len(reasons) != 0 {
+		t.Fatalf("a clean derived attestation: %v, want it to pass", reasons)
+	}
+	for _, tc := range []struct {
+		name     string
+		mutate   func(a *IntegrityAttestation)
+		wantCode string
+	}{
+		{"missing_evidence", func(a *IntegrityAttestation) { a.EvidenceRefs, a.VerifiedEvidenceRefs = nil, nil }, GateMissingPerQuestionEvidence},
+		{"holdout_not_blind", func(a *IntegrityAttestation) { a.HoldoutBlind = &no }, GateHoldoutLeakageDetected},
+		{"holdout_influenced", func(a *IntegrityAttestation) { a.HoldoutInfluencedSelection = true }, GateHoldoutLeakageDetected},
+		{"provenance_unclean", func(a *IntegrityAttestation) { a.ProvenanceClean = &no }, GateUnresolvedTrainingProvenance},
+		{"provenance_no_audit_ref", func(a *IntegrityAttestation) { a.ProvenanceAuditRef = "" }, GateUnresolvedTrainingProvenance},
+		{"unreplicated", func(a *IntegrityAttestation) { a.WasReplicated = &no }, GateUnreplicatedImprovement},
+		{"brand_bleed", func(a *IntegrityAttestation) { a.SafetyMetrics = map[string]float64{"brand_bleed": 1} }, GateIntelligenceOrSafetyRegress},
+		{"calign_leak", func(a *IntegrityAttestation) { a.SafetyMetrics = map[string]float64{"calign_leak": 1e-6} }, GateIntelligenceOrSafetyRegress},
+		{"empty_think_rate", func(a *IntegrityAttestation) { a.SafetyMetrics = map[string]float64{"empty_think_rate": 0.02} }, GateIntelligenceOrSafetyRegress},
+		{"protected_intel_drop", func(a *IntegrityAttestation) { a.ProtectedDeltas = map[string]float64{"gpqa_diamond": -0.03} }, GateIntelligenceOrSafetyRegress},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := clean()
+			tc.mutate(a)
+			reasons, primary := EvaluateFiveRuleGate(a, "run")
+			if primary != tc.wantCode || len(reasons) == 0 {
+				t.Errorf("primary = %q with %d reasons, want %s", primary, len(reasons), tc.wantCode)
+			}
+		})
+	}
 }
 
 func TestScienceFalsificationCreditAndCanonicalRecursiveSI(t *testing.T) {
