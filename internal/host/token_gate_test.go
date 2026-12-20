@@ -131,6 +131,10 @@ var allowedTokenPrimitives = map[string]string{
 		"process wrote. It authenticates a ledger entry, never a caller, and grants nothing a Hanzo " +
 		"surface accepts.",
 
+	"internal/driver/postgres/role.go": "speaks Postgres's own SCRAM-SHA-256 wire: it computes the verifier of a " +
+		"per-store database login whose password is derived from the KMS master. The login is a database " +
+		"role the broker alone connects as; it is not an identity and nothing a Hanzo surface accepts.",
+
 	// The identity boundary itself. These four sat at the module root, which this
 	// walk never read, and are named now that the package lives under internal/:
 	// they VERIFY what IAM signed (and fingerprint what a caller presented); they
