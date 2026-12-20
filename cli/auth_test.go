@@ -262,12 +262,44 @@ func TestAuthListJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("auth list json: %v", err)
 	}
-	var rows []identityRow
-	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+	var listed struct {
+		Data  []identityRow `json:"data"`
+		Total int           `json:"total"`
+	}
+	if err := json.Unmarshal([]byte(out), &listed); err != nil {
 		t.Fatalf("json unmarshal: %v\n%s", err, out)
 	}
-	if len(rows) != 1 || rows[0].Key != "admin/z" || rows[0].Owner != "admin" || !rows[0].Active {
+	rows := listed.Data
+	if listed.Total != 1 || len(rows) != 1 || rows[0].Key != "admin/z" || rows[0].Owner != "admin" || !rows[0].Active {
 		t.Fatalf("json rows wrong: %+v", rows)
+	}
+}
+
+// TestWhoamiJSONIsTheOneShape pins the keys of `hanzo auth whoami --json`.
+func TestWhoamiJSONIsTheOneShape(t *testing.T) {
+	sandbox(t)
+	tok := makeJWT(map[string]any{"email": "z@hanzo.ai", "owner": "hanzo", "name": "z", "sub": "u1"})
+	if _, err := runRoot(t, "", "login", "--token", tok); err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	out, err := runRoot(t, "", "whoami", "--json")
+	if err != nil {
+		t.Fatalf("whoami json: %v", err)
+	}
+	var who map[string]any
+	if err := json.Unmarshal([]byte(out), &who); err != nil {
+		t.Fatalf("json unmarshal: %v\n%s", err, out)
+	}
+	for key, want := range map[string]any{
+		"authenticated": true, "brand": "hanzo", "identity": "hanzo/z", "owner": "hanzo",
+		"username": "z", "org": "hanzo", "sub": "u1", "email": "z@hanzo.ai", "name": "z",
+	} {
+		if who[key] != want {
+			t.Fatalf("whoami %s = %v, want %v\n%s", key, who[key], want, out)
+		}
+	}
+	if strings.Contains(out, tok) || len(who) != 9 {
+		t.Fatalf("whoami carries more than the one shape: %s", out)
 	}
 }
 

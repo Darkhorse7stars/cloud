@@ -383,7 +383,7 @@ func listIdentities(env *Env, _ *cobra.Command) error {
 			Active: k == store.Active,
 		})
 	}
-	return env.emit(rows, func(w io.Writer) {
+	return env.emit(map[string]any{"data": rows, "total": len(rows)}, func(w io.Writer) {
 		if len(rows) == 0 {
 			fmt.Fprintln(w, "No stored identities. Run `hanzo login`.")
 			return
@@ -399,6 +399,33 @@ func listIdentities(env *Env, _ *cobra.Command) error {
 		}
 		tw.Flush()
 	})
+}
+
+// whoamiRow is `hanzo auth whoami --json`: the same keys on every surface that answers it. The
+// identity is the stored active one, else the token's own owner/name; never a token.
+func whoamiRow(claims map[string]any) map[string]any {
+	identity := ""
+	if store, err := LoadIdentities(); err == nil {
+		identity = store.Active
+	}
+	if identity == "" && claimString(claims, "owner") != "" && claimString(claims, "name") != "" {
+		identity = claimString(claims, "owner") + "/" + claimString(claims, "name")
+	}
+	owner, username, _ := strings.Cut(identity, "/")
+	out := map[string]any{"authenticated": true, "brand": "hanzo", "identity": nil, "owner": nil, "username": nil, "org": nil}
+	if identity != "" {
+		out["identity"], out["owner"], out["username"], out["org"] = identity, owner, username, owner
+	}
+	for key, value := range map[string]string{
+		"sub":   claimString(claims, "sub"),
+		"email": claimString(claims, "email"),
+		"name":  cmp.Or(claimString(claims, "displayName"), claimString(claims, "name")),
+	} {
+		if value != "" {
+			out[key] = value
+		}
+	}
+	return out
 }
 
 func newWhoamiCmd(envOf func() *Env) *cobra.Command {
@@ -425,7 +452,7 @@ func newWhoamiCmd(envOf func() *Env) *cobra.Command {
 					return fmt.Errorf("token rejected by IAM: %w", err)
 				}
 			}
-			return env.emit(claims, func(w io.Writer) {
+			return env.emit(whoamiRow(claims), func(w io.Writer) {
 				fmt.Fprintf(w, "email:   %s\n", claimString(claims, "email"))
 				fmt.Fprintf(w, "name:    %s\n", cmp.Or(claimString(claims, "displayName"), claimString(claims, "name")))
 				fmt.Fprintf(w, "org:     %s\n", claimString(claims, "owner"))
