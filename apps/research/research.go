@@ -465,6 +465,7 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	// HIP-1403 pre-registered hypotheses + replicated claims, HIP-1404 regressions.
 	doRoutes(app, o)
 	promotionRoutes(app, o)
+	receiptRoutes(app, o)
 	dispatchRoutes(app, o)
 	// UNTYPED, and it has to be: this route streams the artifact's raw BYTES with the
 	// artifact's own Content-Type (image/png for a snapshot, application/octet-stream

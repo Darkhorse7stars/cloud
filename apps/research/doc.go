@@ -91,6 +91,13 @@
 //	POST /v1/research/candidates/:id/rollback  an org admin rolls a promotion back
 //	GET  /v1/research/promotions               the receipts, newest first
 //
+// The ledger a verifier reads (receipts.go): the run receipts filed as artifacts,
+// and the one call that answers a receipt's hypothesis registration, the runs that
+// have looked at its benchmark and the receipts its lineages cite.
+//
+//	GET  /v1/research/receipts       the run receipts held (?run= ?sha256= ?since=)
+//	POST /v1/research/verify-input   hypotheses, reports and receipts, by what was asked
+//
 // A run is its own record (record.go): the task it measured against, the system
 // under test, every knob and digest needed to run it again, the commit it was
 // frozen at, the numbers with their intervals — and questions/answered/ended,
