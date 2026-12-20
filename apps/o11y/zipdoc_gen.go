@@ -290,8 +290,14 @@ func init() {
 			"Fired.summary":  "Summary is the summary annotation as the ruler rendered it.",
 		},
 	})
+	zip.Describe("hanzo.ai/cloud/apps/o11y POST /o11y/page", zip.Doc{
+		Description: "Carries in.Text to the on-call on the chain an alert takes\n(announce), records it in the replay ring, and names the egress that carried\nit. The platform alone may ask. A line no egress carried is 503.",
+	})
 	zip.Describe("hanzo.ai/cloud/apps/o11y POST /v1/o11y/alerts/:receiver", zip.Doc{
 		Description: "Records one Alertmanager notification, carries it to a human, and\nanswers with the result of the CARRYING — not of the recording.\n\nDelivery is SYNCHRONOUS. The previous version sent in a detached goroutine,\nwhich made 200 structurally incapable of meaning anything: the response was\nwritten before the send was tried. A bounded wait is what makes the status\ncode a fact rather than a hope.",
+	})
+	zip.Describe("hanzo.ai/cloud/apps/o11y POST /v1/o11y/poai/ingest", zip.Doc{
+		Description: "Authenticates the caller via the cloud identity boundary,\nfails closed when the Datastore sink or registry configuration is invalid,\nand delegates verbatim to poaireceipt.IngestHandler.",
 	})
 	zip.Describe("hanzo.ai/cloud/apps/o11y POST /v1/o11y/reviews", zip.Doc{
 		Description: "Creates a human-review queue in the caller's org and\nproject. A name already used by another queue in the same project is a 409.",

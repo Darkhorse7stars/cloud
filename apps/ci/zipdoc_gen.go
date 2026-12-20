@@ -44,6 +44,7 @@ func init() {
 			"RunEventRecord.repo":           "Repo is the full repository slug (\"owner/name\").",
 			"RunEventRecord.runId":          "RunID is the Forge workflow run identifier.",
 			"RunEventRecord.sha":            "SHA is the git commit SHA.",
+			"RunEventRecord.supersededBy":   "SupersededBy is the Forge run that superseded this one, or 0.",
 			"RunEventRecord.workflow":       "Workflow is the workflow filename.",
 			"RunEventsResponse.delivered":   "Delivered is the count of events durably delivered to Hanzo Auto.",
 			"RunEventsResponse.events":      "Events lists matching persisted events, newest first.",
@@ -109,6 +110,7 @@ func init() {
 			"RunEventRecord.repo":           "Repo is the full repository slug (\"owner/name\").",
 			"RunEventRecord.runId":          "RunID is the Forge workflow run identifier.",
 			"RunEventRecord.sha":            "SHA is the git commit SHA.",
+			"RunEventRecord.supersededBy":   "SupersededBy is the Forge run that superseded this one, or 0.",
 			"RunEventRecord.workflow":       "Workflow is the workflow filename.",
 		},
 	})
@@ -352,6 +354,7 @@ func init() {
 			"RunCompletedEventIn.runId":          "RunID is the Forge workflow run identifier.",
 			"RunCompletedEventIn.sha":            "SHA is the git commit SHA built by this run.",
 			"RunCompletedEventIn.status":         "Status is the run lifecycle status (must be \"completed\").",
+			"RunCompletedEventIn.supersededBy":   "SupersededBy is the Forge run that superseded this one by cancelling its\nqueued jobs, and 0 when none did. A superseded run's conclusion reads\ncancelled like any other cancel; this tells them apart.",
 			"RunCompletedEventIn.url":            "URL is the run's web URL on the Forge.",
 			"RunCompletedEventIn.workflow":       "Workflow is the workflow filename or name that completed.",
 			"RunCompletedReceipt.attempt":        "Attempt is the 1-based attempt number.",

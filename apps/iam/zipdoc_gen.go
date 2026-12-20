@@ -173,4 +173,5 @@ func init() {
 			"Lapse.held":      "Held says IAM holds a live (undeleted) record for the subject.",
 		},
 	})
+	zip.Describe("hanzo.ai/cloud/apps/iam POST /v1/iam/setup", zip.Doc{})
 }

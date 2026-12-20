@@ -280,7 +280,7 @@ func init() {
 			"Built.failed":          "Failed are the jobs that failed in the runs on the commit that count, with\nthe lines of each log that say what failed.",
 			"Built.number":          "Number is that run's number in the repository, as the forge's page shows it.",
 			"Built.run":             "Run is the newest run on the commit, by its id on the forge, as `hanzo git\nruns get` takes it with the repository.",
-			"Built.state":           "State answers \"is this commit green?\": passed, failed, running, queued or\nnone, over the latest attempt of each workflow on it.",
+			"Built.state":           "State answers \"is this commit green?\": passed, failed, running, queued or\nnone, over the latest attempt of each workflow on it. A superseded attempt\ncounts only for a job of it that ran and did not pass (forge.Speaks): it\ncan fail the commit, never pass it.",
 			"Built.url":             "URL is that run's page on the forge.",
 			"FailedJob.failing":     "Failing are the lines of its log that say what failed: a failing test and\nwhat it reported, a failing package, a panic, a diagnostic, an annotated\nerror. Read for the head and the versions newer than the pin, six logs a\nrequest; absent otherwise, and for a job that wrote no log of its own — a\nreusable workflow's caller, whose own jobs are listed beside it.",
 			"FailedJob.fault":       "Fault is why the job's log could not be read; the rest of the answer stands.",

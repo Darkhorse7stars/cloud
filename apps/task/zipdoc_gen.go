@@ -298,9 +298,6 @@ func init() {
 			"IssueUpserted.number":     "Number is the todo's own item number.",
 		},
 	})
-	zip.Describe("hanzo.ai/cloud/apps/task POST /v1/task/projects", zip.Doc{
-		Description: "Refuses to create, rename or delete a board.\n\nA board IS a repository on the forge. Its lifecycle is a forge operation with\nforge permissions, and offering a second endpoint onto it here would mean this\nsurface's guard, not the forge's, decided who may make and destroy\nrepositories — a weaker guard on the same object.\n\n405 and not 404: the route exists and the answer is \"not this service's job\",\nwhich is a different fact from \"no such thing\", and the message names where\nthe job IS done.",
-	})
 	zip.Describe("hanzo.ai/cloud/apps/task POST /v1/task/projects/:key/issues", zip.Doc{
 		Description: "Opens a work item on the board, filed as YOU, where the\nrepository lives: an issue on the deployment's forge, or on GitHub for a\nrepository the forge mirrors from there or does not hold at all. Answers 201\nwith the card: its `number`, its `id`, and the issue's address as `url`. A\ncreate that cannot say what it made answers 502, never an empty 2xx.\n\nThe column and priority are written as LABELS, which is what makes the card\nand the issue the same object: someone relabelling in the web UI has moved\nyour card.\n\nAsked for in a chat thread, the issue is bound to that thread, and what\nhappens to it on GitHub is said there.",
 		Fields: map[string]string{

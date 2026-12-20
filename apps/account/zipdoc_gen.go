@@ -10,7 +10,7 @@ import (
 
 func init() {
 	zip.Describe("hanzo.ai/cloud/apps/account DELETE /v1/account/keys/:id", zip.Doc{
-		Description: "Revokes exactly one API key, by id. Every other key keeps working.\nThe key stays listed as revoked, with who revoked it and when, and can never be\nused again. IAM refuses it at once; cloud caches a resolved key for up to 60\nseconds, so a request inside that window may still be served.\n\nA member revokes their own keys; an org admin revokes any of the org's, and\nrevoking someone else's is recorded on the audit trail.",
+		Description: "Revokes exactly one API key, by id. Every other key keeps working.\nThe key stays listed as revoked, with who revoked it and when, and can never be\nused again. IAM refuses it at once; cloud caches a resolved key for up to 60\nseconds, so a request inside that window may still be served (an IAM readback\nverifies authoritative IAM state, not fleet-wide cache invalidation).\n\nA member revokes their own keys; an org admin revokes any of the org's, and\nrevoking someone else's is recorded on the audit trail.",
 		Fields: map[string]string{
 			"apiKey.budget":   "Budget is what the key may spend on models, in cents. Absent means no cap.",
 			"apiKey.created":  "Created is when the key was minted (RFC 3339).",

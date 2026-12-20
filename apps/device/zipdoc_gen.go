@@ -252,7 +252,7 @@ func init() {
 		Description: "Answers, for the caller's org, which active device a queue's id names\nor which belong to a subject; either narrows, and neither is a refusal. Each\ncarries its name for display, its owner, whether it is the org's fleet, and\nwhether its owner let teammates' jobs run on it. It is the registry's half of one\ndecision: whoever puts work on a machine's queue, or serves one, asks here who\nthe machine belongs to, and decides there. A queue names a device by the id this\nregistry issued at link and by nothing its owner typed, so no name another person\ntook can stand in front of it or answer for it. A device of another org is never\nin the answer, and a fault reaching the registry is an error (503), never an empty\nlist a caller could read as \"no such host\".",
 		Fields: map[string]string{
 			"HostDevice.fleet": "the org's application identity linked it: the org owns it",
-			"HostDevice.name":  "what its owner calls it, for display and for the fleet's reservations: never an address",
+			"HostDevice.name":  "what its owner calls it, for display: never an address, and not unique",
 			"HostDevice.open":  "its owner let teammates' jobs run on it: a switch of its own, off at link",
 			"HostDevice.owner": "the subject that linked it",
 			"HostIn.id":        "the device a queue names: the id the registry issued at link, dev_ and 32 hex digits",

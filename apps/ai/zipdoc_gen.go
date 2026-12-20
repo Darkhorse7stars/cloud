@@ -108,6 +108,12 @@ func init() {
 			"Corrections.questions": "Questions are the decision's captured questions, by key; none when it was\nmade with capture off.",
 		},
 	})
+	zip.Describe("hanzo.ai/cloud/apps/ai POST /ai/catalog", zip.Doc{
+		Description: "Returns the visible public model catalog rows as JSON, excluding\nhidden routes and upstream credentials.",
+		Fields: map[string]string{
+			"AICatalogOut.models": "Models is a JSON array of visible public model entries.",
+		},
+	})
 	zip.Describe("hanzo.ai/cloud/apps/ai POST /ai/chat", zip.Doc{
 		Description: "Buys one chat completion from the model API for the caller and\nanswers with the model API's own status and body, so a refusal reads as it\ndoes over HTTP.",
 	})
@@ -255,20 +261,21 @@ func init() {
 	zip.Describe("hanzo.ai/cloud/apps/ai POST /v1/ai/mcp/chat", zip.Doc{
 		Description: "Asks one model one prompt and answers the reply, which model served it and who\npaid. The call is the caller's own POST /v1/chat/completions, run as the caller,\nso it is gated, billed and refused exactly as that route is; a refusal names its\ncode and what lifts it, never an amount. An empty model asks the deployment's\ndefault Hanzo model.",
 		Fields: map[string]string{
-			"aiChat.answer":       "Answer is the model's reply.",
-			"aiChat.model":        "Model is the model asked: the caller's, or the default when it named none.",
-			"aiChat.receipt":      "Receipt says which model served the reply and who paid for it.",
-			"aiChatIn.max_tokens": "MaxTokens bounds the answer in tokens; 0 leaves it to the model.",
-			"aiChatIn.model":      "Model is the model to answer, by id (zen5, enso, kai, anthropic/claude-sonnet-4.5\n— aiModels lists them). Empty asks the deployment's default Hanzo model.",
-			"aiChatIn.prompt":     "Prompt is what to ask.",
-			"aiChatIn.system":     "System is the system message ahead of the prompt, when set.",
-			"aiReceipt.class":     "Class is the model's class as billed: premium, ours or free\n(X-Hanzo-Usage-Class).",
-			"aiReceipt.fallback":  "Fallback is the model that answered in place of the one asked, in limited\nmode (X-Hanzo-Fallback).",
-			"aiReceipt.paid_by":   "PaidBy is plan, credits or free (X-Hanzo-Paid-By); absent when the answer\nnamed no payer, as a free model's does.",
-			"aiReceipt.reason":    "Reason is the refusal code that sent the request to the fallback\n(X-Hanzo-Usage-Reason).",
-			"aiReceipt.routed":    "Routed is the model `auto` resolved to (X-Routed-Model).",
-			"aiReceipt.served":    "Served is the model that answered (X-Hanzo-Served).",
-			"aiReceipt.usage":     "Usage is where that class stands for the payer: ok, near or limited\n(X-Hanzo-Usage).",
+			"aiChat.answer":        "Answer is the model's reply.",
+			"aiChat.model":         "Model is the model asked: the caller's, or the default when it named none.",
+			"aiChat.receipt":       "Receipt says which model served the reply and who paid for it.",
+			"aiChatIn.max_tokens":  "MaxTokens bounds the answer in tokens; 0 leaves it to the model.",
+			"aiChatIn.model":       "Model is the model to answer, by id (zen5, enso, kai, anthropic/claude-sonnet-4.5\n— aiModels lists them). Empty asks the deployment's default Hanzo model.",
+			"aiChatIn.prompt":      "Prompt is what to ask.",
+			"aiChatIn.system":      "System is the system message ahead of the prompt, when set.",
+			"aiReceipt.class":      "Class is the model's class as billed: premium, ours or free\n(X-Hanzo-Usage-Class).",
+			"aiReceipt.fallback":   "Fallback is the model that answered in place of the one asked, in limited\nmode (X-Hanzo-Fallback).",
+			"aiReceipt.jin_shadow": "JinShadow is the validated non-mutating hanzo.enso.shadow_decision.v1\nobservation (X-Hanzo-Jin-Shadow), present only when shadow mode ran with\nroute_override == false.",
+			"aiReceipt.paid_by":    "PaidBy is plan, credits or free (X-Hanzo-Paid-By); absent when the answer\nnamed no payer, as a free model's does.",
+			"aiReceipt.reason":     "Reason is the refusal code that sent the request to the fallback\n(X-Hanzo-Usage-Reason).",
+			"aiReceipt.routed":     "Routed is the model `auto` resolved to (X-Routed-Model).",
+			"aiReceipt.served":     "Served is the model that answered (X-Hanzo-Served).",
+			"aiReceipt.usage":      "Usage is where that class stands for the payer: ok, near or limited\n(X-Hanzo-Usage).",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/ai POST /v1/ai/mcp/decisions", zip.Doc{
@@ -283,6 +290,7 @@ func init() {
 			"aiDecision.receipt":   "Receipt says which model served the decision and who paid for it.",
 			"aiReceipt.class":      "Class is the model's class as billed: premium, ours or free\n(X-Hanzo-Usage-Class).",
 			"aiReceipt.fallback":   "Fallback is the model that answered in place of the one asked, in limited\nmode (X-Hanzo-Fallback).",
+			"aiReceipt.jin_shadow": "JinShadow is the validated non-mutating hanzo.enso.shadow_decision.v1\nobservation (X-Hanzo-Jin-Shadow), present only when shadow mode ran with\nroute_override == false.",
 			"aiReceipt.paid_by":    "PaidBy is plan, credits or free (X-Hanzo-Paid-By); absent when the answer\nnamed no payer, as a free model's does.",
 			"aiReceipt.reason":     "Reason is the refusal code that sent the request to the fallback\n(X-Hanzo-Usage-Reason).",
 			"aiReceipt.routed":     "Routed is the model `auto` resolved to (X-Routed-Model).",
@@ -326,6 +334,7 @@ func init() {
 			"aiFrameIn.theme":           "Theme selects the copy layer styling: \"light\" (default), \"glass\", or \"dark\".",
 			"aiReceipt.class":           "Class is the model's class as billed: premium, ours or free\n(X-Hanzo-Usage-Class).",
 			"aiReceipt.fallback":        "Fallback is the model that answered in place of the one asked, in limited\nmode (X-Hanzo-Fallback).",
+			"aiReceipt.jin_shadow":      "JinShadow is the validated non-mutating hanzo.enso.shadow_decision.v1\nobservation (X-Hanzo-Jin-Shadow), present only when shadow mode ran with\nroute_override == false.",
 			"aiReceipt.paid_by":         "PaidBy is plan, credits or free (X-Hanzo-Paid-By); absent when the answer\nnamed no payer, as a free model's does.",
 			"aiReceipt.reason":          "Reason is the refusal code that sent the request to the fallback\n(X-Hanzo-Usage-Reason).",
 			"aiReceipt.routed":          "Routed is the model `auto` resolved to (X-Routed-Model).",
@@ -356,6 +365,7 @@ func init() {
 			"aiFrameIn.theme":           "Theme selects the copy layer styling: \"light\" (default), \"glass\", or \"dark\".",
 			"aiReceipt.class":           "Class is the model's class as billed: premium, ours or free\n(X-Hanzo-Usage-Class).",
 			"aiReceipt.fallback":        "Fallback is the model that answered in place of the one asked, in limited\nmode (X-Hanzo-Fallback).",
+			"aiReceipt.jin_shadow":      "JinShadow is the validated non-mutating hanzo.enso.shadow_decision.v1\nobservation (X-Hanzo-Jin-Shadow), present only when shadow mode ran with\nroute_override == false.",
 			"aiReceipt.paid_by":         "PaidBy is plan, credits or free (X-Hanzo-Paid-By); absent when the answer\nnamed no payer, as a free model's does.",
 			"aiReceipt.reason":          "Reason is the refusal code that sent the request to the fallback\n(X-Hanzo-Usage-Reason).",
 			"aiReceipt.routed":          "Routed is the model `auto` resolved to (X-Routed-Model).",
@@ -386,6 +396,7 @@ func init() {
 			"aiFrameIn.theme":           "Theme selects the copy layer styling: \"light\" (default), \"glass\", or \"dark\".",
 			"aiReceipt.class":           "Class is the model's class as billed: premium, ours or free\n(X-Hanzo-Usage-Class).",
 			"aiReceipt.fallback":        "Fallback is the model that answered in place of the one asked, in limited\nmode (X-Hanzo-Fallback).",
+			"aiReceipt.jin_shadow":      "JinShadow is the validated non-mutating hanzo.enso.shadow_decision.v1\nobservation (X-Hanzo-Jin-Shadow), present only when shadow mode ran with\nroute_override == false.",
 			"aiReceipt.paid_by":         "PaidBy is plan, credits or free (X-Hanzo-Paid-By); absent when the answer\nnamed no payer, as a free model's does.",
 			"aiReceipt.reason":          "Reason is the refusal code that sent the request to the fallback\n(X-Hanzo-Usage-Reason).",
 			"aiReceipt.routed":          "Routed is the model `auto` resolved to (X-Routed-Model).",
