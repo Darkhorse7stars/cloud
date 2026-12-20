@@ -17,7 +17,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +24,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk/coord"
+	cloudzt "hanzo.ai/cloud/sdk/zt"
 	"zap-proto.io/go/transport"
 )
 
@@ -148,38 +148,35 @@ func firstEnv(keys ...string) string {
 }
 
 func resolveKVZAPTLSEnv(opts *ZAPOptions) error {
-	if opts.CertFile == "" {
-		opts.CertFile = firstEnv(envKVZAPTLSCert, envHanzoZAPTLSCert)
+	cert := opts.CertFile
+	if cert == "" {
+		cert = firstEnv(envKVZAPTLSCert)
 	}
-	if opts.KeyFile == "" {
-		opts.KeyFile = firstEnv(envKVZAPTLSKey, envHanzoZAPTLSKey)
+	key := opts.KeyFile
+	if key == "" {
+		key = firstEnv(envKVZAPTLSKey)
 	}
-	if opts.CAFile == "" {
-		opts.CAFile = firstEnv(envKVZAPTLSCA, envHanzoZAPTLSCA)
+	ca := opts.CAFile
+	if ca == "" {
+		ca = firstEnv(envKVZAPTLSCA)
 	}
-	if opts.ServerName == "" {
-		opts.ServerName = firstEnv(envKVZAPTLSServerName, envHanzoZAPTLSServerName)
+	sn := opts.ServerName
+	if sn == "" {
+		sn = firstEnv(envKVZAPTLSServerName)
 	}
-	if dir := strings.TrimSpace(os.Getenv(envHanzoPQTLSDIR)); dir != "" {
-		if opts.CAFile == "" {
-			p := filepath.Join(dir, "ca.crt")
-			if _, err := os.Stat(p); err == nil {
-				opts.CAFile = p
-			}
-		}
-		if opts.CertFile == "" && opts.KeyFile == "" {
-			c := filepath.Join(dir, "tls.crt")
-			k := filepath.Join(dir, "tls.key")
-			if _, cErr := os.Stat(c); cErr == nil {
-				if _, kErr := os.Stat(k); kErr == nil {
-					opts.CertFile, opts.KeyFile = c, k
-				}
-			}
-		}
+	resolved, err := cloudzt.ResolvePQTLSFiles(cloudzt.PQTLSFiles{
+		CertFile:   cert,
+		KeyFile:    key,
+		CAFile:     ca,
+		ServerName: sn,
+	})
+	if err != nil {
+		return fmt.Errorf("kv zap: %w", err)
 	}
-	if (opts.CertFile == "") != (opts.KeyFile == "") {
-		return fmt.Errorf("kv zap: partial client keypair config (cert=%t key=%t)", opts.CertFile != "", opts.KeyFile != "")
-	}
+	opts.CertFile = resolved.CertFile
+	opts.KeyFile = resolved.KeyFile
+	opts.CAFile = resolved.CAFile
+	opts.ServerName = resolved.ServerName
 	return nil
 }
 

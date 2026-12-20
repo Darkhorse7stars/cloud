@@ -73,10 +73,16 @@ func publicHost() string {
 //	                       disables presigning)
 //	S3_PUBLIC_SECURE       TLS for the public host (default true)
 func New() Admin {
-	ep := env.Or("S3_ADMIN_ENDPOINT", "s3.hanzo.svc:9000")
+	explicitAdminEP := strings.TrimSpace(env.Or("S3_ADMIN_ENDPOINT", ""))
+	ep := explicitAdminEP
+	if ep == "" {
+		ep = "s3.hanzo.svc:9000"
+	}
 	zapEP := firstEnv("S3_ZAP_ENDPOINT", "S3_ZAP_ADDR")
 	if zapEP == "" {
-		if hasZAPScheme(ep) {
+		if explicitAdminEP == "" && cloudzt.InClusterMode() {
+			zapEP = cloudzt.DefaultS3Endpoint
+		} else if hasZAPScheme(ep) {
 			zapEP = strings.TrimSpace(ep)
 		} else if derived, ok := internalHanzoZAPEndpoint(ep); ok {
 			zapEP = derived

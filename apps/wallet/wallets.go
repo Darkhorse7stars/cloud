@@ -33,6 +33,7 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/cloud/sdk/principal"
+	cloudzt "hanzo.ai/cloud/sdk/zt"
 	"lux.network/geth/crypto"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
@@ -176,7 +177,7 @@ func buildCustody(deps cloud.Deps, log luxlog.Logger) map[Kind]Custody {
 	} else {
 		log.Warn("wallets: deps.KMS is nil; kms custody unavailable")
 	}
-	nodes := append(splitNodes(env.Or(envMPCZAPAddr, "")), splitNodes(env.Or(envMPCAddr, ""))...)
+	nodes := resolveMPCNodes()
 	if len(nodes) == 0 {
 		return m // mpc/treasury fail closed (ErrMPCNotConfigured)
 	}
@@ -193,7 +194,7 @@ func buildCustody(deps cloud.Deps, log luxlog.Logger) map[Kind]Custody {
 	// Safe smart-wallet custody additionally needs the ring PRODUCT API (:8081)
 	// AND the HS256 MPC_JWT_SECRET (resolved from KMS). Absent either, KindSafe is
 	// not offered (custodyFor fails it closed) while mpc/treasury stay available.
-	if safeBase := env.Or(envSafeAPIAddr, ""); safeBase != "" {
+	if safeBase := resolveSafeAPIAddr(); safeBase != "" {
 		if secret := loadSafeJWTSecret(deps, log); len(secret) > 0 {
 			m[KindSafe] = safeCustody{mpc: client, safe: newSafeClient(safeBase, secret)}
 			log.Info("wallets: safe custody configured", "api", safeBase)
@@ -202,6 +203,24 @@ func buildCustody(deps cloud.Deps, log luxlog.Logger) map[Kind]Custody {
 		}
 	}
 	return m
+}
+
+// resolveMPCNodes returns the configured MPC endpoints, defaulting to zt://mpc
+// when running in cluster/ZT mode with no explicit CLOUD_WALLETS_MPC_* override.
+func resolveMPCNodes() []string {
+	nodes := append(splitNodes(env.Or(envMPCZAPAddr, "")), splitNodes(env.Or(envMPCAddr, ""))...)
+	if len(nodes) == 0 {
+		if def := cloudzt.ResolveServiceEndpoint("", "mpc"); def != "" {
+			return []string{def}
+		}
+	}
+	return nodes
+}
+
+// resolveSafeAPIAddr returns the configured Safe ring API base, defaulting to
+// zt://mpc-api in cluster/ZT mode when CLOUD_WALLETS_MPC_API_ADDR is unset.
+func resolveSafeAPIAddr() string {
+	return cloudzt.ResolveServiceEndpoint(env.Or(envSafeAPIAddr, ""), "mpc-api")
 }
 
 // loadMPCKey fetches the ring's MPC_INTERNAL_API_KEY bearer token from KMS by

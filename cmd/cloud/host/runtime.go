@@ -1101,12 +1101,8 @@ func readCgroupLimitFile(path string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	raw := strings.TrimSpace(string(b))
-	if raw == "" || raw == "max" {
-		return 0, errors.New("unlimited")
-	}
-	v, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || v <= 0 || v >= 1<<60 {
+	v, ok := parseCgroupMemoryLimit(string(b))
+	if !ok {
 		return 0, errors.New("unlimited")
 	}
 	return v, nil

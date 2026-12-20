@@ -13,7 +13,6 @@ import (
 	"iter"
 	"net"
 	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -148,32 +147,16 @@ func firstEnv(keys ...string) string {
 }
 
 func resolveZAPTLSEnv() (certFile, keyFile, caFile, serverName string, err error) {
-	certFile = firstEnv(envS3ZAPTLSCert, envHanzoZAPTLSCert)
-	keyFile = firstEnv(envS3ZAPTLSKey, envHanzoZAPTLSKey)
-	caFile = firstEnv(envS3ZAPTLSCA, envHanzoZAPTLSCA)
-	serverName = firstEnv(envS3ZAPTLSServerName, envHanzoZAPTLSServerName)
-
-	if dir := strings.TrimSpace(os.Getenv(envHanzoPQTLSDIR)); dir != "" {
-		if caFile == "" {
-			p := filepath.Join(dir, "ca.crt")
-			if _, statErr := os.Stat(p); statErr == nil {
-				caFile = p
-			}
-		}
-		if certFile == "" && keyFile == "" {
-			c := filepath.Join(dir, "tls.crt")
-			k := filepath.Join(dir, "tls.key")
-			if _, cErr := os.Stat(c); cErr == nil {
-				if _, kErr := os.Stat(k); kErr == nil {
-					certFile, keyFile = c, k
-				}
-			}
-		}
+	resolved, err := cloudzt.ResolvePQTLSFiles(cloudzt.PQTLSFiles{
+		CertFile:   firstEnv(envS3ZAPTLSCert),
+		KeyFile:    firstEnv(envS3ZAPTLSKey),
+		CAFile:     firstEnv(envS3ZAPTLSCA),
+		ServerName: firstEnv(envS3ZAPTLSServerName),
+	})
+	if err != nil {
+		return "", "", "", "", fmt.Errorf("s3 zap: %w", err)
 	}
-	if (certFile == "") != (keyFile == "") {
-		return "", "", "", "", fmt.Errorf("s3 zap: partial TLS client keypair config (cert=%t key=%t)", certFile != "", keyFile != "")
-	}
-	return certFile, keyFile, caFile, serverName, nil
+	return resolved.CertFile, resolved.KeyFile, resolved.CAFile, resolved.ServerName, nil
 }
 
 func loadZAPTLSConfig(addr, ztService, certFile, keyFile, caFile, serverName string) (*tls.Config, error) {

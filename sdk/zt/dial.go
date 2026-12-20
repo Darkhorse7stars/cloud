@@ -241,7 +241,7 @@ func openDefaultContext() (sdkzt.Context, error) {
 	if src == nil {
 		return nil, fmt.Errorf("dialing a %s service requires the cloud's own IAM identity (IAM_CLIENT_ID, IAM_CLIENT_SECRET)", Suffix)
 	}
-	roots, err := x509.SystemCertPool()
+	roots, err := systemCertPoolWithDefaultPQCA()
 	if err != nil {
 		return nil, fmt.Errorf("read the system roots: %w", err)
 	}

@@ -46,7 +46,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -745,24 +744,15 @@ func (m *mpcClient) resolvePQTLS(dialHost string) (*tls.Config, error) {
 
 // loadMPCZAPClientTLS builds a Pure-PQ TLS 1.3 mTLS client *tls.Config from
 // HANZO_ZAP_TLS_CERT, HANZO_ZAP_TLS_KEY, and HANZO_ZAP_TLS_CA (falling back to
-// HANZO_PQ_TLS_DIR/{tls.crt,tls.key,ca.crt}). Returns (nil, nil) only when all
-// env vars are unset; partial configuration fails closed.
+// HANZO_PQ_TLS_DIR and canonical /etc/hanzo/pq-zap-tls/{tls.crt,tls.key,ca.crt}).
+// Returns (nil, nil) only when all env vars are unset and the default bundle
+// directory is absent; partial configuration fails closed.
 func loadMPCZAPClientTLS(dialHost string) (*tls.Config, error) {
-	certFile := strings.TrimSpace(os.Getenv(envMPCZAPTLSCert))
-	keyFile := strings.TrimSpace(os.Getenv(envMPCZAPTLSKey))
-	caFile := strings.TrimSpace(os.Getenv(envMPCZAPTLSCA))
-
-	if dir := strings.TrimSpace(os.Getenv(envMPCPQTLSDir)); dir != "" {
-		if certFile == "" {
-			certFile = filepath.Join(dir, "tls.crt")
-		}
-		if keyFile == "" {
-			keyFile = filepath.Join(dir, "tls.key")
-		}
-		if caFile == "" {
-			caFile = filepath.Join(dir, "ca.crt")
-		}
+	resolved, err := cloudzt.ResolvePQTLSFiles(cloudzt.PQTLSFiles{})
+	if err != nil {
+		return nil, err
 	}
+	certFile, keyFile, caFile := resolved.CertFile, resolved.KeyFile, resolved.CAFile
 
 	if certFile == "" && keyFile == "" && caFile == "" {
 		return nil, nil
@@ -789,7 +779,7 @@ func loadMPCZAPClientTLS(dialHost string) (*tls.Config, error) {
 		return nil, fmt.Errorf("no certificates parsed from PQ mTLS CA %s", caFile)
 	}
 
-	serverName := strings.TrimSpace(os.Getenv(envMPCZAPTLSServerName))
+	serverName := resolved.ServerName
 	if serverName == "" {
 		serverName = resolveMPCZAPServerName(dialHost, cert)
 	}

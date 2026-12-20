@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"reflect"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 
+	"github.com/valyala/fasthttp"
 	"hanzo.ai/cloud/internal/session"
 	"hanzo.ai/cloud/manifest"
 	"hanzo.ai/cloud/sdk/plane"
@@ -64,9 +67,13 @@ func IssueRefs(ctx context.Context, v *Boundary, refs *session.RefTable) (zip.Co
 		err := c.Next()
 		resp := c.Fiber().Response()
 		if resp.IsBodyStream() {
-			// A streamed body is written after this handler returns; the reference
-			// lives until the stream is closed.
-			resp.SetBodyStream(&revokeOnClose{Reader: resp.BodyStream(), end: func() { refs.Revoke(ref) }}, resp.Header.ContentLength())
+			// A streamed body is written after this handler returns; wrap it in place
+			// without calling SetBodyStream (which calls ResetBody and closes the live
+			// stream before fasthttp reads it) so the reference lives until the stream
+			// is closed.
+			wrapBodyStream(resp, func(r io.Reader) io.Reader {
+				return &revokeOnClose{Reader: r, end: func() { refs.Revoke(ref) }}
+			})
 			return err
 		}
 		refs.Revoke(ref)
@@ -107,6 +114,47 @@ func (r *revokeOnClose) Close() error {
 	}
 	r.once.Do(r.end)
 	return err
+}
+
+func (r *revokeOnClose) CloseWithError(wErr error) error {
+	var err error
+	if c, ok := r.Reader.(fasthttp.ReadCloserWithError); ok {
+		err = c.CloseWithError(wErr)
+	}
+	r.once.Do(r.end)
+	return err
+}
+
+var bodyStreamOffset, bodyStreamValid = func() (uintptr, bool) {
+	f, ok := reflect.TypeFor[fasthttp.Response]().FieldByName("bodyStream")
+	if !ok || f.Type != reflect.TypeFor[io.Reader]() {
+		return 0, false
+	}
+	return f.Offset, true
+}()
+
+// wrapBodyStream replaces resp's active body stream without closing it.
+// fasthttp.Response.SetBodyStream calls ResetBody first, which closes the
+// existing bodyStream (*io.PipeReader from zip.AdaptNetHTTP, *heldBody from
+// zip's proxy transport, or fasthttp.NewStreamReader) before installing the
+// replacement, causing fasthttp's writeBodyStream to fail with io.ErrClosedPipe
+// and drop the connection (502/520).
+func wrapBodyStream(resp *fasthttp.Response, wrap func(io.Reader) io.Reader) bool {
+	if !bodyStreamValid {
+		return false
+	}
+	cur := resp.BodyStream()
+	if cur == nil {
+		return false
+	}
+	if lr, ok := cur.(*io.LimitedReader); ok && resp.Header.ContentLength() < 0 && lr.N >= 0 {
+		if n := int(lr.N); int64(n) == lr.N {
+			resp.Header.SetContentLength(n)
+		}
+	}
+	slot := (*io.Reader)(unsafe.Add(unsafe.Pointer(resp), bodyStreamOffset))
+	*slot = wrap(cur)
+	return true
 }
 
 // AsSystem marks work that no request stands behind (a sweep, a schedule, a store's

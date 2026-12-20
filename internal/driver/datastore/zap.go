@@ -18,7 +18,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +26,7 @@ import (
 
 	"github.com/hanzo-ds/go/lib/column"
 	"github.com/hanzo-ds/go/lib/driver"
+	cloudzt "hanzo.ai/cloud/sdk/zt"
 	"zap-proto.io/go/transport"
 )
 
@@ -129,38 +129,35 @@ func firstEnv(keys ...string) string {
 }
 
 func resolveDSZAPTLSEnv(opts *ZAPOptions) error {
-	if opts.CertFile == "" {
-		opts.CertFile = firstEnv(envDSZAPTLSCert, envHanzoZAPTLSCert)
+	cert := opts.CertFile
+	if cert == "" {
+		cert = firstEnv(envDSZAPTLSCert)
 	}
-	if opts.KeyFile == "" {
-		opts.KeyFile = firstEnv(envDSZAPTLSKey, envHanzoZAPTLSKey)
+	key := opts.KeyFile
+	if key == "" {
+		key = firstEnv(envDSZAPTLSKey)
 	}
-	if opts.CAFile == "" {
-		opts.CAFile = firstEnv(envDSZAPTLSCA, envHanzoZAPTLSCA)
+	ca := opts.CAFile
+	if ca == "" {
+		ca = firstEnv(envDSZAPTLSCA)
 	}
-	if opts.ServerName == "" {
-		opts.ServerName = firstEnv(envDSZAPTLSServerName, envHanzoZAPTLSServerName)
+	sn := opts.ServerName
+	if sn == "" {
+		sn = firstEnv(envDSZAPTLSServerName)
 	}
-	if dir := strings.TrimSpace(os.Getenv(envHanzoPQTLSDIR)); dir != "" {
-		if opts.CAFile == "" {
-			p := filepath.Join(dir, "ca.crt")
-			if _, err := os.Stat(p); err == nil {
-				opts.CAFile = p
-			}
-		}
-		if opts.CertFile == "" && opts.KeyFile == "" {
-			c := filepath.Join(dir, "tls.crt")
-			k := filepath.Join(dir, "tls.key")
-			if _, cErr := os.Stat(c); cErr == nil {
-				if _, kErr := os.Stat(k); kErr == nil {
-					opts.CertFile, opts.KeyFile = c, k
-				}
-			}
-		}
+	resolved, err := cloudzt.ResolvePQTLSFiles(cloudzt.PQTLSFiles{
+		CertFile:   cert,
+		KeyFile:    key,
+		CAFile:     ca,
+		ServerName: sn,
+	})
+	if err != nil {
+		return fmt.Errorf("datastore zap: %w", err)
 	}
-	if (opts.CertFile == "") != (opts.KeyFile == "") {
-		return fmt.Errorf("datastore zap: partial client keypair config (cert=%t key=%t)", opts.CertFile != "", opts.KeyFile != "")
-	}
+	opts.CertFile = resolved.CertFile
+	opts.KeyFile = resolved.KeyFile
+	opts.CAFile = resolved.CAFile
+	opts.ServerName = resolved.ServerName
 	return nil
 }
 
