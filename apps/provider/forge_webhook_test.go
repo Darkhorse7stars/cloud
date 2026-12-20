@@ -9,11 +9,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"sync"
 	"testing"
 	"time"
 
+	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/plane"
 	"hanzo.ai/cloud/sdk/secret"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
@@ -154,5 +158,69 @@ func TestForgeWebhookIgnoresPodlessHostLabels(t *testing.T) {
 	}
 	if launched != 0 {
 		t.Fatalf("launched %d Linux pods for podless host labels", launched)
+	}
+}
+
+// A push to an estate account reaches git for the org that account maps to, as a
+// push to a forge-table namespace does, so the sync mirroring it out runs at once.
+func TestAForgePushInAnEstateAccountTellsGit(t *testing.T) {
+	dir, err := os.MkdirTemp("", "fgit") // a unix socket path is capped near 104 bytes
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ZIP_RUNTIME_DIR", dir)
+	plane.Unbind()
+	cloud.ResetPlane()
+	t.Cleanup(func() {
+		cloud.ResetPlane()
+		plane.Unbind()
+		_ = os.RemoveAll(dir)
+	})
+	type told struct {
+		org string
+		in  client.LandedIn
+	}
+	var mu sync.Mutex
+	var got []told
+	cloud.Plane().Post("/git/landed", func(ctx context.Context, in *client.LandedIn) (*client.Landed, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, told{cloud.Who(ctx).Org, *in})
+		return &client.Landed{}, nil
+	}, zip.WithOperationID(client.GitLanded))
+	stop, err := cloud.ServePlane("git", nil)
+	if err != nil {
+		t.Fatalf("serve git plane: %v", err)
+	}
+	t.Cleanup(func() { _ = stop() })
+
+	const owner = "hanzo-ml"
+	if _, err := forge.Org(owner); err == nil {
+		t.Fatalf("%s is in the forge table: pick an estate-only account", owner)
+	}
+	want, err := forge.AccountOrg(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"ref":"refs/heads/main","before":"0000","after":"1111","repository":{"name":"x","clone_url":"https://factory.hanzo.ai/hanzo-ml/x.git","owner":{"login":"` + owner + `"}}}`)
+	mac := hmac.New(sha256.New, []byte("s3cret"))
+	mac.Write(body)
+	rq := httptest.NewRequest(http.MethodPost, forgeWebhookPath, bytes.NewReader(body))
+	rq.Header.Set("Content-Type", "application/json")
+	rq.Header.Set("X-Gitea-Event", "push")
+	rq.Header.Set("X-Git-Signature", hex.EncodeToString(mac.Sum(nil)))
+	resp, err := forgeApp(t, "s3cret").Test(rq, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("push: got %d, want 200", resp.StatusCode)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	w := client.LandedIn{CloneURL: "https://factory.hanzo.ai/hanzo-ml/x.git", Ref: "refs/heads/main", Before: "0000", After: "1111"}
+	if len(got) != 1 || got[0].org != want || got[0].in != w {
+		t.Fatalf("git was told %+v, want %+v for %s once", got, w, want)
 	}
 }
