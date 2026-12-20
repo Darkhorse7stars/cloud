@@ -81,6 +81,27 @@ const (
 	// (now − watermark) at the size measured, so the cadence decides how often money
 	// moves and how fresh the size is, never how much a span costs.
 	storageSweep = time.Hour
+
+	// defaultOrgListTimeout bounds a single org's fallback S3 reconciliation walk
+	// so one large org cannot stall the sweep or hold a worker slot indefinitely.
+	defaultOrgListTimeout = 2 * time.Minute
+
+	// listPageSize matches the standard S3 ListObjectsV2 page size; sum yields a
+	// brief pacing pause every listPageSize objects to avoid bursty S3 storms.
+	listPageSize = 1000
+
+	// defaultReconcileInterval is how often meterStorage runs an authoritative S3
+	// ListObjects reconciliation walk per org; hourly ticks in between reuse the
+	// incrementally-tracked site_storage total updated on publish/promote/delete.
+	defaultReconcileInterval = 6 * time.Hour
+)
+
+var (
+	// orgListTimeout, listPageDelay, and reconcileInterval are package vars so
+	// tests can exercise timeout, pacing, and reconciliation paths deterministically.
+	orgListTimeout    = defaultOrgListTimeout
+	listPageDelay     = 25 * time.Millisecond
+	reconcileInterval = defaultReconcileInterval
 )
 
 // storageRate is the published price of one GB-month of site storage, in
@@ -298,6 +319,105 @@ func (s *Store) Forget(ctx context.Context, org string) error {
 	return nil
 }
 
+// AccountedBytes sums the manifest bytes org holds across its live project
+// deployments and non-kept releases directly from metadata rows — O(1) SQL with
+// zero S3 ListObjects calls.
+func (s *Store) AccountedBytes(ctx context.Context, org string) (int64, error) {
+	var deployBytes, releaseBytes int64
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(d.bytes), 0)
+		 FROM projects p
+		 JOIN deployments d ON d.org=p.org AND d.project_id=p.id AND d.id=p.current_deploy
+		 WHERE p.org=$1`, org).Scan(&deployBytes); err != nil {
+		return 0, fmt.Errorf("accounted deploy bytes: %w", err)
+	}
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(r.bytes), 0)
+		 FROM releases r
+		 WHERE r.org=$1
+		   AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.org=r.org AND d.release_id=r.id)`, org).Scan(&releaseBytes); err != nil {
+		return 0, fmt.Errorf("accounted release bytes: %w", err)
+	}
+	return deployBytes + releaseBytes, nil
+}
+
+// DeployBytes returns the recorded byte size of deployID for org, or 0 when empty
+// or not found.
+func (s *Store) DeployBytes(ctx context.Context, org, deployID string) (int64, error) {
+	if deployID == "" {
+		return 0, nil
+	}
+	var n int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT bytes FROM deployments WHERE org=$1 AND id=$2`, org, deployID).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("deploy bytes: %w", err)
+	}
+	return n, nil
+}
+
+// ProjectBytes returns the tracked billable bytes of one project: its live
+// deployment plus its non-kept releases.
+func (s *Store) ProjectBytes(ctx context.Context, org, slug string) (int64, error) {
+	var deployBytes, releaseBytes int64
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(d.bytes), 0)
+		 FROM projects p
+		 JOIN deployments d ON d.org=p.org AND d.project_id=p.id AND d.id=p.current_deploy
+		 WHERE p.org=$1 AND p.slug=$2`, org, slug).Scan(&deployBytes); err != nil {
+		return 0, fmt.Errorf("project deploy bytes: %w", err)
+	}
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(SUM(r.bytes), 0)
+		 FROM releases r
+		 WHERE r.org=$1 AND r.slug=$2
+		   AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.org=r.org AND d.release_id=r.id)`, org, slug).Scan(&releaseBytes); err != nil {
+		return 0, fmt.Errorf("project release bytes: %w", err)
+	}
+	return deployBytes + releaseBytes, nil
+}
+
+// AdjustStorage incrementally updates org's site_storage total by delta bytes,
+// clamped at >= floorBytes and >= 0, without issuing any S3 ListObjects calls.
+// When org has never been measured yet, it seeds the row with max(floorBytes, delta).
+func (s *Store) AdjustStorage(ctx context.Context, org string, delta, floorBytes, nowNS int64) (int64, error) {
+	h, err := s.Holding(ctx, org)
+	if err != nil {
+		return 0, err
+	}
+	var next int64
+	if h.MeasuredNS == 0 {
+		next = max(floorBytes, max(delta, 0))
+	} else {
+		next = max(h.Bytes+delta, max(floorBytes, 0))
+	}
+	if err := s.Measured(ctx, org, next, nowNS); err != nil {
+		return 0, err
+	}
+	return next, nil
+}
+
+// accountStorage updates org's tracked holding from deployment/release metadata
+// on publish, release promotion, or deletion — avoiding full-bucket S3 walks on
+// every mutation while keeping the storage gate current immediately.
+func accountStorage(s *cloud.Service[state], ctx context.Context, org string, delta int64) {
+	if s == nil || s.State.store == nil || !s.State.blob.configured() {
+		return
+	}
+	nowNS := time.Now().UnixNano()
+	floorBytes, err := s.State.store.AccountedBytes(ctx, org)
+	if err != nil {
+		s.Log.Warn("storage: accounted bytes read failed (reconciled on next sweep)", "org", org, "err", err)
+		return
+	}
+	if _, err := s.State.store.AdjustStorage(ctx, org, delta, floorBytes, nowNS); err != nil {
+		s.Log.Warn("storage: incremental update failed (reconciled on next sweep)", "org", org, "err", err)
+	}
+}
+
 // ── measuring ────────────────────────────────────────────────────────────────
 
 // footprint is what org keeps in the sites bucket: the summed size of every
@@ -356,9 +476,20 @@ func footprint(ctx context.Context, store *Store, cli object.Store, bucket, org 
 // release: an object under one of the release prefixes kept names.
 func sum(ctx context.Context, cli object.Store, bucket, prefix string, skip, kept map[string]bool) (int64, error) {
 	var total int64
+	seen := 0
 	for obj, err := range cli.List(ctx, bucket, object.List{Prefix: prefix}) {
 		if err != nil {
 			return 0, fmt.Errorf("list %s: %w", prefix, err)
+		}
+		seen++
+		if listPageDelay > 0 && seen%listPageSize == 0 {
+			timer := time.NewTimer(listPageDelay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return 0, fmt.Errorf("list %s: %w", prefix, ctx.Err())
+			case <-timer.C:
+			}
 		}
 		if len(kept) > 0 && kept[releaseOf(obj.Key)] {
 			continue
@@ -419,28 +550,102 @@ type holdings struct {
 	cooldown time.Duration
 	now      func() time.Time
 
-	mu         sync.Mutex
-	closed     bool
-	busy       map[string]bool      // an org whose listing is running
-	again      map[string]bool      // an org published to while its listing ran
-	lastDone   map[string]time.Time // last completed listing per org
-	failStreak map[string]int       // consecutive refresh failures per org
-	retryAfter map[string]time.Time // backoff deadline after refresh failure
-	sem        chan struct{}        // global cap on concurrent S3 listings across orgs
-	wg         sync.WaitGroup
+	mu            sync.Mutex
+	closed        bool
+	busy          map[string]bool      // an org whose listing is running (shared by refresh & sweep)
+	again         map[string]bool      // an org published to while its listing ran
+	lastDone      map[string]time.Time // last completed listing per org
+	lastReconcile map[string]time.Time // last authoritative S3 reconciliation per org
+	failStreak    map[string]int       // consecutive refresh failures per org
+	retryAfter    map[string]time.Time // backoff deadline after refresh failure
+	sem           chan struct{}        // global cap on concurrent S3 listings across orgs
+	wg            sync.WaitGroup
 }
 
 func newHoldings(life context.Context) *holdings {
 	return &holdings{
-		life:       life,
-		cooldown:   minRefreshInterval,
-		now:        time.Now,
-		busy:       map[string]bool{},
-		again:      map[string]bool{},
-		lastDone:   map[string]time.Time{},
-		failStreak: map[string]int{},
-		retryAfter: map[string]time.Time{},
-		sem:        make(chan struct{}, maxConcurrentRefreshes),
+		life:          life,
+		cooldown:      minRefreshInterval,
+		now:           time.Now,
+		busy:          map[string]bool{},
+		again:         map[string]bool{},
+		lastDone:      map[string]time.Time{},
+		lastReconcile: map[string]time.Time{},
+		failStreak:    map[string]int{},
+		retryAfter:    map[string]time.Time{},
+		sem:           make(chan struct{}, maxConcurrentRefreshes),
+	}
+}
+
+func (h *holdings) clock() time.Time {
+	if h.now != nil {
+		return h.now()
+	}
+	return time.Now()
+}
+
+// beginSweep claims the shared per-org inflight guard for a periodic sweep walk,
+// deduplicating against any concurrent refresh for org and skipping unnecessary
+// full-bucket walks while org is still within reconcileInterval or failure backoff.
+// When skip is true, caller should reuse the cached site_storage total (or defer
+// when inflight is true and no measurement exists yet).
+func (h *holdings) beginSweep(org string) (skip, inflight bool, sem chan struct{}, finish func(error)) {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return true, false, nil, nil
+	}
+	if h.busy[org] {
+		h.mu.Unlock()
+		return true, true, nil, nil
+	}
+	now := h.clock()
+	if h.retryAfter != nil {
+		if until := h.retryAfter[org]; !until.IsZero() && now.Before(until) {
+			h.mu.Unlock()
+			return true, false, nil, nil
+		}
+	}
+	if reconcileInterval > 0 && h.lastReconcile != nil {
+		if last := h.lastReconcile[org]; !last.IsZero() && now.Sub(last) < reconcileInterval {
+			h.mu.Unlock()
+			return true, false, nil, nil
+		}
+	}
+	h.busy[org] = true
+	sem = h.sem
+	h.mu.Unlock()
+
+	var once sync.Once
+	return false, false, sem, func(err error) {
+		once.Do(func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			doneAt := h.clock()
+			if err == nil {
+				if h.lastDone == nil {
+					h.lastDone = map[string]time.Time{}
+				}
+				if h.lastReconcile == nil {
+					h.lastReconcile = map[string]time.Time{}
+				}
+				h.lastDone[org] = doneAt
+				h.lastReconcile[org] = doneAt
+				delete(h.failStreak, org)
+				delete(h.retryAfter, org)
+			} else {
+				if h.failStreak == nil {
+					h.failStreak = map[string]int{}
+				}
+				if h.retryAfter == nil {
+					h.retryAfter = map[string]time.Time{}
+				}
+				h.failStreak[org]++
+				h.retryAfter[org] = doneAt.Add(refreshFailureBackoff(h.failStreak[org]))
+			}
+			delete(h.busy, org)
+			delete(h.again, org)
+		})
 	}
 }
 
@@ -521,7 +726,9 @@ func refresh(s *cloud.Service[state], org string) {
 			}
 		}
 		for {
-			_, err := measure(s, h.life, org)
+			orgCtx, cancel := context.WithTimeout(h.life, orgListTimeout)
+			_, err := measure(s, orgCtx, org)
+			cancel()
 			if err != nil && h.life.Err() == nil {
 				s.Log.Warn("storage: re-measure failed (the next sweep measures it)", "org", org, "err", err)
 			}
@@ -529,7 +736,12 @@ func refresh(s *cloud.Service[state], org string) {
 			// that lands between them is either seen here or starts its own listing.
 			h.mu.Lock()
 			if err == nil {
-				h.lastDone[org] = nowFn()
+				doneAt := nowFn()
+				h.lastDone[org] = doneAt
+				if h.lastReconcile == nil {
+					h.lastReconcile = map[string]time.Time{}
+				}
+				h.lastReconcile[org] = doneAt
 				delete(h.failStreak, org)
 				delete(h.retryAfter, org)
 			} else {
@@ -652,6 +864,57 @@ func sweepStorage(
 	return debited, nil
 }
 
+// reconcileOrg answers org's storage footprint for meterStorage, deduplicating
+// against any concurrent refresh walk via holdings, reusing incrementally-tracked
+// totals between full reconciliation intervals, and bounding every fallback S3
+// walk with orgListTimeout and holdings.sem.
+func reconcileOrg(s *cloud.Service[state], ctx context.Context, org string) (int64, error) {
+	cli := s.State.blob.store
+	h := s.State.held
+	if h != nil {
+		skip, inflight, sem, finish := h.beginSweep(org)
+		if skip {
+			row, err := s.State.store.Holding(ctx, org)
+			if err == nil && row.MeasuredNS > 0 {
+				return row.Bytes, nil
+			}
+			if inflight {
+				return 0, errors.New("storage: reconciliation already in flight")
+			}
+			if err != nil {
+				return 0, err
+			}
+			// Never measured yet and not inflight (e.g., in backoff): skip this tick
+			// without duplicating a failing S3 walk.
+			return 0, errors.New("storage: reconciliation deferred by backoff")
+		}
+		if sem != nil {
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				finish(ctx.Err())
+				return 0, ctx.Err()
+			}
+		}
+		orgCtx, cancel := context.WithTimeout(ctx, orgListTimeout)
+		bytes, err := footprint(orgCtx, s.State.store, cli, s.State.blob.bucket, org)
+		cancel()
+		finish(err)
+		if err != nil {
+			s.Log.Warn("storage meter: listing failed (billed by the next sweep)", "org", org, "err", err)
+		}
+		return bytes, err
+	}
+	orgCtx, cancel := context.WithTimeout(ctx, orgListTimeout)
+	defer cancel()
+	bytes, err := footprint(orgCtx, s.State.store, cli, s.State.blob.bucket, org)
+	if err != nil {
+		s.Log.Warn("storage meter: listing failed (billed by the next sweep)", "org", org, "err", err)
+	}
+	return bytes, err
+}
+
 // meterStorage runs sweepStorage every storageSweep until life ends. Storage
 // belongs to the org — a site is the org's, not the publisher's — so every debit
 // lands on the org's own account.
@@ -659,13 +922,8 @@ func meterStorage(s *cloud.Service[state], life context.Context) {
 	if !s.State.blob.configured() {
 		return
 	}
-	cli := s.State.blob.store
 	list := func(ctx context.Context, org string) (int64, error) {
-		bytes, err := footprint(ctx, s.State.store, cli, s.State.blob.bucket, org)
-		if err != nil {
-			s.Log.Warn("storage meter: listing failed (billed by the next sweep)", "org", org, "err", err)
-		}
-		return bytes, err
+		return reconcileOrg(s, ctx, org)
 	}
 	emit := func(org string, u meter.Usage) {
 		s.State.bill.Record(account.Org(org), storageKind, u)

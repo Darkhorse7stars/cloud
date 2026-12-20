@@ -562,11 +562,12 @@ func publishSite(s *cloud.Service[state], ctx context.Context, org string, p Pro
 	finalized = true
 	emitProjectLifecycle(ctx, cloud.LifecycleDeployLive, org, p, d, p.Slug+" live ("+live+note+")")
 
+	prevBytes, _ := s.State.store.DeployBytes(ctx, org, p.CurrentDeploy)
 	p.Status, p.LiveURL, p.CurrentDeploy, p.Bucket, p.UpdatedAt = "live", live, d.ID, s.State.blob.bucket, time.Now().Unix()
-	refresh(s, org)
 	if err := s.State.store.UpdateProject(ctx, p); err != nil {
 		return d, fmt.Errorf("finalize project: %w", err)
 	}
+	accountStorage(s, ctx, org, total-prevBytes)
 	purgeTag(s, ctx, p)
 	keep(s, org, p, d)
 	return d, nil
@@ -1068,8 +1069,9 @@ func land(s *cloud.Service[state], ctx context.Context, org string, p Project, d
 			s.Log.Info("reconciled site prefix", "slug", p.Slug, "prefix", d.Prefix, "removed", removed)
 		}
 	}
-	if e.live {
-		refresh(s, org)
+	var prevBytes int64
+	if e.live && p.CurrentDeploy != "" && p.CurrentDeploy != d.ID {
+		prevBytes, _ = s.State.store.DeployBytes(ctx, org, p.CurrentDeploy)
 	}
 
 	p.UpdatedAt = now
@@ -1093,6 +1095,9 @@ func land(s *cloud.Service[state], ctx context.Context, org string, p Project, d
 	}
 	if err := s.State.store.UpdateProject(ctx, p); err != nil {
 		return Deployment{}, zip.Errorf(http.StatusInternalServerError, "update project: %v", err)
+	}
+	if e.live {
+		accountStorage(s, ctx, org, d.Bytes-prevBytes)
 	}
 	if e.live {
 		if routePaths := changedRoutePaths(e.keys); len(routePaths) > 0 {

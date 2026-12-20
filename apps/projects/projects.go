@@ -1281,7 +1281,9 @@ func (o ops) del(ctx context.Context, in *projectsRef) (*cloud.Unit, error) {
 		return nil, err
 	}
 	s := o.s
-	p, deleted, err := s.State.store.DeleteProject(ctx, org, slugOf(in.Slug))
+	slug := slugOf(in.Slug)
+	removedBytes, _ := s.State.store.ProjectBytes(ctx, org, slug)
+	p, deleted, err := s.State.store.DeleteProject(ctx, org, slug)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "delete: %v", err)
 	}
@@ -1315,8 +1317,8 @@ func (o ops) del(ctx context.Context, in *projectsRef) (*cloud.Unit, error) {
 	// Purge the edge cache-tag so the deleted project stops serving stale copies
 	// from the edge; its metadata and S3 origin are already gone.
 	purgeTag(s, ctx, p)
-	// The org holds less now, and the storage gate reads what it holds.
-	refresh(s, org)
+	// The org holds less now; update tracked storage incrementally without a full S3 walk.
+	accountStorage(s, ctx, org, -removedBytes)
 	return nil, nil
 }
 

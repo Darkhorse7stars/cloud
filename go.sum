@@ -1095,8 +1095,8 @@ github.com/hanzoai/thinking v0.1.1 h1:JuJ9s3q53NRSHSU+/zEdg089vppuNUKK/9BG7bairL
 github.com/hanzoai/thinking v0.1.1/go.mod h1:2lkNDDi+7mAipRhZZ57uqoqrzLKGBdoU5Rb6fGSOoR4=
 github.com/hanzoai/trust v0.2.5 h1:Oc3OPj6uNo9fXMEv4Y7zPAlHEngGOghG93obzKI7vtQ=
 github.com/hanzoai/trust v0.2.5/go.mod h1:eYR9m6pyVGFhPRjuspRMyVoTRHscTYUIlwzo25bqnUc=
-github.com/hanzoai/voice v0.1.4 h1:1HdK5N2cgX8D92q73tRgS7YOdLWgctHEPAmhg2wzLw0=
-github.com/hanzoai/voice v0.1.4/go.mod h1:l1Ma+hG7t6DIfvR+nTc84N/rwmdEDFbQG7D4owPFT+s=
+github.com/hanzoai/voice v0.1.5-0.20261220115225-aa1b28070007 h1:iyh1E/UR+B7s3ghI8mTI2K5FrZF/IcPv1rj7fb7BIaE=
+github.com/hanzoai/voice v0.1.5-0.20261220115225-aa1b28070007/go.mod h1:KSwxdvoSiZ1xYrLW1xKGZ2jncc/UwJYEB7hMJl9kVr8=
 github.com/hanzoai/wasm v0.0.0-20260919121249-5b3376fa4533 h1:xsBjUid6i80bY8JWi6GGN5A6lFa62Lzo6HnJ9HgTmRM=
 github.com/hanzoai/wasm v0.0.0-20260919121249-5b3376fa4533/go.mod h1:HeIktRQpkAudLsAobKdB9V/VNtzmF0o/nP8eQAdMnZQ=
 github.com/hanzokv/go/extra/kvcmd/v9 v9.22.0 h1:CXCHdhHBIEk8HwJ6XkJbSclKIgyek1+7BQWkJwlqze0=

@@ -392,7 +392,7 @@ require (
 	github.com/hanzoai/search-go v0.36.0 // indirect
 	github.com/hanzoai/sendgrid-go v1.3.1 // indirect
 	github.com/hanzoai/thinking v0.1.1 // indirect
-	github.com/hanzoai/voice v0.1.4 // indirect
+	github.com/hanzoai/voice v0.1.5-0.20261220115225-aa1b28070007 // indirect
 	github.com/hanzoai/wasm v0.0.0-20260919121249-5b3376fa4533 // indirect
 	github.com/hanzokv/go/extra/kvcmd/v9 v9.22.0 // indirect
 	github.com/hanzokv/go/extra/kvotel/v9 v9.22.0 // indirect

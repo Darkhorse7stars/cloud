@@ -484,6 +484,20 @@ func (r *runtime) runtimeFor(m Sandbox, want, _ string) (string, error) {
 	return requestedClass(m.Volume, m.Network, want)
 }
 
+// resolveRuntime chooses the microVM RuntimeClass for a new sandbox lease on
+// this cluster. When the caller leaves want empty and the cluster has the
+// canonical hanzo-vm RuntimeClass "kvm" installed (handler=kvm, nodeSelector
+// hanzo.ai/kvm=true), it automatically prefers "kvm" (which provides a dedicated
+// kernel and shared filesystem for both scratch and volume/ZT leases). On
+// clusters without RuntimeClass "kvm" installed yet, it falls back cleanly and
+// automatically to the deployment policy (kata-clh / kata-fc).
+func (r *runtime) resolveRuntime(ctx context.Context, m Sandbox, want string) (string, error) {
+	if strings.TrimSpace(want) == "" && r.installed(ctx, kvmClass) {
+		return kvmClass, nil
+	}
+	return r.runtimeFor(m, want, "")
+}
+
 // sorted is the closed set, in one order. A Go map range would give a different
 // one every time, and both an error message and a derived choice that change on
 // their own are ones nobody can grep for or reproduce.

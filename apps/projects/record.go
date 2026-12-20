@@ -156,7 +156,8 @@ func keepLive(s *cloud.Service[state], ctx context.Context, org string, p Projec
 		return Release{}, err
 	}
 	pruneReleases(s, ctx, cli, org, p.Slug, keptReleases)
-	refresh(s, org)
+	// Kept releases are platform rollback copies excluded from billed footprint,
+	// so keeping one does not change the org's billable storage and needs no S3 scan.
 	return r, nil
 }
 

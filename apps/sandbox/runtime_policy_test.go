@@ -184,3 +184,65 @@ func TestKVMRuntimePlacementVerification(t *testing.T) {
 		t.Fatal("place accepted kvm without hanzo.ai/kvm=true nodeSelector")
 	}
 }
+
+func TestKVMAutoSelectionAndGracefulFallback(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name    string
+		sandbox Sandbox
+		kataFC  string
+		wantFB  string
+	}{
+		{"scratch default", Sandbox{Class: "exec"}, "", shared},
+		{"scratch with kata-fc enabled", Sandbox{Class: "exec"}, "true", preferred},
+		{"persistent project volume", Sandbox{Class: "dev", Volume: "m-acme-p-1"}, "true", shared},
+		{"zero trust network", Sandbox{Class: "exec", Network: networkZT}, "true", shared},
+		{"volume plus zero trust", Sandbox{Class: "dev", Volume: "m-acme-p-1", Network: networkZT}, "true", shared},
+	}
+
+	// Cluster WITH valid RuntimeClass/kvm installed auto-selects "kvm".
+	kvmRC := runtimeClass(kvmClass, map[string]any{"hanzo.ai/kvm": "true"}, nil)
+	clhRC := runtimeClass(shared, nil, nil)
+	rWithKVM := &runtime{dyn: fakeClasses(kvmRC, clhRC)}
+	for _, tc := range cases {
+		t.Run("installed_kvm/"+tc.name, func(t *testing.T) {
+			t.Setenv("SANDBOX_KATA_FC", tc.kataFC)
+			got, err := rWithKVM.resolveRuntime(ctx, tc.sandbox, "")
+			if err != nil || got != kvmClass {
+				t.Fatalf("resolveRuntime(kvm installed) = (%q, %v), want (%q, nil)", got, err, kvmClass)
+			}
+			// Explicit kata-clh request is still respected when matching policy.
+			if tc.wantFB == shared {
+				gotExplicit, err := rWithKVM.resolveRuntime(ctx, tc.sandbox, shared)
+				if err != nil || gotExplicit != shared {
+					t.Fatalf("resolveRuntime(explicit %s) = (%q, %v), want (%q, nil)", shared, gotExplicit, err, shared)
+				}
+			}
+		})
+	}
+
+	// Cluster WITHOUT RuntimeClass/kvm (or with unqualified kvm) gracefully falls back to kata-clh / kata-fc.
+	unqualifiedKVM := runtimeClass(kvmClass, nil, nil)
+	for _, cluster := range []struct {
+		name string
+		rt   *runtime
+	}{
+		{"no_kvm_class", &runtime{dyn: fakeClasses(clhRC)}},
+		{"unqualified_kvm_class", &runtime{dyn: fakeClasses(unqualifiedKVM, clhRC)}},
+		{"nil_dyn", &runtime{}},
+	} {
+		for _, tc := range cases {
+			t.Run("fallback_"+cluster.name+"/"+tc.name, func(t *testing.T) {
+				t.Setenv("SANDBOX_KATA_FC", tc.kataFC)
+				got, err := cluster.rt.resolveRuntime(ctx, tc.sandbox, "")
+				if err != nil || got != tc.wantFB {
+					t.Fatalf("resolveRuntime(fallback) = (%q, %v), want (%q, nil)", got, err, tc.wantFB)
+				}
+				// Disallowed runtimes are still rejected fail-closed.
+				if bad, err := cluster.rt.resolveRuntime(ctx, tc.sandbox, "runc"); err == nil || bad != "" {
+					t.Fatalf("resolveRuntime(runc) = (%q, %v), want refusal", bad, err)
+				}
+			})
+		}
+	}
+}

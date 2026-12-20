@@ -63,3 +63,14 @@ func TestAReleaseAfterTheLeaseLapsedGivesBackNothing(t *testing.T) {
 		t.Fatalf("B's own release: %v", err)
 	}
 }
+
+func TestDefaultLeasePeriodsReduceChurn(t *testing.T) {
+	p := (Periods{}).set()
+	if p.Term != 45*time.Second || p.Effect != 15*time.Second || p.Confirm != 10*time.Second {
+		t.Fatalf("default lease periods = (Term=%v, Effect=%v, Confirm=%v), want (45s, 15s, 10s)",
+			p.Term, p.Effect, p.Confirm)
+	}
+	if got := Alone().Handover(); got != 55*time.Second {
+		t.Fatalf("default Handover() = %v, want 55s", got)
+	}
+}

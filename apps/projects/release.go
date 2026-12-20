@@ -338,10 +338,10 @@ func promote(s *cloud.Service[state], ctx context.Context, org string, p Project
 	if err := s.State.store.PutRelease(ctx, r); err != nil {
 		return Release{}, err
 	}
-	pruneReleases(s, ctx, cli, org, p.Slug, keepReleases)
-	// The copy added bytes and retention may have reclaimed some; either way the
-	// org holds something new, and the storage gate reads what it holds.
-	refresh(s, org)
+	prunedBytes := pruneReleases(s, ctx, cli, org, p.Slug, keepReleases)
+	// The copy added bytes and retention may have reclaimed some; update tracked
+	// storage incrementally so the gate sees the new total without a full S3 walk.
+	accountStorage(s, ctx, org, r.Bytes-prunedBytes)
 	return r, nil
 }
 
@@ -361,17 +361,20 @@ func promote(s *cloud.Service[state], ctx context.Context, org string, p Project
 // that fails after its row is gone leaks that prefix until the project is
 // deleted (del purges the whole release space); that is wasted bytes, logged
 // with the exact prefix, and never a site serving 404s.
-func pruneReleases(s *cloud.Service[state], ctx context.Context, cli object.Store, org, slug string, keep int) {
+func pruneReleases(s *cloud.Service[state], ctx context.Context, cli object.Store, org, slug string, keep int) int64 {
 	pruned, err := s.State.store.PruneReleases(ctx, org, slug, keep)
 	if err != nil {
 		s.Log.Warn("release retention: prune failed", "org", org, "slug", slug, "err", err)
 	}
+	var reclaimed int64
 	for _, r := range pruned {
+		reclaimed += r.Bytes
 		if pErr := purgePrefix(ctx, cli, s.State.blob.bucket, r.Prefix); pErr != nil {
 			s.Log.Warn("release retention: prefix purge failed (bytes leaked)",
 				"org", org, "slug", slug, "release", r.ID, "prefix", r.Prefix, "err", pErr)
 		}
 	}
+	return reclaimed
 }
 
 // releaseServable reports that a release's BYTES are still in the store, by

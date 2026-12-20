@@ -100,9 +100,9 @@ type Config struct {
 // pod leaving the live set, states short ones and sees the same thing sooner.
 type Periods struct {
 	// A loop's lease (lead.go).
-	Term    time.Duration // 15s: how long a confirmed lease is held, from the write that confirmed it
-	Effect  time.Duration // 5s: how much of the term must remain for an effect to be admitted
-	Confirm time.Duration // 3s: how often a holder renews, and anyone else looks
+	Term    time.Duration // 45s: how long a confirmed lease is held, from the write that confirmed it
+	Effect  time.Duration // 15s: how much of the term must remain for an effect to be admitted
+	Confirm time.Duration // 10s: how often a holder renews, and anyone else looks
 	Watch   time.Duration // 1s: how often a running pass looks for its right having ended early
 
 	// The live set (members.go). Presence is how long a pod stays in it after its
@@ -120,9 +120,9 @@ type Periods struct {
 // set is p with production's length wherever p states none.
 func (p Periods) set() Periods {
 	return Periods{
-		Term:     cmp.Or(p.Term, 15*time.Second),
-		Effect:   cmp.Or(p.Effect, 5*time.Second),
-		Confirm:  cmp.Or(p.Confirm, 3*time.Second),
+		Term:     cmp.Or(p.Term, 45*time.Second),
+		Effect:   cmp.Or(p.Effect, 15*time.Second),
+		Confirm:  cmp.Or(p.Confirm, 10*time.Second),
 		Watch:    cmp.Or(p.Watch, time.Second),
 		Presence: cmp.Or(p.Presence, 10*time.Second),
 		Skew:     cmp.Or(p.Skew, 5*time.Second),

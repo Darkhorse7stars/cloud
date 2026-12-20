@@ -360,9 +360,11 @@ func acquire(s *Service, ctx context.Context, org string, payer account.Account,
 		volume = diskName(id)
 	}
 
-	// Reject incompatible requests before billing. Attached clusters need
-	// only this lease's class. Placement rechecks the handler on every start.
-	boundary, err := rt.runtimeFor(Sandbox{Volume: volume, Network: network}, spec.Runtime, "")
+	// Reject incompatible requests before billing. Prefer RuntimeClass "kvm"
+	// automatically when installed on the target cluster, falling back cleanly
+	// to kata-clh / kata-fc on clusters without it. Placement rechecks the handler
+	// on every start.
+	boundary, err := rt.resolveRuntime(ctx, Sandbox{Volume: volume, Network: network}, spec.Runtime)
 	if err != nil {
 		return Sandbox{}, zip.ErrBadRequest(err.Error())
 	}
