@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"fmt"
+	gosync "sync"
 	"testing"
 	"time"
 
@@ -247,6 +248,38 @@ func TestEngineRoutesAPushOnTheForgeToTheSyncsThatSend(t *testing.T) {
 		}
 		if fp.count() != 2 {
 			t.Fatalf("the provider reconciled %d times, want 2", fp.count())
+		}
+	})
+}
+
+// Refs of one sync that land together each keep their cursor entry: every event
+// found the cursor empty, and none writes the others away.
+func TestEngineCursorKeepsEveryRefThatLandedTogether(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		mountSync(t)
+		st := testStore(t)
+		sy := seed(t, st, Sync{
+			ID: "s1", Kind: "fake", Direction: dirBoth, Actor: "bot",
+			Source: Endpoint{Provider: "src", Locator: "s1"},
+			Target: Endpoint{Provider: "tgt", Locator: "t1"},
+		})
+		const refs = 24
+		var wg gosync.WaitGroup
+		for i := range refs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				ev := Event{Ref: fmt.Sprintf("refs/heads/b%d", i), After: fmt.Sprintf("sha%d", i)}
+				advanceCursor(context.Background(), st, mounted.Load(), sy, parseCursor(sy.Cursor), ev)
+			}()
+		}
+		wg.Wait()
+		got, err := st.Get(context.Background(), "acme", sy.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cur := parseCursor(got.Cursor); len(cur) != refs {
+			t.Fatalf("cursor holds %d of %d refs: %v", len(cur), refs, cur)
 		}
 	})
 }

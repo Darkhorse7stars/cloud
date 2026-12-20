@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"hanzo.ai/cloud/sdk"
@@ -168,16 +169,30 @@ func runOne(ctx context.Context, st *store, sy Sync, ev Event) bool {
 	if !changed {
 		return false
 	}
-	now := time.Now().Unix()
-	if ev.Ref != "" && ev.After != "" {
-		cur[ev.Ref] = ev.After
-	}
-	if err := st.SetCursor(ctx, sy.Org, sy.ID, serializeCursor(cur), now); err != nil {
-		s.Log.Warn("sync: set cursor", "sync", sy.ID, "err", err)
-	}
+	advanceCursor(ctx, st, s, sy, cur, ev)
 	s.Log.Info("sync reconciled", "sync", sy.ID, "kind", sy.Kind, "ref", ev.Ref)
 	propagate(ctx, st, sy, ev)
 	return true
+}
+
+// cursorMu orders the read-merge-write of a cursor, so two refs of one sync that
+// land together each keep their entry.
+var cursorMu sync.Mutex
+
+// advanceCursor records the ref an event landed at, merged into the cursor as it
+// stands now and not as the event found it.
+func advanceCursor(ctx context.Context, st *store, s *cloud.Service[state], sy Sync, cur map[string]string, ev Event) {
+	cursorMu.Lock()
+	defer cursorMu.Unlock()
+	if now, err := st.Get(ctx, sy.Org, sy.ID); err == nil {
+		cur = parseCursor(now.Cursor)
+	}
+	if ev.Ref != "" && ev.After != "" {
+		cur[ev.Ref] = ev.After
+	}
+	if err := st.SetCursor(ctx, sy.Org, sy.ID, serializeCursor(cur), time.Now().Unix()); err != nil {
+		s.Log.Warn("sync: set cursor", "sync", sy.ID, "err", err)
+	}
 }
 
 // propagate fires the next hop: Syncs whose SOURCE is this Sync's TARGET (a chain).
