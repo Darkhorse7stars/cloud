@@ -64,7 +64,7 @@ func installRuns(t *testing.T) *fakeRuns {
 	return f
 }
 
-// The request the implementation receives has six fields and none of them is an
+// The request the implementation receives has seven fields and none of them is an
 // item, a score, a grader or a time. A field added to it fails here until someone
 // decides it is not a way to fake one.
 func TestABenchmarkRequestCarriesNoItemScoreGraderOrTime(t *testing.T) {
@@ -77,7 +77,7 @@ func TestABenchmarkRequestCarriesNoItemScoreGraderOrTime(t *testing.T) {
 		}
 	}
 	sort.Strings(got)
-	want := []string{"arms", "benchmark", "candidate", "hypothesis", "model", "n"}
+	want := []string{"arms", "benchmark", "candidate", "hypothesis", "model", "n", "study"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("BenchmarkRequest fields = %v, want %v", got, want)
 	}
@@ -90,7 +90,8 @@ func TestABenchmarkRunIsStartedAndReadBackByItsOrgAlone(t *testing.T) {
 	// What a caller tries to send besides the six: an item list, scores, a grader,
 	// a timestamp, a receipt. None of it has a field, so none of it arrives.
 	body := map[string]any{
-		"benchmark": "gpqa-diamond", "model": "zen7", "arms": []string{"baseline-a"}, "n": 50,
+		"benchmark": "gpqa-diamond", "model": "zen7", "arms": []string{"zen7", "baseline-a"}, "n": 50, "study": "lineage-one",
+		"hypothesis": "lineage-hyp-v1",
 		"items":      []any{map[string]any{"id": "q1", "gold": "B"}},
 		"score":      0.99,
 		"scores":     []any{1, 1, 1},
@@ -111,18 +112,18 @@ func TestABenchmarkRunIsStartedAndReadBackByItsOrgAlone(t *testing.T) {
 	if err := json.Unmarshal(out, &sum); err != nil {
 		t.Fatal(err)
 	}
-	if sum["eval"] != "ev_0123456789abcdef0123456789abcdef" || sum["status"] != "queued" {
+	if sum["id"] != "ev_0123456789abcdef0123456789abcdef" || sum["status"] != "queued" {
 		t.Fatalf("answer = %v, want the cloud's own eval id and status", sum)
 	}
 	if len(f.got) != 1 {
 		t.Fatalf("implementation saw %d requests", len(f.got))
 	}
-	if g := f.got[0]; g.Benchmark != "gpqa-diamond" || g.Model != "zen7" || g.N != 50 || !reflect.DeepEqual(g.Arms, []string{"baseline-a"}) || g.Authorization != "Bearer tok" {
+	if g := f.got[0]; g.Benchmark != "gpqa-diamond" || g.Model != "zen7" || g.N != 50 || !reflect.DeepEqual(g.Arms, []string{"baseline-a"}) || g.Study != "lineage-one" || g.Hypothesis != "lineage-hyp-v1" || g.Authorization != "Bearer tok" {
 		t.Fatalf("implementation saw %+v", g)
 	}
 
 	// The run reads back for the org that started it, and as nothing for another.
-	code, out = do(t, app, http.MethodGet, "/v1/eval/runs/"+sum["eval"].(string), "acme", nil)
+	code, out = do(t, app, http.MethodGet, "/v1/eval/runs/"+sum["id"].(string), "acme", nil)
 	if code != http.StatusOK {
 		t.Fatalf("read: %d %s", code, out)
 	}
@@ -131,10 +132,10 @@ func TestABenchmarkRunIsStartedAndReadBackByItsOrgAlone(t *testing.T) {
 			t.Errorf("a run read back names %q: %s", leak, out)
 		}
 	}
-	if code, out = do(t, app, http.MethodGet, "/v1/eval/runs/"+sum["eval"].(string), "rival", nil); code != http.StatusNotFound {
+	if code, out = do(t, app, http.MethodGet, "/v1/eval/runs/"+sum["id"].(string), "rival", nil); code != http.StatusNotFound {
 		t.Fatalf("another org's read: %d %s, want 404", code, out)
 	}
-	if code, _ = do(t, app, http.MethodGet, "/v1/eval/runs/"+sum["eval"].(string), "", nil); code != http.StatusUnauthorized {
+	if code, _ = do(t, app, http.MethodGet, "/v1/eval/runs/"+sum["id"].(string), "", nil); code != http.StatusUnauthorized {
 		t.Fatalf("nobody's read: %d, want 401", code)
 	}
 }
@@ -162,14 +163,16 @@ func TestABenchmarkRunTakesNoDatasetJudgeOrLimit(t *testing.T) {
 		}
 	}
 	for name, body := range map[string]map[string]any{
-		"a malformed id":      {"benchmark": "GPQA Diamond!", "model": "zen7"},
-		"no model":            {"benchmark": "gpqa-diamond"},
-		"a negative n":        {"benchmark": "gpqa-diamond", "model": "zen7", "n": -1},
-		"too large an n":      {"benchmark": "gpqa-diamond", "model": "zen7", "n": 1 << 20},
-		"too many arms":       {"benchmark": "gpqa-diamond", "model": "zen7", "arms": []string{"a", "b", "c", "d"}},
-		"an arm repeated":     {"benchmark": "gpqa-diamond", "model": "zen7", "arms": []string{"zen7"}},
-		"a blank arm":         {"benchmark": "gpqa-diamond", "model": "zen7", "arms": []string{" "}},
-		"arms with a dataset": {"dataset": "mine", "model": "zen7", "arms": []string{"x"}},
+		"a malformed id":       {"benchmark": "GPQA Diamond!", "model": "zen7"},
+		"no model":             {"benchmark": "gpqa-diamond"},
+		"a negative n":         {"benchmark": "gpqa-diamond", "model": "zen7", "n": -1},
+		"too large an n":       {"benchmark": "gpqa-diamond", "model": "zen7", "n": 1 << 20},
+		"too many arms":        {"benchmark": "gpqa-diamond", "model": "zen7", "arms": []string{"a", "b", "c", "d", "e", "f"}},
+		"an arm repeated":      {"benchmark": "gpqa-diamond", "model": "zen7", "arms": []string{"x", "x"}},
+		"a malformed study":    {"benchmark": "gpqa-diamond", "model": "zen7", "study": "Not A Slug"},
+		"study with a dataset": {"dataset": "mine", "model": "zen7", "study": "lineage-one"},
+		"a blank arm":          {"benchmark": "gpqa-diamond", "model": "zen7", "arms": []string{" "}},
+		"arms with a dataset":  {"dataset": "mine", "model": "zen7", "arms": []string{"x"}},
 	} {
 		if code, out := doAuth(t, app, http.MethodPost, "/v1/eval/runs", "acme", "Bearer tok", body); code != http.StatusBadRequest {
 			t.Errorf("%s: %d %s, want 400", name, code, out)

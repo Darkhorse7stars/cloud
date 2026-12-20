@@ -111,6 +111,13 @@ type ResearchScoredIn struct {
 	// Hypothesis is the hypothesis_id (sha256:<hex>) the eval tests, when the
 	// project holds one. Empty names none.
 	Hypothesis string `json:"hypothesis,omitempty"`
+	// HypothesisID is the id of the pre-registered hypothesis the eval tests as the
+	// caller named it: a sha256:<hex> id or the slug a science lineage registered it
+	// under. Every run of the eval carries it. Empty names none.
+	HypothesisID string `json:"hypothesis_id,omitempty"`
+	// Study is the study the eval's runs belong to: a lineage's slug. Every run of
+	// the eval carries it. Empty names none.
+	Study string `json:"study,omitempty"`
 	// Filer is who the run is filed for.
 	Filer ResearchFiler `json:"filer"`
 	// StartedAt is when the eval service accepted the request, unix seconds on its

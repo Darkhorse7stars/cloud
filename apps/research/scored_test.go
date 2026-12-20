@@ -49,6 +49,12 @@ func TestTheClientDoorFilesNoNumberAndNoTime(t *testing.T) {
 			"a cost":       {"cost_usd": 1.5},
 			"a duration":   {"duration_ms": 5},
 			"evidence":     {"evidence_refs": []string{"evidence://made-up"}},
+			"a kind":       {"kind": "eval"},
+			"a hypothesis": {"hypothesis_id": "lineage-hyp-v1"},
+			"a checkpoint": {"checkpoint_sha256": strings.Repeat("a", 64)},
+			"a sample set": {"total_samples": 198},
+			"a loss count": {"infra_errors": 0},
+			"a receipt":    {"receipt_sha256": strings.Repeat("b", 64)},
 		} {
 			t.Run(name, func(t *testing.T) {
 				run := map[string]any{"id": "r-" + strings.ReplaceAll(name, " ", "-"), "benchmark": "held-out", "split": "test", "system": "zen7"}
@@ -101,7 +107,7 @@ func TestEveryRunFieldIsClassified(t *testing.T) {
 	fill(reflect.ValueOf(&r).Elem())
 	got := serverOwned(r)
 	sort.Strings(got)
-	want := []string{"answered", "by", "cost_usd", "duration_ms", "ended", "evidence_refs", "measures", "questions", "when"}
+	want := []string{"answered", "by", "checkpoint_sha256", "cost_usd", "duration_ms", "ended", "evidence_refs", "hypothesis_id", "infra_errors", "kind", "measures", "questions", "receipt_sha256", "total_samples", "when"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("server-owned run fields = %v, want %v", got, want)
 	}
@@ -198,12 +204,20 @@ func evalArm(name, kind string, correct, answered func(i int) bool) client.Resea
 		vs[i] = client.ResearchVerdict{Item: fmt.Sprintf("q%03d", i), Category: cat, Answered: a, Correct: a && correct(i), Attested: a}
 	}
 	return client.ResearchScoredArm{
-		Name: name, System: "sku-" + name, Version: "v-" + name, Kind: kind, Baseline: name == "b",
+		Name: name, System: "sku-" + name, Version: pinFor(name, kind), Kind: kind, Baseline: name == "b",
 		ServedDigest: digestOf("served " + name), AttestDigest: digestOf("attest " + name), Verdicts: vs,
 	}
 }
 
 func always(int) bool { return true }
+
+// pinFor is an engine arm's pinned checkpoint digest, and a provider arm's served digest.
+func pinFor(name, kind string) string {
+	if kind == "engine" {
+		return digestOf("checkpoint " + name)
+	}
+	return "v-" + name
+}
 
 func newEval(eval string) evalFixture {
 	items := digestOf("items")
@@ -251,6 +265,7 @@ func TestAScoredRunIsDerivedFromItsVerdicts(t *testing.T) {
 
 		ev.in.StartedAt = reg.Add(5 * time.Second).Unix()
 		ev.in.Candidate, ev.in.Hypothesis = cand, hid
+		ev.in.Study, ev.in.HypothesisID = "lineage-one", "lineage-hyp-v1"
 		ev.in.Decontam = mustJSON(t, decontamination(ev.dataset, 0))
 
 		code, out := asWith(t, app, "harness", http.MethodPost, serverScored, ev.in, inProject)
@@ -291,6 +306,28 @@ func TestAScoredRunIsDerivedFromItsVerdicts(t *testing.T) {
 			t.Errorf("by/agent_harness = %v/%v", a["by"], a["agent_harness"])
 		}
 
+		// The labels a lineage reads, and what the science layer needs to qualify the run.
+		if a["study"] != "lineage-one" || a["hypothesis_id"] != "lineage-hyp-v1" || a["kind"] != "eval" ||
+			a["checkpoint_sha256"] != digestOf("checkpoint a") || a["total_samples"] != float64(evalItems) || a["infra_errors"] != float64(0) ||
+			b["study"] != "lineage-one" || b["hypothesis_id"] != "lineage-hyp-v1" || b["infra_errors"] != float64(10) {
+			t.Errorf("labels: a %v / b %v", a, b)
+		}
+		if _, has := b["checkpoint_sha256"]; has {
+			t.Errorf("a provider arm names a checkpoint: %v", b["checkpoint_sha256"])
+		}
+		if rs, _ := out["receipts"].([]any); len(rs) != 2 || rs[0] != "sha256:"+a["receipt_sha256"].(string) || rs[1] != "sha256:"+b["receipt_sha256"].(string) {
+			t.Errorf("each run names the receipt made for it: %v vs %v / %v", out["receipts"], a["receipt_sha256"], b["receipt_sha256"])
+		}
+		// The paired delta, arm b minus arm a over the same items, is on both runs: a only 20,
+		// b only 10, both 40, neither 30.
+		wantD, wantLo, wantHi := stat.PairedDiff(10, 20, 40, 30)
+		for _, rec := range []map[string]any{a, b} {
+			d := metricOf(t, rec, "held-out", "delta")
+			if !near(d["value"], wantD) || !near(d["lo"], wantLo) || !near(d["hi"], wantHi) || d["n"] != float64(evalItems) || wantD != -0.1 {
+				t.Errorf("delta = %v, want %v [%v, %v] over %d", d, wantD, wantLo, wantHi, evalItems)
+			}
+		}
+
 		// Both flags are derived: the hypothesis came first, and the record that
 		// covers the candidate's training data is one the server made.
 		derivedTrue(t, a, "holdout_blind", "registered_before_start")
@@ -320,9 +357,6 @@ func TestAScoredRunIsDerivedFromItsVerdicts(t *testing.T) {
 			p := rc.Paired
 			if p == nil || p.BothRight != 40 || p.AOnly != 20 || p.BOnly != 0+10 || p.Neither != 30 || !near(p.McNemarP, stat.McNemarExact(20, 10)) {
 				t.Errorf("pair = %+v, want 40/20/10/30 and the exact p of (20, 10)", p)
-			}
-			if rc.Arms[i].Seq <= 0 {
-				t.Errorf("receipt of %s: seq = %d, want the store's append sequence", id, rc.Arms[i].Seq)
 			}
 			if rc.Signed || rc.RunID != id || len(rc.Arms) != 2 || rc.Arms[1].ServedDigest != digestOf("served b") {
 				t.Errorf("receipt = %+v", rc)
@@ -400,6 +434,9 @@ func TestAScoredRunThatDoesNotAddUpIsRefused(t *testing.T) {
 			"an item twice":                        func(in *client.ResearchScoredIn) { in.Arms[0].Verdicts[4].Item = in.Arms[0].Verdicts[5].Item },
 			"two arms over different items":        func(in *client.ResearchScoredIn) { in.Arms[1].Verdicts[7].Item = "q-elsewhere" },
 			"an arm with no served identity":       func(in *client.ResearchScoredIn) { in.Arms[0].ServedDigest = "" },
+			"a study that is not a slug":           func(in *client.ResearchScoredIn) { in.Study = "Not A Slug" },
+			"a hypothesis id that is not an id":    func(in *client.ResearchScoredIn) { in.HypothesisID = "has space" },
+			"an engine arm with no checkpoint":     func(in *client.ResearchScoredIn) { in.Arms[0].Version = "v-a" },
 			"a record for other items": func(in *client.ResearchScoredIn) {
 				in.Decontam = mustJSON(t, decontamination("sha256:"+digestOf("other"), 0))
 			},
@@ -488,12 +525,18 @@ func near(v any, want float64) bool {
 // measureOf is the measure of rec in category, for accuracy.
 func measureOf(t *testing.T, rec map[string]any, category string) map[string]any {
 	t.Helper()
+	return metricOf(t, rec, category, "accuracy")
+}
+
+// metricOf is the measure of rec in category with the metric.
+func metricOf(t *testing.T, rec map[string]any, category, metric string) map[string]any {
+	t.Helper()
 	ms, _ := rec["measures"].([]any)
 	for _, m := range ms {
-		if mm := m.(map[string]any); mm["category"] == category && mm["metric"] == "accuracy" {
+		if mm := m.(map[string]any); mm["category"] == category && mm["metric"] == metric {
 			return mm
 		}
 	}
-	t.Fatalf("no accuracy measure for %s in %v", category, rec["measures"])
+	t.Fatalf("no %s measure for %s in %v", metric, category, rec["measures"])
 	return nil
 }

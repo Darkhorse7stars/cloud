@@ -26,15 +26,18 @@ import (
 )
 
 const (
-	// maxBenchmarkArms bounds the models one benchmark run pairs: the model asked
-	// for and up to three baselines.
-	maxBenchmarkArms = 4
+	// maxBenchmarkArms bounds the arms one benchmark run measures: the model asked
+	// for, a contrast and the ablations of a lineage.
+	maxBenchmarkArms = 6
 	// maxBenchmarkItems bounds how many items one run draws.
 	maxBenchmarkItems = 5000
 )
 
 // benchmarkIDRE is the shape of a registry id.
 var benchmarkIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+
+// studyRE is a lineage's slug.
+var studyRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{2,62}$`)
 
 // BenchmarkRequest is what a caller may say about a benchmark run: which
 // benchmark, which models, how many items, and which candidate and hypothesis the
@@ -46,8 +49,11 @@ type BenchmarkRequest struct {
 	Benchmark string `json:"benchmark"`
 	// Model is the model to measure, by the name the catalog gives it.
 	Model string `json:"model"`
-	// Arms are baselines to measure on the same items, so the result is a paired
-	// comparison. Each is a catalog model name.
+	// Arms are measured on the same items as Model, so the result is a paired
+	// comparison: Model is the matched baseline, arm a; the first of Arms that is not
+	// Model is the contrast, arm b, and the paired delta is b minus a; any others are
+	// reported beside them. An entry equal to Model is ignored. Each is a catalog
+	// model name.
 	Arms []string `json:"arms,omitempty"`
 	// N is how many items to draw. The cloud chooses which, in an order it fixes
 	// for every arm of the run; zero draws the benchmark's whole set.
@@ -58,6 +64,12 @@ type BenchmarkRequest struct {
 	// Hypothesis is the hypothesis_id (sha256:<hex>) the run tests, when the
 	// project holds one.
 	Hypothesis string `json:"hypothesis,omitempty"`
+	// Study is the study every run of this one belongs to: a lineage's slug. Empty
+	// names none.
+	Study string `json:"study,omitempty"`
+	// IdempotencyKey is the caller's key for starting this run once: the same key
+	// from the same org answers the run it started.
+	IdempotencyKey string `json:"-"`
 	// Authorization is the caller's own bearer, passed to the implementation for the
 	// calls it makes as the caller. It is never recorded.
 	Authorization string `json:"-"`
@@ -105,12 +117,19 @@ type BenchmarkPair struct {
 	Neither int `json:"neither"`
 	// P is the exact two-sided McNemar p-value over the discordant items.
 	P float64 `json:"p"`
+	// Delta is arm b's accuracy minus arm a's, in fractions of one, over the items
+	// both were measured on.
+	Delta float64 `json:"delta"`
+	// Lo is the lower end of the 95% interval of Delta, matched pairs.
+	Lo float64 `json:"lo"`
+	// Hi is the upper end of the 95% interval of Delta, matched pairs.
+	Hi float64 `json:"hi"`
 }
 
 // BenchmarkRun is a benchmark run as the cloud holds it.
 type BenchmarkRun struct {
 	// Eval is the run's id, `ev_` and 32 lowercase hex digits.
-	Eval string `json:"eval"`
+	Eval string `json:"id"`
 	// Benchmark is the registry id the items were drawn from.
 	Benchmark string `json:"benchmark"`
 	// Status is queued, running, done, partial or failed. Partial is a run some of
@@ -173,10 +192,8 @@ func (s *service) startBenchmark(ctx context.Context, in *runRequest) (*runSumma
 	req := BenchmarkRequest{
 		Benchmark: strings.TrimSpace(in.Benchmark), Model: strings.TrimSpace(in.Model), N: in.N,
 		Candidate: strings.TrimSpace(in.Candidate), Hypothesis: strings.TrimSpace(in.Hypothesis),
+		Study: strings.TrimSpace(in.Study), IdempotencyKey: strings.TrimSpace(in.IdempotencyKey),
 		Authorization: strings.TrimSpace(in.Authorization),
-	}
-	for _, a := range in.Arms {
-		req.Arms = append(req.Arms, strings.TrimSpace(a))
 	}
 	switch {
 	case !benchmarkIDRE.MatchString(req.Benchmark):
@@ -185,17 +202,31 @@ func (s *service) startBenchmark(ctx context.Context, in *runRequest) (*runSumma
 		return nil, zip.ErrBadRequest("evals/runs: model is required")
 	case req.N < 0 || req.N > maxBenchmarkItems:
 		return nil, zip.Errorf(http.StatusBadRequest, "evals/runs: n is 0 for the whole set, or 1 to %d", maxBenchmarkItems)
-	case len(req.Arms)+1 > maxBenchmarkArms:
-		return nil, zip.Errorf(http.StatusBadRequest, "evals/runs: a run pairs at most %d models", maxBenchmarkArms)
+	case req.Study != "" && !studyRE.MatchString(req.Study):
+		return nil, zip.ErrBadRequest("evals/runs: study is a lowercase slug of 3 to 63 characters")
+	case len(req.IdempotencyKey) > 200:
+		return nil, zip.ErrBadRequest("evals/runs: the idempotency key is at most 200 bytes")
 	case req.Authorization == "":
 		return nil, zip.ErrUnauthorized("evals/runs: missing Authorization bearer")
 	}
+	// Model is arm a. An arm named Model again is the same arm, ignored; any other arm
+	// named twice, or blank, is an error.
 	seen := map[string]bool{req.Model: true}
-	for _, a := range req.Arms {
-		if a == "" || seen[a] {
-			return nil, zip.ErrBadRequest("evals/runs: each arm is a different, named model")
+	for _, a := range in.Arms {
+		a = strings.TrimSpace(a)
+		switch {
+		case a == "":
+			return nil, zip.ErrBadRequest("evals/runs: each arm is a named model")
+		case a == req.Model:
+			continue
+		case seen[a]:
+			return nil, zip.ErrBadRequest("evals/runs: each arm is a different model")
 		}
 		seen[a] = true
+		req.Arms = append(req.Arms, a)
+	}
+	if len(req.Arms)+1 > maxBenchmarkArms {
+		return nil, zip.Errorf(http.StatusBadRequest, "evals/runs: a run measures at most %d arms", maxBenchmarkArms)
 	}
 	b, err := benchmarkRuns()
 	if err != nil {

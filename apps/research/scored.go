@@ -56,7 +56,10 @@ var (
 	evalRunRE = regexp.MustCompile(`^ev_[0-9a-f]{32}-[a-z0-9]{1,8}$`)
 	evalIDRE  = regexp.MustCompile(`^ev_[0-9a-f]{32}$`)
 	armNameRE = regexp.MustCompile(`^[a-z0-9]{1,8}$`)
-	benchIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	studyRE   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{2,62}$`)
+	// hypothesisIDRE is a ledger hypothesis id or the slug a science lineage registered one under.
+	hypothesisIDRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+	benchIDRE      = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 )
 
 // mountedOps is the ops of the mounted research plane, set at Mount beside
@@ -107,6 +110,10 @@ func validateScored(in *client.ResearchScoredIn) error {
 		return bad("an eval has 1 to %d arms", maxScoredArms)
 	case strings.TrimSpace(in.Filer.By) == "" || len(in.Filer.As) == 0:
 		return bad("a scored run is filed for a validated caller")
+	case in.Study != "" && !studyRE.MatchString(in.Study):
+		return bad("study is a lowercase slug of 3 to 63 characters")
+	case in.HypothesisID != "" && !hypothesisIDRE.MatchString(in.HypothesisID):
+		return bad("hypothesis_id is a sha256 id or a registered hypothesis slug")
 	}
 	var shape map[string]string
 	names := map[string]bool{}
@@ -120,6 +127,9 @@ func validateScored(in *client.ResearchScoredIn) error {
 		}
 		if strings.TrimSpace(a.System) == "" {
 			return bad("arm %s names no system", a.Name)
+		}
+		if a.Kind == "engine" && !isDigest(a.Version) {
+			return bad("arm %s is served by an engine, so its version is the checkpoint digest it was pinned to", a.Name)
 		}
 		if !isDigest(a.ServedDigest) || !isDigest(a.AttestDigest) {
 			return bad("arm %s must carry the digests of the served identity and of the attestation it was verified against", a.Name)
@@ -232,6 +242,9 @@ type scoredReceipt struct {
 	Arms      []receiptArm  `json:"arms"`
 	Paired    *receiptPair  `json:"paired,omitempty"`
 	Decontam  string        `json:"decontam,omitempty"`
+	// Study and HypothesisID are the labels every run of the eval carries.
+	Study        string `json:"study,omitempty"`
+	HypothesisID string `json:"hypothesis_id,omitempty"`
 	// Signed is false until hanzod signs its ledger head: the worker's record is
 	// hash-chained and bound to the server's nonces, not signed.
 	Signed bool `json:"signed"`
@@ -246,7 +259,6 @@ type receiptGrader struct {
 type receiptArm struct {
 	Name         string  `json:"name"`
 	Run          string  `json:"run"`
-	Seq          int64   `json:"seq"`
 	System       string  `json:"system"`
 	Version      string  `json:"version"`
 	Kind         string  `json:"kind"`
@@ -334,59 +346,33 @@ func (o ops) recordScored(ctx context.Context, in *client.ResearchScoredIn) (*cl
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "research run read failed")
 	}
-	if len(have) < len(ids) {
-		runs := make([]Run, len(in.Arms))
-		for i, a := range in.Arms {
-			t := armTallyOf(a.Verdicts)
-			items, answered := in.Items, t.answered
-			temp, maxTok := in.Temperature, in.MaxTokens
-			runs[i] = Run{
-				ID: ids[i], Benchmark: in.Benchmark, Split: in.Split, System: a.System, Version: a.Version,
-				Baseline: a.Baseline, Reader: a.System, Temperature: &temp, MaxTokens: &maxTok,
-				DatasetDigest: "sha256:" + bareDigest(in.ItemsSHA256), Candidate: in.Candidate, Hypothesis: in.Hypothesis,
-				Commit: in.GraderCommit, Questions: &items, Answered: &answered,
-				When: started.Format(time.RFC3339), Ended: now.Format(time.RFC3339), By: in.Filer.By,
-				AgentModel: a.System, AgentHarness: "eval", ProvenanceAuditRef: decontam,
-				Measures: scoredMeasures(t, in.Items),
-				Notes:    fmt.Sprintf("eval %s arm %s (%s); grader %s sha256:%s at %s", in.Eval, a.Name, a.Kind, in.GraderID, bareDigest(in.GraderSHA256), in.GraderCommit),
-			}
-		}
-		f := filer{by: strings.TrimSpace(in.Filer.By), as: in.Filer.As, person: in.Filer.Person}
-		if _, err := o.fileRuns(ctx, st, org, proj, runs, f); err != nil {
-			return nil, err
-		}
-	}
-	filed, err := st.runs(ctx, runFilter{Project: proj, IDs: ids})
-	if err != nil || len(filed) != len(ids) {
-		return nil, zip.Errorf(http.StatusInternalServerError, "research run read failed")
-	}
-	seqs, err := o.seqsOf(ctx, st, proj, ids)
-	if err != nil {
-		return nil, err
+	// The receipts are made first, so each run can name the receipt made for it, and a
+	// replay of a filed eval rebuilds the same bytes from the time its runs carry.
+	ended := now.Format(time.RFC3339)
+	if len(have) == len(ids) {
+		ended = have[0].Ended
 	}
 	rc := scoredReceipt{
 		Schema: receiptSchemaEval, Eval: in.Eval, Benchmark: in.Benchmark, Split: in.Split, Items: in.Items,
 		ItemsSHA: "sha256:" + bareDigest(in.ItemsSHA256),
 		Grader:   receiptGrader{ID: in.GraderID, SHA256: "sha256:" + bareDigest(in.GraderSHA256), Commit: in.GraderCommit},
-		FiledBy:  strings.TrimSpace(in.Filer.By), Started: started.Format(time.RFC3339), Ended: filed[0].Ended,
-		Decontam: decontam,
-	}
-	byID := make(map[string]Run, len(filed))
-	for _, r := range filed {
-		byID[r.ID] = r
+		FiledBy:  strings.TrimSpace(in.Filer.By), Started: started.Format(time.RFC3339), Ended: ended,
+		Decontam: decontam, Study: in.Study, HypothesisID: in.HypothesisID,
 	}
 	for i, a := range in.Arms {
 		t := armTallyOf(a.Verdicts)
 		lo, hi := stat.Wilson(t.correct, in.Items)
 		rc.Arms = append(rc.Arms, receiptArm{
-			Name: a.Name, Run: ids[i], Seq: seqs[ids[i]], System: a.System, Version: a.Version, Kind: a.Kind,
+			Name: a.Name, Run: ids[i], System: a.System, Version: a.Version, Kind: a.Kind,
 			ServedDigest: a.ServedDigest, AttestDigest: a.AttestDigest, VerdictsSHA: verdictsDigest(a.Verdicts),
 			N: in.Items, Answered: t.answered, Correct: t.correct, Accuracy: float64(t.correct) / float64(in.Items), Lo: lo, Hi: hi,
 		})
 	}
+	var pair *receiptPair
 	if len(in.Arms) > 1 {
-		rc.Paired = pairOf(in.Arms[0], in.Arms[1])
-		rc.Paired.A, rc.Paired.B = in.Arms[0].Name, in.Arms[1].Name
+		pair = pairOf(in.Arms[0], in.Arms[1])
+		pair.A, pair.B = in.Arms[0].Name, in.Arms[1].Name
+		rc.Paired = pair
 	}
 	receipts := make([]string, len(in.Arms))
 	for i, a := range in.Arms {
@@ -401,12 +387,59 @@ func (o ops) recordScored(ctx context.Context, in *client.ResearchScoredIn) (*cl
 		if err != nil {
 			return nil, err
 		}
-		receipts[i] = "sha256:" + sha
+		receipts[i] = sha
+	}
+	if len(have) < len(ids) {
+		runs := make([]Run, len(in.Arms))
+		for i, a := range in.Arms {
+			t := armTallyOf(a.Verdicts)
+			items, answered, lost := in.Items, t.answered, in.Items-t.answered
+			temp, maxTok := in.Temperature, in.MaxTokens
+			runs[i] = Run{
+				ID: ids[i], Benchmark: in.Benchmark, Split: in.Split, System: a.System, Version: a.Version,
+				Baseline: a.Baseline, Reader: a.System, Temperature: &temp, MaxTokens: &maxTok, Study: in.Study,
+				DatasetDigest: "sha256:" + bareDigest(in.ItemsSHA256), Candidate: in.Candidate, Hypothesis: in.Hypothesis,
+				Commit: in.GraderCommit, Questions: &items, Answered: &answered,
+				When: started.Format(time.RFC3339), Ended: ended, By: in.Filer.By,
+				AgentModel: a.System, AgentHarness: "eval", ProvenanceAuditRef: decontam,
+				Kind: "eval", HypothesisID: in.HypothesisID, TotalSamples: &items, InfraErrors: &lost, ReceiptSHA256: receipts[i],
+				Measures: scoredMeasures(t, in.Items),
+				Notes:    fmt.Sprintf("eval %s arm %s (%s); grader %s sha256:%s at %s", in.Eval, a.Name, a.Kind, in.GraderID, bareDigest(in.GraderSHA256), in.GraderCommit),
+			}
+			if a.Kind == "engine" {
+				runs[i].CheckpointSHA256 = bareDigest(a.Version)
+			}
+			if pair != nil && i < 2 {
+				runs[i].Measures = append(runs[i].Measures, deltaMeasure(in.Benchmark, in.Items, pair))
+			}
+		}
+		f := filer{by: strings.TrimSpace(in.Filer.By), as: in.Filer.As, person: in.Filer.Person}
+		if _, err := o.fileRuns(ctx, st, org, proj, runs, f); err != nil {
+			return nil, err
+		}
+	}
+	filed, err := st.runs(ctx, runFilter{Project: proj, IDs: ids})
+	if err != nil || len(filed) != len(ids) {
+		return nil, zip.Errorf(http.StatusInternalServerError, "research run read failed")
 	}
 	if e := o.shipDurable(org); e != nil {
 		return nil, e
 	}
-	return &client.ResearchScoredOut{Runs: ids, Receipts: receipts, Decontam: decontam}, nil
+	out := make([]string, len(receipts))
+	for i, sha := range receipts {
+		out[i] = "sha256:" + sha
+	}
+	return &client.ResearchScoredOut{Runs: ids, Receipts: out, Decontam: decontam}, nil
+}
+
+// deltaMeasure is the paired contrast of an eval: arm b's accuracy minus arm a's over
+// the one item set both answered, in fractions of one, with the 95% interval of the
+// matched difference. Arm a is the matched baseline and arm b the contrast. It is the
+// number a lineage reads, and only the eval service can make it.
+func deltaMeasure(benchmark string, items int, p *receiptPair) Measure {
+	d, lo, hi := stat.PairedDiff(p.BOnly, p.AOnly, p.BothRight, p.Neither)
+	n := items
+	return Measure{Category: benchmark, Metric: "delta", Value: d, Lo: &lo, Hi: &hi, N: &n, Of: &n}
 }
 
 // fileMadeByEval stores bytes the eval service produced, content-addressed and
@@ -434,25 +467,6 @@ func (o ops) fileMadeByEval(ctx context.Context, st *store, proj, filedBy string
 		return "", zip.Errorf(http.StatusInternalServerError, "research produced record failed")
 	}
 	return hash, nil
-}
-
-// seqsOf is the append sequence of the newest version of each run id.
-func (o ops) seqsOf(ctx context.Context, st *store, proj string, ids []string) (map[string]int64, error) {
-	recs, err := loadAll[runRecord](ctx, st, kindRun)
-	if err != nil {
-		return nil, zip.Errorf(http.StatusInternalServerError, "research run read failed")
-	}
-	want := map[string]bool{}
-	for _, id := range ids {
-		want[id] = true
-	}
-	out := map[string]int64{}
-	for _, r := range recs {
-		if r.Project == proj && want[r.ID] && r.Seq > out[r.ID] {
-			out[r.ID] = r.Seq
-		}
-	}
-	return out, nil
 }
 
 // candidateData answers the training data a candidate named, with its bytes where

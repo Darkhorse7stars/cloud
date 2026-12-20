@@ -328,6 +328,27 @@ type Run struct {
 	// EvidenceRefs lists per-question/per-item evidence artifact digests or URIs
 	// verified in the research artifact/evidence store. Required for promotion.
 	EvidenceRefs []string `json:"evidence_refs,omitempty"`
+	// Kind is what the run is: eval for a run the eval service graded. Only the eval
+	// service sets it; a write that sets it is refused.
+	Kind string `json:"kind,omitempty"`
+	// HypothesisID is the id of the pre-registered hypothesis an eval run tests, as
+	// the caller of the eval service named it: the ledger's own sha256:<hex> id or
+	// the id a science lineage registered it under. Only the eval service sets it.
+	HypothesisID string `json:"hypothesis_id,omitempty"`
+	// CheckpointSHA256 is the checkpoint the engine that answered was pinned to, 64
+	// lowercase hex, for an eval run served by our own engine. Only the eval service
+	// sets it.
+	CheckpointSHA256 string `json:"checkpoint_sha256,omitempty"`
+	// TotalSamples is how many items the eval run drew. Only the eval service sets it.
+	TotalSamples *int `json:"total_samples,omitempty"`
+	// InfraErrors is how many of those items came back with no answer the eval
+	// service could verify, each of which scores wrong. Only the eval service sets
+	// it.
+	InfraErrors *int `json:"infra_errors,omitempty"`
+	// ReceiptSHA256 is the content address (64 lowercase hex) of the run receipt the
+	// eval service made for this run, stored in the ledger's artifacts. Only the
+	// eval service sets it.
+	ReceiptSHA256 string `json:"receipt_sha256,omitempty"`
 	// HoldoutBlind is DERIVED, never taken from a write: the server sets it from
 	// the hypothesis this run names, true only when that hypothesis was registered
 	// before the run's reported start and before the run was first filed. A value

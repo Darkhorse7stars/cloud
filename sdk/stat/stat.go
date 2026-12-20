@@ -54,3 +54,48 @@ func logChoose(n, k int) float64 {
 	c, _ := math.Lgamma(float64(n-k) + 1)
 	return a - b - c
 }
+
+// PairedDiff is the difference between two arms' accuracies over one item set, arm
+// one minus arm two, with its 95% interval, as fractions of one. only1 is the items
+// only arm one got right, only2 the items only arm two did, both and neither the
+// rest. The interval is Newcombe's score interval for matched pairs (method 10),
+// which takes the correlation of the arms into account. Arms that agreed on every
+// item would make that interval a point, which no sample can claim, so then it is
+// the interval for one disagreement split evenly. No trials is (0, 0, 0).
+func PairedDiff(only1, only2, both, neither int) (diff, lo, hi float64) {
+	n := only1 + only2 + both + neither
+	if n <= 0 {
+		return 0, 0, 0
+	}
+	b, c := float64(only1), float64(only2)
+	if only1+only2 == 0 {
+		b, c = 0.5, 0.5
+	}
+	d, l, h := newcombe(b, c, float64(both), float64(neither))
+	diff = float64(only1-only2) / float64(n)
+	return diff, math.Max(-1, diff-(d-l)), math.Min(1, diff+(h-d))
+}
+
+// newcombe is method 10 over a table of counts, which need not be whole.
+func newcombe(only1, only2, both, neither float64) (diff, lo, hi float64) {
+	n := only1 + only2 + both + neither
+	p1, p2 := (both+only1)/n, (both+only2)/n
+	l1, u1 := wilsonOf(p1, n)
+	l2, u2 := wilsonOf(p2, n)
+	var phi float64
+	if den := math.Sqrt((both + only1) * (only2 + neither) * (both + only2) * (only1 + neither)); den > 0 {
+		phi = (both*neither - only1*only2) / den
+	}
+	diff = p1 - p2
+	lo = diff - math.Sqrt(math.Max(0, (p1-l1)*(p1-l1)-2*phi*(p1-l1)*(u2-p2)+(u2-p2)*(u2-p2)))
+	hi = diff + math.Sqrt(math.Max(0, (u1-p1)*(u1-p1)-2*phi*(u1-p1)*(p2-l2)+(p2-l2)*(p2-l2)))
+	return diff, lo, hi
+}
+
+// wilsonOf is the Wilson interval for a proportion p over n trials.
+func wilsonOf(p, n float64) (lo, hi float64) {
+	den := 1 + z95*z95/n
+	centre := (p + z95*z95/(2*n)) / den
+	half := z95 * math.Sqrt(p*(1-p)/n+z95*z95/(4*n*n)) / den
+	return math.Max(0, centre-half), math.Min(1, centre+half)
+}

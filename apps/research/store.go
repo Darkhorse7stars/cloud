@@ -1814,6 +1814,12 @@ type runRecord struct {
 	ProvenanceAuditRef         string       `json:"provenance_audit_ref,omitempty"`
 	ReplicatedFrom             string       `json:"replicated_from,omitempty"`
 	DiscoveryKind              string       `json:"discovery_kind,omitempty"`
+	Kind                       string       `json:"kind,omitempty"`
+	HypothesisID               string       `json:"hypothesis_id,omitempty"`
+	CheckpointSHA256           string       `json:"checkpoint_sha256,omitempty"`
+	TotalSamples               *int         `json:"total_samples,omitempty"`
+	InfraErrors                *int         `json:"infra_errors,omitempty"`
+	ReceiptSHA256              string       `json:"receipt_sha256,omitempty"`
 	Derived                    []Derivation `json:"derived,omitempty"`
 	Measures                   []Measure    `json:"measures"`
 	Notes                      string       `json:"notes"`
@@ -1915,6 +1921,10 @@ func hashRun(r Run) string {
 		fields = append(fields, "agent", strings.TrimSpace(r.AgentModel), strings.TrimSpace(r.AgentHarness),
 			strings.TrimSpace(r.MCPClient), strings.TrimSpace(r.ExperimentGroup), ftoa(r.CostUSD), dur)
 	}
+	// An eval run's labels and receipt are part of what it is; a run with none keeps its identity.
+	if r.Kind != "" || r.HypothesisID != "" || r.CheckpointSHA256 != "" || r.TotalSamples != nil || r.InfraErrors != nil || r.ReceiptSHA256 != "" {
+		fields = append(fields, "eval", r.Kind, r.HypothesisID, r.CheckpointSHA256, itoa(r.TotalSamples), itoa(r.InfraErrors), r.ReceiptSHA256)
+	}
 	return hashJoin(fields...)
 }
 
@@ -1988,8 +1998,10 @@ func (s *store) putRunsBy(ctx context.Context, project string, in []Run, by stri
 			ProvenanceAuditRef:         strings.TrimSpace(r.ProvenanceAuditRef),
 			ReplicatedFrom:             strings.TrimSpace(r.ReplicatedFrom),
 			DiscoveryKind:              strings.TrimSpace(r.DiscoveryKind),
-			Derived:                    r.Derived,
-			Measures:                   r.Measures, Notes: r.Notes,
+			Kind:                       r.Kind, HypothesisID: r.HypothesisID, CheckpointSHA256: r.CheckpointSHA256,
+			TotalSamples: r.TotalSamples, InfraErrors: r.InfraErrors, ReceiptSHA256: r.ReceiptSHA256,
+			Derived:  r.Derived,
+			Measures: r.Measures, Notes: r.Notes,
 			Visibility: "private", Trainable: false, Publishable: false,
 			FiledBy: by, FiledAs: as, FiledPerson: person,
 		}
@@ -2152,9 +2164,11 @@ func (r runRecord) toRun() Run {
 		ProvenanceAuditRef:         r.ProvenanceAuditRef,
 		ReplicatedFrom:             r.ReplicatedFrom,
 		DiscoveryKind:              r.DiscoveryKind,
-		Derived:                    r.Derived,
-		Completion:                 completionOf(r.Questions, r.Answered, r.Ended),
-		Measures:                   r.Measures, Notes: r.Notes,
+		Kind:                       r.Kind, HypothesisID: r.HypothesisID, CheckpointSHA256: r.CheckpointSHA256,
+		TotalSamples: r.TotalSamples, InfraErrors: r.InfraErrors, ReceiptSHA256: r.ReceiptSHA256,
+		Derived:    r.Derived,
+		Completion: completionOf(r.Questions, r.Answered, r.Ended),
+		Measures:   r.Measures, Notes: r.Notes,
 		Revision: r.Revision, Canonical: true,
 		Visibility: r.Visibility, Trainable: r.Trainable, Publishable: r.Publishable,
 	}

@@ -1135,6 +1135,9 @@ type runRequest struct {
 	// Hypothesis is the hypothesis_id (sha256:<hex>) a benchmark run tests, when
 	// the project holds one. Only with a benchmark.
 	Hypothesis string `json:"hypothesis"`
+	// Study is the study a benchmark run's results belong to: a lineage's slug, 3 to
+	// 63 lowercase letters, digits and hyphens. Only with a benchmark.
+	Study string `json:"study"`
 	// Model is the model under test.
 	Model string `json:"model" validate:"required"`
 	// RunName labels the run and is generated from the clock when omitted. It
@@ -1155,6 +1158,10 @@ type runRequest struct {
 	// request without one is 401 — a missing credential, not a malformed request.
 	// Only a non-reversible hash of it is recorded on the traces.
 	Authorization string `json:"-" url:"-" header:"Authorization"`
+	// IdempotencyKey, when sent, makes a benchmark run start once: the same key from
+	// the same org answers the run it started, and a different request under it is a
+	// 409. Only with a benchmark.
+	IdempotencyKey string `json:"-" url:"-" header:"Idempotency-Key"`
 }
 
 // itemResult is what one graded example produced.
@@ -1195,7 +1202,7 @@ type runSummary struct {
 	// dataset run. A benchmark run's counts and scores are read from
 	// GET /v1/eval/runs/{id}, never from this answer: Items is how many items it
 	// drew, and Scored and AvgScore stay zero while Status is not done.
-	Eval string `json:"eval,omitempty"`
+	Eval string `json:"id,omitempty"`
 	// Status is where a benchmark run is: queued, running, done, partial or failed.
 	// Empty for a dataset run.
 	Status string `json:"status,omitempty"`
@@ -1288,8 +1295,8 @@ func (s *service) runHandler(ctx context.Context, in *runRequest) (*runSummary, 
 	if strings.TrimSpace(in.Benchmark) != "" {
 		return s.startBenchmark(ctx, in)
 	}
-	if len(in.Arms) > 0 || in.N != 0 || in.Candidate != "" || in.Hypothesis != "" {
-		return nil, zip.ErrBadRequest("evals/runs: arms, n, candidate and hypothesis belong to a benchmark run")
+	if len(in.Arms) > 0 || in.N != 0 || in.Candidate != "" || in.Hypothesis != "" || in.Study != "" || strings.TrimSpace(in.IdempotencyKey) != "" {
+		return nil, zip.ErrBadRequest("evals/runs: arms, n, candidate, hypothesis, study and an idempotency key belong to a benchmark run")
 	}
 	// A run has no durable record without telemetry — a real eval PERSISTS its
 	// traces + scores. Rather than run models and return scores we can't store
