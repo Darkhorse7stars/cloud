@@ -178,7 +178,7 @@ func watch(ctx context.Context, conn net.Conn, v *Boundary, tok string, revoke f
 		}
 		if time.Since(last) >= check {
 			last = time.Now()
-			if _, err := v.admitted(tok, ""); err != nil {
+			if _, err := v.admitted(tok); err != nil {
 				revoke()
 				_ = conn.Close()
 				return

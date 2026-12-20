@@ -48,7 +48,7 @@ func newRefRig(t *testing.T) *refRig {
 		t.Fatal("no routed app in the manifest")
 	}
 	gate, issue := IssueRefs(context.Background(), v, r.refs)
-	r.app = zip.New(zip.Config{})
+	r.app = zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	r.app.Use(gate)
 	r.app.Use(issue)
 	r.app.Raw(http.MethodGet, r.path, func(c *zip.Ctx) error {
@@ -205,7 +205,7 @@ func BenchmarkReferenceIssue(b *testing.B) {
 		}
 	}
 	run := func(b *testing.B, use func(*zip.App)) {
-		app := zip.New(zip.Config{})
+		app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 		use(app)
 		app.Raw(http.MethodGet, path, func(c *zip.Ctx) error { return c.JSON(http.StatusOK, "ok") })
 		b.ReportAllocs()
@@ -226,7 +226,7 @@ func BenchmarkReferenceIssue(b *testing.B) {
 
 func TestAChildTakesTheReferenceOffTheHeaderOntoTheContext(t *testing.T) {
 	t.Setenv("ZIP_ADDR", "unix:///x")
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	app.Use(ReceiveRef())
 	var got session.Ref
 	var left string

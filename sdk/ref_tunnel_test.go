@@ -33,7 +33,7 @@ func newTunnelRig(t *testing.T, ctx context.Context, table *session.RefTable) *t
 	r.owner, r.path = pickRoute(t)
 	v := newIdentityValidator(testIssuer, jwksServer(t, key.Public().(*mldsa65.PublicKey)).URL, 0)
 	gate, issue := IssueRefs(ctx, v, r.refs)
-	r.app = zip.New(zip.Config{DisableStartupMessage: true})
+	r.app = zip.New(zip.Config{DisableStartupMessage: true, ReadBufferSize: 16 << 10})
 	r.app.Use(gate)
 	r.app.Use(issue)
 	rg := &tunnelRig{refRig: r, refs: make(chan session.Ref, 4), release: make(chan struct{})}

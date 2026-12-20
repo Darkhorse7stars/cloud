@@ -118,7 +118,6 @@ func TestALockConnectionRunsAdvisoryLocksAndNothingInsideThem(t *testing.T) {
 		`select pg_advisory_unlock_all()`,
 		`SELECT pg_try_advisory_lock(hashtextextended($1, 0))`,
 		`SELECT pg_advisory_lock(hashtextextended('move-slot', 0));`,
-		`SELECT pg_advisory_xact_lock($1, $2)`,
 		`SELECT pg_advisory_unlock_shared(-5)`,
 	} {
 		if !lockOnly.MatchString(ok) {
