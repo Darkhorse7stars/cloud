@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -34,6 +35,9 @@ func TestEveryListedAppIsAProcessThatNeedsSomethingNamed(t *testing.T) {
 		}
 		if !slices.Contains(services, r.Via) {
 			t.Errorf("%s: %q is not a host service", name, r.Via)
+		}
+		if r.Owner == "" || strings.ContainsAny(r.Owner, " \t") {
+			t.Errorf("%s: %q is not an owner's login; every exemption names who answers for removing it", name, r.Owner)
 		}
 		if len(r.To) == 0 {
 			t.Errorf("%s: says what it waits for and not what it dials", name)
