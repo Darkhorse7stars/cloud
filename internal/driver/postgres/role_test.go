@@ -91,6 +91,10 @@ func TestTheStoresLoginIsFencedToItsOwnSchema(t *testing.T) {
 	if !strings.Contains(all, `"host""login"`) {
 		t.Error("the host's own login is not quoted")
 	}
+	connStmt := roleConnect("cloud", role)
+	if connStmt != `GRANT CONNECT ON DATABASE "cloud" TO "r_victim"` {
+		t.Fatalf("roleConnect = %q, want strict CONNECT-only grant", connStmt)
+	}
 }
 
 func TestOwnerTransfersTouchOnlyWhatTheSchemaHolds(t *testing.T) {

@@ -124,6 +124,13 @@ func roleBefore(schema, role, verifier string) []string {
 	}
 }
 
+// roleConnect grants strictly CONNECT (never CREATE/TEMP/ALL) on the host's
+// database so the store's plain login can connect on hardened PostgreSQL
+// servers where PUBLIC has CONNECT revoked.
+func roleConnect(dbName, role string) string {
+	return `GRANT CONNECT ON DATABASE ` + quoteIdent(dbName) + ` TO ` + quoteIdent(role)
+}
+
 // roleAfter gives the server's own login what it needs on the objects the store's login
 // owns, and the store's login what it needs on the objects the server's login makes
 // (the host's own writes into a store, a move from a file).
@@ -229,8 +236,8 @@ func (s *server) provisionRole(ctx context.Context, schema string) error {
 	if err != nil {
 		return err
 	}
-	var runtime string
-	if err := s.admin.QueryRowContext(ctx, `SELECT current_user`).Scan(&runtime); err != nil {
+	var runtime, dbName string
+	if err := s.admin.QueryRowContext(ctx, `SELECT current_user, current_database()`).Scan(&runtime, &dbName); err != nil {
 		return err
 	}
 	tx, err := admin.BeginTx(ctx, nil)
@@ -250,6 +257,9 @@ func (s *server) provisionRole(ctx context.Context, schema string) error {
 		return err
 	}
 	if err := run(roleBefore(schema, role, verifier)); err != nil {
+		return err
+	}
+	if err := run([]string{roleConnect(dbName, role)}); err != nil {
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT c.relname, c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
