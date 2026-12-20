@@ -2,9 +2,13 @@ package sync
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
+
+	"hanzo.ai/cloud/forge"
 )
 
 // git_provider_test.go proves the git provider's resolve decision in isolation (no
@@ -196,5 +200,25 @@ func TestAPushOnTheForgeRunsTheSyncsThatSend(t *testing.T) {
 	blank.After = ""
 	if a := resolve(gitSync(dirBoth), blank); a.do {
 		t.Errorf("an event with no tip resolved to work: %+v", a)
+	}
+}
+
+func TestForgeRefused(t *testing.T) {
+	mountSync(t)
+	host := forge.Host(mounted.Load().Domain)
+	cases := []struct {
+		err  error
+		want bool
+	}{
+		{fmt.Errorf("import: %w: POST /orgs/o/repos: refused (401)", forge.ErrCredentialRejected), true},
+		{errors.New("mirror out: read the forge's refs: ls-remote: exit status 128: fatal: could not read Username for 'https://" + host + "': terminal prompts disabled"), true},
+		{errors.New("import: read the source's refs: ls-remote: fatal: could not read Username for 'https://github.com': terminal prompts disabled"), false},
+		{fmt.Errorf("%w: POST /orgs/o/repos", forge.ErrRefused), false},
+		{errors.New("sync: the forge holds no ref"), false},
+	}
+	for _, c := range cases {
+		if got := forgeRefused(c.err); got != c.want {
+			t.Errorf("forgeRefused(%v) = %v, want %v", c.err, got, c.want)
+		}
 	}
 }

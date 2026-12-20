@@ -100,13 +100,31 @@ func reconcileEvent(ctx context.Context, se cloud.SyncEvent) (cloud.SyncResult, 
 	}
 	var res cloud.SyncResult
 	for _, sy := range syncs {
-		if runOne(ctx, st, sy, ev) {
+		if runBounded(ctx, st, sy, ev) {
 			res.Ran++
 		} else {
 			res.Skipped++
 		}
 	}
 	return res, nil
+}
+
+// runBounded is runOne under the same ceiling a sweep and a manual run keep. A
+// push on the forge raises one event per ref an import lands, and each is its own
+// goroutine, so without the ceiling a large import is a burst of reconciles
+// against the forge and the GitHub App; waiting here is bounded by the event's
+// own deadline.
+func runBounded(ctx context.Context, st *store, sy Sync, ev Event) bool {
+	if !onForge(ev.Provider) {
+		return runOne(ctx, st, sy, ev)
+	}
+	select {
+	case reconcileSem <- struct{}{}:
+		defer func() { <-reconcileSem }()
+	case <-ctx.Done():
+		return false
+	}
+	return runOne(ctx, st, sy, ev)
 }
 
 // runOne reconciles one Sync for one event: hop guard → direction/off → loop guard

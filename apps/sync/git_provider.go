@@ -2,12 +2,14 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 
 	"hanzo.ai/cloud/client"
 	providerpeer "hanzo.ai/cloud/client/provider"
+	"hanzo.ai/cloud/forge"
 	"hanzo.ai/cloud/sdk"
 )
 
@@ -103,7 +105,31 @@ func resolve(sy Sync, ev Event) act {
 
 // Reconcile drives sy's endpoints toward agreement for ev on the native git store,
 // returning whether native (the target) changed.
-func (gitProvider) Reconcile(ctx context.Context, sy Sync, ev Event) (bool, error) {
+func (g gitProvider) Reconcile(ctx context.Context, sy Sync, ev Event) (bool, error) {
+	changed, err := g.reconcile(ctx, sy, ev)
+	if err == nil || !forgeRefused(err) {
+		return changed, err
+	}
+	// The held forge credential was refused. It is re-minted on its own window,
+	// so until then every reconcile of the process would present the same token.
+	if s := mounted.Load(); s != nil {
+		s.State.forge.Invalidate()
+	}
+	return g.reconcile(ctx, sy, ev)
+}
+
+// forgeRefused reports whether err is the forge refusing this process's machine
+// credential: its API answering 401, or git being refused at the forge's own
+// host, which git words as a prompt it may not make.
+func forgeRefused(err error) bool {
+	if errors.Is(err, forge.ErrCredentialRejected) {
+		return true
+	}
+	s := mounted.Load()
+	return s != nil && strings.Contains(err.Error(), "could not read Username for 'https://"+forge.Host(s.Domain)+"'")
+}
+
+func (gitProvider) reconcile(ctx context.Context, sy Sync, ev Event) (bool, error) {
 	a := resolve(sy, ev)
 	if !a.do {
 		return false, nil
@@ -118,10 +144,6 @@ func (gitProvider) Reconcile(ctx context.Context, sy Sync, ev Event) (bool, erro
 	// is: a name is unique only within one, and the sync's own source URL is
 	// where this row's account is written down.
 	account := accountOf(source)
-	tok, err := gitToken(ctx, sy.Source.Provider, sy.Org, source, ev.Token, dirPushes(sy.Direction))
-	if err != nil {
-		return false, err
-	}
 	if a.outbound {
 		// The forge moved ONE ref, and that ref is the whole of this reconcile:
 		// declare the target (a no-op when it is declared) and advance that ref
@@ -135,6 +157,12 @@ func (gitProvider) Reconcile(ctx context.Context, sy Sync, ev Event) (bool, erro
 			return false, fmt.Errorf("mirror out: %w", err)
 		}
 		return true, nil
+	}
+	// The outbound path above mints its own token for the one target it writes; this
+	// one reads the source, so it is asked for only by the legs that do.
+	tok, err := gitToken(ctx, sy.Source.Provider, sy.Org, source, ev.Token, dirPushes(sy.Direction))
+	if err != nil {
+		return false, err
 	}
 	if a.inbound {
 		// Advance the pushed ref fast-forward only; a diverged forge ref is a
