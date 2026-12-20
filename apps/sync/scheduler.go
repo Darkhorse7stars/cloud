@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -244,14 +245,13 @@ func sweepHasWork(s *cloud.Service[state], ctx context.Context) bool {
 			hadErr = true
 			return
 		}
-		if !slices.ContainsFunc(syncs, pollable) {
+		due := slices.DeleteFunc(syncs, func(sy Sync) bool { return !pollable(sy) })
+		if len(due) == 0 {
 			s.State.stores.Settle(ns, since) // nothing here to poll
 			return
 		}
-		for _, sy := range syncs {
-			if !pollable(sy) {
-				continue
-			}
+		slices.SortFunc(due, sweepOrder)
+		for _, sy := range due {
 			candidates++
 			select {
 			case reconcileSem <- struct{}{}:
@@ -286,6 +286,23 @@ func sweepHasWork(s *cloud.Service[state], ctx context.Context) bool {
 		s.Log.Info("sync transit trimmed", "removed", removed, "bytes", left)
 	}
 	return candidates > 0 || hadErr
+}
+
+// sweepOrder ranks the syncs one sweep reconciles: those that push to a downstream
+// first, then the one reconciled longest ago. A sweep that stops early has done the
+// head of its list, so the head must be the work most overdue — the next sweep then
+// resumes where this one stopped instead of repeating the same syncs.
+func sweepOrder(a, b Sync) int {
+	if x, y := dirPushes(a.Direction), dirPushes(b.Direction); x != y {
+		if x {
+			return -1
+		}
+		return 1
+	}
+	if c := cmp.Compare(a.UpdatedAt, b.UpdatedAt); c != 0 {
+		return c
+	}
+	return strings.Compare(a.ID, b.ID)
 }
 
 // pollable reports whether a sync is the scheduler's to drive: a git sync that is not

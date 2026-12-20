@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -115,6 +116,28 @@ func TestPollable(t *testing.T) {
 	}
 	if pollable(Sync{Kind: "storage", Direction: dirPull, Trigger: trigPoll}) {
 		t.Fatal("non-git kind must NOT be swept (git is the only provider today)")
+	}
+}
+
+func TestSweepOrder(t *testing.T) {
+	sy := func(id, dir string, updated int64) Sync {
+		return Sync{ID: id, Kind: "git", Direction: dir, Trigger: trigPoll, UpdatedAt: updated}
+	}
+	got := []Sync{
+		sy("a", dirPull, 1),
+		sy("b", dirPush, 9),
+		sy("c", dirBoth, 5),
+		sy("d", dirPull, 0),
+		sy("e", dirPush, 3),
+	}
+	slices.SortFunc(got, sweepOrder)
+	var ids []string
+	for _, v := range got {
+		ids = append(ids, v.ID)
+	}
+	// Outbound first, each group least recently reconciled first.
+	if want := []string{"e", "c", "b", "d", "a"}; !slices.Equal(ids, want) {
+		t.Fatalf("sweepOrder = %v, want %v", ids, want)
 	}
 }
 
