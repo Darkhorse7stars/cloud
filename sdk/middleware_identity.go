@@ -527,8 +527,9 @@ func sanitizeSubScopes(c *zip.Ctx, org, project, app, billingAccount string) {
 // The error is for the cases a holder can act on: a secret key IAM refused
 // because it expired, was revoked or switched off, or because its holder may not
 // act in the org it is filed in (keyRefusal), and a confined token that did not
-// verify (confined.go). Each is answered 401 or 403 saying so, rather than
-// continuing anonymous — or 503 when only IAM could say, and did not.
+// verify (confined.go), and a runner token (errRunnerToken). Each is answered 401
+// or 403 saying so, rather than continuing anonymous — or 503 when only IAM could
+// say, and did not.
 //
 // strike is that the credential was checked and is nobody — the case the edge
 // holds against the address that presented it (strike): a key IAM refused by name
@@ -536,8 +537,9 @@ func sanitizeSubScopes(c *zip.Ctx, org, project, app, billingAccount string) {
 // which verified and merely ran out (a browser holding yesterday's session); not a
 // token whose scope names what this API does not grant (errScope), which IAM
 // issued as asked; not a publishable key, which never becomes a principal by design; not a key IAM
-// said nothing about (keyRefused); and not a confined token IAM could not vouch
-// for or whose run is over (confinedStrike).
+// said nothing about (keyRefused); not a confined token IAM could not vouch
+// for or whose run is over (confinedStrike); and not a runner token, which IAM
+// signed as it was asked to and which is the Factory's, not this address's fault.
 //
 // selected is the org the client asked to act in (X-Org-Id). A token's switch is
 // decided below the boundary from its signed membership set; a key carries none,
@@ -581,6 +583,12 @@ func validatedPrincipal(c *zip.Ctx, v *Boundary, selected string) (claims *idCla
 		// A confined token is verified or refused, never nobody (confined.go).
 		if presentsConfined(tok) {
 			return nil, confinedRefusal(err), confinedStrike(err)
+		}
+		// A runner token is refused, never nobody: anonymous would carry it on in
+		// Authorization, a bearer IAM signed, to every verifier behind this one that
+		// reads the org from the token itself.
+		if errors.Is(err, errRunnerToken) {
+			return nil, runnerRefusal, false
 		}
 		return nil, nil, !errors.Is(err, jwt.ErrTokenExpired) && !errors.Is(err, errScope)
 	}
@@ -718,6 +726,10 @@ func keyRefusal(why string) error {
 	}
 	return &zip.HTTPError{Status: r.status, Code: why, Msg: r.msg}
 }
+
+// runnerRefusal is what a request bearing a runner token is answered (errRunnerToken).
+var runnerRefusal = &zip.HTTPError{Status: http.StatusUnauthorized, Code: "runner_token",
+	Msg: "this is a runner token, the Factory's credential for CI; it is no session on this API"}
 
 // keyRefusals is each reason IAM gives for a key it owns and refuses, as the
 // status and sentence its holder reads; the reason itself rides as the code.
