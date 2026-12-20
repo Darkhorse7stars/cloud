@@ -13,11 +13,13 @@ import (
 	"crypto/rand"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"hanzo.ai/authz"
+	"zap-proto.io/zip"
 )
 
 // runnerClaims is the claim set IAM signs for acme's runner, field for field.
@@ -63,16 +65,44 @@ func TestRunnerTokenIsNoSession(t *testing.T) {
 		}
 	})
 
-	t.Run("a request carrying it is nobody", func(t *testing.T) {
+	t.Run("a request carrying it is refused, never served as nobody", func(t *testing.T) {
+		var strikes []bool
+		var refusals []error
+		prev := hostHooks.Load()
+		t.Cleanup(func() { hostHooks.Store(prev) })
+		h := hooks()
+		h.Nobody = func(_ *zip.Ctx, refusal error, strike bool) error {
+			refusals, strikes = append(refusals, refusal), append(strikes, strike)
+			return refusal
+		}
+		SetHooks(h)
+
 		for _, scope := range []string{"runner", "openid"} {
 			c := runnerClaims("acme")
 			c.Scope = scope
-			app, got := newIdentityApp(t, v)
-			probe(t, app, func(r *http.Request) {
-				r.Header.Set("Authorization", "Bearer "+signWith(t, key, c))
+			reached := false
+			app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
+			app.Use(SanitizeIdentity(v))
+			app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error {
+				reached = true
+				return c.JSON(http.StatusOK, map[string]string{"ok": "1"})
 			})
-			if got.user != "" || got.org != "" || got.orgs != "" || got.admin || got.orgAdmin {
-				t.Fatalf("a runner token of scope %q is somebody: %+v", scope, *got)
+			req := httptest.NewRequest(http.MethodGet, "/probe", nil)
+			req.Header.Set("Authorization", "Bearer "+signWith(t, key, c))
+			resp, err := app.Test(req, zip.TestConfig{Timeout: 30 * time.Second, FailOnTimeout: true})
+			if err != nil {
+				t.Fatalf("Test request: %v", err)
+			}
+			if resp.StatusCode != http.StatusUnauthorized || reached {
+				t.Fatalf("a runner token of scope %q: status %d, handler reached %v; want 401 and not reached", scope, resp.StatusCode, reached)
+			}
+		}
+		if len(strikes) != 2 {
+			t.Fatalf("the refusal was not finished through the boundary's one exit: %d calls", len(strikes))
+		}
+		for i, strike := range strikes {
+			if strike || refusals[i] != runnerRefusal {
+				t.Fatalf("call %d: strike %v, refusal %v; a runner token is refused without a strike", i, strike, refusals[i])
 			}
 		}
 

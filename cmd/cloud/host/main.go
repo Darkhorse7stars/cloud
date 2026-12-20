@@ -891,7 +891,7 @@ func mount(app *zip.App, a manifest.App, pinned bool) error {
 	if a.Coresident {
 		return nil
 	}
-	p := a.Plugin()
+	p := confined(a, a.Plugin())
 	p.Lazy = true
 	if pinned {
 		p.IdleAfter = 0

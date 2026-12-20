@@ -42,6 +42,24 @@ var Egress = map[string]EgressRule{
 	// Email sends through the provider the org configured: SendGrid or SES. The
 	// endpoint an org enters for its own provider is the one tenant destination,
 	// admitted only when the org's connector names it.
+	// Edge talks to Cloudflare's API with the org's token, which the app already
+	// holds; its address is the one constant in provider_cf.go.
+	"edge": {Hosts: []string{"api.cloudflare.com"}},
+	// SEO's keyword and SERP data come from one vendor (apps/seo/dataforseo.go).
+	"seo": {Hosts: []string{"api.dataforseo.com"}},
+	// Catalog reads GitHub's public API to describe repositories
+	// (apps/catalog/sync.go), with GH_PAT when the operator set one.
+	"catalog": {Hosts: []string{"api.github.com"}},
+	// Ad launches and reads campaigns on Meta's and LinkedIn's marketing APIs
+	// (apps/ad/provider.go) with the org's own connector token.
+	"ad": {Hosts: []string{"graph.facebook.com", "api.linkedin.com"}},
+	// Reference downloads the public lists it republishes (apps/reference/set.go):
+	// cloud IP ranges, a disposable-domain list, the Tor exit list, IANA registries.
+	"reference": {Hosts: []string{
+		"raw.githubusercontent.com", "ip-ranges.amazonaws.com", "www.gstatic.com", "docs.oracle.com",
+		"api.fastly.com", "www.cloudflare.com", "geoip.linode.com", "digitalocean.com",
+		"check.torproject.org", "www.iana.org",
+	}},
 	"email": {Hosts: []string{"api.sendgrid.com", "api.eu.sendgrid.com", "email.*.amazonaws.com", "sns.*.amazonaws.com"}, Tenant: true},
 }
 

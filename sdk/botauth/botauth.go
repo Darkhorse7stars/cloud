@@ -522,9 +522,6 @@ func Default() *Signer { return def.Load() }
 // for its own authority. With no signer, or a key set that cannot be read, the
 // request goes unsigned.
 func Transport(next http.RoundTripper) http.RoundTripper {
-	if next == nil {
-		next = http.DefaultTransport
-	}
 	return signing{next: next}
 }
 
@@ -544,15 +541,26 @@ func Signs(rt http.RoundTripper) bool {
 
 type signing struct{ next http.RoundTripper }
 
+// base is the transport under the signature: the one given, or, when none was,
+// http.DefaultTransport as it is when the request is made. A plugin replaces that
+// with the session's after its package variables are built, so reading it once at
+// init would keep a connection of the plugin's own.
+func (t signing) base() http.RoundTripper {
+	if t.next != nil {
+		return t.next
+	}
+	return http.DefaultTransport
+}
+
 func (t signing) RoundTrip(r *http.Request) (*http.Response, error) {
 	s := Default()
 	if s == nil {
-		return t.next.RoundTrip(r)
+		return t.base().RoundTrip(r)
 	}
 	// A RoundTripper must not change the request it was handed.
 	signed := r.Clone(r.Context())
 	if err := s.Sign(signed); err != nil {
-		return t.next.RoundTrip(r)
+		return t.base().RoundTrip(r)
 	}
-	return t.next.RoundTrip(signed)
+	return t.base().RoundTrip(signed)
 }

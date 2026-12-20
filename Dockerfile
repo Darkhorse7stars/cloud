@@ -71,7 +71,7 @@ RUN --mount=type=cache,id=cloud-gomod,target=/go/pkg/mod \
     printf 'root:x:0:root\nnobody:x:65534:\nnonroot:x:65532:nonroot\n' > /meta/etc/group; \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -buildvcs=false \
       -tags "sqlite_fts5 sqlite_math_functions" \
-      -ldflags="-s -w" -o /meta/ ./cmd/kmsfetch ./plugin/smoke; \
+      -ldflags="-s -w" -o /meta/ ./cmd/kmsfetch ./cmd/confine ./plugin/smoke; \
     go run ./cmd/fleet -group core \
       -goos "${TARGETOS}" -goarch "${TARGETARCH}" -cgo 0 \
       -tags "sqlite_fts5 sqlite_math_functions" -ldflags="-s -w" \
@@ -89,7 +89,7 @@ RUN --mount=type=cache,id=cloud-gomod,target=/go/pkg/mod \
       -tags "sqlite_fts5 sqlite_math_functions" \
       -ldflags="-s -w -X hanzo.ai/cloud/sdk/env.version=${VERSION} -X hanzo.ai/cloud/sdk/env.revision=${REVISION}" \
       -o /cloud ./cmd/cloud; \
-    touch -h -d @0 /cloud /meta/kmsfetch /meta/smoke /meta/etc/passwd /meta/etc/group /core-layer/core /links-layer/*; \
+    touch -h -d @0 /cloud /meta/kmsfetch /meta/confine /meta/smoke /meta/etc/passwd /meta/etc/group /core-layer/core /links-layer/*; \
     [ ! -f /ext-layer/ext ] || touch -d @0 /ext-layer/ext; \
     [ ! -f /meta/etc/cloud/plugins.lock ] || touch -d @0 /meta/etc/cloud/plugins.lock
 

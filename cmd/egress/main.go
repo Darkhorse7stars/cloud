@@ -50,12 +50,71 @@ func main() {
 		fmt.Fprintln(os.Stderr, "egress:", err)
 		os.Exit(2)
 	}
-	if problems := compare(kinds(fs), want); len(problems) > 0 {
+	problems := compare(kinds(fs), want)
+	problems = append(problems, unlisted(want)...)
+	if len(problems) > 0 {
 		for _, p := range problems {
 			fmt.Fprintln(os.Stderr, "egress:", p)
 		}
 		os.Exit(1)
 	}
+}
+
+// unlisted is the ledger and the list of apps with a network of their own held to be
+// one: a line that says an app's code dials, listens or runs a network tool is true
+// only for an app that runs without the block, so an app with no network
+// (manifest.Network) may not have one. Delete the line when the code is fixed, and
+// the app's entry in manifest.Network with it.
+func unlisted(want map[string]map[Kind]bool) []string {
+	var out []string
+	for _, dir := range sorted(want) {
+		app, ok := appOf(dir)
+		if !ok || !runsAsProcess(app) {
+			continue
+		}
+		for _, k := range sorted(want[dir]) {
+			if connects(k) && !manifest.Direct(app) {
+				out = append(out, fmt.Sprintf("%s: %s is listed as something the code does, and %s has no network (it is not in manifest.Network): it would only fail. Remove the line with the code, or list the app.", dir, k, app))
+			}
+		}
+	}
+	return out
+}
+
+// runsAsProcess is whether app is one the host starts as a plugin process: the
+// block starts there. An app that runs inside the host, or that no row names,
+// has no process of its own to block.
+func runsAsProcess(app string) bool {
+	for _, a := range manifest.Apps {
+		if a.Name == app {
+			return !a.Embedded && !a.Coresident
+		}
+	}
+	return false
+}
+
+// appOf is the app whose code is in dir (apps/<pkg> or plugin/<name>).
+func appOf(dir string) (string, bool) {
+	if p, ok := strings.CutPrefix(dir, "plugin/"); ok && !strings.Contains(p, "/") {
+		return p, true
+	}
+	if p, ok := strings.CutPrefix(dir, "apps/"); ok && !strings.Contains(p, "/") {
+		if n := manifest.NameFor(p); n != "" {
+			return n, true
+		}
+		return p, true
+	}
+	return "", false
+}
+
+// connects is whether a kind is a connection the process makes, as against the
+// size of what it links or how it reads a transport.
+func connects(k Kind) bool {
+	switch k {
+	case Dial, Listen, Transport, SQL, SMTP, WS, Driver, Exec:
+		return true
+	}
+	return false
 }
 
 // readLedger reads "<dir> <kind>..." lines; # starts a comment.

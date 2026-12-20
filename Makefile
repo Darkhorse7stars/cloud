@@ -81,6 +81,7 @@ build: cloud ## Build the light host into ./bin/cloud (default fast path).
 cloud: ## Build the light host into ./bin/cloud.
 	@mkdir -p bin
 	CGO_ENABLED=$(CGO_ENABLED) $(GO) build $(DEBUG_GCFLAGS) -tags "$(TAGS)" -ldflags="$(LDFLAGS) $(STAMP)" -o bin/$@ ./cmd/$@
+	CGO_ENABLED=$(CGO_ENABLED) $(GO) build -trimpath -ldflags="$(LDFLAGS)" -o bin/confine ./cmd/confine
 	@echo ">> bin/cloud — $$(CGO_ENABLED=$(CGO_ENABLED) $(GO) list -deps ./cmd/cloud | wc -l) packages, $$(du -h bin/cloud | cut -f1)"
 
 PLUGIN_BUILD = CGO_ENABLED=$(CGO_ENABLED) $(GO) build $(if $(filter 1,$(DEBUG)),,-trimpath) $(DEBUG_GCFLAGS) -tags "$(TAGS)" -ldflags="$(LDFLAGS)" -o bin/
@@ -259,6 +260,7 @@ local-image: $(LOCAL_RUNTIME) $(LOCAL_PACK) ## Build THIS checkout as a zstd OCI
 	    rm -f $(LOCAL_TREE_STAMP); \
 	    echo ">> fast local build: cloud + $(APP)"; \
 	    $(LOCAL_GO) -ldflags="$(LDFLAGS) -X hanzo.ai/cloud/sdk/env.version=$(LOCAL_VERSION) -X hanzo.ai/cloud/sdk/env.revision=$(REVISION)" -o $(LOCAL_BIN)/cloud ./cmd/cloud; \
+	    $(LOCAL_GO) -ldflags="$(LDFLAGS)" -o $(LOCAL_BIN)/ ./cmd/confine; \
 	    rm -f "$(LOCAL_BIN)/$(APP)"; \
 	    $(LOCAL_GO) -ldflags="$(LDFLAGS)" -o $(LOCAL_BIN)/ ./plugin/$(APP); \
 	    ref="$$($(LOCAL_PACK) -base $(LOCAL_RUNTIME) -bin $(LOCAL_BIN) -out $(LOCAL_IMAGE) -name $(LOCAL_NAME) -version $(LOCAL_VERSION) -revision $(REVISION))"; \
@@ -279,7 +281,7 @@ local-image: $(LOCAL_RUNTIME) $(LOCAL_PACK) ## Build THIS checkout as a zstd OCI
 	  fi; \
 	  rm -rf "$(LOCAL_BIN)" && mkdir -p "$(LOCAL_BIN)"; \
 	  $(LOCAL_GO) -ldflags="$(LDFLAGS) -X hanzo.ai/cloud/sdk/env.version=$(LOCAL_VERSION) -X hanzo.ai/cloud/sdk/env.revision=$(REVISION)" -o $(LOCAL_BIN)/cloud ./cmd/cloud; \
-	  $(LOCAL_GO) -ldflags="$(LDFLAGS)" -o $(LOCAL_BIN)/ ./cmd/kmsfetch ./plugin/smoke; \
+	  $(LOCAL_GO) -ldflags="$(LDFLAGS)" -o $(LOCAL_BIN)/ ./cmd/kmsfetch ./cmd/confine ./plugin/smoke; \
 	  $(GO) run ./cmd/fleet -group core -goos linux -goarch "$(LOCAL_ARCH)" -cgo 0 -tags "$(TAGS)" -ldflags="$(LDFLAGS)" -o "$(LOCAL_BIN)/core" -links "$(LOCAL_BIN)"; \
 	  if [ "$(FLEET)" = "full" ]; then \
 	    $(GO) run ./cmd/fleet -group ext -goos linux -goarch "$(LOCAL_ARCH)" -cgo 0 -tags "$(TAGS)" -ldflags="$(LDFLAGS)" -o "$(LOCAL_BIN)/ext" -links "$(LOCAL_BIN)"; \
