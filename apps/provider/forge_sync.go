@@ -614,13 +614,20 @@ func syncGitHubIssueToFactory(ctx context.Context, s *cloud.Service[state], owne
 		Origin: syncOriginGitHub, Repo: owner + "/" + repo, Kind: syncKindIssue,
 		GH: ghNum, Hash: hash,
 	})
+	// THE ISSUE IS OPENED WITHOUT ITS LABELS, and they are set afterwards — the
+	// same two steps the pull request above takes. The Factory's create endpoint
+	// takes label IDS; a label NAME there is refused outright, the issue is never
+	// opened, no link is recorded, and the next delivery of the same event tries
+	// again and is refused again. Names are what the labels endpoint takes.
 	created, err := fc.CreateIssue(ctx, owner, repo, forge.NewIssue{
-		Title:  canonicalSyncTitle(ev.Issue.Title),
-		Body:   body,
-		Labels: labels,
+		Title: canonicalSyncTitle(ev.Issue.Title),
+		Body:  body,
 	})
 	if err != nil {
 		return err
+	}
+	if len(labels) > 0 {
+		_ = fc.SetLabels(ctx, owner, repo, created.Number, labels)
 	}
 	if state == "closed" {
 		_ = fc.PatchIssue(ctx, owner, repo, created.Number, forge.IssuePatch{State: &state})

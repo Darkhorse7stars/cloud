@@ -51,7 +51,10 @@ type syncWorld struct {
 	ghComments    map[int64][]syncComment
 
 	factoryWrites int
-	ghWrites      int
+	// factoryRefused counts creates the Factory would not open (a label name
+	// where an id belongs).
+	factoryRefused int
+	ghWrites       int
 }
 
 type syncItem struct {
@@ -226,12 +229,23 @@ func newSyncWorld(t *testing.T, owner, repo string) *syncWorld {
 			out(http.StatusOK, list)
 		case p == repoPrefix+"/issues" && r.Method == http.MethodPost:
 			w.factoryWrites++
-			var in forge.NewIssue
-			_ = json.NewDecoder(r.Body).Decode(&in)
+			// The Factory's create endpoint takes label IDS. A name is refused
+			// before anything is opened, which is what this stand has to do too:
+			// a stand that takes names is how a sync that sent them stayed green.
+			var in struct {
+				Title  string  `json:"title"`
+				Body   string  `json:"body"`
+				Labels []int64 `json:"labels"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				w.factoryRefused++
+				out(http.StatusUnprocessableEntity, map[string]any{"message": err.Error()})
+				return
+			}
 			w.factoryNextNum++
 			n := w.factoryNextNum
 			w.factoryIssues[n] = &syncItem{
-				Number: n, Title: in.Title, Body: in.Body, State: "open", Labels: in.Labels,
+				Number: n, Title: in.Title, Body: in.Body, State: "open",
 			}
 			out(http.StatusCreated, map[string]any{
 				"id": n, "number": n, "title": in.Title, "body": in.Body, "state": "open",
@@ -545,6 +559,14 @@ func TestGitHubToFactoryIssueAndPRLifecycle(t *testing.T) {
 	}
 	if fIssue.Title != "Fix bidirectional sync" || !strings.Contains(fIssue.Body, "hanzo-sync:v1") {
 		t.Fatalf("created factory issue = %+v", fIssue)
+	}
+	// The label travelled by NAME through the labels endpoint, not in the create
+	// body, where the Factory takes ids and refuses a name before opening anything.
+	if w.factoryRefused != 0 {
+		t.Fatalf("the Factory refused %d create(s): a label name was sent where an id belongs", w.factoryRefused)
+	}
+	if len(fIssue.Labels) != 1 || fIssue.Labels[0] != "bug" {
+		t.Fatalf("factory issue labels = %v, want [bug]", fIssue.Labels)
 	}
 
 	// Replayed identical GH webhook must produce ZERO additional writes.
