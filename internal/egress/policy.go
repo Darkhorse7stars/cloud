@@ -1,10 +1,14 @@
 package egress
 
 import (
+	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 // Rule is what one child may do outbound. The zero Rule permits nothing.
@@ -99,6 +103,9 @@ func (r Rule) Permits(u *url.URL) bool {
 	}
 	for _, h := range r.Hosts {
 		h = strings.ToLower(h)
+		if ValidHost(h) != nil {
+			continue // a rule that is not well formed admits nothing
+		}
 		name, want, hasPort := h, "", false
 		if n, p, err := net.SplitHostPort(h); err == nil {
 			name, want, hasPort = n, p, true
@@ -163,4 +170,55 @@ func (r Rule) upgrades(proto string) bool {
 		}
 	}
 	return false
+}
+
+// ValidHost says whether h is a host rule the policy may hold: an exact name, optionally
+// with a port, or a name with "*" labels whose literal tail is a registrable domain that
+// is not a public suffix. A bare "*", "*.com", "*.*", and "*.github.io" (a suffix whose
+// subdomains anyone may register) are refused: they would admit a host the app's author
+// never named, and a wildcard under a name that strangers can register is a destination a
+// stranger chooses.
+func ValidHost(h string) error {
+	name := h
+	if n, p, err := net.SplitHostPort(h); err == nil {
+		port, perr := strconv.Atoi(p)
+		if perr != nil || port < 1 || port > 65535 {
+			return fmt.Errorf("egress: host rule %q has a bad port", h)
+		}
+		name = n
+	}
+	if name == "" || strings.ContainsAny(name, " /@?#\\") {
+		return fmt.Errorf("egress: host rule %q is not a host name", h)
+	}
+	if !strings.Contains(name, "*") {
+		return nil
+	}
+	labels := strings.Split(name, ".")
+	literal := 0
+	for i, l := range labels {
+		switch {
+		case l == "":
+			return fmt.Errorf("egress: host rule %q has an empty label", h)
+		case l == "*":
+			if i == len(labels)-1 {
+				return fmt.Errorf("egress: host rule %q ends in a wildcard", h)
+			}
+		case strings.Contains(l, "*"):
+			return fmt.Errorf("egress: host rule %q has a partial wildcard label", h)
+		default:
+			literal++
+		}
+	}
+	// the literal tail: every label after the last wildcard
+	tail := labels[len(labels)-1]
+	for i := len(labels) - 2; i >= 0 && labels[i] != "*"; i-- {
+		tail = labels[i] + "." + tail
+	}
+	if literal < 2 || !strings.Contains(tail, ".") {
+		return fmt.Errorf("egress: host rule %q is too broad: a wildcard needs a registered domain after it", h)
+	}
+	if suffix, _ := publicsuffix.PublicSuffix(tail); suffix == tail {
+		return fmt.Errorf("egress: host rule %q is a wildcard under the public suffix %q", h, suffix)
+	}
+	return nil
 }

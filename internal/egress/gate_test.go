@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"runtime"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/internal/egress"
+	"hanzo.ai/cloud/manifest"
 	wire "hanzo.ai/cloud/sdk/egress"
 )
 
@@ -517,3 +519,42 @@ func TestSlowReaderBlocksOnlyItself(t *testing.T) {
 }
 
 func parse(u string) (*urlURL, error) { return urlParse(u) }
+
+// A host rule that names no one, or everyone, admits nothing: Permits skips it, and the
+// manifest's own rows are refused at start.
+func TestAWildcardNeedsARegisteredDomainAfterIt(t *testing.T) {
+	for _, h := range []string{
+		"api.stripe.com", "*.stripe.com", "email.*.amazonaws.com", "plain.example:8080", "*.stripe.com:443", "127.0.0.1:8080", "localhost",
+	} {
+		if err := egress.ValidHost(h); err != nil {
+			t.Errorf("%s refused: %v", h, err)
+		}
+	}
+	for _, h := range []string{
+		"*", "*:443", "*.*", "*.com", "*.co.uk", "*.github.io", "*.herokuapp.com", "*.*.com", "a.*", "*.", "..", "", "foo*.stripe.com", "*.stripe.com:0", "*.stripe.com:99999", "a b.stripe.com", "*.stripe.com/x",
+	} {
+		if err := egress.ValidHost(h); err == nil {
+			t.Errorf("%q admitted", h)
+		}
+	}
+	r := egress.Rule{Hosts: []string{"*", "*.com", "*.*", "api.stripe.com"}}
+	for rawURL, want := range map[string]bool{
+		"https://anything.example/": false, "https://evil.com/": false, "https://a.b.org/": false, "https://api.stripe.com/": true,
+	} {
+		u, _ := url.Parse(rawURL)
+		if got := r.Permits(u); got != want {
+			t.Errorf("%s: permits %v, want %v", rawURL, got, want)
+		}
+	}
+}
+
+func TestEveryManifestRowIsAWellFormedPolicy(t *testing.T) {
+	for app, row := range manifest.Egress {
+		for _, h := range row.Hosts {
+			if err := egress.ValidHost(strings.ToLower(h)); err != nil {
+				t.Errorf("%s: %v", app, err)
+			}
+		}
+	}
+	_ = egress.Declared() // panics on a row it refuses
+}

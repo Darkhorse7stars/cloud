@@ -2,6 +2,8 @@ package egress
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"hanzo.ai/cloud/internal/session"
 	"hanzo.ai/cloud/manifest"
@@ -13,6 +15,11 @@ import (
 func Declared() Table {
 	t := make(Table, len(manifest.Egress))
 	for app, row := range manifest.Egress {
+		for _, h := range row.Hosts {
+			if err := ValidHost(strings.ToLower(h)); err != nil {
+				panic(fmt.Sprintf("egress: the manifest's rule for %s is refused: %v", app, err)) // a host that starts on a rule that admits more than it names is no policy
+			}
+		}
 		r := Rule{Hosts: row.Hosts, MaxInflight: row.Inflight, Tenant: row.Tenant, Upgrades: row.Upgrades}
 		for _, k := range row.Keys {
 			r.Inject = append(r.Inject, Inject(k))
