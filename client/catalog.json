@@ -7847,6 +7847,11 @@
    "read": true
   },
   {
+   "id": "get_research_dispatch_by_id",
+   "doc": "Returns the durable state, scheduler_id, and Science Ledger\nreceipt for one managed science dispatch job.",
+   "read": true
+  },
+  {
    "id": "get_research_evaluations",
    "doc": "Answers the org's evaluations, newest first, the latest filing\nof each Evaluation Run. ?decision= narrows to one DDT decision, and ?id= reads\none filing, whether or not a later filing of its run replaced it. A caller with\nno org of its own reads the evaluations the org ?org= names granted public, and\nthe 404 an unserved address gets until that org has granted one.",
    "read": true
@@ -7904,6 +7909,11 @@
   {
    "id": "get_research_promotions",
    "doc": "Lists the org's promotion and rollback receipts, newest\nfirst.",
+   "read": true
+  },
+  {
+   "id": "get_research_receipts",
+   "doc": "Lists the run receipts the ledger holds for the caller's project,\nnewest first: the artifacts filed as kind result whose bytes are JSON naming a\nhanzo-run-receipt schema. Each row carries the content address; the receipt itself\nis GET /v1/research/artifacts/{sha256}, byte for byte what was filed, so the\naddress is the proof that nothing changed.",
    "read": true
   },
   {
@@ -7998,6 +8008,18 @@
    "doc": "Files a DDT-1.0 Decision record, with its charter and the program\nbound from it when there are. The server checks the record's schemaVersion and\nid, and derives depends from every evidence uri it names. Content that is the\ndecision id's newest version answers that version; any other content files its\nnext version, which names the one it supersedes — a revert to an older\nversion's content too, decided in one transaction against the newest, as\nevidence versions are. A version that changes\nthe filed record's lifecycleState, its agentPermissions, or a member its\nagentPermissions.mayNotChange names is a person's to file: an API key, an\napplication or an agent is refused 403, as DDT's agentPermissions say."
   },
   {
+   "id": "post_research_dispatch",
+   "doc": "Schedules a narrowly authorized build, test, train, or bench\nworkload through the managed scheduler while enforcing server-side per-task\n($0.50), monthly ($5.00), timeout (900s), concurrency (1 active run), and\nidempotency caps, and atomically records an attributable Science Ledger receipt."
+  },
+  {
+   "id": "post_research_dispatch_by_id_cancel",
+   "doc": "Cancels a queued or running science dispatch job,\nterminates its child process group / cancel hook, and releases its concurrency\nslot and unspent monthly budget reservation."
+  },
+  {
+   "id": "post_research_dispatch_by_id_resume",
+   "doc": "Resumes an interrupted in-flight science dispatch job\nafter worker failure from durable state without creating a duplicate job or\nre-running already-completed or cancelled experiments."
+  },
+  {
    "id": "post_research_evaluations",
    "doc": "Files a DDT Evaluation Run with the Decision Package Kai\nproduced. The server checks that the run has an id; with a package, that the\npackage's hash is its content hash as Kai computes it (every member but hash\nand trace), that the run's outputs.hash is that hash, so the package filed is\nthe one Kai sealed, that the run's inputs, when sent, are what the package\nread, and that the run's outputs.readiness states the package's verdict. A run\nis bound to one package: a run id beginning RUN_KAI_ is Kai's name for its\npackage's hash, and a filing naming another package hash under a run id already\nfiled is refused 409 — a new package is a new run. It lifts the recommendation\nas Kai's DDT export does: the package's selection, ranking and flips, and\nreadiness, its verdict on the policy outputs.readiness names; depends is every\nuri the package read (the run's inputs without one), with the hash it read. The\nsame run filed with the same content is the evaluation filed; with other\ncontent it is another evaluation, and the earlier one is kept and readable by\nits id."
   },
@@ -8040,6 +8062,10 @@
   {
    "id": "post_research_studies",
    "doc": "Records the questions runs were run to answer, and the\nfindings they reached. A study is what keeps a run from being read as a\nstandalone score."
+  },
+  {
+   "id": "post_research_verify-input",
+   "doc": "Answers what a verifier needs of the ledger to check a run\nreceipt: the hypothesis registration (when and by whom, both stamped by the\nserver), the runs that have looked at the benchmark, and the stored receipts the\nlineages cite. Every answer is read from what research holds, never from the\nreceipt under test."
   }
  ],
  "review": [
@@ -8296,6 +8322,21 @@
  ],
  "science": [
   {
+   "id": "get_science_benchmarks",
+   "doc": "Returns the canonical model-agnostic Hanzo Science benchmark\nspecifications (including recursive-si-v1 with its 6 tracks, 6 ablation arms,\nand efficiency/attribution schema).",
+   "read": true
+  },
+  {
+   "id": "get_science_benchmarks_by_id",
+   "doc": "Returns one canonical Hanzo Science benchmark specification by id.",
+   "read": true
+  },
+  {
+   "id": "get_science_credits",
+   "doc": "Returns the symmetric scientific discovery credit leaderboard,\nawarding equal 1:1 weight to confirmed_improvements and falsification_discoveries\n(contradicted_claim, leaked_holdout, contamination_finding, negative_control,\nverified_audit) so auditor and experimenter agents are rewarded symmetrically.",
+   "read": true
+  },
+  {
    "id": "get_science_health",
    "doc": "Reports liveness of the /v1/science composition surface.",
    "read": true
@@ -8313,6 +8354,16 @@
   {
    "id": "get_science_programs_by_id",
    "doc": "Returns one Hanzo Science program by slug.",
+   "read": true
+  },
+  {
+   "id": "get_science_protocols",
+   "doc": "Returns all canonical model-agnostic Hanzo Science autopilot\nprotocol specifications (including surgical-1by1-autopilot-v1).",
+   "read": true
+  },
+  {
+   "id": "get_science_protocols_by_id",
+   "doc": "Returns one canonical Hanzo Science autopilot protocol specification by id.",
    "read": true
   },
   {

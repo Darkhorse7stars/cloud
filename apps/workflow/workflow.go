@@ -284,6 +284,8 @@ func httpMux(srv *tasks.Embedded) http.Handler { return mount(srv, doorsOf(srv))
 // a handler is not mounted anywhere else.
 type doors struct{ api, cluster, mcp, events http.Handler }
 
+const tasksMCP = "/v1/workflow/mcp"
+
 func doorsOf(srv *tasks.Embedded) doors {
 	return doors{api: srv.HTTPHandler(), cluster: srv.ClusterHandler(), mcp: srv.MCPHandler(), events: srv.EventsHandler()}
 }
@@ -296,7 +298,7 @@ func mount(srv *tasks.Embedded, d doors) http.Handler {
 	mux.Handle("GET /v1/workflow/settings", rebased(d.api))
 	mux.Handle("GET /v1/workflow/cluster", rebased(d.cluster))
 	mux.Handle("GET /v1/workflow/cluster/health", rebased(d.cluster))
-	mux.Handle("/v1/workflow/mcp", gate(guarded(srv, rebased(d.mcp))))
+	mux.Handle(tasksMCP, gate(guarded(srv, rebased(d.mcp))))
 	mux.Handle("/v1/workflow/events", gate(guarded(srv, rebased(d.events))))
 	mux.Handle(subtree, gate(reservationGate(guarded(srv, rebasedForOrg(srv, d.api)))))
 	return mux

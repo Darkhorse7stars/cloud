@@ -48,7 +48,7 @@ func guarded(srv *tasks.Embedded, door http.Handler) http.Handler {
 			return
 		}
 		switch r.URL.Path {
-		case "/v1/workflow/mcp":
+		case tasksMCP:
 			g.mcp(w, r, next, c)
 			return
 		case "/v1/workflow/events":
