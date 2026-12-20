@@ -14,7 +14,7 @@ import (
 	"hanzo.ai/cloud/apps/event"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/bus"
-	"hanzo.ai/commerce/infra"
+	"hanzo.ai/cloud/sdk/bus/pubsub"
 )
 
 // bus.go is where destinations reads the events it forwards: a durable consumer
@@ -107,7 +107,7 @@ func (l *listener) stop() {
 func (l *listener) run(ctx context.Context, url string) {
 	defer l.wg.Done()
 	for ctx.Err() == nil {
-		cl, err := infra.NewPubSubClient(ctx, &infra.PubSubConfig{URL: url, Name: busClient, EnableJetStream: true, MaxReconnects: -1})
+		cl, err := pubsub.Connect(ctx, &pubsub.Config{URL: url, Name: busClient, EnableJetStream: true, MaxReconnects: -1})
 		if err != nil {
 			l.s.Log.Warn("destination: bus connect failed, retrying", "url", bus.Display(), "err", err)
 			wait(ctx, 5*time.Second)
@@ -124,16 +124,16 @@ func (l *listener) run(ctx context.Context, url string) {
 // consume reads the stream until ctx ends or the subscription does (a deleted
 // durable ends it), and returns only once no callback is running, so the loop
 // can re-create the durable and stop() never races a callback.
-func (l *listener) consume(ctx context.Context, cl *infra.PubSubClient) error {
+func (l *listener) consume(ctx context.Context, cl *pubsub.Client) error {
 	if err := event.EnsureEventStream(ctx, cl); err != nil {
 		return err
 	}
-	if _, err := cl.CreateConsumer(ctx, event.EventStream, &infra.ConsumerConfig{
+	if _, err := cl.CreateConsumer(ctx, event.EventStream, &pubsub.ConsumerConfig{
 		Name:          durable,
 		Durable:       durable,
 		Description:   "destination: forward conversions to each org's ad and analytics platforms",
-		DeliverPolicy: infra.DeliverNew,
-		AckPolicy:     infra.AckExplicit,
+		DeliverPolicy: pubsub.DeliverNew,
+		AckPolicy:     pubsub.AckExplicit,
 		AckWait:       30 * time.Second,
 		MaxDeliver:    5,
 	}); err != nil {

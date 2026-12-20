@@ -53,7 +53,7 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/bus"
 	"hanzo.ai/commerce/events"
-	"hanzo.ai/commerce/infra"
+	"hanzo.ai/cloud/sdk/bus/pubsub"
 	luxlog "lux.network/log"
 )
 
@@ -104,7 +104,7 @@ type streamSource struct {
 	subjects   []string
 	orgKey     string
 	notMineKey string
-	ensure     func(context.Context, *infra.PubSubClient) error
+	ensure     func(context.Context, *pubsub.Client) error
 }
 
 // streams is the consumed set: COMMERCE (commerce.>), owned by hanzoai/commerce, and the
@@ -136,10 +136,10 @@ const commerceOrgKey = "organization_id"
 // constructor. It is the ONLY one now: apps/catalogsync held a byte-identical copy, so
 // this note was about keeping two consumers from racing to create two different COMMERCE
 // streams, and that consumer is gone.
-func ensureCommerceStream(ctx context.Context, cl *infra.PubSubClient) error {
+func ensureCommerceStream(ctx context.Context, cl *pubsub.Client) error {
 	// Copies follow the plane (bus.Replicas): one on an embedded node, three on the shared
 	// cluster. A stream declared without them is kept once, whatever the cluster is.
-	return cl.EnsureStream(ctx, &infra.StreamConfig{Name: events.StreamName, Subjects: events.StreamSubjects, Replicas: bus.Replicas()})
+	return cl.EnsureStream(ctx, &pubsub.StreamConfig{Name: events.StreamName, Subjects: events.StreamSubjects, Replicas: bus.Replicas()})
 }
 
 // deliveryJob is a self-contained unit of work: the resolved subscriber + the exact
@@ -175,7 +175,7 @@ type dispatcher struct {
 
 	mu     sync.Mutex
 	cancel context.CancelFunc
-	client *infra.PubSubClient
+	client *pubsub.Client
 	wg     sync.WaitGroup
 }
 
@@ -251,7 +251,7 @@ func (d *dispatcher) worker(ctx context.Context) {
 // is canceled. A down bus at boot is a warning + retry, never a crash.
 func (d *dispatcher) run(ctx context.Context, url string) {
 	for ctx.Err() == nil {
-		cl, err := infra.NewPubSubClient(ctx, &infra.PubSubConfig{
+		cl, err := pubsub.Connect(ctx, &pubsub.Config{
 			URL:             url,
 			Name:            clientName,
 			EnableJetStream: true,
@@ -274,7 +274,7 @@ func (d *dispatcher) run(ctx context.Context, url string) {
 
 // consume ensures each configured stream + its durable consumer, then runs one consume
 // loop per stream, returning on the first loop error or ctx cancellation.
-func (d *dispatcher) consume(ctx context.Context, cl *infra.PubSubClient) error {
+func (d *dispatcher) consume(ctx context.Context, cl *pubsub.Client) error {
 	for _, s := range streams {
 		// The OWNER's constructor, so the stream is created once with one config no
 		// matter who gets to the bus first. Never a copy of it written down here.
@@ -283,12 +283,12 @@ func (d *dispatcher) consume(ctx context.Context, cl *infra.PubSubClient) error 
 		}
 		// No FilterSubject: we consume the WHOLE stream and match per subscription, so
 		// one durable serves every subject on the stream.
-		if _, err := cl.CreateConsumer(ctx, s.stream, &infra.ConsumerConfig{
+		if _, err := cl.CreateConsumer(ctx, s.stream, &pubsub.ConsumerConfig{
 			Name:          durableName,
 			Durable:       durableName,
 			Description:   "webhooks: fan platform events to org subscribers",
-			DeliverPolicy: infra.DeliverNew,
-			AckPolicy:     infra.AckExplicit,
+			DeliverPolicy: pubsub.DeliverNew,
+			AckPolicy:     pubsub.AckExplicit,
 			AckWait:       30 * time.Second,
 			MaxDeliver:    5,
 		}); err != nil {
@@ -308,7 +308,7 @@ func (d *dispatcher) consume(ctx context.Context, cl *infra.PubSubClient) error 
 			var once sync.Once
 			send := func(err error) { once.Do(func() { errc <- err }) }
 			defer send(errStreamConsumerPanicked)
-			send(cl.ConsumeMessages(ctx, s.stream, durableName, func(m *infra.StreamMessage) error {
+			send(cl.ConsumeMessages(ctx, s.stream, durableName, func(m *pubsub.StreamMessage) error {
 				return d.handle(ctx, s, m)
 			}))
 		})
@@ -325,7 +325,7 @@ func (d *dispatcher) consume(ctx context.Context, cl *infra.PubSubClient) error 
 // (returns nil) once queued — never after the retries. It NAKs (returns an error) only
 // on a genuine store fault worth a bounded redelivery; a benign outcome (no org, no
 // subscriber, no match) ACKs so a no-op message is never redelivered forever.
-func (d *dispatcher) handle(ctx context.Context, s streamSource, m *infra.StreamMessage) error {
+func (d *dispatcher) handle(ctx context.Context, s streamSource, m *pubsub.StreamMessage) error {
 	subject := m.Subject
 	// Another vocabulary on the same plane (streamSource.notMineKey) — the warehouse's
 	// facts, which share subjects with the subscriber envelopes this package delivers.
@@ -513,7 +513,7 @@ func (d *dispatcher) recordAttempt(ctx context.Context, job deliveryJob, attempt
 	}
 }
 
-func (d *dispatcher) setClient(cl *infra.PubSubClient) {
+func (d *dispatcher) setClient(cl *pubsub.Client) {
 	d.mu.Lock()
 	d.client = cl
 	d.mu.Unlock()

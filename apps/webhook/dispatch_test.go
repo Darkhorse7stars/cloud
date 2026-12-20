@@ -18,7 +18,7 @@ import (
 	"hanzo.ai/cloud/sdk/mint"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/commerce/events"
-	"hanzo.ai/commerce/infra"
+	"hanzo.ai/cloud/sdk/bus/pubsub"
 	"hanzo.ai/outbound"
 	psembed "hanzo.ai/pubsub/embed"
 	luxlog "lux.network/log"
@@ -213,7 +213,7 @@ func TestHandleMatchesAndQueues(t *testing.T) {
 		seedEndpoint(t, d, "acme", Endpoint{URL: "https://acme.test/h", Secret: "sk", Events: []string{"commerce.>"}})
 
 		body := commerceEvent(t, "acme")
-		if err := d.handle(context.Background(), commerceSource(), &infra.StreamMessage{Subject: "commerce.order.created", Data: body}); err != nil {
+		if err := d.handle(context.Background(), commerceSource(), &pubsub.StreamMessage{Subject: "commerce.order.created", Data: body}); err != nil {
 			t.Fatalf("handle: %v", err)
 		}
 		jobs := drainJobs(d)
@@ -232,7 +232,7 @@ func TestHandleSkipsDisabled(t *testing.T) {
 		d := newTestDispatcher(t)
 		seedEndpoint(t, d, "acme", Endpoint{URL: "https://acme.test/h", Secret: "sk", Events: []string{"commerce.>"}, Status: "disabled"})
 
-		if err := d.handle(context.Background(), commerceSource(), &infra.StreamMessage{Subject: "commerce.order.created", Data: commerceEvent(t, "acme")}); err != nil {
+		if err := d.handle(context.Background(), commerceSource(), &pubsub.StreamMessage{Subject: "commerce.order.created", Data: commerceEvent(t, "acme")}); err != nil {
 			t.Fatalf("handle: %v", err)
 		}
 		if jobs := drainJobs(d); len(jobs) != 0 {
@@ -247,7 +247,7 @@ func TestHandleNonMatchingFiltered(t *testing.T) {
 		d := newTestDispatcher(t)
 		seedEndpoint(t, d, "acme", Endpoint{URL: "https://acme.test/h", Secret: "sk", Events: []string{"commerce.order.*"}})
 
-		if err := d.handle(context.Background(), commerceSource(), &infra.StreamMessage{Subject: "commerce.payment.received", Data: commerceEvent(t, "acme")}); err != nil {
+		if err := d.handle(context.Background(), commerceSource(), &pubsub.StreamMessage{Subject: "commerce.payment.received", Data: commerceEvent(t, "acme")}); err != nil {
 			t.Fatalf("handle: %v", err)
 		}
 		if jobs := drainJobs(d); len(jobs) != 0 {
@@ -267,7 +267,7 @@ func TestHandleOrgIsolationOfDelivery(t *testing.T) {
 		seedEndpoint(t, d, "acme", Endpoint{URL: "https://acme.test/h", Secret: "a", Events: nil})
 
 		// An event emitted by A must queue ONLY A's endpoint.
-		if err := d.handle(context.Background(), commerceSource(), &infra.StreamMessage{Subject: "commerce.order.created", Data: commerceEvent(t, "acme")}); err != nil {
+		if err := d.handle(context.Background(), commerceSource(), &pubsub.StreamMessage{Subject: "commerce.order.created", Data: commerceEvent(t, "acme")}); err != nil {
 			t.Fatalf("handle: %v", err)
 		}
 		jobs := drainJobs(d)
@@ -283,7 +283,7 @@ func TestHandleNoOrgDeliversToNobody(t *testing.T) {
 		d := newTestDispatcher(t)
 		seedEndpoint(t, d, "acme", Endpoint{URL: "https://acme.test/h", Secret: "sk", Events: nil})
 
-		if err := d.handle(context.Background(), commerceSource(), &infra.StreamMessage{Subject: "commerce.order.created", Data: []byte(`{"type":"order.created"}`)}); err != nil {
+		if err := d.handle(context.Background(), commerceSource(), &pubsub.StreamMessage{Subject: "commerce.order.created", Data: []byte(`{"type":"order.created"}`)}); err != nil {
 			t.Fatalf("handle: %v", err)
 		}
 		if jobs := drainJobs(d); len(jobs) != 0 {
@@ -340,12 +340,12 @@ func TestBusEndToEnd(t *testing.T) {
 
 		// Publisher: ensure the stream, then publish until the subscriber receives (the
 		// durable consumer starts from DeliverNew, so we publish until it is bound).
-		pub, err := infra.NewPubSubClient(context.Background(), &infra.PubSubConfig{URL: url, Name: "test-pub", EnableJetStream: true})
+		pub, err := pubsub.Connect(context.Background(), &pubsub.Config{URL: url, Name: "test-pub", EnableJetStream: true})
 		if err != nil {
 			t.Fatalf("publisher: %v", err)
 		}
 		defer func() { _ = pub.Close() }()
-		if err := pub.EnsureStream(context.Background(), &infra.StreamConfig{Name: events.StreamName, Subjects: events.StreamSubjects}); err != nil {
+		if err := pub.EnsureStream(context.Background(), &pubsub.StreamConfig{Name: events.StreamName, Subjects: events.StreamSubjects}); err != nil {
 			t.Fatalf("ensure stream: %v", err)
 		}
 		eventBody := commerceEvent(t, "acme")

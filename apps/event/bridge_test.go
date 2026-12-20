@@ -28,7 +28,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
-	"hanzo.ai/commerce/infra"
+	"hanzo.ai/cloud/sdk/bus/pubsub"
 	luxlog "lux.network/log"
 )
 
@@ -281,12 +281,12 @@ func TestBridgeFailsSoft(t *testing.T) {
 	s := &drain{log: luxlog.New("test")}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // bridgeRetry's pause returns at once
-	body := func(m message) *infra.StreamMessage {
+	body := func(m message) *pubsub.StreamMessage {
 		b, _ := json.Marshal(m)
-		return &infra.StreamMessage{Subject: signalAct.subject(), Data: b}
+		return &pubsub.StreamMessage{Subject: signalAct.subject(), Data: b}
 	}
 
-	if err := s.bridge(ctx, &infra.StreamMessage{Data: []byte(`{"org":"acme","name":"x"}`)}); err != nil {
+	if err := s.bridge(ctx, &pubsub.StreamMessage{Data: []byte(`{"org":"acme","name":"x"}`)}); err != nil {
 		t.Fatalf("an envelope is not a fact: %v", err)
 	}
 	unkeyed := pageFact()

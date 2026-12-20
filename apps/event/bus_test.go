@@ -17,7 +17,7 @@ import (
 
 	"github.com/hanzoai/pubsub-go/jetstream"
 	"hanzo.ai/cloud/sdk/bus"
-	"hanzo.ai/commerce/infra"
+	"hanzo.ai/cloud/sdk/bus/pubsub"
 	psembed "hanzo.ai/pubsub/embed"
 	"hanzo.ai/pubsub/server"
 )
@@ -25,14 +25,14 @@ import (
 // planeOn starts an embedded server on an ephemeral port and returns its URL and a client
 // on it. Ephemeral so tests can run in parallel with each other and with a developer's
 // own cloud on 4222.
-func planeOn(t *testing.T) (string, *infra.PubSubClient) {
+func planeOn(t *testing.T) (string, *pubsub.Client) {
 	t.Helper()
 	srv, err := psembed.Open(psembed.Options{Port: -1, StoreDir: t.TempDir()})
 	if err != nil {
 		t.Fatalf("embed pubsub: %v", err)
 	}
 	t.Cleanup(func() { srv.Shutdown() })
-	cl, err := infra.NewPubSubClient(context.Background(), &infra.PubSubConfig{
+	cl, err := pubsub.Connect(context.Background(), &pubsub.Config{
 		URL: srv.ClientURL(), Name: "bus-test", EnableJetStream: true,
 	})
 	if err != nil {
@@ -207,7 +207,7 @@ func TestTheStreamFitsASmallPlane(t *testing.T) {
 		t.Fatalf("stating the account's store: %v", err)
 	}
 	ctx := context.Background()
-	cl, err := infra.NewPubSubClient(ctx, &infra.PubSubConfig{URL: srv.ClientURL(), Name: "bus-test", EnableJetStream: true})
+	cl, err := pubsub.Connect(ctx, &pubsub.Config{URL: srv.ClientURL(), Name: "bus-test", EnableJetStream: true})
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -259,7 +259,7 @@ func TestTheStreamSurvivesACarriedOverStore(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
-	cl, err := infra.NewPubSubClient(ctx, &infra.PubSubConfig{URL: srv.ClientURL(), Name: "bus-test", EnableJetStream: true})
+	cl, err := pubsub.Connect(ctx, &pubsub.Config{URL: srv.ClientURL(), Name: "bus-test", EnableJetStream: true})
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}

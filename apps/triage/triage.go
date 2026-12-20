@@ -20,7 +20,7 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/cloud/sdk/bus"
-	"hanzo.ai/commerce/infra"
+	"hanzo.ai/cloud/sdk/bus/pubsub"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
@@ -97,7 +97,7 @@ const durable = "triage"
 // durable goes away. A fact that cannot be handled goes back to the stream.
 func consume(ctx context.Context, s *cloud.Service[state]) {
 	for ctx.Err() == nil {
-		cl, err := infra.NewPubSubClient(ctx, &infra.PubSubConfig{URL: bus.URL(), Name: durable, EnableJetStream: true, MaxReconnects: -1})
+		cl, err := pubsub.Connect(ctx, &pubsub.Config{URL: bus.URL(), Name: durable, EnableJetStream: true, MaxReconnects: -1})
 		if err == nil {
 			err = listen(ctx, &s.State, cl)
 			_ = cl.Close()
@@ -112,13 +112,13 @@ func consume(ctx context.Context, s *cloud.Service[state]) {
 	}
 }
 
-func listen(ctx context.Context, st *state, cl *infra.PubSubClient) error {
+func listen(ctx context.Context, st *state, cl *pubsub.Client) error {
 	if err := event.EnsureEventStream(ctx, cl); err != nil {
 		return err
 	}
-	if _, err := cl.CreateConsumer(ctx, event.EventStream, &infra.ConsumerConfig{
+	if _, err := cl.CreateConsumer(ctx, event.EventStream, &pubsub.ConsumerConfig{
 		Name: durable, Durable: durable, Description: "triage: count faults and file their issues",
-		FilterSubject: event.ErrorSubject, DeliverPolicy: infra.DeliverNew, AckPolicy: infra.AckExplicit,
+		FilterSubject: event.ErrorSubject, DeliverPolicy: pubsub.DeliverNew, AckPolicy: pubsub.AckExplicit,
 		AckWait: time.Minute, MaxDeliver: 5,
 	}); err != nil {
 		return err

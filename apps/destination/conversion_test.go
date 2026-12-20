@@ -17,7 +17,7 @@ import (
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/internal/sqltest"
 	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/commerce/infra"
+	"hanzo.ai/cloud/sdk/bus/pubsub"
 	psembed "hanzo.ai/pubsub/embed"
 )
 
@@ -421,7 +421,7 @@ func TestListenerForwardsOffTheBus(t *testing.T) {
 	seal(t, s, "hanzo")
 
 	ctx := context.Background()
-	cl, err := infra.NewPubSubClient(ctx, &infra.PubSubConfig{URL: srv.ClientURL(), Name: "test", EnableJetStream: true})
+	cl, err := pubsub.Connect(ctx, &pubsub.Config{URL: srv.ClientURL(), Name: "test", EnableJetStream: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -763,7 +763,7 @@ func TestTheListenerRemakesItsDurable(t *testing.T) {
 		defer srv.Shutdown()
 		s := testService(t, newKMS(t), map[string]Destination{})
 		ctx := context.Background()
-		cl, err := infra.NewPubSubClient(ctx, &infra.PubSubConfig{URL: srv.ClientURL(), Name: "test", EnableJetStream: true})
+		cl, err := pubsub.Connect(ctx, &pubsub.Config{URL: srv.ClientURL(), Name: "test", EnableJetStream: true})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -57,7 +57,7 @@ import (
 	dsdriver "hanzo.ai/cloud/internal/driver/datastore"
 	"hanzo.ai/cloud/internal/host"
 	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/commerce/infra"
+	"hanzo.ai/cloud/sdk/bus/pubsub"
 	luxlog "lux.network/log"
 )
 
@@ -436,7 +436,7 @@ type drain struct {
 
 	mu     sync.Mutex
 	cancel context.CancelFunc
-	client *infra.PubSubClient
+	client *pubsub.Client
 }
 
 // start brings the sink up in the background. It never blocks and never fails a mount:
@@ -469,7 +469,7 @@ func (s *drain) stop() {
 // run connects and consumes, reconnecting forever until ctx is canceled.
 func (s *drain) run(ctx context.Context) {
 	for ctx.Err() == nil {
-		cl, err := infra.NewPubSubClient(ctx, &infra.PubSubConfig{
+		cl, err := pubsub.Connect(ctx, &pubsub.Config{
 			URL:             busURL(),
 			Name:            subjectRoot + "-sink",
 			EnableJetStream: true,
@@ -492,7 +492,7 @@ func (s *drain) run(ctx context.Context) {
 
 // consume binds one durable per writer and runs its loop. Each is filtered to its own
 // subject, so the tables drain independently.
-func (s *drain) consume(ctx context.Context, cl *infra.PubSubClient) error {
+func (s *drain) consume(ctx context.Context, cl *pubsub.Client) error {
 	// Everything bound below lives exactly as long as this connection: run closes
 	// cl when consume returns, and a consumer left waiting on the parent context
 	// would outlive it and double up on the next connect.
@@ -511,7 +511,7 @@ func (s *drain) consume(ctx context.Context, cl *infra.PubSubClient) error {
 	}
 	for _, w := range writers {
 		durable := subjectRoot + "-" + string(w.signal)
-		if _, err := cl.CreateConsumer(ctx, EventStream, &infra.ConsumerConfig{
+		if _, err := cl.CreateConsumer(ctx, EventStream, &pubsub.ConsumerConfig{
 			Name:          durable,
 			Durable:       durable,
 			Description:   "land " + w.signal.subject() + " in " + w.table.name,
@@ -519,8 +519,8 @@ func (s *drain) consume(ctx context.Context, cl *infra.PubSubClient) error {
 			// DeliverAll, not DeliverNew: a sink that starts after the endpoint has been
 			// accepting must land what is already on the stream, which is the whole
 			// point of the stream outliving this process.
-			DeliverPolicy: infra.DeliverAll,
-			AckPolicy:     infra.AckExplicit,
+			DeliverPolicy: pubsub.DeliverAll,
+			AckPolicy:     pubsub.AckExplicit,
 			AckWait:       ackWait,
 			MaxDeliver:    w.deliveries(),
 		}); err != nil {
@@ -570,7 +570,7 @@ func (s *drain) consume(ctx context.Context, cl *infra.PubSubClient) error {
 // pull is one puller on w's durable: it fetches up to eventBatchMax messages,
 // lands valid facts in a single INSERT, acks them once on disk, and otherwise
 // naks them with backoff to be offered again after retryDelay.
-func (s *drain) pull(ctx context.Context, cl *infra.PubSubClient, w writer, durable string) error {
+func (s *drain) pull(ctx context.Context, cl *pubsub.Client, w writer, durable string) error {
 	cons, err := cl.JetStream().Consumer(ctx, EventStream, durable)
 	if err != nil {
 		return fmt.Errorf("bind consumer %s: %w", durable, err)
@@ -667,7 +667,7 @@ func nakDelayed(msg jetstream.Msg) {
 // A message that does not DECODE is acked, not retried: it is not going to decode on
 // the next attempt either, and holding the durable behind it would stop every
 // well-formed fact on the same table. It is logged rather than swallowed.
-func (s *drain) land(ctx context.Context, w writer, sm *infra.StreamMessage) error {
+func (s *drain) land(ctx context.Context, w writer, sm *pubsub.StreamMessage) error {
 	m, err := decodeMessage(sm.Data)
 	switch {
 	case errors.Is(err, errNotAFact):
@@ -702,12 +702,12 @@ func (s *drain) land(ctx context.Context, w writer, sm *infra.StreamMessage) err
 // carries the stream sequence of the abandoned message, so it is logged VERBATIM: that
 // sequence is the only handle an operator has left on a fact this process will never
 // see again.
-func (s *drain) exhausted(m *infra.Message) {
+func (s *drain) exhausted(m *pubsub.Message) {
 	s.log.Error("event sink: fact abandoned after maxDeliver attempts — ACKNOWLEDGED DATA LOST",
 		"lost", lostExhausted.Add(1), "advisory", string(m.Data))
 }
 
-func (s *drain) setClient(cl *infra.PubSubClient) {
+func (s *drain) setClient(cl *pubsub.Client) {
 	s.mu.Lock()
 	s.client = cl
 	s.mu.Unlock()

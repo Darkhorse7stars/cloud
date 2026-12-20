@@ -35,7 +35,7 @@ import (
 	"hanzo.ai/cloud/apps/event"
 	"hanzo.ai/cloud/sdk/bus"
 	"hanzo.ai/cloud/sdk/env"
-	"hanzo.ai/commerce/infra"
+	"hanzo.ai/cloud/sdk/bus/pubsub"
 	luxlog "lux.network/log"
 
 	"hanzo.ai/o11y/pkg/modules/sentry"
@@ -130,7 +130,7 @@ func clearErrorSink() {
 // the bus or the durable goes away. It never fails the mount.
 func runSentinel(ctx context.Context, log luxlog.Logger, module sentry.Module, url string) {
 	for ctx.Err() == nil {
-		cl, err := infra.NewPubSubClient(ctx, &infra.PubSubConfig{
+		cl, err := pubsub.Connect(ctx, &pubsub.Config{
 			URL: url, Name: sentinelClient, EnableJetStream: true, MaxReconnects: -1,
 		})
 		if err != nil {
@@ -147,23 +147,23 @@ func runSentinel(ctx context.Context, log luxlog.Logger, module sentry.Module, u
 }
 
 // bindSentinel creates the durable, filtered to event.error, and consumes it.
-func bindSentinel(ctx context.Context, log luxlog.Logger, module sentry.Module, cl *infra.PubSubClient) error {
+func bindSentinel(ctx context.Context, log luxlog.Logger, module sentry.Module, cl *pubsub.Client) error {
 	if err := event.EnsureEventStream(ctx, cl); err != nil {
 		return err
 	}
-	if _, err := cl.CreateConsumer(ctx, event.EventStream, &infra.ConsumerConfig{
+	if _, err := cl.CreateConsumer(ctx, event.EventStream, &pubsub.ConsumerConfig{
 		Name:          sentinelDurable,
 		Durable:       sentinelDurable,
 		Description:   "file " + event.ErrorSubject + " into Sentinel's issues",
 		FilterSubject: event.ErrorSubject,
-		DeliverPolicy: infra.DeliverNew,
-		AckPolicy:     infra.AckExplicit,
+		DeliverPolicy: pubsub.DeliverNew,
+		AckPolicy:     pubsub.AckExplicit,
 		AckWait:       sentinelAckWait,
 	}); err != nil {
 		return err
 	}
 	log.Info("sentinel: consuming", "stream", event.EventStream, "subject", event.ErrorSubject, "durable", sentinelDurable)
-	return cl.ConsumeMessages(ctx, event.EventStream, sentinelDurable, func(sm *infra.StreamMessage) error {
+	return cl.ConsumeMessages(ctx, event.EventStream, sentinelDurable, func(sm *pubsub.StreamMessage) error {
 		return fileFault(ctx, log, module, sm.Data)
 	})
 }

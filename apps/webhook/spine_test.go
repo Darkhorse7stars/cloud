@@ -24,7 +24,7 @@ import (
 	"hanzo.ai/cloud/sdk/mint"
 	"hanzo.ai/cloud/sdk/principal"
 	"hanzo.ai/commerce/events"
-	"hanzo.ai/commerce/infra"
+	"hanzo.ai/cloud/sdk/bus/pubsub"
 	psembed "hanzo.ai/pubsub/embed"
 	luxlog "lux.network/log"
 )
@@ -44,7 +44,7 @@ func TestOneStreamBindsEventSubjects(t *testing.T) {
 	defer srv.Shutdown()
 
 	ctx := context.Background()
-	cl, err := infra.NewPubSubClient(ctx, &infra.PubSubConfig{URL: srv.ClientURL(), Name: "one-stream", EnableJetStream: true})
+	cl, err := pubsub.Connect(ctx, &pubsub.Config{URL: srv.ClientURL(), Name: "one-stream", EnableJetStream: true})
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -57,7 +57,7 @@ func TestOneStreamBindsEventSubjects(t *testing.T) {
 
 	// Every stream the dispatcher consumes, ensured the way consume() ensures it.
 	for _, s := range streams {
-		if err := cl.EnsureStream(ctx, &infra.StreamConfig{Name: s.stream, Subjects: s.subjects}); err != nil {
+		if err := cl.EnsureStream(ctx, &pubsub.StreamConfig{Name: s.stream, Subjects: s.subjects}); err != nil {
 			t.Fatalf("stream %s (%v) cannot coexist with the plane analytics owns: %v\n"+
 				"two streams binding the same subjects is a JetStream overlap error — "+
 				"exactly one subsystem may declare event.>", s.stream, s.subjects, err)
@@ -160,7 +160,7 @@ func TestCommerceDispatchUnaffected(t *testing.T) {
 		d := newTestDispatcher(t)
 		seedEndpoint(t, d, "acme", Endpoint{URL: "https://acme.test/h", Secret: "sk", Events: []string{"commerce.>"}})
 
-		m := &infra.StreamMessage{Subject: events.SubjectOrderCreated, Data: commerceEvent(t, "acme")}
+		m := &pubsub.StreamMessage{Subject: events.SubjectOrderCreated, Data: commerceEvent(t, "acme")}
 		if err := d.handle(context.Background(), commerceSource(), m); err != nil {
 			t.Fatalf("handle: %v", err)
 		}
@@ -189,7 +189,7 @@ func TestWarehouseFactsAreNotDeliveredAsEnvelopes(t *testing.T) {
 		src := analyticsSource()
 
 		fact := []byte(`{"signal":"error","org":"acme","id":"f1","name":"ChunkLoadError"}`)
-		if err := d.handle(context.Background(), src, &infra.StreamMessage{Subject: "event.error", Data: fact}); err != nil {
+		if err := d.handle(context.Background(), src, &pubsub.StreamMessage{Subject: "event.error", Data: fact}); err != nil {
 			t.Fatalf("handle fact: %v — a fact is acked, never naked into a redelivery loop", err)
 		}
 		if jobs := drainJobs(d); len(jobs) != 0 {
@@ -197,7 +197,7 @@ func TestWarehouseFactsAreNotDeliveredAsEnvelopes(t *testing.T) {
 		}
 
 		env := []byte(`{"org":"acme","id":"e1","name":"$error","distinct_id":"d1"}`)
-		if err := d.handle(context.Background(), src, &infra.StreamMessage{Subject: "event.error", Data: env}); err != nil {
+		if err := d.handle(context.Background(), src, &pubsub.StreamMessage{Subject: "event.error", Data: env}); err != nil {
 			t.Fatalf("handle envelope: %v", err)
 		}
 		jobs := drainJobs(d)

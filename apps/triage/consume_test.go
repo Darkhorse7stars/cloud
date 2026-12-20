@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/apps/event"
-	"hanzo.ai/commerce/infra"
+	"hanzo.ai/cloud/sdk/bus/pubsub"
 	psembed "hanzo.ai/pubsub/embed"
 )
 
@@ -24,7 +24,7 @@ func TestTheErrorStreamFilesAnIssue(t *testing.T) {
 		t.Cleanup(func() { srv.Shutdown() })
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
-		cl, err := infra.NewPubSubClient(ctx, &infra.PubSubConfig{URL: srv.ClientURL(), Name: "triage-test", EnableJetStream: true})
+		cl, err := pubsub.Connect(ctx, &pubsub.Config{URL: srv.ClientURL(), Name: "triage-test", EnableJetStream: true})
 		if err != nil {
 			t.Fatal(err)
 		}

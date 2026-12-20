@@ -50,7 +50,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
-	"hanzo.ai/commerce/infra"
+	"hanzo.ai/cloud/sdk/bus/pubsub"
 )
 
 // bridgeTopic is the plugin-server's ingestion topic (KAFKA_EVENTS_PLUGIN_INGESTION
@@ -451,7 +451,7 @@ func attributeValue(v string) any {
 
 // bridge files ONE message. A nil return acks it; an error sends it back to the
 // stream after bridgeRetry.
-func (s *drain) bridge(ctx context.Context, sm *infra.StreamMessage) error {
+func (s *drain) bridge(ctx context.Context, sm *pubsub.StreamMessage) error {
 	m, err := decodeMessage(sm.Data)
 	if err != nil {
 		// Not a fact, or not one that decodes — the warehouse's durable counts that.
@@ -487,17 +487,17 @@ func rejected(err error) bool {
 // relay binds the bridge's act durable on cl and consumes until ctx ends, rebinding
 // after a pause when the bind or the consume fails. It never reports to the
 // warehouse's consumers: the bridge failing must not stop a row from landing.
-func (s *drain) relay(ctx context.Context, cl *infra.PubSubClient) {
+func (s *drain) relay(ctx context.Context, cl *pubsub.Client) {
 	s.relaySubject(ctx, cl, bridgeDurable, signalAct.subject())
 }
 
 // relayErrors binds the bridge's error durable on cl and consumes event.error
 // facts onto insights' events_plugin_ingestion topic as $exception events.
-func (s *drain) relayErrors(ctx context.Context, cl *infra.PubSubClient) {
+func (s *drain) relayErrors(ctx context.Context, cl *pubsub.Client) {
 	s.relaySubject(ctx, cl, bridgeErrorDurable, signalError.subject())
 }
 
-func (s *drain) relaySubject(ctx context.Context, cl *infra.PubSubClient, durable, subject string) {
+func (s *drain) relaySubject(ctx context.Context, cl *pubsub.Client, durable, subject string) {
 	for ctx.Err() == nil {
 		err := s.bindBridgeFor(ctx, cl, durable, subject)
 		if ctx.Err() != nil {
@@ -508,27 +508,27 @@ func (s *drain) relaySubject(ctx context.Context, cl *infra.PubSubClient, durabl
 	}
 }
 
-func (s *drain) bindBridge(ctx context.Context, cl *infra.PubSubClient) error {
+func (s *drain) bindBridge(ctx context.Context, cl *pubsub.Client) error {
 	return s.bindBridgeFor(ctx, cl, bridgeDurable, signalAct.subject())
 }
 
-func (s *drain) bindErrorBridge(ctx context.Context, cl *infra.PubSubClient) error {
+func (s *drain) bindErrorBridge(ctx context.Context, cl *pubsub.Client) error {
 	return s.bindBridgeFor(ctx, cl, bridgeErrorDurable, signalError.subject())
 }
 
-func (s *drain) bindBridgeFor(ctx context.Context, cl *infra.PubSubClient, durable, subject string) error {
-	if _, err := cl.CreateConsumer(ctx, EventStream, &infra.ConsumerConfig{
+func (s *drain) bindBridgeFor(ctx context.Context, cl *pubsub.Client, durable, subject string) error {
+	if _, err := cl.CreateConsumer(ctx, EventStream, &pubsub.ConsumerConfig{
 		Name:          durable,
 		Durable:       durable,
 		Description:   "bridge " + subject + " to insights' " + bridgeTopic,
 		FilterSubject: subject,
-		DeliverPolicy: infra.DeliverAll,
-		AckPolicy:     infra.AckExplicit,
+		DeliverPolicy: pubsub.DeliverAll,
+		AckPolicy:     pubsub.AckExplicit,
 		AckWait:       ackWait,
 	}); err != nil {
 		return err
 	}
-	return cl.ConsumeMessages(ctx, EventStream, durable, func(sm *infra.StreamMessage) error {
+	return cl.ConsumeMessages(ctx, EventStream, durable, func(sm *pubsub.StreamMessage) error {
 		return s.bridge(ctx, sm)
 	})
 }

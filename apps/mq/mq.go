@@ -16,6 +16,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/bus"
+	cloudzt "hanzo.ai/cloud/sdk/zt"
 	"zap-proto.io/zip"
 )
 
@@ -64,7 +65,11 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	if tlsCfg != nil {
 		opts = append(opts, nats.Secure(tlsCfg))
 	}
-	nc, err := nats.Connect(url, opts...)
+	dialURL, ztDialer := cloudzt.PreparePubSubURL(url, tlsCfg)
+	if ztDialer != nil {
+		opts = append(opts, nats.SetCustomDialer(ztDialer))
+	}
+	nc, err := nats.Connect(dialURL, opts...)
 	if err != nil {
 		// Fail closed: only a malformed URL/options error lands here (a down
 		// broker retries in the background); a config error must abort boot.

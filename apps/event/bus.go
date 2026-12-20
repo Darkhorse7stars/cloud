@@ -60,7 +60,7 @@ import (
 
 	"github.com/hanzoai/pubsub-go/jetstream"
 	"hanzo.ai/cloud/sdk/bus"
-	"hanzo.ai/commerce/infra"
+	"hanzo.ai/cloud/sdk/bus/pubsub"
 	"zap-proto.io/zip"
 )
 
@@ -137,7 +137,7 @@ func busName() string { return bus.Display() }
 // end of it, which is the bus and now has a package of that name.
 type link struct {
 	mu     sync.Mutex
-	client *infra.PubSubClient
+	client *pubsub.Client
 	ready  bool
 }
 
@@ -151,13 +151,13 @@ var errBusUnavailable = errors.New("event plane unavailable")
 // connect returns the live client, dialing and ensuring the stream on first use. It
 // re-dials after a failure rather than latching, so a bus that was briefly down heals
 // without a restart.
-func (b *link) connect(ctx context.Context) (*infra.PubSubClient, error) {
+func (b *link) connect(ctx context.Context) (*pubsub.Client, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.ready && b.client != nil {
 		return b.client, nil
 	}
-	cl, err := infra.NewPubSubClient(ctx, &infra.PubSubConfig{
+	cl, err := pubsub.Connect(ctx, &pubsub.Config{
 		URL:             busURL(),
 		Name:            subjectRoot + "-ingest",
 		EnableJetStream: true,
@@ -240,7 +240,7 @@ func planeReady(ctx context.Context) error {
 // window, not a capacity failure, and a consumer down for three days is an outage to
 // alarm on rather than a case to size storage for.
 //
-// It goes through cl.JetStream() rather than infra.EnsureStream because the wrapper
+// It goes through cl.JetStream() rather than pubsub.EnsureStream because the wrapper
 // models neither operation this needs: its StreamConfig has no Discard field at all,
 // and it returns early the moment the stream exists. That accessor is exported for
 // exactly this — a caller that needs a capability the thin wrapper does not carry —
@@ -261,7 +261,7 @@ func planeReady(ctx context.Context) error {
 //
 // So the ensure RETIRES the earlier generation. See retire for what it will and
 // will not remove.
-func EnsureEventStream(ctx context.Context, cl *infra.PubSubClient) error {
+func EnsureEventStream(ctx context.Context, cl *pubsub.Client) error {
 	js := cl.JetStream()
 	if js == nil {
 		return fmt.Errorf("jetstream not enabled on %s", busName())

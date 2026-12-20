@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/hanzoai/pubsub-go/jetstream"
-	"hanzo.ai/commerce/infra"
+	"hanzo.ai/cloud/sdk/bus/pubsub"
 )
 
 // TestAConsumerSharedByTwoReplicasHandlesEachMessageOnce is the property the shared
@@ -20,7 +20,7 @@ import (
 // never reach the other's consumer.
 func TestAConsumerSharedByTwoReplicasHandlesEachMessageOnce(t *testing.T) {
 	url, a := planeOn(t)
-	b, err := infra.NewPubSubClient(context.Background(), &infra.PubSubConfig{URL: url, Name: "second-pod", EnableJetStream: true})
+	b, err := pubsub.Connect(context.Background(), &pubsub.Config{URL: url, Name: "second-pod", EnableJetStream: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,9 +32,9 @@ func TestAConsumerSharedByTwoReplicasHandlesEachMessageOnce(t *testing.T) {
 	if err := EnsureEventStream(ctx, b); err != nil { // idempotent: the second pod to boot
 		t.Fatal(err)
 	}
-	for _, cl := range []*infra.PubSubClient{a, b} {
-		if _, err := cl.CreateConsumer(ctx, EventStream, &infra.ConsumerConfig{
-			Name: "shared", Durable: "shared", DeliverPolicy: infra.DeliverNew, AckPolicy: infra.AckExplicit,
+	for _, cl := range []*pubsub.Client{a, b} {
+		if _, err := cl.CreateConsumer(ctx, EventStream, &pubsub.ConsumerConfig{
+			Name: "shared", Durable: "shared", DeliverPolicy: pubsub.DeliverNew, AckPolicy: pubsub.AckExplicit,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -43,7 +43,7 @@ func TestAConsumerSharedByTwoReplicasHandlesEachMessageOnce(t *testing.T) {
 	seen := map[string]int{}
 	byPod := map[string]int{}
 	var total atomic.Int32
-	for name, cl := range map[string]*infra.PubSubClient{"a": a, "b": b} {
+	for name, cl := range map[string]*pubsub.Client{"a": a, "b": b} {
 		cons, err := cl.JetStream().Consumer(ctx, EventStream, "shared")
 		if err != nil {
 			t.Fatal(err)

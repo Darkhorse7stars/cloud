@@ -20,7 +20,7 @@ import (
 
 	"github.com/hanzoai/pubsub-go/jetstream"
 	"hanzo.ai/cloud/sdk/bus"
-	"hanzo.ai/commerce/infra"
+	"hanzo.ai/cloud/sdk/bus/pubsub"
 	luxlog "lux.network/log"
 )
 
@@ -295,7 +295,7 @@ func TestForeignEnvelopeIsNotCountedAsLoss(t *testing.T) {
 	s := &drain{log: luxlog.New("test")}
 	before := lostUndecodable.Load()
 	// An EventEnvelope: well-formed, carries an org, names no signal.
-	msg := &infra.StreamMessage{Subject: "event.error", Data: []byte(`{"org":"acme","id":"e1","name":"$error"}`)}
+	msg := &pubsub.StreamMessage{Subject: "event.error", Data: []byte(`{"org":"acme","id":"e1","name":"$error"}`)}
 	if err := s.land(context.Background(), errorWriter(t), msg); err != nil {
 		t.Fatalf("a foreign envelope must be acked, got %v — naked it would redeliver forever", err)
 	}
@@ -311,7 +311,7 @@ func TestForeignEnvelopeIsNotCountedAsLoss(t *testing.T) {
 func TestUndecodableIsCountedAsLoss(t *testing.T) {
 	s := &drain{log: luxlog.New("test")}
 	before := lostUndecodable.Load()
-	msg := &infra.StreamMessage{Subject: "event.error", Data: []byte(`{not json`)}
+	msg := &pubsub.StreamMessage{Subject: "event.error", Data: []byte(`{not json`)}
 	if err := s.land(context.Background(), errorWriter(t), msg); err != nil {
 		t.Fatalf("an undecodable message must be acked, got %v", err)
 	}
@@ -334,7 +334,7 @@ func TestTheAdvisoryIsTheOneTheBusPublishes(t *testing.T) {
 	}
 	s := &drain{log: luxlog.New("test")}
 	before := lostExhausted.Load()
-	s.exhausted(&infra.Message{
+	s.exhausted(&pubsub.Message{
 		Subject: pre + "." + EventStream + ".event-error",
 		Data:    []byte(`{"stream":"EVENT","consumer":"event-error","stream_seq":42}`),
 	})

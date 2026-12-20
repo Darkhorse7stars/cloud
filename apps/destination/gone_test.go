@@ -7,7 +7,7 @@ import (
 
 	"github.com/hanzoai/pubsub-go/jetstream"
 	"hanzo.ai/cloud/apps/event"
-	"hanzo.ai/commerce/infra"
+	"hanzo.ai/cloud/sdk/bus/pubsub"
 	psembed "hanzo.ai/pubsub/embed"
 )
 
@@ -21,7 +21,7 @@ func TestASubscriptionEndsWhenItsDurableIsGone(t *testing.T) {
 	}
 	defer srv.Shutdown()
 	ctx := context.Background()
-	cl, err := infra.NewPubSubClient(ctx, &infra.PubSubConfig{URL: srv.ClientURL(), Name: "test", EnableJetStream: true})
+	cl, err := pubsub.Connect(ctx, &pubsub.Config{URL: srv.ClientURL(), Name: "test", EnableJetStream: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestASubscriptionEndsWhenItsDurableIsGone(t *testing.T) {
 	if err := event.EnsureEventStream(ctx, cl); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cl.CreateConsumer(ctx, event.EventStream, &infra.ConsumerConfig{Name: durable, Durable: durable, AckPolicy: infra.AckExplicit}); err != nil {
+	if _, err := cl.CreateConsumer(ctx, event.EventStream, &pubsub.ConsumerConfig{Name: durable, Durable: durable, AckPolicy: pubsub.AckExplicit}); err != nil {
 		t.Fatal(err)
 	}
 	cons, err := cl.JetStream().Consumer(ctx, event.EventStream, durable)
