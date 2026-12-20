@@ -11,8 +11,8 @@ package workflow
 //
 // A reservation holds a device, by the id the registry issued it, and the id is read off
 // the queue the work is for: no registry is asked, so a registry that cannot answer
-// cannot let work through to a reserved machine. A claim on the shared lane is the
-// machine's own when its worker names the device it holds the key of (the proof header).
+// cannot let work through to a reserved machine. A claim on the shared lane is found
+// among its token owner's own machines by the name it claims under (claimedBy).
 // An answer the check cannot give, for work that names a device or asks to wait for
 // an idle fleet, is a refusal, never a pass.
 
