@@ -143,7 +143,7 @@ func EnsureUsageRollup(ctx context.Context) error {
 		return fmt.Errorf("create rollup table: %w", err)
 	}
 	for _, stmt := range rollupColumnMigrations {
-		if err := execDatastore(ctx, stmt); err != nil {
+		if err := migrateDatastore(ctx, stmt); err != nil {
 			return fmt.Errorf("migrate rollup table: %w", err)
 		}
 	}

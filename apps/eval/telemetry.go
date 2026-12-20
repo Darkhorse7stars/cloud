@@ -316,7 +316,7 @@ ORDER BY (org, name, run_name, ts, id)`, t.table("eval_scores")),
 		"ALTER TABLE " + es + " ADD COLUMN IF NOT EXISTS candidate_id String",
 	}
 	for _, ddl := range migrations {
-		if err := datastore.Exec(ctx, ddl); err != nil {
+		if err := datastore.Migrate(ctx, ddl); err != nil {
 			return fmt.Errorf("evals telemetry: migrate eval tables: %w", err)
 		}
 	}

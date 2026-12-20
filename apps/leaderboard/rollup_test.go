@@ -14,11 +14,12 @@ import (
 func TestEnsureUsageRollup_OrderAndLatch(t *testing.T) {
 	var stmts []string
 	baseEnsured := false
-	oe, oet := execDatastore, ensureUsageTable
+	oe, om, oet := execDatastore, migrateDatastore, ensureUsageTable
 	execDatastore = func(_ context.Context, stmt string, _ ...any) error { stmts = append(stmts, stmt); return nil }
+	migrateDatastore = func(_ context.Context, stmt string) error { stmts = append(stmts, stmt); return nil }
 	ensureUsageTable = func(context.Context) error { baseEnsured = true; return nil }
 	rollupReady.Store(false)
-	t.Cleanup(func() { execDatastore, ensureUsageTable = oe, oet; rollupReady.Store(false) })
+	t.Cleanup(func() { execDatastore, migrateDatastore, ensureUsageTable = oe, om, oet; rollupReady.Store(false) })
 
 	if err := EnsureUsageRollup(context.Background()); err != nil {
 		t.Fatal(err)
@@ -64,11 +65,12 @@ func TestEnsureUsageRollup_OrderAndLatch(t *testing.T) {
 // cutoff bound as a param, never interpolated.
 func TestBackfill_BindsCutoffNotInterpolated(t *testing.T) {
 	var last dsCall
-	oe, oet := execDatastore, ensureUsageTable
+	oe, om, oet := execDatastore, migrateDatastore, ensureUsageTable
 	execDatastore = func(_ context.Context, stmt string, args ...any) error { last = dsCall{stmt, args}; return nil }
+	migrateDatastore = func(context.Context, string) error { return nil }
 	ensureUsageTable = func(context.Context) error { return nil }
 	rollupReady.Store(false)
-	t.Cleanup(func() { execDatastore, ensureUsageTable = oe, oet; rollupReady.Store(false) })
+	t.Cleanup(func() { execDatastore, migrateDatastore, ensureUsageTable = oe, om, oet; rollupReady.Store(false) })
 
 	if err := BackfillUsageRollup(context.Background(), day(2026, 7, 1)); err != nil {
 		t.Fatal(err)
@@ -86,11 +88,12 @@ func TestBackfill_BindsCutoffNotInterpolated(t *testing.T) {
 // guard cannot see. Both are snapped to UTC midnight.
 func TestBackfill_SnapsCutoffToDay(t *testing.T) {
 	var last dsCall
-	oe, oet := execDatastore, ensureUsageTable
+	oe, om, oet := execDatastore, migrateDatastore, ensureUsageTable
 	execDatastore = func(_ context.Context, stmt string, args ...any) error { last = dsCall{stmt, args}; return nil }
+	migrateDatastore = func(context.Context, string) error { return nil }
 	ensureUsageTable = func(context.Context) error { return nil }
 	rollupReady.Store(false)
-	t.Cleanup(func() { execDatastore, ensureUsageTable = oe, oet; rollupReady.Store(false) })
+	t.Cleanup(func() { execDatastore, migrateDatastore, ensureUsageTable = oe, om, oet; rollupReady.Store(false) })
 
 	noon := day(2026, 7, 28).Add(12*time.Hour + 34*time.Minute)
 	if err := BackfillUsageRollup(context.Background(), noon); err != nil {

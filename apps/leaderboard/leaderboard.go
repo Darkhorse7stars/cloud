@@ -18,6 +18,7 @@ import (
 var (
 	queryDatastore   = datastore.Query
 	execDatastore    = datastore.Exec
+	migrateDatastore = datastore.Migrate
 	datastoreEnabled = datastore.Ready
 	ensureUsageTable = datastore.EnsureCloudUsage
 	nowFn            = time.Now

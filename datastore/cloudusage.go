@@ -151,7 +151,7 @@ func EnsureCloudUsage(ctx context.Context) error {
 		return err
 	}
 	for _, stmt := range cloudUsageColumnMigrations {
-		if err := Exec(ctx, stmt); err != nil {
+		if err := Migrate(ctx, stmt); err != nil {
 			return err
 		}
 	}

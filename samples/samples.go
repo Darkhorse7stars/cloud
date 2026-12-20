@@ -404,7 +404,7 @@ func ensure(ctx context.Context) error {
 		return nil
 	}
 	for _, ddl := range schema {
-		if err := datastore.Exec(ctx, ddl); err != nil {
+		if err := datastore.Migrate(ctx, ddl); err != nil {
 			return fmt.Errorf("samples: ensure schema: %w", err)
 		}
 	}

@@ -54,15 +54,16 @@ func (f *fakeDS) allCalls() []dsCall {
 func installFakeDS(t *testing.T, answer func(sql string, args []any) []map[string]any) *fakeDS {
 	t.Helper()
 	f := &fakeDS{answer: answer}
-	oq, oe, oen, oet := queryDatastore, execDatastore, datastoreEnabled, ensureUsageTable
+	oq, oe, om, oen, oet := queryDatastore, execDatastore, migrateDatastore, datastoreEnabled, ensureUsageTable
 	queryDatastore = f.query
 	execDatastore = func(context.Context, string, ...any) error { return nil }
+	migrateDatastore = func(context.Context, string) error { return nil }
 	datastoreEnabled = func() bool { return true }
 	ensureUsageTable = func(context.Context) error { return nil }
 	rollupReady.Store(false)
 	resetStanding()
 	t.Cleanup(func() {
-		queryDatastore, execDatastore, datastoreEnabled, ensureUsageTable = oq, oe, oen, oet
+		queryDatastore, execDatastore, migrateDatastore, datastoreEnabled, ensureUsageTable = oq, oe, om, oen, oet
 		rollupReady.Store(false)
 		resetStanding()
 	})

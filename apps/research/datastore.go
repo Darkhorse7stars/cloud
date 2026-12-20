@@ -203,7 +203,7 @@ func (w *warehouse) ensure(ctx context.Context) error {
 		return nil
 	}
 	for _, stmt := range researchDDL {
-		if err := datastore.Exec(ctx, stmt); err != nil {
+		if err := datastore.Migrate(ctx, stmt); err != nil {
 			return fmt.Errorf("research ddl: %w", err)
 		}
 	}
