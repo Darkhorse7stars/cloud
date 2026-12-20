@@ -2184,7 +2184,7 @@ type HostIn struct {
 // work on it needs.
 type HostDevice struct {
 	ID    string `json:"id"`
-	Name  string `json:"name"`  // what its owner calls it, for display and for the fleet's reservations: never an address
+	Name  string `json:"name"`  // what its owner calls it, for display: never an address, and not unique
 	Owner string `json:"owner"` // the subject that linked it
 	Fleet bool   `json:"fleet"` // the org's application identity linked it: the org owns it
 	Open  bool   `json:"open"`  // its owner let teammates' jobs run on it: a switch of its own, off at link
@@ -3577,7 +3577,7 @@ type Activities struct {
 // under when_idle_only) is currently blocked by an active exclusive reservation
 // for the caller's org.
 type FleetReservationCheckIn struct {
-	// Target is the normalized machine name, or empty for shared-lane checks.
+	// Target is the device id the work is for, or empty for shared-lane checks.
 	Target string `json:"target,omitempty"`
 	// ReservationID is an optional reservation id supplied by the caller or worker.
 	ReservationID string `json:"reservation_id,omitempty"`
@@ -3596,7 +3596,7 @@ type FleetReservationCheckOut struct {
 	Reserved bool `json:"reserved"`
 	// BlockingIDs lists the active exclusive reservation ids blocking this request.
 	BlockingIDs []string `json:"blocking_reservation_ids,omitempty"`
-	// Targets lists the conflicting reserved machine names.
+	// Targets lists the conflicting reserved device ids.
 	Targets []string `json:"conflicting_targets,omitempty"`
 	// EarliestAvailableAt is the RFC3339 UTC timestamp when conflicting leases expire.
 	EarliestAvailableAt string `json:"earliest_available_at,omitempty"`

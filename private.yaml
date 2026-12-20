@@ -23450,6 +23450,65 @@ components:
           format: int64
           type: integer
       type: object
+    compute.FleetReservation:
+      properties:
+        created_at:
+          description: CreatedAt is the RFC3339 UTC timestamp when the lease was created.
+          type: string
+        exclusive:
+          description: Exclusive is true when this lease blocks contending exclusive
+            leases and unheld jobs on these targets.
+          type: boolean
+        expires_at:
+          description: ExpiresAt is the RFC3339 UTC timestamp when the lease automatically
+            expires.
+          type: string
+        holder:
+          description: Holder is the authenticated IAM caller (email or user id) holding
+            this lease.
+          type: string
+        id:
+          description: ID is the unique reservation identifier (res-...).
+          type: string
+        org:
+          description: Org is the owning IAM organization slug.
+          type: string
+        reason:
+          description: Reason is the optional caller-supplied purpose for the reservation.
+          type: string
+        released_at:
+          description: ReleasedAt is the RFC3339 UTC timestamp when the lease was
+            released early, omitted otherwise.
+          type: string
+        status:
+          description: 'Status is the current lifecycle state of the lease: active,
+            released, or expired.'
+          type: string
+        targets:
+          description: Targets is the canonically sorted unique list of reserved device
+            ids.
+          items:
+            type: string
+          type: array
+      type: object
+    compute.TargetAvailability:
+      properties:
+        available_now:
+          description: AvailableNow is true when no active exclusive reservation currently
+            holds this machine.
+          type: boolean
+        blocking_reservation_id:
+          description: BlockingReservationID is the active exclusive reservation holding
+            this machine; omitted when available now.
+          type: string
+        next_free_at:
+          description: NextFreeAt is the RFC3339 UTC timestamp when the active exclusive
+            lease expires; omitted when available now.
+          type: string
+        target:
+          description: Target is the device id.
+          type: string
+      type: object
     compute.agentBinding:
       properties:
         agentName:
@@ -23646,7 +23705,8 @@ components:
           description: |-
             JobQueue is the tasks NAMESPACE this worker claims render jobs out of —
             "gpu-jobs" unless `hanzo link` was pointed at another. Within it, a job aimed
-            at this node alone rides the task-queue value "gpu:<id>".
+            at this node alone rides the task-queue value "gpu:<device id>", the id the device
+            registry issued it.
           type: string
         lanes:
           description: |-
@@ -23939,6 +23999,36 @@ components:
             default.
           type: string
       type: object
+    compute.createReservationIn:
+      properties:
+        duration_seconds:
+          description: DurationSeconds bounds the lease window in seconds (default
+            900, min 60, max 3600).
+          format: int64
+          type: integer
+        exclusive:
+          description: Exclusive requests exclusive machine access when true (default
+            true).
+          type: boolean
+        idempotency_key:
+          description: IdempotencyKey makes duplicate acquire requests by the same
+            caller return the existing active lease instead of 409.
+          type: string
+        reason:
+          description: Reason is an optional human-readable note explaining why the
+            machines are reserved.
+          type: string
+        targets:
+          description: 'Targets lists 1 to 16 device ids to lock atomically (sorted
+            canonically): the ids the device registry issued, never what the machines
+            are called. The caller owns each, or is an admin of the org whose fleet
+            it is.'
+          items:
+            type: string
+          type: array
+      required:
+      - targets
+      type: object
     compute.engineAdvertisement:
       properties:
         apis:
@@ -24143,7 +24233,7 @@ components:
           type: string
         gpu:
           description: |-
-            GPU is the node this job is aimed AT — the lane "gpu:<node>" it was submitted
+            GPU is the device id of the machine this job is aimed AT — the lane "gpu:<id>" it was submitted
             on. Empty means the shared any-GPU lane: it was not aimed anywhere and the
             first free worker takes it.
           type: string
@@ -24310,8 +24400,9 @@ components:
           type: integer
         gpu:
           description: |-
-            GPU targets one linked BYO node by its sanitized hostname (routing to "gpu:<node>").
-            Omit or pass "shared" to broadcast on the shared "gpu-jobs" lane.
+            GPU targets one linked machine by its device id (routing to "gpu:<id>"): the id the
+            device registry issued it, never what it is called. Omit or pass "shared" to
+            broadcast on the shared "gpu-jobs" lane.
           type: string
         id:
           description: |-
@@ -24322,6 +24413,11 @@ components:
           description: |-
             Input is the handler-specific JSON payload handed verbatim to the claiming worker
             (at most 1 MiB; defaults to {} when empty).
+        reservation_id:
+          description: |-
+            ReservationID authorizes this job to run on a machine held under an active exclusive
+            fleet reservation owned by the caller.
+          type: string
         timeoutSeconds:
           description: TimeoutSeconds bounds one execution attempt in seconds (default
             3600, max 14400).
@@ -24332,11 +24428,16 @@ components:
             Type is the worker handler to invoke: "research.bench", "studio.render",
             "fn.run", or "echo". Defaults to "research.bench" when omitted.
           type: string
+        when_idle_only:
+          description: |-
+            WhenIdleOnly refuses or defers submission with 409 Conflict when the target machine
+            (or any machine on the shared lane) currently has an active exclusive reservation.
+          type: boolean
       type: object
     compute.jobSubmitted:
       properties:
         gpu:
-          description: GPU is the targeted node id when pinned to "gpu:<node>", or
+          description: GPU is the targeted device id when pinned to "gpu:<id>", or
             omitted for the shared lane.
           type: string
         id:
@@ -24587,6 +24688,24 @@ components:
           description: Provider is the cloud the cluster lives on. Required; body
             or ?provider=.
           type: string
+      type: object
+    compute.reservationList:
+      properties:
+        availability:
+          description: Availability reports per-target availability computed from
+            active exclusive leases.
+          items:
+            $ref: '#/components/schemas/compute.TargetAvailability'
+          type: array
+        reservations:
+          description: Reservations lists matching fleet leases ordered newest-first.
+          items:
+            $ref: '#/components/schemas/compute.FleetReservation'
+          type: array
+        total:
+          description: Total is the number of reservations returned.
+          format: int64
+          type: integer
       type: object
     compute.sampleAccepted:
       properties:
@@ -134476,7 +134595,7 @@ paths:
       operationId: listFleetJobs
       parameters:
       - description: |-
-          GPU selects one node's lane: jobs TARGETED at it (gpu:<node>) or CLAIMED by
+          GPU selects one machine's lane: jobs TARGETED at it (gpu:<device id>) or CLAIMED by
           it. The literal "shared" selects the any-GPU lane — no target, no claimant.
           Matched case-insensitively.
         in: query
@@ -134526,7 +134645,7 @@ paths:
     post:
       description: |-
         Enqueues a job onto the caller org's `gpu-jobs` fleet queue —
-        targeting a specific linked node (`gpu: "dgx"` → queue `gpu:dgx`) or broadcasting
+        targeting a specific linked machine (`gpu: "dev_…"` → queue `gpu:dev_…`) or broadcasting
         on `gpu-jobs` when `gpu` is omitted. `type` defaults to `research.bench` when
         omitted. Idempotent on `id`: re-submitting an existing job id returns that job
         without duplicating or resetting an active claim.
@@ -134535,7 +134654,7 @@ paths:
         content:
           application/json:
             example:
-              gpu: dgx
+              gpu: dev_0123456789abcdef0123456789abcdef
               input:
                 command:
                 - nvidia-smi
@@ -134549,7 +134668,7 @@ paths:
           content:
             application/json:
               example:
-                gpu: dgx
+                gpu: dev_0123456789abcdef0123456789abcdef
                 id: job-1
                 runId: job-1
                 status: queued
@@ -134564,8 +134683,8 @@ paths:
                 $ref: '#/components/schemas/problem-details'
           description: refused
       summary: 'Enqueues a job onto the caller org''s `gpu-jobs` fleet queue — targeting
-        a specific linked node (`gpu: "dgx"` → queue `gpu:dgx`) or broadcasting on
-        `gpu-jobs` when `gpu` is omitted.'
+        a specific linked machine (`gpu: "dev_…"` → queue `gpu:dev_…`) or broadcasting
+        on `gpu-jobs` when `gpu` is omitted.'
       tags:
       - compute
       x-app: compute
@@ -134620,10 +134739,11 @@ paths:
   /v1/compute/fleet/jobs/{id}/cancel:
     post:
       description: |-
-        Cancels a queued or running render in the caller's org. The engine
-        cancel is org-scoped, so a tenant can only ever cancel its OWN job: a job in
-        another tenant's shard is 404, exactly like one that never existed. An
-        already-finished job is 409.
+        Cancels a queued or running job in the caller's org, through the
+        workflow app, which lets a caller cancel what they sent, what is on a machine they
+        own, and, for an org admin, anything on the org's queues. A job that is another
+        person's is 404, exactly like one in another tenant's shard or one that never
+        existed. An already-finished job is 409.
       operationId: cancelFleetJob
       parameters:
       - description: ID is the job (activity) id, from the URL path.
@@ -134656,7 +134776,170 @@ paths:
               schema:
                 $ref: '#/components/schemas/problem-details'
           description: refused
-      summary: Cancels a queued or running render in the caller's org.
+      summary: Cancels a queued or running job in the caller's org, through the workflow
+        app, which lets a caller cancel what they sent, what is on a machine they
+        own, and, for an org admin, anything on the org's queues.
+      tags:
+      - compute
+      x-app: compute
+      x-public: true
+      x-tool: true
+  /v1/compute/fleet/reservations:
+    get:
+      description: |-
+        Returns the caller org's active fleet machine reservations
+        (or full history when include_expired=true) alongside computed per-target
+        availability and next_free_at timestamps.
+      operationId: listFleetReservations
+      parameters:
+      - description: IncludeExpired includes released and expired reservations alongside
+          active ones when true.
+        in: query
+        name: include_expired
+        required: false
+        schema:
+          type: boolean
+      - description: Target narrows results and availability to one device id.
+        in: query
+        name: target
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                availability:
+                - available_now: false
+                  blocking_reservation_id: res-a1b2c3d4e5f60708
+                  next_free_at: "2026-12-19T09:15:00Z"
+                  target: dev_0123456789abcdef0123456789abcdef
+                reservations:
+                - created_at: "2026-12-19T09:00:00Z"
+                  exclusive: true
+                  expires_at: "2026-12-19T09:15:00Z"
+                  holder: z@hanzo.ai
+                  id: res-a1b2c3d4e5f60708
+                  org: hanzo
+                  status: active
+                  targets:
+                  - dev_0123456789abcdef0123456789abcdef
+                total: 1
+              schema:
+                $ref: '#/components/schemas/compute.reservationList'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Returns the caller org's active fleet machine reservations (or full
+        history when include_expired=true) alongside computed per-target availability
+        and next_free_at timestamps.
+      tags:
+      - compute
+      x-app: compute
+      x-public: true
+      x-tool: true
+    post:
+      description: |-
+        Atomically acquires a timeboxed reservation across 1 to 16
+        fleet machines in the caller's org, each named by its device id. The caller must own
+        each machine, or be an admin of the org for a machine of the org's fleet; a machine
+        of another person is refused 403 and an id the org does not hold 400.
+
+        Targets are sorted canonically before lock acquisition inside a
+        single serialized transaction, so contending multi-node requests (the same ids in
+        either order) never deadlock: one receives 201 Created and the other receives
+        409 Conflict carrying blocking_reservation_ids, conflicting_targets,
+        earliest_available_at, and retry_after_seconds. Expired leases auto-evict on access.
+      operationId: createFleetReservation
+      requestBody:
+        content:
+          application/json:
+            example:
+              duration_seconds: 900
+              exclusive: true
+              reason: 15m benchmark window
+              targets:
+              - dev_0123456789abcdef0123456789abcdef
+            schema:
+              $ref: '#/components/schemas/compute.createReservationIn'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              example:
+                created_at: "2026-12-19T09:00:00Z"
+                exclusive: true
+                expires_at: "2026-12-19T09:15:00Z"
+                holder: z@hanzo.ai
+                id: res-a1b2c3d4e5f60708
+                org: hanzo
+                reason: 15m benchmark window
+                status: active
+                targets:
+                - dev_0123456789abcdef0123456789abcdef
+              schema:
+                $ref: '#/components/schemas/compute.FleetReservation'
+          description: created
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Atomically acquires a timeboxed reservation across 1 to 16 fleet machines
+        in the caller's org, each named by its device id.
+      tags:
+      - compute
+      x-app: compute
+      x-public: true
+      x-tool: true
+  /v1/compute/fleet/reservations/{id}:
+    delete:
+      description: |-
+        Immediately releases an active fleet machine reservation.
+
+        Only the authenticated holder who acquired the reservation or a platform SuperAdmin
+        may release it; other callers receive 403 Forbidden. Releasing an already-released
+        or expired reservation is idempotent.
+      operationId: deleteFleetReservation
+      parameters:
+      - description: ID is the reservation identifier bound from the URL path.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                created_at: "2026-12-19T09:00:00Z"
+                exclusive: true
+                expires_at: "2026-12-19T09:15:00Z"
+                holder: z@hanzo.ai
+                id: res-a1b2c3d4e5f60708
+                org: hanzo
+                released_at: "2026-12-19T09:04:00Z"
+                status: released
+                targets:
+                - dev_0123456789abcdef0123456789abcdef
+              schema:
+                $ref: '#/components/schemas/compute.FleetReservation'
+          description: ok
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/problem-details'
+          description: refused
+      summary: Immediately releases an active fleet machine reservation.
       tags:
       - compute
       x-app: compute

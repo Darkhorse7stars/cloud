@@ -8,6 +8,13 @@ package workflow
 // which runs the single shared checkJobAdmission predicate used by /v1/fleet/jobs.
 // Thus pre-queued shared or lower-priority jobs can never start on a reserved
 // machine and contaminate an exclusive window.
+//
+// A reservation holds a device, by the id the registry issued it, and the id is read off
+// the queue the work is for: no registry is asked, so a registry that cannot answer
+// cannot let work through to a reserved machine. A claim on the shared lane is the
+// machine's own when its worker names the device it holds the key of (the proof header).
+// An answer the check cannot give, for work that names a device or asks to wait for
+// an idle fleet, is a refusal, never a pass.
 
 import (
 	"bytes"
@@ -17,6 +24,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -33,12 +41,7 @@ const (
 
 func reservationGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			next.ServeHTTP(w, r)
-			return
-		}
-		isClaim := r.URL.Path == gpuJobsClaimPath
-		isEnqueue := r.URL.Path == gpuJobsActivitiesPath
+		isClaim, isEnqueue := reservable(r)
 		if !isClaim && !isEnqueue {
 			next.ServeHTTP(w, r)
 			return
@@ -51,26 +54,28 @@ func reservationGate(next http.Handler) http.Handler {
 		raw, err := io.ReadAll(io.LimitReader(r.Body, maxInput+1))
 		_ = r.Body.Close()
 		if err != nil {
-			next.ServeHTTP(w, r)
+			refuse(w, refused(http.StatusBadRequest, "the body could not be read"))
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 
-		in := buildReservationCheckIn(r, org, raw, isClaim)
+		in, ref := buildReservationCheckIn(r, org, raw, isClaim)
+		if ref != nil {
+			refuse(w, ref)
+			return
+		}
 		if in.Target == "" && !in.WhenIdleOnly {
 			next.ServeHTTP(w, r)
 			return
 		}
 
 		out, err := computepeer.ComputeReservationCheck(cloud.For(r.Context(), org), in)
-		if err != nil {
-			if errors.Is(err, cloud.ErrNoPeer) {
-				next.ServeHTTP(w, r)
-				return
-			}
-			// Fail-soft on transient plane transport issues only when no active
-			// reservation could be read; never crash worker poll loops.
+		if errors.Is(err, cloud.ErrNoPeer) {
 			next.ServeHTTP(w, r)
+			return
+		}
+		if err != nil {
+			refuse(w, refused(http.StatusServiceUnavailable, "the fleet's reservations cannot be read"))
 			return
 		}
 		if out == nil || !out.Reserved {
@@ -107,7 +112,20 @@ func reservationGate(next http.Handler) http.Handler {
 	})
 }
 
-func buildReservationCheckIn(r *http.Request, org string, raw []byte, isClaim bool) *client.FleetReservationCheckIn {
+// reservable says whether r is an activity start or a claim on the shared lane's
+// namespace, as guarded reads the address.
+func reservable(r *http.Request) (isClaim, isEnqueue bool) {
+	if r.Method != http.MethodPost {
+		return false, false
+	}
+	p, ok := route(r.URL.Path)
+	if !ok || !strings.EqualFold(p.ns, laneNS) || p.kind != "activities" {
+		return false, false
+	}
+	return slices.Equal(p.rest, []string{"claim"}), len(p.rest) == 0
+}
+
+func buildReservationCheckIn(r *http.Request, org string, raw []byte, isClaim bool) (*client.FleetReservationCheckIn, *refusal) {
 	user := tasksauth.UserID(r.Context())
 	isSuper := strings.EqualFold(strings.TrimSpace(r.Header.Get("X-User-IsAdmin")), "true")
 	hdrResID := strings.TrimSpace(r.Header.Get("X-Fleet-Reservation-Id"))
@@ -119,16 +137,19 @@ func buildReservationCheckIn(r *http.Request, org string, raw []byte, isClaim bo
 			ReservationID string `json:"reservation_id"`
 		}
 		_ = json.Unmarshal(raw, &body)
-		target := reservedNode(r.Context(), org, user, body.TaskQueue)
+		target := reservedDevice(body.TaskQueue)
 		if target == "" {
-			target = normalizeNodeName(body.Identity)
+			var ref *refusal
+			if target, ref = claimedBy(r.Context(), org, user, body.Identity); ref != nil {
+				return nil, ref
+			}
 		}
 		return &client.FleetReservationCheckIn{
 			Target:        target,
 			ReservationID: cmp.Or(strings.TrimSpace(body.ReservationID), hdrResID),
 			CallerUser:    user,
 			IsSuper:       isSuper,
-		}
+		}, nil
 	}
 
 	var body struct {
@@ -136,54 +157,58 @@ func buildReservationCheckIn(r *http.Request, org string, raw []byte, isClaim bo
 		ReservationID string `json:"reservation_id"`
 		WhenIdleOnly  bool   `json:"when_idle_only"`
 		Input         struct {
-			Target        string `json:"target"`
 			ReservationID string `json:"reservation_id"`
 			WhenIdleOnly  bool   `json:"when_idle_only"`
 		} `json:"input"`
 	}
 	_ = json.Unmarshal(raw, &body)
-	target := reservedNode(r.Context(), org, user, body.TaskQueue)
-	if target == "" {
-		target = normalizeNodeName(body.Input.Target)
-	}
 	return &client.FleetReservationCheckIn{
-		Target:        target,
+		Target:        reservedDevice(body.TaskQueue),
 		ReservationID: cmp.Or(strings.TrimSpace(body.ReservationID), strings.TrimSpace(body.Input.ReservationID), hdrResID),
 		CallerUser:    user,
 		IsSuper:       isSuper,
 		WhenIdleOnly:  body.WhenIdleOnly || body.Input.WhenIdleOnly,
-	}
+	}, nil
 }
 
-// reservedNode is the fleet machine a queue's work is for, spelled as the fleet's
-// reservations spell a machine: its name. A queue names a device by its id, which a
-// reservation does not know, so the registry is asked what the device is called. A
-// name is only how the reservation finds the machine; who may use it is decided
-// from the id, behind this. It is "" for the shared lane, for a queue that names
-// no device of the org, and when the registry cannot answer: the decision behind
-// refuses what the registry cannot vouch for.
+// reservedDevice is the device a queue's work is for, the id a reservation holds it by:
+// the one the queue names, and "" for the shared lane and for a name that is no queue.
 //
-//   - "gpu:dev_…"       -> the device's name
-//   - "queue:dev_….p2"  -> the device's name
+//   - "gpu:dev_…"       -> dev_…
+//   - "queue:dev_….p2"  -> dev_…
 //   - "queue:any.p2"    -> ""
 //   - "gpu-jobs"        -> ""
-func reservedNode(ctx context.Context, org, user, taskQueue string) string {
-	q, ok := classify(taskQueue)
-	if !ok || q.shape != shapeHost {
-		return ""
+func reservedDevice(taskQueue string) string {
+	if q, ok := classify(taskQueue); ok && q.shape == shapeHost {
+		return q.device
 	}
-	devs, err := hostsOf(ctx, org, user, q.device, "")
-	if err != nil || len(devs) != 1 {
-		return ""
-	}
-	return normalizeNodeName(devs[0].Name)
+	return ""
 }
 
-func normalizeNodeName(raw string) string {
-	s := strings.ToLower(strings.TrimSpace(raw))
-	s = strings.TrimPrefix(s, "gpu:")
-	if s == "" || s == "any" || s == "shared" || s == laneNS {
-		return ""
+// claimedBy is the device a worker claiming the shared lane is, so that a machine under an
+// exclusive reservation takes no shared work: the one device of its token's owner that goes
+// by the name it claims under, and "" when the owner holds none. A name is only how a
+// worker is found among its owner's own machines. Two of them may carry one, and a claim
+// that could be either is refused, so a reservation is never applied to the wrong machine
+// nor skipped for the right one, and a registry that cannot answer refuses too.
+func claimedBy(ctx context.Context, org, user, identity string) (string, *refusal) {
+	name := strings.ToLower(strings.TrimSpace(identity))
+	if name == "" || user == "" {
+		return "", nil
 	}
-	return s
+	devs, err := hostsOf(ctx, org, user, "", user)
+	if err != nil {
+		return "", refused(http.StatusServiceUnavailable, "the device registry cannot be reached")
+	}
+	id := ""
+	for _, d := range devs {
+		switch {
+		case d.Name != name:
+		case id != "":
+			return "", refused(http.StatusConflict, "two of your machines go by that name: rename one")
+		default:
+			id = d.ID
+		}
+	}
+	return id, nil
 }

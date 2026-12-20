@@ -86,3 +86,16 @@ forwarding and byte/status passthrough are proven now; they become live when
 Visor ships this endpoint. The exact follow-up for the thin `hanzo-inc/cloud`
 repo is a module version bump to `github.com/hanzoai/cloud` after this lands —
 it imports this module and does not copy these files.
+
+## Fleet reservations hold a device, by its id
+
+A reservation (`/v1/compute/fleet/reservations`) and a job's target (`gpu`) name a machine by the id the
+device registry issued it (`dev_…`), never by what its owner calls it: a name is display and two machines
+may carry one. `deviceOf` asks the registry for exactly one device of the org and refuses (400) anything
+else, a registry that cannot answer is 503, and nothing falls back to a name. Only the device's owner may
+hold it, or an org admin for a machine of the org's fleet (`mayReserve`); a person's private machine is
+theirs alone, an org admin's included. The workflow gate reads the same id off a queue
+(`queue:dev_….p2`, `gpu:dev_…`); a worker claiming the shared lane is found among its token owner's own
+machines by the name it claims under, and a name two of them carry is refused (409), not guessed. A
+reservation check that errors refuses targeted work (503); only an app that is not part of the deployment
+lets it through.

@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"sync/atomic"
@@ -16,7 +17,9 @@ import (
 	"zap-proto.io/zip"
 )
 
-func TestReservationGateBlocksWorkerClaimAndDirectEnqueue(t *testing.T) {
+// computePeer stands up a compute app that answers every reservation check with check.
+func computePeer(t *testing.T, check func(*client.FleetReservationCheckIn) (*client.FleetReservationCheckOut, error)) {
+	t.Helper()
 	sockDir, err := os.MkdirTemp("", "wfresgate")
 	if err != nil {
 		t.Fatal(err)
@@ -25,30 +28,9 @@ func TestReservationGateBlocksWorkerClaimAndDirectEnqueue(t *testing.T) {
 	t.Setenv("ZIP_RUNTIME_DIR", sockDir)
 	plane.Unbind()
 	t.Cleanup(plane.Unbind)
-
-	var dgxReserved atomic.Bool
-	dgxReserved.Store(true)
-	const activeLeaseID = "res-dgx-1"
-	const expiresAt = "2026-12-19T10:15:00Z"
-
 	peer := zip.New(zip.Config{Logger: luxlog.New("test")})
 	peer.Post("/compute/reservation-check", func(_ context.Context, in *client.FleetReservationCheckIn) (*client.FleetReservationCheckOut, error) {
-		if !dgxReserved.Load() {
-			return &client.FleetReservationCheckOut{Reserved: false}, nil
-		}
-		if in.Target == "dgx" || (in.Target == "" && in.WhenIdleOnly) {
-			if in.ReservationID == activeLeaseID {
-				return &client.FleetReservationCheckOut{Reserved: false}, nil
-			}
-			return &client.FleetReservationCheckOut{
-				Reserved:            true,
-				BlockingIDs:         []string{activeLeaseID},
-				Targets:             []string{"dgx"},
-				EarliestAvailableAt: expiresAt,
-				RetryAfterSeconds:   900,
-			}, nil
-		}
-		return &client.FleetReservationCheckOut{Reserved: false}, nil
+		return check(in)
 	}, zip.WithOperationID(client.ComputeReservationCheck))
 	sock := zip.SocketPath("compute")
 	go func() { _ = peer.Listen(sock) }()
@@ -59,6 +41,42 @@ func TestReservationGateBlocksWorkerClaimAndDirectEnqueue(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// holding is a reservation check that holds exactly the device ids in held, for a job and
+// a claim that does not carry the lease.
+func holding(lease string, held ...string) func(*client.FleetReservationCheckIn) (*client.FleetReservationCheckOut, error) {
+	return func(in *client.FleetReservationCheckIn) (*client.FleetReservationCheckOut, error) {
+		for _, id := range held {
+			if in.Target == id || (in.Target == "" && in.WhenIdleOnly) {
+				if in.ReservationID == lease {
+					return &client.FleetReservationCheckOut{}, nil
+				}
+				return &client.FleetReservationCheckOut{
+					Reserved:            true,
+					BlockingIDs:         []string{lease},
+					Targets:             held,
+					EarliestAvailableAt: "2026-12-19T10:15:00Z",
+					RetryAfterSeconds:   900,
+				}, nil
+			}
+		}
+		return &client.FleetReservationCheckOut{}, nil
+	}
+}
+
+func TestReservationGateBlocksWorkerClaimAndDirectEnqueue(t *testing.T) {
+	var dgxReserved atomic.Bool
+	dgxReserved.Store(true)
+	const activeLeaseID = "res-dgx-1"
+	dgxID := machineID("dgx")
+	reserved := holding(activeLeaseID, dgxID)
+	computePeer(t, func(in *client.FleetReservationCheckIn) (*client.FleetReservationCheckOut, error) {
+		if !dgxReserved.Load() {
+			return &client.FleetReservationCheckOut{}, nil
+		}
+		return reserved(in)
+	})
 
 	srv := linked(t)
 	// Pre-queue one background job on the shared gpu-jobs lane BEFORE reservation. It is an
@@ -71,21 +89,22 @@ func TestReservationGateBlocksWorkerClaimAndDirectEnqueue(t *testing.T) {
 	}
 
 	mux := httpMux(srv)
-
-	// 1. Direct enqueue targeting reserved dgx without reservation_id is refused 409.
+	claim := "/v1/workflow/namespaces/gpu-jobs/activities/claim"
+	// 1. Direct enqueue to reserved dgx without reservation_id is refused 409. The
+	// machine is the one the queue names by id; nothing in the input says which.
 	code, body := req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities", "acme", map[string]any{
 		"activityId":   "direct-1",
 		"runId":        "direct-1",
 		"activityType": map[string]any{"name": "hanzod.run"},
-		"taskQueue":    "queue:dev_64677800000000000000000000000000.p2",
-		"input":        map[string]any{"target": "dgx", "class": "p2"},
+		"taskQueue":    "queue:" + dgxID + ".p2",
+		"input":        map[string]any{"class": "p2"},
 	})
 	if code != http.StatusConflict {
 		t.Fatalf("direct enqueue to reserved dgx = %d (%s), want 409", code, body)
 	}
 
 	// 2. Worker on reserved dgx polling shared gpu-jobs lane gets 204 No Content (cannot steal pre-queued bg-job-1).
-	code, body = req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities/claim", "acme", map[string]any{
+	code, body = req(t, mux, http.MethodPost, claim, "acme", map[string]any{
 		"taskQueue":    "gpu-jobs",
 		"identity":     "dgx",
 		"leaseSeconds": 60,
@@ -94,31 +113,31 @@ func TestReservationGateBlocksWorkerClaimAndDirectEnqueue(t *testing.T) {
 		t.Fatalf("reserved worker dgx claim = %d (%s), want 204", code, body)
 	}
 
-	// 3. Unreserved worker spark CAN claim from gpu-jobs immediately.
-	code, body = req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities/claim", "acme", map[string]any{
+	// 3. A worker that is no machine of its owner's CAN claim from gpu-jobs immediately.
+	code, body = req(t, mux, http.MethodPost, claim, "acme", map[string]any{
 		"taskQueue":    "gpu-jobs",
 		"identity":     "spark",
 		"leaseSeconds": 60,
 	})
 	if code != http.StatusOK {
-		t.Fatalf("unreserved worker spark claim = %d (%s), want 200", code, body)
+		t.Fatalf("a worker that is none of its owner's machines = %d (%s), want 200", code, body)
 	}
 
-	// 4. Pre-queue a job pinned to gpu:dev_64677800000000000000000000000000; worker dgx WITHOUT reservation_id gets 204, WITH reservation_id gets 200.
+	// 4. Pre-queue a job pinned to dgx's queue; worker dgx WITHOUT reservation_id gets 204, WITH reservation_id gets 200.
 	if _, err := srv.View(tasks.Org("acme")).StartActivity("gpu-jobs", "pinned-1", "pinned-1",
-		tasks.TypeRef{Name: "echo"}, "gpu:dev_64677800000000000000000000000000", json.RawMessage(`{"class":"p1"}`),
+		tasks.TypeRef{Name: "echo"}, "gpu:"+dgxID, json.RawMessage(`{"class":"p1"}`),
 		&tasks.RetryPolicy{MaximumAttempts: 1}, "", "1h", "10m", "2m", "u-alice", "pinned-1"); err != nil {
 		t.Fatalf("queue pinned-1: %v", err)
 	}
-	code, _ = req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities/claim", "acme", map[string]any{
-		"taskQueue": "gpu:dev_64677800000000000000000000000000",
+	code, _ = req(t, mux, http.MethodPost, claim, "acme", map[string]any{
+		"taskQueue": "gpu:" + dgxID,
 		"identity":  "dgx",
 	})
 	if code != http.StatusNoContent {
 		t.Fatalf("dgx claim without reservation_id = %d, want 204", code)
 	}
-	code, body = req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities/claim", "acme", map[string]any{
-		"taskQueue":      "gpu:dev_64677800000000000000000000000000",
+	code, body = req(t, mux, http.MethodPost, claim, "acme", map[string]any{
+		"taskQueue":      "gpu:" + dgxID,
 		"identity":       "dgx",
 		"reservation_id": activeLeaseID,
 	})
@@ -128,16 +147,104 @@ func TestReservationGateBlocksWorkerClaimAndDirectEnqueue(t *testing.T) {
 
 	// 5. Once reservation releases, worker dgx claims queued work normally without reservation_id.
 	if _, err := srv.View(tasks.Org("acme")).StartActivity("gpu-jobs", "after-1", "after-1",
-		tasks.TypeRef{Name: "echo"}, "gpu:dev_64677800000000000000000000000000", json.RawMessage(`{}`),
+		tasks.TypeRef{Name: "echo"}, "gpu:"+dgxID, json.RawMessage(`{}`),
 		&tasks.RetryPolicy{MaximumAttempts: 1}, "", "1h", "10m", "2m", "u-bob", "after-1"); err != nil {
 		t.Fatalf("queue after-1: %v", err)
 	}
 	dgxReserved.Store(false)
-	code, body = req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities/claim", "acme", map[string]any{
-		"taskQueue": "gpu:dev_64677800000000000000000000000000",
+	code, body = req(t, mux, http.MethodPost, claim, "acme", map[string]any{
+		"taskQueue": "gpu:" + dgxID,
 		"identity":  "dgx",
 	})
 	if code != http.StatusOK {
 		t.Fatalf("dgx claim after release = %d (%s), want 200", code, body)
+	}
+}
+
+// A lease is on a device, not on what its owner calls it: another device of the org that
+// carries the name dgx is not held by a lease on this one, and a lane claim from a worker
+// whose name two of its owner's machines carry is refused rather than guessed.
+func TestAReservationOnOneDeviceDoesNotHoldAnotherOfTheSameName(t *testing.T) {
+	const lease = "res-1"
+	held, free := machineID("dgx"), "dev_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	computePeer(t, holding(lease, held))
+	install(t, machine{org: "acme", host: "dgx", owner: "u-acme"}, machine{org: "acme", host: "dgx", owner: "u-acme", id: free})
+	srv := testEngine(t)
+	prev := engine
+	engine = func() *tasks.Embedded { return srv }
+	t.Cleanup(func() { engine = prev })
+	if err := srv.View(tasks.Org("acme")).RegisterNamespace(tasks.Namespace{NamespaceInfo: tasks.NamespaceInfo{Name: "gpu-jobs"}}); err != nil {
+		t.Fatal(err)
+	}
+	mux := httpMux(srv)
+	enqueue := func(id, queue string) int {
+		code, _ := req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities", "acme", map[string]any{
+			"activityId": id, "runId": id, "activityType": map[string]any{"name": "echo"}, "taskQueue": queue, "input": map[string]any{},
+		})
+		return code
+	}
+	if code := enqueue("a", "queue:"+held+".p2"); code != http.StatusConflict {
+		t.Fatalf("an echo to the device the lease holds = %d, want 409", code)
+	}
+	if code := enqueue("b", "queue:"+free+".p2"); code != http.StatusOK {
+		t.Fatalf("an echo to the other device named dgx = %d, want 200: the lease is on a device", code)
+	}
+	claim := "/v1/workflow/namespaces/gpu-jobs/activities/claim"
+	if code, body := req(t, mux, http.MethodPost, claim, "acme", map[string]any{"taskQueue": "gpu-jobs", "identity": "dgx"}); code != http.StatusConflict {
+		t.Fatalf("a lane claim by a name two machines carry = %d (%s), want 409", code, body)
+	}
+	// A claim on a machine's own queue names the machine, so the name is not asked: the
+	// free device takes the job sent to it, and the held one takes nothing.
+	if code, body := req(t, mux, http.MethodPost, claim, "acme", map[string]any{"taskQueue": "queue:" + free + ".p2", "identity": "dgx"}); code != http.StatusOK {
+		t.Fatalf("a claim on the free device's own queue = %d (%s), want the job sent to it", code, body)
+	}
+	if code, body := req(t, mux, http.MethodPost, claim, "acme", map[string]any{"taskQueue": "queue:" + held + ".p2", "identity": "dgx"}); code != http.StatusNoContent {
+		t.Fatalf("a claim on the held device's own queue = %d (%s), want 204", code, body)
+	}
+}
+
+// A reservation that cannot be read is no reservation that is not there: work aimed at a
+// device, and work that waits for an idle fleet, is refused while compute cannot say, an
+// echo included.
+func TestAReservationCheckThatFailsRefusesTargetedWork(t *testing.T) {
+	computePeer(t, func(*client.FleetReservationCheckIn) (*client.FleetReservationCheckOut, error) {
+		return nil, errors.New("reservations unreadable")
+	})
+	srv := linked(t)
+	mux := httpMux(srv)
+	dgxID := machineID("dgx")
+	for name, in := range map[string]map[string]any{
+		"an echo to a device": {"activityId": "x1", "runId": "x1", "activityType": map[string]any{"name": "echo"}, "taskQueue": "queue:" + dgxID + ".p2", "input": map[string]any{}},
+		"a job to a device":   {"activityId": "x2", "runId": "x2", "activityType": map[string]any{"name": "hanzod.run"}, "taskQueue": "gpu:" + dgxID, "input": map[string]any{}},
+		"an idle-only job":    {"activityId": "x3", "runId": "x3", "activityType": map[string]any{"name": "echo"}, "taskQueue": "gpu-jobs", "input": map[string]any{"when_idle_only": true}},
+	} {
+		if code, body := req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities", "acme", in); code != http.StatusServiceUnavailable {
+			t.Errorf("%s with the reservations unreadable = %d (%s), want 503", name, code, body)
+		}
+	}
+}
+
+// With the device registry down an echo to a reserved device is still held: the
+// reservation is read by the id the queue names, and the registry is not asked.
+func TestAnEchoToAReservedDeviceIsHeldWhileTheRegistryIsDown(t *testing.T) {
+	dgxID := machineID("dgx")
+	computePeer(t, holding("res-1", dgxID))
+	srv := linked(t)
+	prev := hostsOf
+	hostsOf = func(context.Context, string, string, string, string) ([]client.HostDevice, error) {
+		return nil, errors.New("registry unreachable")
+	}
+	t.Cleanup(func() { hostsOf = prev })
+	mux := httpMux(srv)
+	code, body := req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities", "acme", map[string]any{
+		"activityId": "e1", "runId": "e1", "activityType": map[string]any{"name": "echo"}, "taskQueue": "queue:" + dgxID + ".p2", "input": map[string]any{},
+	})
+	if code != http.StatusConflict {
+		t.Fatalf("an echo to a reserved device with the registry down = %d (%s), want 409", code, body)
+	}
+	// A worker that has to be found among its owner's machines by name is refused while the
+	// registry cannot say which it is.
+	if code, body := req(t, mux, http.MethodPost, "/v1/workflow/namespaces/gpu-jobs/activities/claim", "acme", map[string]any{"taskQueue": "gpu-jobs", "identity": "dgx"}); code != http.StatusServiceUnavailable {
+		t.Fatalf("a lane claim with the registry down = %d (%s), want 503", code, body)
 	}
 }

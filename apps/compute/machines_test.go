@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"hanzo.ai/cloud/client"
 	"zap-proto.io/zip"
 )
 
@@ -14,19 +15,31 @@ const (
 	sparkID = "dev_00112233445566778899aabbccddeeff"
 )
 
-// machines stands in for the device registry for one test: the names the fleet shows
-// for the ids it issued.
-func machines(t *testing.T, named map[string]string) {
+// A machine of the test fleet by device id, the person who owns it, and whether it is
+// the org's own. Two of them carry one name on purpose: the name is for display.
+var (
+	dgx   = client.HostDevice{ID: dgxID, Name: "dgx", Owner: "u-alice", Fleet: true}
+	evo   = client.HostDevice{ID: evoID, Name: "evo", Owner: "u-alice", Fleet: true}
+	spark = client.HostDevice{ID: sparkID, Name: "spark", Owner: "u-alice", Fleet: true}
+	// twin is another person's machine that calls itself dgx.
+	twin = client.HostDevice{ID: twinID, Name: "dgx", Owner: "u-bob"}
+)
+
+const twinID = "dev_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+// machines stands in for the device registry for one test: the machines it holds, by id.
+func machines(t *testing.T, held ...client.HostDevice) {
 	t.Helper()
-	prev := deviceNode
-	deviceNode = func(_ context.Context, _, id string) (string, error) {
-		name, ok := named[id]
-		if !ok {
-			return "", zip.ErrBadRequest("invalid gpu: no machine of this org has that device id")
+	prev := deviceOf
+	deviceOf = func(_ context.Context, _, id string) (client.HostDevice, error) {
+		for _, d := range held {
+			if d.ID == id {
+				return d, nil
+			}
 		}
-		return fleetTarget(name)
+		return client.HostDevice{}, zip.ErrBadRequest("no machine of this org has that device id")
 	}
-	t.Cleanup(func() { deviceNode = prev })
+	t.Cleanup(func() { deviceOf = prev })
 }
 
 func TestAJobIsAimedAtADeviceIDNeverAName(t *testing.T) {
@@ -57,7 +70,7 @@ func TestAJobIsAimedAtADeviceIDNeverAName(t *testing.T) {
 
 func TestAJobForAnUnknownDeviceIsRefusedBeforeItIsQueued(t *testing.T) {
 	app := mountApp(t, &fakeVisor{})
-	machines(t, map[string]string{dgxID: "dgx"})
+	machines(t, dgx)
 	// The id is well formed and no machine of the org holds it: 400, nothing queued
 	// (no workflow peer is bound here, so a job that got further would be a 503).
 	code, body := do(t, app, http.MethodPost, "/v1/compute/fleet/jobs", "acme", map[string]any{"gpu": evoID})

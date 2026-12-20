@@ -1,6 +1,6 @@
 {
-  "paths": 2328,
-  "operations": 3216,
+  "paths": 2331,
+  "operations": 3220,
   "products": {
     "account": 11,
     "ad": 7,
@@ -29,7 +29,7 @@
     "commerce": 316,
     "company": 24,
     "compliance": 17,
-    "compute": 32,
+    "compute": 35,
     "content": 6,
     "crawl": 4,
     "cyber": 26,
@@ -37,7 +37,7 @@
     "dataset": 7,
     "deploy": 22,
     "destination": 5,
-    "devices": 16,
+    "devices": 17,
     "dns": 12,
     "domain": 7,
     "edge": 9,

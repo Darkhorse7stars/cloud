@@ -808,25 +808,7 @@ const (
 	maxJobAttempts        = 10
 )
 
-var (
-	fleetNodeRE = regexp.MustCompile(`^[a-z0-9]+(-+[a-z0-9]+)*$`)
-	fleetJobRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
-)
-
-// fleetTarget accepts linked node IDs and explicit shared-lane aliases.
-// Never turn a malformed pin into a different node or a shared job.
-func fleetTarget(raw string) (string, error) {
-	node := strings.ToLower(strings.TrimSpace(raw))
-	switch node {
-	case "", "shared", jobsNamespace:
-		return "", nil
-	}
-	node = strings.TrimPrefix(node, gpuQueuePrefix)
-	if node == "shared" || node == jobsNamespace || !fleetNodeRE.MatchString(node) {
-		return "", zip.ErrBadRequest("invalid gpu: use a linked node ID or shared")
-	}
-	return node, nil
-}
+var fleetJobRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
 // deviceRE is the id the device registry issues a machine at link: dev_ (or src_, for
 // one linked before /v1/devices) and 32 lowercase hex digits. A queue names a machine
@@ -850,19 +832,18 @@ func jobTarget(raw string) (string, error) {
 	return id, nil
 }
 
-// deviceNode is the name the fleet's reservations keep for the device id names, which
-// is how a reservation finds the machine. A device the org does not hold is a refusal
-// and a registry that cannot answer is an error, never a job that skips the
-// reservation. A test replaces it.
-var deviceNode = func(ctx context.Context, org, id string) (string, error) {
+// deviceOf is the active device of org that id names, as the registry answers for the
+// caller. A device the org does not hold is a refusal and a registry that cannot answer
+// is an error, never a job or a reservation that skips the check. A test replaces it.
+var deviceOf = func(ctx context.Context, org, id string) (client.HostDevice, error) {
 	out, err := devicespeer.DevicesHosts(asCaller(ctx, org), &client.HostIn{ID: id})
 	if err != nil {
-		return "", zip.Errorf(http.StatusServiceUnavailable, "device registry: %v", err)
+		return client.HostDevice{}, zip.Errorf(http.StatusServiceUnavailable, "device registry: %v", err)
 	}
 	if len(out.Devices) != 1 {
-		return "", zip.ErrBadRequest("invalid gpu: no machine of this org has that device id")
+		return client.HostDevice{}, zip.ErrBadRequest("no machine of this org has that device id")
 	}
-	return fleetTarget(out.Devices[0].Name)
+	return out.Devices[0], nil
 }
 
 func mintFleetJobID() string {
@@ -936,10 +917,10 @@ func (o ops) submitFleetJob(ctx context.Context, in *jobSubmit) (*jobSubmitted, 
 	if err != nil {
 		return nil, err
 	}
-	queue, node := jobsNamespace, ""
+	queue := jobsNamespace
 	if target != "" {
 		queue = gpuQueuePrefix + target
-		if node, err = deviceNode(ctx, org, target); err != nil {
+		if _, err = deviceOf(ctx, org, target); err != nil {
 			return nil, err
 		}
 	}
@@ -971,7 +952,7 @@ func (o ops) submitFleetJob(ctx context.Context, in *jobSubmit) (*jobSubmitted, 
 		}
 		resID, whenIdle := fleetJobLeaseHints(in, rawInput)
 		callerUser, _ := reservationHolder(c)
-		if err := st.checkJobAdmission(ctx, node, resID, callerUser, principal.Super(c), whenIdle, o.now()); err != nil {
+		if err := st.checkJobAdmission(ctx, target, resID, callerUser, principal.Super(c), whenIdle, o.now()); err != nil {
 			var conflict *ReservationConflictError
 			if errors.As(err, &conflict) {
 				c.SetHeader("Retry-After", strconv.Itoa(conflict.RetryAfterSeconds))

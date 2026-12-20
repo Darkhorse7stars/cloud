@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -22,6 +24,12 @@ import (
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
+
+// adminOf is the headers of a person who administers org: what the identity boundary mints
+// for an org admin of that org.
+func adminOf(org string) map[string]string {
+	return map[string]string{"X-User-IsOrgAdmin": "true", "X-User-Owner": org}
+}
 
 func mountReservationApp(t *testing.T, clock func() time.Time) *zip.App {
 	t.Helper()
@@ -88,22 +96,23 @@ func doAs(t *testing.T, app *zip.App, method, path, org, user, email string, sup
 }
 
 func TestReservationValueTypes(t *testing.T) {
-	ts, err := parseTargetSet([]string{"gpu:EVO", " dgx ", "evo", "DGX"})
+	ts, err := parseTargetSet([]string{"GPU:" + evoID, " " + dgxID + " ", evoID, strings.ToUpper(dgxID)})
 	if err != nil {
 		t.Fatalf("parseTargetSet valid: %v", err)
 	}
-	if !slices.Equal(ts.Nodes(), []string{"dgx", "evo"}) {
-		t.Fatalf("nodes = %v, want [dgx evo]", ts.Nodes())
+	if !slices.Equal(ts.Nodes(), []string{dgxID, evoID}) {
+		t.Fatalf("nodes = %v, want [%s %s]", ts.Nodes(), dgxID, evoID)
 	}
 
-	for _, bad := range [][]string{nil, {}, {""}, {"shared"}, {"gpu-jobs"}} {
+	// A name is display, two machines may carry it: only a device id is a target.
+	for _, bad := range [][]string{nil, {}, {""}, {"shared"}, {"gpu-jobs"}, {"dgx"}, {"gpu:evo"}, {dgxID, "evo"}, {dgxID + "/2"}} {
 		if _, err := parseTargetSet(bad); err == nil {
 			t.Errorf("parseTargetSet(%v) succeeded, want error", bad)
 		}
 	}
 	tooMany := make([]string, MaxReservationTargets+1)
 	for i := range tooMany {
-		tooMany[i] = "node-" + string(rune('a'+i))
+		tooMany[i] = fmt.Sprintf("dev_%032x", i)
 	}
 	if _, err := parseTargetSet(tooMany); err == nil {
 		t.Fatal("parseTargetSet(>16) succeeded, want error")
@@ -136,6 +145,7 @@ func TestFlatFleetReservationAlias(t *testing.T) {
 func TestFleetReservationAtomicConcurrency(t *testing.T) {
 	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 	app := mountReservationApp(t, func() time.Time { return now })
+	machines(t, dgx, evo)
 
 	const workers = 12
 	var (
@@ -150,17 +160,17 @@ func TestFleetReservationAtomicConcurrency(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			targets := []string{"dgx", "evo"}
+			targets := []string{dgxID, evoID}
 			if i%2 == 1 {
-				targets = []string{"evo", "dgx"}
+				targets = []string{evoID, dgxID}
 			}
 			code, hdr, raw := doAs(t, app, http.MethodPost, "/v1/compute/fleet/reservations",
-				"hanzo", "u-"+string(rune('a'+i)), "", false, nil,
+				"hanzo", "u-"+string(rune('a'+i)), "", false, adminOf("hanzo"),
 				map[string]any{"targets": targets, "duration_seconds": 900, "exclusive": true})
 			switch code {
 			case http.StatusCreated:
 				var res FleetReservation
-				if err := json.Unmarshal(raw, &res); err != nil || res.Status != LeaseActive || !slices.Equal(res.Targets, []string{"dgx", "evo"}) {
+				if err := json.Unmarshal(raw, &res); err != nil || res.Status != LeaseActive || !slices.Equal(res.Targets, []string{dgxID, evoID}) {
 					errs.Add(1)
 					return
 				}
@@ -191,6 +201,7 @@ func TestFleetReservationAtomicConcurrency(t *testing.T) {
 func TestFleetReservationLifecycleAuthAndIdempotency(t *testing.T) {
 	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 	app := mountReservationApp(t, func() time.Time { return now })
+	machines(t, dgx, evo, spark)
 
 	// Unauthenticated requests fail closed with 401.
 	for _, tc := range []struct {
@@ -198,7 +209,7 @@ func TestFleetReservationLifecycleAuthAndIdempotency(t *testing.T) {
 		body         any
 	}{
 		{http.MethodGet, "/v1/compute/fleet/reservations", nil},
-		{http.MethodPost, "/v1/compute/fleet/reservations", map[string]any{"targets": []string{"dgx"}}},
+		{http.MethodPost, "/v1/compute/fleet/reservations", map[string]any{"targets": []string{dgxID}}},
 		{http.MethodDelete, "/v1/compute/fleet/reservations/res-1", nil},
 	} {
 		if code, _, _ := doAs(t, app, tc.method, tc.path, "", "", "", false, nil, tc.body); code != http.StatusUnauthorized {
@@ -208,9 +219,9 @@ func TestFleetReservationLifecycleAuthAndIdempotency(t *testing.T) {
 
 	// Acquire with idempotency key.
 	code, _, raw := doAs(t, app, http.MethodPost, "/v1/compute/fleet/reservations",
-		"acme", "u-alice", "alice@acme.io", false, nil,
+		"acme", "u-alice", "alice@acme.io", false, adminOf("acme"),
 		map[string]any{
-			"targets":          []string{"evo", "dgx"},
+			"targets":          []string{evoID, dgxID},
 			"duration_seconds": 600,
 			"reason":           "bench-window",
 			"idempotency_key":  "idem-1",
@@ -222,15 +233,15 @@ func TestFleetReservationLifecycleAuthAndIdempotency(t *testing.T) {
 	if err := json.Unmarshal(raw, &first); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if first.Org != "acme" || first.Holder != "alice@acme.io" || !slices.Equal(first.Targets, []string{"dgx", "evo"}) || first.Status != LeaseActive {
+	if first.Org != "acme" || first.Holder != "alice@acme.io" || !slices.Equal(first.Targets, []string{dgxID, evoID}) || first.Status != LeaseActive {
 		t.Fatalf("unexpected created lease: %+v", first)
 	}
 
 	// Same caller + same idempotency key + same targets returns the same lease.
 	code, _, raw = doAs(t, app, http.MethodPost, "/v1/compute/fleet/reservations",
 		"acme", "u-alice", "alice@acme.io", false,
-		map[string]string{"Idempotency-Key": "idem-1"},
-		map[string]any{"targets": []string{"dgx", "evo"}, "duration_seconds": 600})
+		map[string]string{"Idempotency-Key": "idem-1", "X-User-IsOrgAdmin": "true", "X-User-Owner": "acme"},
+		map[string]any{"targets": []string{dgxID, evoID}, "duration_seconds": 600})
 	if code != http.StatusCreated {
 		t.Fatalf("idempotent retry = %d (%s), want 201", code, string(raw))
 	}
@@ -242,8 +253,8 @@ func TestFleetReservationLifecycleAuthAndIdempotency(t *testing.T) {
 
 	// Contending caller on overlapping subset gets 409 Conflict with next free slot.
 	code, hdr, raw := doAs(t, app, http.MethodPost, "/v1/compute/fleet/reservations",
-		"acme", "u-bob", "bob@acme.io", false, nil,
-		map[string]any{"targets": []string{"evo"}, "duration_seconds": 300})
+		"acme", "u-bob", "bob@acme.io", false, adminOf("acme"),
+		map[string]any{"targets": []string{evoID}, "duration_seconds": 300})
 	if code != http.StatusConflict {
 		t.Fatalf("contending create = %d (%s), want 409", code, string(raw))
 	}
@@ -265,7 +276,7 @@ func TestFleetReservationLifecycleAuthAndIdempotency(t *testing.T) {
 	}
 
 	// Target filter on free machine reports available_now=true.
-	code, _, raw = doAs(t, app, http.MethodGet, "/v1/compute/fleet/reservations?target=spark", "acme", "u-bob", "", false, nil, nil)
+	code, _, raw = doAs(t, app, http.MethodGet, "/v1/compute/fleet/reservations?target="+sparkID, "acme", "u-bob", "", false, nil, nil)
 	if code != http.StatusOK {
 		t.Fatalf("list?target=spark = %d", code)
 	}
@@ -307,8 +318,8 @@ func TestFleetReservationLifecycleAuthAndIdempotency(t *testing.T) {
 
 	// Bob can now acquire immediately, and a SuperAdmin can release Bob's reservation.
 	code, _, raw = doAs(t, app, http.MethodPost, "/v1/compute/fleet/reservations",
-		"acme", "u-bob", "bob@acme.io", false, nil,
-		map[string]any{"targets": []string{"evo"}, "duration_seconds": 120})
+		"acme", "u-bob", "bob@acme.io", false, adminOf("acme"),
+		map[string]any{"targets": []string{evoID}, "duration_seconds": 120})
 	if code != http.StatusCreated {
 		t.Fatalf("bob acquire after release = %d (%s), want 201", code, string(raw))
 	}
@@ -324,10 +335,11 @@ func TestFleetReservationLifecycleAuthAndIdempotency(t *testing.T) {
 func TestFleetReservationAutoEvictionOnExpiry(t *testing.T) {
 	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 	app := mountReservationApp(t, func() time.Time { return now })
+	machines(t, dgx)
 
 	code, _, raw := doAs(t, app, http.MethodPost, "/v1/compute/fleet/reservations",
-		"acme", "u-alice", "alice@acme.io", false, nil,
-		map[string]any{"targets": []string{"dgx"}, "duration_seconds": 60})
+		"acme", "u-alice", "alice@acme.io", false, adminOf("acme"),
+		map[string]any{"targets": []string{dgxID}, "duration_seconds": 60})
 	if code != http.StatusCreated {
 		t.Fatalf("create = %d (%s)", code, string(raw))
 	}
@@ -337,8 +349,8 @@ func TestFleetReservationAutoEvictionOnExpiry(t *testing.T) {
 	// Advance clock past TTL; crashed holder must never wedge dgx.
 	now = now.Add(61 * time.Second)
 	code, _, raw = doAs(t, app, http.MethodPost, "/v1/compute/fleet/reservations",
-		"acme", "u-bob", "bob@acme.io", false, nil,
-		map[string]any{"targets": []string{"dgx"}, "duration_seconds": 120})
+		"acme", "u-bob", "bob@acme.io", false, adminOf("acme"),
+		map[string]any{"targets": []string{dgxID}, "duration_seconds": 120})
 	if code != http.StatusCreated {
 		t.Fatalf("acquire after expiry = %d (%s), want 201", code, string(raw))
 	}
@@ -375,7 +387,7 @@ func TestFleetJobAdmissionGate(t *testing.T) {
 
 	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 	app := mountReservationApp(t, func() time.Time { return now })
-	machines(t, map[string]string{dgxID: "dgx", evoID: "evo", sparkID: "spark"})
+	machines(t, dgx, evo, spark, twin)
 
 	var enqueued atomic.Int32
 	peer := zip.New(zip.Config{Logger: luxlog.New("test")})
@@ -401,13 +413,23 @@ func TestFleetJobAdmissionGate(t *testing.T) {
 
 	// Alice acquires exclusive lease on dgx + evo.
 	code, _, raw := doAs(t, app, http.MethodPost, "/v1/compute/fleet/reservations",
-		"acme", "u-alice", "alice@acme.io", false, nil,
-		map[string]any{"targets": []string{"dgx", "evo"}, "duration_seconds": 300})
+		"acme", "u-alice", "alice@acme.io", false, adminOf("acme"),
+		map[string]any{"targets": []string{dgxID, evoID}, "duration_seconds": 300})
 	if code != http.StatusCreated {
 		t.Fatalf("create lease = %d (%s)", code, string(raw))
 	}
 	var lease FleetReservation
 	_ = json.Unmarshal(raw, &lease)
+
+	// 0. A job at a machine that calls itself dgx but is another device is not held by a
+	// lease on the fleet's dgx: the lease is on the device.
+	code, _, raw = doAs(t, app, http.MethodPost, "/v1/compute/fleet/jobs",
+		"acme", "u-bob", "", false, nil,
+		map[string]any{"gpu": twinID, "type": "research.bench"})
+	if code != http.StatusOK {
+		t.Fatalf("job on the other device named dgx = %d (%s), want 200", code, string(raw))
+	}
+	enqueued.Store(0)
 
 	// 1. Bob's unheld job targeting dgx is refused 409 and never enqueued.
 	code, _, raw = doAs(t, app, http.MethodPost, "/v1/compute/fleet/jobs",
@@ -466,5 +488,76 @@ func TestFleetJobAdmissionGate(t *testing.T) {
 		map[string]any{"gpu": dgxID})
 	if code != http.StatusOK {
 		t.Fatalf("bob job after release = %d (%s), want 200", code, string(raw))
+	}
+}
+
+func TestOnlyTheOwnerOrTheFleetsAdminReservesADevice(t *testing.T) {
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	app := mountReservationApp(t, func() time.Time { return now })
+	machines(t, dgx, twin)
+
+	reserve := func(user string, headers map[string]string, target string) (int, string) {
+		code, _, raw := doAs(t, app, http.MethodPost, "/v1/compute/fleet/reservations",
+			"acme", user, user+"@acme.io", false, headers, map[string]any{"targets": []string{target}, "duration_seconds": 300})
+		return code, string(raw)
+	}
+	with := func(h map[string]string, k, v string) map[string]string {
+		out := map[string]string{k: v}
+		for hk, hv := range h {
+			out[hk] = hv
+		}
+		return out
+	}
+
+	for name, tc := range map[string]struct {
+		user    string
+		headers map[string]string
+		target  string
+		want    int
+	}{
+		"a member who is not its owner, on the org's fleet":   {"u-carol", nil, dgxID, http.StatusForbidden},
+		"an org admin, on another person's private machine":   {"u-carol", adminOf("acme"), twinID, http.StatusForbidden},
+		"an admin of another org, on this org's fleet":        {"u-carol", adminOf("globex"), dgxID, http.StatusForbidden},
+		"an application carrying the admin bit, on the fleet": {"u-carol", with(adminOf("acme"), "X-User-IsApp", "true"), dgxID, http.StatusForbidden},
+		"a device the org does not hold":                      {"u-alice", nil, evoID, http.StatusBadRequest},
+		"a name":                                              {"u-alice", nil, "dgx", http.StatusBadRequest},
+	} {
+		if code, body := reserve(tc.user, tc.headers, tc.target); code != tc.want {
+			t.Errorf("%s: %d (%s), want %d", name, code, body, tc.want)
+		}
+	}
+
+	// Nothing was held by any refusal above.
+	code, _, raw := doAs(t, app, http.MethodGet, "/v1/compute/fleet/reservations", "acme", "u-alice", "", false, nil, nil)
+	var listed reservationList
+	if code != http.StatusOK || json.Unmarshal(raw, &listed) != nil || listed.Total != 0 {
+		t.Fatalf("after the refusals: %d %s, want no reservation", code, raw)
+	}
+
+	// The owner reserves what is hers, and the admin the fleet's; the private machine that
+	// shares a name with the fleet's is a different device and is held by nobody here.
+	if code, body := reserve("u-alice", nil, dgxID); code != http.StatusCreated {
+		t.Fatalf("the owner reserving her machine = %d (%s), want 201", code, body)
+	}
+	if code, body := reserve("u-bob", nil, twinID); code != http.StatusCreated {
+		t.Fatalf("the owner reserving the other machine named dgx = %d (%s), want 201", code, body)
+	}
+	if code, body := reserve("u-carol", adminOf("acme"), dgxID); code != http.StatusConflict {
+		t.Fatalf("an admin reserving the fleet's dgx while it is held = %d (%s), want 409", code, body)
+	}
+}
+
+func TestAReservationIsNeverMadeOnARegistryThatCannotAnswer(t *testing.T) {
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	app := mountReservationApp(t, func() time.Time { return now })
+	prev := deviceOf
+	deviceOf = func(context.Context, string, string) (client.HostDevice, error) {
+		return client.HostDevice{}, zip.Errorf(http.StatusServiceUnavailable, "device registry: down")
+	}
+	t.Cleanup(func() { deviceOf = prev })
+	code, _, raw := doAs(t, app, http.MethodPost, "/v1/compute/fleet/reservations",
+		"acme", "u-alice", "", false, adminOf("acme"), map[string]any{"targets": []string{dgxID}})
+	if code != http.StatusServiceUnavailable {
+		t.Fatalf("reservation with the registry down = %d (%s), want 503", code, raw)
 	}
 }

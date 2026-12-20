@@ -3,8 +3,13 @@ package compute
 // reservations.go — atomic, timeboxed, multi-node exclusive fleet machine leases
 // (/v1/compute/fleet/reservations, aliased flat at /v1/fleet/reservations).
 //
+// A reservation holds a device, by the id the device registry issued it and by nothing
+// its owner typed: a name is display, two machines may carry one, and a lease that went
+// by a name would hold every machine that does. Only the device's owner, or an org admin
+// for the org's own fleet, may hold it.
+//
 // Invalid states are unrepresentable at construction: TargetSet is a canonically
-// sorted, unique, non-empty slice of sanitized node names (1..16); LeaseDuration
+// sorted, unique, non-empty slice of device ids (1..16); LeaseDuration
 // is bounded to [60s, 3600s]; LeaseStatus is a closed enum (active|released|expired).
 // Multi-node acquisition runs inside a single serialized SQL transaction
 // (dialect.BeginWrite: SQLite single-writer or PostgreSQL pg_advisory_xact_lock),
@@ -55,7 +60,7 @@ const (
 )
 
 // TargetSet is a validated, deduplicated, canonically sorted non-empty set of
-// sanitized fleet node names (1..16). Canonical ordering eliminates lock-order
+// device ids (1..16). Canonical ordering eliminates lock-order
 // inversion and makes multi-node deadlocks impossible by construction.
 type TargetSet struct {
 	nodes []string
@@ -68,9 +73,9 @@ func parseTargetSet(raw []string) (TargetSet, error) {
 	seen := make(map[string]struct{}, len(raw))
 	nodes := make([]string, 0, len(raw))
 	for _, entry := range raw {
-		norm, err := fleetTarget(entry)
+		norm, err := jobTarget(entry)
 		if err != nil || norm == "" {
-			return TargetSet{}, zip.ErrBadRequest(fmt.Sprintf("invalid reservation target %q", entry))
+			return TargetSet{}, zip.ErrBadRequest(fmt.Sprintf("invalid reservation target %q: a machine is reserved by its device id (dev_…)", entry))
 		}
 		if _, dup := seen[norm]; dup {
 			continue
@@ -91,7 +96,7 @@ func parseTargetSet(raw []string) (TargetSet, error) {
 // Nodes returns a defensive copy of the canonically sorted node names.
 func (t TargetSet) Nodes() []string { return slices.Clone(t.nodes) }
 
-// Contains reports whether node (already sanitized) is in t.
+// Contains reports whether device id node is in t.
 func (t TargetSet) Contains(node string) bool {
 	_, ok := slices.BinarySearch(t.nodes, node)
 	return ok
@@ -161,7 +166,7 @@ func (e *ReservationConflictError) HTTPError() *zip.HTTPError {
 
 // createReservationIn is the request body for acquiring a multi-node fleet lease.
 type createReservationIn struct {
-	// Targets lists 1 to 16 fleet machine names to lock atomically (normalized and sorted canonically).
+	// Targets lists 1 to 16 device ids to lock atomically (sorted canonically): the ids the device registry issued, never what the machines are called. The caller owns each, or is an admin of the org whose fleet it is.
 	Targets []string `json:"targets" validate:"required"`
 	// DurationSeconds bounds the lease window in seconds (default 900, min 60, max 3600).
 	DurationSeconds int `json:"duration_seconds,omitempty"`
@@ -181,7 +186,7 @@ type FleetReservation struct {
 	Org string `json:"org"`
 	// Holder is the authenticated IAM caller (email or user id) holding this lease.
 	Holder string `json:"holder"`
-	// Targets is the canonically sorted unique list of reserved fleet machine names.
+	// Targets is the canonically sorted unique list of reserved device ids.
 	Targets []string `json:"targets"`
 	// Exclusive is true when this lease blocks contending exclusive leases and unheld jobs on these targets.
 	Exclusive bool `json:"exclusive"`
@@ -201,14 +206,14 @@ type FleetReservation struct {
 type listReservationsIn struct {
 	// IncludeExpired includes released and expired reservations alongside active ones when true.
 	IncludeExpired bool `json:"include_expired,omitempty"`
-	// Target narrows results and availability to one sanitized fleet machine name.
+	// Target narrows results and availability to one device id.
 	Target string `json:"target,omitempty"`
 }
 
 // TargetAvailability summarizes whether one fleet machine is free now or when its
 // current exclusive reservation expires.
 type TargetAvailability struct {
-	// Target is the normalized fleet machine name.
+	// Target is the device id.
 	Target string `json:"target"`
 	// AvailableNow is true when no active exclusive reservation currently holds this machine.
 	AvailableNow bool `json:"available_now"`
@@ -681,6 +686,19 @@ func reservationHolder(c *zip.Ctx) (userID, label string) {
 
 // ── Typed HTTP handlers ───────────────────────────────────────────────────────
 
+// mayReserve says whether the caller may hold device d: it is the caller's own, or it is
+// the org's fleet and the caller is a person who administers that org. A person's private
+// machine is theirs alone, an org admin's included, as it is at the workflow gate.
+func mayReserve(c *zip.Ctx, org, user string, d client.HostDevice) bool {
+	switch {
+	case user != "" && user == d.Owner:
+		return true
+	case d.Fleet:
+		return principal.IsOrgAdmin(c) && !principal.IsApp(c) && principal.Owner(c) == org
+	}
+	return false
+}
+
 func (o ops) reservationsFor(org string) (*reservationStore, error) {
 	if o.State.reservations == nil {
 		return nil, zip.Errorf(http.StatusServiceUnavailable, "fleet reservation store not mounted")
@@ -700,16 +718,18 @@ func (o ops) now() time.Time {
 }
 
 // createFleetReservation atomically acquires a timeboxed reservation across 1 to 16
-// fleet machines in the caller's org.
+// fleet machines in the caller's org, each named by its device id. The caller must own
+// each machine, or be an admin of the org for a machine of the org's fleet; a machine
+// of another person is refused 403 and an id the org does not hold 400.
 //
-// Targets are normalized and sorted canonically before lock acquisition inside a
-// single serialized transaction, so contending multi-node requests (e.g. ["dgx","evo"]
-// vs ["evo","dgx"]) never deadlock: one receives 201 Created and the other receives
+// Targets are sorted canonically before lock acquisition inside a
+// single serialized transaction, so contending multi-node requests (the same ids in
+// either order) never deadlock: one receives 201 Created and the other receives
 // 409 Conflict carrying blocking_reservation_ids, conflicting_targets,
 // earliest_available_at, and retry_after_seconds. Expired leases auto-evict on access.
 //
-// Example: {"targets":["dgx","evo"],"duration_seconds":900,"exclusive":true,"reason":"15m benchmark window"}
-// Response: {"id":"res-a1b2c3d4e5f60708","org":"hanzo","holder":"z@hanzo.ai","targets":["dgx","evo"],"exclusive":true,"reason":"15m benchmark window","created_at":"2026-12-19T09:00:00Z","expires_at":"2026-12-19T09:15:00Z","status":"active"}
+// Example: {"targets":["dev_0123456789abcdef0123456789abcdef"],"duration_seconds":900,"exclusive":true,"reason":"15m benchmark window"}
+// Response: {"id":"res-a1b2c3d4e5f60708","org":"hanzo","holder":"z@hanzo.ai","targets":["dev_0123456789abcdef0123456789abcdef"],"exclusive":true,"reason":"15m benchmark window","created_at":"2026-12-19T09:00:00Z","expires_at":"2026-12-19T09:15:00Z","status":"active"}
 func (o ops) createFleetReservation(ctx context.Context, in *createReservationIn) (*FleetReservation, error) {
 	c, org, err := scope(ctx)
 	if err != nil {
@@ -735,11 +755,20 @@ func (o ops) createFleetReservation(ctx context.Context, in *createReservationIn
 	if idem == "" {
 		idem = strings.TrimSpace(c.Header("Idempotency-Key"))
 	}
+	userID, label := reservationHolder(c)
+	for _, id := range targets.nodes {
+		d, err := deviceOf(ctx, org, id)
+		if err != nil {
+			return nil, err
+		}
+		if !mayReserve(c, org, userID, d) {
+			return nil, zip.ErrForbidden("a machine is reserved by its owner, or by an admin of the org for the org's fleet: " + id)
+		}
+	}
 	st, err := o.reservationsFor(org)
 	if err != nil {
 		return nil, err
 	}
-	userID, label := reservationHolder(c)
 	res, err := st.acquire(ctx, acquireReq{
 		org:            org,
 		holderUser:     userID,
@@ -766,7 +795,7 @@ func (o ops) createFleetReservation(ctx context.Context, in *createReservationIn
 // (or full history when include_expired=true) alongside computed per-target
 // availability and next_free_at timestamps.
 //
-// Response: {"reservations":[{"id":"res-a1b2c3d4e5f60708","org":"hanzo","holder":"z@hanzo.ai","targets":["dgx","evo"],"exclusive":true,"created_at":"2026-12-19T09:00:00Z","expires_at":"2026-12-19T09:15:00Z","status":"active"}],"availability":[{"target":"dgx","available_now":false,"next_free_at":"2026-12-19T09:15:00Z","blocking_reservation_id":"res-a1b2c3d4e5f60708"}],"total":1}
+// Response: {"reservations":[{"id":"res-a1b2c3d4e5f60708","org":"hanzo","holder":"z@hanzo.ai","targets":["dev_0123456789abcdef0123456789abcdef"],"exclusive":true,"created_at":"2026-12-19T09:00:00Z","expires_at":"2026-12-19T09:15:00Z","status":"active"}],"availability":[{"target":"dev_0123456789abcdef0123456789abcdef","available_now":false,"next_free_at":"2026-12-19T09:15:00Z","blocking_reservation_id":"res-a1b2c3d4e5f60708"}],"total":1}
 func (o ops) listFleetReservations(ctx context.Context, in *listReservationsIn) (*reservationList, error) {
 	_, org, err := scope(ctx)
 	if err != nil {
@@ -775,7 +804,7 @@ func (o ops) listFleetReservations(ctx context.Context, in *listReservationsIn) 
 	target := ""
 	if raw := strings.TrimSpace(in.Target); raw != "" {
 		var err error
-		target, err = fleetTarget(raw)
+		target, err = jobTarget(raw)
 		if err != nil || target == "" {
 			return nil, zip.ErrBadRequest(fmt.Sprintf("invalid reservation target %q", raw))
 		}
@@ -797,7 +826,7 @@ func (o ops) listFleetReservations(ctx context.Context, in *listReservationsIn) 
 // may release it; other callers receive 403 Forbidden. Releasing an already-released
 // or expired reservation is idempotent.
 //
-// Response: {"id":"res-a1b2c3d4e5f60708","org":"hanzo","holder":"z@hanzo.ai","targets":["dgx","evo"],"exclusive":true,"created_at":"2026-12-19T09:00:00Z","expires_at":"2026-12-19T09:15:00Z","released_at":"2026-12-19T09:04:00Z","status":"released"}
+// Response: {"id":"res-a1b2c3d4e5f60708","org":"hanzo","holder":"z@hanzo.ai","targets":["dev_0123456789abcdef0123456789abcdef"],"exclusive":true,"created_at":"2026-12-19T09:00:00Z","expires_at":"2026-12-19T09:15:00Z","released_at":"2026-12-19T09:04:00Z","status":"released"}
 func (o ops) deleteFleetReservation(ctx context.Context, in *reservationRef) (*FleetReservation, error) {
 	c, org, err := scope(ctx)
 	if err != nil {
@@ -868,9 +897,9 @@ func planeReservationCheck(ctx context.Context, in *client.FleetReservationCheck
 	}
 	target := ""
 	if raw := strings.TrimSpace(in.Target); raw != "" {
-		t, err := fleetTarget(raw)
-		if err == nil {
-			target = t
+		var err error
+		if target, err = jobTarget(raw); err != nil {
+			return nil, err
 		}
 	}
 	ns, err := principal.OrgNamespace(org, "")

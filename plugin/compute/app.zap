@@ -4,6 +4,19 @@
 
 package compute
 
+struct FleetReservation {
+    ID         text       @0
+    Org        text       @8
+    Holder     text       @16
+    Targets    list<text> @24
+    Exclusive  bool       @32
+    Reason     text       @40
+    CreatedAt  text       @48
+    ExpiresAt  text       @56
+    ReleasedAt text       @64
+    Status     text       @72
+}
+
 struct agentBinding {
     Owner       text @0
     Name        text @8
@@ -75,6 +88,14 @@ struct createClusterReq {
     NodePool bytes @24
 }
 
+struct createReservationIn {
+    Targets         list<text> @0
+    DurationSeconds i64        @8
+    Exclusive       list<bool> @16
+    Reason          text       @24
+    IdempotencyKey  text       @32
+}
+
 struct fleetBoard {
     Units list<bytes> @0
 }
@@ -131,6 +152,8 @@ struct jobSubmit {
     Input          bytes @24
     TimeoutSeconds i64   @32
     Attempts       i64   @40
+    ReservationID  text  @48
+    WhenIdleOnly   bool  @56
 }
 
 struct jobSubmitted {
@@ -143,6 +166,11 @@ struct jobSubmitted {
 
 struct k8sClusterRef {
     ID text @0
+}
+
+struct listReservationsIn {
+    IncludeExpired bool @0
+    Target         text @8
 }
 
 struct machineList {
@@ -214,6 +242,16 @@ struct poolScale {
     Count     i64  @24
 }
 
+struct reservationList {
+    Reservations list<bytes> @0
+    Availability list<bytes> @8
+    Total        i64         @16
+}
+
+struct reservationRef {
+    ID text @0
+}
+
 struct sampleAccepted {
     Recorded bool @0
 }
@@ -252,11 +290,22 @@ interface compute {
     # machine is recorded as running that Agent's @hanzo/bot runtime. The owning org is
     # the validated tenant, never a client field.
     bindMachineAgent(req: bindAgentReq) returns (rep: agentBinding)
-    # Cancels a queued or running render in the caller's org. The engine
-    # cancel is org-scoped, so a tenant can only ever cancel its OWN job: a job in
-    # another tenant's shard is 404, exactly like one that never existed. An
-    # already-finished job is 409.
+    # Cancels a queued or running job in the caller's org, through the
+    # workflow app, which lets a caller cancel what they sent, what is on a machine they
+    # own, and, for an org admin, anything on the org's queues. A job that is another
+    # person's is 404, exactly like one in another tenant's shard or one that never
+    # existed. An already-finished job is 409.
     cancelFleetJob(req: jobCancel) returns (rep: jobCanceled)
+    # Atomically acquires a timeboxed reservation across 1 to 16
+    # fleet machines in the caller's org, each named by its device id. The caller must own
+    # each machine, or be an admin of the org for a machine of the org's fleet; a machine
+    # of another person is refused 403 and an id the org does not hold 400.
+    # Targets are sorted canonically before lock acquisition inside a
+    # single serialized transaction, so contending multi-node requests (the same ids in
+    # either order) never deadlock: one receives 201 Created and the other receives
+    # 409 Conflict carrying blocking_reservation_ids, conflicting_targets,
+    # earliest_available_at, and retry_after_seconds. Expired leases auto-evict on access.
+    createFleetReservation(req: createReservationIn) returns (rep: FleetReservation)
     # Provisions a DOKS cluster for the caller's org and answers 201.
     # ADMIN-GATED — a SuperAdmin, or an OrgAdmin of the caller's own org — because
     # provisioning spends real infrastructure on the house account. The request is
@@ -267,6 +316,11 @@ interface compute {
     # with the created pool. Only the CreateNodePoolSpec fields are forwarded;
     # owner/provider/clusterId ride in the query exactly as Visor expects them.
     createNodePool(req: poolCreate) returns (rep: nodePoolView)
+    # Immediately releases an active fleet machine reservation.
+    # Only the authenticated holder who acquired the reservation or a platform SuperAdmin
+    # may release it; other callers receive 403 Forbidden. Releasing an already-released
+    # or expired reservation is idempotent.
+    deleteFleetReservation(req: reservationRef) returns (rep: FleetReservation)
     # Destroys a DOKS cluster by id and answers 204. ADMIN-GATED, like
     # create. Visor scopes the delete to the org (refuses a foreign id), so this can
     # only ever remove the caller org's own cluster.
@@ -328,6 +382,10 @@ interface compute {
     # reads "stalled", not "running". Fail-soft: an unavailable tasks engine yields an
     # empty queue rather than an error.
     listFleetJobs(req: jobFilter) returns (rep: jobList)
+    # Returns the caller org's active fleet machine reservations
+    # (or full history when include_expired=true) alongside computed per-target
+    # availability and next_free_at timestamps.
+    listFleetReservations(req: listReservationsIn) returns (rep: reservationList)
     # Returns the caller org's utilization series, oldest first.
     # A rejected narrower is a 400 carrying its own reason (the vocabulary is ours and
     # safe to echo); a warehouse failure is logged and answered 503 "unavailable",
@@ -374,7 +432,7 @@ interface compute {
     # Visor reports it after the change.
     scaleNodePool(req: poolScale) returns (rep: nodePoolView)
     # Enqueues a job onto the caller org's `gpu-jobs` fleet queue —
-    # targeting a specific linked node (`gpu: "dgx"` → queue `gpu:dgx`) or broadcasting
+    # targeting a specific linked machine (`gpu: "dev_…"` → queue `gpu:dev_…`) or broadcasting
     # on `gpu-jobs` when `gpu` is omitted. `type` defaults to `research.bench` when
     # omitted. Idempotent on `id`: re-submitting an existing job id returns that job
     # without duplicating or resetting an active claim.
@@ -386,7 +444,7 @@ interface compute {
 }
 
 # ---------------------------------------------------------------------
-# 29 op(s) here. What follows is what this schema does not carry.
+# 32 op(s) here. What follows is what this schema does not carry.
 #
 # dropped (1) — the value does not cross, and nothing fails:
 #   clusterDetailView.clusterView  compute.clusterView  (promoted, not carried)
@@ -394,7 +452,7 @@ interface compute {
 # blocked (1) — the op is absent; the field has no wire form:
 #   listGpuAlerts  gpuAlertList.Alerts  []interface {}  (no wire form)
 #
-# opaque (14) — crosses, arrives without its name:
+# opaque (16) — crosses, arrives without its name:
 #   bindingList.AgentBindings  compute.agentBinding (list element)
 #   clusterDetailView.Nodes  compute.machineView (list element)
 #   clusterList.Clusters  compute.clusterView (list element)
@@ -407,5 +465,7 @@ interface compute {
 #   machineList.Machines  compute.machineView (list element)
 #   machineView.Binding  compute.agentBinding
 #   nodeList.Nodes  compute.machineView (list element)
+#   reservationList.Availability  compute.TargetAvailability (list element)
+#   reservationList.Reservations  compute.FleetReservation (list element)
 #   sampleList.Samples  compute.sampleView (list element)
 #   workerList.Workers  compute.byoWorker (list element)

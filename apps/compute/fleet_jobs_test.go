@@ -67,14 +67,6 @@ func TestRenderLabel(t *testing.T) {
 	}
 }
 
-func TestFleetTarget(t *testing.T) {
-	for raw, want := range map[string]string{"": "", "shared": "", "GPU-JOBS": "", " DGX ": "dgx", "GPU:Evo-2": "evo-2"} {
-		if got, err := fleetTarget(raw); err != nil || got != want {
-			t.Errorf("fleetTarget(%q) = %q, %v, want %q", raw, got, err, want)
-		}
-	}
-}
-
 func TestFilterGPUJobs(t *testing.T) {
 	jobs := []gpuJob{
 		{ID: "a", GPU: "spark", Status: "queued"},
@@ -204,7 +196,7 @@ func TestFleetJobsFailSoftAndIngest(t *testing.T) {
 	t.Setenv("ZIP_RUNTIME_DIR", sockDir)
 	plane.Unbind()
 	defer plane.Unbind()
-	machines(t, map[string]string{dgxID: "dgx"})
+	machines(t, dgx)
 	if code, _ := do(t, app, http.MethodPost, "/v1/compute/fleet/jobs", "acme", map[string]any{"gpu": dgxID, "input": map[string]any{"name": "probe"}}); code != http.StatusServiceUnavailable {
 		t.Fatalf("submit with unwired workflow peer want 503, got %d", code)
 	}
@@ -267,7 +259,7 @@ func TestSubmitAndGetFleetJobRoundTrip(t *testing.T) {
 	}
 
 	app := mountApp(t, &fakeVisor{})
-	machines(t, map[string]string{dgxID: "dgx", evoID: "evo"})
+	machines(t, dgx, evo)
 
 	// Submit omitting type: defaults to research.bench and routes gpu=<DGX's id, any case> -> "gpu:<id>".
 	code, body := do(t, app, http.MethodPost, "/v1/compute/fleet/jobs", "acme", map[string]any{
