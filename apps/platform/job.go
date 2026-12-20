@@ -237,6 +237,15 @@ func runnerSecret(ctx context.Context, k *k8sClient, ns, name string, job *unstr
 // Job's name and a random part, one Secret to one Job.
 func registrationName(name string) string { return strings.ReplaceAll(mintid.ID(name), "_", "-") }
 
+// forgeURL is where a Factory runner registers: the Factory this deployment dials (forgeHost, from
+// forge.Host), never an address that came with a job.
+func forgeURL() (string, error) {
+	if forgeHost == "" || strings.Contains(forgeHost, "/") {
+		return "", fmt.Errorf("runner: no Factory host to register with")
+	}
+	return "https://" + forgeHost, nil
+}
+
 // launch creates the Job for one queued workflow job and answers its name.
 func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (string, error) {
 	if forgeProvider(ev.Provider) {
@@ -283,12 +292,17 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 	registered := name     // what the runner calls itself to the forge
 	switch ev.Provider {
 	case "factory", "forge":
-		if len(ev.Labels) == 0 || !strings.HasPrefix(ev.URL, "https://") {
-			return "", fmt.Errorf("runner: a forge job needs labels and the forge's URL")
+		if len(ev.Labels) == 0 {
+			return "", fmt.Errorf("runner: a forge job needs labels")
+		}
+		// The runner presents the org's credential to the Factory this deployment dials, and to no address
+		// a caller names: the URL on the event is not read.
+		var err error
+		if ev.URL, err = forgeURL(); err != nil {
+			return "", err
 		}
 		// A runner is the org's, started with the runner credential its owner holds for the org, and with none there is
 		// no runner: no platform pool takes the job in its place.
-		var err error
 		if credential, err = s.State.runnerCredential(ctx, ev.Org); err != nil {
 			return "", fmt.Errorf("runner: %w", err)
 		}

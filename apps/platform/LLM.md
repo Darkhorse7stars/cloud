@@ -129,7 +129,9 @@ Two things this cost that are worth knowing before the next conversion:
 A Factory runner holds no registration token and no ServiceAccount token. It is the org's: `launch`
 reads the runner credential the org's owner sealed in KMS at `orgs/<org>/forge/runner/credential`
 (`runnerCredential`, acting for that org), and starts no pod, makes no Job and no Secret when the org
-has none (`errNoRunnerCredential`). There is no platform pool to fall back to.
+has none (`errNoRunnerCredential`). There is no platform pool to fall back to. The runner and its broker
+register with the Factory this deployment dials (`forgeURL`, from `forgeHost`): the `URL` on a job's event
+is not read, because the broker sends the credential to the address it is given.
 
 The pod is two containers (`broker.go`). The broker, a native sidecar (an init container that restarts
 always) running `git-runner broker`, is the only one that mounts the credential, read-only, from a

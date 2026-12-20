@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"testing"
 
 	"hanzo.ai/cloud/forge"
@@ -36,7 +37,13 @@ func (refKMS) Sign(context.Context, string, []byte) ([]byte, error) {
 // authenticates to it with its owner's IAM credential.
 func deliverQueued(t *testing.T, launch func(context.Context, cloud.JobEvent) (string, error)) (int, map[string]any) {
 	t.Helper()
-	srv := forgetest.Serve(t, http.NotFoundHandler())
+	return deliverTo(t, http.NotFoundHandler(), launch)
+}
+
+// deliverTo is deliverQueued with the Factory answering as h.
+func deliverTo(t *testing.T, h http.Handler, launch func(context.Context, cloud.JobEvent) (string, error)) (int, map[string]any) {
+	t.Helper()
+	srv := forgetest.Serve(t, h)
 	t.Cleanup(srv.Close)
 	t.Setenv("CLOUD_FACTORY_HOST", srv.URL)
 	forge.Invalidate()
@@ -98,5 +105,54 @@ func TestForgeWebhookNamesTheRunnerItLaunched(t *testing.T) {
 	})
 	if code != http.StatusOK || body["runner"] != "runner-forge-gui-7" {
 		t.Fatalf("launched = %d %v, want 200 naming the runner", code, body)
+	}
+}
+
+// A queued job is a read of the Factory and a launch, and nothing more: no registration token is
+// asked for, nobody is seated in a namespace's Owners team, and the job's runner is told the Factory's
+// address and no credential. This holds whether the pair is one the Factory holds or not, and however
+// many times the delivery is sent, so a delivery grants and revokes nothing on the Factory.
+func TestAQueuedJobOnlyReadsTheForgeAndHandsTheLauncherNoCredential(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		launch func(context.Context, cloud.JobEvent) (string, error)
+	}{
+		{"launched", func(context.Context, cloud.JobEvent) (string, error) { return "runner", nil }},
+		{"unpaired", func(context.Context, cloud.JobEvent) (string, error) {
+			return "", fmt.Errorf("platform job: %w", cloud.ErrRunnerRefused)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var writes []string
+			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet && r.Method != http.MethodHead {
+					mu.Lock()
+					writes = append(writes, r.Method+" "+r.URL.Path)
+					mu.Unlock()
+				}
+				http.NotFound(w, r)
+			})
+			var got []cloud.JobEvent
+			for range 2 {
+				deliverTo(t, h, func(ctx context.Context, ev cloud.JobEvent) (string, error) {
+					got = append(got, ev)
+					return c.launch(ctx, ev)
+				})
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(writes) != 0 {
+				t.Fatalf("a delivery wrote to the Factory: %v", writes)
+			}
+			if len(got) != 2 {
+				t.Fatalf("launches = %d, want 2", len(got))
+			}
+			for _, ev := range got {
+				if ev.Token != "" || ev.URL == "" {
+					t.Fatalf("the launcher is handed %+v: the Factory's address and no credential", ev)
+				}
+			}
+		})
 	}
 }

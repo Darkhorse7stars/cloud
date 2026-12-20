@@ -100,8 +100,9 @@ func init() {
 		"Forge workflow_job webhook",
 		"Receives the forge's workflow_job delivery. The signature over the raw body is "+
 			"checked against the secret at KMS forge.WebhookRef before anything is decoded; a "+
-			"queued job becomes one ephemeral runner Job on the cluster, minted a registration "+
-			"token for exactly that job. A job of a pull request, of any action, also writes what "+
+			"queued job becomes one ephemeral runner Job on the cluster, started for exactly that "+
+			"job: its runner takes that job and no other, under its org's own runner credential, "+
+			"which only the pod's broker holds. A job of a pull request, of any action, also writes what "+
 			"its commit's runs say to GitHub as the commit status hanzo/ci. Every other action is "+
 			"answered 200 and ignored.")
 }

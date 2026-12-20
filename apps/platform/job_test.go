@@ -47,6 +47,9 @@ func clusterService(t *testing.T, classes []string, objs ...runtime.Object) *clo
 	t.Setenv(runnerImageEnv, "oci.hanzo.ai/hanzoai/git-runner:4")
 	t.Setenv(runnerNamespaceEnv, "hanzo")
 	t.Setenv(runnerPairsEnv, estatePairs)
+	was := forgeHost
+	forgeHost = "git.hanzo.ai"
+	t.Cleanup(func() { forgeHost = was })
 	for _, c := range classes {
 		objs = append(objs, &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": "node.k8s.io/v1", "kind": "RuntimeClass",
@@ -449,7 +452,7 @@ func TestAForgeRunnerHoldsNoCredentialItsJobCanRead(t *testing.T) {
 		t.Fatalf("the runner is told %v", env)
 	}
 	for k, v := range env {
-		if strings.Contains(k, "SECRET") || strings.Contains(k, "ASSERTION") || strings.Contains(k, "SA_TOKEN") || strings.HasPrefix(v, "ey") || strings.Contains(v, "hanzo-runner-credential") {
+		if strings.Contains(k, "SECRET") || strings.Contains(k, "ASSERTION") || strings.Contains(k, "TOKEN") || strings.HasPrefix(v, "ey") || strings.Contains(v, "hanzo-runner-credential") {
 			t.Fatalf("the runner's environment carries %s=%q", k, v)
 		}
 	}
@@ -475,6 +478,56 @@ func TestAForgeRunnerHoldsNoCredentialItsJobCanRead(t *testing.T) {
 	}
 	if l := job.Object["spec"].(map[string]any)["template"].(map[string]any)["metadata"].(map[string]any)["labels"].(map[string]any); l["hanzo.ai/org"] != "hanzo" {
 		t.Fatalf("pod labels %v", l)
+	}
+}
+
+// A FACTORY RUNNER REGISTERS WITH THE FACTORY THE DEPLOYMENT DIALS, whatever the job's caller says: the
+// broker presents the org's runner credential to that address, so an address the caller could name is
+// a host the credential could be sent to. A job that names another one, or none, makes the same pod.
+func TestAForgeRunnerRegistersOnlyWithTheForgeTheDeploymentDials(t *testing.T) {
+	for i, url := range []string{"https://evil.example", "https://git.hanzo.ai.evil.example", "http://git.hanzo.ai", "https://evil.example@git.hanzo.ai", ""} {
+		s := jobService(t)
+		name, err := launch(s, context.Background(), cloud.JobEvent{
+			Org: "hanzo", Provider: "forge", Repo: "hanzoai/gui", ID: int64(60 + i),
+			Labels: []string{"linux-amd64"}, URL: url,
+		})
+		if err != nil {
+			t.Fatalf("%q: launch: %v", url, err)
+		}
+		job, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").Get(context.Background(), name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("%q: job not created: %v", url, err)
+		}
+		raw, err := json.Marshal(job.Object)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(string(raw), `"name":"GIT_INSTANCE_URL","value":"https://git.hanzo.ai"`); n != 2 {
+			t.Fatalf("%q: the broker and the runner are told the Factory %d times, want 2: %s", url, n, raw)
+		}
+		if got := strings.Count(string(raw), "GIT_INSTANCE_URL"); got != 2 {
+			t.Fatalf("%q: GIT_INSTANCE_URL is set %d times, want 2", url, got)
+		}
+		if strings.Contains(string(raw), "evil.example") {
+			t.Fatalf("%q: the pod names the caller's host: %s", url, raw)
+		}
+	}
+
+	// With no Factory host to dial there is no address to give, and no Job is made.
+	s := jobService(t)
+	forgeHost = ""
+	if _, err := launch(s, context.Background(), cloud.JobEvent{
+		Org: "hanzo", Provider: "forge", Repo: "hanzoai/gui", ID: 70,
+		Labels: []string{"linux-amd64"}, URL: "https://git.hanzo.ai",
+	}); err == nil {
+		t.Fatal("a runner started with no Factory to register with")
+	}
+	l, err := s.State.k8s.dyn.Resource(jobsGVR).Namespace("hanzo").List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Items) != 0 {
+		t.Fatalf("%d Job(s) made with no Factory to register with", len(l.Items))
 	}
 }
 
@@ -841,7 +894,6 @@ func TestLaunchRefusesWhatItCannotName(t *testing.T) {
 		"shell in repo":     func(e *cloud.JobEvent) { e.Repo = "hanzoai/gui;rm" },
 		"space in label":    func(e *cloud.JobEvent) { e.Labels = []string{"a b"} },
 		"no labels (forge)": func(e *cloud.JobEvent) { e.Labels = nil },
-		"plain http forge":  func(e *cloud.JobEvent) { e.URL = "http://git" },
 		"unknown provider":  func(e *cloud.JobEvent) { e.Provider = "gitlab" },
 		"zero id":           func(e *cloud.JobEvent) { e.ID = 0 },
 		"negative try":      func(e *cloud.JobEvent) { e.Try = -1 },

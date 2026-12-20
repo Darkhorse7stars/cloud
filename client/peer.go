@@ -4840,17 +4840,18 @@ type Built struct {
 	Builds int    `json:"builds"`
 }
 
-// JobIn is one workflow job a provider has queued, with what the runner that
-// takes it registers with. The forge hands a registration token and the labels
-// the job asked for; GitHub hands a just-in-time configuration that already
-// carries both. No Org: the tenant is the caller's.
+// JobIn is one workflow job a provider has queued, with the labels it asked
+// for. A Factory job carries no credential: its runner is the org's, holds the
+// org's own runner credential, and registers with the Factory this deployment
+// dials. GitHub hands a just-in-time configuration that already carries the
+// registration. No Org: the tenant is the caller's.
 type JobIn struct {
 	Provider string   `json:"provider"` // forge | github
 	Repo     string   `json:"repo"`     // owner/name
 	ID       int64    `json:"id"`       // the provider's job id
 	Labels   []string `json:"labels,omitempty"`
-	URL      string   `json:"url,omitempty"`   // the forge to register with
-	Token    string   `json:"token,omitempty"` // the registration token, or the JIT configuration
+	URL      string   `json:"url,omitempty"`   // the Factory the caller believes it is, which platform does not read
+	Token    string   `json:"token,omitempty"` // a GitHub job's just-in-time configuration; a Factory job has none
 	// Try is 0 for a delivery's runner, and n for the nth the queue loop starts
 	// for the same job; it names the Job (cloud.RunnerName).
 	Try int `json:"try,omitempty"`

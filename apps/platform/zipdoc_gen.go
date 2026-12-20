@@ -611,9 +611,9 @@ func init() {
 			"JobIn.id":       "the provider's job id",
 			"JobIn.provider": "forge | github",
 			"JobIn.repo":     "owner/name",
-			"JobIn.token":    "the registration token, or the JIT configuration",
+			"JobIn.token":    "a GitHub job's just-in-time configuration; a Factory job has none",
 			"JobIn.try":      "Try is 0 for a delivery's runner, and n for the nth the queue loop starts\nfor the same job; it names the Job (cloud.RunnerName).",
-			"JobIn.url":      "the forge to register with",
+			"JobIn.url":      "the Factory the caller believes it is, which platform does not read",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/platform POST /platform/push", zip.Doc{

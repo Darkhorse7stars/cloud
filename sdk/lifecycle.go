@@ -187,7 +187,8 @@ var ErrRunnerRefused = errors.New("no runner is started for this job")
 // JobEvent is one workflow job a provider queued, with what a runner needs to
 // register for it. Provider is forge or github; Token is GitHub's just-in-time
 // configuration, and a Factory job carries none (its runner is its org's); URL is
-// the Factory, when it is one.
+// the Factory the provider believes it is, which platform does not read: a
+// Factory runner registers with the Factory the deployment dials.
 // Try is 0 for the runner a delivery starts, and n for the nth the queue loop
 // starts for the same job after the earlier ones were taken by other jobs.
 type JobEvent struct {
