@@ -423,6 +423,7 @@ type ops struct{ s *cloud.Service[state] }
 func routes(app cloud.Router, s *cloud.Service[state]) {
 	shutdownStores = s.State.stores.CloseAll
 	mountedStores = s.State.stores // the in-process evidence client (compose.go)
+	mountedOps = ops{s: s}
 	mountedDisp = s.State.disp
 	// cloud.Bridge is not installed here: the composer owns it — the fused host
 	// installs it once at its root, and the plugin constructor does the same for a
@@ -430,6 +431,7 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	// off the request it parks on the context.
 	o := ops{s: s}
 	exposeEvidence(o)
+	exposeScored(o)
 	g := app.Group("/v1/research")
 	g.Post("/experiments", o.postExperiments)                   // ingest (idempotent) → SQLite → roll up
 	g.Get("/experiments", o.listExperiments)                    // list canonical
@@ -1045,6 +1047,9 @@ func (o ops) postArtifact(ctx context.Context, in *ResearchArtifact) (*artifactO
 	if a.ContentSHA256 != "" && !strings.EqualFold(a.ContentSHA256, hash) {
 		return nil, zip.Errorf(http.StatusUnprocessableEntity, "content_sha256 does not match the content bytes")
 	}
+	if schema, ok := receiptSchemaOf(content); ok {
+		return nil, zip.Errorf(http.StatusUnprocessableEntity, "a run receipt (%s) is made by the server when it files a scored run and cannot be filed", schema)
+	}
 	a.SHA256 = hash
 	a.ContentSHA256 = hash
 	if a.UncompressedSize == 0 {
@@ -1056,6 +1061,9 @@ func (o ops) postArtifact(ctx context.Context, in *ResearchArtifact) (*artifactO
 		return nil, err
 	}
 	created, stored, err := st.putArtifact(ctx, proj, by(ctx), a, content)
+	if errors.Is(err, errArtifactProducer) {
+		return nil, zip.Errorf(http.StatusConflict, "these bytes are already stored by the server")
+	}
 	if err != nil {
 		o.s.Log.Error("research artifact failed", "org", org, "err", err)
 		return nil, zip.Errorf(http.StatusInternalServerError, "research artifact failed")

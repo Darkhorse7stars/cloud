@@ -51,7 +51,7 @@ func TestTheHarnessPostsWhatThePlaneReads(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		const id = "locomo-all-context-k20-enso-flash"
 		app := mountResearch(t)
-		if code, _ := do(t, app, http.MethodPost, "/v1/research/runs", "acme", proj, recorded(t, id)); code != http.StatusOK {
+		if code, _ := do(t, app, http.MethodPost, serverRuns, "acme", proj, recorded(t, id)); code != http.StatusOK {
 			t.Fatalf("POST /v1/research/runs = %d", code)
 		}
 		code, out := do(t, app, http.MethodGet, "/v1/research/runs?id="+id, "acme", proj, nil)
@@ -177,7 +177,7 @@ func TestAListingSaysHowMuchOfItselfIsRecorded(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := mountResearch(t)
 		c := corpus(t)
-		if code, _ := do(t, app, http.MethodPost, "/v1/research/runs", "acme", proj, runBatch{Runs: c.Runs}); code != http.StatusOK {
+		if code, _ := do(t, app, http.MethodPost, serverRuns, "acme", proj, runBatch{Runs: c.Runs}); code != http.StatusOK {
 			t.Fatalf("POST /v1/research/runs = %d", code)
 		}
 		code, out := do(t, app, http.MethodGet, "/v1/research/runs", "acme", proj, nil)

@@ -104,7 +104,7 @@ func TestImprovementRecordsOnceRetriesDeliveryAndIsolatesTenants(t *testing.T) {
 			t.Fatalf("study %d %+v", code, out)
 		}
 		body := runBatch{Runs: []Run{a, b}}
-		if code, _ := do(t, app, http.MethodPost, "/v1/research/runs", "acme", proj, body); code != 503 {
+		if code, _ := do(t, app, http.MethodPost, serverRuns, "acme", proj, body); code != 503 {
 			t.Fatalf("delivery failed: %d", code)
 		}
 		_, out := do(t, app, http.MethodGet, "/v1/research/actions", "acme", proj, nil)
@@ -112,10 +112,10 @@ func TestImprovementRecordsOnceRetriesDeliveryAndIsolatesTenants(t *testing.T) {
 			t.Fatalf("review must survive delivery failure: %+v", out)
 		}
 		fail = false
-		if code, out := do(t, app, http.MethodPost, "/v1/research/runs", "acme", proj, body); code != 200 {
+		if code, out := do(t, app, http.MethodPost, serverRuns, "acme", proj, body); code != 200 {
 			t.Fatalf("retry %d %+v", code, out)
 		}
-		if code, _ := do(t, app, http.MethodPost, "/v1/research/runs", "acme", proj, body); code != 200 {
+		if code, _ := do(t, app, http.MethodPost, serverRuns, "acme", proj, body); code != 200 {
 			t.Fatalf("duplicate %d", code)
 		}
 		if calls != 2 || keys[0] != keys[1] {
@@ -128,7 +128,7 @@ func TestImprovementRecordsOnceRetriesDeliveryAndIsolatesTenants(t *testing.T) {
 		// New evidence must get a new identity; it cannot inherit the earlier review.
 		b.Measures[0].Value = 60
 		b.Revision = "corrected"
-		if code, out := do(t, app, http.MethodPost, "/v1/research/runs", "acme", proj, runBatch{Runs: []Run{b}}); code != 200 {
+		if code, out := do(t, app, http.MethodPost, serverRuns, "acme", proj, runBatch{Runs: []Run{b}}); code != 200 {
 			t.Fatalf("correction %d %+v", code, out)
 		}
 		_, out = do(t, app, http.MethodGet, "/v1/research/actions", "acme", proj, nil)

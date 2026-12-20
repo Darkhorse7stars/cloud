@@ -343,7 +343,7 @@ func init() {
 			"Run.key":                          "Key is the measurement's identity, DERIVED on read and never taken from\na write: sha256 over what decides the number — benchmark, split, system,\nversion, k, temperature, max_tokens, embedder, reader and the four\ndigests — and over nothing about who ran it, when, at which commit or\nwhat it found. Two runs with one key measured the same thing, so a\nharness asks ?key= before it spends and measures again only when told to.",
 			"Run.max_tokens":                   "MaxTokens is the reader's answer cap. Null means the record does not\nsay.",
 			"Run.mcp_client":                   "MCPClient identifies the MCP client that submitted this run (e.g. \"hanzo-mcp@1.1.43\",\n\"antigravity@1.0\"), confirming native Hanzo MCP execution provenance.",
-			"Run.measures":                     "Measures are the run's numbers, one row per (category, metric), with the\nintervals the harness reported.",
+			"Run.measures":                     "Measures are the run's numbers, one row per (category, metric), with the\ninterval the ledger derived from the verdicts. Only the eval service files\nthem, in the scored-run op on the plane; a write to /v1/research/runs that\nsets one is refused.",
 			"Run.notes":                        "Notes is anything about this execution a reader needs that no field\nabove carries — a fallback that was hit, a category that was skipped.",
 			"Run.project":                      "Project is the sub-scope inside the org this run is filed under. On a\nwrite it is the SERVER's value — the caller's project scope — and a\nproject sent in the body is ignored.",
 			"Run.prompt":                       "Prompt is the prompt FILE the run read, by path. The file is what makes\na prompt reproducible; the digest below is what makes it checkable.",
@@ -876,7 +876,7 @@ func init() {
 			"Run.key":                          "Key is the measurement's identity, DERIVED on read and never taken from\na write: sha256 over what decides the number — benchmark, split, system,\nversion, k, temperature, max_tokens, embedder, reader and the four\ndigests — and over nothing about who ran it, when, at which commit or\nwhat it found. Two runs with one key measured the same thing, so a\nharness asks ?key= before it spends and measures again only when told to.",
 			"Run.max_tokens":                   "MaxTokens is the reader's answer cap. Null means the record does not\nsay.",
 			"Run.mcp_client":                   "MCPClient identifies the MCP client that submitted this run (e.g. \"hanzo-mcp@1.1.43\",\n\"antigravity@1.0\"), confirming native Hanzo MCP execution provenance.",
-			"Run.measures":                     "Measures are the run's numbers, one row per (category, metric), with the\nintervals the harness reported.",
+			"Run.measures":                     "Measures are the run's numbers, one row per (category, metric), with the\ninterval the ledger derived from the verdicts. Only the eval service files\nthem, in the scored-run op on the plane; a write to /v1/research/runs that\nsets one is refused.",
 			"Run.notes":                        "Notes is anything about this execution a reader needs that no field\nabove carries — a fallback that was hit, a category that was skipped.",
 			"Run.project":                      "Project is the sub-scope inside the org this run is filed under. On a\nwrite it is the SERVER's value — the caller's project scope — and a\nproject sent in the body is ignored.",
 			"Run.prompt":                       "Prompt is the prompt FILE the run read, by path. The file is what makes\na prompt reproducible; the digest below is what makes it checkable.",
@@ -1076,12 +1076,65 @@ func init() {
 			"xpOut.rule_version":         "RuleVersion is the semantic version of the deterministic projection rules (\"1.0.0\").",
 		},
 	})
+	zip.Describe("hanzo.ai/cloud/apps/research POST /research/candidates/data", zip.Doc{
+		Description: "Answers the training data a candidate named, with its bytes where\nthe store holds them, and refuses a hypothesis the project does not hold. The\neval service decontaminates on the server with it, so a decontamination record\nis never a filer's report.",
+		Fields: map[string]string{
+			"ResearchCandidateDataIn.candidate":  "Candidate is the candidate_id (sha256:<hex>) the eval will evaluate; empty\nnames none.",
+			"ResearchCandidateDataIn.hypothesis": "Hypothesis is the hypothesis_id (sha256:<hex>) the eval will test; empty names\nnone. The store refuses an id it does not hold, before any compute is spent\non it.",
+			"ResearchCandidateDataIn.project":    "Project is the project inside the org the candidate is held in.",
+			"ResearchTrainingData.content":       "Content is the bytes of the artifact that Digest addresses; empty when the\nstore does not hold it or it is over the read bound.",
+			"ResearchTrainingData.digest":        "Digest is the ref as the candidate named it, sha256:<hex>.",
+			"ResearchTrainingData.held":          "Held is whether the store holds that artifact in this project.",
+			"ResearchTrainingSet.refs":           "Refs are the training data refs of the candidate, in the order it named them.",
+		},
+	})
 	zip.Describe("hanzo.ai/cloud/apps/research POST /research/evidence/record", zip.Doc{
 		Description: "Is Record across the peer plane: the tenant always comes from\nthe authenticated context. It accepts observations, never probe endpoints.",
 		Fields: map[string]string{
 			"ResearchEvidenceIn.experiments":    "Experiments is the array of research Experiment records, without endpoints.",
 			"ResearchEvidenceIn.project":        "Project is the experiment's project within the caller's org.",
 			"ResearchEvidenceRecorded.recorded": "Recorded is the number of newly appended evidence versions.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/research POST /research/runs/scored", zip.Doc{
+		Description: "Files a finished eval: one run and one receipt per arm, and the\ndecontamination record when the eval had one. It is idempotent on the eval id.",
+		Fields: map[string]string{
+			"ResearchFiler.as":                "As is every identity the caller acts as. Two runs filed under identities that\nshare one are not independent, which is how replication is counted.",
+			"ResearchFiler.by":                "By is the caller's stable subject, the id the run's `by` carries.",
+			"ResearchFiler.person":            "Person is true only for someone signed in as themselves, never a key or an\napplication: only a person's run counts as a replication.",
+			"ResearchScoredArm.attest_digest": "AttestDigest is the SHA-256 (64 lowercase hex) over the arm's verified\nattestation lines, or over the provider responses a provider arm was built\nfrom.",
+			"ResearchScoredArm.baseline":      "Baseline marks the reference arm of a pair.",
+			"ResearchScoredArm.kind":          "Kind is engine for a model on our own engine, or provider for a baseline a\nprovider served.",
+			"ResearchScoredArm.name":          "Name is the arm's label inside the eval: lowercase and short, unique in the\neval. The run's id is the eval id, a dash and this name.",
+			"ResearchScoredArm.served_digest": "ServedDigest is the SHA-256 (64 lowercase hex) over the canonical JSON of\nthe served identity the eval service verified for this arm. The identity\nitself stays with the eval service: a provider's vendor model is not the\nledger's to show a customer.",
+			"ResearchScoredArm.system":        "System is the model the caller asked for, by the name a customer sees.",
+			"ResearchScoredArm.verdicts":      "Verdicts has one entry per item the eval selected, answered or not.",
+			"ResearchScoredArm.version":       "Version is the checkpoint or served model id the arm really ran on, in the\nform a customer may see: an engine's checkpoint digest, a provider arm's\nserved-identity digest.",
+			"ResearchScoredIn.arms":           "Arms are the arms, in order; the first is the reference of the pair. Every\narm answers the same items.",
+			"ResearchScoredIn.benchmark":      "Benchmark is the registry id of the benchmark the items came from, and the\ngate a hypothesis fixes.",
+			"ResearchScoredIn.candidate":      "Candidate is the candidate_id (sha256:<hex>) the eval evaluated, when the\nproject holds one. Empty names none.",
+			"ResearchScoredIn.decontam":       "Decontam is the report the server produced against the candidate's training\ndata, verbatim JSON, or empty when the eval named no candidate. It must name\nthe items digest this eval scored.",
+			"ResearchScoredIn.eval":           "Eval is the eval's id, `ev_` and 32 lowercase hex digits, minted by the eval\nservice. Filing the same eval again appends nothing.",
+			"ResearchScoredIn.filer":          "Filer is who the run is filed for.",
+			"ResearchScoredIn.grader_commit":  "GraderCommit is the commit the grader was built from.",
+			"ResearchScoredIn.grader_id":      "GraderID is the registry id of the grader that decided Correct.",
+			"ResearchScoredIn.grader_sha256":  "GraderSHA256 is the digest of the grader's source, pinned in the registry.",
+			"ResearchScoredIn.hypothesis":     "Hypothesis is the hypothesis_id (sha256:<hex>) the eval tests, when the\nproject holds one. Empty names none.",
+			"ResearchScoredIn.items":          "Items is how many items the eval selected from the registry, which is the\ndenominator of every proportion.",
+			"ResearchScoredIn.items_sha256":   "ItemsSHA256 is the content address of the registry's item list: the dataset\ndigest of every run of this eval.",
+			"ResearchScoredIn.max_tokens":     "MaxTokens is the answer cap the eval sent.",
+			"ResearchScoredIn.project":        "Project is the project inside the org the run is filed under.",
+			"ResearchScoredIn.split":          "Split is the benchmark's split the items came from.",
+			"ResearchScoredIn.started_at":     "StartedAt is when the eval service accepted the request, unix seconds on its\nown clock. It cannot be in the future.",
+			"ResearchScoredIn.temperature":    "Temperature is the sampling temperature the eval sent.",
+			"ResearchScoredOut.decontam":      "Decontam is the content address of the server-made decontamination record,\nempty when none was filed.",
+			"ResearchScoredOut.receipts":      "Receipts are the content addresses (sha256:<hex>) of the run receipts, one\nper run, in the order of Runs.",
+			"ResearchScoredOut.runs":          "Runs are the ids of the run versions the ledger appended, one per arm.",
+			"ResearchVerdict.answered":        "Answered is whether an answer came back that the eval service accepted for\ngrading. An item with no answer is wrong, not dropped.",
+			"ResearchVerdict.attested":        "Attested is whether the served identity of this item was verified against\nthe worker's hash-chained record. An engine arm answers only attested items.",
+			"ResearchVerdict.category":        "Category is the slice of the benchmark the item belongs to: a domain or a\nsubset. Every arm gives an item the same category.",
+			"ResearchVerdict.correct":         "Correct is what the pinned grader decided. It is never true for an item that\nwas not answered.",
+			"ResearchVerdict.item":            "Item is the benchmark's own item id.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/research POST /research/snapshot", zip.Doc{
@@ -1971,7 +2024,7 @@ func init() {
 		Example: json.RawMessage(`{"source_kind":"conformance_failure","error_signature":"hip-1403:posthoc-claim","summary":"Harness attempted confirmatory claim before hypothesis registration","gate_test_ref":"gate://research/posthoc_test"}`),
 	})
 	zip.Describe("hanzo.ai/cloud/apps/research POST /v1/research/runs", zip.Doc{
-		Description: "Records executions: what ran, against which task and split,\nunder which configuration, frozen at which commit, over which dataset bytes,\nwith the numbers it produced and — the field the rest is in service of —\nwhether it reached the end of the questions it set out to answer.\n\nCompletion is DERIVED from `questions`, `answered` and `ended`, never taken\nfrom the body. A record that omits a count leaves completion `unknown` rather\nthan reading as finished, which is the whole difference between this and a\nharness checkpoint published as a result. Consent is forced private: recording\na run grants no training or publication right, which is a separate call.",
+		Description: "Registers an execution before it is measured: what is to run,\nagainst which task and split, under which configuration, frozen at which commit,\nover which dataset bytes.\n\nA run filed here carries no number. `measures`, `questions`, `answered`, `ended`,\n`when`, `by`, cost, duration and evidence are made by the server and refused\nwith 422 when a body sets them: a scored run has one producer, the eval service\n(POST /v1/eval/runs), which files verdicts it graded itself and stamps the times\nfrom its own clock. `when` is the server's clock at this call and `by` is the\nvalidated caller. Completion is derived, so a run filed here reads `unknown`.\nConsent is forced private: recording a run grants no training or publication\nright, which is a separate call.",
 		Fields: map[string]string{
 			"Derivation.at":                    "At is when the server derived it, RFC 3339 UTC.",
 			"Derivation.basis":                 "Basis is one sentence saying what the value rests on, or what is missing.",
@@ -2014,7 +2067,7 @@ func init() {
 			"Run.key":                          "Key is the measurement's identity, DERIVED on read and never taken from\na write: sha256 over what decides the number — benchmark, split, system,\nversion, k, temperature, max_tokens, embedder, reader and the four\ndigests — and over nothing about who ran it, when, at which commit or\nwhat it found. Two runs with one key measured the same thing, so a\nharness asks ?key= before it spends and measures again only when told to.",
 			"Run.max_tokens":                   "MaxTokens is the reader's answer cap. Null means the record does not\nsay.",
 			"Run.mcp_client":                   "MCPClient identifies the MCP client that submitted this run (e.g. \"hanzo-mcp@1.1.43\",\n\"antigravity@1.0\"), confirming native Hanzo MCP execution provenance.",
-			"Run.measures":                     "Measures are the run's numbers, one row per (category, metric), with the\nintervals the harness reported.",
+			"Run.measures":                     "Measures are the run's numbers, one row per (category, metric), with the\ninterval the ledger derived from the verdicts. Only the eval service files\nthem, in the scored-run op on the plane; a write to /v1/research/runs that\nsets one is refused.",
 			"Run.notes":                        "Notes is anything about this execution a reader needs that no field\nabove carries — a fallback that was hit, a category that was skipped.",
 			"Run.project":                      "Project is the sub-scope inside the org this run is filed under. On a\nwrite it is the SERVER's value — the caller's project scope — and a\nproject sent in the body is ignored.",
 			"Run.prompt":                       "Prompt is the prompt FILE the run read, by path. The file is what makes\na prompt reproducible; the digest below is what makes it checkable.",
@@ -2041,7 +2094,7 @@ func init() {
 			"recordBatch.resolved_ids":         "ResolvedIDs maps any requested run id that was deterministically disambiguated\nbecause another agent_model/agent_harness already owned that stable id in this project.",
 			"runBatch.runs":                    "Runs are the executions to record. Each needs an id and a benchmark. A\nsystem is not required: a tree that does not name what was under test\ncannot be made to, and demanding the field is how one gets invented. At\nmost 20000 in one call.",
 		},
-		Example: json.RawMessage(`{"runs":[{"id":"locomo-all-context-k20-enso-flash","benchmark":"locomo","split":"all","system":"enso-flash","questions":282,"answered":282,"ended":"2026-09-10T21:24:01Z"}]}`),
+		Example: json.RawMessage(`{"runs":[{"id":"gpqa-diamond-zen7","benchmark":"gpqa-diamond","split":"all","system":"zen7"}]}`),
 	})
 	zip.Describe("hanzo.ai/cloud/apps/research POST /v1/research/studies", zip.Doc{
 		Description: "Records the questions runs were run to answer, and the\nfindings they reached. A study is what keeps a run from being read as a\nstandalone score.",

@@ -9,7 +9,7 @@ import (
 	"zap-proto.io/zip"
 )
 
-const fixtureGpqaURI = "evidence://fixture/gpqa-decontamination-audit"
+var fixtureGpqaRef = reportRef(decontamination("gpqa-v1", 0))
 
 func setupIntegrityStudy(t *testing.T, app *zip.App, study Study, base Run) {
 	t.Helper()
@@ -99,7 +99,7 @@ func TestPromotionGateEnforcesAllFiveScientificIntegrityRules(t *testing.T) {
 			if qCode, qOut := asWith(t, app, "agent", "POST", "/v1/research/candidates/"+id2+"/qualify", qualifyCandidateIn{
 				EvidenceRefs:               []string{fixturePerQuestionURI},
 				HoldoutInfluencedSelection: true,
-				ProvenanceAuditRef:         fixtureProvenanceURI,
+				ProvenanceAuditRef:         fixtureProvenanceRef,
 				ProductFitness:             &ProductFitness{VerifiedSuccess: 0.8, Robustness: 0.8, Safety: 1},
 			}, inProject); qCode != http.StatusOK {
 				t.Fatalf("qualify leaked: %d %v", qCode, qOut)
@@ -117,7 +117,7 @@ func TestPromotionGateEnforcesAllFiveScientificIntegrityRules(t *testing.T) {
 			// A decontamination record that shows hits is not a clean one, whatever a
 			// run says of itself.
 			r1 := runOf("r3-prov", "art-r3a", 78, 92)
-			r1.ProvenanceAuditRef = fixtureDirtyURI
+			r1.ProvenanceAuditRef = fixtureDirtyRef
 			r1.ProvenanceClean = boolPtr(true)
 			fileRuns(t, app, r1)
 			fileReplications(t, app, r1)
@@ -221,13 +221,13 @@ func TestPromotionGateEnforcesAllFiveScientificIntegrityRules(t *testing.T) {
 				Candidate:          idOf("app", "art-r5-gpqa", "harness.policy"),
 				EvidenceRefs:       []string{fixturePerQuestionURI},
 				Hypothesis:         fixtureHypothesisID("gpqa_diamond", "gpqa-v1"),
-				ProvenanceAuditRef: fixtureGpqaURI,
+				ProvenanceAuditRef: fixtureGpqaRef,
 				Measures: []Measure{
 					{Category: "all", Metric: "latency_ms", Value: 80}, // improved latency
 					{Category: "all", Metric: "accuracy", Value: 0.79}, // regressed -0.05 on protected gpqa_diamond!
 				},
 			}
-			registerFixture(t, app, "gpqa_diamond", "gpqa-v1", fixtureGpqaURI)
+			registerFixture(t, app, "gpqa_diamond", "gpqa-v1")
 			fileRuns(t, app, gpqaBase, gpqaCand)
 			fileReplications(t, app, gpqaCand)
 			gpqaID := propose(t, app, "app", "art-r5-gpqa")
@@ -243,7 +243,7 @@ func TestPromotionGateEnforcesAllFiveScientificIntegrityRules(t *testing.T) {
 			setupIntegrityStudy(t, app, s, base)
 
 			// Exploratory run with zero evidence_refs / no holdout_blind / no replication succeeds 200.
-			expCode, expOut := asWith(t, app, "harness", "POST", "/v1/research/runs", runBatch{
+			expCode, expOut := asWith(t, app, "harness", "POST", serverRuns, runBatch{
 				Runs: []Run{{
 					ID: "exp-probe-1", Benchmark: "scratch-probe", Study: "exploratory-sweep",
 					System: "sys", Completion: "partial",
@@ -322,7 +322,7 @@ func TestFalsificationAndAuditDiscoveryEqualCredit(t *testing.T) {
 				Measures: []Measure{{Category: "audit", Metric: "contamination_rate", Value: 0.04}},
 			},
 		}
-		if code, out := asWith(t, app, "harness", "POST", "/v1/research/runs", runBatch{Runs: append(expRuns, auditRuns...)}, inProject); code != http.StatusOK {
+		if code, out := asWith(t, app, "harness", "POST", serverRuns, runBatch{Runs: append(expRuns, auditRuns...)}, inProject); code != http.StatusOK {
 			t.Fatalf("post runs: %d %v", code, out)
 		}
 

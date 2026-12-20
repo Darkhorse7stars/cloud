@@ -5,6 +5,7 @@ package research
 // have looked at its benchmark and the receipts its lineages cite.
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -16,11 +17,24 @@ import (
 	"zap-proto.io/zip"
 )
 
-// fileReceipt files a run receipt as an artifact, as the harness does, and answers
-// its content address.
+// fileReceipt files a run receipt and answers its content address. A receipt of
+// this ledger's schema is made by the server, as the scored-run op makes it; the
+// artifact door refuses one. Anything else a harness writes goes through the door.
 func fileReceipt(t *testing.T, app *zip.App, run, schema string) string {
 	t.Helper()
 	raw, _ := json.Marshal(map[string]any{"schema": schema, "run_id": run, "role": "report"})
+	if strings.HasPrefix(schema, "hanzo-run-receipt/") {
+		st, err := storeFor(mountedStores, "acme")
+		if err != nil {
+			t.Fatalf("store: %v", err)
+		}
+		hash, err := mountedOps.fileMadeByEval(context.Background(), st, proj, harnessSubject,
+			ResearchArtifact{Kind: "result", ArtifactID: "receipt-" + run, MediaType: "application/json"}, raw, nil)
+		if err != nil {
+			t.Fatalf("receipt %s: %v", run, err)
+		}
+		return hash
+	}
 	code, out := asWith(t, app, "harness", "POST", "/v1/research/artifacts", ResearchArtifact{
 		Kind: "result", ArtifactID: "receipt-" + run, MediaType: "application/json", Content: base64.StdEncoding.EncodeToString(raw),
 	}, inProject)

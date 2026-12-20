@@ -12,7 +12,7 @@ func TestRunRejectsConflatedBenchmarkAndStudy(t *testing.T) {
 		quietDelivery(t)
 		app := mountThread(t)
 
-		code, out := asWith(t, app, "harness", "POST", "/v1/research/runs", runBatch{
+		code, out := asWith(t, app, "harness", "POST", serverRuns, runBatch{
 			Runs: []Run{{
 				ID:        "bad-conflated-run",
 				Benchmark: "study-alpha",
@@ -25,7 +25,7 @@ func TestRunRejectsConflatedBenchmarkAndStudy(t *testing.T) {
 		}
 
 		// Distinct identities are accepted.
-		code, out = asWith(t, app, "harness", "POST", "/v1/research/runs", runBatch{
+		code, out = asWith(t, app, "harness", "POST", serverRuns, runBatch{
 			Runs: []Run{{
 				ID:        "good-distinct-run",
 				Benchmark: "gpqa-diamond",
@@ -97,7 +97,7 @@ func TestPromotionGateReconcilesExpectedRuns(t *testing.T) {
 		// Now file exp-run-2 properly tagged and improved as an independent replicator.
 		exp2 := runOf("exp-run-2", "a-exp", 76, 94)
 		exp2.ReplicatedFrom = "exp-run-1"
-		if code, out := asWith(t, app, "replicator", "POST", "/v1/research/runs", runBatch{Runs: prepared(t, app, []Run{exp2})}, inProject); code != http.StatusOK {
+		if code, out := asWith(t, app, "replicator", "POST", serverRuns, runBatch{Runs: prepared(t, app, []Run{exp2})}, inProject); code != http.StatusOK {
 			t.Fatalf("replicator exp-run-2: %d %v", code, out)
 		}
 

@@ -125,11 +125,11 @@ func TestHoldoutBlindIsDerivedFromTheRegistration(t *testing.T) {
 		}{
 			{"names no hypothesis", "names no pre-registered hypothesis", func(_ *testing.T, _ *zip.App, r *Run) { r.Hypothesis = "" }},
 			{"another gate", "fixes gate", func(t *testing.T, app *zip.App, r *Run) {
-				registerFixture(t, app, "other-gate@1", fixtureDataset, "evidence://fixture/other-gate")
+				registerFixture(t, app, "other-gate@1", fixtureDataset)
 				r.Hypothesis = fixtureHypothesisID("other-gate@1", fixtureDataset)
 			}},
 			{"another dataset", "not among the hypothesis' dataset_refs", func(t *testing.T, app *zip.App, r *Run) {
-				registerFixture(t, app, fixtureGate, "other-data", "evidence://fixture/other-data")
+				registerFixture(t, app, fixtureGate, "other-data")
 				r.Hypothesis = fixtureHypothesisID(fixtureGate, "other-data")
 			}},
 			{"no dataset digest", "no dataset digest", func(_ *testing.T, _ *zip.App, r *Run) { r.DatasetDigest = "" }},
@@ -159,7 +159,7 @@ func TestHoldoutBlindIsDerivedFromTheRegistration(t *testing.T) {
 			r := runOf("late", "art-late", 78, 92)
 			r.Hypothesis = ""
 			fileRuns(t, app, r)
-			registerFixture(t, app, fixtureGate, fixtureDataset, fixtureProvenanceURI)
+			registerFixture(t, app, fixtureGate, fixtureDataset)
 			r.Hypothesis = fixtureHypothesisID(fixtureGate, fixtureDataset)
 			fileRuns(t, app, r)
 			derivedFalse(t, runRow(t, app, "late"), "holdout_blind", "after the run was first filed")
@@ -191,10 +191,7 @@ func TestProvenanceCleanIsDerivedFromTheRecordsCounts(t *testing.T) {
 			{"nothing compared", "compares no documents", variant(func(m map[string]any) { m["dev_count"] = 0 })},
 			{"not a report", "does not name the dataset digest", map[string]any{"clean": true}},
 		} {
-			uri := "evidence://fixture/" + strings.ReplaceAll(tc.name, " ", "-")
-			if code, out := asWith(t, app, "harness", "POST", "/v1/research/evidence", map[string]any{"uri": uri, "kind": "document", "content": tc.record}, inProject); code != http.StatusOK {
-				t.Fatalf("%s: %d %v", tc.name, code, out)
-			}
+			uri := serverReport(t, tc.record)
 			r := runOf("run-"+strings.ReplaceAll(tc.name, " ", "-"), "art-prov", 78, 92)
 			r.ProvenanceAuditRef = uri
 			fileRuns(t, app, r)
@@ -231,7 +228,7 @@ func TestReplicationNeedsFilersWhoShareNothing(t *testing.T) {
 
 		// The same design filed by an independent key replicates.
 		three := runOf("rep-3", "art-rep", 78, 92)
-		if code, out := asWith(t, app, "replicator", "POST", "/v1/research/runs", runBatch{Runs: prepared(t, app, []Run{three})}, inProject); code != http.StatusOK {
+		if code, out := asWith(t, app, "replicator", "POST", serverRuns, runBatch{Runs: prepared(t, app, []Run{three})}, inProject); code != http.StatusOK {
 			t.Fatalf("replicator: %d %v", code, out)
 		}
 		d := derivedTrue(t, candidate(t, app, id), "was_replicated", "independent_filers")
@@ -251,17 +248,17 @@ func TestARunNamesWhatTheProjectHolds(t *testing.T) {
 
 		ghost := runOf("ghost", "art-ghost", 78, 92)
 		ghost.Candidate = "sha256:" + strings.Repeat("a", 64)
-		if code, out := asWith(t, app, "harness", "POST", "/v1/research/runs", runBatch{Runs: []Run{ghost}}, inProject); code != http.StatusUnprocessableEntity || !strings.Contains(out["detail"].(string), "which this project does not hold") {
+		if code, out := asWith(t, app, "harness", "POST", serverRuns, runBatch{Runs: []Run{ghost}}, inProject); code != http.StatusUnprocessableEntity || !strings.Contains(out["detail"].(string), "which this project does not hold") {
 			t.Errorf("a run naming a candidate nobody filed: %d %v, want 422", code, out)
 		}
 		lost := runOf("lost", "art-lost", 78, 92)
 		lost.Candidate, lost.Hypothesis = "", "sha256:"+strings.Repeat("b", 64)
-		if code, out := asWith(t, app, "harness", "POST", "/v1/research/runs", runBatch{Runs: []Run{lost}}, inProject); code != http.StatusUnprocessableEntity || !strings.Contains(out["detail"].(string), "which this project does not hold") {
+		if code, out := asWith(t, app, "harness", "POST", serverRuns, runBatch{Runs: []Run{lost}}, inProject); code != http.StatusUnprocessableEntity || !strings.Contains(out["detail"].(string), "which this project does not hold") {
 			t.Errorf("a run naming a hypothesis nobody registered: %d %v, want 422", code, out)
 		}
 		malformed := runOf("malformed", "art-malformed", 78, 92)
 		malformed.Hypothesis = "not-a-digest"
-		if code, out := asWith(t, app, "harness", "POST", "/v1/research/runs", runBatch{Runs: []Run{malformed}}, inProject); code != http.StatusUnprocessableEntity {
+		if code, out := asWith(t, app, "harness", "POST", serverRuns, runBatch{Runs: []Run{malformed}}, inProject); code != http.StatusUnprocessableEntity {
 			t.Errorf("a run naming a hypothesis that is no digest: %d %v, want 422", code, out)
 		}
 		if code, out := asWith(t, app, "key", "GET", "/v1/research/runs?id=ghost,lost,malformed", nil, inProject); code != http.StatusOK || out["total"].(float64) != 0 {
@@ -335,13 +332,13 @@ func TestAnEarlierLookDefeatsHoldoutBlind(t *testing.T) {
 				first := runOf("looked-at", "art-look", 78, 92)
 				first.Hypothesis, first.Candidate = "", ""
 				tc.look(&first)
-				if code, out := asWith(t, app, "harness", "POST", "/v1/research/runs", runBatch{Runs: []Run{first}}, tc.where); code != http.StatusOK {
+				if code, out := asWith(t, app, "harness", "POST", serverRuns, runBatch{Runs: []Run{first}}, tc.where); code != http.StatusOK {
 					t.Fatalf("first look: %d %v", code, out)
 				}
 				if tc.after != nil {
 					tc.after(t, app, first)
 				}
-				registerFixture(t, app, fixtureGate, fixtureDataset, fixtureProvenanceURI)
+				registerFixture(t, app, fixtureGate, fixtureDataset)
 				fileRuns(t, app, base)
 				second := runOf("filed-after", "art-after", 78, 92)
 				fileRuns(t, app, second)
@@ -366,10 +363,7 @@ func TestProvenanceNeedsTheCandidatesTrainingData(t *testing.T) {
 		studyAndRuns(t, app)
 		file := func(art string, training []string, record map[string]any) map[string]any {
 			t.Helper()
-			uri := "evidence://fixture/training-" + art
-			if code, out := asWith(t, app, "harness", "POST", "/v1/research/evidence", map[string]any{"uri": uri, "kind": "document", "content": record}, inProject); code != http.StatusOK {
-				t.Fatalf("record %s: %d %v", art, code, out)
-			}
+			uri := serverReport(t, record)
 			if code, out := asWith(t, app, "app", "POST", "/v1/research/candidates", EvolutionCandidate{
 				ParentIDs: []string{"root"}, MutationSurface: "harness.policy", ArtifactDigest: artifact(art), DiffRef: artifact("diff " + art), GateRef: "held-out@1",
 				ProductFitness: &ProductFitness{VerifiedSuccess: 0.8, Robustness: 0.8, Safety: 1}, TrainingDataRefs: training,
@@ -416,11 +410,23 @@ func TestAProvenanceRecordIsReadInItsOwnProject(t *testing.T) {
 		app := mountThread(t)
 		studyAndRuns(t, app)
 
-		const uri = "evidence://fixture/another-projects-record"
-		if code, out := asWith(t, app, "harness", "POST", "/v1/research/evidence", map[string]any{"uri": uri, "kind": "document", "content": decontamination(fixtureDataset, 0)},
-			func(r *http.Request) { r.Header.Set("X-Project-Id", "elsewhere") }); code != http.StatusOK {
-			t.Fatalf("evidence in another project: %d %v", code, out)
+		// An artifact is named by its bytes and belongs to the project that stored
+		// them first, so another project's record has bytes of its own.
+		report := decontamination(fixtureDataset, 0)
+		report["note"] = "another project's record"
+		raw, err := json.Marshal(report)
+		if err != nil {
+			t.Fatal(err)
 		}
+		st, err := storeFor(mountedStores, "acme")
+		if err != nil {
+			t.Fatal(err)
+		}
+		hash, err := mountedOps.fileMadeByEval(context.Background(), st, "elsewhere", harnessSubject, ResearchArtifact{Kind: "result", MediaType: "application/json"}, raw, nil)
+		if err != nil {
+			t.Fatalf("a record in another project: %v", err)
+		}
+		uri := "sha256:" + hash
 		r := runOf("run-borrowed", "art-borrowed", 78, 92)
 		r.ProvenanceAuditRef = uri
 		fileRuns(t, app, r)
@@ -440,7 +446,7 @@ func TestAnArtifactWithNoFilerOrInAnotherProjectShowsNothing(t *testing.T) {
 	}
 	// put stores a clean decontamination report as an artifact of project, filed by
 	// filer, and answers the digest that names it; note makes its bytes its own.
-	put := func(project, filer, note string) string {
+	put := func(project, filer, producer, note string) string {
 		t.Helper()
 		report := decontamination(fixtureDataset, 0)
 		report["note"] = note
@@ -450,22 +456,24 @@ func TestAnArtifactWithNoFilerOrInAnotherProjectShowsNothing(t *testing.T) {
 		}
 		sum := sha256.Sum256(raw)
 		h := hex.EncodeToString(sum[:])
-		if _, _, err := st.putArtifact(ctx, project, filer, ResearchArtifact{SHA256: h, Ref: "sha256:" + h, Kind: "result"}, raw); err != nil {
+		if _, _, err := st.putArtifactMadeBy(ctx, project, filer, producer, ResearchArtifact{SHA256: h, Ref: "sha256:" + h, Kind: "result"}, raw); err != nil {
 			t.Fatalf("putArtifact %s: %v", note, err)
 		}
 		return "sha256:" + h
 	}
 	cand := candidateRecord{TrainingDataRefs: []string{fixtureTraining}}
 	for _, tc := range []struct {
-		name, project, filer, why string
+		name, project, filer, producer, why string
 	}{
-		{"filed by a caller", proj, "acme/harness", ""},
-		{"filed by none", proj, "", "no recorded filer"},
-		{"filed in another project", "elsewhere", "acme/harness", "not in this project's store"},
-		{"filed in no project", "", "acme/harness", "not in this project's store"},
+		{"made by the eval service", proj, "acme/harness", producerEval, ""},
+		{"made by the eval service for no filer", proj, "", producerEval, "no recorded filer"},
+		{"filed by a caller", proj, "acme/harness", "", "filed by a caller"},
+		{"filed by a caller with no recorded filer", proj, "", "", "filed by a caller"},
+		{"made in another project", "elsewhere", "acme/harness", producerEval, "not in this project's store"},
+		{"made in no project", "", "acme/harness", producerEval, "not in this project's store"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			run := Run{DatasetDigest: fixtureDataset, ProvenanceAuditRef: put(tc.project, tc.filer, tc.name)}
+			run := Run{DatasetDigest: fixtureDataset, ProvenanceAuditRef: put(tc.project, tc.filer, tc.producer, tc.name)}
 			x, err := newReads(ctx, st.db, proj)
 			if err != nil {
 				t.Fatalf("newReads: %v", err)
@@ -504,7 +512,7 @@ func TestOnlyPeopleReplicate(t *testing.T) {
 				two := runOf("people-2", "art-people", 78, 92)
 				one.Candidate, two.Candidate = id, id
 				for who, r := range map[string]Run{tc.first: one, tc.other: two} {
-					if code, out := asWith(t, app, who, "POST", "/v1/research/runs", runBatch{Runs: prepared(t, app, []Run{r})}, inProject); code != http.StatusOK {
+					if code, out := asWith(t, app, who, "POST", serverRuns, runBatch{Runs: prepared(t, app, []Run{r})}, inProject); code != http.StatusOK {
 						t.Fatalf("%s files %s: %d %v", who, r.ID, code, out)
 					}
 				}

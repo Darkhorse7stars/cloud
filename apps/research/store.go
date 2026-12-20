@@ -186,7 +186,14 @@ type artRecord struct {
 	// FiledBy is the validated caller who first stored these bytes. A record with
 	// none was stored before callers were recorded, or by none the store validated.
 	FiledBy string `json:"filed_by,omitempty"`
+	// Producer names the server component that made these bytes: "eval" for a
+	// receipt or decontamination record the eval service produced. A caller's
+	// write never sets it, so a record that carries it is not a filer's claim.
+	Producer string `json:"producer,omitempty"`
 }
+
+// errArtifactProducer is a write of bytes some other producer stored first.
+var errArtifactProducer = errors.New("artifact bytes are already stored by another producer")
 
 // artBlob is one artifact's stored bytes, hash-addressed by the same sha256 as its
 // artRecord (under a distinct id keyspace). []byte serializes as base64 in the JSON.
@@ -1102,6 +1109,13 @@ func (a ambiguous) Error() string {
 // private (a grant is separate). Returns 1 when a new artifact was recorded, 0 on a
 // dup (same bytes → same hash → a no-op).
 func (s *store) putArtifact(ctx context.Context, project, filedBy string, a ResearchArtifact, content []byte) (int, artRecord, error) {
+	return s.putArtifactMadeBy(ctx, project, filedBy, "", a, content)
+}
+
+// putArtifactMadeBy is putArtifact for bytes a server component made itself. A
+// record already stored under the same bytes with another producer is a conflict,
+// never an upgrade: whoever stored the bytes first is who made them.
+func (s *store) putArtifactMadeBy(ctx context.Context, project, filedBy, producer string, a ResearchArtifact, content []byte) (int, artRecord, error) {
 	created := 0
 	now := time.Now().Unix()
 	var stored artRecord
@@ -1135,6 +1149,7 @@ func (s *store) putArtifact(ctx context.Context, project, filedBy string, a Rese
 			ReceivedAt:       now,
 			TS:               ts,
 			FiledBy:          strings.TrimSpace(filedBy),
+			Producer:         producer,
 		}
 		key := tx.NewKey(kindArt, artKeyID(a.SHA256), 0, nil)
 		madeMeta, e := tx.CreateIfAbsent(ctx, key, &rec)
@@ -1151,6 +1166,9 @@ func (s *store) putArtifact(ctx context.Context, project, filedBy string, a Rese
 		}
 		var existing artRecord
 		if e := tx.Get(ctx, key, &existing); e == nil {
+			if existing.Producer != producer {
+				return errArtifactProducer
+			}
 			stored = existing
 		} else {
 			stored = rec
