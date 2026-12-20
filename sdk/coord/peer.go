@@ -1,7 +1,7 @@
 package coord
 
 import (
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -10,15 +10,18 @@ import (
 	"math/big"
 	"sync"
 	"time"
+
+	zaptransport "zap-proto.io/go/transport"
 )
 
-// Pods reach each other over mutual TLS under a certificate authority every pod
-// derives from the deployment's master key. A request one pod forwards to another
-// carries its caller's credentials, so both ends prove themselves: the caller
-// refuses a listener the authority did not certify, and the listener refuses a
-// caller it did not. Nothing is issued or distributed: whoever holds the master
-// holds the authority, which is exactly the set of processes that can already open
-// the deployment's data.
+// Pods reach each other over Pure-PQ mutual TLS 1.3 (FIPS 203 ML-KEM-1024 +
+// FIPS 204 ML-DSA-65) under a certificate authority every pod derives from the
+// deployment's master key. A request one pod forwards to another carries its
+// caller's credentials, so both ends prove themselves: the caller refuses a
+// listener the authority did not certify, and the listener refuses a caller it
+// did not. Nothing is issued or distributed: whoever holds the master holds the
+// authority, which is exactly the set of processes that can already open the
+// deployment's data.
 
 // peerName is the name every peer certificate is issued for and every caller
 // verifies; the authority, not the address, is what is being checked.
@@ -27,7 +30,7 @@ const peerName = "peer.cloud.hanzo.internal"
 type peerTLS struct {
 	self  string
 	ca    *x509.Certificate
-	caKey ed25519.PrivateKey
+	caKey *mldsa.PrivateKey
 	pool  *x509.CertPool
 
 	mu   sync.Mutex
@@ -38,7 +41,10 @@ func newPeerTLS(secret []byte, self string) (*peerTLS, error) {
 	if len(secret) == 0 {
 		return nil, errors.New("coord: no master key to derive the peer authority from")
 	}
-	key := ed25519.NewKeyFromSeed(derive(secret, "hanzo cloud peer authority v1"))
+	key, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), derive(secret, "hanzo cloud peer authority pq v1"))
+	if err != nil {
+		return nil, err
+	}
 	tmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
 		Subject:               pkix.Name{CommonName: "hanzo cloud peers"},
@@ -61,15 +67,15 @@ func newPeerTLS(secret []byte, self string) (*peerTLS, error) {
 	return &peerTLS{self: self, ca: ca, caKey: key, pool: pool}, nil
 }
 
-// cert is this process's certificate: a fresh key the authority certified, renewed
-// a day before it would expire.
+// cert is this process's ML-DSA-65 certificate: a fresh key the authority
+// certified, renewed a day before it would expire.
 func (p *peerTLS) cert() (*tls.Certificate, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.leaf != nil && time.Until(p.leaf.Leaf.NotAfter) > 24*time.Hour {
 		return p.leaf, nil
 	}
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +93,7 @@ func (p *peerTLS) cert() (*tls.Certificate, error) {
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, p.ca, pub, p.caKey)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, p.ca, priv.Public(), p.caKey)
 	if err != nil {
 		return nil, err
 	}
@@ -113,32 +119,38 @@ func (c *Coord) peers() (*peerTLS, error) {
 	return p, nil
 }
 
-// ServerTLS is what the pod's root serves its peers with: a certificate from the
-// deployment's authority, and one required of every caller.
+// ServerTLS is what the pod's root serves its peers with: a Pure-PQ ML-DSA-65
+// certificate from the deployment's authority over ML-KEM-1024 TLS 1.3,
+// requiring a verified Pure-PQ ML-DSA-65 certificate of every caller.
 func (c *Coord) ServerTLS() (*tls.Config, error) {
 	p, err := c.peers()
 	if err != nil {
 		return nil, err
 	}
-	return &tls.Config{
-		MinVersion:     tls.VersionTLS13,
-		ClientAuth:     tls.RequireAndVerifyClientCert,
-		ClientCAs:      p.pool,
-		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return p.cert() },
-	}, nil
+	return zaptransport.PurePQTLSConfig(&tls.Config{
+		MinVersion:             tls.VersionTLS13,
+		MaxVersion:             tls.VersionTLS13,
+		SessionTicketsDisabled: true,
+		ClientAuth:             tls.RequireAndVerifyClientCert,
+		ClientCAs:              p.pool,
+		GetCertificate:         func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return p.cert() },
+	}), nil
 }
 
-// ClientTLS is what a process dials a peer with: it presents a certificate from the
-// deployment's authority, and accepts only a listener holding one.
+// ClientTLS is what a process dials a peer with: it presents a Pure-PQ ML-DSA-65
+// certificate from the deployment's authority over ML-KEM-1024 TLS 1.3, and
+// accepts only a listener holding one.
 func (c *Coord) ClientTLS() (*tls.Config, error) {
 	p, err := c.peers()
 	if err != nil {
 		return nil, err
 	}
-	return &tls.Config{
-		MinVersion:           tls.VersionTLS13,
-		RootCAs:              p.pool,
-		ServerName:           peerName,
-		GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return p.cert() },
-	}, nil
+	return zaptransport.PurePQTLSConfig(&tls.Config{
+		MinVersion:             tls.VersionTLS13,
+		MaxVersion:             tls.VersionTLS13,
+		SessionTicketsDisabled: true,
+		RootCAs:                p.pool,
+		ServerName:             peerName,
+		GetClientCertificate:   func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return p.cert() },
+	}), nil
 }

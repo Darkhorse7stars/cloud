@@ -534,10 +534,12 @@ func VerifyPeerCert(rawCerts [][]byte, expectedPeer PeerID) (PeerID, ed25519.Pub
 // every connecting peer via its Ed25519 certificate.
 func ServerTLSConfig(cert tls.Certificate) *tls.Config {
 	return &tls.Config{
-		Certificates: []tls.Certificate{cert},
-		MinVersion:   tls.VersionTLS13,
-		ClientAuth:   tls.RequireAnyClientCert,
-		NextProtos:   []string{ProtocolVersion},
+		Certificates:     []tls.Certificate{cert},
+		MinVersion:       tls.VersionTLS13,
+		MaxVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.MLKEM1024},
+		ClientAuth:       tls.RequireAnyClientCert,
+		NextProtos:       []string{ProtocolVersion},
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 			_, _, err := VerifyPeerCert(rawCerts, "")
 			return err
@@ -551,6 +553,8 @@ func ClientTLSConfig(cert tls.Certificate, expectedPeer PeerID) *tls.Config {
 	return &tls.Config{
 		Certificates:       []tls.Certificate{cert},
 		MinVersion:         tls.VersionTLS13,
+		MaxVersion:         tls.VersionTLS13,
+		CurvePreferences:   []tls.CurveID{tls.MLKEM1024},
 		InsecureSkipVerify: true, // Verified via VerifyPeerCertificate self-certifying Ed25519 check.
 		NextProtos:         []string{ProtocolVersion},
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {

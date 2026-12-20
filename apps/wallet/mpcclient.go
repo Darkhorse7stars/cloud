@@ -56,6 +56,7 @@ import (
 	cloudzt "hanzo.ai/cloud/sdk/zt"
 	"lux.network/zap"
 	"lux.network/zap/handshake"
+	zaptransport "zap-proto.io/go/transport"
 )
 
 const (
@@ -648,9 +649,9 @@ func (m *mpcClient) callZAP(ctx context.Context, endpoint string, opcode uint16,
 				return fmt.Errorf("mpc zap+pq tls handshake %s: %w", addr, err)
 			}
 			st := tlsConn.ConnectionState()
-			if st.Version != tls.VersionTLS13 || (st.CurveID != tls.MLKEM1024 && st.CurveID != tls.X25519MLKEM768) {
+			if err := zaptransport.VerifyPurePQTLSState(&st); err != nil {
 				_ = tlsConn.Close()
-				return fmt.Errorf("mpc zap+pq tls %s: non-PQ session version=0x%04x curve=%v", addr, st.Version, st.CurveID)
+				return fmt.Errorf("mpc zap+pq tls %s: %w", addr, err)
 			}
 			conn = tlsConn
 		} else {
@@ -733,7 +734,7 @@ func (m *mpcClient) callZAP(ctx context.Context, endpoint string, opcode uint16,
 
 func (m *mpcClient) resolvePQTLS(dialHost string) (*tls.Config, error) {
 	if m.pqTLS != nil {
-		cfg := m.pqTLS.Clone()
+		cfg := zaptransport.PurePQTLSConfig(m.pqTLS)
 		if cfg.ServerName == "" && dialHost != "" {
 			cfg.ServerName = dialHost
 		}
@@ -793,24 +794,14 @@ func loadMPCZAPClientTLS(dialHost string) (*tls.Config, error) {
 		serverName = resolveMPCZAPServerName(dialHost, cert)
 	}
 
-	return &tls.Config{
+	return zaptransport.PurePQTLSConfig(&tls.Config{
 		Certificates:           []tls.Certificate{cert},
 		RootCAs:                caPool,
 		ServerName:             serverName,
 		MinVersion:             tls.VersionTLS13,
 		MaxVersion:             tls.VersionTLS13,
 		SessionTicketsDisabled: true,
-		CurvePreferences:       []tls.CurveID{tls.MLKEM1024, tls.X25519MLKEM768},
-		VerifyConnection: func(cs tls.ConnectionState) error {
-			if cs.Version != tls.VersionTLS13 {
-				return fmt.Errorf("mpc pq-mtls: negotiated TLS version 0x%04x, want TLS 1.3", cs.Version)
-			}
-			if cs.CurveID != tls.MLKEM1024 && cs.CurveID != tls.X25519MLKEM768 {
-				return fmt.Errorf("mpc pq-mtls: negotiated non-PQ curve %v, want MLKEM1024 or X25519MLKEM768", cs.CurveID)
-			}
-			return nil
-		},
-	}, nil
+	}), nil
 }
 
 // resolveMPCZAPServerName delegates to the shared sdk/zt MeshServerName helper.

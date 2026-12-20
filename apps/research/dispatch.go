@@ -25,7 +25,6 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"hanzo.ai/cloud/sdk"
@@ -257,8 +256,7 @@ func (s *localDispatchScheduler) Cancel(_ context.Context, _ string, job *dispat
 	s.mu.Unlock()
 
 	if pgid > 0 {
-		_ = syscall.Kill(-pgid, syscall.SIGTERM)
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		killProcessGroup(pgid)
 	}
 	for _, fn := range hooks {
 		fn()
