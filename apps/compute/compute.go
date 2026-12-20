@@ -133,8 +133,16 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		zip.WithOperationID("getFleetJob"), zip.WithTags("fleet"))
 	g.Post("/fleet/jobs/:id/cancel", o.cancelFleetJob,
 		zip.WithOperationID("cancelFleetJob"), zip.WithTags("fleet"))
-	// Atomic multi-node exclusive fleet machine reservations (flat canonical alias:
-	// /v1/fleet/reservations). Enforced by submitFleetJob above.
+	// Atomic multi-node exclusive fleet machine reservations. Exposed flat at
+	// /v1/compute/reservations and at /v1/compute/fleet/reservations (aliased at
+	// /v1/fleet/reservations). Enforced by /v1/flow/jobs, submitFleetJob, and worker claims.
+	g.Get("/reservations", o.listFleetReservations,
+		zip.WithOperationID("listComputeReservations"), zip.WithTags("compute"))
+	g.Post("/reservations", o.createFleetReservation,
+		zip.WithStatus(http.StatusCreated),
+		zip.WithOperationID("createComputeReservation"), zip.WithTags("compute"))
+	g.Delete("/reservations/:id", o.deleteFleetReservation,
+		zip.WithOperationID("deleteComputeReservation"), zip.WithTags("compute"))
 	g.Get("/fleet/reservations", o.listFleetReservations,
 		zip.WithOperationID("listFleetReservations"), zip.WithTags("fleet"))
 	g.Post("/fleet/reservations", o.createFleetReservation,

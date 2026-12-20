@@ -91,6 +91,19 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	g.Post("/runs", o.run)
 	g.Get("/runs", o.runs)
 
+	// Flat, typed, algebraic work queue — the ONE way to submit, list, inspect,
+	// and cancel async device/fleet jobs (reachable at /v1/flow/jobs and /v1/flows/jobs).
+	// Registered ahead of /:flow so static "jobs" is never captured as a flow id.
+	g.Get("/jobs", o.listFlowJobs,
+		zip.WithOperationID("listFlowJobs"), zip.WithTags("flow"))
+	g.Post("/jobs", o.enqueueFlowJob,
+		zip.WithStatus(http.StatusCreated),
+		zip.WithOperationID("enqueueFlowJob"), zip.WithTags("flow"))
+	g.Get("/jobs/:id", o.getFlowJob,
+		zip.WithOperationID("getFlowJob"), zip.WithTags("flow"))
+	g.Post("/jobs/:id/cancel", o.cancelFlowJob,
+		zip.WithOperationID("cancelFlowJob"), zip.WithTags("flow"))
+
 	g.Get("", o.flows)
 	g.Post("", o.flowCreate)
 	g.Get("/:flow", o.flow)

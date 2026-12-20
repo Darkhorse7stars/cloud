@@ -225,6 +225,9 @@ func computeAliases() map[string]string {
 		}
 		for _, p := range a.Prefixes {
 			spelt := respell(p, a.Name, other)
+			if spelt == p {
+				spelt = respell(p, other, a.Name)
+			}
 			if spelt == p || canonical[spelt] {
 				continue
 			}

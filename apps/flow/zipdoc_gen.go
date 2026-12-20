@@ -53,6 +53,47 @@ func init() {
 			"flowWorkflow.updated_at":  "UpdatedAt is when the flow last changed; an approval is bound to the\nversion it was granted on, so a change invalidates it.",
 		},
 	})
+	zip.Describe("hanzo.ai/cloud/apps/flow GET /v1/flows/jobs", zip.Doc{
+		Description: "Lists queued, running, stalled, and recent terminal jobs in the\ncaller's org, ordered most recent first. Supports optional filtering by closed\n`status`, `target` device id (or \"any\"), `type`, and `limit`.",
+		Fields: map[string]string{
+			"flowJob.attempt":       "Attempt is the 1-based execution attempt count.",
+			"flowJob.completed_at":  "CompletedAt is the RFC3339 UTC timestamp when the job reached a terminal state.",
+			"flowJob.created_at":    "CreatedAt is the RFC3339 UTC timestamp when the job was enqueued.",
+			"flowJob.failure_cause": "FailureCause holds the error message when Status is failed.",
+			"flowJob.id":            "ID is the unique job identifier within the caller's org.",
+			"flowJob.priority":      "Priority is the explicit priority tier (1..4) when scheduled on a priority lane, or omitted for the default lane.",
+			"flowJob.result":        "Result holds the handler's JSON output once completed (omitted for sealed eval.* jobs).",
+			"flowJob.run_id":        "RunID identifies this durable execution of the job.",
+			"flowJob.status":        "Status is the closed lifecycle state: queued, running, stalled, completed, failed, or canceled.",
+			"flowJob.target":        "Target is the pinned linked device id (dev_...) when targeted, or omitted when eligible for any org device.",
+			"flowJob.type":          "Type is the worker handler executed for this job.",
+			"flowJob.worker":        "Worker is the identity of the worker that claimed or executed the job, once claimed.",
+			"flowJobList.jobs":      "Jobs lists matching jobs in the caller's org, most recent first.",
+			"flowJobList.total":     "Total is the number of jobs returned in Jobs.",
+			"flowJobListIn.limit":   "Limit caps how many jobs to return (default 100, max 500).",
+			"flowJobListIn.status":  "Status narrows results to one lifecycle state: queued, running, stalled, completed, failed, or canceled.",
+			"flowJobListIn.target":  "Target narrows results to jobs targeted at or claimed by one device id (dev_...), or \"any\" for untargeted shared-lane jobs.",
+			"flowJobListIn.type":    "Type narrows results to one handler type (e.g. \"hanzod.run\", \"research.bench\").",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/flow GET /v1/flows/jobs/:id", zip.Doc{
+		Description: "Inspects one job in the caller's org by id, including its closed\nlifecycle status, target device, claiming worker, failure cause, and completed\nJSON result (redacted for sealed eval.* jobs).",
+		Fields: map[string]string{
+			"flowJob.attempt":       "Attempt is the 1-based execution attempt count.",
+			"flowJob.completed_at":  "CompletedAt is the RFC3339 UTC timestamp when the job reached a terminal state.",
+			"flowJob.created_at":    "CreatedAt is the RFC3339 UTC timestamp when the job was enqueued.",
+			"flowJob.failure_cause": "FailureCause holds the error message when Status is failed.",
+			"flowJob.id":            "ID is the unique job identifier within the caller's org.",
+			"flowJob.priority":      "Priority is the explicit priority tier (1..4) when scheduled on a priority lane, or omitted for the default lane.",
+			"flowJob.result":        "Result holds the handler's JSON output once completed (omitted for sealed eval.* jobs).",
+			"flowJob.run_id":        "RunID identifies this durable execution of the job.",
+			"flowJob.status":        "Status is the closed lifecycle state: queued, running, stalled, completed, failed, or canceled.",
+			"flowJob.target":        "Target is the pinned linked device id (dev_...) when targeted, or omitted when eligible for any org device.",
+			"flowJob.type":          "Type is the worker handler executed for this job.",
+			"flowJob.worker":        "Worker is the identity of the worker that claimed or executed the job, once claimed.",
+			"flowJobRef.id":         "ID is the job identifier, bound from the URL path.",
+		},
+	})
 	zip.Describe("hanzo.ai/cloud/apps/flow GET /v1/flows/runs", zip.Doc{
 		Description: "Reads one flow's recorded runs: the durable stage, scheduled, and\nidempotent runs from the org's store, then the recent traces held in memory.\nOwnership is verified first — run records never cross the org boundary.",
 		Fields: map[string]string{
@@ -165,6 +206,44 @@ func init() {
 			"flowTriggerRun.tweaks":               "Tweaks override node fields for this run only, verbatim.",
 		},
 		Example: json.RawMessage(`{"input":"summarize today's tickets"}`),
+	})
+	zip.Describe("hanzo.ai/cloud/apps/flow POST /v1/flows/jobs", zip.Doc{
+		Description: "Submits a durable async job onto the caller org's work queue —\ntargeting a specific linked device (`target: \"dev_...\"` from `GET /v1/devices`)\nor any eligible device in the org when `target` is omitted. Idempotent on `id`:\nre-submitting an existing id returns that job unchanged without duplicating work.",
+		Fields: map[string]string{
+			"flowJob.attempt":                  "Attempt is the 1-based execution attempt count.",
+			"flowJob.completed_at":             "CompletedAt is the RFC3339 UTC timestamp when the job reached a terminal state.",
+			"flowJob.created_at":               "CreatedAt is the RFC3339 UTC timestamp when the job was enqueued.",
+			"flowJob.failure_cause":            "FailureCause holds the error message when Status is failed.",
+			"flowJob.id":                       "ID is the unique job identifier within the caller's org.",
+			"flowJob.priority":                 "Priority is the explicit priority tier (1..4) when scheduled on a priority lane, or omitted for the default lane.",
+			"flowJob.result":                   "Result holds the handler's JSON output once completed (omitted for sealed eval.* jobs).",
+			"flowJob.run_id":                   "RunID identifies this durable execution of the job.",
+			"flowJob.status":                   "Status is the closed lifecycle state: queued, running, stalled, completed, failed, or canceled.",
+			"flowJob.target":                   "Target is the pinned linked device id (dev_...) when targeted, or omitted when eligible for any org device.",
+			"flowJob.type":                     "Type is the worker handler executed for this job.",
+			"flowJob.worker":                   "Worker is the identity of the worker that claimed or executed the job, once claimed.",
+			"flowJobEnqueueIn.id":              "ID is an optional caller-chosen job id for idempotent submission; re-submitting an existing id returns that job unchanged. Auto-minted as job_<hex> when omitted.",
+			"flowJobEnqueueIn.input":           "Input is the handler-specific JSON payload passed verbatim to the claiming worker (at most 1 MiB; defaults to {}).",
+			"flowJobEnqueueIn.max_attempts":    "MaxAttempts is the maximum number of claim attempts before permanent failure (default 1, max 10).",
+			"flowJobEnqueueIn.priority":        "Priority optionally selects a priority lane from 1 (highest) to 4 (lowest); omit or pass 0 for the default lane.",
+			"flowJobEnqueueIn.reservation_id":  "ReservationID authorizes this job to execute on a device held under an active exclusive compute reservation owned by the caller.",
+			"flowJobEnqueueIn.target":          "Target optionally pins the job to one linked device by its registry-issued device id (dev_... from GET /v1/devices). Omit or pass \"any\" to run on any eligible org device.",
+			"flowJobEnqueueIn.timeout_seconds": "TimeoutSeconds bounds one execution attempt in seconds (default 3600, max 14400).",
+			"flowJobEnqueueIn.type":            "Type is the worker handler to execute (e.g. \"hanzod.run\", \"research.bench\", \"research.tick\", \"studio.render\", \"fn.run\", \"echo\"). Defaults to \"research.bench\". Sealed \"eval.*\" types are refused.",
+			"flowJobEnqueueIn.when_idle_only":  "WhenIdleOnly refuses submission with 409 Conflict when the target device (or any device on the shared lane) holds an active exclusive reservation.",
+		},
+		Example: json.RawMessage(`{"type":"research.bench","target":"dev_0123456789abcdef0123456789abcdef","input":{"name":"probe"}}`),
+	})
+	zip.Describe("hanzo.ai/cloud/apps/flow POST /v1/flows/jobs/:id/cancel", zip.Doc{
+		Description: "Cancels a queued or running job in the caller's org by id.\nAlready-completed jobs return 409 Conflict; another tenant's job returns 404.",
+		Fields: map[string]string{
+			"flowJobCancelIn.id":     "ID is the job identifier, bound from the URL path.",
+			"flowJobCancelIn.reason": "Reason optionally records why the job was canceled.",
+			"flowJobCancelIn.run":    "Run optionally names a specific run id; defaults to ID when omitted.",
+			"flowJobCanceled.id":     "ID is the canceled job identifier.",
+			"flowJobCanceled.run_id": "RunID is the execution run identifier that was canceled.",
+			"flowJobCanceled.status": "Status is always \"canceled\".",
+		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/flow POST /v1/flows/runs", zip.Doc{
 		Description: "Executes one of the caller's flows synchronously: the graph runs here,\nin Go, and the response carries the run's session, every step's status and\nthe outputs. A step that fails reports its own error. Runs are bounded by a\nfive-minute ceiling.",

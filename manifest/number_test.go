@@ -24,6 +24,7 @@ func TestAltIsTheOtherNumber(t *testing.T) {
 		{"pref", "prefs"},         // an abbreviation that still counts
 		{"campaign", "campaigns"}, // renamed for number once; never again
 		{"eval", "evals"},         //
+		{"flow", "flows"},         //
 		{"skill", "skills"},       //
 		{"integration", "integrations"},
 	} {
@@ -241,6 +242,21 @@ func TestNoAliasIsPublished(t *testing.T) {
 					break
 				}
 			}
+		}
+	}
+}
+
+func TestFlowSingularNormalizesToFlows(t *testing.T) {
+	for in, want := range map[string]string{
+		"/v1/flow":                 "/v1/flows",
+		"/v1/flow/jobs":            "/v1/flows/jobs",
+		"/v1/flow/jobs/job_123":    "/v1/flows/jobs/job_123",
+		"/v1/flow/status":          "/v1/flows/status",
+		"/v1/flows/jobs":           "/v1/flows/jobs",
+		"/v1/fleet/reservations":   "/v1/compute/fleet/reservations",
+	} {
+		if got := Normalize(in); got != want {
+			t.Errorf("Normalize(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
