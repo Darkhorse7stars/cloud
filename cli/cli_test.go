@@ -27,7 +27,7 @@ func sandbox(t *testing.T) string {
 	dir := t.TempDir()
 	t.Setenv("HANZO_HOME", dir)
 	for _, k := range []string{
-		"HANZO_CONFIG", "HANZO_OUTPUT", "HANZO_IAM_ISSUER", "HANZO_PLATFORM_URL",
+		"HANZO_CONFIG", "HANZO_IAM_ISSUER", "HANZO_PLATFORM_URL",
 		"HANZO_CLOUD_URL", "HANZO_CLIENT_ID", "HANZO_ORG", "HANZO_TOKEN",
 		"HANZO_PLATFORM_TOKEN", "PLATFORM_SERVICE_TOKEN", "PAAS_SERVICE_TOKEN",
 		"HANZO_BUILD_TOKEN", "PLATFORM_BUILD_CALLBACK_TOKEN",
@@ -40,7 +40,7 @@ func sandbox(t *testing.T) string {
 
 func TestConfigRoundTrip(t *testing.T) {
 	sandbox(t)
-	in := &Config{Org: "acme", Output: "json", PlatformURL: "https://p.example", ClientID: "hanzo-console"}
+	in := &Config{Org: "acme", PlatformURL: "https://p.example", ClientID: "hanzo-console"}
 	if err := in.Save(); err != nil {
 		t.Fatalf("save: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestResolveDefaults(t *testing.T) {
 	sandbox(t)
 	e := resolve(&Config{}, &Credentials{}, globalFlags{})
 	if e.IAMIssuer != defaultIAMIssuer || e.PlatformURL != defaultPlatformURL ||
-		e.CloudURL != defaultCloudURL || e.ClientID != defaultClientID || e.Output != "table" {
+		e.CloudURL != defaultCloudURL || e.ClientID != defaultClientID || e.JSON {
 		t.Fatalf("defaults not applied: %+v", e)
 	}
 }
@@ -105,7 +105,7 @@ func TestResolveDefaults(t *testing.T) {
 func TestResolvePrecedenceFlagOverEnvOverConfig(t *testing.T) {
 	sandbox(t)
 	t.Setenv("HANZO_ORG", "env-org")
-	cfg := &Config{Org: "cfg-org", Output: "json"}
+	cfg := &Config{Org: "cfg-org"}
 	// Flag wins.
 	if e := resolve(cfg, &Credentials{}, globalFlags{org: "flag-org"}); e.Org != "flag-org" {
 		t.Fatalf("flag should win: %q", e.Org)
@@ -215,8 +215,8 @@ func TestConfigFieldGetSet(t *testing.T) {
 	if v, _ := c.field("org"); v != "acme" {
 		t.Fatalf("get org: %q", v)
 	}
-	if err := c.setField("output", "xml"); err == nil {
-		t.Fatalf("invalid output should error")
+	if err := c.setField("output", "json"); err == nil {
+		t.Fatalf("output is not a config key")
 	}
 	if err := c.setField("nope", "x"); err == nil {
 		t.Fatalf("unknown key should error")
@@ -325,7 +325,7 @@ func TestRouterMatchesCommandTree(t *testing.T) {
 func TestEmitJSONvsTable(t *testing.T) {
 	// JSON branch: encodes the value, ignores the table func.
 	var jbuf bytes.Buffer
-	ej := &Env{Output: "json", out: &jbuf}
+	ej := &Env{JSON: true, out: &jbuf}
 	called := false
 	if err := ej.emit(map[string]string{"k": "v"}, func(_ io.Writer) { called = true }); err != nil {
 		t.Fatalf("emit json: %v", err)
@@ -340,7 +340,7 @@ func TestEmitJSONvsTable(t *testing.T) {
 
 	// Table branch: runs the table func, does not emit JSON.
 	var tbuf bytes.Buffer
-	et := &Env{Output: "table", out: &tbuf}
+	et := &Env{out: &tbuf}
 	if err := et.emit(map[string]string{"k": "v"}, func(w io.Writer) { _, _ = w.Write([]byte("ROW")) }); err != nil {
 		t.Fatalf("emit table: %v", err)
 	}

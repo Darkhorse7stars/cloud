@@ -6,7 +6,7 @@ import "os"
 // before the server-graph dependencies (iam/beego, kms) run their own init()
 // functions — several of which emit warnings to stdout (e.g. the IAM registry
 // signing-key loader). To keep the CLI's stdout machine-readable (so
-// `hanzo apps list -o json | jq` is never corrupted by a dependency's startup
+// `hanzo apps list --json | jq` is never corrupted by a dependency's startup
 // chatter), this init redirects stdout to stderr for the duration of process
 // initialization; RestoreStdout puts the real stdout back before any command
 // writes a byte.

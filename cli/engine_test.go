@@ -15,7 +15,7 @@ import (
 // TestEngineCmdWiring asserts `hanzo engine` exposes install/serve/status with the
 // documented flags — the contract install.sh and the docs promise.
 func TestEngineCmdWiring(t *testing.T) {
-	env := &Env{Output: "table"}
+	env := &Env{}
 	cmd := newEngineCmd(func() *Env { return env }, &globalFlags{})
 
 	want := map[string]bool{"install": false, "serve": false, "status": false}
@@ -46,7 +46,7 @@ func TestEngineStatusReady(t *testing.T) {
 	defer engine.Close()
 
 	var buf bytes.Buffer
-	env := &Env{Output: "table", out: &buf}
+	env := &Env{out: &buf}
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 
@@ -62,7 +62,7 @@ func TestEngineStatusReady(t *testing.T) {
 // TestEngineStatusUnreachable reports a down engine as unreachable (not an error).
 func TestEngineStatusUnreachable(t *testing.T) {
 	var buf bytes.Buffer
-	env := &Env{Output: "table", out: &buf}
+	env := &Env{out: &buf}
 	cmd := &cobra.Command{}
 	cmd.SetContext(context.Background())
 

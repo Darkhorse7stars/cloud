@@ -78,7 +78,6 @@ func Execute(args []string) error {
 // fields fall back to the built-in defaults at resolution time.
 type Config struct {
 	Org         string `json:"org,omitempty"`
-	Output      string `json:"output,omitempty"` // "table" (default) | "json"
 	IAMIssuer   string `json:"iam_issuer,omitempty"`
 	PlatformURL string `json:"platform_url,omitempty"`
 	CloudURL    string `json:"cloud_url,omitempty"`
@@ -382,7 +381,7 @@ type Env struct {
 	creds *Credentials
 
 	Org         string
-	Output      string
+	JSON        bool
 	IAMIssuer   string
 	PlatformURL string
 	CloudURL    string
@@ -393,7 +392,8 @@ type Env struct {
 
 // flag values bound by the persistent flags (empty == unset, fall through).
 type globalFlags struct {
-	org, output, platformURL, iamIssuer, cloudURL, clientID, platformToken string
+	org, platformURL, iamIssuer, cloudURL, clientID, platformToken string
+	json                                                           bool
 }
 
 // resolve merges flags > env > config > built-in defaults into an Env. It is
@@ -401,7 +401,7 @@ type globalFlags struct {
 // directly unit-testable.
 func resolve(cfg *Config, creds *Credentials, f globalFlags) *Env {
 	e := &Env{cfg: cfg, creds: creds, out: os.Stdout}
-	e.Output = cmp.Or(f.output, os.Getenv("HANZO_OUTPUT"), cfg.Output, "table")
+	e.JSON = f.json
 	e.IAMIssuer = strings.TrimRight(cmp.Or(f.iamIssuer, os.Getenv("HANZO_IAM_ISSUER"), cfg.IAMIssuer, defaultIAMIssuer), "/")
 	e.PlatformURL = strings.TrimRight(cmp.Or(f.platformURL, os.Getenv("HANZO_PLATFORM_URL"), cfg.PlatformURL, defaultPlatformURL), "/")
 	e.CloudURL = strings.TrimRight(cmp.Or(f.cloudURL, os.Getenv("HANZO_CLOUD_URL"), cfg.CloudURL, defaultCloudURL), "/")
@@ -457,10 +457,10 @@ func (e *Env) requireOrg() (string, error) {
 // Output helpers — one place decides JSON vs human-readable tables.
 // ---------------------------------------------------------------------------
 
-// emit prints v as JSON when --output=json, otherwise calls table to render a
+// emit prints v as JSON when --json is set, otherwise calls table to render a
 // human view. This is the single output branch for every command.
 func (e *Env) emit(v any, table func(w io.Writer)) error {
-	if e.Output == "json" {
+	if e.JSON {
 		enc := json.NewEncoder(e.out)
 		enc.SetIndent("", "  ")
 		return enc.Encode(v)
@@ -500,7 +500,7 @@ func newRootCmd() *cobra.Command {
 
 	pf := root.PersistentFlags()
 	pf.StringVar(&f.org, "org", "", "organization (overrides config / HANZO_ORG)")
-	pf.StringVarP(&f.output, "output", "o", "", "output format: table|json")
+	pf.BoolVar(&f.json, "json", false, "print JSON instead of a table")
 	pf.StringVar(&f.platformURL, "platform-url", "", "platform base URL (default "+defaultPlatformURL+"); `hanzo build` targets --cloud-url instead")
 	pf.StringVar(&f.iamIssuer, "iam-issuer", "", "IAM issuer (default "+defaultIAMIssuer+")")
 	pf.StringVar(&f.cloudURL, "cloud-url", "", "cloud API base URL (default "+defaultCloudURL+")")
@@ -628,7 +628,7 @@ func newConfigCmd() *cobra.Command {
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
 	}
 
-	configKeys := []string{"org", "output", "iam_issuer", "platform_url", "cloud_url", "client_id"}
+	configKeys := []string{"org", "iam_issuer", "platform_url", "cloud_url", "client_id"}
 
 	get := &cobra.Command{
 		Use:   "get <key>",
@@ -706,8 +706,6 @@ func (c *Config) field(key string) (string, error) {
 	switch key {
 	case "org":
 		return c.Org, nil
-	case "output":
-		return c.Output, nil
 	case "iam_issuer":
 		return c.IAMIssuer, nil
 	case "platform_url":
@@ -726,11 +724,6 @@ func (c *Config) setField(key, val string) error {
 	switch key {
 	case "org":
 		c.Org = val
-	case "output":
-		if val != "table" && val != "json" {
-			return fmt.Errorf("output must be table|json")
-		}
-		c.Output = val
 	case "iam_issuer":
 		c.IAMIssuer = val
 	case "platform_url":

@@ -258,7 +258,7 @@ func TestAuthListJSON(t *testing.T) {
 	if _, err := runRoot(t, "", "login", "--token", tok); err != nil {
 		t.Fatalf("login: %v", err)
 	}
-	out, err := runRoot(t, "", "auth", "list", "-o", "json")
+	out, err := runRoot(t, "", "auth", "list", "--json")
 	if err != nil {
 		t.Fatalf("auth list json: %v", err)
 	}

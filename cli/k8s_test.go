@@ -100,8 +100,8 @@ contexts:
 	t.Setenv("HANZO_PLATFORM_URL", srv.URL)
 	t.Setenv("HANZO_TOKEN", "test-iam-jwt")
 
-	// 1. hanzo k8s status (-o json) resolves ~/.kube/hanzo-aws.yaml and uses ci.hanzo.ai + cd.hanzo.ai
-	outStatus, err := execCLI(t, "-o", "json", "k8s", "status")
+	// 1. hanzo k8s status (--json) resolves ~/.kube/hanzo-aws.yaml and uses ci.hanzo.ai + cd.hanzo.ai
+	outStatus, err := execCLI(t, "--json", "k8s", "status")
 	if err != nil {
 		t.Fatalf("k8s status: %v\n%s", err, outStatus)
 	}
@@ -228,7 +228,7 @@ func TestK3sLifecycleKubeconfigAndKubectlForwarding(t *testing.T) {
 	t.Setenv("HANZOD_URL", daemonSrv.URL)
 
 	// 1. hanzo k3s status
-	outSt, err := execCLI(t, "-o", "json", "k3s", "status")
+	outSt, err := execCLI(t, "--json", "k3s", "status")
 	if err != nil {
 		t.Fatalf("k3s status: %v", err)
 	}

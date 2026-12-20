@@ -106,14 +106,14 @@ func TestSecurityScanFailOnThreshold(t *testing.T) {
 	}
 }
 
-// TestSecurityScanJSON proves -o json emits a machine-readable result with the
+// TestSecurityScanJSON proves --json emits a machine-readable result with the
 // summary and no raw secret.
 func TestSecurityScanJSON(t *testing.T) {
 	dir := t.TempDir()
 	secret := "AKIAIOSFODNN7EXAMPLE"
 	must(t, os.WriteFile(filepath.Join(dir, "s.py"), []byte(`k = "`+secret+`"`), 0o644))
 
-	out, _ := runSecurity(t, "scan", "-o", "json", "--fail-on", "none", dir)
+	out, _ := runSecurity(t, "scan", "--json", "--fail-on", "none", dir)
 	var res scanResult
 	if err := json.Unmarshal([]byte(out), &res); err != nil {
 		t.Fatalf("json parse: %v\n%s", err, out)
@@ -232,7 +232,7 @@ func TestSecurityScanGitHistoryAndIgnoreFile(t *testing.T) {
 	}
 
 	// Git history scan (--since-commit <init> --branch HEAD) catches Commit 1!
-	out, err := runSecurity(t, "scan", "-o", "json", "--git", "--since-commit", initSHA, "--branch", "HEAD", "--fail-on", "none", repo)
+	out, err := runSecurity(t, "scan", "--json", "--git", "--since-commit", initSHA, "--branch", "HEAD", "--fail-on", "none", repo)
 	if err != nil {
 		t.Fatalf("git scan json failed: %v\n%s", err, out)
 	}
@@ -307,7 +307,7 @@ func TestSecurityScanVerifyAndInsights(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(dir, "keys.env"),
 		[]byte("A="+liveSecret+"\nB="+deadSecret+"\n"), 0o644))
 
-	out, err := runSecurity(t, "scan", "-o", "json", "--only-verified", "--insights", "--fail-on", "none", dir)
+	out, err := runSecurity(t, "scan", "--json", "--only-verified", "--insights", "--fail-on", "none", dir)
 	if err != nil {
 		t.Fatalf("verified scan failed: %v\n%s", err, out)
 	}

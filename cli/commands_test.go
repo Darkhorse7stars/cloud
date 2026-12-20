@@ -105,7 +105,7 @@ func TestAppsListCommandJSON(t *testing.T) {
 	withPlatform(t, func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(AppsList{Apps: []AppView{{Org: "hanzoai", App: "iam", Env: "main"}}})
 	})
-	out, err := runRoot(t, "", "apps", "list", "-o", "json")
+	out, err := runRoot(t, "", "apps", "list", "--json")
 	if err != nil {
 		t.Fatalf("apps list json: %v", err)
 	}
