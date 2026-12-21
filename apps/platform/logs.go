@@ -234,7 +234,9 @@ func (k *k8sClient) jobReason(ctx context.Context, jobName string) string {
 	}
 	rctx, cancel := context.WithTimeout(ctx, logReadTimeout)
 	defer cancel()
+	podless := false
 	if pods, err := k.clientset.CoreV1().Pods(k.buildNS).List(rctx, metav1.ListOptions{LabelSelector: "job-name=" + jobName}); err == nil {
+		podless = len(pods.Items) == 0
 		for _, p := range pods.Items {
 			if r := podReason(p); r != "" {
 				return r
@@ -248,7 +250,50 @@ func (k *k8sClient) jobReason(ctx context.Context, jobName string) string {
 	if err != nil {
 		return ""
 	}
-	return failedCondition(job)
+	reason := failedCondition(job)
+	if reason != "" && podless {
+		// The Job ran out its deadline and never had a pod: the deadline is the
+		// symptom, and the Job controller's refusal to make one is the cause.
+		if why := k.noPod(ctx, jobName); why != "" {
+			return text.Cut(reason+": "+why, reasonMax)
+		}
+	}
+	return reason
+}
+
+// noPod is why an unfinished build Job has no pod: the last time the Job
+// controller was refused one (an admission policy, a quota), read from the Job's
+// FailedCreate events. "" when the cluster recorded none, which is never a guess.
+func (k *k8sClient) noPod(ctx context.Context, jobName string) string {
+	if k == nil || k.clientset == nil || jobName == "" {
+		return ""
+	}
+	rctx, cancel := context.WithTimeout(ctx, logReadTimeout)
+	defer cancel()
+	list, err := k.clientset.CoreV1().Events(k.buildNS).List(rctx, metav1.ListOptions{FieldSelector: "involvedObject.kind=Job,involvedObject.name=" + jobName})
+	if err != nil {
+		return ""
+	}
+	var last *corev1.Event
+	for i := range list.Items {
+		e := &list.Items[i]
+		if e.Reason != "FailedCreate" || e.InvolvedObject.Kind != "Job" || e.InvolvedObject.Name != jobName {
+			continue
+		}
+		if last == nil || eventTime(e).After(eventTime(last)) {
+			last = e
+		}
+	}
+	if last == nil {
+		return ""
+	}
+	return text.Cut(fmt.Sprintf("no pod was made, refused %d times: %s", max(last.Count, 1), text.OneLine(last.Message)), reasonMax)
+}
+
+// eventTime is when an event last happened, from whichever of its clocks the
+// writer set.
+func eventTime(e *corev1.Event) time.Time {
+	return cmp.Or(e.LastTimestamp.Time, e.EventTime.Time, e.CreationTimestamp.Time)
 }
 
 // podReason is why one build pod did not finish: a container that exited
@@ -322,11 +367,12 @@ func (k *k8sClient) buildPod(ctx context.Context, jobName string) (corev1.Pod, b
 
 // jobState is what an unfinished build Job is doing, in one line: waiting for a
 // node with the scheduler's own reason, or running, for how long and at which
-// step of its log. "" when there is no pod to read.
+// step of its log; with no pod, why none was made. "" when the cluster says
+// nothing.
 func (k *k8sClient) jobState(ctx context.Context, jobName string, now time.Time) string {
 	p, ok := k.buildPod(ctx, jobName)
 	if !ok {
-		return ""
+		return k.noPod(ctx, jobName)
 	}
 	if p.Spec.NodeName == "" {
 		why := "no scheduling decision yet"

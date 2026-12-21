@@ -15,6 +15,7 @@ import (
 	"hanzo.ai/cloud/sdk"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
@@ -317,4 +318,48 @@ func TestParseBuildDigestAndReturnAtTheDoor(t *testing.T) {
 			t.Fatalf("GET /v1/build/%s = %d %+v (want digest %s)", b.ID, resp.StatusCode, r, wantDigest)
 		}
 	})
+}
+
+// A Job whose pod the cluster refuses to make has no log. Its FailedCreate event
+// names the admission policy or quota that refused the pod, and the build's
+// reason carries it beside the deadline.
+func TestAJobWithNoPodSaysWhyItHasNone(t *testing.T) {
+	job := "bld-nopod"
+	deadline := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "batch/v1", "kind": "Job",
+		"metadata": map[string]any{"name": job, "namespace": "hanzo"},
+		"status": map[string]any{"conditions": []any{map[string]any{
+			"type": "Failed", "status": "True", "reason": "DeadlineExceeded", "message": "Job was active longer than specified deadline",
+		}}},
+	}}
+	refused := func(name, reason, message string, count int32, at time.Time) *corev1.Event {
+		return &corev1.Event{
+			ObjectMeta:     metav1.ObjectMeta{Name: name, Namespace: "hanzo"},
+			InvolvedObject: corev1.ObjectReference{Kind: "Job", Name: job, Namespace: "hanzo"},
+			Reason:         reason, Message: message, Count: count, Type: corev1.EventTypeWarning,
+			LastTimestamp: metav1.NewTime(at),
+		}
+	}
+	now := time.Now()
+	k := fakeK8s(deadline)
+	k.clientset = k8sfake.NewSimpleClientset(
+		refused("older", "FailedCreate", "Error creating: quota exceeded", 3, now.Add(-time.Hour)),
+		refused("newer", "FailedCreate", "Error creating: pods \"x\" is forbidden: ValidatingAdmissionPolicy 'hanzo-build-pod-guardrails' denied request", 9, now),
+		refused("other", "SuccessfulCreate", "Created pod: x", 1, now.Add(time.Minute)),
+	)
+	got := k.jobReason(context.Background(), job)
+	for _, want := range []string{"DeadlineExceeded", "no pod was made, refused 9 times", "hanzo-build-pod-guardrails"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("the reason must carry %q, got %q", want, got)
+		}
+	}
+	if got := k.jobState(context.Background(), job, now); !strings.Contains(got, "hanzo-build-pod-guardrails") {
+		t.Fatalf("a Job still waiting says why it has no pod, got %q", got)
+	}
+
+	quiet := fakeK8s(deadline)
+	quiet.clientset = k8sfake.NewSimpleClientset()
+	if got := quiet.jobReason(context.Background(), job); got != "DeadlineExceeded: Job was active longer than specified deadline" {
+		t.Fatalf("with no event the reason is the deadline and no guess, got %q", got)
+	}
 }
