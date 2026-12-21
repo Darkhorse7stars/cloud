@@ -190,6 +190,10 @@ func (o ops) gitops(ctx context.Context, _ *cloud.Unit) (*GitOpsPlane, error) {
 	list, err := o.s.State.dyn.Resource(k8s.CDApplications).Namespace("").List(ctx, metav1.ListOptions{})
 	if err != nil {
 		if apierrors.IsNotFound(err) {
+			embedded := embeddedGitOpsApps(o.s.State.engine, sc)
+			if engineEnabled() || len(embedded) > 0 {
+				return &GitOpsPlane{Installed: true, Applications: embedded}, nil
+			}
 			return &GitOpsPlane{
 				Reason:       "Hanzo CD is not installed in this cluster (no apps.hanzo.ai/Application CRD)",
 				Applications: []GitOpsApp{},
@@ -205,6 +209,7 @@ func (o ops) gitops(ctx context.Context, _ *cloud.Unit) (*GitOpsPlane, error) {
 		}
 		apps = append(apps, g)
 	}
+	apps = mergeEmbeddedGitOps(apps, o.s.State.engine, sc)
 	sort.Slice(apps, func(i, j int) bool {
 		if apps[i].Namespace != apps[j].Namespace {
 			return apps[i].Namespace < apps[j].Namespace
@@ -212,6 +217,79 @@ func (o ops) gitops(ctx context.Context, _ *cloud.Unit) (*GitOpsPlane, error) {
 		return apps[i].Name < apps[j].Name
 	})
 	return &GitOpsPlane{Installed: true, Applications: apps}, nil
+}
+
+// embeddedGitOpsApps returns the embedded engine's recorded reconcile state
+// projected as GitOpsApp rows for platform SuperAdmins when no CD CRD is served.
+func embeddedGitOpsApps(ec *engineController, sc scope) []GitOpsApp {
+	if !sc.superAdmin {
+		return []GitOpsApp{}
+	}
+	snaps := ec.snapshot()
+	out := make([]GitOpsApp, 0, len(snaps))
+	for _, st := range snaps {
+		out = append(out, st.toGitOpsApp())
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Namespace != out[j].Namespace {
+			return out[i].Namespace < out[j].Namespace
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+// mergeEmbeddedGitOps overlays newer in-process reconcile state onto CR-backed
+// GitOpsApps so cd.hanzo.ai surfaces live sync status, revision, and history
+// with zero standalone hanzocd-* pods.
+func mergeEmbeddedGitOps(apps []GitOpsApp, ec *engineController, sc scope) []GitOpsApp {
+	snaps := ec.snapshot()
+	if len(snaps) == 0 {
+		return apps
+	}
+	byName := make(map[string]embeddedSourceState, len(snaps))
+	for _, st := range snaps {
+		byName[st.spec.Name] = st
+	}
+	seen := make(map[string]bool, len(apps))
+	for i := range apps {
+		seen[apps[i].Name] = true
+		st, ok := byName[apps[i].Name]
+		if !ok {
+			continue
+		}
+		// Overlay when the CR has no controller status yet or when the embedded
+		// engine reconciled more recently than the CR status timestamp.
+		if apps[i].ReconciledAt == "" || st.reconciledAt >= apps[i].ReconciledAt {
+			if st.revision != "" {
+				apps[i].Revision = st.revision
+			}
+			if st.sync != "" {
+				apps[i].Sync = st.sync
+			}
+			if st.health != "" {
+				apps[i].Health = st.health
+			}
+			apps[i].ReconciledAt = st.reconciledAt
+			if st.resources > 0 {
+				apps[i].Resources = st.resources
+			}
+			if st.operation != nil {
+				apps[i].Operation = st.operation
+			}
+			if len(st.history) > 0 {
+				apps[i].History = st.history
+			}
+		}
+	}
+	if sc.superAdmin {
+		for _, st := range snaps {
+			if !seen[st.spec.Name] {
+				apps = append(apps, st.toGitOpsApp())
+			}
+		}
+	}
+	return apps
 }
 
 // observeGitOpsApp maps one Application CR to its view. Every field is read

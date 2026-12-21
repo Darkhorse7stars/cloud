@@ -76,6 +76,7 @@ type state struct {
 	clientset kubernetes.Interface
 	initErr   string
 	oauth     oauth // sign-in configuration (login.go)
+	engine    *engineController
 }
 
 // Mount wires /v1/deploy/* onto app. Every handler gates on principal.Super first.
@@ -87,7 +88,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 // build resolves the in-process k8s clients (fail-closed: when no kubeconfig
 // resolves the subsystem still mounts and every endpoint 503s honestly).
 func build(b cloud.Base, o oauth) (state, error) {
-	st := state{oauth: o}
+	st := state{oauth: o, engine: newEngineController()}
 	dyn, cs, err := newClients()
 	if err != nil {
 		st.initErr = err.Error()
@@ -257,9 +258,10 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	// the route's whole effect in the document instead of in a side channel. See
 	// EndDeploySession in login.go.
 	app.Group("/v1/deploy/logout").Post("", ops{s: s}.logout, zip.WithResponseHeader("Set-Cookie"))
-	// Engine (write) reconcile — the embedded gitops-engine that replaces
-	// universe-crs. Gated by DEPLOY_ENGINE_ENABLED; see engine_mount.go.
+	// Engine (write) reconcile — the embedded gitops-engine that reconciles
+	// each universe's own Application CRs. Gated by DEPLOY_ENGINE_ENABLED; see engine_mount.go.
 	registerEngineRoutes(app, s)
+	startReconciler(app, s)
 	// The deploy API at /v1/deploy/<resource> (no /api/ prefix, no inner /v1) —
 	// the App-CR projection the monochrome dashboard SPA (cd-ui) consumes. This
 	// IS the deploy API; the FE is the separate hanzoai/spa cd-ui App.

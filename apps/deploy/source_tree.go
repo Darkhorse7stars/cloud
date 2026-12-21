@@ -46,14 +46,18 @@ type source interface {
 // mode to native against a github.com URL and you get an error at reconcile
 // time, or worse, an empty desired set. There is one value, and it decides.
 func newSource(repo, ref, path string) source {
+	return newSourceWithFilter(repo, ref, path, dirFilter{recurse: true})
+}
+
+func newSourceWithFilter(repo, ref, path string, f dirFilter) source {
 	if org, name, ok := nativeRepo(repo); ok {
-		return treeSource{org: org, repo: name, ref: ref, path: path}
+		return treeSource{org: org, repo: name, ref: ref, path: path, filter: f}
 	}
-	return gitSource{repo: repo, ref: ref, path: path}
+	return gitSource{repo: repo, ref: ref, path: path, filter: f}
 }
 
 // nativeRepo splits a bare `org/repo` reference. Anything carrying a scheme or
-// an SSH-style host is somewhere else, whatever it is named.
+// an SSH host is somewhere else, whatever it is named.
 func nativeRepo(s string) (org, repo string, ok bool) {
 	if s == "" || strings.Contains(s, "://") || strings.Contains(s, "@") {
 		return "", "", false
@@ -67,10 +71,11 @@ func nativeRepo(s string) (org, repo string, ok bool) {
 
 // treeSource renders from a forge tree read.
 type treeSource struct {
-	org  string // tenant that owns the repo, mapped to its forge namespace by forge.Owner
-	repo string // short repo name
-	ref  string // branch/tag/sha; empty means the repo's default
-	path string // repo-relative dir of manifests
+	org    string // tenant that owns the repo, mapped to its forge namespace by forge.Owner
+	repo   string // short repo name
+	ref    string // branch/tag/sha; empty means the repo's default
+	path   string // repo-relative dir of manifests
+	filter dirFilter
 }
 
 // read is the one call this source makes, held in a variable for the one thing a
@@ -117,10 +122,20 @@ func (t treeSource) render(ctx context.Context) ([]*unstructured.Unstructured, s
 		return nil, "", fmt.Errorf("read %s/%s@%s: %w", t.org, t.repo, t.ref, err)
 	}
 
+	prefix := strings.Trim(t.path, "/")
+	filter := t.filter
+	// A zero-value treeSource{} constructed directly in tests defaults to recursive.
+	if filter == (dirFilter{}) {
+		filter.recurse = true
+	}
 	var objs []*unstructured.Unstructured
 	for _, f := range tree.Files {
 		if !isManifestPath(f.Path) {
 			continue // a directory selects files; it does not know which are manifests
+		}
+		rel := strings.TrimPrefix(strings.TrimPrefix(f.Path, prefix), "/")
+		if !filter.accepts(rel) {
+			continue
 		}
 		if f.Truncated {
 			// Listed but not read. An INCOMPLETE desired set deletes whatever
