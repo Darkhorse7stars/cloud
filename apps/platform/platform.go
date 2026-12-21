@@ -24,6 +24,7 @@ import (
 	"hanzo.ai/cloud/internal/remote"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/brand"
+	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/fqdn"
 	"hanzo.ai/cloud/sdk/principal"
@@ -77,7 +78,9 @@ type state struct {
 	resolver    fqdn.Resolver      // custom-domain ownership verification (domains.go); nil ⇒ system resolver
 	tip         tipFunc            // a branch's head commit (tip.go); nil ⇒ the build keeps the branch name
 	demand      demand             // the orgs with a runner waiting for room (capacity.go)
-	rivals      demand             // the providers other than the forge with a runner waiting for room, by name (capacity.go)
+	rivals        demand        // the providers other than the forge with a runner waiting for room, by name (capacity.go)
+	reconcileWake chan struct{} // event-driven wake for runBuildReconciler (reconcile.go)
+	queueWake     chan struct{} // event-driven wake for runQueue (queue.go)
 	// credential reads an org's sealed runner credential (broker.go); nil ⇒ KMS
 	credential func(ctx context.Context, ref string) ([]byte, error)
 }
@@ -85,8 +88,19 @@ type state struct {
 // mounted is the active service so Shutdown can release the store.
 var mounted *cloud.Service[state]
 
-// Mount wires the /v1/platform surface onto app per HIP-0106.
+// Use wires the /v1/platform surface onto app per HIP-0106.
 func Use(app cloud.Router, deps cloud.Deps) error {
+	return use(app, deps, true)
+}
+
+// UseEmbedded wires /v1/platform inside the unified /cloud host where the host
+// already owns GET /v1/platform/capabilities (openapi.UseCapabilities) with
+// live fleet absence state.
+func UseEmbedded(app cloud.Router, deps cloud.Deps) error {
+	return use(app, deps, false)
+}
+
+func use(app cloud.Router, deps cloud.Deps, mountCapabilities bool) error {
 	if app == nil {
 		return errors.New("platform: nil app")
 	}
@@ -114,7 +128,8 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	k.apex = sitesHost
 	s := &cloud.Service[state]{Base: cloud.NewBase(deps, "platform"),
 		State: state{store: store, k8s: k, kmsIdentity: newKMSOrgIdentity(deps.KMS, deps.IAMIssuer, cloud.Brand()),
-			sitesHost: sitesHost, tip: lsRemoteTip}}
+			sitesHost: sitesHost, tip: lsRemoteTip,
+			reconcileWake: make(chan struct{}, 1), queueWake: make(chan struct{}, 1)}}
 	// The project source is the CANONICAL IAM: the iam peer over the plane when
 	// the deployment names a separate one (IAM_URL), the embedded store when this
 	// binary IS the IAM. Neither takes an address or a credential — the peer is
@@ -129,7 +144,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// DEFERRED — DO NOT ENABLE YET: the "platform" product is ABSENT from @hanzo/plans
 	// licensing.product_ids (v1.4.4), so enforcing now would 402 every org. Flip on
 	// once the catalog licenses "platform" to a tier. See clients/entitlements.
-	routes(app, s)
+	routes(app, s, mountCapabilities)
 
 	// The fleet board (/v1/platform/fleet) — the platform's view of its OWN service
 	// tier, folded in from what used to be the separate /v1/paas product. It carries
@@ -170,7 +185,11 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// triggers a build for every app tracking that repo+branch. Inverted so git
 	// never imports platform — build.go RegisterPushBuilder ⇄ OnGitPush (push.go).
 	cloud.RegisterPushBuilder(func(ctx context.Context, ev cloud.GitPushEvent) (int, error) {
-		return buildFromPush(mounted, ctx, ev)
+		n, err := buildFromPush(mounted, ctx, ev)
+		if n > 0 && mounted != nil {
+			coord.Wake(mounted.State.reconcileWake)
+		}
+		return n, err
 	})
 
 	// The same trigger on the plane. git and platform are separate processes, so
@@ -183,7 +202,11 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// A queued workflow job, delivered to integrations and verified there, becomes
 	// one runner Job here. Same inversion, same plane half.
 	cloud.RegisterRunner(func(ctx context.Context, ev cloud.JobEvent) (string, error) {
-		return launch(mounted, ctx, ev)
+		id, err := launch(mounted, ctx, ev)
+		if err == nil && mounted != nil {
+			coord.Wake(mounted.State.queueWake)
+		}
+		return id, err
 	})
 	exposeJob()
 
@@ -239,7 +262,8 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 //
 // This surface installs no middleware of its own — see ops.go on why the identity
 // bridge belongs to whoever composes the app.
-func routes(app cloud.Router, s *cloud.Service[state]) {
+func routes(app cloud.Router, s *cloud.Service[state], mountCapabilities ...bool) {
+	withCaps := len(mountCapabilities) == 0 || mountCapabilities[0]
 	o := ops{s: s}
 
 	g := app.Group("/v1/platform")
@@ -291,7 +315,9 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	// The probe declares its 503 because it answers a failure with its OWN body —
 	// the real reason and whether the CRD was found — rather than the error envelope.
 	g.Get("/health", o.health, zip.WithStatus(http.StatusOK, http.StatusServiceUnavailable))
-	g.Get("/capabilities", o.capabilities)
+	if withCaps {
+		g.Get("/capabilities", o.capabilities)
+	}
 
 	// Container-serverless one-shot: POST /v1/platform/run — create-or-update an
 	// image app (in the org's default project) and deploy it via the SAME Service-CR

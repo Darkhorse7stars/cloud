@@ -45,8 +45,8 @@ func exposeImport() {
 		zip.WithOperationID(client.GitStatus),
 		zip.WithSummary("Which of these repos the forge holds, and which are in conflict"))
 
-	cloud.Plane().Post("/git/mirror", planeMirror,
-		zip.WithOperationID(client.GitMirror),
+	cloud.Plane().Post("/sync/mirror", planeMirror,
+		zip.WithOperationID(client.SyncMirror),
 		zip.WithSummary("Declare or withdraw a repo's outbound mirror target"))
 }
 

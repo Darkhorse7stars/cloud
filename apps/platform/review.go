@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/dialect"
 	"zap-proto.io/zip"
 )
@@ -259,19 +260,11 @@ func merged(root string, r review) bool {
 	return err == nil && f.current == r.Tag
 }
 
-// runReviewSweeper settles every open review each reviewSweep until ctx ends.
+// runReviewSweeper settles every open review under leadership until ctx ends.
 func runReviewSweeper(s *cloud.Service[state], ctx context.Context) {
-	lead := s.Coord.Lead("platform:reviews")
-	t := time.NewTicker(reviewSweep)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			lead.Do(ctx, func(ctx context.Context) { sweepReviews(s, ctx, time.Now()) })
-		}
-	}
+	coord.RunAsLeader(ctx, s.Coord, "platform:reviews", nil, reviewSweep, func(ctx context.Context) {
+		sweepReviews(s, ctx, time.Now())
+	})
 }
 
 // sweepReviews is one pass: settle what is done, forget what no bound counts.

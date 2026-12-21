@@ -22,8 +22,8 @@ const App = "sync"
 var Ops = []string{
 	client.GitImport,
 	client.GitInbound,
-	client.GitMirror,
 	client.GitStatus,
+	client.SyncMirror,
 	client.SyncRun,
 }
 
@@ -41,11 +41,11 @@ func GitInbound(ctx context.Context, in *client.InboundIn) (*client.Synced, erro
 	return plane.Call[client.InboundIn, client.Synced](ctx, App, client.GitInbound, in)
 }
 
-// GitMirror declare or withdraw a repo's outbound mirror target.
+// SyncMirror declare or withdraw a repo's outbound mirror target.
 //
-// Calls client.GitMirror on sync over the peer plane.
-func GitMirror(ctx context.Context, in *client.MirrorIn) (*client.Mirrored, error) {
-	return plane.Call[client.MirrorIn, client.Mirrored](ctx, App, client.GitMirror, in)
+// Calls client.SyncMirror on sync over the peer plane.
+func SyncMirror(ctx context.Context, in *client.MirrorIn) (*client.Mirrored, error) {
+	return plane.Call[client.MirrorIn, client.Mirrored](ctx, App, client.SyncMirror, in)
 }
 
 // GitStatus which of these repos the forge holds, and which are in conflict.

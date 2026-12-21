@@ -79,7 +79,7 @@ const (
 
 var Apps = []App{
 	// Eager: owns persistent embedded NATS + JetStream TCP listener (:4222).
-	{Name: "pubsub", Prefixes: []string{"/v1/pubsub"}, Eager: true},
+	{Name: "pubsub", Prefixes: []string{"/v1/pubsub"}, Eager: true, Embedded: true},
 	// The second endpoint on pubsub's plane, and its own capability. A bucket holds
 	// values and answers reads; nothing about it publishes or subscribes, so
 	// key-value is not messaging and does not answer under messaging's name. It
@@ -87,14 +87,14 @@ var Apps = []App{
 	// Qualify, Err) rather than running a second server — one process apart, zero
 	// servers apart. NOT Eager: the endpoint is request-driven, it owns no listener
 	// and no loop, and the plane it dials is another row's to start.
-	{Name: "kv", Prefixes: []string{"/v1/kv"}},
+	{Name: "kv", Prefixes: []string{"/v1/kv"}, Embedded: true},
 	// Lazy behind its Wire port: the host owns :9092 and the first Kafka
 	// connection starts the adaptor (App.Wire).
 	{Name: "kafka", Prefixes: []string{"/v1/kafka"}, Wire: 9092},
 	// Lazy behind its Wire port, as kafka: the host owns :5672 and the first AMQP
 	// connection starts the gateway (App.Wire).
 	{Name: "amqp", Prefixes: []string{"/v1/amqp"}, Wire: 5672},
-	{Name: "mq", Prefixes: []string{"/v1/mq"}},
+	{Name: "mq", Prefixes: []string{"/v1/mq"}, Embedded: true},
 	{Name: "skills", Prefixes: []string{"/.well-known/agent-skills/:skill/SKILL.md", "/.well-known/agent-skills/:product/index.json", "/.well-known/agent-skills/index.json"}, Embedded: true},
 	// Turn because allowance and ai read their ceilings here, over the plane, on
 	// every completion a turn makes.
@@ -106,9 +106,9 @@ var Apps = []App{
 	// name. The code moved with them — github.com/hanzoai/metrics is retired and
 	// its endpoint now ships in github.com/hanzoai/o11y/metrics — but the capability
 	// did not: a shared module is shared code, not a second owner of the address.
-	{Name: "metrics", Prefixes: []string{"/v1/metrics"}},
-	{Name: "ingress", Prefixes: []string{"/v1/ingress"}},
-	{Name: "account", Prefixes: []string{"/v1/account"}},
+	{Name: "metrics", Prefixes: []string{"/v1/metrics"}, Embedded: true},
+	{Name: "ingress", Prefixes: []string{"/v1/ingress"}, Embedded: true},
+	{Name: "account", Prefixes: []string{"/v1/account"}, Embedded: true},
 	// The three root /.well-known documents are named EXACTLY, one prefix each, and
 	// naming them at all is new: OIDC discovery and JWKS live at the ISSUER root by
 	// spec (RFC 8414 / OIDC Discovery 1.0), so while iam was relayed the only thing
@@ -139,7 +139,7 @@ var Apps = []App{
 	// apps/o11y/summary.go.
 	// Eager (Embedded in-process): owns persistent OTLP/ZAP ingest listeners (:4317-:4319) and event-sentinel consumer.
 	{Name: "o11y", Prefixes: []string{"/v1/o11y"}, Eager: true, Embedded: true},
-	{Name: "authz", Prefixes: []string{"/v1/authz/check", "/v1/authz/health", "/v1/authz/policies", "/v1/authz/readyz"}},
+	{Name: "authz", Prefixes: []string{"/v1/authz/check", "/v1/authz/health", "/v1/authz/policies", "/v1/authz/readyz"}, Embedded: true},
 	// ONE ROOT. As "/v1" this row was the fleet's route of last resort: every path
 	// no app named deeper — the whole OpenAI-compatible surface among them — landed
 	// on commerce and answered its 404. The "/v1" remainder is ai's row now, at the
@@ -209,7 +209,7 @@ var Apps = []App{
 	// (org, space), a drive as the first key segment inside it — so the two are
 	// siblings and not layers, and neither is reachable through the other's
 	// address. ONE prefix, because every route it serves is under it.
-	{Name: "space", Prefixes: []string{"/v1/space"}},
+	{Name: "space", Prefixes: []string{"/v1/space"}, Embedded: true},
 	// provisioning allocates a store of one of seven kinds and hands back its
 	// connection: one act, one store, one address (HIP-1164 §2). The row carried
 	// three further roots — /v1/s3, /v1/search/query and /v1/vector — that no route
@@ -217,7 +217,7 @@ var Apps = []App{
 	// the root from the app that does answer there, so they are gone. The admin
 	// prefix is the operator's whole-backend view of the vector store it allocates
 	// into (apps/provisioning/inventory.go).
-	{Name: "provisioning", Prefixes: []string{"/v1/admin/provisioning", "/v1/provisioning"}},
+	{Name: "provisioning", Prefixes: []string{"/v1/admin/provisioning", "/v1/provisioning"}, Embedded: true},
 	// The customer's money endpoint owns its whole root now. It held three leaves —
 	// balance, ledger, usage — beside twenty of commerce's, because the two split
 	// the address and neither claimed the stem: an unnamed leaf falls to ai's bare
@@ -254,11 +254,11 @@ var Apps = []App{
 	// every delegated build in the estate was refused 404 for two days while
 	// the served document went on advertising the door.
 	// Eager: runs continuous cluster build reconciler, runner queue, and compute meter loops.
-	{Name: "platform", Prefixes: []string{"/v1/platform", "/v1/build"}, Eager: true},
+	{Name: "platform", Prefixes: []string{"/v1/platform", "/v1/build"}, Eager: true, Embedded: true},
 	// Lazy (Embedded in-process): plane activity accounting keeps external site-edge and console instances warm without eager pinning.
 	{Name: "project", Pkg: "projects", Prefixes: []string{"/v1/project"}, Embedded: true},
 	{Name: "dns", Prefixes: []string{"/v1/dns"}, Embedded: true},
-	{Name: "domain", Prefixes: []string{"/v1/domain"}},
+	{Name: "domain", Prefixes: []string{"/v1/domain"}, Embedded: true},
 	{Name: "prompt", Prefixes: []string{"/v1/prompt"}, Embedded: true},
 	// The coding endpoint answers at /v1/agent/coding. A coding run IS an agent run:
 	// the engine is in this process because it needs the live session store the
@@ -281,11 +281,11 @@ var Apps = []App{
 	//
 	// Turn because every sandbox coding run asks it before its agent starts.
 	{Name: "environment", Prefixes: []string{"/v1/environment"}, Turn: true, Embedded: true},
-	{Name: "link", Prefixes: []string{"/v1/link"}},
-	{Name: "wallet", Prefixes: []string{"/v1/wallet"}},
-	{Name: "x402", Prefixes: []string{"/v1/x402"}},
-	{Name: "deploy", Prefixes: []string{"/v1/deploy/account/can-i", "/v1/deploy/applications", "/v1/deploy/callback", "/v1/deploy/clusters", "/v1/deploy/gitops", "/v1/deploy/health", "/v1/deploy/live", "/v1/deploy/login", "/v1/deploy/logout", "/v1/deploy/projects", "/v1/deploy/reconcile", "/v1/deploy/release", "/v1/deploy/session/userinfo", "/v1/deploy/settings", "/v1/deploy/stream/applications", "/v1/deploy/version"}},
-	{Name: "function", Pkg: "functions", Prefixes: []string{"/v1/function"}},
+	{Name: "link", Prefixes: []string{"/v1/link"}, Embedded: true},
+	{Name: "wallet", Prefixes: []string{"/v1/wallet"}, Embedded: true},
+	{Name: "x402", Prefixes: []string{"/v1/x402"}, Embedded: true},
+	{Name: "deploy", Prefixes: []string{"/v1/deploy/account/can-i", "/v1/deploy/applications", "/v1/deploy/callback", "/v1/deploy/clusters", "/v1/deploy/gitops", "/v1/deploy/health", "/v1/deploy/live", "/v1/deploy/login", "/v1/deploy/logout", "/v1/deploy/projects", "/v1/deploy/reconcile", "/v1/deploy/release", "/v1/deploy/session/userinfo", "/v1/deploy/settings", "/v1/deploy/stream/applications", "/v1/deploy/version"}, Embedded: true},
+	{Name: "function", Pkg: "functions", Prefixes: []string{"/v1/function"}, Embedded: true},
 	// THE BOARD: projects, the work items on them, the filters that make a board.
 	// A row here IS a task, so the address is the word — singular, like /v1/tool
 	// and /v1/team. It answered at /v1/todo, beside a /v1/tasks that was the
@@ -294,21 +294,21 @@ var Apps = []App{
 	//
 	// Turn because a coding run files its issue here as it starts.
 	{Name: "task", Prefixes: []string{"/v1/task"}, Turn: true, Embedded: true},
-	{Name: "template", Prefixes: []string{"/v1/template"}},
-	{Name: "blueprint", Prefixes: []string{"/v1/blueprint"}},
-	{Name: "framework", Prefixes: []string{"/v1/framework"}},
+	{Name: "template", Prefixes: []string{"/v1/template"}, Embedded: true},
+	{Name: "blueprint", Prefixes: []string{"/v1/blueprint"}, Embedded: true},
+	{Name: "framework", Prefixes: []string{"/v1/framework"}, Embedded: true},
 
-	{Name: "knowledge", Prefixes: []string{"/v1/knowledge"}},
+	{Name: "knowledge", Prefixes: []string{"/v1/knowledge"}, Embedded: true},
 	// graph is the assertion plane: entities, the relations between them, and
 	// who asserted each one when. It owns /v1/graph outright. GA: it carries
 	// retention (HIP-1198), which was the one thing holding it back.
-	{Name: "graph", Prefixes: []string{"/v1/graph"}},
-	{Name: "help", Prefixes: []string{"/v1/help"}},
-	{Name: "patrol", Prefixes: []string{"/v1/patrol"}},
-	{Name: "content", Prefixes: []string{"/v1/content"}},
+	{Name: "graph", Prefixes: []string{"/v1/graph"}, Embedded: true},
+	{Name: "help", Prefixes: []string{"/v1/help"}, Embedded: true},
+	{Name: "patrol", Prefixes: []string{"/v1/patrol"}, Embedded: true},
+	{Name: "content", Prefixes: []string{"/v1/content"}, Embedded: true},
 	// Eager: runs persistent webhooks-dispatch JetStream consumer with no HTTP wake trigger.
 	{Name: "webhook", Prefixes: []string{"/v1/webhook"}, Eager: true, Embedded: true},
-	{Name: "ml", Prefixes: []string{"/v1/ml/health", "/v1/ml/models"}},
+	{Name: "ml", Prefixes: []string{"/v1/ml/health", "/v1/ml/models"}, Embedded: true},
 	// risk owns /v1/risk OUTRIGHT — the per-organisation model plane that decides
 	// AND learns. It shares no prefix with the row above: `ml` is model SERVING
 	// (InferenceServices, predict) and it is live with customers on it, so the two
@@ -338,14 +338,14 @@ var Apps = []App{
 	// is a compliance record with a retention clock of its own. A separate row also
 	// means a separate per-tenant file, so no second process ever opens the
 	// decision plane's single-writer store.
-	{Name: "label", Prefixes: []string{"/v1/label"}},
+	{Name: "label", Prefixes: []string{"/v1/label"}, Embedded: true},
 	// reference is the LOOKUP DATA a decision consults and cannot derive:
 	// disposable-email domains, datacentre and Tor ranges, issuer prefixes, and how
 	// current the designation lists the screening engine holds are. It owns two
 	// stores — the tenant's overrides file and the Hanzo-maintained baseline tables
 	// nothing else writes — so it is its own capability, and it answers at its own
 	// name for the reason the label row above states.
-	{Name: "reference", Prefixes: []string{"/v1/reference"}},
+	{Name: "reference", Prefixes: []string{"/v1/reference"}, Embedded: true},
 	// /v1/risk/health is this app's own REAL probe (OwnsHealth), which the generic
 	// always-ok liveness route would otherwise shadow.
 	// dataset is the RECORD of what a model was fitted on: a versioned, immutable
@@ -362,25 +362,25 @@ var Apps = []App{
 	// store. One package holding two tenancy models is the shape a privilege bug
 	// grows in, so they are two rows claiming two disjoint roots, and zip refuses
 	// two owners for one prefix at compose time.
-	{Name: "dataset", Prefixes: []string{"/v1/dataset"}},
+	{Name: "dataset", Prefixes: []string{"/v1/dataset"}, Embedded: true},
 	{Name: "usage", Prefixes: []string{"/v1/usage"}, Embedded: true},
 	// It sat inside usage's prefix and answered under usage's name. The two are
 	// two capabilities — leaderboard keeps the opt-in store, usage keeps none —
 	// so it took its own name rather than folding into that one. The backfill is
 	// the SuperAdmin view of this capability and lives where those live.
-	{Name: "leaderboard", Prefixes: []string{"/v1/admin/leaderboard", "/v1/leaderboard"}},
+	{Name: "leaderboard", Prefixes: []string{"/v1/admin/leaderboard", "/v1/leaderboard"}, Embedded: true},
 	// Eager because the email drip runs here: its schedule and worker live in this
 	// child's own durable engine (apps/marketing/drip.go), so a step comes due only
 	// while the child is up, and a lazy one sends nothing until somebody asks. The
 	// operator's report on every org's sequences is the SuperAdmin view of this
 	// capability and lives where those live.
-	{Name: "ad", Prefixes: []string{"/v1/ad", "/v1/ads"}},
-	{Name: "campaign", Prefixes: []string{"/v1/campaign"}},
-	{Name: "validator", Prefixes: []string{"/v1/validator"}},
+	{Name: "ad", Prefixes: []string{"/v1/ad", "/v1/ads"}, Embedded: true},
+	{Name: "campaign", Prefixes: []string{"/v1/campaign"}, Embedded: true},
+	{Name: "validator", Prefixes: []string{"/v1/validator"}, Embedded: true},
 	// Unified social capability: /v1/channel and /v1/post are the two domain nouns
 	// over social's single account + post store (HIP-0139 §7.2).
-	{Name: "social", Prefixes: []string{"/v1/social", "/v1/channel", "/v1/post"}},
-	{Name: "standing", Prefixes: []string{"/v1/standing"}},
+	{Name: "social", Prefixes: []string{"/v1/social", "/v1/channel", "/v1/post"}, Embedded: true},
+	{Name: "standing", Prefixes: []string{"/v1/standing"}, Embedded: true},
 	// The INGESTION endpoint is load-bearing, not decorative: apps/event/event.go's
 	// `endpoints` table serves /v1/event, and every beacon the products emit lands on it.
 	// Listing only the read endpoints (as this row did) sent every write to commerce's
@@ -424,7 +424,7 @@ var Apps = []App{
 	// rather than behind a gate of its own — where a valid hanzo.ai bearer got a
 	// bare 401. The surface itself stays in hanzo.ai/ci, which is deployed
 	// standalone too; apps/ci mounts it rather than forking it.
-	{Name: "ci", Prefixes: []string{"/v1/ci"}},
+	{Name: "ci", Prefixes: []string{"/v1/ci"}, Embedded: true},
 	// TWO ROOTS, because git answers two audiences with two credentials.
 	// /v1/git is the control surface a person or an agent calls, behind the
 	// org a request carries. /v1/runner is the runner daemon's wire — five
@@ -434,10 +434,10 @@ var Apps = []App{
 	// because a poll loop must not sit behind a gate designed for a session.
 	{Name: "git", Prefixes: []string{"/v1/git", "/v1/runner", "/v1/admin/git"}, Embedded: true},
 	// Lazy: periodic reconcile scheduler is disabled by default (CLOUD_SYNC_RECONCILE_INTERVAL); webhook and manual triggers wake on demand.
-	{Name: "sync", Prefixes: []string{"/v1/sync"}},
-	{Name: "compute", Prefixes: []string{"/v1/compute"}},
-	{Name: "captable", Prefixes: []string{"/v1/captable"}},
-	{Name: "code", Prefixes: []string{"/v1/code"}},
+	{Name: "sync", Prefixes: []string{"/v1/sync"}, Embedded: true},
+	{Name: "compute", Prefixes: []string{"/v1/compute"}, Embedded: true},
+	{Name: "captable", Prefixes: []string{"/v1/captable"}, Embedded: true},
+	{Name: "code", Prefixes: []string{"/v1/code"}, Embedded: true},
 	// lsp answers at its OWN root. code and lsp are two reads of one repository
 	// — code is the static index, lsp the live language server that resolves
 	// through dependencies — and that makes them SIBLINGS, each at the address
@@ -446,7 +446,7 @@ var Apps = []App{
 	// for code intelligence and was an address answered by an app not named in
 	// it; the two are cross-referenced instead, which is what a reader actually
 	// follows. Adjacency in this list is documentation.
-	{Name: "lsp", Prefixes: []string{"/v1/lsp"}},
+	{Name: "lsp", Prefixes: []string{"/v1/lsp"}, Embedded: true},
 	// This row held "/v1/edge/nodes" — a top-level name for something that was never a
 	// product. Four unrelated things wore "edge": the on-device inference runtime
 	// (hanzoai/edge, a binary a customer runs on their own machine, so it has no cloud
@@ -466,32 +466,32 @@ var Apps = []App{
 	// capability (HIP-0139 §3.2), where a SuperAdmin issues, reads and revokes the
 	// invite codes that let a person in (apps/network invites_admin.go), as
 	// marketing's operator view is /v1/admin/marketing.
-	{Name: "network", Prefixes: []string{"/v1/admin/network", "/v1/network"}},
-	{Name: "share", Prefixes: []string{"/v1/share"}},
+	{Name: "network", Prefixes: []string{"/v1/admin/network", "/v1/network"}, Embedded: true},
+	{Name: "share", Prefixes: []string{"/v1/share"}, Embedded: true},
 	// Who conceived what, and when the machine was asked to write it: the server
 	// orders and stamps every record, so the sequence is evidence, not a draft.
-	{Name: "patent", Prefixes: []string{"/v1/patent"}},
+	{Name: "patent", Prefixes: []string{"/v1/patent"}, Embedded: true},
 	// Forms (github.com/hanzoai/form): defined once, answered at a public address,
 	// every response routed to the event plane, the CRM, mail and webhooks. The
 	// platform's settings of forms answer at the operator's depth beside it.
-	{Name: "form", Prefixes: []string{"/v1/form", "/v1/admin/form"}},
+	{Name: "form", Prefixes: []string{"/v1/form", "/v1/admin/form"}, Embedded: true},
 	// Product reviews from verified buyers: a storefront shows a product's
 	// published reviews, and a buyer sends one, proving the purchase against the
 	// store the org connected. Every review waits for an org admin to publish it.
-	{Name: "review", Prefixes: []string{"/v1/review"}},
+	{Name: "review", Prefixes: []string{"/v1/review"}, Embedded: true},
 	// Two subtrees. The trust centre a data room backs is a PRODUCT any org runs,
 	// so its platform roster — the one cross-tenant read, refused to anyone who is
 	// not a SuperAdmin — answers at the operator's depth beside the tenant surface.
-	{Name: "dataroom", Prefixes: []string{"/v1/dataroom", "/v1/admin/dataroom"}},
-	{Name: "explorer", Prefixes: []string{"/v1/explorer"}},
+	{Name: "dataroom", Prefixes: []string{"/v1/dataroom", "/v1/admin/dataroom"}, Embedded: true},
+	{Name: "explorer", Prefixes: []string{"/v1/explorer"}, Embedded: true},
 	// Chain data of a different kind, and its own capability rather than a second
 	// face on explorer's: explorer answers how far an INDEXER has caught up and what
 	// the oracles publish, while this answers what is deployed on each chain and what
 	// its market maker amounts to. Two questions, two stores of truth upstream, two
 	// names. Both are reads of a public ledger and neither owns any chain state.
-	{Name: "market", Prefixes: []string{"/v1/market"}},
-	{Name: "security", Prefixes: []string{"/v1/security"}},
-	{Name: "cyber", Prefixes: []string{"/v1/cyber"}},
+	{Name: "market", Prefixes: []string{"/v1/market"}, Embedded: true},
+	{Name: "security", Prefixes: []string{"/v1/security"}, Embedded: true},
+	{Name: "cyber", Prefixes: []string{"/v1/cyber"}, Embedded: true},
 	// Two planes over one store: the org surface at the app's name, and the
 	// per-user connector plane at the owner's noun. Both are named because an app
 	// serves only what its prefixes name.
@@ -499,7 +499,7 @@ var Apps = []App{
 	// Turn because a Slack event lands here and Slack wants its answer inside
 	// three seconds, and because every turn asks it who is speaking and sends its
 	// reply through it.
-	{Name: "provider", Prefixes: []string{"/v1/provider", "/v1/connection"}, Turn: true},
+	{Name: "provider", Prefixes: []string{"/v1/provider", "/v1/connection"}, Turn: true, Embedded: true},
 	// The browser tag config is served by the projects app, which holds both the
 	// handler and the project store it reads (apps/projects/tags.go); it is under
 	// that app's prefix, so this row does not name it. A prefix must be claimed
@@ -508,9 +508,9 @@ var Apps = []App{
 	{Name: "destination", Prefixes: []string{"/v1/destination"}, Eager: true, Embedded: true},
 	// Hanzo Edge: provider-agnostic CDN & edge cache control plane (/v1/edge),
 	// configurable across edge providers via KMS; DNS stays on /v1/dns.
-	{Name: "edge", Prefixes: []string{"/v1/edge"}},
-	{Name: "cloudflare", Prefixes: []string{"/v1/cloudflare"}},
-	{Name: "sbom", Prefixes: []string{"/v1/sbom"}},
+	{Name: "edge", Prefixes: []string{"/v1/edge"}, Embedded: true},
+	{Name: "cloudflare", Prefixes: []string{"/v1/cloudflare"}, Embedded: true},
+	{Name: "sbom", Prefixes: []string{"/v1/sbom"}, Embedded: true},
 	// The collaborator lanes — the Y.js WebSocket and the markup snapshot RPC — are
 	// branches of /v1/team now. They answered at a bare /collaborator, app-level
 	// because the Team front derives both from COLLABORATOR_URL rather than from the
@@ -520,14 +520,14 @@ var Apps = []App{
 	// names the new address in the one config value it already reads.
 	// /v1/admin/team is the operator's cross-org directory of the spaces this app
 	// stores (apps/team/admin.go); it precedes admin's /v1/admin row, so it wins.
-	{Name: "team", Prefixes: []string{"/v1/team", "/v1/admin/team"}},
+	{Name: "team", Prefixes: []string{"/v1/team", "/v1/admin/team"}, Embedded: true},
 	// One prefix, because the call client is not here any more: it is its own
 	// image on its own host (ghcr.io/hanzoai/meet at meet.hanzo.ai) and this row
 	// used to claim /meet for the //go:embed copy. What is left is the whole
 	// /v1/meet subtree rather than its leaves — naming each leaf was a list that
 	// had to be edited every time a route was added, and an unnamed leaf falls to
 	// whichever row holds the bare remainder.
-	{Name: "meet", Prefixes: []string{"/v1/meet"}},
+	{Name: "meet", Prefixes: []string{"/v1/meet"}, Embedded: true},
 	// Turn because a sandbox reads its runtime here, over the plane, on every
 	// lease a coding run takes.
 	{Name: "settings", Prefixes: []string{"/v1/settings"}, Turn: true, Embedded: true},
@@ -541,18 +541,18 @@ var Apps = []App{
 	// Mail as its own capability: verify an address, send through the org's own SES or
 	// SendGrid account, read a message's delivery status. notify sends to whatever
 	// channel a code or an alert needs; this is the address a person's mail lives at.
-	{Name: "email", Prefixes: []string{"/v1/email"}},
+	{Name: "email", Prefixes: []string{"/v1/email"}, Embedded: true},
 	// Turn because every chat turn runs here, and it is reached only over the
 	// plane, which the host never sees.
 	{Name: "transport", Prefixes: []string{"/v1/transport"}, Turn: true, Embedded: true},
-	{Name: "gateway", Prefixes: []string{"/v1/gateway"}},
+	{Name: "gateway", Prefixes: []string{"/v1/gateway"}, Embedded: true},
 	{Name: "entitlement", Prefixes: []string{"/v1/entitlement"}, Embedded: true},
 	// The three file addresses used to be roots of their own — /v1/upload,
 	// /v1/download, /v1/files — because that is the shape the LibreChat code
 	// interpreter's clients compose. They compose them off a CONFIGURABLE base,
 	// so the fold costs a base-URL change and no wire change: a session's files
 	// are the session's, and the session is exec's.
-	{Name: "exec", Prefixes: []string{"/v1/exec"}},
+	{Name: "exec", Prefixes: []string{"/v1/exec"}, Embedded: true},
 	// Turn, all three, because a turn calls them as tools: a coding run leases
 	// its machine from sandbox, and a question about the world is answered by
 	// searching and then reading the pages that come back.
@@ -565,20 +565,20 @@ var Apps = []App{
 	// Beside the two surfaces that read the web, because it measures the same web
 	// one layer up: websearch asks what a query returns, crawl reads one page, and
 	// seo asks what a phrase is worth and where a domain places for it.
-	{Name: "seo", Prefixes: []string{"/v1/seo"}},
-	{Name: "index", Prefixes: []string{"/v1/index"}},
-	{Name: "catalog", Prefixes: []string{"/v1/catalog"}},
+	{Name: "seo", Prefixes: []string{"/v1/seo"}, Embedded: true},
+	{Name: "index", Prefixes: []string{"/v1/index"}, Embedded: true},
+	{Name: "catalog", Prefixes: []string{"/v1/catalog"}, Embedded: true},
 	// The product TAXONOMY — categories, tags and display order — beside catalog
 	// rather than inside it, and beside commerce rather than inside it. catalog is
 	// the deployed-sites corpus and commerce's `product` is a priced SKU; this is
 	// navigation copy, most of which is not purchasable and has no price.
-	{Name: "taxonomy", Prefixes: []string{"/v1/taxonomy"}},
-	{Name: "world", Prefixes: []string{"/v1/world"}},
-	{Name: "worlds", Prefixes: []string{"/v1/worlds"}, Stage: Alpha},
+	{Name: "taxonomy", Prefixes: []string{"/v1/taxonomy"}, Embedded: true},
+	{Name: "world", Prefixes: []string{"/v1/world"}, Embedded: true},
+	{Name: "worlds", Prefixes: []string{"/v1/worlds"}, Stage: Alpha, Embedded: true},
 	// web3 is named for the domain and serves none of it under /v1/web3, so the
 	// /v1/<name> default would cover nothing it registers — the apps/plan defect.
 	// The three prefixes are its whole surface (chains, rpc, tokens).
-	{Name: "web3", Prefixes: []string{"/v1/web3"}},
+	{Name: "web3", Prefixes: []string{"/v1/web3"}, Embedded: true},
 	// A bot RUN and the relay to the executor that drives it — two route families
 	// under one prefix:
 	//
@@ -588,26 +588,26 @@ var Apps = []App{
 	// The relay's greedy wildcard sits under its own segment. It was
 	// app.All("/v1/bot/*") once, one specificity rule away from swallowing every
 	// sibling above it.
-	{Name: "bot", Prefixes: []string{"/v1/bot"}},
+	{Name: "bot", Prefixes: []string{"/v1/bot"}, Embedded: true},
 	// The MACHINES, which are not a kind of bot. A node dials in over a socket and
 	// is asked to run commands it declared it can run; a bot run is a task the
 	// executor drives on a surface it rents. Two stores, two addresses, two names
 	// — HIP-0139 §7.2, which permits a split along a store boundary and only
 	// there: the node plane's is the presence registry over Hanzo KV, the run
 	// plane's is the executor's own, and neither reads the other's.
-	{Name: "node", Prefixes: []string{"/v1/node"}},
-	{Name: "author", Prefixes: []string{"/v1/admin/author", "/v1/author"}},
-	{Name: "audit", Pkg: "auditlog", Prefixes: []string{"/v1/audit"}},
-	{Name: "affiliate", Prefixes: []string{"/v1/admin/affiliate", "/v1/affiliate"}},
-	{Name: "esign", Prefixes: []string{"/v1/esign"}},
+	{Name: "node", Prefixes: []string{"/v1/node"}, Embedded: true},
+	{Name: "author", Prefixes: []string{"/v1/admin/author", "/v1/author"}, Embedded: true},
+	{Name: "audit", Pkg: "auditlog", Prefixes: []string{"/v1/audit"}, Embedded: true},
+	{Name: "affiliate", Prefixes: []string{"/v1/admin/affiliate", "/v1/affiliate"}, Embedded: true},
+	{Name: "esign", Prefixes: []string{"/v1/esign"}, Embedded: true},
 	// search is the QUERY surface — hybrid keyword+semantic over the org's own
 	// corpora at POST /v1/search — and, since product dissolved into the two
 	// capabilities that owned its roots, the Meilisearch inventory at
 	// /v1/search/{indexes,stats}. Allocating a search index is a different act and
 	// lives at /v1/provisioning/search.
-	{Name: "search", Prefixes: []string{"/v1/search", "/v1/admin/search"}},
-	{Name: "eval", Prefixes: []string{"/v1/eval"}},
-	{Name: "benchmark", Prefixes: []string{"/v1/benchmark"}},
+	{Name: "search", Prefixes: []string{"/v1/search", "/v1/admin/search"}, Embedded: true},
+	{Name: "eval", Prefixes: []string{"/v1/eval"}, Embedded: true},
+	{Name: "benchmark", Prefixes: []string{"/v1/benchmark"}, Embedded: true},
 	{Name: "research", Prefixes: []string{"/v1/research"}, Embedded: true},
 	{Name: "science", Prefixes: []string{"/v1/science"}, Embedded: true},
 	{Name: "zoo", Prefixes: []string{"/v1/zoo"}, Embedded: true},
@@ -618,9 +618,9 @@ var Apps = []App{
 	// over train's store, kept in its bucket under its org key and installed in its
 	// published set, and a store has one owner.
 	{Name: "train", Prefixes: []string{"/v1/train", "/v1/capabilities"}, Embedded: true},
-	{Name: "experiment", Prefixes: []string{"/v1/experiment"}},
-	{Name: "finance", Pkg: "books", Prefixes: []string{"/v1/finance"}},
-	{Name: "treasury", Prefixes: []string{"/v1/admin/treasury", "/v1/treasury"}},
+	{Name: "experiment", Prefixes: []string{"/v1/experiment"}, Embedded: true},
+	{Name: "finance", Pkg: "books", Prefixes: []string{"/v1/finance"}, Embedded: true},
+	{Name: "treasury", Prefixes: []string{"/v1/admin/treasury", "/v1/treasury"}, Embedded: true},
 	// Eager for kms's reason: admin holds the deployment's one audit trail, and
 	// every audited write in every process appends to it over the plane, so it is
 	// up before the first write and never evicted. It also keeps the operator
@@ -628,8 +628,8 @@ var Apps = []App{
 	// analytics owns /v1/analytics (HIP-1405). It was first mounted by admin,
 	// which the address ratchet refused: a route belongs under its owner's name.
 	// Its own app makes the address and the binary that serves it agree.
-	{Name: "analytics", Prefixes: []string{"/v1/analytics"}},
-	{Name: "admission", Prefixes: []string{"/v1/admission"}, Stage: Alpha},
+	{Name: "analytics", Prefixes: []string{"/v1/analytics"}, Embedded: true},
+	{Name: "admission", Prefixes: []string{"/v1/admission"}, Stage: Alpha, Embedded: true},
 	// THE DURABLE ENGINE, and the address is the engine's own word: a run here is a
 	// WORKFLOW made of ACTIVITIES. It answered at /v1/tasks, which said the same
 	// thing twice — a task is the work item on the board at /v1/task — so one word
@@ -645,7 +645,7 @@ var Apps = []App{
 	//
 	// Turn (Embedded in-process): runs platform cron schedules and /v1/admin/backup durable tasks.
 	{Name: "workflow", Prefixes: []string{"/v1/workflow", "/v1/admin/backup"}, Turn: true, Embedded: true},
-	{Name: "tel", Prefixes: []string{"/v1/tel"}},
+	{Name: "tel", Prefixes: []string{"/v1/tel"}, Embedded: true},
 	// The address was already the word: the product is Hanzo Auto, the app has
 	// always served one group at /v1/auto, and HIP-1063's front matter reads
 	// capability: auto. Only the package name was out of step, so HIP-0139 §7.3
@@ -660,7 +660,7 @@ var Apps = []App{
 	// flow, auto, and workflow share the ONE embedded hanzoai/tasks engine
 	// (tasks-workflow) rather than spawning a siloed tasks-flow engine.
 	{Name: "flow", Prefixes: []string{"/v1/flows"}, Embedded: true},
-	{Name: "engine", Prefixes: []string{"/v1/engine"}},
+	{Name: "engine", Prefixes: []string{"/v1/engine"}, Embedded: true},
 	{Name: "registry", Prefixes: []string{"/v1/registry"}, Embedded: true},
 	// The tool plane also serves the CALLER's own tools — its connectors, skills,
 	// agents, and the external MCP servers it enabled — which are rows and could
@@ -676,10 +676,10 @@ var Apps = []App{
 	// /v1/mcp root entirely: that address is the host's agent MCP server.
 	// Turn (Embedded in-process): resolves org skills and external MCP servers before every coding run harness starts.
 	{Name: "tool", Pkg: "tools", Prefixes: []string{"/v1/tool"}, Turn: true, Embedded: true},
-	{Name: "marketplace", Prefixes: []string{"/v1/marketplace"}},
-	{Name: "referral", Prefixes: []string{"/v1/admin/referral/bonuses", "/v1/admin/referral/sweep", "/v1/referral"}},
-	{Name: "guide", Prefixes: []string{"/v1/guide"}},
-	{Name: "company", Prefixes: []string{"/v1/company"}},
+	{Name: "marketplace", Prefixes: []string{"/v1/marketplace"}, Embedded: true},
+	{Name: "referral", Prefixes: []string{"/v1/admin/referral/bonuses", "/v1/admin/referral/sweep", "/v1/referral"}, Embedded: true},
+	{Name: "guide", Prefixes: []string{"/v1/guide"}, Embedded: true},
+	{Name: "company", Prefixes: []string{"/v1/company"}, Embedded: true},
 	{Name: "compliance", Prefixes: []string{"/v1/compliance"}, Embedded: true},
 	// A DIFFERENT NOUN from the row above, and the two must never be merged.
 	// compliance is the CUSTOMER's identity verification — KYC/KYB onboarding,
@@ -687,28 +687,28 @@ var Apps = []App{
 	// organization's own control posture, published for a reviewer to read. One
 	// is about who your customer is; the other is about how you run. They share
 	// a vocabulary and nothing else, so they get two names and two prefixes.
-	{Name: "trust", Prefixes: []string{"/v1/trust"}},
-	{Name: "legal", Prefixes: []string{"/v1/legal"}},
+	{Name: "trust", Prefixes: []string{"/v1/trust"}, Embedded: true},
+	{Name: "legal", Prefixes: []string{"/v1/legal"}, Embedded: true},
 	// W-9s and 1099s between the companies formed here. Beside legal, whose
 	// e-signature it asks for the W-9 certification, and after company, which forms
 	// the entities it serves.
-	{Name: "tax", Prefixes: []string{"/v1/tax"}},
+	{Name: "tax", Prefixes: []string{"/v1/tax"}, Embedded: true},
 	// An org as an economic principal: the composed read over company, tax, wallet
 	// and agents, sanctions screening, the clearance a payer asks before it pays,
 	// and the signed statement of which principal an agent answers to. After tax,
 	// whose forms and rules it reads. Its code is apps/principals: sdk/principal
 	// is the leaf the root and every app import for who the caller is, and a
 	// served app imports the root, so the two cannot be one package.
-	{Name: "principal", Pkg: "principals", Prefixes: []string{"/v1/principal"}},
-	{Name: "ask", Prefixes: []string{"/v1/ask"}},
-	{Name: "translate", Prefixes: []string{"/v1/translate"}},
+	{Name: "principal", Pkg: "principals", Prefixes: []string{"/v1/principal"}, Embedded: true},
+	{Name: "ask", Prefixes: []string{"/v1/ask"}, Embedded: true},
+	{Name: "translate", Prefixes: []string{"/v1/translate"}, Embedded: true},
 	// Everything a person made, from every product, in one index: Chat's images
 	// and files, Dev's patches and reports, Studio's posters and renders, what a
 	// workflow produced. Every product files its artifacts here, over the plane or
 	// through /v1/library, so there is one asset store and it is this one.
-	{Name: "library", Prefixes: []string{"/v1/library"}},
+	{Name: "library", Prefixes: []string{"/v1/library"}, Embedded: true},
 	// Lazy: HTTP-initiated studio workflows pin the process via active durable job tracking until completion.
-	{Name: "studio", Prefixes: []string{"/v1/studio"}},
+	{Name: "studio", Prefixes: []string{"/v1/studio"}, Embedded: true},
 	// Eager: owns background reward feeder workers (usage, milestone, and post sweep loops in apps/reward/reward.go).
 	{Name: "reward", Prefixes: []string{"/v1/admin/reward", "/v1/reward"}, Eager: true, Embedded: true},
 	// Lazy: admin-only fault triage loop; durable JetStream stream retains unacked events until activated on demand.
@@ -739,5 +739,5 @@ var Apps = []App{
 	// Gates, not Prefixes: zen ROUTES nothing and WRAPS ai's "/v1". Stating it
 	// here is what gives plugin/zen a grant to install the Claim on, without
 	// re-making the routing claim that Coresident exists to remove.
-	{Name: "plugins", Prefixes: []string{"/v1/admin/plugins"}},
+	{Name: "plugins", Prefixes: []string{"/v1/admin/plugins"}, Embedded: true},
 }

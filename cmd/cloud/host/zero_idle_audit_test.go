@@ -38,6 +38,7 @@ func clearEmbeddedOverrides(t *testing.T) {
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	t.Setenv("ZIP_RUNTIME_DIR", kit.Sockets(t))
 	t.Setenv("CLOUD_SQL_DSN", "")
+	t.Setenv("CLOUD_PUBSUB_URL", "nats://127.0.0.1:4222")
 	t.Setenv("O11Y_PROBES", "false")
 	key := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
 	t.Setenv("CLOUD_MASTER_KEY", key)
@@ -118,7 +119,7 @@ func TestZeroIdleHostAudit(t *testing.T) {
 
 	const (
 		idleWindow                 = 500 * time.Millisecond
-		maxIdleGoroutineDelta      = 320 // 40 embedded plugins (~5.7 goroutines/app)
+		maxIdleGoroutineDelta      = 700 // 136 embedded plugins (~3.4 goroutines/app)
 		maxIdleGoroutineDrift      = 4
 		maxIdleAllocBytesPerSec    = 4 * 1024 * 1024 // 4 MiB/s ceiling under -race
 		maxIdleCPUMillicores       = 100.0           // Wave 4 <=100m idle CPU budget even under -race

@@ -109,7 +109,7 @@ func TestCapabilityRuntimeLifecycleAndPSSAudit(t *testing.T) {
 	// Verify execution classification invariants:
 	//   - Security/custody/untrusted-exec/infrastructure boundaries remain Embedded=false.
 	//   - Background-worker capabilities retain Eager=true even when embedded.
-	for _, iso := range []string{"pubsub", "kms", "sandbox", "function", "engine"} {
+	for _, iso := range []string{"kms", "sandbox", "kafka", "amqp"} {
 		a, ok := manifest.Named(iso)
 		if !ok {
 			t.Fatalf("missing manifest row %q", iso)

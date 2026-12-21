@@ -78,6 +78,7 @@ func TestEmbeddedCommerceMountsOnceServesAllOrgsInProcess(t *testing.T) {
 	t.Setenv("CLOUD_BRAND", "hanzo")
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	t.Setenv("ZIP_RUNTIME_DIR", kit.Sockets(t))
+	t.Setenv("CLOUD_PUBSUB_URL", "nats://127.0.0.1:4222")
 	t.Setenv("O11Y_PROBES", "false")
 	// Deterministic 32-byte test master key so encrypted SQLite stores boot cleanly.
 	key := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
@@ -118,18 +119,19 @@ func TestEmbeddedCommerceMountsOnceServesAllOrgsInProcess(t *testing.T) {
 	}
 	app.Use(emb.Routes)
 	app.OnShutdown(emb.Shutdown)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = emb.Shutdown(ctx)
+		_ = app.ShutdownWithContext(ctx)
+		readiness.Clear("commerce")
+	})
 	if err := webui.Use(app, consoleBundle()); err != nil {
 		t.Fatalf("webui.Use: %v", err)
 	}
 	if err := app.Build(); err != nil {
 		t.Fatalf("host app.Build() with embedded commerce failed: %v", err)
 	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = app.ShutdownWithContext(ctx)
-		readiness.Clear("commerce")
-	})
 
 	// 1. Zero separate Commerce child plugin in zip's process table.
 	for _, p := range app.Plugins() {

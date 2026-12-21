@@ -116,6 +116,7 @@ func TestEmbeddedDNSAndSkillsMountInProcessWithZeroChildren(t *testing.T) {
 	t.Setenv("CLOUD_BRAND", "hanzo")
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	t.Setenv("ZIP_RUNTIME_DIR", kit.Sockets(t))
+	t.Setenv("CLOUD_PUBSUB_URL", "nats://127.0.0.1:4222")
 	t.Setenv("O11Y_PROBES", "false")
 	t.Setenv("O11Y_UPSTREAM", "http://127.0.0.1:1")
 	key := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))

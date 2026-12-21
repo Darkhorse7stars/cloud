@@ -405,10 +405,13 @@ const (
 
 	// GitMirror declares (or removes) a native repo's OUTBOUND mirror target. The
 	// sync engine decides a mirror should exist; the git app owns the repos and
-	// the reactor that pushes them. Two processes, so declaring it was a nil call
-	// that reported "git mirror controller not registered" while git was healthy
-	// in the other process.
+	// the reactor that pushes them.
 	GitMirror = "git_mirror"
+
+	// SyncMirror declares (or withdraws) a forge-hosted repo's OUTBOUND mirror
+	// target on the sync app (distinct from GitMirror on the git app so both
+	// subsystems compose cleanly on the shared in-process plane).
+	SyncMirror = "sync_mirror"
 
 	// GitHome moves a repository whose history is held in git's own store into
 	// the org's made code workspace on the forge and links it there, so coding

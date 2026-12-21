@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/namespace"
 )
 
@@ -32,17 +33,9 @@ import (
 const orphanReapInterval = 5 * time.Minute
 
 func runOrphanReaper(s *cloud.Service[state], ctx context.Context) {
-	lead := s.Coord.Lead("platform:orphans")
-	t := time.NewTicker(orphanReapInterval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			lead.Do(ctx, func(ctx context.Context) { reapOrphans(s, ctx) })
-		}
-	}
+	coord.RunAsLeader(ctx, s.Coord, "platform:orphans", nil, orphanReapInterval, func(ctx context.Context) {
+		reapOrphans(s, ctx)
+	})
 }
 
 // reapOrphans deletes every app whose IAM project no longer exists, tearing down

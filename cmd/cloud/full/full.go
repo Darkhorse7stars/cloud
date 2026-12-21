@@ -271,4 +271,7 @@ func Register(add func(cloud.Plugin)) {
 	for _, p := range plugins {
 		add(p)
 	}
+	for _, p := range fleetPlugins {
+		add(p)
+	}
 }

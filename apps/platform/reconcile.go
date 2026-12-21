@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/coord"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
@@ -56,19 +57,12 @@ const (
 	buildDeadline = 45 * time.Minute
 )
 
-// runBuildReconciler ticks reconcileBuilds until ctx is cancelled (Shutdown).
+// runBuildReconciler runs reconcileOnce under leadership whenever a build/deploy
+// wakes the loop or on the fallback safety interval until ctx is cancelled.
 func runBuildReconciler(s *cloud.Service[state], ctx context.Context) {
-	lead := s.Coord.Lead("platform:builds")
-	t := time.NewTicker(buildReconcileInterval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			lead.Do(ctx, func(ctx context.Context) { reconcileOnce(s, ctx) })
-		}
-	}
+	coord.RunAsLeader(ctx, s.Coord, "platform:builds", s.State.reconcileWake, buildReconcileInterval, func(ctx context.Context) {
+		reconcileOnce(s, ctx)
+	})
 }
 
 // reconcileOnce is one tick: start what may start, record what ended, give back

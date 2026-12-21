@@ -77,23 +77,15 @@ const queueLease = "platform:queue"
 func init() { coord.Fence(queueLease) }
 
 func runQueue(s *cloud.Service[state], ctx context.Context) {
-	lead := s.Coord.Lead(queueLease)
-	t := time.NewTicker(queueInterval)
-	defer t.Stop()
 	due := false // a GitHub reconcile is owed, and waits for a pass that can run it
-	for tick := 1; ; tick++ {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			due = due || tick%githubEvery == 0
-			lead.Do(ctx, func(ctx context.Context) {
-				if drain(s, ctx, due) {
-					due = false
-				}
-			})
+	tick := 0
+	coord.RunAsLeader(ctx, s.Coord, queueLease, s.State.queueWake, queueInterval, func(ctx context.Context) {
+		tick++
+		due = due || tick%githubEvery == 0
+		if drain(s, ctx, due) {
+			due = false
 		}
-	}
+	})
 }
 
 // drain fills the cluster's room for runners from GitHub's failed deliveries,

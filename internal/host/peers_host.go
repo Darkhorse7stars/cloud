@@ -43,7 +43,7 @@ func init() {
 			return cloud.SyncResult{Ran: out.Ran, Skipped: out.Skipped}, nil
 		},
 		EnsureGitMirror: func(ctx context.Context, org, project, repo, url string, enabled bool) error {
-			_, err := cloud.Ask[client.MirrorIn, client.Mirrored](cloud.For(ctx, org), "sync", client.GitMirror,
+			_, err := cloud.Ask[client.MirrorIn, client.Mirrored](cloud.For(ctx, org), "sync", client.SyncMirror,
 				&client.MirrorIn{Project: project, Repo: repo, URL: url, Enabled: enabled})
 			return err
 		},

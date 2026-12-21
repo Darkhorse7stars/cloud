@@ -937,6 +937,8 @@ func hostnameOr(def string) string {
 // hanzoai/o11y/metrics registers its own addresses whole, so they are declared on
 // a definition of their own and composed through the grant, which refuses any
 // address outside /v1/metrics.
+var describeMetricsOnce sync.Once
+
 func UseMetrics(app cloud.Router, deps cloud.Deps) error {
 	if err := metrics.Use(app.Group(""), metrics.Deps{
 		Logger: luxlog.Default(), DataDir: cloud.DataDir(), Brand: cloud.Brand(),
@@ -944,7 +946,7 @@ func UseMetrics(app cloud.Router, deps cloud.Deps) error {
 	}); err != nil {
 		return err
 	}
-	describeMetrics()
+	describeMetricsOnce.Do(describeMetrics)
 	return nil
 }
 

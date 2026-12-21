@@ -40,6 +40,7 @@ import (
 	"lux.network/metric"
 
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/coord"
 )
 
 // fleetTargets is the ONE registry of where a Hanzo service answers, and both
@@ -327,9 +328,14 @@ func upgauge(r metric.Registerer) metric.GaugeVec {
 }
 
 // fleetProber is pinned for the process life so Shutdown can stop it.
-var fleetProber *prober.Prober
+var (
+	fleetProberMu     sync.Mutex
+	fleetProber       *prober.Prober
+	fleetProberCancel context.CancelFunc
+)
 
-// mountProbes starts the fleet health probes.
+// mountProbes starts the fleet health probes on the single replica holding the
+// "o11y:probes" deployment lease (cutting redundant multi-replica probing 3x).
 //
 // Opt-out rather than opt-in: this is the availability signal alerting depends
 // on, and a signal that defaults to off is one that is off in the deployment
@@ -362,18 +368,38 @@ func mountProbes(deps cloud.Deps, instruments metric.Registerer) error {
 		log.Warn("fleet health probes not started", "err", err)
 		return nil
 	}
-	p.Start(context.Background())
-	fleetProber = p
 
-	log.Info("fleet health probes running",
+	ctx, cancel := context.WithCancel(context.Background())
+	fleetProberMu.Lock()
+	fleetProber = p
+	fleetProberCancel = cancel
+	fleetProberMu.Unlock()
+
+	wake := make(chan struct{}, 1)
+	coord.Wake(wake)
+	go coord.RunAsLeader(ctx, nil, "o11y:probes", wake, interval, func(lctx context.Context) {
+		p.Start(lctx)
+		<-lctx.Done()
+		p.Stop()
+	})
+
+	log.Info("fleet health probes running (leader-elected)",
 		"targets", len(fleetTargets), "interval", interval, "metric", "hanzo_service_up")
 	return nil
 }
 
 // stopProbes is called from the subsystem's Shutdown.
 func stopProbes() {
-	if fleetProber != nil {
-		fleetProber.Stop()
-		fleetProber = nil
+	fleetProberMu.Lock()
+	cancel := fleetProberCancel
+	p := fleetProber
+	fleetProberCancel = nil
+	fleetProber = nil
+	fleetProberMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if p != nil {
+		p.Stop()
 	}
 }
