@@ -98,7 +98,6 @@ var SQLStores = map[string]string{
 	"o11y":               "o11y",
 	"o11y_annotations":   "o11y",
 	"objects":            "git",
-	"ssh_keys":           "git",
 	"patent":             "patent",
 	"planlinks":          "commerce",
 	"platform":           "platform",
