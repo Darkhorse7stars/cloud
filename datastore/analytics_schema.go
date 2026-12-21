@@ -4,7 +4,11 @@ package datastore
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"strings"
+	"sync"
 	"sync/atomic"
 )
 
@@ -1299,7 +1303,10 @@ var analyticsViewDDLs = []AnalyticsDDL{
 	},
 }
 
-var analyticsSchemaReady atomic.Bool
+var (
+	analyticsSchemaMu    sync.Mutex
+	analyticsSchemaReady atomic.Bool
+)
 
 // AnalyticsTableDDLs returns a copy of all canonical analytics table DDL descriptors.
 func AnalyticsTableDDLs() []AnalyticsDDL {
@@ -1333,10 +1340,61 @@ func tableExists(ctx context.Context, db, table string) (bool, error) {
 	return dsUint64(rows[0]["c"]) > 0, nil
 }
 
+const analyticsViewsDigestPipeline = "analytics_views_sha256"
+
+func analyticsViewsDigest() string {
+	h := sha256.New()
+	for _, v := range analyticsViewDDLs {
+		h.Write([]byte(v.Name))
+		h.Write([]byte{'\n'})
+		h.Write([]byte(v.SQL))
+		h.Write([]byte{'\n'})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func existingAnalyticsViews(ctx context.Context) (map[string]bool, error) {
+	rows, err := Query(ctx, `SELECT name FROM system.tables WHERE database = ? AND engine = 'View'`, analyticsDatabase)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		if name, ok := r["name"].(string); ok && name != "" {
+			out[analyticsDatabase+"."+name] = true
+		}
+	}
+	return out, nil
+}
+
+func storedAnalyticsViewsDigest(ctx context.Context) string {
+	rows, err := Query(ctx,
+		`SELECT argMax(detail, updated_at) AS digest FROM analytics.watermarks WHERE pipeline = ?`,
+		analyticsViewsDigestPipeline)
+	if err != nil || len(rows) == 0 {
+		return ""
+	}
+	s, _ := rows[0]["digest"].(string)
+	return strings.TrimSpace(s)
+}
+
+func recordAnalyticsViewsDigest(ctx context.Context, digest string) error {
+	return Exec(ctx,
+		`INSERT INTO analytics.watermarks (pipeline, source, watermark_ts, lag_ms, rows_processed, reconcile_drift_minor, status, detail, updated_at) VALUES (?, 'schema', now64(3), 0, ?, 0, 'ok', ?, now64(3))`,
+		analyticsViewsDigestPipeline, uint64(len(analyticsViewDDLs)), digest)
+}
+
 // EnsureAnalyticsSchema idempotently creates the `analytics` database, canonical tables,
 // incremental materialized views (guarded on external source table existence), and
 // constant-cost serving views. Latches only on full success so transient boot errors retry.
+// Serving views are only replaced when missing or when the canonical view DDL digest changes,
+// avoiding pointless Atomic-DB UUID churn that aborts concurrent datastore backups (Code 663).
 func EnsureAnalyticsSchema(ctx context.Context) error {
+	if analyticsSchemaReady.Load() {
+		return nil
+	}
+	analyticsSchemaMu.Lock()
+	defer analyticsSchemaMu.Unlock()
 	if analyticsSchemaReady.Load() {
 		return nil
 	}
@@ -1368,10 +1426,25 @@ func EnsureAnalyticsSchema(ctx context.Context) error {
 			return fmt.Errorf("ensure mv %s: %w", mv.Name, err)
 		}
 	}
+	wantDigest := analyticsViewsDigest()
+	digestMatches := storedAnalyticsViewsDigest(ctx) == wantDigest
+	existingViews, err := existingAnalyticsViews(ctx)
+	if err != nil {
+		existingViews = nil
+		digestMatches = false
+	}
+	replaced := false
 	for _, v := range analyticsViewDDLs {
+		if digestMatches && existingViews[v.Name] {
+			continue
+		}
 		if err := Exec(ctx, v.SQL); err != nil {
 			return fmt.Errorf("ensure view %s: %w", v.Name, err)
 		}
+		replaced = true
+	}
+	if replaced || !digestMatches {
+		_ = recordAnalyticsViewsDigest(ctx, wantDigest)
 	}
 	analyticsSchemaReady.Store(true)
 	return nil
