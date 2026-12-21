@@ -221,10 +221,22 @@ func forgeWebhook(s *cloud.Service[state], c *zip.Ctx) error {
 	}
 	if err != nil {
 		s.Log.Error("forge webhook: runner not launched", "org", org, "repo", ev.Repository.Name, "job", ev.Job.ID, "err", err)
-		return zip.Errorf(http.StatusInternalServerError, "the job was verified but no runner could be launched; redeliver")
+		return zip.Errorf(http.StatusInternalServerError, "the job was verified but no runner could be launched: %s; redeliver", launchFailure(err))
 	}
 	s.Log.Info("forge job queued", "org", org, "repo", ev.Repository.Name, "job", ev.Job.ID, "labels", ev.Job.Labels, "runner", name)
 	return c.JSON(http.StatusOK, forgeLaunched{Org: org, Repo: ev.Repository.Name, Job: ev.Job.ID, Runner: name})
+}
+
+// launchFailure is what a failed launch says, on one line and bounded: the answer to a
+// delivery is the page the Factory keeps for it, so the cause is read there and not only
+// in this process's log.
+func launchFailure(err error) string {
+	const most = 300
+	why := strings.Join(strings.Fields(err.Error()), " ")
+	if r := []rune(why); len(r) > most {
+		why = string(r[:most])
+	}
+	return why
 }
 
 // forgeEvent is the event a delivery names, under whichever header this forge

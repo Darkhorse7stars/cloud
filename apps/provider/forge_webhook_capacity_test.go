@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 
@@ -95,6 +96,21 @@ func TestForgeWebhookReportsARealLaunchFailure(t *testing.T) {
 	})
 	if code != http.StatusInternalServerError {
 		t.Fatalf("launch failure = %d, want 500", code)
+	}
+}
+
+// The delivery the Factory keeps says why no runner started, so an operator reads the cause
+// on its page and not in a log: an org with no runner credential is named as one.
+func TestForgeWebhookSaysWhyNoRunnerStarted(t *testing.T) {
+	code, body := deliverQueued(t, func(context.Context, cloud.JobEvent) (string, error) {
+		return "", errors.New("runner: the org has no runner credential:\n\"hanzo\" has none at orgs/hanzo/forge/runner/credential")
+	})
+	if code != http.StatusInternalServerError {
+		t.Fatalf("launch failure = %d, want 500", code)
+	}
+	said, _ := json.Marshal(body)
+	if want := "the org has no runner credential: \\\"hanzo\\\" has none at orgs/hanzo/forge/runner/credential"; !strings.Contains(string(said), want) {
+		t.Fatalf("the delivery says %s, want it to name %q", said, want)
 	}
 }
 
