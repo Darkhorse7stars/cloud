@@ -413,7 +413,6 @@ func doBody(t *testing.T, app *zip.App, method, path, user, org, body string) (i
 // The retired alias routes got this WRONG in the other direction — they resolved a
 // REAL brand org from the Host and admitted the lot.
 func TestCapture_NoPrincipalIsRefused(t *testing.T) {
-	tightenPublicRate(t, 1_000_000, 1_000_000)
 	app := mountApp(t)
 	p := canonEndpoint
 	for _, body := range []string{
@@ -432,7 +431,6 @@ func TestCapture_NoPrincipalIsRefused(t *testing.T) {
 // (TestAdmitPublic_EndpointOwnsTheTenant), and the projection strips every field that
 // could name the victim anyway.
 func TestCapture_ForgedOrgWithoutBearerBuysNothing(t *testing.T) {
-	tightenPublicRate(t, 1_000_000, 1_000_000)
 	app := mountApp(t)
 	p := canonEndpoint
 	code, body := doBody(t, app, http.MethodPost, p, "", "maxpower",
@@ -510,7 +508,6 @@ func doHost(t *testing.T, app *zip.App, path, user, org, host, body string) (int
 // real brand org), which is precisely how a caller-settable header ended up selecting
 // a real partition.
 func TestCapture_HostIsNotATenant(t *testing.T) {
-	tightenPublicRate(t, 1_000_000, 1_000_000)
 	app := mountApp(t)
 	// Each row carries its endpoint's OWN wire: a canonical pageview decodes to
 	// nothing on the PostHog endpoint and would answer 200 all-dropped, which reads

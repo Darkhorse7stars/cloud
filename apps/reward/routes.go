@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"hanzo.ai/ai/address"
 	"hanzo.ai/reward/catalog"
 	"zap-proto.io/zip"
 
@@ -25,7 +24,6 @@ var (
 	errNotPublic = zip.Errorf(http.StatusUnprocessableEntity, "that repository is not public on GitHub")
 	errNotOwner  = zip.Errorf(http.StatusUnprocessableEntity, "that repository is not owned by the GitHub account you linked")
 	errNoBadge   = zip.Errorf(http.StatusUnprocessableEntity, "that repository's README carries no Hanzo badge image")
-	errSlow      = zip.Errorf(http.StatusTooManyRequests, "that was asked a moment ago; try again later")
 )
 
 // codeFn is the referral code of an org: the ?ref= its links carry. A variable so a
@@ -41,14 +39,7 @@ var codeFn = func(ctx context.Context, org string) (string, error) {
 	return strings.TrimSpace(out.Code), nil
 }
 
-// asked counts a member's use of an operation across the deployment.
-var asked = cloud.NewWindow("reward:ops", 1, time.Hour)
-
-// allow spends one of limit per window of the member's use of name.
-func allow(name, who string, limit int, window time.Duration) bool {
-	left, _ := asked.Spend([]address.Bucket{{Key: name + "|" + who, Scale: 1}}, limit, window)
-	return left >= 0
-}
+// Rate limiting for reward routes is enforced exclusively at hanzoai/gateway.
 
 // refusal maps what the operations return to the status a caller reads.
 func refusal(err error) error {
@@ -186,9 +177,6 @@ func (s *state) postSubmit(ctx context.Context, in *postIn) (*postView, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !allow("post", sub, 20, time.Hour) {
-		return nil, errSlow
-	}
 	p, err := s.submit(ctx, sub, org, in.URL, in.Handle)
 	if err != nil {
 		return nil, refusal(err)
@@ -234,9 +222,6 @@ func (s *state) recheck(ctx context.Context, id, who string, isStaff bool) (*pos
 	}
 	if !isStaff && p.Status != pending && p.Status != removed {
 		return nil, zip.ErrBadRequest("only a pending or removed post is looked at again")
-	}
-	if !isStaff && !allow("recheck", who, 10, time.Hour) {
-		return nil, errSlow
 	}
 	if err := s.step(ctx, p); err != nil {
 		return nil, refusal(err)
@@ -292,9 +277,6 @@ func (s *state) postScan(ctx context.Context, in *scanIn) (*scanOut, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !allow("scan", sub, 3, time.Hour) {
-		return nil, errSlow
-	}
 	urls, err := recentFn(ctx, strings.ToLower(strings.TrimSpace(in.Network)), strings.TrimSpace(in.Handle))
 	if err != nil {
 		if errors.Is(err, errRefusedNetwork) {
@@ -334,9 +316,6 @@ func (s *state) githubBadge(ctx context.Context, in *badgeIn) (*badgeOut, error)
 	if err != nil {
 		return nil, err
 	}
-	if !allow("badge", sub, 10, time.Hour) {
-		return nil, errSlow
-	}
 	out, err := s.badge(ctx, sub, in.Repo)
 	return out, refusalGitHub(err)
 }
@@ -350,9 +329,6 @@ func (s *state) githubCheck(ctx context.Context, _ *cloud.Unit) (*checkOut, erro
 	sub, _, err := member(ctx)
 	if err != nil {
 		return nil, err
-	}
-	if !allow("github", sub, 2, time.Hour) {
-		return nil, errSlow
 	}
 	out, err := s.mine(ctx, sub)
 	return out, refusalGitHub(err)

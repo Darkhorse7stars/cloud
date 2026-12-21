@@ -33,15 +33,6 @@ var (
 	PluginBreakerThreshold = 3
 )
 
-// BreakerState describes a degraded plugin supervisor's circuit breaker state.
-type BreakerState string
-
-const (
-	BreakerClosed   BreakerState = "closed"
-	BreakerOpen     BreakerState = "open"
-	BreakerHalfOpen BreakerState = "half-open"
-)
-
 type mountOutcome struct {
 	def            *zip.App
 	err            error
@@ -114,7 +105,7 @@ type degradedSlot struct {
 
 	live     atomic.Pointer[zip.App]
 	lastErr  atomic.Pointer[string]
-	state    atomic.Value // BreakerState
+	breaker  *Breaker
 	attempts atomic.Int64
 
 	mu       sync.Mutex
@@ -127,20 +118,39 @@ func installDegradedSlot(app *zip.App, spec Plugin, deps Deps, prefixes []string
 	readiness.Degraded(spec.Name, initErr)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	base := PluginRetryInitial
+	if base <= 0 {
+		base = 2 * time.Second
+	}
+	maxBackoff := PluginRetryMax
+	if maxBackoff < base {
+		maxBackoff = base
+	}
+	threshold := PluginBreakerThreshold
+	if threshold <= 0 {
+		threshold = 3
+	}
 	slot := &degradedSlot{
 		spec:     spec,
 		deps:     deps,
 		prefixes: prefixes,
 		logger:   logger,
-		cancel:   cancel,
-		done:     make(chan struct{}),
+		breaker: NewBreaker(BreakerConfig{
+			Threshold:    threshold,
+			BaseCooldown: base,
+			MaxCooldown:  maxBackoff,
+			JitterRatio:  0.25,
+		}),
+		cancel: cancel,
+		done:   make(chan struct{}),
 	}
 	msg := readiness.SanitizeError(initErr)
 	if msg == "" {
 		msg = "unavailable"
 	}
 	slot.lastErr.Store(&msg)
-	slot.state.Store(BreakerClosed)
+	// Record the initial boot failure against the canonical breaker.
+	slot.breaker.RecordFailure()
 
 	// Dedicated /v1/<name>/health endpoint reporting degraded state until live
 	// (skip if the host already registered a generic liveness route at this path).
@@ -194,10 +204,7 @@ func (s *degradedSlot) reason() string {
 }
 
 func (s *degradedSlot) breakerState() BreakerState {
-	if v, ok := s.state.Load().(BreakerState); ok {
-		return v
-	}
-	return BreakerClosed
+	return s.breaker.State()
 }
 
 func (s *degradedSlot) serveHealth(c *zip.Ctx) error {
@@ -232,7 +239,7 @@ func (s *degradedSlot) serve(c *zip.Ctx) error {
 }
 
 // supervise runs a circuit-broken (closed -> open -> half-open) reconnect loop
-// with jittered exponential backoff until the plugin recovers or ctx cancels.
+// backed by the canonical cloud.Breaker until the plugin recovers or ctx cancels.
 func (s *degradedSlot) supervise(ctx context.Context) {
 	defer close(s.done)
 
@@ -244,10 +251,6 @@ func (s *degradedSlot) supervise(ctx context.Context) {
 	if maxBackoff < base {
 		maxBackoff = base
 	}
-	threshold := PluginBreakerThreshold
-	if threshold <= 0 {
-		threshold = 3
-	}
 
 	step := backoff.NewStepper(backoff.Policy{
 		Initial: base,
@@ -255,21 +258,17 @@ func (s *degradedSlot) supervise(ctx context.Context) {
 		Factor:  2,
 		Jitter:  0.25,
 	})
-	consecutiveFailures := 1 // initial boot failure already occurred
 
 	for {
-		if consecutiveFailures >= threshold {
-			s.state.Store(BreakerOpen)
-		}
-
 		wait := step.Next()
+		if ok, bw := s.breaker.Allow(); !ok && bw > wait {
+			wait = bw
+		}
 		if err := (backoff.Policy{Initial: wait, Max: wait}).Sleep(ctx, 1); err != nil {
 			return
 		}
-
-		if s.breakerState() == BreakerOpen {
-			s.state.Store(BreakerHalfOpen)
-		}
+		// Admit half-open probe when the breaker cooldown has elapsed.
+		_, _ = s.breaker.Allow()
 
 		s.attempts.Add(1)
 		def, err, compErr := tryMountWithDeadline(s.spec, s.deps, s.prefixes, PluginInitTimeout)
@@ -283,18 +282,15 @@ func (s *degradedSlot) supervise(ctx context.Context) {
 			}
 		}
 		if err != nil {
-			consecutiveFailures++
+			s.breaker.RecordFailure()
 			msg := readiness.SanitizeError(err)
 			if msg == "" {
 				msg = "unavailable"
 			}
 			s.lastErr.Store(&msg)
-			if consecutiveFailures >= threshold {
-				s.state.Store(BreakerOpen)
-			}
 			s.logger.Warn("degraded subsystem reconnect failed; backing off",
 				"name", s.spec.Name, "err", msg, "breaker", s.breakerState(),
-				"consecutive_failures", consecutiveFailures, "next_backoff", wait)
+				"consecutive_failures", s.breaker.Failures(), "next_backoff", wait)
 			continue
 		}
 
@@ -305,7 +301,7 @@ func (s *degradedSlot) supervise(ctx context.Context) {
 		s.mu.Unlock()
 
 		s.live.Store(def)
-		s.state.Store(BreakerClosed)
+		s.breaker.RecordSuccess()
 		readiness.Clear(s.spec.Name)
 		s.logger.Info("degraded subsystem recovered and hot-mounted", "name", s.spec.Name)
 		return

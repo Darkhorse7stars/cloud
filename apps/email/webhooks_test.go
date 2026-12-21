@@ -477,13 +477,9 @@ func (v *countVerifier) Verify(_ context.Context, in *VerificationInput) (*Verif
 	return &VerificationResult{Email: in.Email}, nil
 }
 
-func verifyApp(t *testing.T, v Verifier, lim limits) *zip.App {
+func verifyApp(t *testing.T, v Verifier) *zip.App {
 	t.Helper()
 	h := NewHandlers(v, NewDeliveryService(NewStaticCredentialResolver(), nil, nil), luxlog.New("test"))
-	h.limit = lim
-	// Counters of their own, so no other test's checks are in them.
-	h.verifying = cloud.NewWindow("email:verify:"+t.Name(), lim.verify, verifyWindow)
-	h.probing = cloud.NewWindow("email:probe:"+t.Name(), lim.probe, verifyWindow)
 	app := zip.New(zip.Config{Logger: luxlog.New("test")})
 	app.Use(cloud.Bridge())
 	RegisterRoutes(app, h)
@@ -508,7 +504,7 @@ func verifyAs(t *testing.T, app *zip.App, user, body string) int {
 
 func TestVerify_NeedsASignedInCaller(t *testing.T) {
 	v := &countVerifier{}
-	app := verifyApp(t, v, limits{100, 1000, 10, 100})
+	app := verifyApp(t, v)
 	for _, body := range []string{`{"email":"a@example.com"}`, `{"email":"a@example.com","checks":["smtp"]}`} {
 		if got := verifyAs(t, app, "", body); got != http.StatusUnauthorized {
 			t.Errorf("anonymous %s answered %d, want 401", body, got)
@@ -519,55 +515,6 @@ func TestVerify_NeedsASignedInCaller(t *testing.T) {
 	}
 	if got := verifyAs(t, app, "u_1", `{"email":"a@example.com"}`); got != http.StatusOK {
 		t.Errorf("a signed-in caller answered %d, want 200", got)
-	}
-}
-
-func TestVerify_ProbesAreHeldTighter(t *testing.T) {
-	v := &countVerifier{}
-	app := verifyApp(t, v, limits{verify: 100, verifyAll: 1000, probe: 2, probeAll: 3})
-	probe := `{"email":"a@example.com","checks":["syntax","SMTP"]}`
-	plain := `{"email":"a@example.com"}`
-
-	for i := 0; i < 2; i++ {
-		if got := verifyAs(t, app, "u_1", probe); got != http.StatusOK {
-			t.Fatalf("probe %d answered %d, want 200", i+1, got)
-		}
-	}
-	if got := verifyAs(t, app, "u_1", probe); got != http.StatusTooManyRequests {
-		t.Errorf("a third probe from one caller answered %d, want 429", got)
-	}
-	if got := verifyAs(t, app, "u_1", plain); got != http.StatusOK {
-		t.Errorf("a plain check after the probes answered %d, want 200: the probe allowance is its own", got)
-	}
-	// Another caller has an allowance of their own, until the deployment's is spent.
-	if got := verifyAs(t, app, "u_2", probe); got != http.StatusOK {
-		t.Errorf("another caller's first probe answered %d, want 200", got)
-	}
-	if got := verifyAs(t, app, "u_2", probe); got != http.StatusTooManyRequests {
-		t.Errorf("the deployment's allowance of 3 was passed and a probe answered %d, want 429", got)
-	}
-	if got := v.probes.Load(); got != 3 {
-		t.Errorf("%d probes reached the verifier, want 3", got)
-	}
-}
-
-func TestVerify_ChecksAreHeldPerCaller(t *testing.T) {
-	v := &countVerifier{}
-	app := verifyApp(t, v, limits{verify: 2, verifyAll: 3, probe: 1, probeAll: 1})
-	body := `{"email":"a@example.com"}`
-	for i := 0; i < 2; i++ {
-		if got := verifyAs(t, app, "u_1", body); got != http.StatusOK {
-			t.Fatalf("check %d answered %d, want 200", i+1, got)
-		}
-	}
-	if got := verifyAs(t, app, "u_1", body); got != http.StatusTooManyRequests {
-		t.Errorf("a third check from one caller answered %d, want 429", got)
-	}
-	if got := verifyAs(t, app, "u_2", body); got != http.StatusOK {
-		t.Errorf("another caller answered %d, want 200", got)
-	}
-	if got := verifyAs(t, app, "u_3", body); got != http.StatusTooManyRequests {
-		t.Errorf("past the deployment's allowance a check answered %d, want 429", got)
 	}
 }
 

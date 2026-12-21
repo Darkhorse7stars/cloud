@@ -30,7 +30,6 @@ package authztest
 
 import (
 	"bytes"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -45,7 +44,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/golang-jwt/jwt/v5"
 	"hanzo.ai/authz"
 	zapmcp "zap-proto.io/mcp"
@@ -126,13 +124,14 @@ type fixture struct {
 }
 
 var fx = func() *fixture {
-	pub, key, err := mldsa65.GenerateKey(rand.Reader)
+	key, err := authz.GenerateKey()
 	if err != nil {
 		panic(err)
 	}
+	pub := key.PublicKey()
 	jwks, err := json.Marshal(map[string]any{"keys": []map[string]any{{
-		"kty": "MLDSA", "kid": "authztest-mldsa65", "use": "sig", "alg": authz.AlgMLDSA65,
-		"x": base64.RawURLEncoding.EncodeToString(pub.Bytes()),
+		"kty": authz.KtyAKP, "kid": "authztest-mldsa65", "use": "sig", "alg": authz.AlgMLDSA65,
+		"pub": base64.RawURLEncoding.EncodeToString(pub.Bytes()),
 	}}})
 	if err != nil {
 		panic(err)

@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/text"
 	"zap-proto.io/zip"
 )
@@ -69,16 +68,7 @@ func receipt(t *testing.T, body []byte) CaptureResult {
 	return r
 }
 
-// tightenPublicRate installs fresh anonymous-ingest counters with the given limits and
-// restores the package pair afterwards, so a rate test is hermetic and cannot leak a
-// spent bucket into another test.
-func tightenPublicRate(t *testing.T, client, peer int) {
-	t.Helper()
-	origClient, origPeer := publicRate, publicPeerRate
-	publicRate = cloud.NewWindow("event:public", client, publicRateWindow)
-	publicPeerRate = cloud.NewWindow("event:peer", peer, publicRateWindow)
-	t.Cleanup(func() { publicRate, publicPeerRate = origClient, origPeer })
-}
+// Rate limiting for public event ingest is enforced exclusively at hanzoai/gateway.
 
 // The marketing wire: @hanzo/event batches {batch:[…]} and a logged-out page sends it
 // with no credentials at all.
@@ -420,67 +410,6 @@ func TestPublic_OversizedRejected(t *testing.T) {
 	}
 }
 
-// TestPublic_RateLimited: anonymous ingest is capped per client IP, and the cap is
-// charged even when the caller supplies no forwarding header (an unkeyable caller
-// shares one bucket rather than being exempt).
-func TestPublic_RateLimited(t *testing.T) {
-	app := mountApp(t)
-	tightenPublicRate(t, 1, 1000)
-
-	if code, body := postAnon(t, app, "/v1/event", anonPageview,
-		map[string]string{"X-Forwarded-For": "203.0.113.7"}); code != http.StatusServiceUnavailable {
-		t.Fatalf("first anonymous request want 503 (admitted), got %d (%s)", code, body)
-	}
-	if code, _ := postAnon(t, app, "/v1/event", anonPageview,
-		map[string]string{"X-Forwarded-For": "203.0.113.7"}); code != http.StatusTooManyRequests {
-		t.Fatalf("second anonymous request from the same IP want 429, got %d", code)
-	}
-	// A different client IP has its own bucket.
-	if code, _ := postAnon(t, app, "/v1/event", anonPageview,
-		map[string]string{"X-Forwarded-For": "198.51.100.4"}); code != http.StatusServiceUnavailable {
-		t.Fatalf("a different client IP must have its own bucket, got %d", code)
-	}
-}
-
-// TestPublic_RateLimitedPerSlash64: one IPv6 visitor holds a /64 and can take a fresh
-// address in it per request, so every address in it is one bucket, and the next /64
-// over is somebody else.
-func TestPublic_RateLimitedPerSlash64(t *testing.T) {
-	app := mountApp(t)
-	tightenPublicRate(t, 1, 1000)
-
-	from := func(addr string) int {
-		t.Helper()
-		code, _ := postAnon(t, app, "/v1/event", anonPageview, map[string]string{"X-Forwarded-For": addr})
-		return code
-	}
-	if code := from("2001:db8:1:2::1"); code != http.StatusServiceUnavailable {
-		t.Fatalf("first request want 503 (admitted), got %d", code)
-	}
-	if code := from("2001:db8:1:2::2"); code != http.StatusTooManyRequests {
-		t.Fatalf("a second address in the same /64 must share its bucket → 429, got %d", code)
-	}
-	if code := from("2001:db8:1:3::1"); code != http.StatusServiceUnavailable {
-		t.Fatalf("the neighbouring /64 must have its own bucket, got %d", code)
-	}
-}
-
-// TestPublic_PeerCeiling: the socket-peer bucket is charged independently, so a flood
-// that ROTATES X-Forwarded-For (the header is caller-settable) still meets a ceiling.
-func TestPublic_PeerCeiling(t *testing.T) {
-	app := mountApp(t)
-	tightenPublicRate(t, 1000, 1)
-
-	if code, _ := postAnon(t, app, "/v1/event", anonPageview,
-		map[string]string{"X-Forwarded-For": "203.0.113.1"}); code != http.StatusServiceUnavailable {
-		t.Fatalf("first request want 503 (admitted), got %d", code)
-	}
-	if code, _ := postAnon(t, app, "/v1/event", anonPageview,
-		map[string]string{"X-Forwarded-For": "203.0.113.2"}); code != http.StatusTooManyRequests {
-		t.Fatalf("a rotated X-Forwarded-For must still meet the peer ceiling, got %d", code)
-	}
-}
-
 // TestPublic_OptOutStillLands: DNT / Sec-GPC on the wire refuses the third parties and
 // not the first-party stream, so the projected lane admits the view as it would any
 // other — here to a warehouse that is down, which is the honest 503.
@@ -561,20 +490,6 @@ func TestAuthenticated_KeepsFullCapability(t *testing.T) {
 	}
 	if code, got := doBody(t, app, http.MethodPost, "/v1/event", "user-dave", "acme", over); code != http.StatusServiceUnavailable {
 		t.Fatalf("bearer over-public-cap batch want 503 (public cap does not apply), got %d (%s)", code, got)
-	}
-}
-
-// TestAuthenticated_NotRateLimitedByPublicCounter: the anonymous flood cap must never
-// throttle a validated principal. With the anonymous buckets exhausted, a bearer still
-// gets through.
-func TestAuthenticated_NotRateLimitedByPublicCounter(t *testing.T) {
-	app := mountApp(t)
-	tightenPublicRate(t, 0, 0)
-	if code, _ := postAnon(t, app, "/v1/event", anonPageview, nil); code != http.StatusTooManyRequests {
-		t.Fatalf("precondition: a zero-limit anonymous bucket must 429, got %d", code)
-	}
-	if code, body := doBody(t, app, http.MethodPost, "/v1/event", "user-dave", "acme", anonPageview); code != http.StatusServiceUnavailable {
-		t.Fatalf("bearer must be unaffected by the anonymous rate cap, got %d (%s)", code, body)
 	}
 }
 

@@ -108,7 +108,7 @@ func newKMSSyncConfig() kmsSyncConfig {
 		// :8000 is cloud's app listener (HIP-0113 §1 — the http port the Service
 		// exposes; every in-cluster caller reaches cloud at cloud.hanzo.svc:8000,
 		// NOT :80). The operator appends /v1/kms/auth/login and /v1/kms/orgs/… .
-		hostAPI:     env.Or("CLOUD_PLATFORM_KMS_HOST_API", "http://cloud.hanzo.svc.cluster.local:8000"),
+		hostAPI:     env.Or("CLOUD_PLATFORM_KMS_HOST_API", "http://cloud.zt:8000"),
 		credsSecret: env.Or("CLOUD_PLATFORM_KMS_CREDS_SECRET", "platform-kms-auth"),
 	}
 }

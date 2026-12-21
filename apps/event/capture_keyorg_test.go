@@ -119,7 +119,6 @@ func TestKeyOrg_UnresolvableKeyFailsClosed(t *testing.T) {
 // which is the projection's refusal; the gate's is 403). It used to be admitted here
 // at FULL capability into the brand org named by the Host.
 func TestKeyOrg_KeylessRequestNeverConsultsResolver(t *testing.T) {
-	tightenPublicRate(t, 1_000_000, 1_000_000)
 	app := mountApp(t)
 	stubResolver(t, func(key string) (string, bool) {
 		t.Fatalf("resolver consulted for a keyless request (key=%q)", key)

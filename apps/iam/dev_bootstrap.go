@@ -5,13 +5,9 @@ package iam
 import (
 	"context"
 	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
 	"fmt"
-	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,12 +19,13 @@ import (
 	"hanzo.ai/iam/pkg/schema"
 	iamstore "hanzo.ai/iam/pkg/store"
 	"hanzo.ai/orm"
+	"lux.network/crypto/pq/mldsa/mldsa65"
 	luxlog "lux.network/log"
 )
 
 // DevBootstrapEnv opts an ephemeral local dev deployment (such as `hanzo up`)
-// into initializing a fresh encrypted identity store + RS256 signing key when
-// `{dir}/iam/iam.db` does not exist yet.
+// into initializing a fresh encrypted identity store + FIPS-204 MLDSA65 signing
+// key when `{dir}/iam/iam.db` does not exist yet.
 //
 // Production safety: unset by default, and unconditionally refused whenever
 // CLOUD_ENV names a production/mainnet environment so a missing volume mount
@@ -145,34 +142,27 @@ func ensureDevSigningKeysEnv(dir string) {
 	}
 }
 
-func ensureDevRSAKey(keyPath string) (*rsa.PrivateKey, error) {
+func ensureDevMLDSA65Key(keyPath string) (*mldsa65.PrivateKey, error) {
 	if exists(keyPath) {
 		raw, err := os.ReadFile(keyPath)
 		if err != nil {
 			return nil, fmt.Errorf("read signing key: %w", err)
 		}
-		block, _ := pem.Decode(raw)
-		if block == nil {
-			return nil, fmt.Errorf("decode signing key pem: invalid block")
-		}
-		if k, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
-			return k, nil
-		}
-		if anyKey, err := x509.ParsePKCS8PrivateKey(block.Bytes); err == nil {
-			if k, ok := anyKey.(*rsa.PrivateKey); ok {
-				return k, nil
+		if block, _ := pem.Decode(raw); block != nil && block.Type == "MLDSA65 PRIVATE KEY" {
+			sk := new(mldsa65.PrivateKey)
+			if err := sk.UnmarshalBinary(block.Bytes); err == nil {
+				return sk, nil
 			}
 		}
-		return nil, fmt.Errorf("parse rsa signing key: unsupported format")
 	}
 
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	_, key, err := mldsa65.GenerateKey(rand.Reader)
 	if err != nil {
-		return nil, fmt.Errorf("generate rsa key: %w", err)
+		return nil, fmt.Errorf("generate mldsa65 key: %w", err)
 	}
 	pemBytes := pem.EncodeToMemory(&pem.Block{
-		Type:  "RSA PRIVATE KEY",
-		Bytes: x509.MarshalPKCS1PrivateKey(key),
+		Type:  "MLDSA65 PRIVATE KEY",
+		Bytes: key.Bytes(),
 	})
 	if err := writeSynced(keyPath, pemBytes); err != nil {
 		return nil, fmt.Errorf("write signing key: %w", err)
@@ -180,31 +170,14 @@ func ensureDevRSAKey(keyPath string) (*rsa.PrivateKey, error) {
 	return key, nil
 }
 
-func selfSignedDevCertPEM(key *rsa.PrivateKey) (string, error) {
-	limit := new(big.Int).Lsh(big.NewInt(1), 128)
-	serial, err := rand.Int(rand.Reader, limit)
-	if err != nil {
-		return "", fmt.Errorf("generate cert serial: %w", err)
-	}
-	now := time.Now().UTC()
-	tmpl := &x509.Certificate{
-		SerialNumber: serial,
-		Subject: pkix.Name{
-			CommonName:   "hanzo-local",
-			Organization: []string{"Hanzo Local Dev"},
-		},
-		NotBefore:             now.Add(-5 * time.Minute),
-		NotAfter:              now.AddDate(10, 0, 0),
-		KeyUsage:              x509.KeyUsageDigitalSignature,
-		BasicConstraintsValid: true,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		return "", fmt.Errorf("create self-signed x509 cert: %w", err)
+func devMLDSA65PublicPEM(key *mldsa65.PrivateKey) (string, error) {
+	pub, ok := key.Public().(*mldsa65.PublicKey)
+	if !ok {
+		return "", fmt.Errorf("derive mldsa65 public key: unexpected type %T", key.Public())
 	}
 	return string(pem.EncodeToMemory(&pem.Block{
-		Type:  "CERTIFICATE",
-		Bytes: der,
+		Type:  "MLDSA65 PUBLIC KEY",
+		Bytes: pub.Bytes(),
 	})), nil
 }
 
@@ -238,17 +211,20 @@ func seedDevEntities(ctx context.Context, db orm.DB, certPEM, consoleSecret stri
 	if existingCert == nil {
 		cert := orm.New[model.Cert](db)
 		cert.Owner, cert.Name = "admin", devCertName
-		cert.DisplayName = "Local Dev Signing Cert"
+		cert.DisplayName = "Local Dev Signing Cert (ML-DSA-65)"
 		cert.Scope = "JWT"
-		cert.Type, cert.CryptoAlgorithm, cert.BitSize = "x509", "RS256", 2048
+		cert.Type, cert.CryptoAlgorithm, cert.BitSize = "mldsa", schema.AlgMLDSA65, 0
 		cert.ExpireInYears = 10
 		cert.Certificate = certPEM
 		cert.SetId("admin/" + devCertName)
 		if err := cert.CreateCtx(ctx); err != nil {
 			return fmt.Errorf("seed local cert: %w", err)
 		}
-	} else if strings.TrimSpace(existingCert.Certificate) == "" && certPEM != "" {
+	} else if (strings.TrimSpace(existingCert.Certificate) == "" || !schema.IsPostQuantumAlgorithm(existingCert.CryptoAlgorithm)) && certPEM != "" {
 		existingCert.Certificate = certPEM
+		existingCert.Type = "mldsa"
+		existingCert.CryptoAlgorithm = schema.AlgMLDSA65
+		existingCert.BitSize = 0
 		if existingCert.Scope == "" {
 			existingCert.Scope = "JWT"
 		}
@@ -338,7 +314,7 @@ func seedDevEntities(ctx context.Context, db orm.DB, certPEM, consoleSecret stri
 }
 
 // bootstrapDevStore creates a minimal local identity store with a generated
-// RS256 signing key + self-signed X.509 PEM certificate and default org/apps so
+// FIPS-204 MLDSA65 signing key + public key PEM and default org/apps so
 // local clusters (`hanzo up`) boot with a working, encrypted-at-rest embedded
 // IAM instead of failing closed.
 func bootstrapDevStore(dir string) error {
@@ -353,11 +329,11 @@ func bootstrapDevStore(dir string) error {
 	}
 
 	keyPath := filepath.Join(keysDir, devCertName)
-	key, err := ensureDevRSAKey(keyPath)
+	key, err := ensureDevMLDSA65Key(keyPath)
 	if err != nil {
 		return fmt.Errorf("iam dev bootstrap: %w", err)
 	}
-	certPEM, err := selfSignedDevCertPEM(key)
+	certPEM, err := devMLDSA65PublicPEM(key)
 	if err != nil {
 		return fmt.Errorf("iam dev bootstrap: %w", err)
 	}
@@ -377,12 +353,12 @@ func bootstrapDevStore(dir string) error {
 		return fmt.Errorf("iam dev bootstrap: %w", err)
 	}
 
-	luxlog.Default().Info("iam dev bootstrap initialized local identity store", "store", path, "keys", keysDir)
+	luxlog.Default().Info("iam dev bootstrap initialized local identity store", "store", path, "keys", keysDir, "alg", schema.AlgMLDSA65)
 	return nil
 }
 
 // repairDevStore idempotently ensures an existing local-dev bootstrapped store
-// has a valid self-signed X.509 PEM certificate on admin/cert-local and the
+// has a valid FIPS-204 MLDSA65 public key PEM on admin/cert-local and the
 // baseline hanzo org + hanzo-app / hanzo-console applications.
 func repairDevStore(ctx context.Context, db orm.DB, dir string) error {
 	if !devBootstrapAllowed() || db == nil {
@@ -394,12 +370,12 @@ func repairDevStore(ctx context.Context, db orm.DB, dir string) error {
 	}
 	keyPath := filepath.Join(keysDir, devCertName)
 	var certPEM string
-	if existingCert, _ := iamstore.GetCert(ctx, db, "admin", devCertName); existingCert == nil || strings.TrimSpace(existingCert.Certificate) == "" {
-		key, err := ensureDevRSAKey(keyPath)
+	if existingCert, _ := iamstore.GetCert(ctx, db, "admin", devCertName); existingCert == nil || strings.TrimSpace(existingCert.Certificate) == "" || !schema.IsPostQuantumAlgorithm(existingCert.CryptoAlgorithm) {
+		key, err := ensureDevMLDSA65Key(keyPath)
 		if err != nil {
 			return fmt.Errorf("iam dev repair: %w", err)
 		}
-		certPEM, err = selfSignedDevCertPEM(key)
+		certPEM, err = devMLDSA65PublicPEM(key)
 		if err != nil {
 			return fmt.Errorf("iam dev repair: %w", err)
 		}

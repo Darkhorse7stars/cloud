@@ -486,7 +486,16 @@ type edgeDeferral struct {
 	period time.Duration
 }
 
+// HeaderEdgeRateLimitCharged matches hanzoai/gateway/v2/edge.HeaderEdgeRateLimitCharged.
+// When hanzoai/gateway sits in front of Cloud (ingress -> gateway -> cloud) over a
+// trusted proxy hop and has already applied its single canonical edge rate-limit
+// charge, it stamps this header so Cloud never double-charges the same request.
+const HeaderEdgeRateLimitCharged = "X-Edge-RateLimit-Charged"
+
 func (rl *edgeIPLimiter) handler(c *zip.Ctx) error {
+	if c.Header(HeaderEdgeRateLimitCharged) == "1" && geo.Trusted(geo.Peer(c)) {
+		return c.Continue()
+	}
 	p := rl.policy.Platform()
 	limit := p.PerIPRPM
 	if limit <= 0 {

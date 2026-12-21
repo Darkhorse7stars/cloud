@@ -366,7 +366,6 @@ func TestIngestSurfaceIsExactlyTheContract(t *testing.T) {
 // when its volume reaches zero — so the value declared in the table has to be the value
 // that reaches the column.
 func TestEveryEndpointStampsItsOwnSource(t *testing.T) {
-	tightenPublicRate(t, 1_000_000, 1_000_000)
 	for _, d := range endpoints {
 		w := fakeWarehouse(t)
 		app := mountApp(t)
@@ -386,7 +385,6 @@ func TestEveryEndpointStampsItsOwnSource(t *testing.T) {
 // reserved tenant to fall back to — a row lands in the org a credential named or it
 // does not land.
 func TestApiHostAnonymousWritesNothing(t *testing.T) {
-	tightenPublicRate(t, 1_000_000, 1_000_000)
 	for _, d := range endpoints {
 		for _, host := range []string{"api.hanzo.ai", "hanzo.ai"} {
 			w := fakeWarehouse(t)
@@ -447,7 +445,6 @@ func TestRoutedPostSetIsExactlyTheEndpoints(t *testing.T) {
 // endpoint actually exists (never 404) and, for a credential that resolves, reaches the
 // write core (503, no datastore in the harness).
 func TestEveryEndpointIsRoutedAndAdmits(t *testing.T) {
-	tightenPublicRate(t, 1_000_000, 1_000_000)
 	app := mountApp(t)
 	for _, d := range endpoints {
 		code, body := doBody(t, app, http.MethodPost, d.path, "user-dave", "acme", pageviewFor(t, d))
@@ -506,7 +503,6 @@ func TestEveryEndpointFailsClosedOnUnresolvableCredential(t *testing.T) {
 // 503 is the failure signal here, not the success one: it would mean the request
 // reached the write core. Paired failure: give handle a host fallback and these turn 503.
 func TestEveryEndpointRefusesTheAnonymousCaller(t *testing.T) {
-	tightenPublicRate(t, 1_000_000, 1_000_000)
 	app := mountApp(t)
 	for _, d := range endpoints {
 		for _, host := range []string{"hanzo.ai", "api.hanzo.ai"} {

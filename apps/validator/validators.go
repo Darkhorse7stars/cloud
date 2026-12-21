@@ -78,7 +78,7 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		Group:     env.Or("VALIDATORS_CR_GROUP", "node.lux.cloud"),
 		Namespace: env.Or("VALIDATORS_NAMESPACE", "lux-validators"),
 		NodeImage: env.Or("VALIDATORS_NODE_IMAGE", "ghcr.io/luxfi/node:v1.36.15"),
-		KMSHost:   env.Or("VALIDATORS_KMS_HOST", "http://cloud."+cloud.Brand()+".svc.cluster.local:8000"),
+		KMSHost:   env.Or("VALIDATORS_KMS_HOST", "http://cloud.zt:8000"),
 		KMSCreds:  env.Or("VALIDATORS_KMS_CREDS", "platform-kms-auth"),
 		StorageGi: env.Int("VALIDATORS_STORAGE_GI", 200),
 	})

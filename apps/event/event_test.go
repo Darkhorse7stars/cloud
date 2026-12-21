@@ -210,7 +210,6 @@ func TestEvent_UnresolvableKeyFailsClosedEvenOnBrandHost(t *testing.T) {
 // Now a Host buys nothing anywhere because there is nothing to buy: without a
 // credential every endpoint refuses, brand host or not.
 func TestEvent_NoBrandHostFallback(t *testing.T) {
-	tightenPublicRate(t, 1_000_000, 1_000_000)
 	app := mountApp(t)
 	pageview := `{"batch":[{"type":"pageview"}]}`
 	commerce := `{"batch":[{"type":"event","event":"order_completed","revenue":999}]}`

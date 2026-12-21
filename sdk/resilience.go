@@ -21,24 +21,14 @@ func JitteredDuration(base time.Duration) time.Duration {
 }
 
 // PeerBreaker is a lightweight per-peer circuit breaker shared across concurrent
-// requests. After threshold consecutive failures, calls fast-fail until an
-// exponentially-backed-off cooldown expires, at which point one half-open probe
-// is permitted. A single success immediately closes the circuit.
+// requests, delegating each peer's state machine to the canonical Breaker.
 type PeerBreaker struct {
 	mu        sync.Mutex
 	threshold int
 	baseOpen  time.Duration
 	maxOpen   time.Duration
-	peers     map[string]*peerCircuitState
+	peers     map[string]*Breaker
 	nowFunc   func() time.Time
-}
-
-type peerCircuitState struct {
-	failures      int
-	openStreak    int
-	openUntil     time.Time
-	probing       bool
-	probeDeadline time.Time
 }
 
 // NewPeerBreaker constructs a per-peer circuit breaker with exponential open
@@ -57,52 +47,36 @@ func NewPeerBreaker(threshold int, baseOpen, maxOpen time.Duration) *PeerBreaker
 		threshold: threshold,
 		baseOpen:  baseOpen,
 		maxOpen:   maxOpen,
-		peers:     make(map[string]*peerCircuitState),
+		peers:     make(map[string]*Breaker),
 		nowFunc:   time.Now,
 	}
 }
 
-// Allow reports whether a request may attempt to dial key. When the circuit is
-// open and its cooldown has not elapsed, Allow returns false immediately so
-// callers fail fast instead of queueing for tens of seconds against a dead peer.
-// When the cooldown elapses, exactly one caller is admitted as a half-open probe.
+// Allow reports whether a request may attempt to dial key.
 func (b *PeerBreaker) Allow(key string) bool {
 	if b == nil || key == "" {
 		return true
 	}
-	now := b.nowFunc()
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	st := b.peers[key]
-	if st == nil || st.openUntil.IsZero() {
+	pb := b.peers[key]
+	b.mu.Unlock()
+	if pb == nil {
 		return true
 	}
-	if now.Before(st.openUntil) {
-		return false
-	}
-	if st.probing && now.Before(st.probeDeadline) {
-		return false
-	}
-	st.probing = true
-	st.probeDeadline = now.Add(b.maxOpen)
-	return true
+	ok, _ := pb.Allow()
+	return ok
 }
 
 // ReleaseProbe clears an in-flight half-open probe slot without changing the
-// circuit's failure count or backoff state. Callers should defer ReleaseProbe
-// whenever a half-open probe exits without recording a success or dial failure
-// (for example on caller cancellation or a non-dial application error) so the
-// circuit cannot wedge permanently open.
+// circuit's failure count or backoff state.
 func (b *PeerBreaker) ReleaseProbe(key string) {
 	if b == nil || key == "" {
 		return
 	}
 	b.mu.Lock()
-	if st := b.peers[key]; st != nil && st.probing {
-		st.probing = false
-		st.probeDeadline = time.Time{}
-	}
+	pb := b.peers[key]
 	b.mu.Unlock()
+	pb.ReleaseProbe()
 }
 
 // RecordSuccess immediately closes the circuit for key.
@@ -123,32 +97,28 @@ func (b *PeerBreaker) RecordFailure(key string) {
 	}
 	now := b.nowFunc()
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	st := b.peers[key]
-	if st == nil {
+	pb := b.peers[key]
+	if pb == nil {
 		if len(b.peers) >= 1024 {
 			for k, v := range b.peers {
-				if !v.openUntil.IsZero() && now.After(v.openUntil.Add(b.maxOpen)) {
+				if until := v.OpenUntil(); !until.IsZero() && now.After(until.Add(b.maxOpen)) {
 					delete(b.peers, k)
 				}
 			}
 		}
-		st = &peerCircuitState{}
-		b.peers[key] = st
+		pb = NewBreaker(BreakerConfig{
+			Threshold:    b.threshold,
+			BaseCooldown: b.baseOpen,
+			MaxCooldown:  b.maxOpen,
+			ProbeTimeout: b.maxOpen,
+			JitterRatio:  0.20,
+			MaxShift:     5,
+			Now:          func() time.Time { return b.nowFunc() },
+		})
+		b.peers[key] = pb
 	}
-	st.failures++
-	wasProbing := st.probing
-	st.probing = false
-	st.probeDeadline = time.Time{}
-	if wasProbing || st.failures >= b.threshold {
-		shift := min(st.openStreak, 5)
-		wait := b.baseOpen << shift
-		if wait > b.maxOpen || wait <= 0 {
-			wait = b.maxOpen
-		}
-		st.openStreak++
-		st.openUntil = now.Add(JitteredDuration(wait))
-	}
+	b.mu.Unlock()
+	pb.RecordFailure()
 }
 
 // LogLimiter rate-limits repeated identical error signatures to at most once per

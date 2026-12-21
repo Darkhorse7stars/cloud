@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	addr "hanzo.ai/ai/address"
 	"hanzo.ai/cloud/apps/crm"
 	"hanzo.ai/cloud/client"
 	marketingpeer "hanzo.ai/cloud/client/marketing"
@@ -29,24 +28,7 @@ import (
 // addresses: it is held far tighter, because a mail server that sees many is a
 // mail server that blocks us, and a caller who may probe freely can learn which
 // mailboxes exist.
-const (
-	verifyWindow     = time.Hour
-	verifyRate       = 120
-	verifyDeployment = 6000
-	probeRate        = 20
-	probeDeployment  = 400
-)
-
-// verifying and probing count each caller's checks across the deployment.
-var (
-	verifying = cloud.NewWindow("email:verify", verifyRate, verifyWindow)
-	probing   = cloud.NewWindow("email:probe", probeRate, verifyWindow)
-)
-
-// limits are the hourly allowances, a field so a test can set small ones.
-type limits struct {
-	verify, verifyAll, probe, probeAll int
-}
+// Rate limiting for /v1/email/verify is enforced exclusively at hanzoai/gateway.
 
 // Handlers wires HTTP requests to the verifier and the delivery service.
 type Handlers struct {
@@ -58,34 +40,17 @@ type Handlers struct {
 	sns *SNS
 	// now is the clock a signed delivery's timestamp is read against.
 	now func() time.Time
-
-	verifying, probing *cloud.Window
-	limit              limits
 }
 
 // NewHandlers creates the handlers over a verifier and a delivery service.
 func NewHandlers(v Verifier, d *Service, log luxlog.Logger) *Handlers {
 	return &Handlers{
-		verifier:  v,
-		delivery:  d,
-		log:       log,
-		sns:       NewSNS(nil),
-		now:       time.Now,
-		verifying: verifying,
-		probing:   probing,
-		limit:     limits{verifyRate, verifyDeployment, probeRate, probeDeployment},
+		verifier: v,
+		delivery: d,
+		log:      log,
+		sns:      NewSNS(nil),
+		now:      time.Now,
 	}
-}
-
-// admit charges one check to the caller and to the deployment, and says whether
-// both had room.
-func admit(w *cloud.Window, subject string, one, all int) bool {
-	left, _ := w.Spend([]addr.Bucket{{Key: "sub:" + subject, Scale: 1}}, one, verifyWindow)
-	if left < 0 {
-		return false
-	}
-	left, _ = w.Spend([]addr.Bucket{{Key: "deployment", Scale: 1}}, all, verifyWindow)
-	return left >= 0
 }
 
 // probes reports whether the checks include the SMTP probe.
@@ -109,16 +74,6 @@ func (h *Handlers) postVerification(ctx context.Context, in *VerificationInput) 
 	}
 	if in == nil || strings.TrimSpace(in.Email) == "" {
 		return nil, zip.Errorf(http.StatusBadRequest, "email is required")
-	}
-	subject, _ := principal.SubjectFrom(ctx)
-	if subject == "" {
-		subject, _ = principal.OrgFrom(ctx)
-	}
-	if !admit(h.verifying, subject, h.limit.verify, h.limit.verifyAll) {
-		return nil, zip.Errorf(http.StatusTooManyRequests, "too many verifications; try again later")
-	}
-	if probes(in) && !admit(h.probing, subject, h.limit.probe, h.limit.probeAll) {
-		return nil, zip.Errorf(http.StatusTooManyRequests, "too many mailbox probes; try again later")
 	}
 
 	res, err := h.verifier.Verify(ctx, in)

@@ -23,7 +23,7 @@ import (
 
 // defaultController is the in-cluster zrok controller admin+account API.
 // Overridable by ZROK_CONTROLLER_URL (other envs, tests → httptest URL).
-const defaultController = "http://zrok-controller.hanzo-zt.svc.cluster.local:18080"
+const defaultController = "http://zrok-controller.zt:18080"
 
 // defaultURLTemplate is the public share URL shape the frontend serves; only
 // used to render the caller a friendly hint (the real host is the fabric's).

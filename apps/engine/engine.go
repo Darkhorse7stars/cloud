@@ -37,7 +37,7 @@ import (
 //
 // Overridable via ENGINE_UPSTREAM — tests point it at an httptest server; a dev
 // box points it at a local `hanzo-engine serve`, which is where 1234 is right.
-const defaultUpstream = "http://engine.hanzo.svc.cluster.local:36900"
+const defaultUpstream = "http://engine.zt:36900"
 
 func upstream() string {
 	if v := env.Or("ENGINE_UPSTREAM", ""); v != "" {

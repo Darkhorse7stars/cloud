@@ -125,7 +125,7 @@ func init() {
 
 // defaultUpstream is the in-cluster address of the o11y runtime Deployment's
 // Service (port 80 -> container 8080). Overridable via O11Y_UPSTREAM.
-const defaultUpstream = "http://o11y.hanzo.svc.cluster.local:80"
+const defaultUpstream = "http://o11y.zt:80"
 
 func upstream() string {
 	if v := env.Or("O11Y_UPSTREAM", ""); v != "" {

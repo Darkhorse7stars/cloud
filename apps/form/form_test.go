@@ -325,24 +325,6 @@ func TestAWelcomeIsSuppressed(t *testing.T) {
 }
 
 // One IPv6 host cannot walk around the rate by changing its address.
-func TestAnIPv6HostIsOneBudget(t *testing.T) {
-	name := "test:" + t.Name()
-	for i := 0; i < 3; i++ {
-		ip := "2001:db8:1:2::" + strconv.Itoa(i+1)
-		if !allow(context.Background(), name, ip, 3, time.Hour) {
-			t.Fatalf("refused at %d", i)
-		}
-	}
-	if allow(context.Background(), name, "2001:db8:1:2::99", 3, time.Hour) {
-		t.Fatal("a fresh address in the same /64 was a fresh budget")
-	}
-	for i := 0; i < 3; i++ {
-		_ = allow(context.Background(), name+"-", "", 3, time.Hour)
-	}
-	if allow(context.Background(), name+"-", "", 3, time.Hour) {
-		t.Fatal("no address was no limit")
-	}
-}
 
 func TestADeletedFormTakesItsResponses(t *testing.T) {
 	r := mount(t)

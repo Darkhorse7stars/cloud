@@ -30,7 +30,7 @@ type engine struct {
 
 func newEngine() *engine {
 	return &engine{
-		base: strings.TrimRight(env.Or("ENGINE_UPSTREAM", "http://engine.hanzo.svc.cluster.local:36900"), "/"),
+		base: strings.TrimRight(env.Or("ENGINE_UPSTREAM", "http://engine.zt:36900"), "/"),
 		key:  env.Or("ENGINE_API_KEY", ""),
 		http: &http.Client{
 			Timeout:       10 * time.Minute,

@@ -47,10 +47,8 @@ const commerceWire = `{"batch":[{"type":"event","event":"order_completed",` +
 	`"groupId":"victim-team","personId":"victim-person","distinctId":"attacker",` +
 	`"properties":{"injected":"yes"}}]}`
 
-// roomyRate installs anonymous counters big enough that no capability test can be
-// masked by a 429 from a bucket another test in this package already spent. The rate
-// cap itself is pinned by TestPublic_RateLimited / TestPublic_PeerCeiling.
-func roomyRate(t *testing.T) { tightenPublicRate(t, 1_000_000, 1_000_000) }
+// roomyRate is a no-op now that rate limiting lives exclusively in hanzoai/gateway.
+func roomyRate(_ *testing.T) {}
 
 // ── the defect: a credential-less caller reaching FULL capability ────────────
 

@@ -6,8 +6,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -21,8 +19,10 @@ import (
 
 	"hanzo.ai/cloud/sdk"
 	cloudiam "hanzo.ai/cloud/sdk/iam"
+	"hanzo.ai/iam/pkg/schema"
 	iamstore "hanzo.ai/iam/pkg/store"
 	iamserver "hanzo.ai/iam/server"
+	"lux.network/crypto/pq/mldsa/mldsa65"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
 )
@@ -79,37 +79,37 @@ func TestDevBootstrapStandsUpWorkingEncryptedIAM(t *testing.T) {
 		t.Fatalf("expected generated dev signing key: %v", err)
 	}
 
-	// Verify admin/cert-local carries a real, parseable self-signed X.509 PEM
-	// certificate matching the private key on disk (fixes JWKS / GET /v1/models 503).
+	// Verify admin/cert-local carries a real, parseable FIPS-204 MLDSA65 public
+	// key PEM matching the private key on disk (fixes JWKS / GET /v1/models 503).
 	ctx := context.Background()
 	certRow, err := iamstore.GetCert(ctx, DB(), "admin", devCertName)
 	if err != nil || certRow == nil {
 		t.Fatalf("GetCert(admin/%s): row=%v err=%v", devCertName, certRow, err)
 	}
+	if certRow.CryptoAlgorithm != schema.AlgMLDSA65 {
+		t.Fatalf("admin/cert-local CryptoAlgorithm = %q, want %q", certRow.CryptoAlgorithm, schema.AlgMLDSA65)
+	}
 	if certRow.Certificate == "" {
 		t.Fatal("admin/cert-local Certificate PEM must be non-empty")
 	}
 	block, _ := pem.Decode([]byte(certRow.Certificate))
-	if block == nil || block.Type != "CERTIFICATE" {
-		t.Fatalf("admin/cert-local Certificate is not a valid CERTIFICATE PEM block")
+	if block == nil || block.Type != "MLDSA65 PUBLIC KEY" {
+		t.Fatalf("admin/cert-local Certificate is not a valid MLDSA65 PUBLIC KEY PEM block")
 	}
-	parsedCert, err := x509.ParseCertificate(block.Bytes)
+	pub := new(mldsa65.PublicKey)
+	if err := pub.UnmarshalBinary(block.Bytes); err != nil {
+		t.Fatalf("mldsa65.PublicKey.UnmarshalBinary(admin/cert-local): %v", err)
+	}
+	privKey, err := ensureDevMLDSA65Key(keyPath)
 	if err != nil {
-		t.Fatalf("x509.ParseCertificate(admin/cert-local): %v", err)
+		t.Fatalf("load dev mldsa65 key: %v", err)
 	}
-	pub, ok := parsedCert.PublicKey.(*rsa.PublicKey)
-	if !ok {
-		t.Fatalf("cert public key type = %T, want *rsa.PublicKey", parsedCert.PublicKey)
-	}
-	privKey, err := ensureDevRSAKey(keyPath)
-	if err != nil {
-		t.Fatalf("load dev rsa key: %v", err)
-	}
-	if pub.N.Cmp(privKey.PublicKey.N) != 0 || pub.E != privKey.PublicKey.E {
-		t.Fatal("admin/cert-local X.509 certificate public key does not match private key on disk")
+	wantPub := privKey.Public().(*mldsa65.PublicKey)
+	if !bytes.Equal(pub.Bytes(), wantPub.Bytes()) {
+		t.Fatal("admin/cert-local MLDSA65 public key does not match private key on disk")
 	}
 
-	// Verify JWKS endpoint publishes kid=cert-local cleanly (200, non-empty keys).
+	// Verify JWKS endpoint publishes kid=cert-local cleanly (200, kty=MLDSA, alg=MLDSA65).
 	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/v1/iam/.well-known/jwks", nil), zip.TestConfig{Timeout: 15 * time.Second, FailOnTimeout: true})
 	if err != nil {
 		t.Fatalf("GET /v1/iam/.well-known/jwks: %v", err)
@@ -122,6 +122,8 @@ func TestDevBootstrapStandsUpWorkingEncryptedIAM(t *testing.T) {
 	var jwks struct {
 		Keys []struct {
 			Kid string `json:"kid"`
+			Kty string `json:"kty"`
+			Alg string `json:"alg"`
 		} `json:"keys"`
 	}
 	if err := json.Unmarshal(jwksBody, &jwks); err != nil {
@@ -131,6 +133,9 @@ func TestDevBootstrapStandsUpWorkingEncryptedIAM(t *testing.T) {
 	for _, k := range jwks.Keys {
 		if k.Kid == devCertName {
 			foundKid = true
+			if k.Alg != schema.AlgMLDSA65 {
+				t.Fatalf("JWKS kid=%s alg=%q, want %q", k.Kid, k.Alg, schema.AlgMLDSA65)
+			}
 		}
 	}
 	if !foundKid {

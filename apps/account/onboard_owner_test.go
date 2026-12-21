@@ -2,7 +2,6 @@ package account
 
 import (
 	"encoding/json"
-	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -163,20 +162,3 @@ func TestOnboard_DisplayNameIsBoundedAndVisible(t *testing.T) {
 	}
 }
 
-// Creating an org is capped per person like the other credential writes, and the
-// cap counts before IAM is asked anything. It is one budget per person: switching
-// the org they act in does not buy another.
-func TestOnboard_IsFrequencyCapped(t *testing.T) {
-	f := newFakeIAM()
-	f.orgs["taken"] = map[string]any{"owner": adminOrg, "name": "taken"}
-	app := mountApp(t, f.server(t).URL, "hanzo-console", "s3cr3t")
-	for i := range keysWriteRatePerMin + 1 {
-		code, _ := callH(t, app, http.MethodPost, "/v1/account/orgs", bob(fmt.Sprintf("team-%d", i)), `{"name":"Taken"}`)
-		if i < keysWriteRatePerMin && code != http.StatusConflict {
-			t.Fatalf("request %d: want 409, got %d", i, code)
-		}
-		if i == keysWriteRatePerMin && code != http.StatusTooManyRequests {
-			t.Fatalf("request %d: want 429, got %d", i, code)
-		}
-	}
-}

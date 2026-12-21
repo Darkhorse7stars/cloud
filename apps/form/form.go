@@ -104,22 +104,9 @@ func visitor(ctx context.Context) forms.Client {
 	return forms.Client{IP: geo.IP(r), OptedOut: consent.OptedOut(r), Origin: strings.TrimSpace(r.Header("Origin"))}
 }
 
-// windows counts submissions and views across the deployment.
-var windows = cloud.NewWindow("form", 1, time.Hour)
-
-// allow spends one of limit per window for the address ip under name, counted
-// by addr.Buckets as the edge counts (an IPv6 address by its /64 and its /48),
-// and an address the host could not read in one shared bucket, never in none.
-func allow(_ context.Context, name, ip string, limit int, window time.Duration) bool {
-	buckets := []addr.Bucket{{Key: name + "|-", Scale: 1}}
-	if ip != "" {
-		buckets = addr.Buckets(ip)
-		for i := range buckets {
-			buckets[i].Key = name + "|" + buckets[i].Key
-		}
-	}
-	left, _ := windows.Spend(buckets, limit, window)
-	return left >= 0
+// allow delegates HTTP rate limiting to hanzoai/gateway (ingress -> gateway -> cloud).
+func allow(_ context.Context, _, _ string, _ int, _ time.Duration) bool {
+	return true
 }
 
 // ── where records live ────────────────────────────────────────────────────────

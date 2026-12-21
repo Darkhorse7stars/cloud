@@ -396,7 +396,6 @@ func TestInsightsHealthIsUnconditional(t *testing.T) {
 // than its restatement. If a later zip can declare a polymorphic body, this test is
 // what tells you the conversion is safe.
 func TestArrayBodiedEndpointsStillAnswer200(t *testing.T) {
-	tightenPublicRate(t, 1_000_000, 1_000_000)
 	for _, d := range endpoints {
 		var body string
 		switch {

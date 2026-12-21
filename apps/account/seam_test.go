@@ -290,32 +290,6 @@ func TestExplicitCredentialIsNotGatedOnAnySeam(t *testing.T) {
 	}
 }
 
-// TestTheFrequencyCapHoldsOnEverySeam: the per-principal cap on the credential
-// writes was a route middleware too, and `With` carried it exactly as far as it
-// carried the anti-CSRF control — nowhere. Both moved into the preamble, so the
-// cap that exists for the off-gateway path exists on every seam.
-func TestTheFrequencyCapHoldsOnEverySeam(t *testing.T) {
-	f := newFakeIAM()
-	app := mountApp(t, f.server(t).URL, "hanzo-console", "s3cr3t")
-	h := tabHeaders("")
-	h["Authorization"] = "Bearer j.w.t" // explicit: isolates the cap from the CSRF control
-	body := func(id string) string {
-		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-			"params": map[string]any{"name": id, "arguments": map[string]any{}}})
-		return string(b)
-	}
-	for i := range keysWriteRatePerMin + 5 {
-		_, out := req(t, app, http.MethodPost, "/mcp", h, body("post_account_keys"))
-		if bytes.Contains(out, []byte("rate limit exceeded")) {
-			return
-		}
-		if !bytes.Contains(out, []byte("sk-")) {
-			t.Fatalf("mint %d over MCP answered unexpectedly: %s", i, out)
-		}
-	}
-	t.Fatalf("%d mints over MCP and the cap never fired", keysWriteRatePerMin+5)
-}
-
 // TestAWriteOffTheHTTPPathIsRefused: the CLI's local invoke and zip's in-process
 // Here carry no request, so there is no credential to judge and no ambient one to
 // abuse. The preamble refuses rather than leaving "a write is controlled" a

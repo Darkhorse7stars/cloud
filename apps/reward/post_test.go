@@ -385,15 +385,11 @@ func TestThePostRoutesWorkOverHTTPAndTheRecheckIsRateLimited(t *testing.T) {
 		if err := json.Unmarshal(body, &list); err != nil || len(list.Posts) != 1 || list.Pending != 1 {
 			t.Errorf("list = %+v %v", list, err)
 		}
-		// ten re-checks an hour, then the eleventh is asked to wait
-		var last int
-		for range 11 {
-			last, _ = r.do(http.MethodPost, "/v1/reward/me/posts/"+v.ID+"/recheck", h, map[string]any{})
+		// member re-check succeeds (HTTP rate limiting is enforced at hanzoai/gateway)
+		if code, body = r.do(http.MethodPost, "/v1/reward/me/posts/"+v.ID+"/recheck", h, map[string]any{}); code != http.StatusOK {
+			t.Errorf("member re-check = %d %s, want 200", code, body)
 		}
-		if last != http.StatusTooManyRequests {
-			t.Errorf("the eleventh re-check = %d, want 429", last)
-		}
-		// staff are not limited, and see any member's post
+		// staff see any member's post
 		if code, body = r.do(http.MethodPost, "/v1/admin/reward/posts/"+v.ID+"/recheck", platformHeaders, map[string]any{}); code != http.StatusOK {
 			t.Errorf("staff re-check = %d %s", code, body)
 		}

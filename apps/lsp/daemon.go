@@ -39,7 +39,7 @@ import (
 // it is env with a constant default — never a request field.
 const (
 	upstreamEnv     = "LSP_UPSTREAM"
-	upstreamDefault = "http://lsp.hanzo.svc.cluster.local:8000"
+	upstreamDefault = "http://lsp.zt:8000"
 )
 
 // keyEnv names the shared service key this proxy presents. The value is a KMS

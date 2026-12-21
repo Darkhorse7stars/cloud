@@ -49,8 +49,7 @@ var errNotFound = errors.New("not found")
 // route verifies on whatever money write echoes it — including the co-resident commerce
 // writes mounted from another package.
 type state struct {
-	iam      *iamClient
-	writesRL *rateLimiter // per-IP abuse cap on the money-write routes (ratelimit.go)
+	iam *iamClient
 	// vfs is cloud's blob client (deps.VFS) — where a profile photo's bytes live
 	// (avatar.go). NewBase does not carry it, so it is taken from deps here, the
 	// same way apps/team's files plane takes it.
@@ -61,18 +60,12 @@ type state struct {
 	trail *audit.Recorder
 }
 
-// keysWriteRatePerMin caps money-write frequency per client IP (mint/rotate/revoke
-// key, wallet top-up). Generous enough for real UI bursts, tight enough to blunt
-// brute-force / enumeration when a caller reaches cloud directly (gateway bypassed).
-const keysWriteRatePerMin = 30
-
 // newService builds the subsystem value. The CSRF key is the process-wide
 // singleton (csrf.go), so a token minted here verifies wherever it is echoed — and
 // `own` is the boot question about that key this app, as the MINTER, must answer.
 func newService(deps cloud.Deps, s3 object.Blobs) (*cloud.Service[state], error) {
 	b := cloud.NewBase(deps, "account")
 	st := state{iam: newIAMClient(), vfs: s3, trail: deps.Audit}
-	st.writesRL = newRateLimiter(keysWriteRatePerMin)
 	return &cloud.Service[state]{Base: b, State: st}, nil
 }
 
@@ -140,7 +133,7 @@ func routesAccount(s *cloud.Service[state], app cloud.Router) error {
 	// and around nothing else, while op.invoke and op.direct are built before the
 	// wrap and are what MCP, the call plane, the graph and the CLI call. The four
 	// typed writes therefore carry both controls themselves — see requestCaller.
-	limit, csrf := rateLimit(s.State.writesRL), requireCSRF()
+	csrf := requireCSRF()
 	open := app.Group(prefix)  // reads
 	write := app.Group(prefix) // writes: the controls live in the operations
 
@@ -201,7 +194,7 @@ func routesAccount(s *cloud.Service[state], app cloud.Router) error {
 	// The signed-in user's profile photo (avatar.go). Both are UNTYPED and cannot be otherwise —
 	// multipart in, raw image bytes out — which is why they are the only two names
 	// in typed_wire_test.go's refusal list.
-	open.Raw(http.MethodPost, "/avatar", limit(csrf(o.putAvatar)))
+	open.Raw(http.MethodPost, "/avatar", csrf(o.putAvatar))
 	open.Raw(http.MethodGet, "/avatar/:org/:user/:digest", o.getAvatar) // no gate: an <img src> from another origin
 
 	// The caller's own appearance preference — text size, density, accent — stored
@@ -284,11 +277,6 @@ func (o ops) requestCaller(ctx context.Context, does act, requireOwner bool, wha
 	}
 	if does != reads {
 		if err := cloud.Intended(c); err != nil {
-			return no(err)
-		}
-	}
-	if does == rotates {
-		if err := capped(o.s.State.writesRL, c); err != nil {
 			return no(err)
 		}
 	}

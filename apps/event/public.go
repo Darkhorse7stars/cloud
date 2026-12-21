@@ -105,10 +105,7 @@ import (
 	"math"
 	"net/http"
 	"strings"
-	"time"
 
-	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/cloud/sdk/geo"
 	"zap-proto.io/zip"
 )
 
@@ -180,55 +177,8 @@ var publicNames = map[string]string{
 	"$rageclick": "$rageclick",
 }
 
-// publicRateWindow, publicRateLimit and publicPeerRateLimit cap anonymous ingest.
-// TWO independent buckets, because neither key alone suffices:
-//
-//   - the CLIENT address (geo.IP, counted by its /64 and /48) is the real
-//     per-visitor key at the edge, but it is read from forwarded headers, so a
-//     caller that reaches a hop of ours directly can rotate it;
-//   - the SOCKET PEER cannot be rotated, but at the edge it is the ingress for ALL
-//     public traffic, so it can only carry a total-volume ceiling, never a per-visitor
-//     cap.
-//
-// Together they bound both a single source and the aggregate. Sized so real marketing
-// traffic never notices: a browser emits a handful of events per page load, so 300/min
-// per client is orders of magnitude of headroom, while 6000/min is the pod's anonymous
-// ingest ceiling. Per-pod and in-memory — a per-replica soft cap, which is what a
-// flood control needs to be, not a distributed quota.
-const (
-	publicRateWindow    = time.Minute
-	publicRateLimit     = 300
-	publicPeerRateLimit = 6000
-)
-
-// publicRate / publicPeerRate are the two anonymous-ingest buckets. Package-level
-// because the cap is a property of the pod, which outlives any request. Vars, not
-// consts, so a test can install a tighter pair.
-var (
-	publicRate     = cloud.NewWindow("event:public", publicRateLimit, publicRateWindow)
-	publicPeerRate = cloud.NewWindow("event:peer", publicPeerRateLimit, publicRateWindow)
-)
-
-// publicRateOK charges one anonymous request against BOTH buckets and reports whether
-// it may proceed. An unkeyable caller shares one bucket rather than being exempt, so
-// an absent header never buys an uncapped lane. Both buckets are always charged (no
-// short-circuit) so a flood keeps counting against the ceiling even while its own
-// per-client bucket is already over.
-func publicRateOK(c *zip.Ctx) bool {
-	// A Window counts an IPv6 visitor by their /64 and their /48, so rotating inside
-	// either is one visitor. An unkeyable caller is the one "" bucket.
-	within := publicRate.Take(geo.IP(c))
-	return publicPeerRate.Take(peerIP(c)) && within
-}
-
-// peerIP is the L4 socket peer — the one address a caller cannot set. Behind the host
-// it is the host's socket, so it keys the aggregate ceiling rather than a visitor.
-func peerIP(c *zip.Ctx) string {
-	if ip := geo.Peer(c); ip != "" {
-		return ip
-	}
-	return "-"
-}
+// Rate limiting for public event ingest is owned exclusively at the gateway edge
+// (hanzoai/gateway -> cloud); apps/event does not maintain per-app rate windows.
 
 // publicName is the anonymous admission decision AND the name it yields, in one
 // function because it is one rule: AN EVENT IS ADMITTED ONLY WHEN THE SERVER CAN NAME
@@ -674,9 +624,6 @@ func attribute(evs []CaptureEvent, subject string) []CaptureEvent {
 // genuinely anonymous callers — the credential-less lane and the site-host carve — stay
 // exactly as they were: nobody signed for them, so there is no identity to substitute.
 func publicIngest(c *zip.Ctx, dec decode, org, source string, subject ...string) error {
-	if !publicRateOK(c) {
-		return zip.Errorf(http.StatusTooManyRequests, "rate limit exceeded")
-	}
 	body := c.Body()
 	if len(body) > maxPublicBytes {
 		return zip.Errorf(http.StatusRequestEntityTooLarge, "event payload too large")

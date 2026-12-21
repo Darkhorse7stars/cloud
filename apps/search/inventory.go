@@ -50,7 +50,7 @@ type config struct {
 
 func loadConfig(deps cloud.Deps) config {
 	return config{
-		url: strings.TrimRight(env.Or("CLOUD_SEARCH_ADMIN_URL", env.Or("searchEndpoint", "http://search.hanzo.svc.cluster.local:7700")), "/"),
+		url: strings.TrimRight(env.Or("CLOUD_SEARCH_ADMIN_URL", env.Or("searchEndpoint", "http://search.zt:7700")), "/"),
 		key: string(deps.SecretFromEnv(context.Background(), "CLOUD_SEARCH_ADMIN_KEY_REF")),
 	}
 }
