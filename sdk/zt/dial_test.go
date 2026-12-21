@@ -17,6 +17,7 @@ import (
 
 	sdkzt "github.com/hanzozt/sdk-golang/zt"
 	"github.com/hanzozt/sdk-golang/zt/edge"
+	"hanzo.ai/fabric"
 )
 
 func TestServiceName(t *testing.T) {
@@ -260,19 +261,7 @@ func (f *fakeZTX) Close() {
 
 func installFakeFabric(t *testing.T, fn func() (sdkzt.Context, error)) {
 	t.Helper()
-	fabric.Lock()
-	prevZtx := fabric.ztx
-	prevOpen := fabric.openFn
-	fabric.ztx = nil
-	fabric.openFn = fn
-	fabric.Unlock()
-
-	t.Cleanup(func() {
-		fabric.Lock()
-		fabric.ztx = prevZtx
-		fabric.openFn = prevOpen
-		fabric.Unlock()
-	})
+	t.Cleanup(fabric.SetOpenerForTest(fn))
 }
 
 func TestIsInvalidSessionErr(t *testing.T) {
@@ -285,8 +274,8 @@ func TestIsInvalidSessionErr(t *testing.T) {
 		"no apiSession available",
 		"session not found",
 	} {
-		if !isInvalidSessionErr(errors.New(msg)) {
-			t.Errorf("isInvalidSessionErr(%q) = false, want true", msg)
+		if !fabric.IsInvalidSessionErr(errors.New(msg)) {
+			t.Errorf("IsInvalidSessionErr(%q) = false, want true", msg)
 		}
 	}
 	for _, msg := range []string{
@@ -294,8 +283,8 @@ func TestIsInvalidSessionErr(t *testing.T) {
 		"i/o timeout",
 		"service not found",
 	} {
-		if isInvalidSessionErr(errors.New(msg)) {
-			t.Errorf("isInvalidSessionErr(%q) = true, want false", msg)
+		if fabric.IsInvalidSessionErr(errors.New(msg)) {
+			t.Errorf("IsInvalidSessionErr(%q) = true, want false", msg)
 		}
 	}
 }
@@ -313,18 +302,12 @@ func TestContextAuthenticateFailureDoesNotCacheBrokenSingleton(t *testing.T) {
 	})
 
 	// 1. Pre-boot call before IAM is ready fails Authenticate, closes preBoot,
-	//    and MUST NOT cache it in fabric.ztx.
+	//    and MUST NOT cache it.
 	if _, err := Context(); err == nil {
 		t.Fatal("expected pre-boot Context() to fail when Authenticate() fails")
 	}
 	if preBoot.closeCalls.Load() != 1 {
 		t.Fatalf("failed pre-boot context closeCalls = %d, want 1", preBoot.closeCalls.Load())
-	}
-	fabric.Lock()
-	cachedAfterFail := fabric.ztx
-	fabric.Unlock()
-	if cachedAfterFail != nil {
-		t.Fatalf("fabric.ztx was poisoned after failed Authenticate(): %#v", cachedAfterFail)
 	}
 
 	// 2. Subsequent call after IAM is up authenticates fresh context and dials cleanly.
