@@ -184,10 +184,21 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// migration exists to avoid.
 	trail = deps.Audit
 	sealKey = sealKeyOf(deps.MasterKey)
-	h := zip.AdaptNetHTTP(&surface{})
+	surf := &surface{}
+	h := zip.AdaptNetHTTP(surf)
 	g := app.Group("/v1/workflow")
 	g.Raw(zip.MethodAll, "", h)
 	g.Raw(zip.MethodAll, "/*", h)
+
+	// Publish the exact guarded SSE event-stream door to the SDK so canonical
+	// /v1/flows/events and /v1/flows/runs/events serve the same fail-closed,
+	// per-caller filtered stream as /v1/workflow/events without sibling imports.
+	cloud.SetTasksEventsHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = "/v1/workflow/events"
+		r2.URL.RawPath = ""
+		surf.ServeHTTP(w, r2)
+	}))
 
 	// THE STUDIO IS NOT HERE. It is its own image (ghcr.io/hanzoai/admin-tasks, built
 	// from hanzoai/admin apps/tasks at base '/') on its own host, tasks.hanzo.ai,

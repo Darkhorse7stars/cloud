@@ -87,7 +87,10 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	// it parks on the context.
 
 	g := app.Group("/v1/flows")
+	ev := flowEventsHandler()
 	g.Get("/status", o.status)
+	g.Raw(http.MethodGet, "/events", ev)
+	g.Raw(http.MethodGet, "/runs/events", ev)
 	g.Post("/runs", o.run)
 	g.Get("/runs", o.runs)
 	g.Get("/runs/:id", o.getRun,

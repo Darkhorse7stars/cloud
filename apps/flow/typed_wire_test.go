@@ -181,9 +181,16 @@ func do(t *testing.T, app *zip.App, method, path, user, org, body string) (int, 
 
 // ── the served ledger ───────────────────────────────────────────────────────
 
-// TestEveryRouteIsTyped holds the untyped count at ZERO: every operation this
-// plane serves is a typed op, so each carries schema, prose, an MCP tool, a
-// CLI command and an SDK method. A raw route added tomorrow fails here.
+// untypedSSE is the closed ledger of streaming routes on /v1/flows that answer
+// a long-lived text/event-stream (which outlives a single typed JSON response).
+var untypedSSE = map[string]string{
+	"GET /v1/flows/events":      "answers a long-lived text/event-stream from the guarded durable engine (canonical replacement for /v1/workflow/events)",
+	"GET /v1/flows/runs/events": "answers a long-lived text/event-stream for durable runs (canonical alias of /v1/flows/events)",
+}
+
+// TestEveryRouteIsTyped holds the untyped count to the closed SSE ledger above:
+// every non-streaming operation this plane serves is a typed op, so each carries
+// schema, prose, an MCP tool, a CLI command and an SDK method.
 func TestEveryRouteIsTyped(t *testing.T) {
 	app := harness(t)
 	doc, err := spec.Of(app, spec.Info{Title: "flow", Version: "v1"})
@@ -206,15 +213,22 @@ func TestEveryRouteIsTyped(t *testing.T) {
 	var untyped []string
 	for key := range served {
 		if _, ok := reg.Ops[key]; !ok {
-			untyped = append(untyped, key)
+			if _, allowed := untypedSSE[key]; !allowed {
+				untyped = append(untyped, key)
+			}
 		}
 	}
 	if len(untyped) > 0 {
 		sort.Strings(untyped)
 		t.Errorf("untyped operation(s) on a fully-typed plane: %s", strings.Join(untyped, ", "))
 	}
-	if len(reg.Ops) != len(served) {
-		t.Errorf("%d typed ops but %d served operations — the two projections disagree", len(reg.Ops), len(served))
+	for key := range untypedSSE {
+		if !served[key] {
+			t.Errorf("untypedSSE ledger entry %q is not served", key)
+		}
+	}
+	if len(reg.Ops)+len(untypedSSE) != len(served) {
+		t.Errorf("%d typed ops + %d SSE routes != %d served operations — the two projections disagree", len(reg.Ops), len(untypedSSE), len(served))
 	}
 }
 

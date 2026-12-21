@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -98,6 +99,32 @@ func resetEmbeddedTasksReady() {
 // product surface, never a second Embed. The surface resolves it lazily (per
 // request) because subsystem Mount runs during UseAll, before InstallDurableIngest.
 func EmbeddedTasks() *tasksengine.Embedded { return embeddedTasks.Load() }
+
+// tasksEventsHandler holds the guarded SSE event-stream handler registered by
+// apps/workflow so sibling planes (such as apps/flow on /v1/flows/events and
+// /v1/flows/runs/events) can serve the exact same org-scoped, guard-filtered
+// durable event stream without importing apps/workflow directly.
+var tasksEventsHandler atomic.Pointer[http.Handler]
+
+// SetTasksEventsHandler registers (or clears, when h is nil) the guarded SSE
+// event-stream handler for the shared in-process tasks engine.
+func SetTasksEventsHandler(h http.Handler) {
+	if h == nil {
+		tasksEventsHandler.Store(nil)
+		return
+	}
+	tasksEventsHandler.Store(&h)
+}
+
+// TasksEventsHandler returns the guarded SSE event-stream handler registered by
+// apps/workflow, or nil when not yet mounted.
+func TasksEventsHandler() http.Handler {
+	p := tasksEventsHandler.Load()
+	if p == nil {
+		return nil
+	}
+	return *p
+}
 
 // WaitEmbeddedTasks blocks until the in-process tasks engine is installed or ctx is
 // canceled, returning nil if ctx ends first. Unlike polling EmbeddedTasks on a timer,
