@@ -251,6 +251,10 @@ func genAIAttributes(org string, s event.SpanEvent) (map[string]string, bool) {
 	fillAttr(attrs, llmobstypes.SessionID, s.SessionID)
 	fillAttr(attrs, llmobstypes.UserID, s.DistinctID)
 
+	// Verify any embedded Pure-PQ ML-DSA-65 memory recall receipt fail-closed
+	// before stamping tenant attributes, never trusting client-supplied verified flags.
+	verifyMemoryProvenanceAttrs(attrs)
+
 	// THE TENANT, STAMPED LAST AND UNCONDITIONALLY. This one key is the whole tenant
 	// boundary of every /v1/eval read, so it is never taken from the wire: a
 	// client-supplied value would let one org write rows another org reads. org is the

@@ -31,6 +31,7 @@ import (
 	"hanzo.ai/cloud/internal/vec"
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/env"
+	"hanzo.ai/cloud/sdk/memproof"
 	"hanzo.ai/cloud/sdk/principal"
 	"zap-proto.io/zip"
 )
@@ -142,6 +143,7 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	// parse, so a typed In would refuse every Obsidian and Notion vault this route
 	// exists to accept. See readUpload in import.go.
 	g.Raw(http.MethodPost, "/import", cloud.Handle(s, importVault)) // Obsidian/Notion/Roam/Evernote import
+	registerMemoryRoutes(app, s)
 }
 
 // searchIn is the POST /v1/knowledge/search request. There is NO org field — the org is
@@ -157,6 +159,12 @@ type searchIn struct {
 	// DocTypes restricts retrieval to a subset of the indexed knowledge doctypes
 	// (kb.page, kb.memory, kb.source). An empty or foreign list reads all of them.
 	DocTypes []string `json:"doctypes,omitempty"`
+	// SessionID optionally records recalled hits into session_memory_injections and binds them into recall_receipt.
+	SessionID string `json:"session_id,omitempty"`
+	// TraceID optionally correlates the O11y memory provenance span with an active trace.
+	TraceID string `json:"trace_id,omitempty"`
+	// RunID optionally correlates the O11y memory provenance span with a Hanzo Science run.
+	RunID string `json:"run_id,omitempty"`
 }
 
 // searchOut is the retrieval answer.
@@ -171,6 +179,9 @@ type searchOut struct {
 	// Absent on a normal answer, including one from a deployment that runs only
 	// one of the legs.
 	Degraded bool `json:"degraded,omitempty"`
+	// RecallReceipt is the Pure-PQ ML-DSA-65 signed receipt proving exact query,
+	// returned hit order, commit hashes, timestamp, tenant, and session_id.
+	RecallReceipt *memproof.RecallReceipt `json:"recall_receipt,omitempty"`
 }
 
 // SearchKnowledge runs a hybrid search over the caller org's own knowledge —
@@ -203,7 +214,28 @@ func (o ops) search(ctx context.Context, in *searchIn) (*searchOut, error) {
 		subject:  subject(ctx),
 	}
 	hits, degraded := retrieve(ctx, o.s.Log, req)
-	return &searchOut{Hits: hits, Degraded: degraded}, nil
+	out := &searchOut{Hits: hits, Degraded: degraded}
+	if idx != nil {
+		if st, sErr := idx.storeFor(org); sErr == nil {
+			rHits := make([]memproof.RecallHit, len(hits))
+			for i, h := range hits {
+				ch := contentDigest(h.Text)
+				if c, ok, err := st.latestCommit(ctx, h.Name); err == nil && ok {
+					ch = c.CommitHash
+				}
+				rHits[i] = memproof.RecallHit{
+					MemoryID:   h.DocType + "/" + h.Name,
+					CommitHash: ch,
+					Rank:       i + 1,
+					Score:      float64(h.Score),
+				}
+			}
+			if rcpt, rErr := o.signAndRecordRecall(ctx, org, st, in.Query, strings.TrimSpace(in.SessionID), strings.TrimSpace(in.TraceID), strings.TrimSpace(in.RunID), rHits); rErr == nil {
+				out.RecallReceipt = &rcpt
+			}
+		}
+	}
+	return out, nil
 }
 
 // sanitizeDocTypes restricts a client-supplied doctype filter to the KB knowledge

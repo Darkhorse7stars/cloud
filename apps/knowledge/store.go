@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS marks (
   name  TEXT   PRIMARY KEY,
   value BIGINT NOT NULL
 );
-` + vec.SpaceDDL + filesDDL(d)
+` + vec.SpaceDDL + filesDDL(d) + memoryDDL(d)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	built := false

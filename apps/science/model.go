@@ -9,6 +9,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"hanzo.ai/cloud/sdk/memproof"
 )
 
 // slugRE bounds program, study, and run slugs.
@@ -956,6 +958,9 @@ type Operation struct {
 	Summary string `json:"summary,omitempty"`
 	// Metadata carries optional structured pointers (never bulk evidence payloads).
 	Metadata json.RawMessage `json:"metadata,omitempty"`
+	// MemoryReceipts holds Pure-PQ ML-DSA-65 signed recall receipts verified on write,
+	// proving which exact memory commits and order this operation observed.
+	MemoryReceipts []memproof.RecallReceipt `json:"memoryReceipts,omitempty"`
 	// RecordedBy is the validated credential that recorded this operation.
 	RecordedBy string `json:"recordedBy,omitempty"`
 	// RecordedAt is when this operation was recorded, RFC3339 UTC.
@@ -983,6 +988,10 @@ type RunLineage struct {
 	SurfacesTouched []string `json:"surfacesTouched"`
 	// HasFailedOrPartial is true if any linked operation recorded failed, partial, inconsistent, or aborted status.
 	HasFailedOrPartial bool `json:"hasFailedOrPartial"`
+	// MemoryReceiptIDs lists verified Pure-PQ ML-DSA-65 recall receipt IDs attached across this run.
+	MemoryReceiptIDs []string `json:"memoryReceiptIds,omitempty"`
+	// MemoryCommits lists the ordered memory_id@commit_hash commits proven by attached recall receipts.
+	MemoryCommits []string `json:"memoryCommits,omitempty"`
 	// Operations are every append-only operation record linked to this run, chronological.
 	Operations []Operation `json:"operations"`
 }

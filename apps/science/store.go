@@ -109,6 +109,7 @@ CREATE INDEX IF NOT EXISTS idx_science_op_study ON science_operation (project, s
 			{"mcp_client", "TEXT NOT NULL DEFAULT ''"},
 			{"experiment_group", "TEXT NOT NULL DEFAULT ''"},
 			{"discovery_kind", "TEXT NOT NULL DEFAULT ''"},
+			{"memory_receipts", "TEXT NOT NULL DEFAULT ''"},
 		} {
 			has, err := d.HasColumn(ctx, tx, "science_operation", c.name)
 			if err != nil {
@@ -293,17 +294,25 @@ func (s *store) appendOperation(ctx context.Context, op Operation) error {
 	if op.ConfirmatoryClaim {
 		claim = 1
 	}
+	var memRcpts string
+	if len(op.MemoryReceipts) > 0 {
+		raw, err := json.Marshal(op.MemoryReceipts)
+		if err != nil {
+			return fmt.Errorf("science marshal memory_receipts: %w", err)
+		}
+		memRcpts = string(raw)
+	}
 	_, err := s.db.ExecContext(ctx, `
 INSERT INTO science_operation (
   id, project, program_id, kind, surface, upstream_ref,
   run_id, study_id, benchmark_id, candidate_id, item_id, trace_id,
   agent_model, agent_harness, mcp_client, experiment_group,
-  status, confirmatory_claim, discovery_kind, summary, metadata, recorded_by, recorded_at
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
+  status, confirmatory_claim, discovery_kind, summary, metadata, memory_receipts, recorded_by, recorded_at
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
 		op.ID, op.Project, op.ProgramID, string(op.Kind), op.Surface, op.UpstreamRef,
 		op.Ref.RunID, op.Ref.StudyID, op.Ref.BenchmarkID, op.Ref.CandidateID, op.Ref.ItemID, op.Ref.TraceID,
 		op.Ref.AgentModel, op.Ref.AgentHarness, op.Ref.MCPClient, op.Ref.ExperimentGroup,
-		string(op.Status), claim, op.DiscoveryKind, op.Summary, string(op.Metadata), op.RecordedBy, op.RecordedAt)
+		string(op.Status), claim, op.DiscoveryKind, op.Summary, string(op.Metadata), memRcpts, op.RecordedBy, op.RecordedAt)
 	if err != nil {
 		return fmt.Errorf("science append operation: %w", err)
 	}
@@ -329,7 +338,7 @@ func (s *store) listOperations(ctx context.Context, f opQuery) ([]Operation, err
 	q := `SELECT id, project, program_id, kind, surface, upstream_ref,
   run_id, study_id, benchmark_id, candidate_id, item_id, trace_id,
   agent_model, agent_harness, mcp_client, experiment_group,
-  status, confirmatory_claim, discovery_kind, summary, metadata, recorded_by, recorded_at
+  status, confirmatory_claim, discovery_kind, summary, metadata, memory_receipts, recorded_by, recorded_at
 FROM science_operation WHERE 1=1`
 	var args []any
 	add := func(col string, val any) {
@@ -427,12 +436,12 @@ func scanStudy(sc scanner) (Study, error) {
 
 func scanOperation(sc scanner) (Operation, error) {
 	var op Operation
-	var kind, status, meta string
+	var kind, status, meta, memRcpts string
 	var claim int
 	if err := sc.Scan(&op.ID, &op.Project, &op.ProgramID, &kind, &op.Surface, &op.UpstreamRef,
 		&op.Ref.RunID, &op.Ref.StudyID, &op.Ref.BenchmarkID, &op.Ref.CandidateID, &op.Ref.ItemID, &op.Ref.TraceID,
 		&op.Ref.AgentModel, &op.Ref.AgentHarness, &op.Ref.MCPClient, &op.Ref.ExperimentGroup,
-		&status, &claim, &op.DiscoveryKind, &op.Summary, &meta, &op.RecordedBy, &op.RecordedAt); err != nil {
+		&status, &claim, &op.DiscoveryKind, &op.Summary, &meta, &memRcpts, &op.RecordedBy, &op.RecordedAt); err != nil {
 		return Operation{}, err
 	}
 	op.Kind = OperationKind(kind)
@@ -440,6 +449,9 @@ func scanOperation(sc scanner) (Operation, error) {
 	op.ConfirmatoryClaim = claim != 0
 	if meta != "" {
 		op.Metadata = json.RawMessage(meta)
+	}
+	if memRcpts != "" {
+		_ = json.Unmarshal([]byte(memRcpts), &op.MemoryReceipts)
 	}
 	return op, nil
 }

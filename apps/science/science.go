@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/memproof"
 	"hanzo.ai/cloud/sdk/mint"
 	"hanzo.ai/cloud/sdk/principal"
 	"zap-proto.io/zip"
@@ -705,6 +706,9 @@ type operationIn struct {
 	Summary string `json:"summary,omitempty"`
 	// Metadata carries optional lightweight JSON pointers (never raw evidence rows).
 	Metadata json.RawMessage `json:"metadata,omitempty"`
+	// MemoryReceipts attaches Pure-PQ ML-DSA-65 signed memory recall receipts verified
+	// fail-closed on write to prove exact memory commits and recall order seen by this run.
+	MemoryReceipts []memproof.RecallReceipt `json:"memoryReceipts,omitempty"`
 }
 
 type operationFilter struct {
@@ -839,6 +843,9 @@ func (o ops) recordOperation(ctx context.Context, in *operationIn) (*Operation, 
 			"confirmatory review or publish requires a registered confirmatory, replication, or qualification studyId")
 	}
 
+	if err := validateOperationMemoryReceipts(in.MemoryReceipts); err != nil {
+		return nil, zip.Errorf(http.StatusUnprocessableEntity, "%s", err.Error())
+	}
 	discoveryKind := NormalizeDiscoveryKind(in.DiscoveryKind)
 	if strings.TrimSpace(in.DiscoveryKind) != "" && discoveryKind == "" {
 		return nil, zip.Errorf(http.StatusUnprocessableEntity, "invalid discovery_kind %q", in.DiscoveryKind)
@@ -858,6 +865,7 @@ func (o ops) recordOperation(ctx context.Context, in *operationIn) (*Operation, 
 		Integrity:         in.Integrity,
 		Summary:           strings.TrimSpace(in.Summary),
 		Metadata:          in.Metadata,
+		MemoryReceipts:    in.MemoryReceipts,
 		RecordedBy:        actorOf(ctx),
 		RecordedAt:        time.Now().UTC().Format(time.RFC3339Nano),
 	}
@@ -967,6 +975,10 @@ func (o ops) getRunLineage(ctx context.Context, in *runIDRef) (*RunLineage, erro
 	sort.Strings(lin.ItemIDs)
 	sort.Strings(lin.TraceIDs)
 	sort.Strings(lin.SurfacesTouched)
+	if rcptIDs, memCommits := collectLineageMemoryProvenance(opsList); len(rcptIDs) > 0 || len(memCommits) > 0 {
+		lin.MemoryReceiptIDs = rcptIDs
+		lin.MemoryCommits = memCommits
+	}
 	return lin, nil
 }
 

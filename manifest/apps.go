@@ -298,7 +298,16 @@ var Apps = []App{
 	{Name: "blueprint", Prefixes: []string{"/v1/blueprint"}, Embedded: true},
 	{Name: "framework", Prefixes: []string{"/v1/framework"}, Embedded: true},
 
-	{Name: "knowledge", Prefixes: []string{"/v1/knowledge"}, Embedded: true},
+	{Name: "knowledge", Prefixes: []string{
+		"/v1/knowledge",
+		"/v1/memory/search",
+		"/v1/memory/commits",
+		"/v1/memory/audit",
+		"/v1/memory/receipts",
+		"/v1/memory/injections",
+		"/v1/memory/compiled",
+		"/v1/memory/mif",
+	}, Embedded: true},
 	// graph is the assertion plane: entities, the relations between them, and
 	// who asserted each one when. It owns /v1/graph outright. GA: it carries
 	// retention (HIP-1198), which was the one thing holding it back.

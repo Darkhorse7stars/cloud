@@ -202,6 +202,9 @@ type verifyOut struct {
 	// the JSON that was filed. Present when receipts were given; a receipt the
 	// project does not hold is absent.
 	Receipts *map[string]json.RawMessage `json:"receipts,omitempty"`
+	// MemoryProvenance holds independent Pure-PQ ML-DSA-65 verification proofs for
+	// every memory recall receipt embedded in the requested run receipts.
+	MemoryProvenance *map[string][]MemoryReceiptProof `json:"memory_provenance,omitempty"`
 }
 
 // VerifyReceiptInput answers what a verifier needs of the ledger to check a run
@@ -269,12 +272,20 @@ func (o ops) verifyInput(ctx context.Context, in *verifyIn) (*verifyOut, error) 
 			held[r.art.SHA256] = json.RawMessage(r.content)
 		}
 		rows := map[string]json.RawMessage{}
+		memProv := map[string][]MemoryReceiptProof{}
 		for _, s := range in.Receipts {
+			key := strings.TrimSpace(s)
 			if c, ok := held[bareDigest(s)]; ok {
-				rows[strings.TrimSpace(s)] = c
+				rows[key] = c
+				if proofs, has := verifyEmbeddedMemoryReceipts(c); has {
+					memProv[key] = proofs
+				}
 			}
 		}
 		out.Receipts = &rows
+		if len(memProv) > 0 {
+			out.MemoryProvenance = &memProv
+		}
 	}
 	return out, nil
 }
