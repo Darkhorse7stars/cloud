@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"crypto/rand"
+	"database/sql/driver"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -1430,6 +1431,7 @@ func isTransientStoreErr(err error) bool {
 		return false
 	}
 	if errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, driver.ErrBadConn) ||
 		errors.Is(err, io.EOF) ||
 		errors.Is(err, io.ErrUnexpectedEOF) ||
 		errors.Is(err, net.ErrClosed) ||
@@ -1444,7 +1446,14 @@ func isTransientStoreErr(err error) bool {
 		strings.Contains(msg, "unexpected eof") ||
 		strings.Contains(msg, "broken pipe") ||
 		strings.Contains(msg, "closed network connection") ||
-		strings.Contains(msg, "database is closed")
+		strings.Contains(msg, "database is closed") ||
+		strings.Contains(msg, "bad connection") ||
+		strings.Contains(msg, "conn closed") ||
+		strings.Contains(msg, "connection closed") ||
+		strings.Contains(msg, "server closed the connection") ||
+		strings.Contains(msg, "too many clients") ||
+		strings.Contains(msg, "i/o timeout") ||
+		strings.Contains(msg, "sqlstate 57p")
 }
 
 // list returns every registered integration provider together with THIS org's
@@ -1461,8 +1470,12 @@ func (o ops) list(ctx context.Context, _ *cloud.Unit) (*listOut, error) {
 	}
 	// ONE read for the whole catalog: the org's connections, grouped by
 	// provider. A read per provider was a query per card, and the catalog is
-	// hundreds of cards.
+	// hundreds of cards. Retry once on a transient dropped pool connection so
+	// rolling DB/proxy restarts do not surface spurious errors.
 	conns, err := o.s.State.store.List(ctx, org, "")
+	if err != nil && isTransientStoreErr(err) && ctx.Err() == nil {
+		conns, err = o.s.State.store.List(ctx, org, "")
+	}
 	if err != nil {
 		return nil, storeErr(o.s, "list", err)
 	}

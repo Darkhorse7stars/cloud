@@ -41,6 +41,18 @@ func TestListAndConnectionsReturn503OnTransientStoreOutage(t *testing.T) {
 			name: "proxy_connection_reset",
 			err:  fmt.Errorf("failed to connect to `user=cloud database=cloud`: 127.0.0.1:5435 (127.0.0.1): read: %w", syscall.ECONNRESET),
 		},
+		{
+			name: "pgx_conn_closed",
+			err:  errors.New("conn closed"),
+		},
+		{
+			name: "sql_driver_bad_conn",
+			err:  fmt.Errorf("query: %w", driver.ErrBadConn),
+		},
+		{
+			name: "postgres_admin_shutdown",
+			err:  errors.New("FATAL: terminating connection due to administrator command (SQLSTATE 57P01)"),
+		},
 	}
 
 	for _, tc := range cases {
