@@ -285,8 +285,21 @@ func (s *server) provisionRoleOnce(ctx context.Context, schema string) error {
 	if err := run(roleBefore(schema, role, verifier)); err != nil {
 		return err
 	}
-	if err := run([]string{roleConnect(dbName, role)}); err != nil {
-		return err
+	var hasConnect bool
+	if err := tx.QueryRowContext(ctx, `SELECT has_database_privilege($1, $2, 'CONNECT')`, role, dbName).Scan(&hasConnect); err != nil {
+		return fmt.Errorf("has_database_privilege: %w", err)
+	}
+	if !hasConnect {
+		// GRANT CONNECT ON DATABASE mutates the single pg_database row for dbName.
+		// Serialize across all schemas/replicas on a database-scoped advisory lock
+		// (always acquired after the per-schema lock above to preserve lock order)
+		// so concurrent multi-replica cold starts never collide with SQLSTATE XX000.
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "role-db:"+dbName); err != nil {
+			return err
+		}
+		if err := run([]string{roleConnect(dbName, role)}); err != nil {
+			return err
+		}
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT c.relname, c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'v', 'm', 'S')

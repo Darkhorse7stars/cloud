@@ -13,7 +13,7 @@ import (
 	kv "github.com/hanzokv/go/v9"
 	"golang.org/x/sync/singleflight"
 
-	kvdriver "hanzo.ai/cloud/internal/driver/kv"
+	kvdriver "hanzo.ai/cloud/internal/driver/kv/zapclient"
 	cloudzt "hanzo.ai/cloud/sdk/zt"
 )
 

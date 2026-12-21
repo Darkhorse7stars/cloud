@@ -31,6 +31,7 @@ apps/wallet dial tls
 internal/driver tls
 internal/driver/datastore dial tls
 internal/driver/kv dial tls
+internal/driver/kv/zapclient dial tls
 internal/driver/kv/kvtest dial exec listen
 internal/driver/ledger driver
 internal/driver/postgres dial driver sql tls
