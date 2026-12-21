@@ -25,6 +25,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -38,6 +40,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	zaptransport "zap-proto.io/go/transport"
 
 	cloudzt "hanzo.ai/cloud/sdk/zt"
 )
@@ -450,27 +454,200 @@ func NewHanzoVMUnixClient(socketPath, stateDir string) *HanzoVMClient {
 	}
 }
 
-// NewHanzoVMTCPClient builds a client targeting a zap+tcp:// host:port endpoint.
+// NewHanzoVMTCPClient builds a client targeting a remote zap+tcp:// host:port
+// (or zt://<service>) endpoint over strict Pure-PQ mTLS 1.3 (MLKEM1024 +
+// ML-DSA-65), auto-loading the bundle from HANZO_ZAP_TLS_* / HANZO_PQ_TLS_DIR
+// / /etc/hanzo/pq-zap-tls. Plaintext, classical, and hybrid TLS connections
+// are rejected fail-closed.
 func NewHanzoVMTCPClient(addr, stateDir string) *HanzoVMClient {
+	return NewHanzoVMTCPClientWithTLS(addr, stateDir, nil)
+}
+
+// NewHanzoVMTCPClientWithTLS builds a remote zap+tcp:// (or zt://<service>)
+// client hardened to strict Pure-PQ mTLS 1.3 (MLKEM1024 + ML-DSA-65). When
+// baseTLS is nil, the canonical Pure-PQ bundle is auto-loaded from
+// HANZO_ZAP_TLS_* / HANZO_PQ_TLS_DIR / /etc/hanzo/pq-zap-tls.
+func NewHanzoVMTCPClientWithTLS(addr, stateDir string, baseTLS *tls.Config) *HanzoVMClient {
 	if stateDir == "" {
 		stateDir = defaultHanzoVMStateDir
+	}
+	if svc, ok := cloudzt.ServiceName(addr); ok {
+		return newHanzoVMZTClient(svc, stateDir, cloudzt.DialContext, baseTLS)
+	}
+	dialHost := addr
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		dialHost = h
 	}
 	return &HanzoVMClient{
 		stateDir: stateDir,
 		dial: func(ctx context.Context) (net.Conn, string, error) {
 			var d net.Dialer
-			c, err := d.DialContext(ctx, "tcp", addr)
+			raw, err := d.DialContext(ctx, "tcp", addr)
 			if err != nil {
 				return nil, "", err
 			}
-			return c, zapTCPTransport, nil
+			conn, err := wrapHanzoVMPQTLS(ctx, raw, dialHost, baseTLS)
+			if err != nil {
+				return nil, "", err
+			}
+			return conn, zapTCPTransport, nil
 		},
 	}
 }
 
+func newHanzoVMZTClient(service, stateDir string, ztDial func(context.Context, string) (net.Conn, error), baseTLS *tls.Config) *HanzoVMClient {
+	if stateDir == "" {
+		stateDir = defaultHanzoVMStateDir
+	}
+	if ztDial == nil {
+		ztDial = cloudzt.DialContext
+	}
+	return &HanzoVMClient{
+		stateDir: stateDir,
+		dial: func(ctx context.Context) (net.Conn, string, error) {
+			raw, err := ztDial(ctx, service)
+			if err != nil {
+				return nil, "", err
+			}
+			conn, err := wrapHanzoVMPQTLS(ctx, raw, service, baseTLS)
+			if err != nil {
+				return nil, "", err
+			}
+			return conn, zapTCPTransport, nil
+		},
+	}
+}
+
+// resolveHanzoVMPQTLS resolves and hardens a strict Pure-PQ mTLS 1.3 client
+// configuration (TLS 1.3 + MLKEM1024 + FIPS 204 ML-DSA-65 client & CA certs).
+// Fails closed with zaptransport.ErrPurePQRequired if no valid Pure-PQ bundle
+// is configured or if any classical/hybrid material is supplied.
+func resolveHanzoVMPQTLS(dialHost string, override *tls.Config) (*tls.Config, error) {
+	if override != nil {
+		if override.RootCAs == nil {
+			return nil, fmt.Errorf("%w: hanzo-vm remote TCP requires Pure-PQ RootCAs", zaptransport.ErrPurePQRequired)
+		}
+		if len(override.Certificates) == 0 && override.GetClientCertificate == nil {
+			return nil, fmt.Errorf("%w: hanzo-vm remote TCP requires a Pure-PQ ML-DSA client certificate for mTLS", zaptransport.ErrPurePQRequired)
+		}
+		for i := range override.Certificates {
+			if err := verifyHanzoVMPQCert(&override.Certificates[i]); err != nil {
+				return nil, err
+			}
+		}
+		cfg := zaptransport.PurePQTLSConfig(override)
+		cfg.MaxVersion = tls.VersionTLS13
+		cfg.SessionTicketsDisabled = true
+		if cfg.ServerName == "" && dialHost != "" {
+			if len(cfg.Certificates) > 0 {
+				cfg.ServerName = hanzoVMServerName(dialHost, cfg.Certificates[0])
+			} else {
+				cfg.ServerName = dialHost
+			}
+		}
+		return cfg, nil
+	}
+
+	resolved, err := cloudzt.ResolvePQTLSFiles(cloudzt.PQTLSFiles{})
+	if err != nil {
+		return nil, fmt.Errorf("%w: hanzo-vm %v", zaptransport.ErrPurePQRequired, err)
+	}
+	if resolved.CertFile == "" || resolved.KeyFile == "" || resolved.CAFile == "" {
+		return nil, fmt.Errorf(
+			"%w: hanzo-vm remote TCP requires Pure-PQ mTLS 1.3 bundle in %s (cert=%t key=%t ca=%t)",
+			zaptransport.ErrPurePQRequired,
+			cloudzt.DefaultPQTLSPath,
+			resolved.CertFile != "",
+			resolved.KeyFile != "",
+			resolved.CAFile != "",
+		)
+	}
+	cfg, err := zaptransport.LoadPQTLS(zaptransport.PQTLSFiles{
+		CertFile:   resolved.CertFile,
+		KeyFile:    resolved.KeyFile,
+		CAFile:     resolved.CAFile,
+		ServerName: resolved.ServerName,
+	})
+	if err != nil {
+		return nil, err
+	}
+	cfg.MaxVersion = tls.VersionTLS13
+	cfg.SessionTicketsDisabled = true
+	if resolved.ServerName == "" && dialHost != "" && len(cfg.Certificates) > 0 {
+		cfg.ServerName = hanzoVMServerName(dialHost, cfg.Certificates[0])
+	}
+	return cfg, nil
+}
+
+func hanzoVMServerName(dialHost string, clientCert tls.Certificate) string {
+	sn := cloudzt.MeshServerName(dialHost, clientCert)
+	if ip := net.ParseIP(sn); ip != nil && len(clientCert.Certificate) > 0 {
+		if leaf, err := x509.ParseCertificate(clientCert.Certificate[0]); err == nil && leaf.Subject.CommonName == cloudzt.MeshInternalSNI {
+			hasIP := false
+			for _, certIP := range leaf.IPAddresses {
+				if certIP.Equal(ip) {
+					hasIP = true
+					break
+				}
+			}
+			if !hasIP {
+				return cloudzt.MeshInternalSNI
+			}
+		}
+	}
+	return sn
+}
+
+func verifyHanzoVMPQCert(cert *tls.Certificate) error {
+	if cert == nil {
+		return fmt.Errorf("%w: hanzo-vm nil client certificate", zaptransport.ErrPurePQRequired)
+	}
+	if len(cert.Certificate) > 0 {
+		for i, der := range cert.Certificate {
+			parsed, err := x509.ParseCertificate(der)
+			if err != nil {
+				return fmt.Errorf("%w: hanzo-vm parse client cert[%d]: %v", zaptransport.ErrPurePQRequired, i, err)
+			}
+			if !zaptransport.IsPQCert(parsed) {
+				return fmt.Errorf("%w: hanzo-vm client cert[%d] uses %v/%v, want ML-DSA",
+					zaptransport.ErrPurePQRequired, i, parsed.PublicKeyAlgorithm, parsed.SignatureAlgorithm)
+			}
+		}
+		return nil
+	}
+	if cert.Leaf != nil {
+		if !zaptransport.IsPQCert(cert.Leaf) {
+			return fmt.Errorf("%w: hanzo-vm client leaf cert uses %v/%v, want ML-DSA",
+				zaptransport.ErrPurePQRequired, cert.Leaf.PublicKeyAlgorithm, cert.Leaf.SignatureAlgorithm)
+		}
+		return nil
+	}
+	return fmt.Errorf("%w: hanzo-vm empty client certificate", zaptransport.ErrPurePQRequired)
+}
+
+func wrapHanzoVMPQTLS(ctx context.Context, raw net.Conn, dialHost string, baseTLS *tls.Config) (net.Conn, error) {
+	tlsCfg, err := resolveHanzoVMPQTLS(dialHost, baseTLS)
+	if err != nil {
+		_ = raw.Close()
+		return nil, err
+	}
+	tlsConn := tls.Client(raw, tlsCfg)
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		_ = raw.Close()
+		return nil, fmt.Errorf("hanzo-vm pure-pq mTLS handshake: %w", err)
+	}
+	st := tlsConn.ConnectionState()
+	if err := zaptransport.VerifyPurePQTLSState(&st); err != nil {
+		_ = tlsConn.Close()
+		return nil, fmt.Errorf("hanzo-vm pure-pq mTLS verify: %w", err)
+	}
+	return tlsConn, nil
+}
+
 // probeHanzoVM performs fast zero-config discovery of a native hanzo-vm daemon:
 //  1. Canonical Unix socket /run/hanzo/vm.sock (zap+unix)
-//  2. Canonical Zero Trust fabric service zt://vm (zap+tcp via sdk/zt) when ZT is enrolled
+//  2. Canonical Zero Trust fabric service zt://vm (zap+tcp over strict Pure-PQ
+//     mTLS 1.3 via sdk/zt + zaptransport.PurePQTLSConfig) when ZT is enrolled
 //
 // Returns nil without blocking when neither endpoint is present on this host,
 // allowing seamless fallback to the cluster runtime.
@@ -480,16 +657,7 @@ func probeHanzoVM() *HanzoVMClient {
 	}
 	// Check Zero Trust fabric only if a local ZT dialer can reach zt://vm cleanly.
 	if os.Getenv("HANZO_ZT_IDENTITY") != "" || os.Getenv("ZT_IDENTITY") != "" {
-		return &HanzoVMClient{
-			stateDir: defaultHanzoVMStateDir,
-			dial: func(ctx context.Context) (net.Conn, string, error) {
-				c, err := cloudzt.DialContext(ctx, defaultHanzoVMZTService)
-				if err != nil {
-					return nil, "", err
-				}
-				return c, zapTCPTransport, nil
-			},
-		}
+		return newHanzoVMZTClient(defaultHanzoVMZTService, defaultHanzoVMStateDir, cloudzt.DialContext, nil)
 	}
 	return nil
 }

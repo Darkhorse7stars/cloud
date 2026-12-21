@@ -19,6 +19,7 @@ package ai
 
 import (
 	"context"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -37,7 +38,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/golang-jwt/jwt/v5"
 	aimod "hanzo.ai/ai"
 	aiobject "hanzo.ai/ai/object"
@@ -54,19 +54,19 @@ import (
 
 const delegatedIssuer = "https://test.iam"
 
-func mldsaKey(t *testing.T) (*mldsa65.PublicKey, *mldsa65.PrivateKey) {
+func mldsaKey(t *testing.T) (*mldsa.PublicKey, *mldsa.PrivateKey) {
 	t.Helper()
-	pub, priv, err := mldsa65.GenerateKey(rand.Reader)
+	priv, err := authz.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return pub, priv
+	return priv.PublicKey(), priv
 }
 
-func mldsaJWKSet(kid string, pub *mldsa65.PublicKey) map[string]any {
+func mldsaJWKSet(kid string, pub *mldsa.PublicKey) map[string]any {
 	return map[string]any{"keys": []map[string]any{{
-		"kty": "MLDSA", "kid": kid, "use": "sig", "alg": authz.AlgMLDSA65,
-		"x": base64.RawURLEncoding.EncodeToString(pub.Bytes()),
+		"kty": authz.KtyAKP, "kid": kid, "use": "sig", "alg": authz.AlgMLDSA65,
+		"pub": base64.RawURLEncoding.EncodeToString(pub.Bytes()),
 	}}}
 }
 

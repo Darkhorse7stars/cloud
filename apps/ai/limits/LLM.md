@@ -14,7 +14,7 @@ share of it is used → credits — prepaid, then granted credit where
 plan's admin `overage` allows it (a payer with no plan pays prepaid as before) → the
 model's daily cap for the plan (`free` = no plan) → granted credit for a no-plan
 payer → refusal, no figure in any message: `model_cap` (chat: answered by the rule's
-`fallback`, default `enso`), `plan_allowance_used` (chat: the free model),
+`fallback`, default `limits.DefaultFallback`, `enso-auto`), `plan_allowance_used` (chat: the free model),
 `insufficient_balance` (a payer with no plan: it owes funds, never a plan; the one code the wallet
 gate also says, so a program reads the same answer from either; the hit names the `Model`),
 `free_plan_cap`. A refusal carries `Credits` when the payer

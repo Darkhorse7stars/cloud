@@ -3,15 +3,29 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/mldsa"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	encpem "encoding/pem"
 	"errors"
 	"io"
+	"math/big"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	zaptransport "zap-proto.io/go/transport"
+
+	cloudzt "hanzo.ai/cloud/sdk/zt"
 )
 
 // mockHanzoVMServer implements the exact hanzo-container zap-v1 wire protocol
@@ -55,13 +69,170 @@ func startMockHanzoVMUnix(t *testing.T) (*mockHanzoVMServer, string) {
 	return startMockHanzoVMListener(t, ln, zapUnixTransport), sock
 }
 
-func startMockHanzoVMTCP(t *testing.T) (*mockHanzoVMServer, string) {
+type vmTestPQPKI struct {
+	dir     string
+	caPool  *x509.CertPool
+	srvCert tls.Certificate
+	cliCert tls.Certificate
+}
+
+func genHanzoVMMLDSA65PKI(t *testing.T, commonName string) vmTestPQPKI {
+	t.Helper()
+	dir := t.TempDir()
+	caKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatalf("mldsa.GenerateKey(CA): %v", err)
+	}
+	caTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "hanzo-vm-purepq-ca"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, caKey.Public(), caKey)
+	if err != nil {
+		t.Fatalf("create CA: %v", err)
+	}
+	caCert, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatalf("parse CA: %v", err)
+	}
+	caPEM := encpem.EncodeToMemory(&encpem.Block{Type: "CERTIFICATE", Bytes: caDER})
+	if err := os.WriteFile(filepath.Join(dir, "ca.crt"), caPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	caPool := x509.NewCertPool()
+	caPool.AddCert(caCert)
+
+	makeLeaf := func(cn, certFile, keyFile string, withIP bool) tls.Certificate {
+		k, err := mldsa.GenerateKey(mldsa.MLDSA65())
+		if err != nil {
+			t.Fatalf("mldsa.GenerateKey(%s): %v", cn, err)
+		}
+		tpl := &x509.Certificate{
+			SerialNumber: big.NewInt(time.Now().UnixNano()),
+			Subject:      pkix.Name{CommonName: cn},
+			DNSNames:     []string{cn},
+			NotBefore:    time.Now().Add(-time.Hour),
+			NotAfter:     time.Now().Add(time.Hour),
+			KeyUsage:     x509.KeyUsageDigitalSignature,
+			ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+		}
+		if withIP {
+			tpl.IPAddresses = []net.IP{net.ParseIP("127.0.0.1")}
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tpl, caCert, k.Public(), caKey)
+		if err != nil {
+			t.Fatalf("create leaf %s: %v", cn, err)
+		}
+		kb, err := x509.MarshalPKCS8PrivateKey(k)
+		if err != nil {
+			t.Fatalf("marshal key %s: %v", cn, err)
+		}
+		cf := filepath.Join(dir, certFile)
+		kf := filepath.Join(dir, keyFile)
+		if err := os.WriteFile(cf, encpem.EncodeToMemory(&encpem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(kf, encpem.EncodeToMemory(&encpem.Block{Type: "PRIVATE KEY", Bytes: kb}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		pair, err := tls.LoadX509KeyPair(cf, kf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pair
+	}
+
+	srvCert := makeLeaf(commonName, "srv.crt", "srv.key", true)
+	cliCert := makeLeaf(commonName, "tls.crt", "tls.key", false)
+	return vmTestPQPKI{
+		dir:     dir,
+		caPool:  caPool,
+		srvCert: srvCert,
+		cliCert: cliCert,
+	}
+}
+
+func genHanzoVMClassicalECDSAPKI(t *testing.T) (tls.Certificate, *x509.CertPool) {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: cloudzt.MeshInternalSNI},
+		DNSNames:              []string{cloudzt.MeshInternalSNI},
+		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &k.PublicKey, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(cert)
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: k, Leaf: cert}, pool
+}
+
+func clearHanzoVMPQEnv(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{
+		"HANZO_ZAP_TLS_CERT",
+		"HANZO_ZAP_TLS_KEY",
+		"HANZO_ZAP_TLS_CA",
+		"HANZO_ZAP_TLS_SERVER_NAME",
+		"HANZO_PQ_TLS_DIR",
+	} {
+		t.Setenv(k, "")
+	}
+}
+
+func startMockHanzoVMTCPPlaintext(t *testing.T) (*mockHanzoVMServer, string) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen tcp: %v", err)
 	}
 	return startMockHanzoVMListener(t, ln, zapTCPTransport), ln.Addr().String()
+}
+
+func startMockHanzoVMTCPWithTLS(t *testing.T, tlsCfg *tls.Config) (*mockHanzoVMServer, string) {
+	t.Helper()
+	rawLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen tcp: %v", err)
+	}
+	ln := tls.NewListener(rawLn, tlsCfg)
+	return startMockHanzoVMListener(t, ln, zapTCPTransport), rawLn.Addr().String()
+}
+
+func startMockHanzoVMTCP(t *testing.T) (*mockHanzoVMServer, string, vmTestPQPKI) {
+	t.Helper()
+	pki := genHanzoVMMLDSA65PKI(t, cloudzt.MeshInternalSNI)
+	srvTLS := zaptransport.PurePQTLSConfig(&tls.Config{
+		Certificates:           []tls.Certificate{pki.srvCert},
+		ClientCAs:              pki.caPool,
+		ClientAuth:             tls.RequireAndVerifyClientCert,
+		MinVersion:             tls.VersionTLS13,
+		MaxVersion:             tls.VersionTLS13,
+		SessionTicketsDisabled: true,
+	})
+	srv, addr := startMockHanzoVMTCPWithTLS(t, srvTLS)
+	return srv, addr, pki
 }
 
 func startMockHanzoVMListener(t *testing.T, ln net.Listener, transport string) *mockHanzoVMServer {
@@ -378,8 +549,14 @@ func TestHanzoVMZAPWireRoundtripUnixAndTCP(t *testing.T) {
 				srv, sock = startMockHanzoVMUnix(t)
 				client = NewHanzoVMUnixClient(sock, stateDir)
 			} else {
-				var addr string
-				srv, addr = startMockHanzoVMTCP(t)
+				var (
+					addr string
+					pki  vmTestPQPKI
+				)
+				srv, addr, pki = startMockHanzoVMTCP(t)
+				clearHanzoVMPQEnv(t)
+				restore := cloudzt.SetDefaultPQTLSPathForTest(pki.dir)
+				t.Cleanup(restore)
 				client = NewHanzoVMTCPClient(addr, stateDir)
 			}
 
@@ -592,4 +769,154 @@ func TestHanzoVMRuntimeAutoSelectsAndDrivesLifecycle(t *testing.T) {
 	if _, _, err := readZAPFrame(dummy, zapUnixTransport); !errors.Is(err, io.EOF) {
 		t.Fatalf("empty reader err = %v, want EOF", err)
 	}
+}
+
+func TestHanzoVMTCPAndZTEnforceStrictPurePQmTLS(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	pqPKI := genHanzoVMMLDSA65PKI(t, cloudzt.MeshInternalSNI)
+	classicalCert, classicalPool := genHanzoVMClassicalECDSAPKI(t)
+
+	clearHanzoVMPQEnv(t)
+	restore := cloudzt.SetDefaultPQTLSPathForTest(pqPKI.dir)
+	t.Cleanup(restore)
+
+	t.Run("rejects plaintext remote TCP fail-closed", func(t *testing.T) {
+		_, plainAddr := startMockHanzoVMTCPPlaintext(t)
+		client := NewHanzoVMTCPClient(plainAddr, t.TempDir())
+		if _, err := client.Capabilities(ctx); err == nil {
+			t.Fatal("expected plaintext remote TCP to be rejected, but Capabilities succeeded")
+		}
+	})
+
+	t.Run("rejects hybrid X25519MLKEM768 remote TCP fail-closed", func(t *testing.T) {
+		hybridTLS := &tls.Config{
+			Certificates:     []tls.Certificate{pqPKI.srvCert},
+			ClientCAs:        pqPKI.caPool,
+			ClientAuth:       tls.RequireAndVerifyClientCert,
+			MinVersion:       tls.VersionTLS13,
+			MaxVersion:       tls.VersionTLS13,
+			CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+		}
+		_, hybridAddr := startMockHanzoVMTCPWithTLS(t, hybridTLS)
+		client := NewHanzoVMTCPClient(hybridAddr, t.TempDir())
+		if _, err := client.Capabilities(ctx); err == nil {
+			t.Fatal("expected hybrid X25519MLKEM768 remote TCP to be rejected, but Capabilities succeeded")
+		}
+	})
+
+	t.Run("rejects classical ECDSA P-256 remote TCP fail-closed", func(t *testing.T) {
+		classicalTLS := &tls.Config{
+			Certificates:     []tls.Certificate{classicalCert},
+			MinVersion:       tls.VersionTLS13,
+			MaxVersion:       tls.VersionTLS13,
+			CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256},
+		}
+		_, classicalAddr := startMockHanzoVMTCPWithTLS(t, classicalTLS)
+		client := NewHanzoVMTCPClient(classicalAddr, t.TempDir())
+		if _, err := client.Capabilities(ctx); err == nil {
+			t.Fatal("expected classical TLS remote TCP to be rejected, but Capabilities succeeded")
+		}
+
+		// Even if an explicit classical tls.Config is passed, Pure-PQ enforcement rejects it fail-closed.
+		badClient := NewHanzoVMTCPClientWithTLS(classicalAddr, t.TempDir(), &tls.Config{
+			Certificates: []tls.Certificate{classicalCert},
+			RootCAs:      classicalPool,
+			ServerName:   cloudzt.MeshInternalSNI,
+		})
+		if _, err := badClient.Capabilities(ctx); !errors.Is(err, zaptransport.ErrPurePQRequired) {
+			t.Fatalf("classical client config err = %v, want ErrPurePQRequired", err)
+		}
+	})
+
+	t.Run("rejects classical server cert even over MLKEM1024", func(t *testing.T) {
+		mixedTLS := &tls.Config{
+			Certificates:     []tls.Certificate{classicalCert},
+			ClientCAs:        pqPKI.caPool,
+			ClientAuth:       tls.RequireAndVerifyClientCert,
+			MinVersion:       tls.VersionTLS13,
+			MaxVersion:       tls.VersionTLS13,
+			CurvePreferences: []tls.CurveID{tls.MLKEM1024},
+		}
+		_, mixedAddr := startMockHanzoVMTCPWithTLS(t, mixedTLS)
+		client := NewHanzoVMTCPClientWithTLS(mixedAddr, t.TempDir(), &tls.Config{
+			Certificates: []tls.Certificate{pqPKI.cliCert},
+			RootCAs:      classicalPool,
+			ServerName:   cloudzt.MeshInternalSNI,
+		})
+		if _, err := client.Capabilities(ctx); !errors.Is(err, zaptransport.ErrPurePQRequired) {
+			t.Fatalf("classical server cert err = %v, want ErrPurePQRequired", err)
+		}
+	})
+
+	t.Run("fails closed when default PQ mTLS bundle is absent", func(t *testing.T) {
+		_, pqAddr, _ := startMockHanzoVMTCP(t)
+		emptyDir := t.TempDir()
+		undo := cloudzt.SetDefaultPQTLSPathForTest(emptyDir)
+		defer undo()
+
+		client := NewHanzoVMTCPClient(pqAddr, t.TempDir())
+		if _, err := client.Capabilities(ctx); !errors.Is(err, zaptransport.ErrPurePQRequired) {
+			t.Fatalf("missing PQ bundle err = %v, want ErrPurePQRequired", err)
+		}
+	})
+
+	t.Run("succeeds over strict Pure-PQ mTLS 1.3 TCP and zt://vm under concurrency", func(t *testing.T) {
+		srvTLS := zaptransport.PurePQTLSConfig(&tls.Config{
+			Certificates:           []tls.Certificate{pqPKI.srvCert},
+			ClientCAs:              pqPKI.caPool,
+			ClientAuth:             tls.RequireAndVerifyClientCert,
+			MinVersion:             tls.VersionTLS13,
+			MaxVersion:             tls.VersionTLS13,
+			SessionTicketsDisabled: true,
+		})
+		_, pqAddr := startMockHanzoVMTCPWithTLS(t, srvTLS)
+
+		// 1. Direct remote TCP auto-loading canonical /etc/hanzo/pq-zap-tls bundle.
+		tcpClient := NewHanzoVMTCPClient(pqAddr, t.TempDir())
+		var wg sync.WaitGroup
+		errCh := make(chan error, 8)
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				caps, err := tcpClient.Capabilities(ctx)
+				if err != nil {
+					errCh <- err
+					return
+				}
+				if caps.Transport != zapTCPTransport || caps.Protocol != zapWireProtocol {
+					errCh <- errors.New("unexpected capabilities over Pure-PQ mTLS")
+				}
+			}()
+		}
+		wg.Wait()
+		close(errCh)
+		for err := range errCh {
+			t.Fatalf("concurrent Pure-PQ mTLS TCP call failed: %v", err)
+		}
+
+		// 2. zt://vm path succeeds over Pure-PQ mTLS and rejects plaintext zt peer.
+		ztGood := newHanzoVMZTClient(defaultHanzoVMZTService, t.TempDir(), func(ctx context.Context, svc string) (net.Conn, error) {
+			if svc != defaultHanzoVMZTService {
+				return nil, errors.New("unexpected ZT service: " + svc)
+			}
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp", pqAddr)
+		}, nil)
+		caps, err := ztGood.Capabilities(ctx)
+		if err != nil || caps.Transport != zapTCPTransport {
+			t.Fatalf("zt://vm Pure-PQ mTLS Capabilities = (%+v, %v), want ok", caps, err)
+		}
+
+		_, plainAddr := startMockHanzoVMTCPPlaintext(t)
+		ztPlain := newHanzoVMZTClient(defaultHanzoVMZTService, t.TempDir(), func(ctx context.Context, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp", plainAddr)
+		}, nil)
+		if _, err := ztPlain.Capabilities(ctx); err == nil {
+			t.Fatal("expected zt://vm plaintext peer to be rejected fail-closed")
+		}
+	})
 }

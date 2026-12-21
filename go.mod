@@ -85,7 +85,7 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 	hanzo.ai/account v0.3.4
 	hanzo.ai/agent v1.0.19
-	hanzo.ai/ai v1.833.400
+	hanzo.ai/ai v1.833.401
 	hanzo.ai/amqp v0.4.5
 	hanzo.ai/authz v1.10.59
 	hanzo.ai/backoff v0.1.0
@@ -133,7 +133,7 @@ require (
 	rsc.io/pdf v0.1.1
 	sigs.k8s.io/yaml v1.6.0
 	zap-proto.io/fiber/v3 v3.4.2
-	zap-proto.io/go v1.9.10
+	zap-proto.io/go v1.9.11-0.20261220214028-f0c5011f8086
 	zap-proto.io/http v0.3.14
 	zap-proto.io/mcp v1.0.7
 	zap-proto.io/md v0.1.1
