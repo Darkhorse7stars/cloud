@@ -827,3 +827,80 @@ func TestApprovalDoesNotRevealARunToWhoCannotSeeIt(t *testing.T) {
 		}
 	})
 }
+
+// When another member starts a shared org flow, neither the flow author nor whoever
+// pressed Run may approve it; a distinct org admin can see the parked run in
+// GET /v1/auto/runs and GET /v1/auto/runs/:id and decide it.
+func TestApprovalOnSharedOrgFlowPreventsPresserSelfApproval(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		dir := t.TempDir()
+		app := mintedApp(t, dir)
+		t.Cleanup(func() { _ = Shutdown(context.Background()) })
+		approvalEngine(ctx, t, "acme")
+		probeReset()
+
+		author := caller{org: "acme", user: "author-alice", admin: true}
+		presser := caller{org: "acme", user: "presser-bob", admin: true}
+		decider := caller{org: "acme", user: "decider-carol", admin: true}
+
+		trigger := FlowTrigger{
+			Name: "trigger", Type: TriggerTypeProvider, DisplayName: "Start",
+			Strategy: "MANUAL", Settings: StepSettings{ProviderName: coreProvider, TriggerName: "manual"},
+			NextAction: &FlowAction{
+				Name: "approve", Type: ActionTypeProvider, DisplayName: "Approve", Valid: true,
+				Settings: StepSettings{ProviderName: coreProvider, ActionName: "wait_for_approval", Input: gate},
+				NextAction: &FlowAction{
+					Name: "after", Type: ActionTypeProvider, DisplayName: "After", Valid: true,
+					Settings: StepSettings{ProviderName: "probe", ActionName: "record", Input: map[string]any{"seen": "shared-approved"}},
+				},
+			},
+		}
+		b, _ := json.Marshal(map[string]any{"displayName": "Shared Gated Flow", "trigger": trigger})
+		created := author.do(t, app, http.MethodPost, "/v1/auto/flows", string(b))
+		if created.Code != http.StatusCreated {
+			t.Fatalf("create flow = %d %s", created.Code, created.Body)
+		}
+		flow := decode[Flow](t, created)
+
+		// Presser Bob (different org admin) starts the shared flow.
+		started := presser.do(t, app, http.MethodPost, "/v1/auto/flows/"+flow.ID+"/run", "")
+		if started.Code != http.StatusCreated {
+			t.Fatalf("presser run flow = %d %s", started.Code, started.Body)
+		}
+		run := decode[FlowRun](t, started)
+		r := &rig{t: t, app: app, dir: dir, runID: run.ID}
+		t.Cleanup(func() {
+			_, _ = mounted.State.store.db.ExecContext(context.Background(),
+				`UPDATE automations_approvals SET status='denied', decided_by='cleanup' WHERE org=$1 AND run_id=$2 AND status='pending'`, "acme", run.ID)
+			time.Sleep(300 * time.Millisecond)
+		})
+		r.waitParked()
+
+		// Decider Carol sees the parked run via GET /v1/auto/runs and GET /v1/auto/runs/:id.
+		if listed := decode[runPage](t, decider.do(t, app, http.MethodGet, "/v1/auto/runs", "")); len(listed.Data) != 1 || listed.Data[0].ID != run.ID {
+			t.Fatalf("decider list runs = %+v, want [%s]", listed.Data, run.ID)
+		}
+		if got := decider.do(t, app, http.MethodGet, "/v1/auto/runs/"+run.ID, ""); got.Code != http.StatusOK {
+			t.Fatalf("decider get run = %d %s", got.Code, got.Body)
+		}
+
+		// Neither presser Bob nor author Alice may approve it (both 403).
+		if got := r.approve(presser); got.Code != http.StatusForbidden {
+			t.Fatalf("presser self-approved: %d %s", got.Code, got.Body)
+		}
+		if got := r.approve(author); got.Code != http.StatusForbidden {
+			t.Fatalf("author self-approved: %d %s", got.Code, got.Body)
+		}
+		r.stillParked()
+
+		// Decider Carol approves it and the effect runs.
+		if got := r.approve(decider); got.Code != http.StatusOK {
+			t.Fatalf("decider approve = %d %s", got.Code, got.Body)
+		}
+		if s := r.settled(); s != RunSucceeded {
+			t.Fatalf("run ended %s, want SUCCEEDED", s)
+		}
+	})
+}

@@ -794,13 +794,13 @@ func TestAgentStepRunsADevRun(t *testing.T) {
 		}
 		if len(dev.sent) != 1 || dev.sent[0].To != "u-acme@acme.test" || dev.sent[0].Org != "acme" || dev.sent[0].Channel != "email" ||
 			dev.sent[0].Subject != "Daily briefing finished" || !strings.Contains(dev.sent[0].Body, "Three things need you today") ||
-			!strings.Contains(dev.sent[0].Body, "/dev?run="+fakeSession) {
+			!strings.Contains(dev.sent[0].Body, "https://hanzo.app/dev?run="+fakeSession) {
 			t.Fatalf("notices = %+v", dev.sent)
 		}
 
 		runs := decode[automationRunPage](t, req(t, app, http.MethodGet, "/v1/auto/automations/"+a.ID+"/runs", "acme", nil))
 		if len(runs.Data) != 1 || runs.Data[0].Status != "succeeded" || runs.Data[0].Finished == nil || runs.Data[0].Transcript == nil ||
-			*runs.Data[0].Transcript != "https://hanzo.ai/dev?run="+fakeSession {
+			*runs.Data[0].Transcript != "https://hanzo.app/dev?run="+fakeSession {
 			t.Fatalf("runs = %+v", runs.Data)
 		}
 		last := decode[Automation](t, req(t, app, http.MethodGet, "/v1/auto/automations/"+a.ID, "acme", nil)).Last

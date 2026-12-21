@@ -71,6 +71,10 @@ type Info struct {
 	// and console2 serve the same image (Framers), but a page a refusal or a manifest
 	// names a person to is named on platform.
 	Console string
+	// App is the host a person reaches this brand's workspace app on (hanzo.app for
+	// Hanzo, where /dev, /chat and /studio live). Empty falls back to Domain via
+	// AppHost.
+	App string
 	// Sites are the first-party registrable domains beyond Domain and AltDomains:
 	// the brand's product sites (hanzo.team, hanzo.chat, lux.exchange), its
 	// identity host, its governance and testnet zones. The apex and every
@@ -146,7 +150,7 @@ type Info struct {
 // the move so existing tokens minted under https://hanzo.id remain valid.
 // lux/zoo/pars already correctly point at their own .id issuers.
 var brands = map[string]Info{
-	"hanzo": {ID: "hanzo", IAMIssuer: "https://hanzo.ai", Discovery: "https://hanzo.ai/.well-known/openid-configuration", AlsoIssuers: []string{"https://hanzo.id"}, Domain: "hanzo.ai", AltDomains: []string{"hanzo.cloud", "hanzo.app"}, Console: "platform.hanzo.ai",
+	"hanzo": {ID: "hanzo", IAMIssuer: "https://hanzo.ai", Discovery: "https://hanzo.ai/.well-known/openid-configuration", AlsoIssuers: []string{"https://hanzo.id"}, Domain: "hanzo.ai", AltDomains: []string{"hanzo.cloud", "hanzo.app"}, Console: "platform.hanzo.ai", App: "hanzo.app",
 		SignIn:    []string{"hanzo.ai", "hanzo.id"},
 		Published: []string{"hanzo.app"},
 		Sites: []string{"hanzo.id", "hanzo.bot", "hanzo.chat", "hanzo.team", "hanzo.build", "hanzo.market",
@@ -590,6 +594,17 @@ func ZapHost(id string) string { return "zap." + For(id).Domain }
 // beside it for the same reason: a caller scoping a credential to the forge must
 // name the forge, and a literal would be brand-blind.
 func GitHost(id string) string { return "git." + For(id).Domain }
+
+// AppHost is the host a person reaches brand `id`'s workspace app on (hanzo.app
+// for Hanzo), falling back to the brand's primary Domain when no separate app
+// host is configured.
+func AppHost(id string) string {
+	b := For(id)
+	if b.App != "" {
+		return b.App
+	}
+	return b.Domain
+}
 
 // Owned reports whether host is a first-party site: at or under a brand's Domain,
 // AltDomain or Site. It is the one rule for who may receive a credentialed

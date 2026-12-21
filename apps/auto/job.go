@@ -275,32 +275,43 @@ func holds(s *cloud.Service[state], ctx context.Context, org, sub string, r Flow
 	return err == nil && who.Sub == sub
 }
 
-// held loads flow id of org for the person who holds it, and answers anyone
-// else — another member, an org admin — as though it did not exist.
+// held loads flow id of org for callers who may access it: shared org flows
+// (automation=0) are visible to all members of org; personal automations
+// (automation=1) are restricted to the person they run as (manages), answering
+// anyone else — another member, an org admin — as though they did not exist.
 func held(s *cloud.Service[state], ctx context.Context, org, id string) (Flow, error) {
 	f, err := s.State.store.GetFlow(ctx, org, id)
 	if err != nil {
 		return Flow{}, mapStoreErr(err, "flow not found")
 	}
-	who, err := s.State.store.FlowOwner(ctx, org, f.ID)
-	if err != nil || manages(ctx, who) != nil {
-		return Flow{}, zip.ErrNotFound("flow not found")
+	if s.State.store.isAutomationFlow(ctx, org, f.ID) {
+		who, err := s.State.store.FlowOwner(ctx, org, f.ID)
+		if err != nil || manages(ctx, who) != nil {
+			return Flow{}, zip.ErrNotFound("flow not found")
+		}
 	}
 	return f, nil
 }
 
-// heldRun loads run id of org for the person who holds it, and answers anyone
-// else as though it did not exist.
+// heldRun loads run id of org for callers who may read it: runs of shared org
+// flows (automation=0 with no personal owner) are visible across org; runs of
+// personal automations or runs stamped with a person are visible only to their
+// holder, answering anyone else as though they did not exist.
 func heldRun(s *cloud.Service[state], ctx context.Context, org, id string) (FlowRun, error) {
 	r, err := s.State.store.GetRun(ctx, org, id)
 	if err != nil {
 		return FlowRun{}, mapStoreErr(err, "run not found")
 	}
 	sub, _ := principal.SubjectFrom(ctx)
-	if !holds(s, ctx, org, strings.TrimSpace(sub), r) {
-		return FlowRun{}, zip.ErrNotFound("run not found")
+	if holds(s, ctx, org, strings.TrimSpace(sub), r) {
+		return r, nil
 	}
-	return r, nil
+	if r.Person == "" && !s.State.store.isAutomationFlow(ctx, org, r.FlowID) {
+		if ok, err := s.State.store.flowExists(ctx, org, r.FlowID); err == nil && ok {
+			return r, nil
+		}
+	}
+	return FlowRun{}, zip.ErrNotFound("run not found")
 }
 
 // ── the wire ──────────────────────────────────────────────────────────────────

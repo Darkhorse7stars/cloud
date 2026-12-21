@@ -175,7 +175,20 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 	// its root — never here: the validated org still reaches every typed op below
 	// because the root install parks it on the context.
 
+	// /v1/autopilot is the primary product address for IFTTT automations;
+	// /v1/auto remains supported as a backward-compatible alias. This edge
+	// rewrite maps every automation path on /v1/autopilot/* onto /v1/auto/*
+	// without duplicating route definitions or untyped ops.
+	app.Use(zip.H(func(c *zip.Ctx) error {
+		p := c.Path()
+		if strings.HasPrefix(p, "/v1/autopilot/") {
+			c.Fiber().Path("/v1/auto/" + strings.TrimPrefix(p, "/v1/autopilot/"))
+		}
+		return c.Next()
+	}))
+
 	o := ops{s: s}
+
 	g := app.Group("/v1/auto")
 	g.Get("/provider", o.connectors)
 
@@ -515,12 +528,19 @@ func (o ops) listFlows(ctx context.Context, in *listQuery) (*flowPage, error) {
 		return nil, zip.Errorf(http.StatusInternalServerError, "list: %v", err)
 	}
 	for i, f := range rows {
+		var latest *FlowVersion
+		if v, err := o.s.State.store.LatestVersion(ctx, org, f.ID); err == nil {
+			latest = &v
+			rows[i].DisplayName = v.DisplayName
+		}
 		if f.Status != FlowEnabled {
 			continue
 		}
-		var run *FlowVersion
-		if v, err := runVersion(o.s, ctx, org, f); err == nil {
-			run = &v
+		run := latest
+		if f.PublishedVersionID != "" {
+			if v, err := o.s.State.store.GetVersion(ctx, org, f.PublishedVersionID); err == nil {
+				run = &v
+			}
 		}
 		rows[i].Status = status(f, run)
 	}
@@ -923,9 +943,10 @@ func startRun(s *cloud.Service[state], ctx context.Context, org string, f Flow, 
 	}
 
 	now := time.Now().UnixMilli()
+	actor, _ := principal.SubjectFrom(ctx)
 	run := FlowRun{
 		ID: runID, Org: org, FlowID: f.ID, FlowVersionID: v.ID, WorkflowID: runID,
-		Status: RunRunning, StartTime: now, Created: now, Updated: now,
+		Status: RunRunning, StartTime: now, Created: now, Updated: now, Actor: strings.TrimSpace(actor),
 	}
 	in := runInput(org, f, v, runID)
 	in.Trigger, in.Depth = trigger, depth
@@ -1058,13 +1079,9 @@ func (o ops) listRuns(ctx context.Context, in *runQuery) (*runPage, error) {
 		return &runPage{Data: rows}, nil
 	}
 	sub, _ := principal.SubjectFrom(ctx)
-	mine, err := o.s.State.store.RunsOf(ctx, org, strings.TrimSpace(sub), 0, boundLimit(in.Limit))
+	rows, err := o.s.State.store.ListVisibleRuns(ctx, org, strings.TrimSpace(sub), boundLimit(in.Limit))
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "list runs: %v", err)
-	}
-	rows := make([]FlowRun, 0, len(mine))
-	for _, r := range mine {
-		rows = append(rows, r.FlowRun)
 	}
 	return &runPage{Data: rows}, nil
 }

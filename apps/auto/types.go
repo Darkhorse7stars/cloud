@@ -42,6 +42,8 @@ type Flow struct {
 	Metadata           json.RawMessage `json:"metadata,omitempty"`
 	Created            int64           `json:"created"`
 	Updated            int64           `json:"updated"`
+	// DisplayName is the flow's latest version display name when populated on list views.
+	DisplayName string `json:"displayName,omitempty"` // last: keep the ZAP ordinals of older fields
 }
 
 // ── FlowVersion (flows/flow-version.ts) ─────────────────────────────────────

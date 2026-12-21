@@ -802,7 +802,7 @@ func (o ops) listAutomations(ctx context.Context, in *automationQuery) (*automat
 	if source != "" && !oneOf(jobProducts, source) {
 		return nil, invalid("source must be chat, dev, studio or workflow")
 	}
-	flows, err := o.s.State.store.ListFlows(ctx, org, strings.TrimSpace(sub), maxLimit)
+	flows, err := o.s.State.store.ListOwnedFlows(ctx, org, strings.TrimSpace(sub), maxLimit)
 	if err != nil {
 		return nil, zip.Errorf(http.StatusInternalServerError, "list: %v", err)
 	}

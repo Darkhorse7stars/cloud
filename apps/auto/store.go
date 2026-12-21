@@ -346,13 +346,35 @@ func (s *Store) GetFlow(ctx context.Context, org, id string) (Flow, error) {
 	return f, nil
 }
 
-// ListFlows reads the flows one person holds in org, most recently changed
-// first. A flow held by nobody is listed to nobody.
+// ListFlows reads the flows visible to sub in org, most recently changed first:
+// every shared org flow (automation=0) plus the personal automations sub holds.
+// A personal automation held by another member or by nobody is never listed.
 func (s *Store) ListFlows(ctx context.Context, org, sub string, limit int) ([]Flow, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+flowCols+` FROM automations_flows WHERE org=$1 AND (automation=0 OR (owner_sub=$2 AND owner_sub<>'')) ORDER BY updated DESC LIMIT $3`, org, sub, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list flows: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]Flow, 0, 16)
+	for rows.Next() {
+		f, err := scanFlow(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan flow: %w", err)
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// ListOwnedFlows reads the flows one person holds in org, most recently changed
+// first. A flow held by nobody is listed to nobody. Used by the personal
+// automations surface so another member's automations and drafts never appear.
+func (s *Store) ListOwnedFlows(ctx context.Context, org, sub string, limit int) ([]Flow, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT `+flowCols+` FROM automations_flows WHERE org=$1 AND owner_sub=$2 AND owner_sub<>'' ORDER BY updated DESC LIMIT $3`, org, sub, limit)
 	if err != nil {
-		return nil, fmt.Errorf("list flows: %w", err)
+		return nil, fmt.Errorf("list owned flows: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	out := make([]Flow, 0, 16)
@@ -1136,6 +1158,35 @@ func (s *Store) ListRuns(ctx context.Context, org, flowID string, limit int) ([]
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list runs: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := make([]FlowRun, 0, 16)
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan run: %w", err)
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ListVisibleRuns reads the runs visible to sub in org, newest first: every run
+// of a shared org flow (automation=0 with no personal owner) plus the runs sub
+// holds directly (r.person=sub, or r.person='' on a flow owned by sub).
+// Personal automation runs of other members are never returned.
+func (s *Store) ListVisibleRuns(ctx context.Context, org, sub string, limit int) ([]FlowRun, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+prefixed("r.", runCols)+` FROM automations_runs r
+		 LEFT JOIN automations_flows f ON f.org=r.org AND f.id=r.flow_id
+		 WHERE r.org=$1 AND (
+		   (f.id IS NOT NULL AND f.automation=0 AND r.person='')
+		   OR (r.person=$2 AND r.person<>'')
+		   OR (r.person='' AND f.owner_sub=$2 AND f.owner_sub<>'')
+		 )
+		 ORDER BY r.created DESC, r.seq DESC, r.id DESC LIMIT $3`, org, sub, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list visible runs: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	out := make([]FlowRun, 0, 16)

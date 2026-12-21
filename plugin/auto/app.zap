@@ -78,6 +78,7 @@ struct Flow {
     Metadata           bytes @48
     Created            i64   @56
     Updated            i64   @64
+    DisplayName        text  @72
 }
 
 struct FlowRun {

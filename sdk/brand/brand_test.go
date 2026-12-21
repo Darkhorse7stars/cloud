@@ -207,6 +207,16 @@ func TestAPersonIsSentToTheirBrandsPages(t *testing.T) {
 			t.Errorf("ConsolePage(%q, /api-keys) = %q, want %q", tc.host, got, tc.keys)
 		}
 	}
+	for id, want := range map[string]string{
+		"hanzo": "hanzo.app",
+		"":      "hanzo.app",
+		"lux":   "lux.network",
+		"zoo":   "zoo.ngo",
+	} {
+		if got := AppHost(id); got != want {
+			t.Errorf("AppHost(%q) = %q, want %q", id, got, want)
+		}
+	}
 }
 
 // Self is this deployment's own origin in the one form every list compares, and

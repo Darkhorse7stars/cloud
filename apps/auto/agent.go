@@ -754,7 +754,7 @@ func transcript(session string) string {
 	if session == "" {
 		return ""
 	}
-	return "https://" + brand.For(cloud.Brand()).Domain + "/dev?run=" + session
+	return "https://" + brand.AppHost(cloud.Brand()) + "/dev?run=" + session
 }
 
 // boolInput reads a boolean step input.

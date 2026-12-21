@@ -126,9 +126,10 @@ func init() {
 	zip.Describe("hanzo.ai/cloud/apps/auto GET /v1/auto/flows", zip.Doc{
 		Description: "Returns the caller org's automations, most-recently-updated first. The\noptional `limit` query bounds the page.",
 		Fields: map[string]string{
-			"Flow.projectId":  "projectId == org (server-derived)",
-			"flowPage.data":   "Data is the page of flows, newest-updated first.",
-			"listQuery.limit": "Limit bounds the page (default 200, maximum 1000).",
+			"Flow.displayName": "DisplayName is the flow's latest version display name when populated on list views.",
+			"Flow.projectId":   "projectId == org (server-derived)",
+			"flowPage.data":    "Data is the page of flows, newest-updated first.",
+			"listQuery.limit":  "Limit bounds the page (default 200, maximum 1000).",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/auto GET /v1/auto/flows/:id", zip.Doc{
@@ -522,6 +523,7 @@ func init() {
 	zip.Describe("hanzo.ai/cloud/apps/auto PATCH /v1/auto/flows/:id", zip.Doc{
 		Description: "Updates one automation's metadata in place. Every field is optional; a\nfield the request omits is left alone. Publishing a version pins which one runs,\nand is refused unless that version belongs to this flow.",
 		Fields: map[string]string{
+			"Flow.displayName":               "DisplayName is the flow's latest version display name when populated on list views.",
 			"Flow.projectId":                 "projectId == org (server-derived)",
 			"patchFlowIn.externalId":         "ExternalID sets the caller's own id for this flow.",
 			"patchFlowIn.folderId":           "FolderID moves the flow in the builder's tree.",
@@ -736,16 +738,18 @@ func init() {
 	zip.Describe("hanzo.ai/cloud/apps/auto POST /v1/auto/flows/:id/disable", zip.Doc{
 		Description: "Disarms a flow's trigger and marks it DISABLED. Its schedule and its\nevent subscriptions are dropped, so a disabled flow is never a live target; runs\nalready in flight are unaffected, and it can still be started on demand.",
 		Fields: map[string]string{
-			"Flow.projectId": "projectId == org (server-derived)",
-			"flowRef.id":     "ID is the flow to act on, from the path.",
+			"Flow.displayName": "DisplayName is the flow's latest version display name when populated on list views.",
+			"Flow.projectId":   "projectId == org (server-derived)",
+			"flowRef.id":       "ID is the flow to act on, from the path.",
 		},
 		Example: json.RawMessage(`{"id":"flow_1"}`),
 	})
 	zip.Describe("hanzo.ai/cloud/apps/auto POST /v1/auto/flows/:id/enable", zip.Doc{
 		Description: "Arms a flow's trigger and marks it ENABLED. A POLLING trigger gets a\ncron schedule on the durable engine; a WEBHOOK trigger gets a subscription in the\nrouting index, so an inbound event starts it; a MANUAL trigger arms nothing and\nstill runs on demand.",
 		Fields: map[string]string{
-			"Flow.projectId": "projectId == org (server-derived)",
-			"flowRef.id":     "ID is the flow to act on, from the path.",
+			"Flow.displayName": "DisplayName is the flow's latest version display name when populated on list views.",
+			"Flow.projectId":   "projectId == org (server-derived)",
+			"flowRef.id":       "ID is the flow to act on, from the path.",
 		},
 		Example: json.RawMessage(`{"id":"flow_1"}`),
 	})

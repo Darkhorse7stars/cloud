@@ -2669,6 +2669,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "displayName": {
+            "description": "DisplayName is the flow's latest version display name when populated on list views.",
+            "type": "string"
+          },
           "externalId": {
             "type": "string"
           },
