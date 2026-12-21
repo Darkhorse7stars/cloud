@@ -379,6 +379,11 @@ func (importer) ImportRepo(ctx context.Context, req cloud.GitImportReq) error {
 			}
 			return fmt.Errorf("advance %s: %w", ref, err)
 		}
+		if oc.Conflict && !oc.Ahead && strings.HasPrefix(ref, "refs/heads/") {
+			if oc, err = w.join(ctx, to, ref, oc); err != nil {
+				return fmt.Errorf("join %s: %w", ref, err)
+			}
+		}
 		if word, ok := oc.reason(); ok {
 			if err := st.Record(ctx, org, r, ref, canonical, word, now); err != nil {
 				s.Log.Warn("sync import: record", "org", org, "repo", r.flat(), "ref", ref, "err", err)
@@ -589,6 +594,11 @@ func (importer) InboundSync(ctx context.Context, req cloud.GitInboundReq) (cloud
 	oc, err := w.advance(ctx, from, to, req.Ref, dstTips[req.Ref], srcTips[req.Ref])
 	if err != nil {
 		return cloud.GitSyncResult{}, err
+	}
+	if oc.Conflict && !oc.Ahead && strings.HasPrefix(req.Ref, "refs/heads/") {
+		if oc, err = w.join(ctx, to, req.Ref, oc); err != nil {
+			return cloud.GitSyncResult{}, err
+		}
 	}
 	if word, ok := oc.reason(); ok {
 		if err := st.Record(ctx, org, r, req.Ref, canonical, word, time.Now().Unix()); err != nil {

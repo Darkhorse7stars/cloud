@@ -28,6 +28,10 @@ import (
 // because getting it wrong is silent: a force-push that eats a colleague's
 // commits leaves a repository that looks fine.
 //
+// advance itself never resolves a divergence. [work.join] (merge.go) answers one
+// by adding a commit that holds both tips, and pushes it with the same
+// non-forcing push.
+//
 // It used to be enforced by `git fetch` INTO a local bare repo with a
 // non-forcing refspec. The store is the forge now, so the same enforcement moves
 // to the other end of the same protocol: `git push` with a non-forcing refspec.

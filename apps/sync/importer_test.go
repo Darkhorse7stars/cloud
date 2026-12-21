@@ -65,12 +65,20 @@ func inbound(t *testing.T, cloneURL string) cloud.GitSyncResult {
 
 // diverge gives the forge repository a commit the upstream does not have —
 // somebody pushing to the canonical store directly, which is the whole reason
-// the canonical store must not be overwritten.
+// the canonical store must not be overwritten. It edits the file the upstream's
+// own commits edit, so the two cannot be joined without a person.
 func diverge(t *testing.T, url, content string) string {
+	t.Helper()
+	return divergeFile(t, url, "f", content)
+}
+
+// divergeFile is diverge in a file of its own choosing: a file the upstream does
+// not touch is a divergence the two sides can be joined across.
+func divergeFile(t *testing.T, url, name, content string) string {
 	t.Helper()
 	dir := t.TempDir()
 	git(t, "", "clone", "--quiet", url, dir)
-	if err := os.WriteFile(filepath.Join(dir, "forge-only"), []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	git(t, dir, "add", "-A")
@@ -1164,5 +1172,77 @@ func TestAPushOnTheForgeSendsOnlyTheRefItNames(t *testing.T) {
 	}
 	if got := tip(t, upBare, "refs/heads/topic"); got != "" {
 		t.Fatalf("a push that named main also sent topic (%q)", got)
+	}
+}
+
+// TestInboundJoinsADivergenceItCanJoin: the forge took a commit and the upstream
+// took another in a different file. The inbound advance lands a commit holding
+// both, nothing is recorded as a conflict, and the join descends from the
+// upstream so the outbound leg carries it back as a fast-forward.
+func TestInboundJoinsADivergenceItCanJoin(t *testing.T) {
+	_, fg, src, cloneURL := imported(t)
+	bare := fg.bare(upOwner, repoName)
+
+	forgeTip := divergeFile(t, fg.URL+"/"+upOwner+"/"+repoName+".git", "forge-only", "somebody's work")
+	upTip := commitFile(t, src, "upstream-only", "upstream's work")
+
+	res := inbound(t, cloneURL)
+	if !res.Applied || res.Conflict {
+		t.Fatalf("a joinable divergence must land, got %+v", res)
+	}
+	now := tip(t, bare, mainRef)
+	if now != res.After || now == forgeTip || now == upTip {
+		t.Fatalf("forge main = %q, want a new commit %q", now, res.After)
+	}
+	for name, c := range map[string]string{"the forge's commit": forgeTip, "the upstream's commit": upTip} {
+		if !ancestor(t, bare, c, now) {
+			t.Errorf("%s is not in the join's history", name)
+		}
+	}
+	st, err := storeFor(mounted.Load(), forgeOrg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	states, err := st.States(context.Background(), forgeOrg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if states[widgets].Conflict {
+		t.Errorf("a joined divergence was recorded as a conflict: %+v", states[widgets])
+	}
+
+	// The outbound leg: the join is a plain fast-forward of the upstream's main,
+	// pushed without force, and after it the two ends agree and nothing is recorded.
+	dir := t.TempDir()
+	git(t, "", "clone", "--quiet", fg.URL+"/"+upOwner+"/"+repoName+".git", dir)
+	git(t, dir, "push", "--quiet", cloneURL, "HEAD:"+mainRef)
+	if res := inbound(t, cloneURL); !res.NoOp {
+		t.Fatalf("the two ends should agree after the join travelled out, got %+v", res)
+	}
+	states, _ = st.States(context.Background(), forgeOrg)
+	if states[widgets].Conflict {
+		t.Error("a conflict was recorded for ends that agree")
+	}
+}
+
+// TestImportJoinsADivergenceItCanJoin is the same through the whole-repository
+// import, which is what a scheduled run calls.
+func TestImportJoinsADivergenceItCanJoin(t *testing.T) {
+	_, fg, src, cloneURL := imported(t)
+	bare := fg.bare(upOwner, repoName)
+
+	forgeTip := divergeFile(t, fg.URL+"/"+upOwner+"/"+repoName+".git", "forge-only", "somebody's work")
+	upTip := commitFile(t, src, "upstream-only", "upstream's work")
+
+	if err := (importer{}).ImportRepo(context.Background(), cloud.GitImportReq{
+		Org: forgeOrg, Project: upOwner, Repo: repoName, CloneURL: cloneURL,
+	}); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	now := tip(t, bare, mainRef)
+	for name, c := range map[string]string{"the forge's commit": forgeTip, "the upstream's commit": upTip} {
+		if !ancestor(t, bare, c, now) {
+			t.Errorf("%s is not in the join's history", name)
+		}
 	}
 }

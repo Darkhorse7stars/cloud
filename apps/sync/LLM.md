@@ -51,6 +51,17 @@ one value that decides whether a delivery resolves, so comparing it against the
 lands; different ⇒ it is the silent `unknown installation` ack, and a second App is
 usually why.
 
+### A divergence is joined when git can join it
+
+Two hosts that each took a commit the other lacks would otherwise stay split, and
+every later push on either side would be refused the same way. After `advance`
+answers a divergence on a branch, `join` (`merge.go`) asks git to merge the two
+tips (`merge-tree`, no work tree). When the sides touched different lines it adds
+one commit holding both tips and pushes it to the forge with the same non-forcing
+push, so the forge keeps its history and gains the upstream's. The outbound leg
+then carries it as an ordinary fast-forward. Same lines changed, or no common
+ancestor, stays a Conflict with both ends untouched. Tags are never joined.
+
 ### The knobs that do exist
 
 Process values, all with working defaults — none of them selects *what* syncs:
