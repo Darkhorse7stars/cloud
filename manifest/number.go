@@ -197,6 +197,7 @@ var noNumber = map[string]bool{
 // ours to sweep, and a 404 there is indistinguishable from us being down.
 var retired = map[string]string{
 	"integrations": "provider", // 2026-09-03, 50b3ecf70
+	"autopilot":    "auto",
 }
 
 // relocated maps a subtree that moved INSIDE a parent capability (HIP-0139 §3.1)

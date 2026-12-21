@@ -655,7 +655,7 @@ var Apps = []App{
 	// apps/auto/auto.go Mount).
 	//
 	// Lazy (Embedded in-process): shares the embedded durable tasks engine (tasks-workflow); active jobs pin external runs until completion.
-	{Name: "auto", Prefixes: []string{"/v1/autopilot", "/v1/auto"}, Embedded: true},
+	{Name: "auto", Prefixes: []string{"/v1/auto"}, Embedded: true},
 	// Hanzo Flow: canonical top-level /v1/flows plane, embedded in-process so
 	// flow, auto, and workflow share the ONE embedded hanzoai/tasks engine
 	// (tasks-workflow) rather than spawning a siloed tasks-flow engine.
