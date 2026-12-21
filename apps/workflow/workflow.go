@@ -200,6 +200,22 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		surf.ServeHTTP(w, r2)
 	}))
 
+	// Publish the exact guarded namespaces door to the SDK so canonical
+	// /v1/flow/namespaces/{ns}/* (normalized to /v1/flows/namespaces/{ns}/*)
+	// reaches the ONE shared guarded durable engine without sibling imports.
+	// Namespace "runs" maps onto the canonical live worker namespace (laneNS="gpu") so
+	// /v1/flow/namespaces/runs/{activities,schedules,...} and
+	// /v1/workflow/namespaces/gpu/{activities,schedules,...} address the
+	// exact same org-scoped queue and guards.
+	cloud.SetTasksNamespacesHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = rewriteFlowNamespacePath(r.URL.Path)
+		if r.URL.RawPath != "" {
+			r2.URL.RawPath = rewriteFlowNamespacePath(r.URL.RawPath)
+		}
+		surf.ServeHTTP(w, r2)
+	}))
+
 	// THE STUDIO IS NOT HERE. It is its own image (ghcr.io/hanzoai/admin-tasks, built
 	// from hanzoai/admin apps/tasks at base '/') on its own host, tasks.hanzo.ai,
 	// like the task board and meet before it. It used to be //go:embed'd here and served at
@@ -343,6 +359,31 @@ func rebased(h http.Handler) http.Handler {
 		}
 		h.ServeHTTP(w, r2)
 	})
+}
+
+// rewriteFlowNamespacePath translates /v1/flows/namespaces/{ns}/* (and its
+// singular alias /v1/flow/namespaces/{ns}/*) into /v1/workflow/namespaces/{ns}/*
+// for the shared guarded workflow surface. The canonical flat namespace "runs"
+// maps onto the canonical live worker namespace (laneNS="gpu") so
+// /v1/flow/namespaces/runs/* and /v1/workflow/namespaces/gpu/* address the
+// exact same org-scoped queue.
+func rewriteFlowNamespacePath(p string) string {
+	tail := p
+	switch {
+	case strings.HasPrefix(p, "/v1/flows/"):
+		tail = strings.TrimPrefix(p, "/v1/flows")
+	case strings.HasPrefix(p, "/v1/flow/"):
+		tail = strings.TrimPrefix(p, "/v1/flow")
+	default:
+		return p
+	}
+	if tail == "/namespaces/runs" {
+		return "/v1/workflow/namespaces/" + laneNS
+	}
+	if strings.HasPrefix(tail, "/namespaces/runs/") {
+		return "/v1/workflow/namespaces/" + laneNS + strings.TrimPrefix(tail, "/namespaces/runs")
+	}
+	return "/v1/workflow" + tail
 }
 
 // rebasedForOrg rebases /v1/workflow/* onto /v1/tasks/* and also lets flat

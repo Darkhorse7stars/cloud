@@ -181,11 +181,15 @@ func do(t *testing.T, app *zip.App, method, path, user, org, body string) (int, 
 
 // ── the served ledger ───────────────────────────────────────────────────────
 
-// untypedSSE is the closed ledger of streaming routes on /v1/flows that answer
-// a long-lived text/event-stream (which outlives a single typed JSON response).
+// untypedSSE is the closed ledger of raw routes on /v1/flows that delegate
+// directly to the ONE shared guarded durable engine (long-lived SSE streams
+// and /namespaces/* durable activity/schedule pass-through).
 var untypedSSE = map[string]string{
-	"GET /v1/flows/events":      "answers a long-lived text/event-stream from the guarded durable engine (canonical replacement for /v1/workflow/events)",
-	"GET /v1/flows/runs/events": "answers a long-lived text/event-stream for durable runs (canonical alias of /v1/flows/events)",
+	"GET /v1/flows/events":                  "answers a long-lived text/event-stream from the guarded durable engine (canonical replacement for /v1/workflow/events)",
+	"GET /v1/flows/runs/events":             "answers a long-lived text/event-stream for durable runs (canonical alias of /v1/flows/events)",
+	"GET /v1/flows/namespaces/{wildcard1}":    "reads durable namespace state (activities, schedules, workflows) through the guarded workflow engine",
+	"POST /v1/flows/namespaces/{wildcard1}":   "submits or acts on durable namespace activities, schedules, and workflows through the guarded workflow engine",
+	"DELETE /v1/flows/namespaces/{wildcard1}": "deletes durable namespace schedules or resources through the guarded workflow engine",
 }
 
 // TestEveryRouteIsTyped holds the untyped count to the closed SSE ledger above:

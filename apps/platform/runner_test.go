@@ -494,20 +494,81 @@ func TestRunnerBuild_EachOrgsCIBuildsOnlyItsOwn(t *testing.T) {
 	})
 }
 
-// THE RESERVED ORG OWNS NO NAMESPACE. An identity that resolves to `admin` —
-// an application of the reserved org, or a SuperAdmin at home there that selected
-// no brand — publishes nothing at all, so a build identity in the reserved org is
-// refused rather than read as permission to push everywhere.
-func TestRunnerBuild_ReservedOrgPublishesNothing(t *testing.T) {
+// AN APPLICATION IN THE RESERVED ORG OWNS NO NAMESPACE. An app identity that
+// resolves to `admin` (not a SuperAdmin person) publishes nothing at all, so a
+// machine credential in the reserved org is refused fail-closed.
+func TestRunnerBuild_ReservedOrgAppPublishesNothing(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		app := runnerApp(t)
-		for _, who := range []map[string]string{appIdentity("admin-ci", "admin"), identity("provisioner", "admin", false, true)} {
-			for _, image := range []string{"ghcr.io/hanzoai/app:v1", "ghcr.io/hanzo-inc/app:v1", "ghcr.io/luxfi/node:v1",
-				"ghcr.io/lux-cpp/node:v1", "ghcr.io/lux-gpu/kernels:v1", "ghcr.io/zooai/node:v1", "ghcr.io/adnexustech/adx:v1"} {
-				code, body := postRunnerWith(t, app, who, "", map[string]any{"repo": "https://github.com/hanzoai/app", "image": image})
-				if code != http.StatusForbidden {
-					t.Errorf("%s → %s: want 403, got %d (%s)", who["X-User-Id"], image, code, body)
-				}
+		who := appIdentity("admin-ci", "admin")
+		for _, image := range []string{"ghcr.io/hanzoai/app:v1", "ghcr.io/hanzo-inc/app:v1", "ghcr.io/luxfi/node:v1",
+			"ghcr.io/lux-cpp/node:v1", "ghcr.io/lux-gpu/kernels:v1", "ghcr.io/zooai/node:v1", "ghcr.io/adnexustech/adx:v1"} {
+			code, body := postRunnerWith(t, app, who, "", onePlatform(map[string]any{"repo": "https://github.com/hanzoai/app", "image": image}))
+			if code != http.StatusForbidden {
+				t.Errorf("%s → %s: want 403, got %d (%s)", who["X-User-Id"], image, code, body)
+			}
+		}
+	})
+}
+
+// SUPERADMIN (owner == "admin") MAY BUILD ESTATE IMAGES FROM THE RESERVED ORG,
+// while non-admin tenant orgs remain strictly confined to their own org (fail-closed)
+// and excluded / non-estate images remain forbidden even for SuperAdmin.
+func TestRunnerBuild_SuperAdminAtHomeEstateAllowedAndNonAdminConfined(t *testing.T) {
+	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
+		app, store := runnerAppStore(t)
+		superAdmin := identity("admin/z", "admin", false, true)
+
+		// 1. SuperAdmin (owner == "admin") building owned estate images ⇒ 202.
+		for _, image := range []string{
+			"ghcr.io/hanzoai/zt:1.8.0",
+			"oci.hanzo.ai/hanzoai/zt:1.8.0",
+			"ghcr.io/luxfi/node:v1.0.0",
+			"ghcr.io/zooai/node:v1.0.0",
+		} {
+			code, body := postRunnerWith(t, app, superAdmin, "", onePlatform(map[string]any{
+				"repo": "https://github.com/hanzoai/zt", "image": image}))
+			if code != http.StatusAccepted {
+				t.Fatalf("SuperAdmin (owner=admin) → %s: want 202, got %d (%s)", image, code, body)
+			}
+			var resp runnerBuildResp
+			if err := json.Unmarshal(body, &resp); err != nil {
+				t.Fatalf("decode resp for %s: %v", image, err)
+			}
+			if _, err := store.GetBuild(context.Background(), "admin", resp.BuildJobID); err != nil {
+				t.Fatalf("SuperAdmin build %s not readable under admin org: %v", resp.BuildJobID, err)
+			}
+		}
+
+		// 2. SuperAdmin is STILL bounded by imageExcluded and imageAllowed.
+		for _, blocked := range []string{
+			"ghcr.io/hanzoai/cloud:v1.801.736",
+			"ghcr.io/otherorg/app:v1",
+			"docker.io/evil/app:v1",
+		} {
+			code, body := postRunnerWith(t, app, superAdmin, "", onePlatform(map[string]any{
+				"repo": "https://github.com/hanzoai/zt", "image": blocked}))
+			if code != http.StatusForbidden {
+				t.Fatalf("SuperAdmin → %s: want 403, got %d (%s)", blocked, code, body)
+			}
+		}
+
+		// 3. Non-admin tenant orgs (even org admins) remain strictly confined fail-closed.
+		for _, tc := range []struct {
+			name  string
+			who   map[string]string
+			image string
+		}{
+			{"hanzo org-admin → luxfi", identity("h-admin", "hanzo", true, false), "ghcr.io/luxfi/node:v1"},
+			{"lux org-admin → hanzoai", identity("l-admin", "lux", true, false), "ghcr.io/hanzoai/zt:1.8.0"},
+			{"acme org-admin → hanzoai", identity("a-admin", "acme", true, false), "ghcr.io/hanzoai/zt:1.8.0"},
+			{"plain member in admin org → hanzoai", identity("m-user", "admin", false, false), "ghcr.io/hanzoai/zt:1.8.0"},
+			{"org-admin in admin org without Super → hanzoai", identity("o-admin", "admin", true, false), "ghcr.io/hanzoai/zt:1.8.0"},
+		} {
+			code, body := postRunnerWith(t, app, tc.who, "", onePlatform(map[string]any{
+				"repo": "https://github.com/hanzoai/zt", "image": tc.image}))
+			if code != http.StatusForbidden {
+				t.Fatalf("%s: want 403 fail-closed, got %d (%s)", tc.name, code, body)
 			}
 		}
 	})
