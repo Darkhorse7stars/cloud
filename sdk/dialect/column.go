@@ -33,16 +33,19 @@ func (d Dialect) Clustered() string {
 // HasTable reports whether the schema the handle is on has the table, as HasColumn
 // does for a column. A view or an index of that name is not a table.
 func (d Dialect) HasTable(ctx context.Context, q Querier, table string) (bool, error) {
-	query := `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = $1`
-	if d.postgres {
-		query = `SELECT COUNT(*) FROM information_schema.tables
-		          WHERE table_schema = current_schema() AND table_name = $1 AND table_type = 'BASE TABLE'`
+	if !d.postgres {
+		var n int
+		if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = $1`, table).Scan(&n); err != nil {
+			return false, err
+		}
+		return n > 0, nil
 	}
-	var n int
-	if err := q.QueryRowContext(ctx, query, table).Scan(&n); err != nil {
-		return false, err
+	if tx, ok := q.(*sql.Tx); ok {
+		if v, cached := migrateCatalogs.Load(tx); cached {
+			return v.(*txCatalog).hasTable(ctx, tx, table)
+		}
 	}
-	return n > 0, nil
+	return pgHasTable(ctx, q, table)
 }
 
 // Join is the keyword of a join the engine reads in the order it is written, the

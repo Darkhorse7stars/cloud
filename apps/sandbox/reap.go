@@ -145,7 +145,7 @@ func sweepHasWork(ctx context.Context, s *cloud.Service[state]) bool {
 	ask := budgets{s: s, silent: map[string]bool{}}
 	deadPods := finishedPods(ctx, s.State.rt)
 	hasWork := false
-	_ = s.State.stores.Each(func(ns namespace.Namespace, st *Store, openErr error) {
+	_ = s.State.stores.EachOwned(func(ns namespace.Namespace, st *Store, openErr error) {
 		if ctx.Err() != nil {
 			return
 		}

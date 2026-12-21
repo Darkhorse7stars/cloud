@@ -125,7 +125,7 @@ func (o ops) sweep(ctx context.Context, now int64) {
 func (o ops) sweepHasWork(ctx context.Context, now int64) bool {
 	perGB := storageRate(ctx)
 	hasWork := false
-	_ = o.s.State.stores.Each(func(ns namespace.Namespace, st *store, err error) {
+	_ = o.s.State.stores.EachOwned(func(ns namespace.Namespace, st *store, err error) {
 		if ctx.Err() != nil {
 			return
 		}

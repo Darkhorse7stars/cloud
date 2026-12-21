@@ -225,7 +225,7 @@ func meterRuntime(ctx context.Context, st *state, log logger, now int64, emit fu
 	// advances first and emits only when the span is worth something, so the whole
 	// fix is to let it be asked.
 	rate := cloud.RuntimeRate(ctx)
-	_ = st.eachStore(func(ns namespace.Namespace, sto *Store, openErr error) {
+	_ = st.eachOwnedStore(func(ns namespace.Namespace, sto *Store, openErr error) {
 		if ctx.Err() != nil {
 			return
 		}

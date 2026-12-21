@@ -827,8 +827,9 @@ func (c *OrgStore[T]) DisableReclaim() {
 func (c *OrgStore[T]) here(ns namespace.Namespace) bool {
 	c.mu.Lock()
 	_, open := c.byNS[ns]
+	seen := c.sqlSeen[ns]
 	c.mu.Unlock()
-	if open {
+	if open || seen {
 		return true
 	}
 	if path, err := namespace.Path(c.dataDir, ns, c.subsystem); err == nil && exists(path) {
@@ -1520,6 +1521,25 @@ func (c *OrgStore[T]) Each(fn func(ns namespace.Namespace, st T, err error)) err
 		return err
 	}
 	for _, ns := range list {
+		c.lend(ns, fn)
+	}
+	return nil
+}
+
+// EachOwned is Each limited to namespaces this replica owns. On hanzo-sql,
+// ownership is checked via the lease table BEFORE opening the store, so a
+// replica never opens, migrates, or dials a broker role connection for the
+// schemas owned by peer replicas. On file-backed stores, ownership is carried
+// by the opened durable handle so fn still checks Owned after open.
+func (c *OrgStore[T]) EachOwned(fn func(ns namespace.Namespace, st T, err error)) error {
+	list, err := c.sweepList()
+	if err != nil {
+		return err
+	}
+	for _, ns := range list {
+		if c.sql && !c.Owned(ns) {
+			continue
+		}
 		c.lend(ns, fn)
 	}
 	return nil

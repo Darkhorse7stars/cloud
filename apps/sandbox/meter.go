@@ -341,7 +341,7 @@ func meterRuntime(ctx context.Context, s *Service) {
 	// a zero: it advances first and emits only when the span is worth something, so
 	// the whole fix is to let it be asked. The two end-of-lease paths never had this
 	// bug — they call bill() unconditionally — which is why it showed up here alone.
-	_ = s.State.stores.Each(func(ns namespace.Namespace, st *Store, openErr error) {
+	_ = s.State.stores.EachOwned(func(ns namespace.Namespace, st *Store, openErr error) {
 		if ctx.Err() != nil {
 			return
 		}

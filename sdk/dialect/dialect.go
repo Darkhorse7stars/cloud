@@ -72,16 +72,177 @@ type Querier interface {
 // It is how a migration adds a column once: neither engine's ALTER TABLE ADD
 // COLUMN both skips an existing one and parses on the other.
 func (d Dialect) HasColumn(ctx context.Context, q Querier, table, column string) (bool, error) {
-	query := `SELECT COUNT(*) FROM pragma_table_info($1) WHERE name = $2`
-	if d.postgres {
-		query = `SELECT COUNT(*) FROM information_schema.columns
-		          WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2`
+	if !d.postgres {
+		var n int
+		if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info($1) WHERE name = $2`, table, column).Scan(&n); err != nil {
+			return false, err
+		}
+		return n > 0, nil
 	}
+	if tx, ok := q.(*sql.Tx); ok {
+		if v, cached := migrateCatalogs.Load(tx); cached {
+			return v.(*txCatalog).hasColumn(ctx, tx, table, column)
+		}
+	}
+	return pgHasColumn(ctx, q, table, column)
+}
+
+const (
+	pgHasColumnSQL = `SELECT COUNT(*) FROM pg_catalog.pg_attribute a
+		JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = current_schema() AND c.relname = $1 AND a.attname = $2
+		  AND a.attnum > 0 AND NOT a.attisdropped`
+	pgHasTableSQL = `SELECT COUNT(*) FROM pg_catalog.pg_class c
+		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = current_schema() AND c.relname = $1 AND c.relkind IN ('r', 'p')`
+	pgSchemaCatalogSQL = `SELECT c.relname, c.relkind::text, COALESCE(a.attname, '')
+		FROM pg_catalog.pg_class c
+		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		LEFT JOIN pg_catalog.pg_attribute a
+		  ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+		WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'v', 'f', 'p')`
+	pgTableColumnsSQL = `SELECT a.attname
+		FROM pg_catalog.pg_attribute a
+		JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = current_schema() AND c.relname = $1
+		  AND c.relkind IN ('r', 'v', 'f', 'p')
+		  AND a.attnum > 0 AND NOT a.attisdropped`
+)
+
+func pgHasColumn(ctx context.Context, q Querier, table, column string) (bool, error) {
 	var n int
-	if err := q.QueryRowContext(ctx, query, table, column).Scan(&n); err != nil {
+	if err := q.QueryRowContext(ctx, pgHasColumnSQL, table, column).Scan(&n); err != nil {
 		return false, err
 	}
 	return n > 0, nil
+}
+
+func pgHasTable(ctx context.Context, q Querier, table string) (bool, error) {
+	var n int
+	if err := q.QueryRowContext(ctx, pgHasTableSQL, table).Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+type tableCol struct {
+	table, col string
+}
+
+// migrateCatalogs maps an active PostgreSQL Dialect.Migrate *sql.Tx to a lazy
+// snapshot of current_schema()'s tables and columns so migrations checking
+// dozens of columns execute one pg_catalog read instead of N uncached queries.
+var migrateCatalogs sync.Map // *sql.Tx -> *txCatalog
+
+type txCatalog struct {
+	mu      sync.Mutex
+	loaded  bool
+	tables  map[string]bool   // base tables (relkind 'r', 'p')
+	rels    map[string]bool   // all column-bearing relations ('r', 'v', 'f', 'p')
+	cols    map[tableCol]bool // (relname, attname)
+}
+
+func (c *txCatalog) loadLocked(ctx context.Context, tx *sql.Tx) error {
+	if c.loaded {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, pgSchemaCatalogSQL)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	c.tables = map[string]bool{}
+	c.rels = map[string]bool{}
+	c.cols = map[tableCol]bool{}
+	for rows.Next() {
+		var rel, kind, col string
+		if err := rows.Scan(&rel, &kind, &col); err != nil {
+			return err
+		}
+		c.rels[rel] = true
+		if kind == "r" || kind == "p" {
+			c.tables[rel] = true
+		}
+		if col != "" {
+			c.cols[tableCol{rel, col}] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	c.loaded = true
+	return nil
+}
+
+func (c *txCatalog) hasColumn(ctx context.Context, tx *sql.Tx, table, column string) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.loadLocked(ctx, tx); err != nil {
+		return false, err
+	}
+	if c.cols[tableCol{table, column}] {
+		return true, nil
+	}
+	// Table was not in the initial snapshot (e.g. created mid-migration by an
+	// earlier DDL statement in the same tx): fetch all of its columns once.
+	if !c.rels[table] {
+		rows, err := tx.QueryContext(ctx, pgTableColumnsSQL, table)
+		if err != nil {
+			return false, err
+		}
+		foundAny := false
+		for rows.Next() {
+			var col string
+			if err := rows.Scan(&col); err != nil {
+				_ = rows.Close()
+				return false, err
+			}
+			foundAny = true
+			c.cols[tableCol{table, col}] = true
+		}
+		if err := rows.Close(); err != nil {
+			return false, err
+		}
+		if err := rows.Err(); err != nil {
+			return false, err
+		}
+		if foundAny {
+			c.rels[table] = true
+		}
+		return c.cols[tableCol{table, column}], nil
+	}
+	// Table existed in the snapshot but column did not yet: probe once in case an
+	// earlier ALTER TABLE ADD COLUMN in the same tx just added it.
+	ok, err := pgHasColumn(ctx, tx, table, column)
+	if err != nil {
+		return false, err
+	}
+	if ok {
+		c.cols[tableCol{table, column}] = true
+	}
+	return ok, nil
+}
+
+func (c *txCatalog) hasTable(ctx context.Context, tx *sql.Tx, table string) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.loadLocked(ctx, tx); err != nil {
+		return false, err
+	}
+	if c.tables[table] {
+		return true, nil
+	}
+	ok, err := pgHasTable(ctx, tx, table)
+	if err != nil {
+		return false, err
+	}
+	if ok {
+		c.tables[table] = true
+		c.rels[table] = true
+	}
+	return ok, nil
 }
 
 // BeginWrite starts a transaction that reads, then writes, and makes it the only
@@ -206,6 +367,8 @@ func (d Dialect) Migrate(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) er
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || ':migrate', 0))`); err != nil {
 			return err
 		}
+		migrateCatalogs.Store(tx, &txCatalog{})
+		defer migrateCatalogs.Delete(tx)
 	}
 	if err := fn(tx); err != nil {
 		return err

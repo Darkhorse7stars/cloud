@@ -212,7 +212,9 @@ func (s *server) administrator() (*sql.DB, error) {
 	configureZTDial(cfg)
 	db := stdlib.OpenDB(*cfg)
 	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(0)
+	db.SetMaxIdleConns(bootstrapMaxIdle())
+	db.SetConnMaxIdleTime(sharedIdleTime())
+	db.SetConnMaxLifetime(poolLife)
 	r.admin = db
 	return db, nil
 }
@@ -364,7 +366,7 @@ func (s *server) rolePool(schema string) (*sql.DB, error) {
 	db := pool(cfg, schema)
 	db.SetMaxOpenConns(brokerOpen())
 	db.SetMaxIdleConns(1)
-	db.SetConnMaxIdleTime(30 * time.Second)
+	db.SetConnMaxIdleTime(poolIdleFor)
 	if r.pools == nil {
 		r.pools = map[string]*roleConns{}
 	}

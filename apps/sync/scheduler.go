@@ -226,7 +226,7 @@ func sweepHasWork(s *cloud.Service[state], ctx context.Context) bool {
 	var wg sync.WaitGroup
 	var candidates, reconciled int64
 	hadErr := false
-	err := s.State.stores.Each(func(ns namespace.Namespace, st *store, openErr error) {
+	err := s.State.stores.EachOwned(func(ns namespace.Namespace, st *store, openErr error) {
 		if ctx.Err() != nil {
 			return
 		}

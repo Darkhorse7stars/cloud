@@ -43,7 +43,7 @@ import (
 func (st *state) allLongRunning(ctx context.Context) ([]Agent, []error) {
 	var out []Agent
 	var errs []error
-	ferr := st.eachStore(func(ns namespace.Namespace, sto *Store, err error) {
+	ferr := st.eachOwnedStore(func(ns namespace.Namespace, sto *Store, err error) {
 		if err != nil {
 			errs = append(errs, err)
 			return

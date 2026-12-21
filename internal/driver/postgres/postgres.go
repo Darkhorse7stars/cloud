@@ -521,8 +521,8 @@ func Locks() (*sql.DB, error) {
 		}
 		s.locks.db = pool(s.cfg, "")
 		s.locks.db.SetMaxOpenConns(lockMax)
-		s.locks.db.SetMaxIdleConns(0)
-		s.locks.db.SetConnMaxIdleTime(pluginSharedIdleFor)
+		s.locks.db.SetMaxIdleConns(min(lockMax, bootstrapMaxIdle()))
+		s.locks.db.SetConnMaxIdleTime(sharedIdleTime())
 	})
 	return s.locks.db, nil
 }

@@ -221,7 +221,7 @@ func reap(ctx context.Context, st *state, log logger, clk clocks) {
 		}
 		return held, heldErr
 	}
-	_ = st.eachStore(func(ns namespace.Namespace, sto *Store, openErr error) {
+	_ = st.eachOwnedStore(func(ns namespace.Namespace, sto *Store, openErr error) {
 		if ctx.Err() != nil {
 			return
 		}

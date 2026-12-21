@@ -158,3 +158,10 @@ func (st *state) eachStore(fn func(ns namespace.Namespace, sto *Store, err error
 	}
 	return st.stores.Each(fn)
 }
+
+func (st *state) eachOwnedStore(fn func(ns namespace.Namespace, sto *Store, err error)) error {
+	if st == nil || st.stores == nil {
+		return fmt.Errorf("%w: agents", cloud.ErrNoPeer)
+	}
+	return st.stores.EachOwned(fn)
+}
