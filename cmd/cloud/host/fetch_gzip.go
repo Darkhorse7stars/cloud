@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 
+	s3driver "hanzo.ai/cloud/internal/driver/s3"
 	"hanzo.ai/cloud/sdk/egress"
 	"os"
 	"path/filepath"
@@ -35,7 +36,11 @@ var installGzipFetchOnce sync.Once
 // zip still verifies the SHA-256 of the decompressed executable bytes.
 func installGzipFetchTransport() {
 	installGzipFetchOnce.Do(func() {
-		http.DefaultTransport = newGzipFetchTransport(http.DefaultTransport)
+		base := http.DefaultTransport
+		if tr, ok := base.(*http.Transport); ok {
+			base = s3driver.WrapHTTPTransport(tr)
+		}
+		http.DefaultTransport = newGzipFetchTransport(base)
 	})
 }
 

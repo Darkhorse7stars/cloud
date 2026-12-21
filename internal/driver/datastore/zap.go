@@ -55,7 +55,10 @@ func IsZAPURL(raw string) bool {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	return strings.HasPrefix(s, "zap://") ||
 		strings.HasPrefix(s, "zap+pq://") ||
-		strings.HasPrefix(s, "zap+purepq://")
+		strings.HasPrefix(s, "zap+purepq://") ||
+		strings.HasPrefix(s, "zap+zt://") ||
+		strings.HasPrefix(s, "zap+pq+zt://") ||
+		strings.HasPrefix(s, "zap+purepq+zt://")
 }
 
 // ZAPOptions configures a Pure-PQ mTLS 1.3 Hanzo Datastore ZAP client (:9996).
@@ -85,6 +88,9 @@ func ParseZAPURL(rawURL string) (ZAPOptions, error) {
 	host := u.Hostname()
 	if host == "" {
 		return ZAPOptions{}, fmt.Errorf("datastore zap: missing host in %q", rawURL)
+	}
+	if svc, ok := cloudzt.ServiceName(s); ok && !cloudzt.IsHost(host) {
+		host = svc + ".zt"
 	}
 	port := u.Port()
 	if port == "" {
@@ -201,7 +207,11 @@ func buildDSPurePQTLS(opts ZAPOptions) (*tls.Config, error) {
 		if opts.ServerName != "" {
 			base.ServerName = opts.ServerName
 		} else if host, _, err := net.SplitHostPort(opts.Addr); err == nil && host != "" {
-			base.ServerName = host
+			if cloudzt.IsHost(host) && len(base.Certificates) > 0 {
+				base.ServerName = cloudzt.MeshServerName(host, base.Certificates[0])
+			} else {
+				base.ServerName = host
+			}
 		}
 	}
 	// Unconditional Pure-PQ TLS 1.3 (MLKEM1024 + FIPS 204 ML-DSA).
@@ -234,8 +244,24 @@ type zapLane struct {
 }
 
 func dialZAPLane(ctx context.Context, addr string, tlsCfg *tls.Config, timeout time.Duration, auth ZAPAuthCredentials) (*zapLane, error) {
-	dialer := &net.Dialer{Timeout: timeout}
-	raw, err := dialer.DialContext(ctx, "tcp", addr)
+	var (
+		raw net.Conn
+		err error
+	)
+	if svc, ok := cloudzt.ServiceName(addr); ok {
+		dialCtx := ctx
+		var cancel context.CancelFunc
+		if timeout > 0 {
+			if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+				dialCtx, cancel = context.WithTimeout(ctx, timeout)
+				defer cancel()
+			}
+		}
+		raw, err = ztDialFunc(dialCtx, svc)
+	} else {
+		dialer := &net.Dialer{Timeout: timeout}
+		raw, err = dialer.DialContext(ctx, "tcp", addr)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("datastore zap dial %s: %w", addr, err)
 	}

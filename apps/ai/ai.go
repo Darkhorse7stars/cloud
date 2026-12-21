@@ -38,6 +38,7 @@ import (
 
 func init() {
 	aiupstream.RegisterZTDialer(cloudzt.DialContext)
+	aiobject.RegisterDatastoreZTDialer(cloudzt.DialContext)
 }
 
 // The MODEL API IS THE RELAY'S REGISTRY, and it is asked rather than described.

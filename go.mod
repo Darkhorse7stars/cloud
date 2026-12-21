@@ -85,11 +85,10 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 	hanzo.ai/account v0.3.4
 	hanzo.ai/agent v1.0.19
-	hanzo.ai/ai v1.833.401
+	hanzo.ai/ai v1.833.402
 	hanzo.ai/amqp v0.4.5
 	hanzo.ai/authz v1.10.59
 	hanzo.ai/backoff v0.1.0
-	hanzo.ai/fabric v0.1.1
 	hanzo.ai/base v1.5.114-0.20261220064010-c4ab521e3122
 	hanzo.ai/cek v0.2.13-0.20261220063739-d68ae1ff9ba9
 	hanzo.ai/ci v1.0.134-0.20261114032131-e71377ee80a3
@@ -97,6 +96,7 @@ require (
 	hanzo.ai/dbx v1.17.6
 	hanzo.ai/decimal v0.1.3
 	hanzo.ai/doctype v0.1.6
+	hanzo.ai/fabric v0.1.1
 	hanzo.ai/form v0.1.6
 	hanzo.ai/framework v0.1.15
 	hanzo.ai/ha v1.1.4

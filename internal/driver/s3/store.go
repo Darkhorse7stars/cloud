@@ -38,7 +38,21 @@ func Open(a Admin) (object.Store, error) {
 }
 
 // The driver registers itself: S3_ADMIN_ACCESS_KEY/SECRET_KEY select it.
+// It also wraps github.com/hanzos3/go's package-level DefaultTransport with
+// WrapHTTPTransport so every hanzos3 client in the process (including embedded
+// modules such as hanzo.ai/commerce's S3_ENDPOINT bucket HEAD/GET/PUT) routes
+// internal Hanzo S3 hosts (s3.zt, s3-http.zt, s3-ha.zt, s3*.hanzo.svc*)
+// directly onto native binary Pure-PQ ZAP (zt://s3) with zero internal HTTP S3
+// sockets and zero DNS lookups.
 func init() {
+	baseHS3Transport := hs3.DefaultTransport
+	hs3.DefaultTransport = func(secure bool) (*http.Transport, error) {
+		tr, err := baseHS3Transport(secure)
+		if err != nil {
+			return nil, err
+		}
+		return WrapHTTPTransport(tr), nil
+	}
 	object.Register(object.Driver{Name: "hanzo-s3", Open: func() (object.Store, bool, error) {
 		a := New()
 		if !a.Configured() {

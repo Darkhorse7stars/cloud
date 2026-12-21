@@ -831,6 +831,29 @@ func (s *zapStore) Begin(ctx context.Context, bucket, key string, o object.Put) 
 	return resp.UploadId(), nil
 }
 
+func (s *zapStore) UploadPart(ctx context.Context, bucket, key, id string, partNumber uint32, data []byte) (string, error) {
+	conn, cli, err := s.acquire(ctx)
+	if err != nil {
+		return "", err
+	}
+	req := objectwire.NewUploadPartRequest(objectwire.UploadPartRequestInput{
+		Bucket:     bucket,
+		Key:        key,
+		UploadId:   id,
+		PartNumber: partNumber,
+		Data:       data,
+	})
+	_, body, err := cli.UploadPart(req)
+	if err != nil {
+		return "", s.finishErr(conn, err)
+	}
+	resp, err := objectwire.WrapUploadPartResponse(body)
+	if err != nil {
+		return "", err
+	}
+	return strings.Trim(resp.Etag(), `"`), nil
+}
+
 func (s *zapStore) Parts(ctx context.Context, bucket, key, id string) ([]object.Part, error) {
 	var out []object.Part
 	for marker := uint32(0); ; {

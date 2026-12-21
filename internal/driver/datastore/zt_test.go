@@ -7,9 +7,12 @@ package datastore
 
 import (
 	"context"
+	"crypto/tls"
 	"net"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestPrepareAddrZT(t *testing.T) {
@@ -135,5 +138,47 @@ func TestParseDSNZT(t *testing.T) {
 	defer mu.Unlock()
 	if len(dialed) != len(cases) {
 		t.Fatalf("dialed = %v, want %d dials", dialed, len(cases))
+	}
+}
+
+func TestDialZAPLane_RoutesDotZTThroughFabricZeroDNS(t *testing.T) {
+	opts, err := ParseZAPURL("zap+pq+zt://datastore/hanzo?username=hanzo")
+	if err != nil {
+		t.Fatalf("ParseZAPURL(zap+pq+zt://datastore): %v", err)
+	}
+	if opts.Addr != "datastore.zt:9996" {
+		t.Fatalf("ParseZAPURL Addr = %q, want datastore.zt:9996", opts.Addr)
+	}
+
+	orig := ztDialFunc
+	t.Cleanup(func() { ztDialFunc = orig })
+
+	var (
+		mu     sync.Mutex
+		dialed []string
+	)
+	ztDialFunc = func(_ context.Context, service string) (net.Conn, error) {
+		mu.Lock()
+		dialed = append(dialed, service)
+		mu.Unlock()
+		c1, c2 := net.Pipe()
+		_ = c2.Close()
+		return c1, nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err = dialZAPLane(ctx, "datastore.zt:9996", &tls.Config{ServerName: "datastore.zt"}, 2*time.Second, ZAPAuthCredentials{})
+	if err == nil {
+		t.Fatal("expected TLS handshake error on closed pipe")
+	}
+	if strings.Contains(err.Error(), "no such host") || strings.Contains(err.Error(), "lookup ") {
+		t.Fatalf("dialZAPLane fell back to stdlib DNS instead of sdk/zt: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(dialed) != 1 || dialed[0] != "datastore" {
+		t.Fatalf("ztDialFunc called with %v, want [datastore]", dialed)
 	}
 }

@@ -99,12 +99,26 @@ func New() Admin {
 	}
 }
 
-// internalHanzoZAPEndpoint maps internal Hanzo S3 service endpoints and ZAP
-// object ports (:18901/:18911) unconditionally to Pure-PQ mTLS 1.3 ZAP.
-// External BYO S3 hosts (e.g. s3.amazonaws.com, customer MinIO/S3, or local
-// HTTP test fixtures on arbitrary ports) return ("", false) and preserve the
-// HTTP S3 adapter cleanly.
+// InternalZAPEndpoint maps internal Hanzo S3 service endpoints (both *.zt
+// fabric names like s3.zt / s3-http.zt / s3-ha.zt / s3-archive.zt and
+// in-cluster s3*.hanzo.svc* hostnames, plus virtual-hosted <bucket>.<host>
+// forms and ZAP object ports :18901/:18911) unconditionally to Pure-PQ mTLS
+// 1.3 ZAP. External BYO S3 hosts (e.g. s3.amazonaws.com, customer MinIO/S3, or
+// local HTTP test fixtures on arbitrary ports) return ("", false) and preserve
+// the HTTP S3 adapter cleanly.
+func InternalZAPEndpoint(raw string) (string, bool) {
+	return internalHanzoZAPEndpoint(raw)
+}
+
 func internalHanzoZAPEndpoint(raw string) (string, bool) {
+	if svc, ok := cloudzt.ServiceName(raw); ok {
+		switch strings.ToLower(strings.TrimSpace(svc)) {
+		case "s3", "s3-http", "s3-ha":
+			return "zt://s3", true
+		case "s3-archive":
+			return "zt://s3-archive", true
+		}
+	}
 	s := hostOnly(raw)
 	if s == "" {
 		return "", false
@@ -117,26 +131,61 @@ func internalHanzoZAPEndpoint(raw string) (string, bool) {
 	if h == "" {
 		return "", false
 	}
-	switch h {
-	case "s3.hanzo.svc", "s3.hanzo.svc.cluster.local":
-		if port == "" || port == "9000" {
-			port = "18901"
+	if _, base, ok := splitInternalS3Host(h); ok {
+		switch base {
+		case "s3.zt", "s3-http.zt", "s3-ha.zt":
+			return "zt://s3", true
+		case "s3-archive.zt":
+			return "zt://s3-archive", true
+		case "s3.hanzo.svc", "s3.hanzo.svc.cluster.local":
+			if port == "" || port == "9000" {
+				port = "18901"
+			}
+			return zapSchemePQ + net.JoinHostPort(base, port), true
+		case "s3-ha.hanzo.svc", "s3-ha.hanzo.svc.cluster.local":
+			// svc/s3-ha proxies HTTP :9005 -> :9000 only; Pure-PQ ZAP :18901 lives on svc/s3.
+			target := "s3." + strings.TrimPrefix(base, "s3-ha.")
+			return zapSchemePQ + net.JoinHostPort(target, "18901"), true
+		case "s3-archive.hanzo.svc", "s3-archive.hanzo.svc.cluster.local":
+			if port == "" || port == "9000" {
+				port = "18911"
+			}
+			return zapSchemePQ + net.JoinHostPort(base, port), true
 		}
-		return zapSchemePQ + net.JoinHostPort(h, port), true
-	case "s3-ha.hanzo.svc", "s3-ha.hanzo.svc.cluster.local":
-		// svc/s3-ha proxies HTTP :9005 -> :9000 only; Pure-PQ ZAP :18901 lives on svc/s3.
-		target := "s3." + strings.TrimPrefix(h, "s3-ha.")
-		return zapSchemePQ + net.JoinHostPort(target, "18901"), true
-	case "s3-archive.hanzo.svc", "s3-archive.hanzo.svc.cluster.local":
-		if port == "" || port == "9000" {
-			port = "18911"
-		}
-		return zapSchemePQ + net.JoinHostPort(h, port), true
 	}
 	if port == "18901" || port == "18911" {
 		return zapSchemePQ + net.JoinHostPort(h, port), true
 	}
 	return "", false
+}
+
+// splitInternalS3Host checks whether h is a canonical internal Hanzo S3 host or
+// a virtual-hosted "<bucket>.<internal-host>" form of one.
+func splitInternalS3Host(h string) (bucket, base string, ok bool) {
+	h = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h), "."))
+	for _, candidate := range []string{
+		"s3-archive.hanzo.svc.cluster.local",
+		"s3-ha.hanzo.svc.cluster.local",
+		"s3.hanzo.svc.cluster.local",
+		"s3-archive.hanzo.svc",
+		"s3-ha.hanzo.svc",
+		"s3.hanzo.svc",
+		"s3-archive.zt",
+		"s3-http.zt",
+		"s3-ha.zt",
+		"s3.zt",
+	} {
+		if h == candidate {
+			return "", candidate, true
+		}
+		if strings.HasSuffix(h, "."+candidate) {
+			prefix := strings.TrimSuffix(h, "."+candidate)
+			if prefix != "" && !strings.Contains(prefix, ".") {
+				return prefix, candidate, true
+			}
+		}
+	}
+	return "", "", false
 }
 
 // Configured reports whether admin credentials are present.
@@ -152,9 +201,34 @@ func (a Admin) ZAPEndpoint() string { return a.zapEndpoint }
 func (a Admin) Region() string { return a.region }
 
 // Client builds a client bound to the INTERNAL admin endpoint.
+// When native Pure-PQ ZAP is selected (every internal Hanzo S3 target), the
+// client rides the in-process S3-to-ZAP bridge so zero internal HTTP S3 packets
+// leave the pod — every wire byte travels over Pure-PQ mTLS 1.3 ZAP (zt://s3).
+// External BYO S3 endpoints (e.g. s3.amazonaws.com) stay on HTTP(S).
 func (a Admin) Client() (*hs3.Client, error) {
 	if !a.Configured() {
 		return nil, fmt.Errorf("s3: S3_ADMIN_ACCESS_KEY/SECRET_KEY not set")
+	}
+	if a.ZAPConfigured() {
+		zs, err := openZAP(a)
+		if err != nil {
+			return nil, err
+		}
+		tr, err := hs3.DefaultTransport(false)
+		if err != nil {
+			return nil, fmt.Errorf("s3: transport: %w", err)
+		}
+		ep := "s3.zt:9005"
+		if strings.Contains(strings.ToLower(a.zapEndpoint), "s3-archive") {
+			ep = "s3-archive.zt:9005"
+		}
+		return hs3.New(ep, &hs3.Options{
+			Creds:        credentials.NewStaticV4(a.ak, a.sk, ""),
+			Secure:       false,
+			Region:       a.region,
+			BucketLookup: hs3.BucketLookupPath,
+			Transport:    wrapHTTPTransportForStore(tr, zs),
+		})
 	}
 	endpoint := hostOnly(a.endpoint)
 	normEP, _, isZT := cloudzt.NormalizeURL(endpoint, "", "9005")
@@ -165,6 +239,9 @@ func (a Admin) Client() (*hs3.Client, error) {
 		Creds:  credentials.NewStaticV4(a.ak, a.sk, ""),
 		Secure: a.secure,
 		Region: a.region,
+	}
+	if isZT {
+		opts.BucketLookup = hs3.BucketLookupPath
 	}
 	if a.secure {
 		tr, err := hs3.DefaultTransport(true)
@@ -222,12 +299,29 @@ func (a Admin) Delegate() (object.Delegation, bool) {
 	if !a.Configured() {
 		return object.Delegation{}, false
 	}
+	if a.ZAPConfigured() {
+		ep := "s3.zt:9005"
+		if strings.Contains(strings.ToLower(a.zapEndpoint), "s3-archive") {
+			ep = "s3-archive.zt:9005"
+		}
+		return object.Delegation{
+			URL:       "http://" + ep,
+			Region:    a.region,
+			AccessKey: a.ak,
+			Secret:    a.sk,
+			PathStyle: true,
+		}, true
+	}
 	scheme := "http://"
 	if a.secure {
 		scheme = "https://"
 	}
+	endpoint := hostOnly(a.endpoint)
+	if normEP, _, isZT := cloudzt.NormalizeURL(endpoint, "", "9005"); isZT {
+		endpoint = normEP
+	}
 	return object.Delegation{
-		URL:       scheme + a.endpoint,
+		URL:       scheme + endpoint,
 		Region:    a.region,
 		AccessKey: a.ak,
 		Secret:    a.sk,
