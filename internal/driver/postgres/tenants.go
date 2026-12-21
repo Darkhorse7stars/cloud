@@ -13,9 +13,9 @@ import (
 
 	"hanzo.ai/orm/tenant"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/hanzoai/pgx/v5"
 	// The one PostgreSQL driver, registered as "pgx" — the one orm/tenant speaks.
-	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/hanzoai/pgx/v5/stdlib"
 
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/locus"

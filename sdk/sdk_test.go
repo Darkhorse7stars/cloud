@@ -33,7 +33,8 @@ const (
 
 // drivers are the production backends the SDK must not link.
 var drivers = []string{
-	"github.com/jackc/pgx",          // hanzo-sql
+	"github.com/hanzoai/pgx",        // hanzo-sql
+	"github.com/jackc/pgx",          // hanzo-sql (upstream)
 	"github.com/hanzokv/",           // hanzo-kv
 	"github.com/hanzos3/",           // hanzo-s3
 	"github.com/nats-io/",           // the cross-pod bus

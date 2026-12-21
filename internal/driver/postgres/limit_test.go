@@ -14,8 +14,8 @@ import (
 
 	"hanzo.ai/cloud/sdk/kit"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/hanzoai/pgx/v5"
+	"github.com/hanzoai/pgx/v5/stdlib"
 )
 
 // needServer is the postgres these tests run against. Unset, it skips on a

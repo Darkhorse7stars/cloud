@@ -33,8 +33,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/hanzoai/pgx/v5"
+	"github.com/hanzoai/pgx/v5/stdlib"
 
 	"hanzo.ai/cloud/internal/driver/pq"
 	"hanzo.ai/cloud/sdk/coord"

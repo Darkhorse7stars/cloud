@@ -42,8 +42,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/hanzoai/pgx/v5"
+	"github.com/hanzoai/pgx/v5/stdlib"
 
 	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/locus"

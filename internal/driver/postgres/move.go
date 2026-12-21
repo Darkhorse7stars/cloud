@@ -47,7 +47,7 @@ import (
 
 	"hanzo.ai/sqlite"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/hanzoai/pgx/v5"
 	"hanzo.ai/namespace"
 	ormpool "hanzo.ai/orm/pool"
 	luxlog "lux.network/log"

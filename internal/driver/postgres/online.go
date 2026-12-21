@@ -33,7 +33,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/hanzoai/pgx/v5"
 	"hanzo.ai/cloud/sdk/dialect"
 	"hanzo.ai/namespace"
 	luxlog "lux.network/log"

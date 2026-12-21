@@ -9,7 +9,7 @@ import (
 	"context"
 	"net"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/hanzoai/pgx/v5"
 
 	cloudzt "hanzo.ai/cloud/sdk/zt"
 )

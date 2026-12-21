@@ -36,7 +36,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/hanzoai/pgx/v5"
 )
 
 // kind is what a column holds, as PostgreSQL declares it. SQLite is dynamically typed,

@@ -48,6 +48,7 @@ var importKinds = []struct {
 	{"github.com/coder/websocket", WS},
 	{"nhooyr.io/websocket", WS},
 	{"golang.org/x/net/websocket", WS},
+	{"github.com/hanzoai/pgx", Driver},
 	{"github.com/jackc/pgx", Driver},
 	{"github.com/lib/pq", Driver},
 	{"github.com/nats-io/", Driver},

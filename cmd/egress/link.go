@@ -15,6 +15,7 @@ var linked = []struct {
 	pkg  string
 }{
 	{"link-tls", "crypto/tls"},
+	{"link-pg", "github.com/hanzoai/pgx/"},
 	{"link-pg", "github.com/jackc/pgx/"},
 	{"link-nats", "github.com/nats-io/"},
 	{"link-redis", "github.com/redis/"},

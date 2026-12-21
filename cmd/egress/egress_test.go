@@ -31,7 +31,7 @@ import (
 	"net"
 	"net/http"
 	"os/exec"
-	"github.com/jackc/pgx/v5"
+	"github.com/hanzoai/pgx/v5"
 )
 var _ = tls.Config{}
 func f() {

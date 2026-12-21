@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/hanzoai/pgx/v5"
 )
 
 func TestPrepareZTDSN(t *testing.T) {

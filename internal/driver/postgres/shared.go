@@ -37,8 +37,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/hanzoai/pgx/v5"
+	"github.com/hanzoai/pgx/v5/stdlib"
 
 	"hanzo.ai/namespace"
 	ormpool "hanzo.ai/orm/pool"

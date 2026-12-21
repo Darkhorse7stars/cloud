@@ -37,13 +37,13 @@ require (
 	github.com/hanzoai/go-openai v1.41.0
 	github.com/hanzoai/notify v1.7.3
 	github.com/hanzoai/personas v1.3.2
+	github.com/hanzoai/pgx/v5 v5.13.2
 	github.com/hanzoai/pubsub-go v1.53.0
 	github.com/hanzoai/semantic v0.3.1
 	github.com/hanzoai/trust v0.2.5
 	github.com/hanzokv/go/v9 v9.22.0
 	github.com/hanzos3/go v1.0.3
 	github.com/hanzozt/sdk-golang v1.6.1
-	github.com/jackc/pgx/v5 v5.13.0
 	github.com/kevinburke/rest v0.0.0-20240617045629-3ed0ad3487f0
 	github.com/klauspost/compress v1.20.0
 	github.com/luxwallet/connect/go v0.1.6
@@ -434,7 +434,8 @@ require (
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
-	github.com/jackc/puddle/v2 v2.2.3 // indirect
+	github.com/jackc/pgx/v5 v5.13.0 // indirect
+	github.com/jackc/puddle/v2 v2.2.4 // indirect
 	github.com/jbenet/go-context v0.0.0-20150711004518-d14ea06fba99 // indirect
 	github.com/jcmturner/aescts/v2 v2.0.0 // indirect
 	github.com/jcmturner/dnsutils/v2 v2.0.0 // indirect
