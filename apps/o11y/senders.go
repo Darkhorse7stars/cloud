@@ -46,13 +46,24 @@ type sender uint8
 const (
 	senderHost sender = iota
 	senderNetwork
+	// senderMesh is a TCP peer authenticated by Pure-PQ TLS 1.3 mTLS
+	// (zappqtls.ServerConfigFromEnv with tls.RequireAndVerifyClientCert).
+	// Its fleet ML-DSA client certificate proves platform standing (org
+	// "hanzo", with any claimed org keys stripped) while still honoring
+	// a valid IAM application token for tenant-attributed batches and
+	// refusing any invalid token.
+	senderMesh
 )
 
 func (s sender) String() string {
-	if s == senderHost {
+	switch s {
+	case senderHost:
 		return "host"
+	case senderMesh:
+		return "mesh"
+	default:
+		return "network"
 	}
-	return "network"
 }
 
 // senderAttr records which kind wrote a row. It is set last, over whatever the sender
@@ -121,17 +132,24 @@ func (s sender) standing(res map[string]string, attrs []map[string]any, id Ident
 		delete(a, senderAttr)
 	}
 	proven := s == senderHost
-	if s == senderNetwork {
+	if s == senderNetwork || s == senderMesh {
 		for _, k := range orgKeys {
 			delete(res, k)
 			for _, a := range attrs {
 				delete(a, k)
 			}
 		}
-		if token != "" && id != nil {
-			if org, err := id(token); err == nil {
-				res["hanzo.org"], proven = org, true
+		if token != "" {
+			if id != nil {
+				if org, err := id(token); err == nil {
+					res["hanzo.org"], proven = org, true
+				}
 			}
+		} else if s == senderMesh {
+			// Fleet Pure-PQ mTLS peer with no tenant token writes platform
+			// telemetry under platformOrg; forged tenant org keys were
+			// stripped above.
+			res["hanzo.org"], proven = platformOrg, true
 		}
 	}
 	res[senderAttr] = s.String()

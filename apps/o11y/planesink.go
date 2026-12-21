@@ -58,12 +58,13 @@ package o11y
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"log/slog"
 	"maps"
-	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -75,6 +76,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"hanzo.ai/o11y/pkg/types/llmobstypes"
 	zaplogreceiver "hanzo.ai/o11y/pkg/zaplogreceiver"
+	"hanzo.ai/o11y/pkg/zappqtls"
 	zapreceiver "hanzo.ai/o11y/pkg/zapreceiver"
 	luxlog "lux.network/log"
 	"zap-proto.io/zip"
@@ -222,8 +224,10 @@ type planeSink struct {
 
 	// stops close the gates and receivers, in the order they were opened.
 	stops []func()
-	// private is the directory of the receivers' own sockets.
+	// private is the directory of the host receivers' private unix sockets.
 	private string
+	// pqMTLS records whether the TCP span/log ears bound Pure-PQ TLS 1.3 mTLS.
+	pqMTLS bool
 
 	// logs and spans coalesce rows so the store takes a few statements a second
 	// instead of one per wire batch. See planebuffer.go for the arithmetic: this
@@ -250,6 +254,9 @@ type planeSink struct {
 // once the write succeeded — a failed attempt is retried by the next batch rather
 // than remembered as done.
 func (ps *planeSink) rememberResource(ctx context.Context, log luxlog.Logger, rows [][]any) {
+	if ps.sink == nil {
+		return
+	}
 	pending := make([][]any, 0, len(rows))
 	keys := make([]string, 0, len(rows))
 	ps.mu.Lock()
@@ -344,7 +351,7 @@ func mountPlaneIngest(deps cloud.Deps) error {
 	installSpanSink(log)
 	installPoAISink(ps.sink.conn, log)
 	log.Info("plane ingest running", "spans", planeSpanListen, "logs", planeLogListen,
-		"sink", planeSpanTable+" + "+planeLogTable)
+		"pq_mtls", ps.pqMTLS, "sink", planeSpanTable+" + "+planeLogTable)
 	return nil
 }
 
@@ -1017,34 +1024,110 @@ func (ps *planeSink) logHandler(log luxlog.Logger, who sender, id Identify) zapl
 	}
 }
 
-// listen opens the span and log wires. Each kind of sender has its own receiver on a
-// private socket, and a gate on the public address relays to it (see senders.go): the
-// TCP addresses to the network kind, the run directory's sockets to the host kind. A
-// pod with no run directory has no host kind, so its own processes arrive as network
-// senders and write platform rows. Every failure is a warning and the rest still opens.
+// listen opens the span and log wires.
+//
+// TCP network listeners (:4317 spans, :4318 logs) bind zapreceiver /
+// zaplogreceiver DIRECTLY with fail-closed Pure-PQ TLS 1.3 mTLS
+// (zappqtls.ServerConfigFromEnv) — identical to zapmetricreceiver on :4319 —
+// instead of passing raw TCP through a plaintext unix relay. When Pure-PQ
+// mTLS is active, client certificates signed by HANZO_ZAP_TLS_CA prove
+// platform standing (senderMesh); without mTLS, every batch still requires a
+// verified IAM application token (senderNetwork).
+//
+// Host unix sockets in runtimeDir() keep the SO_PEERCRED relay (admitHost ->
+// private unix socket) so same-pod plugin processes keep their verified
+// tenant org. Every failure is a warning and the rest still opens.
 func (ps *planeSink) listen(log luxlog.Logger) {
+	id := iamIdentify(cloud.NewTokenValidator("", nil))
+	tlsCfg, err := zappqtls.ServerConfigFromEnv()
+	if err != nil {
+		// Fail closed on misconfigured PQ TLS: never silently fall back to
+		// plaintext TCP when HANZO_ZAP_TLS_* / HANZO_PQ_TLS_DIR is set.
+		log.Warn("plane ingest TCP listeners disabled: invalid PQ mTLS config", "err", err)
+	} else {
+		ps.listenTCP(log, planeSpanListen, planeLogListen, tlsCfg, id)
+	}
+	if run := runtimeDir(); run != "" {
+		ps.listenHostSockets(log, run, id)
+	}
+}
+
+// listenTCP binds the span and log ZAP receivers directly on TCP using the
+// same Go 1.27.1 TLS 1.3 Pure-PQ mTLS path as zapmetricreceiver (:4319).
+func (ps *planeSink) listenTCP(log luxlog.Logger, spanAddr, logAddr string, tlsCfg *tls.Config, id Identify) {
+	who := senderNetwork
+	if tlsCfg != nil && tlsCfg.ClientAuth == tls.RequireAndVerifyClientCert {
+		who = senderMesh
+		ps.pqMTLS = true
+	}
+	if spanAddr != "" {
+		rcv, err := zapreceiver.New(zapreceiver.Config{
+			Listen: spanAddr,
+			NodeID: "cloud-o11y-plane",
+			TLS:    tlsCfg,
+			Logger: slog.Default(),
+			OnBatch: spanHandler(who, id, func(ctx context.Context, rows [][]any) error {
+				return ps.insertSpans(ctx, log, rows)
+			}),
+		})
+		if err != nil {
+			log.Warn("plane ingest failed to listen", "wire", "spans", "listen", spanAddr, "pq_mtls", tlsCfg != nil, "err", err)
+		} else {
+			ps.stops = append(ps.stops, rcv.Stop)
+			log.Info("o11y zap span receiver listening", "listen", spanAddr, "nodeID", "cloud-o11y-plane", "pq_mtls", tlsCfg != nil)
+		}
+	}
+	if logAddr != "" {
+		rcv, err := zaplogreceiver.New(zaplogreceiver.Config{
+			Listen:  logAddr,
+			NodeID:  "cloud-o11y-plane",
+			TLS:     tlsCfg,
+			Logger:  slog.Default(),
+			OnBatch: ps.logHandler(log, who, id),
+		})
+		if err != nil {
+			log.Warn("plane ingest failed to listen", "wire", "logs", "listen", logAddr, "pq_mtls", tlsCfg != nil, "err", err)
+		} else {
+			ps.stops = append(ps.stops, rcv.Stop)
+			log.Info("o11y zap log receiver listening", "listen", logAddr, "nodeID", "cloud-o11y-plane", "pq_mtls", tlsCfg != nil)
+		}
+	}
+}
+
+// listenHostSockets opens the same-pod unix socket ears gated by SO_PEERCRED.
+func (ps *planeSink) listenHostSockets(log luxlog.Logger, run string, id Identify) {
 	dir, err := os.MkdirTemp("", "plane-")
 	if err != nil {
-		log.Warn("plane ingest not started: no private directory", "err", err)
+		log.Warn("plane host socket ingest not started: no private directory", "err", err)
 		return
 	}
 	ps.private = dir
-	id := iamIdentify(cloud.NewTokenValidator("", nil))
-	ear := func(wire, public string, who sender, admit func(net.Conn) bool) {
-		private := filepath.Join(dir, wire+"-"+who.String()+".sock")
+	admit := admitHost(log)
+	ear := func(wire, public string) {
+		private := filepath.Join(dir, wire+"-host.sock")
 		var stop func()
 		switch wire {
 		case "spans":
-			rcv, err := zapreceiver.New(zapreceiver.Config{Listen: private, NodeID: "cloud-o11y-plane", OnBatch: spanHandler(who, id, func(ctx context.Context, rows [][]any) error { return ps.insertSpans(ctx, log, rows) })})
+			rcv, err := zapreceiver.New(zapreceiver.Config{
+				Listen: private,
+				NodeID: "cloud-o11y-plane",
+				OnBatch: spanHandler(senderHost, id, func(ctx context.Context, rows [][]any) error {
+					return ps.insertSpans(ctx, log, rows)
+				}),
+			})
 			if err != nil {
-				log.Warn("plane ingest failed to start", "wire", wire, "sender", who.String(), "err", err)
+				log.Warn("plane ingest failed to start", "wire", wire, "sender", senderHost.String(), "err", err)
 				return
 			}
 			stop = rcv.Stop
 		default:
-			rcv, err := zaplogreceiver.New(zaplogreceiver.Config{Listen: private, NodeID: "cloud-o11y-plane", OnBatch: ps.logHandler(log, who, id)})
+			rcv, err := zaplogreceiver.New(zaplogreceiver.Config{
+				Listen:  private,
+				NodeID:  "cloud-o11y-plane",
+				OnBatch: ps.logHandler(log, senderHost, id),
+			})
 			if err != nil {
-				log.Warn("plane ingest failed to start", "wire", wire, "sender", who.String(), "err", err)
+				log.Warn("plane ingest failed to start", "wire", wire, "sender", senderHost.String(), "err", err)
 				return
 			}
 			stop = rcv.Stop
@@ -1057,11 +1140,6 @@ func (ps *planeSink) listen(log luxlog.Logger) {
 		}
 		ps.stops = append(ps.stops, g.Close, stop)
 	}
-	ear("spans", planeSpanListen, senderNetwork, admitNetwork)
-	ear("logs", planeLogListen, senderNetwork, admitNetwork)
-	if run := runtimeDir(); run != "" {
-		host := admitHost(log)
-		ear("spans", filepath.Join(run, planeSpanSocketName), senderHost, host)
-		ear("logs", filepath.Join(run, planeLogSocketName), senderHost, host)
-	}
+	ear("spans", filepath.Join(run, planeSpanSocketName))
+	ear("logs", filepath.Join(run, planeLogSocketName))
 }
