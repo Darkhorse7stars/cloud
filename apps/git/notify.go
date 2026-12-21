@@ -3,6 +3,7 @@ package git
 import (
 	"bytes"
 	"context"
+	"errors"
 	"regexp"
 	"strings"
 	"time"
@@ -64,12 +65,26 @@ func notifyLifecycle(s *cloud.Service[state], ctx context.Context, ev cloud.Life
 	if ev.Kind == cloud.LifecyclePushLanded && ev.Branch == "" {
 		return
 	}
+	// Fast-path: almost all synced repos have zero Slack subscriptions. Skip
+	// enqueueing a durable workflow when no channel is subscribed so git sync
+	// sweeps do not saturate the embedded tasks ZAP transport with no-op RPCs.
+	targets, terr := notifyTargets(s, ctx, ev)
+	if terr == nil && len(targets) == 0 {
+		return
+	}
 	id := notifyID(ev)
 	if id == "" {
 		deliverInline(s, ctx, ev)
 		return
 	}
 	if err := notifyQ.start(ctx, id, ev); err != nil {
+		if errors.Is(err, errQueueBusy) || errors.Is(err, context.DeadlineExceeded) {
+			if s != nil {
+				s.Log.Warn("git notify: durable enqueue skipped under backpressure",
+					"org", ev.Org, "repo", ev.Repo, "kind", ev.Kind, "err", err)
+			}
+			return
+		}
 		deliverInline(s, ctx, ev)
 	}
 }

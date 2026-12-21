@@ -2,8 +2,10 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"hanzo.ai/cloud/sdk"
 	tasksclient "hanzo.ai/tasks/pkg/sdk/client"
@@ -29,7 +31,20 @@ import (
 // installDurableIngest runs (after UseAll). A reactor that sees it does its work inline
 // instead — the same contract ai's durable ingest uses — so no reactor is ever dark;
 // the engine only upgrades it from best-effort-inline to durable-retryable.
-var errEngineNotReady = fmt.Errorf("tasks engine not ready")
+var errEngineNotReady = errors.New("tasks engine not ready")
+
+// errQueueBusy is returned when the queue already has maxEnqueueConcurrency
+// ExecuteWorkflow RPCs in flight so a stalled ZAP transport cannot pile up
+// unbounded goroutines on lifecycle bursts.
+var errQueueBusy = errors.New("tasks enqueue queue saturated")
+
+const (
+	// enqueueTimeout caps each ExecuteWorkflow enqueue RPC so a stalled ZAP
+	// transport cannot wedge lifecycle goroutines forever.
+	enqueueTimeout = 10 * time.Second
+	// maxEnqueueConcurrency bounds concurrent ExecuteWorkflow RPCs per queue.
+	maxEnqueueConcurrency = 16
+)
 
 // queue is one reactor's durable task queue: its name, the workflow it starts, and the
 // activities that workflow executes. Declare one package-level value per reactor; the
@@ -41,6 +56,16 @@ type queue struct {
 
 	mu  sync.Mutex
 	cli tasksclient.Client
+	sem chan struct{}
+}
+
+func (q *queue) slots() chan struct{} {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.sem == nil {
+		q.sem = make(chan struct{}, maxEnqueueConcurrency)
+	}
+	return q.sem
 }
 
 // start begins the queue's workflow for one fact, keyed by id. ExecuteWorkflow is
@@ -51,7 +76,24 @@ func (q *queue) start(ctx context.Context, id string, in any) error {
 	if err != nil {
 		return err
 	}
-	_, err = cli.ExecuteWorkflow(ctx, tasksclient.StartWorkflowOptions{
+	return q.startWith(ctx, cli, id, in)
+}
+
+func (q *queue) startWith(ctx context.Context, cli tasksclient.Client, id string, in any) error {
+	slots := q.slots()
+	select {
+	case slots <- struct{}{}:
+	default:
+		return errQueueBusy
+	}
+	defer func() { <-slots }()
+
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, enqueueTimeout)
+		defer cancel()
+	}
+	_, err := cli.ExecuteWorkflow(ctx, tasksclient.StartWorkflowOptions{
 		ID:        id,
 		TaskQueue: q.name,
 	}, q.wf, in)

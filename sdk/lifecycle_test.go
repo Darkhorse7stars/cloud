@@ -71,3 +71,32 @@ func TestRegisterLifecycleNilIgnored(t *testing.T) {
 		t.Fatalf("a nil subscriber was registered: %d in the registry", n)
 	}
 }
+
+func TestEmitLifecycleAttachesSafetyDeadline(t *testing.T) {
+	ResetLifecycleSubscribers()
+	t.Cleanup(ResetLifecycleSubscribers)
+
+	gotDeadline := make(chan time.Time, 1)
+	RegisterLifecycleSubscriber(func(ctx context.Context, _ LifecycleEvent) {
+		dl, ok := ctx.Deadline()
+		if !ok {
+			gotDeadline <- time.Time{}
+			return
+		}
+		gotDeadline <- dl
+	})
+
+	EmitLifecycle(context.Background(), LifecycleEvent{Kind: LifecyclePushLanded, Org: "acme", Repo: "code"})
+
+	select {
+	case dl := <-gotDeadline:
+		if dl.IsZero() {
+			t.Fatal("EmitLifecycle passed a context with no deadline — stalled subscribers would leak goroutines forever")
+		}
+		if rem := time.Until(dl); rem <= 0 || rem > lifecycleTimeout+time.Second {
+			t.Fatalf("EmitLifecycle deadline remaining = %v; want in (0, %v]", rem, lifecycleTimeout)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("subscriber did not run within 2s")
+	}
+}

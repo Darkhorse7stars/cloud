@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"zap-proto.io/zip"
 
@@ -401,21 +402,40 @@ func RegisterLifecycleSubscriber(fn func(ctx context.Context, ev LifecycleEvent)
 // unmounts repeatedly); production registers once at Mount and never resets.
 func ResetLifecycleSubscribers() { lifecycleSubscribers = nil }
 
+// lifecycleTimeout is the hard upper bound for detached lifecycle subscribers so
+// a stalled downstream reactor can never leak a goroutine indefinitely. It sits
+// above GIT_MIRROR_OUT_TIMEOUT (300s) so legitimate mirror pushes complete.
+const lifecycleTimeout = 6 * time.Minute
+
 // EmitLifecycle fans one event out to every registered subscriber, best-effort and
 // NON-BLOCKING: each subscriber runs in its own goroutine on a cancel-immune
 // context (the fact already happened — a request cancel must not abort the
-// notify/mirror), so a slow reactor (a mirror push) can never delay the git/deploy
-// path or another reactor. A panicking subscriber is contained so one bad reactor
-// can neither crash the shared multi-tenant process nor starve the others; each
+// notify/mirror), bounded by lifecycleTimeout so a stalled reactor can never leak
+// a goroutine forever. A panicking subscriber is contained so one bad reactor can
+// neither crash the shared multi-tenant process nor starve the others; each
 // subscriber logs its own errors.
 func EmitLifecycle(ctx context.Context, ev LifecycleEvent) {
 	subs := lifecycleSubscribers
 	if len(subs) == 0 {
 		return
 	}
-	bg := context.WithoutCancel(ctx)
+	// Snapshot any caller identity off a pooled *zip.Ctx synchronously before
+	// detaching so background subscribers never read a recycled Fiber request
+	// context after the HTTP handler returns.
+	base := context.WithoutCancel(ctx)
+	if c, ok := Request(ctx); ok {
+		if who := zip.CallerOf(base); strings.TrimSpace(who.User) == "" {
+			if u := strings.TrimSpace(c.User()); u != "" {
+				who.User = u
+				base = zip.WithCaller(base, who)
+			}
+		}
+		base = context.WithValue(base, boundKey{}, (*bound)(nil))
+	}
 	for _, fn := range subs {
 		go func(fn func(context.Context, LifecycleEvent)) {
+			bg, cancel := context.WithTimeout(base, lifecycleTimeout)
+			defer cancel()
 			defer func() { _ = recover() }()
 			fn(bg, ev)
 		}(fn)

@@ -271,15 +271,20 @@ func gateFor(key string) chan struct{} {
 
 // transitBytesEnv caps the bytes the transit repositories may hold together.
 // They are a cache — any of them is rebuilt by one full fetch — and uncapped they
-// grew to 45 GB on the node that also holds the databases.
+// grew to 14.6 GiB per pod, pulling ~11 GiB of active Linux page cache into each
+// pod's cgroup workingSetBytes (pinning pods against their 12 GiB memory limit).
 const transitBytesEnv = "CLOUD_SYNC_TRANSIT_BYTES"
 
-// transitBytes is the cap: transitBytesEnv in bytes, 16 GiB unset or unreadable.
+// defaultTransitBytes is 1 GiB: large enough to keep hot repositories warm across
+// delta syncs while bounding both emptyDir disk and cgroup page-cache footprint.
+const defaultTransitBytes int64 = 1 << 30
+
+// transitBytes is the cap: transitBytesEnv in bytes, 1 GiB unset or unreadable.
 func transitBytes() int64 {
 	if n, err := strconv.ParseInt(env.Or(transitBytesEnv, ""), 10, 64); err == nil && n > 0 {
 		return n
 	}
-	return 16 << 30
+	return defaultTransitBytes
 }
 
 // trimTransit removes the least recently used transit repositories under parent

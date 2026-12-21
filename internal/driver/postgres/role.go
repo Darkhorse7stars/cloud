@@ -268,6 +268,14 @@ func (s *server) provisionRoleOnce(ctx context.Context, schema string) error {
 	if err := s.admin.QueryRowContext(ctx, `SELECT current_user, current_database()`).Scan(&runtime, &dbName); err != nil {
 		return err
 	}
+	// Fast read-only check: after a pod restart, almost every schema login and
+	// its grants already exist with the exact derived SCRAM verifier. Skip
+	// advisory locks, ALTER ROLE, and GRANT ALL when all invariants hold so
+	// multi-replica rollouts do not trigger a pg_authid/pg_class DDL storm.
+	if roleAlreadyProvisioned(ctx, admin, schema, role, verifier, runtime, dbName) {
+		r.ready.Store(schema, struct{}{})
+		return nil
+	}
 	tx, err := admin.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -304,8 +312,9 @@ func (s *server) provisionRoleOnce(ctx context.Context, schema string) error {
 		}
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT c.relname, c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
-		AND (c.relkind <> 'S' OR NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype IN ('a', 'i')))`, schema)
+		JOIN pg_roles o ON o.oid = c.relowner
+		WHERE n.nspname = $1 AND o.rolname <> $2 AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
+		AND (c.relkind <> 'S' OR NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype IN ('a', 'i')))`, schema, role)
 	if err != nil {
 		return err
 	}
@@ -342,6 +351,55 @@ func (s *server) provisionRoleOnce(ctx context.Context, schema string) error {
 	}
 	r.ready.Store(schema, struct{}{})
 	return nil
+}
+
+const roleAlreadyProvisionedSQL = `
+SELECT
+	a.rolcanlogin
+	AND NOT (a.rolsuper OR a.rolcreaterole OR a.rolcreatedb OR a.rolreplication OR a.rolbypassrls OR a.rolinherit)
+	AND a.rolpassword = $3
+	AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member = a.oid)
+	AND (
+		('search_path=' || $1) = ANY(COALESCE(r.rolconfig, ARRAY[]::text[]))
+		OR ('search_path=' || quote_ident($1)) = ANY(COALESCE(r.rolconfig, ARRAY[]::text[]))
+	)
+	AND has_database_privilege($2, $4, 'CONNECT')
+	AND has_schema_privilege($2, $1, 'USAGE, CREATE')
+	AND NOT has_schema_privilege('public', $1, 'USAGE')
+	AND NOT has_schema_privilege('public', $1, 'CREATE')
+	AND NOT EXISTS (
+		SELECT 1 FROM pg_class c
+		WHERE c.relnamespace = n.oid
+		  AND c.relowner <> a.oid
+		  AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
+		  AND (c.relkind <> 'S' OR NOT EXISTS (
+		      SELECT 1 FROM pg_depend d
+		      WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype IN ('a', 'i')
+		  ))
+	)
+	AND (
+		SELECT count(*) FROM pg_default_acl da
+		WHERE da.defaclnamespace = n.oid
+		  AND da.defaclobjtype IN ('r', 'S')
+		  AND da.defaclrole IN (a.oid, h.oid)
+	) >= 4
+FROM pg_authid a
+JOIN pg_roles r ON r.oid = a.oid
+JOIN pg_roles h ON h.rolname = $5
+JOIN pg_namespace n ON n.nspname = $1
+WHERE a.rolname = $2`
+
+// roleAlreadyProvisioned reports whether schema's store login, SCRAM verifier,
+// search_path, database CONNECT grant, schema grants, object ownership, and
+// default privileges already match what provisionRoleOnce would apply. Any
+// missing invariant or query error (for example a non-superuser admin without
+// pg_authid SELECT) fails closed by returning false so full DDL runs.
+func roleAlreadyProvisioned(ctx context.Context, admin *sql.DB, schema, role, verifier, runtime, dbName string) bool {
+	var ok bool
+	if err := admin.QueryRowContext(ctx, roleAlreadyProvisionedSQL, schema, role, verifier, dbName, runtime).Scan(&ok); err != nil {
+		return false
+	}
+	return ok
 }
 
 // rolePool is the broker's pool on the store in schema, connected as that store's login.

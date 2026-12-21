@@ -224,7 +224,9 @@ func sweep(s *cloud.Service[state], ctx context.Context) {
 
 func sweepHasWork(s *cloud.Service[state], ctx context.Context) bool {
 	var wg sync.WaitGroup
-	var candidates, reconciled int64
+	var candidates, reconciled, completed int64
+	var trimming atomic.Bool
+	const transitTrimEvery = 16
 	hadErr := false
 	err := s.State.stores.EachOwned(func(ns namespace.Namespace, st *store, openErr error) {
 		if ctx.Err() != nil {
@@ -270,6 +272,12 @@ func sweepHasWork(s *cloud.Service[state], ctx context.Context) bool {
 				defer rcancel()
 				if runOne(rctx, st, sy, Event{Provider: sy.Source.Provider, Org: sy.Org, Manual: true}) {
 					atomic.AddInt64(&reconciled, 1)
+				}
+				if atomic.AddInt64(&completed, 1)%transitTrimEvery == 0 && trimming.CompareAndSwap(false, true) {
+					defer trimming.Store(false)
+					if removed, left := trimTransit(s.DataDir, transitBytes()); removed > 0 {
+						s.Log.Info("sync transit trimmed mid-sweep", "removed", removed, "bytes", left)
+					}
 				}
 			}(sy)
 		}

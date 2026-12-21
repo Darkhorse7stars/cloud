@@ -47,3 +47,14 @@ func TestTransitKeepsTheRecentWithinItsCap(t *testing.T) {
 		t.Fatalf("a second trim under the cap removed %d (left %d)", removed, left)
 	}
 }
+
+func TestTransitBytesDefaultBoundedToOneGiB(t *testing.T) {
+	t.Setenv(transitBytesEnv, "")
+	if got := transitBytes(); got != 1<<30 {
+		t.Fatalf("default transitBytes() = %d; want %d (1 GiB)", got, int64(1<<30))
+	}
+	t.Setenv(transitBytesEnv, "268435456")
+	if got := transitBytes(); got != 268435456 {
+		t.Fatalf("override transitBytes() = %d; want 268435456", got)
+	}
+}
