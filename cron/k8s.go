@@ -34,12 +34,14 @@ const (
 	// created Job back to its entry (Forbid-concurrency lookup).
 	enabledLabel = "cron.hanzo.ai/enabled"
 	nameLabel    = "cron.hanzo.ai/name"
-	// jobTTL self-reaps finished Jobs (the CronJobs' history limits equivalent;
-	// the durable workflow run IS the history now). It outlasts every attempt a
-	// firing can make, so a retry always finds the Job its firing made — reaped
-	// sooner, a retry would make it again — and a manifest that names a shorter
-	// one is raised to it.
-	jobTTL = int32((jobAttempts*jobTimeout + 10*time.Minute) / time.Second)
+	// jobTTL is how long a finished Job and its pods stay when the manifest names no
+	// ttlSecondsAfterFinished. A manifest that names one keeps it (raised only to
+	// jobTTLFloor), so the pods a schedule leaves behind are the manifest's to bound.
+	jobTTL = int32(time.Hour / time.Second)
+	// jobTTLFloor is the least a finished Job stays. A run reads its Job's end on
+	// its next look (pace.watch), and an attempt that dies is retried within
+	// jobBeatTimeout plus one backoff, so a retry finds the Job its firing made.
+	jobTTLFloor = int32((10 * time.Minute) / time.Second)
 )
 
 // kubeNamespace is the k8s namespace holding cron ConfigMaps and receiving
@@ -295,9 +297,20 @@ func (k *clusterKube) createJob(ctx context.Context, name, jobName string, manif
 		job.Labels = map[string]string{}
 	}
 	job.Labels[nameLabel] = name
-	if job.Spec.TTLSecondsAfterFinished == nil || *job.Spec.TTLSecondsAfterFinished < jobTTL {
-		ttl := jobTTL
-		job.Spec.TTLSecondsAfterFinished = &ttl
+	ttl := jobTTL
+	if job.Spec.TTLSecondsAfterFinished != nil {
+		ttl = max(*job.Spec.TTLSecondsAfterFinished, jobTTLFloor)
+	}
+	job.Spec.TTLSecondsAfterFinished = &ttl
+	// A container that fails leaves its last lines in its own status, where the
+	// failure reader and anyone who can list pods find them even when the kubelet
+	// will not serve logs for a pod that has ended.
+	for _, cs := range [][]corev1.Container{job.Spec.Template.Spec.InitContainers, job.Spec.Template.Spec.Containers} {
+		for i := range cs {
+			if cs[i].TerminationMessagePolicy == "" {
+				cs[i].TerminationMessagePolicy = corev1.TerminationMessageFallbackToLogsOnError
+			}
+		}
 	}
 	if _, err := k.cs.BatchV1().Jobs(k.ns).Create(ctx, &job, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 		return err

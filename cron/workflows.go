@@ -77,6 +77,7 @@ func PokeWorkflow(ctx workflow.Context, in EntryInput) (PokeResult, error) {
 func JobWorkflow(ctx workflow.Context, in EntryInput) (JobResult, error) {
 	actCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
 		StartToCloseTimeout: jobTimeout,
+		HeartbeatTimeout:    jobBeatTimeout,
 		RetryPolicy: &temporal.RetryPolicy{
 			InitialInterval: activityPace().retry, BackoffCoefficient: 2.0,
 			MaximumInterval: time.Minute, MaximumAttempts: jobAttempts,
@@ -297,6 +298,7 @@ func runJob(ctx context.Context, in EntryInput) (JobResult, error) {
 		case <-ctx.Done():
 			return JobResult{Job: jobName}, ctx.Err()
 		case <-t.C:
+			activity.RecordHeartbeat(ctx)
 			done, succeeded, err := k.jobDone(ctx, jobName)
 			if apierrors.IsNotFound(err) {
 				// This firing made it and it is gone: it ran, and something removed it
@@ -321,10 +323,13 @@ func runJob(ctx context.Context, in EntryInput) (JobResult, error) {
 	}
 }
 
-// The Job activity's bounds, which the Job's own lifetime must outlast (jobTTL).
+// The Job activity's bounds. jobBeatTimeout is how long an attempt may go without
+// looking at its Job before the engine takes it for dead and retries it: the retry
+// then comes while the Job it made still exists (jobTTLFloor).
 const (
-	jobTimeout  = 2 * time.Hour
-	jobAttempts = 4
+	jobTimeout     = 2 * time.Hour
+	jobAttempts    = 4
+	jobBeatTimeout = 2 * time.Minute
 )
 
 // firing names the run this activity belongs to. A schedule's own fire carries the
