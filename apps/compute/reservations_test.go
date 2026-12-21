@@ -38,16 +38,21 @@ func mountReservationApp(t *testing.T, clock func() time.Time) *zip.App {
 	app := zip.New(zip.Config{Logger: luxlog.New("test")})
 	app.Use(cloud.Bridge())
 	b := cloud.NewBase(cloud.Deps{}, "visor")
+	stores := cloud.NewOrgStore[*computeStore](b, "compute", openComputeStore)
 	s := &cloud.Service[state]{
 		Base: b,
 		State: state{
-			cl:           newClient(),
+			backend:      newComputeBackend(stores, nil),
+			store:        stores,
 			bill:         cloud.NewMeter(cloud.Deps{}, "compute"),
 			reservations: cloud.NewOrgStore[*reservationStore](b, "compute", openReservationStore),
 			clock:        clock,
 		},
 	}
-	t.Cleanup(func() { _ = s.State.reservations.CloseAll() })
+	t.Cleanup(func() {
+		_ = s.State.store.CloseAll()
+		_ = s.State.reservations.CloseAll()
+	})
 	o := ops{s}
 	g := app.Group("/v1/compute")
 	g.Get("/fleet/reservations", o.listFleetReservations, zip.WithOperationID("listFleetReservations"), zip.WithTags("fleet"))

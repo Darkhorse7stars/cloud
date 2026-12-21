@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -25,7 +24,8 @@ import (
 // "compute"-provider meter (the commerce attribution + spend-cap scope key), which
 // is deliberately distinct from the subsystem's own Base.Bill, so it is NOT lifted.
 type state struct {
-	cl *computeClient
+	backend computeBackend
+	store   *cloud.OrgStore[*computeStore]
 	// fleet is the shared per-org BYO-cluster registry (KMS-sealed kubeconfigs);
 	// bill meters the nominal management fee. BYO clusters are MERGED into the
 	// managed clusters on /v1/compute/clusters — one fleet surface, two sources.
@@ -86,10 +86,12 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		return errors.New("compute: nil app")
 	}
 	b := cloud.NewBase(deps, "visor")
+	stores := cloud.NewOrgStore[*computeStore](b, "compute", openComputeStore)
 	s := &cloud.Service[state]{
 		Base: b,
 		State: state{
-			cl:           newClient(),
+			backend:      newComputeBackend(stores, nil),
+			store:        stores,
 			fleet:        fleet.New(deps.KMS, luxlog.Default().New("subsystem", "fleet")),
 			bill:         cloud.NewMeter(deps, "compute"),
 			reservations: cloud.NewOrgStore[*reservationStore](b, "compute", openReservationStore),
@@ -213,6 +215,15 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	g.Get("/regions", o.regions)
 	g.Get("/sizes", o.sizes)
 
+	// Native BYOC cloud provider registry (persisted in Cloud's per-org Postgres
+	// store; credentials are referenced via KMS paths only).
+	g.Get("/providers", o.listProviders,
+		zip.WithOperationID("listComputeProviders"), zip.WithTags("compute"))
+	g.Post("/providers", o.upsertProvider,
+		zip.WithOperationID("upsertComputeProvider"), zip.WithTags("compute"))
+	g.Delete("/providers/:name", o.deleteProvider,
+		zip.WithOperationID("deleteComputeProvider"), zip.WithTags("compute"))
+
 	// A machine's AGENT — thin proxy over vm's binding surface (mark a machine as
 	// running the @hanzo/bot runtime for a cloud Agent).
 	//
@@ -256,8 +267,8 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// and turn a passthrough into a second answer.
 	g.Raw(http.MethodPost, "/machines/:id/:action", cloud.Handle(s, botAction))
 
-	s.Log.Info("visor compute surface mounted", "target", s.State.cl.target,
-		"serviceAuth", serviceClientID() != "", "brand", cloud.Brand())
+	s.Log.Info("compute surface mounted", "mode", s.State.backend.Mode(),
+		"target", s.State.backend.Target(), "serviceAuth", serviceClientID() != "", "brand", cloud.Brand())
 	return nil
 }
 
@@ -304,31 +315,18 @@ func managedMachines(s *cloud.Service[state], c *zip.Ctx, org string) []visorMac
 	// Asking twice and merging was how a caller who asked once got a partial
 	// answer without being told.
 	var registry, live, nodes []visorMachine
-	if err := s.State.cl.call(c, http.MethodGet, "/v1/machines", q("owner", org), nil, &registry); err != nil {
-		// A Visor blip must not hide the org's OTHER machine source (its BYO fold).
-		s.Log.Warn("visor machines failed; visor machines omitted", "org", org, "err", err)
+	var err error
+	if registry, err = s.State.backend.ListMachines(c.Context(), c, org); err != nil {
+		// A backend blip must not hide the org's OTHER machine source (its BYO fold).
+		s.Log.Warn("compute machines failed; managed machines omitted", "org", org, "err", err)
 		registry = nil
 	}
-	// THIRD source: DOKS worker NODES (GET /v1/k8s/nodes → visor unions the
-	// house-account hanzo-org-tagged clusters + BYOC Provider.ClusterID clusters).
-	// A cluster's node is a real droplet, so the world fleet should show the NODES,
-	// not just standalone droplets. A DOKS node whose droplet is ALSO in the live
-	// list dedupes by droplet id below (Machine.Id == DropletID), so it never lists
-	// twice. Independently resilient like the other two.
-	//
-	// This one is a TYPED op upstream, so it answers its Out directly rather than
-	// the envelope the two above still use — cl.op, not cl.call. A nil list is not
-	// an empty answer here: the op always writes the key, so nil means the Visor on
-	// the other end does not serve it, and this fold is degraded rather than
-	// complete. It is LOGGED for the same reason the other two are — a silently
-	// smaller fleet is the failure this whole source exists to prevent.
-	var res visorNodes
-	if err := s.State.cl.op(c, http.MethodGet, "/v1/k8s/nodes", q("owner", org), nil, &res); err != nil {
-		s.Log.Warn("visor k8s nodes failed; DOKS nodes omitted", "org", org, "err", err)
-	} else if res.Nodes == nil {
-		s.Log.Warn("visor k8s nodes answered without a nodes list; DOKS nodes omitted", "org", org)
+	if list, ok, err := s.State.backend.ListK8sNodes(c.Context(), c, org); err != nil {
+		s.Log.Warn("compute k8s nodes failed; DOKS nodes omitted", "org", org, "err", err)
+	} else if !ok {
+		s.Log.Warn("compute k8s nodes answered without a nodes list; DOKS nodes omitted", "org", org)
 	} else {
-		nodes = res.Nodes
+		nodes = list
 	}
 
 	out := make([]visorMachine, 0, len(registry)+len(live)+len(nodes))
@@ -426,10 +424,9 @@ func (o ops) listMachines(ctx context.Context, in *machineQuery) (*machineList, 
 	// it is asked for only when the caller selected the kind that has bindings.
 	byMachine := map[string]*agentBinding{}
 	if kind == "bot" {
-		var bindings bindingList
-		if err := o.State.cl.op(c, http.MethodGet, "/v1/machines/agents", q("owner", org), nil, &bindings); err == nil {
-			for i := range bindings.AgentBindings {
-				byMachine[bindings.AgentBindings[i].Name] = &bindings.AgentBindings[i]
+		if bindings, err := o.State.backend.ListAgents(ctx, c, org); err == nil {
+			for i := range bindings {
+				byMachine[bindings[i].Name] = &bindings[i]
 			}
 		}
 	}
@@ -467,20 +464,17 @@ func (o ops) getMachine(ctx context.Context, in *machineRef) (*machineView, erro
 	if name == "" {
 		return nil, zip.ErrBadRequest("machine id required")
 	}
-	var m visorMachine
-	// Visor keys a machine by owner/name; the REST :id is the org-scoped name.
-	if err := o.State.cl.call(c, http.MethodGet, machine(org, name), "", nil, &m); err != nil {
+	m, ok, err := o.State.backend.GetMachine(ctx, c, org, name)
+	if err != nil {
 		return nil, err
 	}
-	if m.Name == "" && m.Id == "" {
+	if !ok || (m.Name == "" && m.Id == "") {
 		return nil, zip.ErrNotFound("machine not found")
 	}
 	// Attach the agent binding, best-effort. A machine that runs a bot reads whole
 	// from this one address instead of from a second noun; a machine with nothing
 	// bound leaves both fields absent, which IS the "not bound" signal.
-	var binding agentBinding
-	_ = o.State.cl.op(c, http.MethodGet, machine(org, name)+"/agent", "", nil, &binding)
-	if binding.identifies() {
+	if binding, bok, _ := o.State.backend.GetAgent(ctx, c, org, name); bok && binding.identifies() {
 		v := toBotView(m, &binding)
 		return &v, nil
 	}
@@ -496,14 +490,30 @@ func (o ops) getMachine(ctx context.Context, in *machineRef) (*machineView, erro
 // upstream. It is still org-gated, because a catalog is a map of what this
 // deployment can spend money in and an anonymous caller has no business reading it.
 func (o ops) regions(ctx context.Context, _ *cloud.Unit) (*catalogList, error) {
-	return o.catalog(ctx, "/v1/regions")
+	c, _, err := scope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	data, err := o.State.backend.ListRegions(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	return &data, nil
 }
 
 // Sizes lists the machine sizes available to launch, with their specifications.
 //
 // Global and org-gated, exactly as the region catalog is, and for the same reasons.
 func (o ops) sizes(ctx context.Context, _ *cloud.Unit) (*catalogList, error) {
-	return o.catalog(ctx, "/v1/sizes")
+	c, _, err := scope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	data, err := o.State.backend.ListSizes(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	return &data, nil
 }
 
 // catalogList is a global Visor catalog, carried VERBATIM.
@@ -530,19 +540,6 @@ func (l catalogList) MarshalJSON() ([]byte, error) {
 func (l *catalogList) UnmarshalJSON(raw []byte) error {
 	*l = append((*l)[:0], raw...)
 	return nil
-}
-
-// catalog proxies one global (non-org-scoped) Visor catalog list.
-func (o ops) catalog(ctx context.Context, upstream string) (*catalogList, error) {
-	c, _, err := scope(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var data catalogList
-	if err := o.State.cl.call(c, http.MethodGet, upstream, "", nil, &data); err != nil {
-		return nil, err
-	}
-	return &data, nil
 }
 
 type launchReq struct {
@@ -654,28 +651,15 @@ func launchMachine(s *cloud.Service[state], c *zip.Ctx) error {
 	if cmp.Or(body.Size, body.InstanceType) == "" {
 		return zip.ErrBadRequest("size is required")
 	}
-	var data json.RawMessage
-	if err := s.State.cl.call(c, http.MethodPost, "/v1/machines", q("owner", org), body, &data); err != nil {
+	out, err := s.State.backend.LaunchMachine(c.Context(), c, org, body)
+	if err != nil {
 		return err
 	}
-	// dryRun: pass Visor's quote through unchanged (it is the authoritative price).
+	// dryRun: pass price quote through unchanged.
 	if body.DryRun {
-		var quote any
-		if len(data) > 0 {
-			_ = json.Unmarshal(data, &quote)
-		}
-		return c.JSON(http.StatusOK, quote)
+		return c.JSON(http.StatusOK, out.Quote)
 	}
-	// Real launch: Visor returns {machine, quote[, meteringError]} — extract the
-	// machine and emit the clean view (fall back to data-as-machine if unwrapped).
-	var wrap struct {
-		Machine visorMachine `json:"machine"`
-	}
-	_ = json.Unmarshal(data, &wrap)
-	if wrap.Machine.Name == "" && wrap.Machine.Id == "" {
-		_ = json.Unmarshal(data, &wrap.Machine)
-	}
-	return c.JSON(http.StatusCreated, toMachineView(wrap.Machine))
+	return c.JSON(http.StatusCreated, toMachineView(out.Machine))
 }
 
 // Every delete here answers 204 and returns *cloud.Unit to say so: zip writes 204
@@ -715,10 +699,9 @@ func (o ops) deleteMachine(ctx context.Context, in *machineRef) (*cloud.Unit, er
 	}
 	// Unbind first, best-effort: a machine running a bot has an agent bound to it,
 	// and terminating the machine without detaching the runtime leaves the binding
-	// pointing at something that is gone. A machine with no binding 404s here and
-	// deletes exactly as before.
-	_ = o.State.cl.op(c, http.MethodDelete, machine(org, name)+"/agent", "", nil, nil)
-	if err := o.State.cl.call(c, http.MethodDelete, machine(org, name), "", nil, nil); err != nil {
+	// pointing at something that is gone.
+	_ = o.State.backend.UnbindAgent(ctx, c, org, name)
+	if err := o.State.backend.DeleteMachine(ctx, c, org, name); err != nil {
 		return nil, err
 	}
 	return nil, nil
@@ -808,15 +791,11 @@ func (o ops) listClusters(ctx context.Context, _ *cloud.Unit) (*clusterList, err
 	if err != nil {
 		return nil, err
 	}
-	var pools []visorNodePool
+	pools, err := o.State.backend.ListNodePools(ctx, c, org)
 	var down []sourceFailure
-	if err := o.State.cl.call(c, http.MethodGet, "/v1/pools", q("owner", org), nil, &pools); err != nil {
+	if err != nil {
 		down = visorDown(err)
-		// Visor unreachable — same graceful fold as listMachines/listGpus: a down
-		// optional provider must NOT 502 the Clusters/GPUs page (it surfaced as a
-		// console error on every load where Visor isn't deployed). Log and fall
-		// through with no managed pools; the org's BYO clusters below still list.
-		o.Log.Warn("visor pools failed; returning BYO-only cluster list", "org", org, "err", err)
+		o.Log.Warn("compute pools failed; returning BYO-only cluster list", "org", org, "err", err)
 		pools = nil
 	}
 	// ONE fleet surface: managed clusters (Visor node pools) + the org's BYO ones,
@@ -862,20 +841,11 @@ func (o ops) createPool(ctx context.Context, in *poolCreate) (*nodePoolView, err
 	if err != nil {
 		return nil, err
 	}
-	clusterID := strings.TrimSpace(in.ClusterID)
-	provider := strings.TrimSpace(in.Provider)
-	if provider == "" {
+	if strings.TrimSpace(in.Provider) == "" {
 		return nil, zip.ErrBadRequest("provider is required")
 	}
-	// Forward only the CreateNodePoolSpec fields; provider/clusterId/owner ride in
-	// the query exactly as Visor's pool collection expects.
-	spec := map[string]any{
-		"name": strings.TrimSpace(in.Name), "size": strings.TrimSpace(in.Size), "count": in.Count,
-		"minNodes": in.MinNodes, "maxNodes": in.MaxNodes, "autoScale": in.AutoScale,
-	}
-	var created visorNodePool
-	if err := o.State.cl.call(c, http.MethodPost, "/v1/pools",
-		q("owner", org, "provider", provider, "clusterId", clusterID), spec, &created); err != nil {
+	created, err := o.State.backend.CreateNodePool(ctx, c, org, in)
+	if err != nil {
 		return nil, err
 	}
 	cloud.Created(ctx)
@@ -914,11 +884,8 @@ func (o ops) scalePool(ctx context.Context, in *poolScale) (*nodePoolView, error
 	if in.Count < 0 {
 		return nil, zip.ErrBadRequest("count must be non-negative")
 	}
-	var scaled visorNodePool
-	// The pool is in the address; Visor reads the provider, the cluster and the
-	// upstream id from its own row, so there is nothing left to repeat.
-	if err := o.State.cl.call(c, http.MethodPut, pool(org, poolID)+"/size",
-		q("count", strconv.Itoa(in.Count)), nil, &scaled); err != nil {
+	scaled, err := o.State.backend.ScaleNodePool(ctx, c, org, in)
+	if err != nil {
 		return nil, err
 	}
 	v := toNodePoolView(scaled)
@@ -946,7 +913,7 @@ func (o ops) deletePool(ctx context.Context, in *poolRef) (*cloud.Unit, error) {
 	if poolID == "" {
 		return nil, zip.ErrBadRequest("poolId required")
 	}
-	if err := o.State.cl.call(c, http.MethodDelete, pool(org, poolID), "", nil, nil); err != nil {
+	if err := o.State.backend.DeleteNodePool(ctx, c, org, in); err != nil {
 		return nil, err
 	}
 	return nil, nil

@@ -13,6 +13,7 @@ require (
 	github.com/bradleyfalzon/ghinstallation/v2 v2.18.0
 	github.com/cloudflare/circl v1.6.3
 	github.com/coder/websocket v1.8.15
+	github.com/digitalocean/godo v1.197.0
 	github.com/digitorus/pdf v0.1.2
 	github.com/digitorus/pdfsign v0.0.0-20260407063256-85ede6424a74
 	github.com/dop251/goja v0.0.0-20260906210903-70ad66ec7ce4
@@ -23,8 +24,6 @@ require (
 	github.com/go-git/go-git/v5 v5.19.1
 	github.com/go-jose/go-jose/v4 v4.1.4
 	github.com/go-logr/logr v1.4.3
-	github.com/go-openapi/runtime v0.29.2
-	github.com/go-openapi/strfmt v0.26.1
 	github.com/golang-jwt/jwt/v4 v4.5.2
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/google/go-containerregistry v0.21.7
@@ -43,7 +42,6 @@ require (
 	github.com/hanzoai/trust v0.2.5
 	github.com/hanzokv/go/v9 v9.22.0
 	github.com/hanzos3/go v1.0.3
-	github.com/hanzozt/edge-api v0.27.7
 	github.com/hanzozt/sdk-golang v1.6.1
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/kevinburke/rest v0.0.0-20240617045629-3ed0ad3487f0
@@ -263,7 +261,6 @@ require (
 	github.com/dgraph-io/ristretto/v2 v2.4.0 // indirect
 	github.com/dgrijalva/jwt-go v3.2.0+incompatible // indirect
 	github.com/dgryski/go-rendezvous v0.0.0-20200823014737-9f7001d12a5f // indirect
-	github.com/digitalocean/godo v1.197.0 // indirect
 	github.com/digitorus/pkcs7 v0.0.0-20230818184609-3a137a874352 // indirect
 	github.com/digitorus/timestamp v0.0.0-20231217203849-220c5c2851b7 // indirect
 	github.com/disintegration/imaging v1.6.2 // indirect
@@ -317,7 +314,9 @@ require (
 	github.com/go-openapi/jsonpointer v0.22.5 // indirect
 	github.com/go-openapi/jsonreference v0.21.5 // indirect
 	github.com/go-openapi/loads v0.23.2 // indirect
+	github.com/go-openapi/runtime v0.29.2 // indirect
 	github.com/go-openapi/spec v0.22.3 // indirect
+	github.com/go-openapi/strfmt v0.26.1 // indirect
 	github.com/go-openapi/swag v0.25.5 // indirect
 	github.com/go-openapi/swag/cmdutils v0.25.5 // indirect
 	github.com/go-openapi/swag/conv v0.25.5 // indirect
@@ -403,16 +402,19 @@ require (
 	github.com/hanzos3/highwayhash v1.0.5 // indirect
 	github.com/hanzos3/md5-simd v1.1.3 // indirect
 	github.com/hanzozt/channel/v4 v4.3.10 // indirect
+	github.com/hanzozt/edge-api v0.27.7 // indirect
 	github.com/hanzozt/foundation/v2 v2.0.92 // indirect
 	github.com/hanzozt/identity v1.0.129 // indirect
 	github.com/hanzozt/metrics v1.4.6 // indirect
 	github.com/hanzozt/secretstream v0.1.51 // indirect
 	github.com/hanzozt/transport/v2 v2.0.216 // indirect
 	github.com/hashicorp/errwrap v1.1.0 // indirect
+	github.com/hashicorp/go-cleanhttp v0.5.2 // indirect
 	github.com/hashicorp/go-immutable-radix v1.3.1 // indirect
 	github.com/hashicorp/go-metrics v0.5.4 // indirect
 	github.com/hashicorp/go-msgpack/v2 v2.1.5 // indirect
 	github.com/hashicorp/go-multierror v1.1.1 // indirect
+	github.com/hashicorp/go-retryablehttp v0.7.8 // indirect
 	github.com/hashicorp/go-sockaddr v1.0.7 // indirect
 	github.com/hashicorp/go-uuid v1.0.3 // indirect
 	github.com/hashicorp/go-version v1.9.0 // indirect

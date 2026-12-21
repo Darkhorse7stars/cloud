@@ -191,16 +191,13 @@ func launchBotWith(s *cloud.Service[state], c *zip.Ctx, org string, body botLaun
 	// creates no agent (spends nothing), so it short-circuits before the agent
 	// half. Pass vm's quote through unchanged (the authoritative price).
 	if body.DryRun {
-		launch := map[string]any{"name": name, "size": size, "region": body.Region, "kind": "bot", "dryRun": true}
-		var data json.RawMessage
-		if err := s.State.cl.call(c, http.MethodPost, "/v1/machines", q("owner", org), launch, &data); err != nil {
+		out, err := s.State.backend.LaunchMachine(c.Context(), c, org, launchReq{
+			Name: name, Size: size, Region: body.Region, Kind: "bot", DryRun: true,
+		})
+		if err != nil {
 			return err
 		}
-		var quote any
-		if len(data) > 0 {
-			_ = json.Unmarshal(data, &quote)
-		}
-		return c.JSON(http.StatusOK, quote)
+		return c.JSON(http.StatusOK, out.Quote)
 	}
 
 	if name == "" {
@@ -223,37 +220,22 @@ func launchBotWith(s *cloud.Service[state], c *zip.Ctx, org string, body botLaun
 		return err
 	}
 
-	// The machine half: launch a kind=bot machine. vm stamps hanzo-kind:bot and
-	// bootstraps the @hanzo/bot runtime cloud-init for a bot spec (specIsBot).
-	launch := map[string]any{"name": name, "size": size, "region": body.Region, "kind": "bot", "dryRun": false}
-	var data json.RawMessage
-	if err := s.State.cl.call(c, http.MethodPost, "/v1/machines", q("owner", org), launch, &data); err != nil {
+	out, err := s.State.backend.LaunchMachine(c.Context(), c, org, launchReq{
+		Name: name, Size: size, Region: body.Region, Kind: "bot", DryRun: false,
+	})
+	if err != nil {
 		return err
 	}
-
-	// vm returns {machine, quote[, meteringError]} — extract the launched machine.
-	var wrap struct {
-		Machine visorMachine `json:"machine"`
-	}
-	_ = json.Unmarshal(data, &wrap)
-	if wrap.Machine.Name == "" && wrap.Machine.Id == "" {
-		_ = json.Unmarshal(data, &wrap.Machine)
-	}
-	machineID := cmp.Or(strings.TrimSpace(wrap.Machine.Id), strings.TrimSpace(wrap.Machine.Name))
+	machineID := cmp.Or(strings.TrimSpace(out.Machine.Id), strings.TrimSpace(out.Machine.Name))
 	if machineID == "" {
-		return zip.Errorf(http.StatusBadGateway, "bot launch: vm returned no machine")
+		return zip.Errorf(http.StatusBadGateway, "bot launch: compute backend returned no machine")
 	}
 
-	// Bind the (now-existing) cloud Agent to the freshly-launched machine. org is
-	// the validated tenant (never a client field); agent defaults to the bot name.
-	var binding agentBinding
-	if err := s.State.cl.op(c, http.MethodPut, machine(org, machineID)+"/agent",
-		"",
-		map[string]any{"agentName": agent, "botVersion": body.BotVersion},
-		&binding); err != nil {
+	binding, err := s.State.backend.BindAgent(c.Context(), c, org, machineID, agent, body.BotVersion)
+	if err != nil {
 		return err
 	}
-	return c.JSON(http.StatusCreated, toBotView(wrap.Machine, &binding))
+	return c.JSON(http.StatusCreated, toBotView(out.Machine, &binding))
 }
 
 // ensureAgent create-if-absent brings the bot's bound cloud Agent into being so a
@@ -329,7 +311,7 @@ func botAction(s *cloud.Service[state], c *zip.Ctx) error {
 // (re-bind to resume, or DELETE /v1/compute/bots/:id to tear it down).
 // Idempotent: a bot with no binding still reports stopped.
 func stopBot(s *cloud.Service[state], c *zip.Ctx, org, id string) error {
-	if err := s.State.cl.op(c, http.MethodDelete, machine(org, id)+"/agent", "", nil, nil); err != nil {
+	if err := s.State.backend.UnbindAgent(c.Context(), c, org, id); err != nil {
 		return err
 	}
 	return c.JSON(http.StatusOK, map[string]any{"id": id, "status": "stopped"})
@@ -341,11 +323,8 @@ func stopBot(s *cloud.Service[state], c *zip.Ctx, org, id string) error {
 // billed and traced exactly like any other. The caller's identity is forwarded so
 // the run is scoped + gated as the same principal (never a fabricated identity).
 func messageBot(s *cloud.Service[state], c *zip.Ctx, org, id string) error {
-	var binding agentBinding
-	// A machine with no binding is a 404 from vm, and it is not a fault here: the
-	// honest answer is the 400 below, which says what the caller can do about it.
-	// Anything else is a real upstream failure and is surfaced.
-	if err := s.State.cl.op(c, http.MethodGet, machine(org, id)+"/agent", "", nil, &binding); err != nil && !notFound(err) {
+	binding, _, err := s.State.backend.GetAgent(c.Context(), c, org, id)
+	if err != nil {
 		return err
 	}
 	agent := strings.TrimSpace(binding.AgentName)
@@ -447,15 +426,8 @@ func (o ops) bindAgent(ctx context.Context, in *bindAgentReq) (*agentBinding, er
 	if strings.TrimSpace(in.AgentName) == "" {
 		return nil, zip.ErrBadRequest("agentName is required")
 	}
-	// org is the validated tenant (never a client field), and it is passed ONCE —
-	// as ?owner. vm derives the binding's owning org from that same resolved
-	// principal, so a body field repeating it would be a second place to say one
-	// thing and a field a caller could disagree with.
-	var binding agentBinding
-	if err := o.State.cl.op(c, http.MethodPut, machine(org, id)+"/agent",
-		"",
-		map[string]any{"agentName": in.AgentName, "botVersion": in.BotVersion},
-		&binding); err != nil {
+	binding, err := o.State.backend.BindAgent(ctx, c, org, id, in.AgentName, in.BotVersion)
+	if err != nil {
 		return nil, err
 	}
 	return &binding, nil
@@ -474,15 +446,12 @@ func (o ops) getAgent(ctx context.Context, in *machineRef) (*agentBinding, error
 	if id == "" {
 		return nil, zip.ErrBadRequest("machine id required")
 	}
-	var binding agentBinding
-	if err := o.State.cl.op(c, http.MethodGet, machine(org, id)+"/agent", "", nil, &binding); err != nil {
-		// vm answers 404 for a machine that runs no bot. That is this route's own
-		// answer too, said in this route's words rather than passed through with
-		// vm's prose attached.
-		if notFound(err) {
-			return nil, zip.ErrNotFound("no agent binding for machine")
-		}
+	binding, ok, err := o.State.backend.GetAgent(ctx, c, org, id)
+	if err != nil {
 		return nil, err
+	}
+	if !ok {
+		return nil, zip.ErrNotFound("no agent binding for machine")
 	}
 	return &binding, nil
 }
@@ -499,7 +468,7 @@ func (o ops) unbindAgent(ctx context.Context, in *machineRef) (*cloud.Unit, erro
 	if id == "" {
 		return nil, zip.ErrBadRequest("machine id required")
 	}
-	if err := o.State.cl.op(c, http.MethodDelete, machine(org, id)+"/agent", "", nil, nil); err != nil {
+	if err := o.State.backend.UnbindAgent(ctx, c, org, id); err != nil {
 		return nil, err
 	}
 	return nil, nil
@@ -525,14 +494,14 @@ func (o ops) listAgents(ctx context.Context, _ *cloud.Unit) (*bindingList, error
 	if err != nil {
 		return nil, err
 	}
-	var out bindingList
-	if err := o.State.cl.op(c, http.MethodGet, "/v1/machines/agents", q("owner", org), nil, &out); err != nil {
+	bindings, err := o.State.backend.ListAgents(ctx, c, org)
+	if err != nil {
 		return nil, err
 	}
-	if out.AgentBindings == nil {
-		out.AgentBindings = []agentBinding{}
+	if bindings == nil {
+		bindings = []agentBinding{}
 	}
-	return &out, nil
+	return &bindingList{AgentBindings: bindings}, nil
 }
 
 // ---- agent path (self) ----

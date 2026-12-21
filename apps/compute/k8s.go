@@ -122,10 +122,10 @@ func (o ops) listK8sClusters(ctx context.Context, _ *cloud.Unit) (*clusterList, 
 	if err != nil {
 		return nil, err
 	}
-	var clusters []visorKubernetesCluster
+	clusters, err := o.State.backend.ListK8sClusters(ctx, c, org)
 	var down []sourceFailure
-	if err := o.State.cl.call(c, http.MethodGet, "/v1/k8s/clusters", q("owner", org), nil, &clusters); err != nil {
-		o.Log.Warn("visor k8s clusters failed; returning BYO-only cluster list", "org", org, "err", err)
+	if err != nil {
+		o.Log.Warn("compute k8s clusters failed; returning BYO-only cluster list", "org", org, "err", err)
 		clusters, down = nil, visorDown(err)
 	}
 	out := make([]clusterView, 0, len(clusters))
@@ -150,11 +150,11 @@ func (o ops) getK8sCluster(ctx context.Context, in *k8sClusterRef) (*clusterDeta
 	if id == "" {
 		return nil, zip.ErrBadRequest("cluster id required")
 	}
-	var d visorKubernetesClusterDetail
-	if err := o.State.cl.call(c, http.MethodGet, "/v1/k8s/clusters/"+id, q("owner", org), nil, &d); err != nil {
+	d, ok, err := o.State.backend.GetK8sCluster(ctx, c, org, id)
+	if err != nil {
 		return nil, err
 	}
-	if d.ID == "" && d.Name == "" {
+	if !ok || (d.ID == "" && d.Name == "") {
 		return nil, zip.ErrNotFound("cluster not found")
 	}
 	view := clusterDetailView{clusterView: k8sClusterView(d.visorKubernetesCluster)}
@@ -230,8 +230,8 @@ func (o ops) createK8sCluster(ctx context.Context, in *createClusterReq) (*clust
 	if body.NodePool.Count < 1 {
 		return nil, zip.ErrBadRequest("'nodePool.count' must be at least 1")
 	}
-	var kc visorKubernetesCluster
-	if err := o.State.cl.call(c, http.MethodPost, "/v1/k8s/clusters", q("owner", org), body, &kc); err != nil {
+	kc, err := o.State.backend.CreateK8sCluster(ctx, c, org, body)
+	if err != nil {
 		return nil, err
 	}
 	cloud.Created(ctx)
@@ -254,7 +254,7 @@ func (o ops) deleteK8sCluster(ctx context.Context, in *k8sClusterRef) (*cloud.Un
 	if id == "" {
 		return nil, zip.ErrBadRequest("cluster id required")
 	}
-	if err := o.State.cl.call(c, http.MethodDelete, "/v1/k8s/clusters/"+id, q("owner", org), nil, nil); err != nil {
+	if err := o.State.backend.DeleteK8sCluster(ctx, c, org, id); err != nil {
 		return nil, err
 	}
 	return nil, nil
@@ -277,18 +277,18 @@ func (o ops) listK8sNodes(ctx context.Context, _ *cloud.Unit) (*nodeList, error)
 	if err != nil {
 		return nil, err
 	}
-	var res visorNodes
-	if err := o.State.cl.op(c, http.MethodGet, "/v1/k8s/nodes", q("owner", org), nil, &res); err != nil {
+	nodes, ok, err := o.State.backend.ListK8sNodes(ctx, c, org)
+	if err != nil {
 		return nil, err
 	}
 	// The op ALWAYS writes the key, so a missing one is not an empty fleet — it is
-	// a Visor that does not serve this op, and answering `{"nodes":[]}` to that
+	// a backend that does not serve this op, and answering `{"nodes":[]}` to that
 	// would report an operator's clusters as having no workers. Say so instead.
-	if res.Nodes == nil {
+	if !ok {
 		return nil, zip.Errorf(http.StatusBadGateway, "visor: /v1/k8s/nodes answered without a nodes list")
 	}
-	out := make([]machineView, 0, len(res.Nodes))
-	for _, m := range res.Nodes {
+	out := make([]machineView, 0, len(nodes))
+	for _, m := range nodes {
 		out = append(out, toMachineView(m))
 	}
 	return &nodeList{Nodes: out}, nil

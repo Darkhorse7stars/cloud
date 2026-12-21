@@ -155,31 +155,19 @@ func computerAction(s *cloud.Service[state], c *zip.Ctx, org, id string) error {
 			Msg: "this computer action changes the machine; approval is required"}
 	}
 
-	// The machine is addressed under the caller's OWN org — the same (org, name)
-	// key every machine route uses — so another tenant's id is a 404. A missing
-	// machine is never turned into a relay attempt.
-	var m visorMachine
-	if err := s.State.cl.call(c, http.MethodGet, machine(org, id), "", nil, &m); err != nil {
-		if notFound(err) {
-			return zip.ErrNotFound("machine not found")
-		}
+	m, ok, err := s.State.backend.GetMachine(c.Context(), c, org, id)
+	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(m.Name) == "" && strings.TrimSpace(m.Id) == "" {
+	if !ok || (strings.TrimSpace(m.Name) == "" && strings.TrimSpace(m.Id) == "") {
 		return zip.ErrNotFound("machine not found")
 	}
 
-	// A GUI is driven through the machine's BOUND agent, not through any machine
-	// the org happens to own. The binding is Visor's own record, read through the
-	// same typed op the machine-agent surface uses — no second store.
-	var binding agentBinding
-	if err := s.State.cl.op(c, http.MethodGet, machine(org, id)+"/agent", "", nil, &binding); err != nil {
-		if notFound(err) {
-			return zip.ErrConflict("machine has no bound agent to drive")
-		}
+	binding, bok, err := s.State.backend.GetAgent(c.Context(), c, org, id)
+	if err != nil {
 		return err
 	}
-	if !binding.identifies() || strings.TrimSpace(binding.AgentName) == "" {
+	if !bok || !binding.identifies() || strings.TrimSpace(binding.AgentName) == "" {
 		return zip.ErrConflict("machine has no bound agent to drive")
 	}
 
@@ -193,7 +181,7 @@ func computerAction(s *cloud.Service[state], c *zip.Ctx, org, id string) error {
 		extra[computerApprovalHeader] = "true"
 	}
 
-	up, err := s.State.cl.passthrough(c, http.MethodPost, machine(org, id)+"/computer", "", payload, extra)
+	up, err := s.State.backend.ComputerAction(c.Context(), c, org, id, payload, extra)
 	if err != nil {
 		return err
 	}

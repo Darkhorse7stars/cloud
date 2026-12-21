@@ -59,6 +59,12 @@ func init() {
 			"machineRef.id": "ID is the machine's org-scoped NAME — the stable key Visor addresses a\nmachine by (owner/name), not the ephemeral provider id.",
 		},
 	})
+	zip.Describe("hanzo.ai/cloud/apps/compute DELETE /v1/compute/providers/:name", zip.Doc{
+		Description: "Removes a BYOC cloud provider from the caller's org in Cloud's\nnative Postgres compute store. Admin-gated. Answers 204.",
+		Fields: map[string]string{
+			"providerRef.name": "Name is the org-unique provider identifier from the URL path.",
+		},
+	})
 	zip.Describe("hanzo.ai/cloud/apps/compute DELETE /v1/compute/reservations/:id", zip.Doc{
 		Description: "Immediately releases an active fleet machine reservation.\n\nOnly the authenticated holder who acquired the reservation or a platform SuperAdmin\nmay release it; other callers receive 403 Forbidden. Releasing an already-released\nor expired reservation is idempotent.",
 		Fields: map[string]string{
@@ -542,6 +548,22 @@ func init() {
 		},
 		Response: json.RawMessage(`{"agentBindings":[{"machineId":"drop-a","agentName":"bot-a","status":"running","publicIp":"1.2.3.4"}]}`),
 	})
+	zip.Describe("hanzo.ai/cloud/apps/compute GET /v1/compute/providers", zip.Doc{
+		Description: "Returns every BYOC cloud provider registered under the caller's\norg in Cloud's native Postgres compute store. Secret material is never returned.",
+		Fields: map[string]string{
+			"providerList.providers":      "Providers is every BYOC cloud provider registered under the caller's org.",
+			"providerView.category":       "Category classifies the provider role (for example \"Public Cloud\" or \"Private Cloud\").",
+			"providerView.clusterId":      "ClusterID links this provider to an existing managed Kubernetes cluster when set.",
+			"providerView.costReadScope":  "CostReadScope carries the cloud billing scope identifier used for BYOC spend attribution.",
+			"providerView.createdTime":    "CreatedTime is the RFC 3339 timestamp when this provider was registered.",
+			"providerView.credentialsRef": "CredentialsRef is the KMS secret path that holds this provider's credentials; secret values are never returned.",
+			"providerView.displayName":    "DisplayName is the human-readable label for this provider account.",
+			"providerView.name":           "Name is the org-unique provider identifier used to reference this account on pool and cluster calls.",
+			"providerView.region":         "Region is the default placement region configured on this provider account.",
+			"providerView.state":          "State reports the provider's operational status (\"active\" or \"disabled\").",
+			"providerView.type":           "Type names the cloud driver (for example \"DigitalOcean\", \"AWS\", \"Azure\", or \"GCP\").",
+		},
+	})
 	zip.Describe("hanzo.ai/cloud/apps/compute GET /v1/compute/regions", zip.Doc{
 		Description: "Lists the regions a machine can be launched in.\n\nThe catalog is GLOBAL — identical for every tenant — so no owner is forwarded\nupstream. It is still org-gated, because a catalog is a map of what this\ndeployment can spend money in and an anonymous caller has no business reading it.",
 	})
@@ -762,6 +784,30 @@ func init() {
 	})
 	zip.Describe("hanzo.ai/cloud/apps/compute POST /v1/compute/machines/:id/:action", zip.Doc{
 		Description: "Dispatches /v1/compute/machines/:id/:action. message routes to the\nAGENT path, computer to the MACHINE's local hanzod (through Visor — see\ncomputer.go), and stop/pause both halt the bot's agent runtime (one honest\ncapability — see the package doc). An unknown action is a clean 400, never a\nsilent no-op.",
+	})
+	zip.Describe("hanzo.ai/cloud/apps/compute POST /v1/compute/providers", zip.Doc{
+		Description: "Registers or updates a BYOC cloud provider for the caller's org\nin Cloud's native Postgres compute store. Admin-gated because provider rows\nauthorize infrastructure provisioning.",
+		Fields: map[string]string{
+			"providerUpsertReq.category":       "Category classifies the provider role (defaults to \"Public Cloud\").",
+			"providerUpsertReq.clusterId":      "ClusterID optionally binds this provider to a managed Kubernetes cluster UUID.",
+			"providerUpsertReq.costReadScope":  "CostReadScope optionally supplies the cloud billing scope for BYOC spend collection.",
+			"providerUpsertReq.credentialsRef": "CredentialsRef is the KMS secret path holding the provider's credentials (never a raw API token).",
+			"providerUpsertReq.displayName":    "DisplayName is an optional human-readable label for this provider account.",
+			"providerUpsertReq.name":           "Name is the org-unique identifier for this provider account. Required.",
+			"providerUpsertReq.region":         "Region is the default placement region for resources launched under this provider.",
+			"providerUpsertReq.state":          "State sets the provider's operational state (defaults to \"active\").",
+			"providerUpsertReq.type":           "Type names the cloud driver (\"DigitalOcean\", \"AWS\", \"Azure\", \"GCP\"). Required.",
+			"providerView.category":            "Category classifies the provider role (for example \"Public Cloud\" or \"Private Cloud\").",
+			"providerView.clusterId":           "ClusterID links this provider to an existing managed Kubernetes cluster when set.",
+			"providerView.costReadScope":       "CostReadScope carries the cloud billing scope identifier used for BYOC spend attribution.",
+			"providerView.createdTime":         "CreatedTime is the RFC 3339 timestamp when this provider was registered.",
+			"providerView.credentialsRef":      "CredentialsRef is the KMS secret path that holds this provider's credentials; secret values are never returned.",
+			"providerView.displayName":         "DisplayName is the human-readable label for this provider account.",
+			"providerView.name":                "Name is the org-unique provider identifier used to reference this account on pool and cluster calls.",
+			"providerView.region":              "Region is the default placement region configured on this provider account.",
+			"providerView.state":               "State reports the provider's operational status (\"active\" or \"disabled\").",
+			"providerView.type":                "Type names the cloud driver (for example \"DigitalOcean\", \"AWS\", \"Azure\", or \"GCP\").",
+		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/compute POST /v1/compute/reservations", zip.Doc{
 		Description: "Atomically acquires a timeboxed reservation across 1 to 16\nfleet machines in the caller's org, each named by its device id. The caller must own\neach machine, or be an admin of the org for a machine of the org's fleet; a machine\nof another person is refused 403 and an id the org does not hold 400.\n\nTargets are sorted canonically before lock acquisition inside a\nsingle serialized transaction, so contending multi-node requests (the same ids in\neither order) never deadlock: one receives 201 Created and the other receives\n409 Conflict carrying blocking_reservation_ids, conflicting_targets,\nearliest_available_at, and retry_after_seconds. Expired leases auto-evict on access.",
