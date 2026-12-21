@@ -519,14 +519,21 @@ func TestAMachinesNameIsNoQueue(t *testing.T) {
 	nothingStarted(t, srv)
 }
 
-// `queue:any` and the shared lane run on whichever machine of the org takes the job:
-// anything there but an echo is an org admin's to send. Work that runs nothing a member
-// wrote stays a member's.
-func TestAnyHostCommandsNeedAnOrgAdmin(t *testing.T) {
+// `queue:any` and the shared lane run on the org's fleet or the sender's own host:
+// any authenticated org member may submit work to them, while applications, cross-org
+// SuperAdmins without org membership, and malformed queue spellings are refused.
+func TestOrgQueueAdmitsOrgMembersAndRefusesAppsAndForeignSuper(t *testing.T) {
 	srv, h, _ := world(t)
-	for _, queue := range []string{"queue:any.p3", "queue:acme.any.p2", "queue:ANY.P1", "gpu-jobs", "gpu-jobs.high"} {
+	for _, queue := range []string{"queue:acme.any.p2", "queue:ANY.P1"} {
+		for _, a := range []actor{bob, alice, carol, grid, root} {
+			if code, body := call(t, h, a, http.MethodPost, lane, start("bad-q", queue, "hanzod.run", command())); code != http.StatusForbidden {
+				t.Errorf("%s sent to invalid queue %s: %d %s, want 403", a.user, queue, code, body)
+			}
+		}
+	}
+	for _, queue := range []string{"queue:any.p3", "gpu-jobs", "gpu-jobs.high"} {
 		for _, typ := range []string{"hanzod.run", "FleetDispatchWorkflow"} {
-			for _, a := range []actor{bob, alice, grid, root} {
+			for _, a := range []actor{grid, root} {
 				if code, body := call(t, h, a, http.MethodPost, lane, start("a", queue, typ, command())); code != http.StatusForbidden {
 					t.Errorf("%s sent %s to %s: %d %s, want 403", a.user, typ, queue, code, body)
 				}
@@ -540,8 +547,17 @@ func TestAnyHostCommandsNeedAnOrgAdmin(t *testing.T) {
 	if a := held(t, srv, "any-1"); a == nil || fields(t, a.Input)["_submitter"] != carol.user {
 		t.Fatalf("the admin's job: %+v", a)
 	}
-	if code, body := call(t, h, bob, http.MethodPost, lane, start("bench-1", "gpu-jobs", "research.bench", map[string]any{"name": "probe"})); code != http.StatusForbidden {
-		t.Fatalf("a member's benchmark on the shared lane: %d %s, want 403", code, body)
+	if code, body := call(t, h, bob, http.MethodPost, lane, start("any-bob", "queue:any.p3", "hanzod.run", command())); code != http.StatusOK {
+		t.Fatalf("an org member to any host: %d %s", code, body)
+	}
+	if a := held(t, srv, "any-bob"); a == nil || fields(t, a.Input)["_submitter"] != bob.user {
+		t.Fatalf("the member's job: %+v", a)
+	}
+	for _, typ := range []string{"research.bench", "fn.run", "engine.serve", "studio.render"} {
+		id := "member-" + strings.ReplaceAll(typ, ".", "-")
+		if code, body := call(t, h, bob, http.MethodPost, lane, start(id, "gpu-jobs", typ, map[string]any{"name": "probe"})); code != http.StatusOK {
+			t.Fatalf("a member's %s on the shared lane: %d %s, want 200", typ, code, body)
+		}
 	}
 	if code, body := call(t, h, bob, http.MethodPost, lane, start("echo-1", "gpu-jobs", "echo", map[string]any{"name": "probe"})); code != http.StatusOK {
 		t.Fatalf("a member's echo on the shared lane: %d %s", code, body)
@@ -664,8 +680,9 @@ func TestRegistryDownFailsClosed(t *testing.T) {
 }
 
 // The shared lane runs a sender's work on the sender's own machines, and on the org's
-// fleet only when the sender is an admin. mayRun asks IAM first, so this is the second
-// lock on the same door, and it is pinned apart from the first.
+// fleet for any authenticated human member of the org (never an app or foreign
+// SuperAdmin, and never another person's private laptop). mayRun asks IAM first, so
+// this is the second lock on the same door, and it is pinned apart from the first.
 func TestTheLaneServesASenderOnlyWhereItsAuthorityReaches(t *testing.T) {
 	own := client.HostDevice{Owner: "u-ann"}
 	fleet := client.HostDevice{Owner: "u-ops", Fleet: true}
@@ -673,6 +690,7 @@ func TestTheLaneServesASenderOnlyWhereItsAuthorityReaches(t *testing.T) {
 	member := who{org: "acme", user: "u-ann"}
 	admin := who{org: "acme", user: "u-ann", orgAdmin: true}
 	app := who{org: "acme", user: "app:bot", orgAdmin: true, app: true}
+	foreignSuper := who{org: "acme", user: "u-root", foreignSuper: true}
 	for _, c := range []struct {
 		name string
 		s    who
@@ -680,11 +698,12 @@ func TestTheLaneServesASenderOnlyWhereItsAuthorityReaches(t *testing.T) {
 		want bool
 	}{
 		{"a member on her own machine", member, own, true},
-		{"a member on the fleet", member, fleet, false},
+		{"a member on the fleet", member, fleet, true},
 		{"a member on another person's machine", member, other, false},
 		{"an admin on the fleet", admin, fleet, true},
 		{"an admin on another person's machine", admin, other, false},
 		{"an app on the fleet", app, fleet, false},
+		{"a foreign superadmin on the fleet", foreignSuper, fleet, false},
 		{"nobody on her own machine", who{org: "acme"}, client.HostDevice{}, false},
 	} {
 		if got := servesLane(c.s, c.d); got != c.want {
@@ -1002,10 +1021,16 @@ func TestPlaneWritesAreAdmittedLikeTheSurface(t *testing.T) {
 	if err := enqueue(bob, "p1", "queue:dev_616c6963652d626f7800000000000000.p3", "hanzod.run"); httpStatus(err) != http.StatusForbidden {
 		t.Fatalf("a member enqueueing to another's host: %v, want 403", err)
 	}
-	if err := enqueue(bob, "p2", "gpu-jobs", "hanzod.run"); httpStatus(err) != http.StatusForbidden {
-		t.Fatalf("a member's command for any host: %v, want 403", err)
+	if err := enqueue(grid, "p2-app", "gpu-jobs", "hanzod.run"); httpStatus(err) != http.StatusForbidden {
+		t.Fatalf("an app's command for any host: %v, want 403", err)
+	}
+	if err := enqueue(root, "p2-root", "gpu-jobs", "hanzod.run"); httpStatus(err) != http.StatusForbidden {
+		t.Fatalf("a foreign superadmin's command for any host: %v, want 403", err)
 	}
 	nothingStarted(t, srv)
+	if err := enqueue(bob, "p2", "gpu-jobs", "engine.serve"); err != nil {
+		t.Fatalf("a member enqueueing inference to org gpu-jobs: %v", err)
+	}
 	if err := enqueue(alice, "p3", "queue:dev_616c6963652d626f7800000000000000.p3", "hanzod.run"); err != nil {
 		t.Fatalf("the owner: %v", err)
 	}
@@ -1038,6 +1063,9 @@ func TestPlaneWritesAreAdmittedLikeTheSurface(t *testing.T) {
 	if err := cancel(bob, "p3"); httpStatus(err) != http.StatusNotFound {
 		t.Errorf("a member cancelling another's job: %v, want 404", err)
 	}
+	if err := read(bob, "p2"); err != nil {
+		t.Errorf("a member reading their own lane job: %v", err)
+	}
 	if err := read(alice, "p3"); err != nil {
 		t.Errorf("the owner reading: %v", err)
 	}
@@ -1060,13 +1088,13 @@ func TestPlaneWritesAreAdmittedLikeTheSurface(t *testing.T) {
 		slices.Sort(got)
 		return got
 	}
-	if got := page(bob); len(got) != 0 {
-		t.Errorf("a member's page holds %v", got)
+	if got := page(bob); !slices.Equal(got, []string{"p2"}) {
+		t.Errorf("a member's page holds %v, want their own lane job", got)
 	}
 	if got := page(alice); !slices.Equal(got, []string{"p3"}) {
 		t.Errorf("the owner's page holds %v, want their queue and not the lane's", got)
 	}
-	if got := page(carol); !slices.Equal(got, []string{"p3", "p4"}) {
+	if got := page(carol); !slices.Equal(got, []string{"p2", "p3", "p4"}) {
 		t.Errorf("an org admin's page holds %v", got)
 	}
 	if err := cancel(alice, "p3"); err != nil {

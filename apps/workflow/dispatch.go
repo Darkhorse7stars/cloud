@@ -122,8 +122,10 @@ func runsShell(typ string) bool {
 // list. Every other type a machine takes is host execution on that machine, under
 // its owner's identity and token: a render graph names URLs the worker fetches from and
 // posts to, a coding job's tools run on the host, a function is user code. Work of any
-// other type, or of none, addressed to a machine needs that machine's owner's say, and
-// on the shared lane is an org admin's and runs only where servesLane says.
+// other type, or of none, addressed to a specific machine needs that machine's owner's
+// say; on the org's shared lane (`gpu-jobs`, `queue:any.p1..p4`), any authenticated
+// member of the org may submit it and it runs only where servesLane says (the sender's
+// own machine or the org's fleet, never another member's private host).
 func harmless(typ string) bool { return typ == "echo" }
 
 // harmlessAll is true when types names something and every one of them is harmless.
@@ -133,15 +135,21 @@ func harmlessAll(types []string) bool {
 
 // who is the caller as the gate decides on it.
 type who struct {
-	org, user string
-	orgAdmin  bool
-	app       bool
+	org, user    string
+	orgAdmin     bool
+	app          bool
+	foreignSuper bool
 }
 
 // admin is an admin of the org the call acts in: the IAM isAdmin bit in the
 // person's own home org, minted only from validated claims. An application holds
 // neither admin scope, and a SuperAdmin acting in another org is not one.
 func (w who) admin() bool { return w.orgAdmin && !w.app }
+
+// member is an authenticated human member of the org the call acts in: not an
+// application, and not a platform SuperAdmin acting in another org without
+// membership in it.
+func (w who) member() bool { return w.user != "" && !w.app && !w.foreignSuper }
 
 // refusal is a refusal the gate answers with, in the engine's own envelope.
 type refusal struct {
@@ -171,9 +179,17 @@ func callerHTTP(r *http.Request) (who, *refusal) {
 		return who{}, refused(http.StatusForbidden, "the caller's credential kind and subject disagree")
 	}
 	home := strings.TrimSpace(r.Header.Get(authz.HeaderUserOwner))
+	inOrgs := false
+	for _, s := range strings.Split(r.Header.Get(cloud.HeaderUserOrgs), ",") {
+		if strings.TrimSpace(s) == org {
+			inOrgs = true
+			break
+		}
+	}
 	return who{
 		org: org, user: user, app: app,
-		orgAdmin: r.Header.Get(authz.HeaderUserOrgAdmin) == "true" && home == org,
+		orgAdmin:     r.Header.Get(authz.HeaderUserOrgAdmin) == "true" && home == org,
+		foreignSuper: home == "admin" && org != "admin" && !inOrgs,
 	}, nil
 }
 
@@ -182,9 +198,11 @@ func callerHTTP(r *http.Request) (who, *refusal) {
 func callerPlane(ctx context.Context) who {
 	c := cloud.Who(ctx)
 	user, org := strings.TrimSpace(c.User), strings.TrimSpace(c.Org)
+	home := strings.TrimSpace(c.Owner)
 	return who{
 		org: org, user: user, app: strings.HasPrefix(user, "app:"),
-		orgAdmin: c.OrgAdmin && strings.TrimSpace(c.Owner) == org,
+		orgAdmin:     c.OrgAdmin && home == org,
+		foreignSuper: home == "admin" && org != "admin",
 	}
 }
 
@@ -247,10 +265,13 @@ func mayAddress(ctx context.Context, w who, q queue, types ...string) (grant, *r
 		return grant{authority: "member"}, nil
 	case shapeLane:
 		if !harmlessAll(types) {
-			if !w.admin() {
-				return grant{}, refused(http.StatusForbidden, "work for any host of the org is an org admin's to send: address a host you may use")
+			if !w.member() {
+				return grant{}, refused(http.StatusForbidden, "work for the org queue requires an authenticated org member")
 			}
-			return grant{authority: "org-admin"}, nil
+			if w.admin() {
+				return grant{authority: "org-admin"}, nil
+			}
+			return grant{authority: "member"}, nil
 		}
 		return grant{authority: "member"}, nil
 	}
@@ -338,17 +359,18 @@ func mayTouch(ctx context.Context, w who, q queue, sent string) *refusal {
 }
 
 // servesLane says whether device d may run lane work that s sent: it is s's own
-// machine, or the org's fleet, and then only for a sender who is an org admin now. The
-// lane runs on whichever machine takes the job, and a job on it is host execution (see
-// harmless), so this is what stands between an admin's job and a colleague's laptop. A
-// machine whose owner opted in to teammates' jobs (`run_jobs`) takes them addressed to
-// it by name and is not a lane machine for anyone else.
+// machine, or the org's fleet for any authenticated member of the org (IAM standing is
+// verified by mayRun). The lane runs on whichever machine takes the job, and a job on
+// it is host execution (see harmless), so this is what stands between an org member's
+// job and a colleague's private laptop. A machine whose owner opted in to teammates'
+// jobs (`run_jobs`) takes them addressed to it by name and is not a lane machine for
+// anyone else.
 func servesLane(s who, d client.HostDevice) bool {
 	switch {
 	case s.user != "" && s.user == d.Owner:
 		return true
 	case d.Fleet:
-		return s.admin()
+		return s.member()
 	}
 	return false
 }
@@ -387,8 +409,8 @@ const (
 // gate sealed it: a job with no seal, or one that does not check, is not one the gate
 // admitted and is cancelled, whatever its input says of its sender. Work for a host runs
 // only on that host's owner's worker and only while its sender still has authority over
-// the device the queue names. Work for the lane runs only where servesLane
-// says, for an org admin who still is one; an application never sends it.
+// the device the queue names. Work for the org's shared lane runs only where servesLane
+// says, for an active member of the org; an application never sends it.
 func mayRun(ctx context.Context, c who, rawQueue, typ string, input json.RawMessage) (ruling, string, string) {
 	q, ok := classify(rawQueue)
 	if !ok {
@@ -419,9 +441,6 @@ func mayRun(ctx context.Context, c who, rawQueue, typ string, input json.RawMess
 			return void, "the sender may no longer act in this org", ""
 		}
 		s.orgAdmin = got.Admin
-		if q.shape == shapeLane && !s.admin() {
-			return void, "work for any host is an org admin's to send, and the sender is not one now", ""
-		}
 	}
 	v, why := placed(ctx, c, q, s)
 	return v, why, sent

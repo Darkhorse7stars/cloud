@@ -114,6 +114,7 @@ const evalRun = "eval.run"
 var laneTypes = map[string]bool{
 	evalRun:          true,
 	"studio.render":  true,
+	"engine.serve":   true,
 	"research.bench": true,
 	"research.tick":  true,
 	"hanzod.run":     true,
