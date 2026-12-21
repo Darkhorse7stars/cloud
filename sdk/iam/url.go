@@ -93,13 +93,44 @@ func Machine() oauth2.TokenSource { return MachineFor("") }
 // service verifies the caller against IAM's keys without holding anything of
 // ours. Empty is Machine's own audience. Nil when the deployment holds no
 // identity.
+//
+// When this process mounts IAM_SIGNING_KEYS (hanzo-cloud itself) and the remote
+// token endpoint is unreachable (for example 0/3 pods listening on :8000 during
+// cold boot), MachineFor falls back cleanly to an in-process Pure-PQ MLDSA65
+// self-minted token (5m TTL) so Zero Trust fabric bootstrapping never deadlocks.
 func MachineFor(resource string) oauth2.TokenSource {
 	id, secret, endpoint, ok := MachineClient()
 	if !ok {
+		// Even without IAM_CLIENT_SECRET/IAM_URL, a process carrying
+		// IAM_CLIENT_ID + a mounted MLDSA65 signing key can self-mint.
+		if id = env.Or("IAM_CLIENT_ID", ""); id != "" && canSelfMint() {
+			return newAhead(func(context.Context) (*oauth2.Token, error) {
+				if tok, minted := SelfMintMachineToken(id, resource); minted {
+					return tok, nil
+				}
+				return nil, context.DeadlineExceeded
+			})
+		}
 		return nil
 	}
 	return newAhead(func(ctx context.Context) (*oauth2.Token, error) {
-		return ClientCredentials(ctx, id, secret, endpoint, resource).Token()
+		reqCtx := ctx
+		hasLocalKey := canSelfMint()
+		if hasLocalKey {
+			var cancel context.CancelFunc
+			reqCtx, cancel = context.WithTimeout(ctx, selfMintFailoverTimeout)
+			defer cancel()
+		}
+		tok, err := ClientCredentials(reqCtx, id, secret, endpoint, resource).Token()
+		if err == nil {
+			return tok, nil
+		}
+		if hasLocalKey {
+			if fallback, minted := SelfMintMachineToken(id, resource); minted {
+				return fallback, nil
+			}
+		}
+		return nil, err
 	})
 }
 

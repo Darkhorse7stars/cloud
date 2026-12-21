@@ -15,6 +15,8 @@ import (
 	"crypto/x509"
 	"net"
 	"net/http"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	sdkzt "github.com/hanzozt/sdk-golang/zt"
@@ -64,8 +66,54 @@ func Open(base string, src oauth2.TokenSource, roots *x509.CertPool) (sdkzt.Cont
 	return fabric.Open(base, src, roots)
 }
 
-// DialContext dials a logical hanzozt service name over the fabric.
+// lastResetNs rate-limits fabric.Reset() during ZT controller/router rollouts
+// so concurrent callers share a single reconnect instead of thrashing.
+var lastResetNs atomic.Int64
+
+const resetCooldown = 2 * time.Second
+
+// isBrokenFabricErr reports whether a ZT dial error indicates that the
+// underlying edge router channel was reset (e.g. during a deploy/zt rollout)
+// rather than an invalid API session (which fabric.DialContext already retries
+// once on its own).
+func isBrokenFabricErr(err error) bool {
+	if err == nil || fabric.IsInvalidSessionErr(err) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "no edge routers available") ||
+		strings.Contains(msg, "edge router") ||
+		strings.Contains(msg, "channel closed") ||
+		strings.Contains(msg, "failed to create network session") ||
+		strings.Contains(msg, "unable to dial service") ||
+		strings.Contains(msg, "connection reset") ||
+		strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "eof")
+}
+
+func resetOnceForRollout() {
+	now := time.Now().UnixNano()
+	prev := lastResetNs.Load()
+	if now-prev < int64(resetCooldown) {
+		return
+	}
+	if lastResetNs.CompareAndSwap(prev, now) {
+		fabric.Reset()
+	}
+}
+
+// DialContext dials a logical hanzozt service name over the fabric,
+// transparently recovering from stale sessions or edge-router disconnects
+// (e.g. during deploy/zt rollouts) without crashing the host process.
 func DialContext(ctx context.Context, service string) (net.Conn, error) {
+	conn, err := fabric.DialContext(ctx, service)
+	if err == nil || ctx.Err() != nil || !isBrokenFabricErr(err) {
+		return conn, err
+	}
+	resetOnceForRollout()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	return fabric.DialContext(ctx, service)
 }
 
