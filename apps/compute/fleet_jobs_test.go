@@ -196,7 +196,7 @@ func TestFleetJobsFailSoftAndIngest(t *testing.T) {
 		}
 	}
 	machines(t, dgx)
-	if code, _ := do(t, app, http.MethodPost, "/v1/compute/fleet/jobs", "acme", map[string]any{"gpu": dgxID, "input": map[string]any{"name": "probe"}}); code != http.StatusServiceUnavailable {
+	if code, _ := do(t, app, http.MethodPost, "/v1/compute/fleet/jobs", "acme", map[string]any{"gpu": dgxID, "input": map[string]any{"name": "probe", "command": "nvidia-smi"}}); code != http.StatusServiceUnavailable {
 		t.Fatalf("submit with unwired workflow peer want 503, got %d", code)
 	}
 	if code, _ := do(t, app, http.MethodGet, "/v1/compute/fleet/jobs/j1", "acme", nil); code != http.StatusServiceUnavailable {

@@ -480,6 +480,15 @@ type jobSubmit struct {
 	// Input is the handler-specific JSON payload handed verbatim to the claiming worker
 	// (at most 1 MiB; defaults to {} when empty).
 	Input json.RawMessage `json:"input,omitempty"`
+	// Command is an optional top-level shell command string or argv array folded into
+	// input.command when input.command is not already set.
+	Command json.RawMessage `json:"command,omitempty"`
+	// Backend is an optional top-level compute backend ("cuda", "metal", "rocm", "cpu")
+	// folded into input.required_backend (uppercased) when not already set.
+	Backend string `json:"backend,omitempty"`
+	// MemoryGB is an optional top-level required GPU memory in GiB folded into
+	// input.memory_gb as a whole-GiB ceiling integer when not already set.
+	MemoryGB *float64 `json:"memory_gb,omitempty"`
 	// TimeoutSeconds bounds one execution attempt in seconds (default 3600, max 14400).
 	TimeoutSeconds int `json:"timeoutSeconds,omitempty"`
 	// Attempts is the maximum number of claim attempts before permanent failure (default 1, max 10).
@@ -488,8 +497,12 @@ type jobSubmit struct {
 	// fleet reservation owned by the caller.
 	ReservationID string `json:"reservation_id,omitempty"`
 	// WhenIdleOnly refuses or defers submission with 409 Conflict when the target machine
-	// (or any machine on the shared lane) currently has an active exclusive reservation.
+	// (or any machine on the shared lane) currently has an active exclusive reservation,
+	// and sets input.when_idle_only=true for the claiming worker.
 	WhenIdleOnly bool `json:"when_idle_only,omitempty"`
+	// WhenIdle is an alias for when_idle_only accepted for top-level convenience and folded
+	// into input.when_idle_only=true.
+	WhenIdle bool `json:"when_idle,omitempty"`
 }
 
 // jobSubmitted is the acknowledgement returned when a fleet job is enqueued.
@@ -512,7 +525,7 @@ type jobSubmitted struct {
 // omitted. Idempotent on `id`: re-submitting an existing job id returns that job
 // without duplicating or resetting an active claim.
 //
-// Example: {"gpu":"dev_0123456789abcdef0123456789abcdef","type":"research.bench","input":{"name":"gb10-probe","command":["nvidia-smi"]}}
+// Example: {"gpu":"dev_0123456789abcdef0123456789abcdef","type":"research.bench","input":{"name":"gb10-probe","command":"nvidia-smi"}}
 // Response: {"id":"job-1","runId":"job-1","type":"research.bench","status":"queued","gpu":"dev_0123456789abcdef0123456789abcdef"}
 func (o ops) submitFleetJob(ctx context.Context, in *jobSubmit) (*jobSubmitted, error) {
 	c, org, err := scope(ctx)

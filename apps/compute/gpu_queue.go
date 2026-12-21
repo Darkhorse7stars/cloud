@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -64,6 +65,15 @@ type gpuRunReq struct {
 	// Input is the handler-specific JSON payload handed verbatim to the claiming worker
 	// (at most 1 MiB; defaults to {} when empty).
 	Input json.RawMessage `json:"input,omitempty"`
+	// Command is an optional top-level shell command string or argv array folded into
+	// input.command when input.command is not already set.
+	Command json.RawMessage `json:"command,omitempty"`
+	// Backend is an optional top-level compute backend ("cuda", "metal", "rocm", "cpu")
+	// folded into input.required_backend (uppercased) when not already set.
+	Backend string `json:"backend,omitempty"`
+	// MemoryGB is an optional top-level required GPU memory in GiB folded into
+	// input.memory_gb as a whole-GiB ceiling integer when not already set.
+	MemoryGB *float64 `json:"memory_gb,omitempty"`
 	// TimeoutSeconds bounds one execution attempt in seconds (default 3600, max 14400).
 	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
 	// Attempts is the maximum number of claim attempts before permanent failure (default 1, max 10).
@@ -72,8 +82,12 @@ type gpuRunReq struct {
 	// reservation owned by the caller.
 	ReservationID string `json:"reservation_id,omitempty"`
 	// WhenIdleOnly refuses submission with 409 Conflict when the target device (or any
-	// device on the shared lane) currently has an active exclusive reservation.
+	// device on the shared lane) currently has an active exclusive reservation, and sets
+	// input.when_idle_only=true for the claiming worker.
 	WhenIdleOnly bool `json:"when_idle_only,omitempty"`
+	// WhenIdle is an alias for when_idle_only accepted for top-level convenience and folded
+	// into input.when_idle_only=true.
+	WhenIdle bool `json:"when_idle,omitempty"`
 }
 
 // gpuRunByIDReq submits a workload pinned to one GPU or device via POST /v1/gpus/:id/run.
@@ -90,6 +104,15 @@ type gpuRunByIDReq struct {
 	// Input is the handler-specific JSON payload handed verbatim to the claiming worker
 	// (at most 1 MiB; defaults to {} when empty).
 	Input json.RawMessage `json:"input,omitempty"`
+	// Command is an optional top-level shell command string or argv array folded into
+	// input.command when input.command is not already set.
+	Command json.RawMessage `json:"command,omitempty"`
+	// Backend is an optional top-level compute backend ("cuda", "metal", "rocm", "cpu")
+	// folded into input.required_backend (uppercased) when not already set.
+	Backend string `json:"backend,omitempty"`
+	// MemoryGB is an optional top-level required GPU memory in GiB folded into
+	// input.memory_gb as a whole-GiB ceiling integer when not already set.
+	MemoryGB *float64 `json:"memory_gb,omitempty"`
 	// TimeoutSeconds bounds one execution attempt in seconds (default 3600, max 14400).
 	TimeoutSeconds int `json:"timeout_seconds,omitempty"`
 	// Attempts is the maximum number of claim attempts before permanent failure (default 1, max 10).
@@ -98,8 +121,11 @@ type gpuRunByIDReq struct {
 	// reservation owned by the caller.
 	ReservationID string `json:"reservation_id,omitempty"`
 	// WhenIdleOnly refuses submission with 409 Conflict when the target device currently
-	// has an active exclusive reservation.
+	// has an active exclusive reservation, and sets input.when_idle_only=true for the claiming worker.
 	WhenIdleOnly bool `json:"when_idle_only,omitempty"`
+	// WhenIdle is an alias for when_idle_only accepted for top-level convenience and folded
+	// into input.when_idle_only=true.
+	WhenIdle bool `json:"when_idle,omitempty"`
 }
 
 // ---- unified GPU queue (canonical "gpu" + rolling-upgrade compat "gpu-jobs") ----
@@ -447,22 +473,198 @@ func mintFleetJobID() string {
 	return "job-" + hex.EncodeToString(b[:])
 }
 
-func attachGPUIndex(rawInput json.RawMessage, gpuIdx *int) json.RawMessage {
-	if gpuIdx == nil {
-		return rawInput
+func shellQuoteArg(s string) string {
+	if s != "" {
+		safe := true
+		for i := range len(s) {
+			b := s[i]
+			if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') ||
+				strings.IndexByte("/._-+:=,@%", b) >= 0) {
+				safe = false
+				break
+			}
+		}
+		if safe {
+			return s
+		}
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// normalizeCommandValue decodes either a shell command string or an argv string array
+// into the single shell command string expected by hanzod's tasks_worker (claim.rs).
+func normalizeCommandValue(raw json.RawMessage) (string, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", nil
+	}
+	var str string
+	if err := json.Unmarshal(trimmed, &str); err == nil {
+		return strings.TrimSpace(str), nil
+	}
+	var argv []string
+	if err := json.Unmarshal(trimmed, &argv); err == nil {
+		if len(argv) == 0 {
+			return "", nil
+		}
+		if len(argv) == 1 {
+			return strings.TrimSpace(argv[0]), nil
+		}
+		if strings.TrimSpace(argv[0]) == "" {
+			return "", nil
+		}
+		quoted := make([]string, len(argv))
+		for i, arg := range argv {
+			quoted[i] = shellQuoteArg(arg)
+		}
+		return strings.Join(quoted, " "), nil
+	}
+	return "", zip.ErrBadRequest("command must be a string or array of strings")
+}
+
+func isRawNullOrEmpty(raw json.RawMessage) bool {
+	t := bytes.TrimSpace(raw)
+	return len(t) == 0 || bytes.Equal(t, []byte("null"))
+}
+
+// prepareGPUJobInput validates and normalizes the activity input handed to hanzod's
+// tasks_worker on namespace "gpu":
+//   - preserves every canonical field inside input verbatim;
+//   - folds top-level convenience fields (command, backend, memory_gb, when_idle_only/when_idle)
+//     into input when not already set in input;
+//   - normalizes command to a string, required_backend to uppercase, memory_gb to a positive
+//     whole-GiB ceiling integer (hanzod decodes via Value::as_u64), and when_idle_only to bool;
+//   - fails closed (422) when hanzod.run or research.bench carries neither command nor script.
+func prepareGPUJobInput(jobType string, in *jobSubmit, gpuIdx *int) (json.RawMessage, bool, error) {
+	rawInput := bytes.TrimSpace(in.Input)
+	if len(rawInput) == 0 {
+		rawInput = []byte("{}")
+	}
+	if !json.Valid(rawInput) {
+		return nil, false, zip.ErrBadRequest("input must be valid JSON")
 	}
 	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(rawInput, &obj); err != nil || obj == nil {
-		return rawInput
+	if err := json.Unmarshal(rawInput, &obj); err != nil {
+		return nil, false, zip.ErrBadRequest("input must be a JSON object")
 	}
-	if _, exists := obj["gpu_index"]; exists {
-		return rawInput
+	if obj == nil {
+		obj = map[string]json.RawMessage{}
 	}
-	obj["gpu_index"] = json.RawMessage(strconv.Itoa(*gpuIdx))
-	if out, err := json.Marshal(obj); err == nil {
-		return out
+
+	// 1. Command / script normalization + top-level command folding.
+	var cmd string
+	if rawCmd, ok := obj["command"]; ok && !isRawNullOrEmpty(rawCmd) {
+		var err error
+		cmd, err = normalizeCommandValue(rawCmd)
+		if err != nil {
+			return nil, false, err
+		}
 	}
-	return rawInput
+	if cmd == "" && !isRawNullOrEmpty(in.Command) {
+		var err error
+		cmd, err = normalizeCommandValue(in.Command)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	if cmd != "" {
+		b, err := json.Marshal(cmd)
+		if err != nil {
+			return nil, false, err
+		}
+		obj["command"] = b
+	} else {
+		delete(obj, "command")
+	}
+
+	var script string
+	if rawScript, ok := obj["script"]; ok && !isRawNullOrEmpty(rawScript) {
+		if err := json.Unmarshal(rawScript, &script); err != nil {
+			return nil, false, zip.ErrBadRequest("input.script must be a string")
+		}
+		script = strings.TrimSpace(script)
+	}
+
+	if (jobType == "hanzod.run" || jobType == "research.bench") && cmd == "" && script == "" {
+		return nil, false, zip.Errorf(http.StatusUnprocessableEntity,
+			"%s requires a non-empty command (in input.command or top-level command)", jobType)
+	}
+
+	// 2. required_backend validation & top-level backend folding (hanzod expects uppercase).
+	if rawBackend, ok := obj["required_backend"]; ok && !isRawNullOrEmpty(rawBackend) {
+		var b string
+		if err := json.Unmarshal(rawBackend, &b); err != nil {
+			return nil, false, zip.ErrBadRequest("input.required_backend must be a string")
+		}
+		b = strings.ToUpper(strings.TrimSpace(b))
+		if b != "" {
+			enc, err := json.Marshal(b)
+			if err != nil {
+				return nil, false, err
+			}
+			obj["required_backend"] = enc
+		} else {
+			delete(obj, "required_backend")
+		}
+	} else if b := strings.ToUpper(strings.TrimSpace(in.Backend)); b != "" {
+		enc, err := json.Marshal(b)
+		if err != nil {
+			return nil, false, err
+		}
+		obj["required_backend"] = enc
+	}
+
+	// 3. memory_gb validation & top-level folding (hanzod reads whole GiB via Value::as_u64).
+	if rawMem, ok := obj["memory_gb"]; ok && !isRawNullOrEmpty(rawMem) {
+		var gb float64
+		if err := json.Unmarshal(rawMem, &gb); err != nil || math.IsNaN(gb) || math.IsInf(gb, 0) || gb <= 0 {
+			return nil, false, zip.ErrBadRequest("input.memory_gb must be a positive number")
+		}
+		obj["memory_gb"] = json.RawMessage(strconv.FormatInt(int64(math.Ceil(gb)), 10))
+	} else if in.MemoryGB != nil {
+		gb := *in.MemoryGB
+		if math.IsNaN(gb) || math.IsInf(gb, 0) || gb <= 0 {
+			return nil, false, zip.ErrBadRequest("memory_gb must be a positive number")
+		}
+		obj["memory_gb"] = json.RawMessage(strconv.FormatInt(int64(math.Ceil(gb)), 10))
+	}
+
+	// 4. when_idle_only validation & top-level when_idle_only/when_idle folding.
+	whenIdleOnly := in.WhenIdleOnly || in.WhenIdle
+	if rawIdle, ok := obj["when_idle_only"]; ok && !isRawNullOrEmpty(rawIdle) {
+		var v bool
+		if err := json.Unmarshal(rawIdle, &v); err != nil {
+			return nil, false, zip.ErrBadRequest("input.when_idle_only must be a boolean")
+		}
+		if v {
+			whenIdleOnly = true
+		}
+	}
+	if rawIdleAlias, ok := obj["when_idle"]; ok && !isRawNullOrEmpty(rawIdleAlias) {
+		var v bool
+		if err := json.Unmarshal(rawIdleAlias, &v); err != nil {
+			return nil, false, zip.ErrBadRequest("input.when_idle must be a boolean")
+		}
+		if v {
+			whenIdleOnly = true
+		}
+	}
+	if whenIdleOnly {
+		obj["when_idle_only"] = json.RawMessage("true")
+	}
+
+	// 5. Attach pinned GPU ordinal if targeting <device_id>:<index>.
+	if gpuIdx != nil {
+		if _, exists := obj["gpu_index"]; !exists {
+			obj["gpu_index"] = json.RawMessage(strconv.Itoa(*gpuIdx))
+		}
+	}
+
+	out, err := json.Marshal(obj)
+	if err != nil {
+		return nil, false, err
+	}
+	return out, whenIdleOnly, nil
 }
 
 func isEvalJob(jobType string) bool {
@@ -515,8 +717,8 @@ func (o ops) getGPUQueueJob(ctx context.Context, in *jobRef) (*gpuJob, error) {
 // targeting either a specific GPU/device or the shared org "gpu" lane. Uses the
 // workflow plane's IAM-vouched HMAC seal and org-member admission.
 //
-// Example: {"type":"research.bench","input":{"name":"probe","command":["nvidia-smi"]}}
-// Response: {"id":"job-1","runId":"job-1","type":"research.bench","status":"queued"}
+// Example: {"type":"hanzod.run","input":{"command":"nvidia-smi","required_backend":"CUDA","memory_gb":8,"when_idle_only":true}}
+// Response: {"id":"job-1","runId":"job-1","type":"hanzod.run","status":"queued"}
 func (o ops) runGPU(ctx context.Context, in *gpuRunReq) (*jobSubmitted, error) {
 	c, org, err := scope(ctx)
 	if err != nil {
@@ -528,10 +730,14 @@ func (o ops) runGPU(ctx context.Context, in *gpuRunReq) (*jobSubmitted, error) {
 		Type:           in.Type,
 		GPU:            target,
 		Input:          in.Input,
+		Command:        in.Command,
+		Backend:        in.Backend,
+		MemoryGB:       in.MemoryGB,
 		TimeoutSeconds: in.TimeoutSeconds,
 		Attempts:       in.Attempts,
 		ReservationID:  in.ReservationID,
 		WhenIdleOnly:   in.WhenIdleOnly,
+		WhenIdle:       in.WhenIdle,
 	}, true)
 }
 
@@ -550,10 +756,14 @@ func (o ops) runGPUByID(ctx context.Context, in *gpuRunByIDReq) (*jobSubmitted, 
 		Type:           in.Type,
 		GPU:            in.ID,
 		Input:          in.Input,
+		Command:        in.Command,
+		Backend:        in.Backend,
+		MemoryGB:       in.MemoryGB,
 		TimeoutSeconds: in.TimeoutSeconds,
 		Attempts:       in.Attempts,
 		ReservationID:  in.ReservationID,
 		WhenIdleOnly:   in.WhenIdleOnly,
+		WhenIdle:       in.WhenIdle,
 	}, false)
 }
 
@@ -591,14 +801,10 @@ func (o ops) enqueueGPUJob(ctx context.Context, c *zip.Ctx, org string, in *jobS
 			return nil, err
 		}
 	}
-	rawInput := bytes.TrimSpace(in.Input)
-	if len(rawInput) == 0 {
-		rawInput = []byte("{}")
+	rawInput, whenIdleOnly, err := prepareGPUJobInput(jobType, in, gpuIdx)
+	if err != nil {
+		return nil, err
 	}
-	if !json.Valid(rawInput) {
-		return nil, zip.ErrBadRequest("input must be valid JSON")
-	}
-	rawInput = attachGPUIndex(rawInput, gpuIdx)
 	timeoutSecs := in.TimeoutSeconds
 	if timeoutSecs <= 0 {
 		timeoutSecs = defaultJobTimeoutSecs
@@ -619,6 +825,7 @@ func (o ops) enqueueGPUJob(ctx context.Context, c *zip.Ctx, org string, in *jobS
 			return nil, err
 		}
 		resID, whenIdle := fleetJobLeaseHints(in, rawInput)
+		whenIdle = whenIdle || whenIdleOnly
 		callerUser, _ := reservationHolder(c)
 		if err := st.checkJobAdmission(ctx, target, resID, callerUser, principal.Super(c), whenIdle, o.now()); err != nil {
 			var conflict *ReservationConflictError

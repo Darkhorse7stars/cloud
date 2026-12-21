@@ -433,7 +433,7 @@ func TestGPURunQueueCancelAndLegacyCompat(t *testing.T) {
 		code, body := doGPUAs(t, app, http.MethodPost, "/v1/gpus/run", "acme", "u-bob", map[string]any{
 			"id":    jobID,
 			"type":  typ,
-			"input": map[string]any{"name": jobID},
+			"input": map[string]any{"name": jobID, "command": "echo " + jobID},
 		})
 		if code != http.StatusOK {
 			t.Fatalf("POST /v1/gpus/run (%s) = %d: %s", typ, code, body)
@@ -563,5 +563,169 @@ func TestGPUsRequireTenantFailClosed(t *testing.T) {
 		if code, body := doGPUAs(t, app, tc.method, tc.path, "", "", tc.body); code != http.StatusUnauthorized {
 			t.Errorf("unauthenticated %s %s want 401, got %d: %s", tc.method, tc.path, code, body)
 		}
+	}
+}
+
+func doGPURawAs(t *testing.T, app *zip.App, method, path, org, user string, rawJSON string) (int, []byte) {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(rawJSON))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Org-Id", org)
+	req.Header.Set("X-User-Id", user)
+	req.Header.Set("X-User-Owner", org)
+	resp, err := app.Test(req, zip.TestConfig{Timeout: 10 * time.Second, FailOnTimeout: true})
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(resp.Body)
+	return resp.StatusCode, buf.Bytes()
+}
+
+// TestCLIToCloudToHanzodCrossBoundaryContract feeds the EXACT verbatim JSON emitted
+// by hanzoai/cli's `build_run_body` through POST /v1/gpus/run and POST /v1/gpus/:id/run
+// and asserts that the enqueued activity on namespace "gpu" carries the exact field names
+// and JSON types decoded by hanzoai/node's `daemon/src/tasks_worker/claim.rs`:
+//   - input.command: string (Value::as_str)
+//   - input.required_backend: uppercase string ("CUDA" / "METAL" / "ROCM")
+//   - input.memory_gb: whole-GiB integer (Value::as_u64)
+//   - input.when_idle_only: bool (Value::as_bool)
+//
+// Also verifies top-level convenience folding (so flat callers never silently lose
+// command/backend/memory_gb/when_idle) and fail-closed 422 on commandless runs.
+func TestCLIToCloudToHanzodCrossBoundaryContract(t *testing.T) {
+	wf := startMockWorkflowPeer(t)
+	stubOrgDevices(t, map[string][]client.HostDevice{
+		"acme": {
+			{ID: multiGPUDevID, Name: "hgx-4", Owner: "app:acme/grid", Fleet: true, State: "online"},
+		},
+	})
+	app := mountApp(t, &fakeVisor{})
+
+	decodeStrictInt := func(t *testing.T, raw json.RawMessage) map[string]any {
+		t.Helper()
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		var out map[string]any
+		if err := dec.Decode(&out); err != nil {
+			t.Fatalf("decode enqueued input %s: %v", string(raw), err)
+		}
+		return out
+	}
+
+	// 1. Minimal verbatim CLI output (`hanzo gpu run -- nvidia-smi`)
+	minimalCLI := `{"type":"hanzod.run","input":{"command":"nvidia-smi"}}`
+	if code, body := doGPURawAs(t, app, http.MethodPost, "/v1/gpus/run", "acme", "u-bob", minimalCLI); code != http.StatusOK {
+		t.Fatalf("minimal CLI payload = %d: %s", code, body)
+	}
+	enq := wf.enqueues[len(wf.enqueues)-1]
+	if enq.Namespace != "gpu" || enq.Queue != "gpu" || enq.Type != "hanzod.run" {
+		t.Fatalf("minimal enqueue meta = %+v", enq)
+	}
+	in1 := decodeStrictInt(t, enq.Input)
+	if in1["command"] != "nvidia-smi" {
+		t.Fatalf("minimal input.command = %#v, want \"nvidia-smi\"", in1["command"])
+	}
+	if _, hasIdle := in1["when_idle_only"]; hasIdle {
+		t.Fatalf("minimal input must not fabricate when_idle_only: %v", in1)
+	}
+
+	// 2. Full verbatim CLI output with --gpu, --backend cuda, --memory-gb 80, --when-idle
+	fullCLI := `{"type":"hanzod.run","gpu":"` + multiGPUDevID + `:2","when_idle_only":true,"input":{"command":"python3 train.py --fp16 --note 'hello world'","required_backend":"CUDA","memory_gb":80,"when_idle_only":true}}`
+	if code, body := doGPURawAs(t, app, http.MethodPost, "/v1/gpus/run", "acme", "u-bob", fullCLI); code != http.StatusOK {
+		t.Fatalf("full CLI payload = %d: %s", code, body)
+	}
+	enq = wf.enqueues[len(wf.enqueues)-1]
+	if enq.Namespace != "gpu" || enq.Queue != "gpu:"+multiGPUDevID || enq.Type != "hanzod.run" {
+		t.Fatalf("full enqueue meta = %+v", enq)
+	}
+	in2 := decodeStrictInt(t, enq.Input)
+	if in2["command"] != "python3 train.py --fp16 --note 'hello world'" {
+		t.Fatalf("full input.command = %#v", in2["command"])
+	}
+	if in2["required_backend"] != "CUDA" {
+		t.Fatalf("full input.required_backend = %#v, want \"CUDA\"", in2["required_backend"])
+	}
+	if n, ok := in2["memory_gb"].(json.Number); !ok || n.String() != "80" {
+		t.Fatalf("full input.memory_gb = %#v, want integer 80", in2["memory_gb"])
+	}
+	if in2["when_idle_only"] != true {
+		t.Fatalf("full input.when_idle_only = %#v, want true", in2["when_idle_only"])
+	}
+	if idx, ok := in2["gpu_index"].(json.Number); !ok || idx.String() != "2" {
+		t.Fatalf("full input.gpu_index = %#v, want integer 2", in2["gpu_index"])
+	}
+
+	// 3. Targeted route POST /v1/gpus/<device_id>:1/run with verbatim CLI output (--backend rocm --memory-gb 24.5 -> 25)
+	targetedCLI := `{"type":"hanzod.run","gpu":"` + multiGPUDevID + `:1","input":{"command":"rocminfo","required_backend":"ROCM","memory_gb":25}}`
+	if code, body := doGPURawAs(t, app, http.MethodPost, "/v1/gpus/"+multiGPUDevID+":1/run", "acme", "u-bob", targetedCLI); code != http.StatusOK {
+		t.Fatalf("targeted CLI payload = %d: %s", code, body)
+	}
+	enq = wf.enqueues[len(wf.enqueues)-1]
+	if enq.Namespace != "gpu" || enq.Queue != "gpu:"+multiGPUDevID || enq.Type != "hanzod.run" {
+		t.Fatalf("targeted enqueue meta = %+v", enq)
+	}
+	in3 := decodeStrictInt(t, enq.Input)
+	if in3["command"] != "rocminfo" || in3["required_backend"] != "ROCM" {
+		t.Fatalf("targeted input = %v", in3)
+	}
+	if n, ok := in3["memory_gb"].(json.Number); !ok || n.String() != "25" {
+		t.Fatalf("targeted input.memory_gb = %#v, want integer 25", in3["memory_gb"])
+	}
+	if idx, ok := in3["gpu_index"].(json.Number); !ok || idx.String() != "1" {
+		t.Fatalf("targeted input.gpu_index = %#v, want integer 1", in3["gpu_index"])
+	}
+
+	// 4. Top-level convenience fields fold cleanly into input (zero silent drops).
+	flatCaller := `{"type":"hanzod.run","command":["python3","eval.py","--tag","a b"],"backend":"metal","memory_gb":24.5,"when_idle":true,"input":{"benchmark":"gsm8k","split":"test"}}`
+	if code, body := doGPURawAs(t, app, http.MethodPost, "/v1/gpus/run", "acme", "u-bob", flatCaller); code != http.StatusOK {
+		t.Fatalf("flat convenience payload = %d: %s", code, body)
+	}
+	enq = wf.enqueues[len(wf.enqueues)-1]
+	in4 := decodeStrictInt(t, enq.Input)
+	if in4["command"] != "python3 eval.py --tag 'a b'" {
+		t.Fatalf("folded command = %#v", in4["command"])
+	}
+	if in4["required_backend"] != "METAL" {
+		t.Fatalf("folded required_backend = %#v, want \"METAL\"", in4["required_backend"])
+	}
+	if n, ok := in4["memory_gb"].(json.Number); !ok || n.String() != "25" {
+		t.Fatalf("folded memory_gb = %#v, want ceiling integer 25", in4["memory_gb"])
+	}
+	if in4["when_idle_only"] != true {
+		t.Fatalf("folded when_idle_only = %#v, want true", in4["when_idle_only"])
+	}
+	if in4["benchmark"] != "gsm8k" || in4["split"] != "test" {
+		t.Fatalf("existing input fields must be preserved verbatim: %v", in4)
+	}
+
+	// 5. input.script satisfies command requirement (matches hanzod claim.rs:1506).
+	withScript := `{"type":"research.bench","input":{"script":"nvidia-smi && echo ok"}}`
+	if code, body := doGPURawAs(t, app, http.MethodPost, "/v1/gpus/run", "acme", "u-bob", withScript); code != http.StatusOK {
+		t.Fatalf("script payload = %d: %s", code, body)
+	}
+
+	// 6. Fail closed (422) on commandless hanzod.run / research.bench — never enqueue a no-op job!
+	beforeRejects := len(wf.enqueues)
+	for _, tc := range []struct {
+		name string
+		path string
+		body string
+	}{
+		{"hanzod.run empty body", "/v1/gpus/run", `{"type":"hanzod.run"}`},
+		{"hanzod.run blank command", "/v1/gpus/run", `{"type":"hanzod.run","input":{"command":"   "}}`},
+		{"hanzod.run empty argv", "/v1/gpus/run", `{"type":"hanzod.run","command":[]}`},
+		{"research.bench missing command", "/v1/gpus/run", `{"type":"research.bench","input":{"name":"noop"}}`},
+		{"default type missing command", "/v1/gpus/run", `{}`},
+		{"targeted hanzod.run missing command", "/v1/gpus/" + multiGPUDevID + ":0/run", `{"type":"hanzod.run","input":{"memory_gb":8}}`},
+	} {
+		code, body := doGPURawAs(t, app, http.MethodPost, tc.path, "acme", "u-bob", tc.body)
+		if code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: got %d (%s), want 422", tc.name, code, body)
+		}
+	}
+	if len(wf.enqueues) != beforeRejects {
+		t.Fatalf("commandless jobs must never enqueue: enqueues grew from %d to %d", beforeRejects, len(wf.enqueues))
 	}
 }
