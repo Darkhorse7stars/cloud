@@ -20,27 +20,18 @@
 package compute
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net/http"
-	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"hanzo.ai/cloud/client"
-	devicespeer "hanzo.ai/cloud/client/devices"
 	"hanzo.ai/cloud/client/workflow"
 	"hanzo.ai/cloud/samples"
 	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/cloud/sdk/principal"
 	tasks "hanzo.ai/tasks/pkg/tasks"
 	"zap-proto.io/zip"
 )
@@ -413,190 +404,7 @@ func byoGPUSummary(gpus []byoGPU) string {
 	return strings.Join(names, ", ")
 }
 
-// ---- gpu-jobs queue: the org's per-GPU render queue, visible + manageable ----
-//
-// The render queue lives in the tasks namespace `gpu-jobs`. A job's TARGET is the
-// taskQueue VALUE: "gpu:<device id>" is claimed only by that machine (cli/gpu.go claims its
-// own lane first), the shared value "gpu-jobs" is the any-GPU broadcast. This reads
-// that queue org-scoped (the SAME ActivitiesForOrg primitive byoWorkers uses) and
-// serves it on GET /v1/compute/fleet/jobs, with POST /v1/compute/fleet/jobs/:id/cancel to manage it.
-
-// jobsNamespace is the tasks namespace the render queue lives in. gpuQueuePrefix
-// mirrors the CLI/dispatcher convention — ONE way to name a per-GPU lane.
-const (
-	jobsNamespace  = "gpu-jobs"
-	gpuQueuePrefix = "gpu:"
-	// evalJobPrefix begins the type of every job the eval service makes. The queue
-	// takes them from the service and from nobody else.
-	evalJobPrefix = "eval."
-)
-
-// gpuJob is one row of the gpu-jobs queue, normalized for the console + CLI. The
-// full ComfyUI graph (activity Input) is intentionally OMITTED — the list is a queue
-// view, not a render spec; `label` carries the cheap SaveImage prefix, and the tasks
-// describe endpoint serves the graph. `gpu` is the TARGET lane, `worker` the
-// claiming node — they differ (a shared-lane job has no target but has a claimant
-// once picked up), and the UI needs both.
-type gpuJob struct {
-	// ID is the job's id, and the id the cancel route takes. The dispatcher sets it
-	// equal to the render's prompt id, so it is the same value the studio knows the
-	// job by.
-	ID string `json:"id"`
-	// RunID identifies this execution of the job. It equals ID for a job the
-	// dispatcher submitted, which is why a cancel that omits it still works.
-	RunID string `json:"runId,omitempty"`
-	// Type is the work being done ("studio.render") — what the claiming worker has
-	// to be able to execute.
-	Type string `json:"type,omitempty"`
-	// Status is the job's lifecycle state: queued, running, completed, failed or
-	// canceled — plus "stalled", which is this surface's own reading of a job that
-	// is STARTED whose worker died: its lease has elapsed and no reaper has taken
-	// it back yet. Without it such a job reads "running" forever. An engine state
-	// this surface does not recognize passes through lower-cased rather than being
-	// coerced into one of these.
-	Status string `json:"status"`
-	// GPU is the device id of the machine this job is aimed AT — the lane "gpu:<id>" it was submitted
-	// on. Empty means the shared any-GPU lane: it was not aimed anywhere and the
-	// first free worker takes it.
-	GPU string `json:"gpu,omitempty"`
-	// Worker is the node that actually CLAIMED the job, which is not always the one
-	// it was aimed at: a shared-lane job has no GPU but does have a Worker once
-	// picked up. Empty while the job is still waiting.
-	Worker string `json:"worker,omitempty"`
-	// Label is the cheap human name for the render — the output filename prefix
-	// lifted out of the submitted graph. Empty when the graph carried none. The
-	// graph itself is never in this list; the tasks describe endpoint serves it.
-	Label string `json:"label,omitempty"`
-	// Attempt is which try this is, counting from 1. Above 1 means the job was
-	// retried after a failed or abandoned run.
-	Attempt int `json:"attempt,omitempty"`
-	// StartTime is when a worker began executing the job, RFC 3339. Empty while it
-	// is still queued.
-	StartTime string `json:"startTime,omitempty"`
-	// CloseTime is when the job reached a terminal state, RFC 3339. Empty means it
-	// is still live — queued, running or stalled.
-	CloseTime string `json:"closeTime,omitempty"`
-	// LastHeartbeat is the claiming worker's most recent beat on this job, RFC 3339
-	// — the evidence a long render is still alive rather than wedged.
-	LastHeartbeat string `json:"lastHeartbeat,omitempty"`
-	// LeaseExpiry is when the worker's claim lapses, RFC 3339. Past it with the job
-	// still STARTED, the claimant is presumed dead and Status reads "stalled".
-	LeaseExpiry string `json:"leaseExpiry,omitempty"`
-	// FailureCause is the engine's reason the job failed. Empty unless it did.
-	FailureCause string `json:"failureCause,omitempty"`
-	// Result is the claiming worker's terminal JSON output once the job reaches
-	// "completed", populated on GET /v1/compute/fleet/jobs/:id and omitted on the
-	// queue summary list so polling one job returns its full benchmark or render payload.
-	Result json.RawMessage `json:"result,omitempty"`
-}
-
-// gpuTarget parses the GPU a job targets from its taskQueue: "gpu:<id>" → "<id>";
-// the shared lane (or any non-prefixed queue) → "".
-func gpuTarget(taskQueue string) string {
-	if id, ok := strings.CutPrefix(taskQueue, gpuQueuePrefix); ok {
-		return id
-	}
-	return ""
-}
-
-// normalizeStatus maps the engine's ACTIVITY_TASK_STATE_* enum to the console's
-// lifecycle vocabulary. An unknown state passes through lower-cased (honest — never
-// silently "queued").
-func normalizeStatus(s string) string {
-	switch s {
-	case "ACTIVITY_TASK_STATE_SCHEDULED":
-		return "queued"
-	case "ACTIVITY_TASK_STATE_STARTED":
-		return "running"
-	case "ACTIVITY_TASK_STATE_COMPLETED":
-		return "completed"
-	case "ACTIVITY_TASK_STATE_FAILED":
-		return "failed"
-	case "ACTIVITY_TASK_STATE_CANCELED":
-		return "canceled"
-	}
-	return strings.ToLower(strings.TrimPrefix(s, "ACTIVITY_TASK_STATE_"))
-}
-
-// renderLabel extracts the cheap human label for a studio.render job — the
-// SaveImage/SaveVideo/SaveWEBM filename_prefix from the ComfyUI graph in the activity
-// Input. Fully defensive: any shape it does not recognize yields "" (the list never
-// decodes or echoes the full graph).
-func renderLabel(input any) string {
-	m, ok := input.(map[string]any)
-	if !ok {
-		return ""
-	}
-	prompt, ok := m["prompt"].(map[string]any)
-	if !ok {
-		if n, ok := m["name"].(string); ok {
-			return strings.TrimSpace(n)
-		}
-		return ""
-	}
-	for _, n := range prompt {
-		node, ok := n.(map[string]any)
-		if !ok {
-			continue
-		}
-		switch node["class_type"] {
-		case "SaveImage", "SaveVideo", "SaveWEBM":
-			if inp, ok := node["inputs"].(map[string]any); ok {
-				if p, ok := inp["filename_prefix"].(string); ok && strings.TrimSpace(p) != "" {
-					return p
-				}
-			}
-		}
-	}
-	return ""
-}
-
-// Reading the queue at scale: the engine's single-page ActivitiesForOrg caps at 100
-// rows in hash order, so a busy org past ~100 lifetime activities sees a RANDOM subset
-// — live jobs hidden, busy GPUs read idle, online workers dropped. These bounds drive
-// a complete cursor-walk (ActivitiesPageForOrg) plus a recency-sort + terminal cap so
-// the surface is correct AND bounded regardless of lifetime volume.
-const (
-	activityPageSize = 10000 // one wide page normally covers the whole shard in a single scan
-	maxActivityPages = 50    // safety valve (→ up to 500k rows) so a runaway can't loop forever
-	maxTerminalJobs  = 50    // terminal history kept in the queue view; ALL live jobs are always kept
-)
-
-// allActivitiesForOrg cursor-walks the org's activities in ns to COMPLETION, defeating
-// the 100-row truncation. Fail-soft: an unreachable engine or a read error yields what
-// it has so far (possibly nil), never an error — a queue/fleet read must never 500 the
-// board.
-//
-// It ASKS the tasks app rather than reading an engine here, because the engine is
-// per-PROCESS (durable.go: its SQLite has one writer, so every app embeds its own over
-// its own data dir). Both namespaces this walks are written through the tasks surface —
-// a BYO worker registers its presence in `fleet` and claims out of `gpu-jobs` — so the
-// rows have never been in visor's engine. Reading the local one returned an empty page
-// with no error, and an online GPU that was heartbeating every 30s appeared on
-// /v1/compute/machines, /v1/compute/gpus, /v1/compute/fleet/workers, the board and studio's node badges as no
-// fleet at all. The org travels as the CALLER, never as an argument, so this cannot
-// page another tenant.
-func allActivitiesForOrg(ctx context.Context, org, ns string) []tasks.StandaloneActivity {
-	var out []tasks.StandaloneActivity
-	cursor := ""
-	for range maxActivityPages {
-		page, err := workflow.WorkflowActivities(asCaller(ctx, org),
-			&client.ActivitiesIn{Namespace: ns, Cursor: cursor, Size: activityPageSize})
-		if err != nil || page == nil {
-			return out
-		}
-		var rows []tasks.StandaloneActivity
-		if err := json.Unmarshal(page.Rows, &rows); err != nil {
-			return out
-		}
-		out = append(out, rows...)
-		if page.Next == "" || len(rows) == 0 {
-			break
-		}
-		cursor = page.Next
-	}
-	return out
-}
+// ---- /v1/compute/fleet/jobs* thin aliases over the ONE GPU queue in gpus.go ----
 
 func allFleetActivitiesForOrg(ctx context.Context, org string) []fleetActivityRow {
 	var out []fleetActivityRow
@@ -620,153 +428,6 @@ func allFleetActivitiesForOrg(ctx context.Context, org string) []fleetActivityRo
 	return out
 }
 
-// leaseElapsed reports whether an RFC3339 lease expiry is already in the past.
-func leaseElapsed(leaseExpiry string, now time.Time) bool {
-	if leaseExpiry == "" {
-		return false
-	}
-	exp, err := time.Parse(time.RFC3339, leaseExpiry)
-	return err == nil && now.After(exp)
-}
-
-// toGPUJob projects one activity onto the console's gpuJob, normalizing status and
-// flagging a STALLED run: a job STARTED whose lease elapsed (its worker died) but which
-// the reaper has not yet reclaimed — otherwise it reads "running" forever. now is
-// shared across the page so every row is judged against one clock.
-func toGPUJob(a tasks.StandaloneActivity, now time.Time) gpuJob {
-	j := gpuJob{
-		ID:            a.Execution.WorkflowId,
-		RunID:         a.Execution.RunId,
-		Type:          a.Type.Name,
-		Status:        normalizeStatus(a.Status),
-		GPU:           gpuTarget(a.TaskQueue),
-		Worker:        a.Identity,
-		Label:         renderLabel(a.Input),
-		Attempt:       a.Attempt,
-		StartTime:     a.StartTime,
-		CloseTime:     a.CloseTime,
-		LastHeartbeat: a.LastHeartbeatTime,
-		LeaseExpiry:   a.LeaseExpiry,
-		FailureCause:  a.FailureCause,
-	}
-	if j.Status == "running" && leaseElapsed(a.LeaseExpiry, now) {
-		j.Status = "stalled"
-	}
-	return j
-}
-
-// jobRecency is a job's most-recent activity timestamp for recency sorting. RFC3339
-// sorts lexically = chronologically (the engine writes UTC Z), so the max string is
-// the latest moment the job did anything.
-func jobRecency(j gpuJob) string {
-	r := max(j.CloseTime, max(j.LastHeartbeat, j.StartTime))
-	return r
-}
-
-// isTerminalJob reports whether a normalized status is a finished lifecycle state.
-func isTerminalJob(status string) bool {
-	switch status {
-	case "completed", "failed", "canceled":
-		return true
-	}
-	return false
-}
-
-// gpuJobs reads the org's ENTIRE gpu-jobs queue (all pages), most-recent-first, keeping
-// every LIVE job (queued/running/stalled) and bounding terminal history to the most
-// recent maxTerminalJobs — so a busy org's live work is never hidden by truncation and
-// the view stays bounded. The SAME cursor-walk backs byoWorkers, so jobs and workers
-// can never disagree about the tenant. Fail-soft throughout.
-func gpuJobs(ctx context.Context, org string) []gpuJob {
-	acts := allActivitiesForOrg(ctx, org, jobsNamespace)
-	now := time.Now().UTC()
-	all := make([]gpuJob, 0, len(acts))
-	for _, a := range acts {
-		all = append(all, toGPUJob(a, now))
-	}
-	return orderAndBoundJobs(all)
-}
-
-// orderAndBoundJobs recency-sorts (newest first) and caps terminal history to
-// maxTerminalJobs while keeping EVERY live job (queued/running/stalled) — the
-// correctness-plus-bound the queue view needs past 100 lifetime rows. Pure, so it is
-// unit-tested directly with >100 rows.
-func orderAndBoundJobs(all []gpuJob) []gpuJob {
-	sort.SliceStable(all, func(i, j int) bool { return jobRecency(all[i]) > jobRecency(all[j]) })
-	out := make([]gpuJob, 0, len(all))
-	terminal := 0
-	for _, j := range all { // recency-desc: the first maxTerminalJobs terminal rows are the newest
-		if isTerminalJob(j.Status) {
-			if terminal >= maxTerminalJobs {
-				continue
-			}
-			terminal++
-		}
-		out = append(out, j)
-	}
-	return out
-}
-
-// filterGPUJobs narrows jobs to one GPU's queue and/or a lifecycle status. Empty
-// gpu/status match all. "spark's queue" is job.gpu==spark (targeted at it) OR
-// job.worker==spark (it is running the job), so a shared-lane job spark picked up
-// still shows under ?gpu=spark. gpu=="shared" (or the namespace name) selects the
-// any-GPU lane: no target and no claimant yet. status matches the normalized form.
-func filterGPUJobs(jobs []gpuJob, gpu, status string) []gpuJob {
-	// Node ids are lower-case (sanitized hostnames), so match the filter
-	// case-insensitively — ?gpu=Spark must find spark, like ?status= is normalized.
-	gpu = strings.ToLower(strings.TrimSpace(gpu))
-	if node, ok := strings.CutPrefix(gpu, gpuQueuePrefix); ok && node != "" {
-		gpu = node
-	}
-	status = strings.ToLower(strings.TrimSpace(status))
-	sharedOnly := gpu == "shared" || gpu == jobsNamespace
-	out := make([]gpuJob, 0, len(jobs))
-	for _, j := range jobs {
-		switch {
-		case sharedOnly:
-			if j.GPU != "" || j.Worker != "" {
-				continue
-			}
-		case gpu != "" && j.GPU != gpu && j.Worker != gpu:
-			continue
-		}
-		if status != "" && j.Status != status {
-			continue
-		}
-		out = append(out, j)
-	}
-	return out
-}
-
-// jobCount is a node's live queue depth: queued (waiting) + running (in flight).
-type jobCount struct{ queued, running int }
-
-// gpuJobCounts attributes each job to a GPU node: a QUEUED job to its target lane
-// (only a targeted job belongs to a specific GPU — a shared-lane queued job could go
-// to any), a RUNNING job to the node actually claiming it. Feeds the board's
-// per-unit Queued/Running.
-func gpuJobCounts(jobs []gpuJob) map[string]jobCount {
-	out := map[string]jobCount{}
-	for _, j := range jobs {
-		switch j.Status {
-		case "queued":
-			if j.GPU != "" {
-				c := out[j.GPU]
-				c.queued++
-				out[j.GPU] = c
-			}
-		case "running":
-			if j.Worker != "" {
-				c := out[j.Worker]
-				c.running++
-				out[j.Worker] = c
-			}
-		}
-	}
-	return out
-}
-
 // jobFilter narrows the queue WITHIN the caller's tenant. Both are optional; the
 // org is never one of them.
 type jobFilter struct {
@@ -779,16 +440,16 @@ type jobFilter struct {
 	Status string `json:"status"`
 }
 
-// jobList is the org's render queue.
+// jobList is the org's GPU queue.
 type jobList struct {
 	// Jobs is the queue, most-recent-first. Every LIVE job is present; terminal
 	// history is capped, so a busy org's running work is never crowded out.
 	Jobs []gpuJob `json:"jobs"`
 }
 
-// listFleetJobs returns the caller org's gpu-jobs render queue, each row tagged with
-// the GPU it targets (empty = the shared any-GPU lane) and the node claiming it,
-// optionally narrowed to one GPU's queue and/or one status.
+// listFleetJobs returns the caller org's GPU queue (canonical "gpu" + rolling-upgrade
+// "gpu-jobs"), each row tagged with the GPU it targets (empty = the shared any-GPU lane)
+// and the node claiming it, optionally narrowed to one GPU's queue and/or one status.
 //
 // A job whose worker died — STARTED with an elapsed lease and not yet reclaimed —
 // reads "stalled", not "running". Fail-soft: an unavailable tasks engine yields an
@@ -803,70 +464,18 @@ func (o ops) listFleetJobs(ctx context.Context, in *jobFilter) (*jobList, error)
 	return &jobList{Jobs: filterGPUJobs(gpuJobs(ctx, org), in.GPU, in.Status)}, nil
 }
 
-const (
-	defaultJobTimeoutSecs = 3600
-	maxJobTimeoutSecs     = 14400
-	defaultJobHeartbeat   = 2 * time.Minute
-	defaultJobWaitWindow  = 7 * 24 * time.Hour
-	maxJobAttempts        = 10
-)
-
-var fleetJobRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
-
-// deviceRE is the id the device registry issues a machine at link: dev_ (or src_, for
-// one linked before /v1/devices) and 32 lowercase hex digits. A queue names a machine
-// by it and by nothing its owner typed.
-var deviceRE = regexp.MustCompile(`^(?:dev|src)_[0-9a-f]{32}$`)
-
-// jobTarget reads the machine a job is aimed at: "" for the shared lane, else the
-// device id. A node's name is how the fleet shows it, never where work for it goes:
-// two machines may carry one, and a queue that went by a name would hand a job to
-// whoever took it first.
-func jobTarget(raw string) (string, error) {
-	id := strings.ToLower(strings.TrimSpace(raw))
-	switch id {
-	case "", "shared", jobsNamespace:
-		return "", nil
-	}
-	id = strings.TrimPrefix(id, gpuQueuePrefix)
-	if !deviceRE.MatchString(id) {
-		return "", zip.ErrBadRequest("invalid gpu: a machine is named by its device id (dev_…), or shared")
-	}
-	return id, nil
-}
-
-// deviceOf is the active device of org that id names, as the registry answers for the
-// caller. A device the org does not hold is a refusal and a registry that cannot answer
-// is an error, never a job or a reservation that skips the check. A test replaces it.
-var deviceOf = func(ctx context.Context, org, id string) (client.HostDevice, error) {
-	out, err := devicespeer.DevicesHosts(asCaller(ctx, org), &client.HostIn{ID: id})
-	if err != nil {
-		return client.HostDevice{}, zip.Errorf(http.StatusServiceUnavailable, "device registry: %v", err)
-	}
-	if len(out.Devices) != 1 {
-		return client.HostDevice{}, zip.ErrBadRequest("no machine of this org has that device id")
-	}
-	return out.Devices[0], nil
-}
-
-func mintFleetJobID() string {
-	var b [8]byte
-	_, _ = rand.Read(b[:])
-	return "job-" + hex.EncodeToString(b[:])
-}
-
-// jobSubmit enqueues one job onto the caller org's BYO GPU fleet (`gpu-jobs`).
+// jobSubmit enqueues one job onto the caller org's canonical "gpu" fleet queue.
 type jobSubmit struct {
 	// ID is an optional caller-chosen job id for idempotent submission; re-submitting
 	// an existing id returns the existing job unchanged. Generated when omitted.
 	ID string `json:"id,omitempty"`
-	// Type is the worker handler to invoke: "research.bench", "studio.render",
-	// "fn.run", or "echo". Defaults to "research.bench" when omitted. Types that
-	// begin "eval." are the eval service's own and are refused here.
+	// Type is the worker handler to invoke: "research.bench", "engine.serve",
+	// "studio.render", "fn.run", "hanzod.run", or "echo". Defaults to "research.bench"
+	// when omitted. Types that begin "eval." are the eval service's own and are refused here.
 	Type string `json:"type,omitempty"`
 	// GPU targets one linked machine by its device id (routing to "gpu:<id>"): the id the
 	// device registry issued it, never what it is called. Omit or pass "shared" to
-	// broadcast on the shared "gpu-jobs" lane.
+	// broadcast on the shared "gpu" lane.
 	GPU string `json:"gpu,omitempty"`
 	// Input is the handler-specific JSON payload handed verbatim to the claiming worker
 	// (at most 1 MiB; defaults to {} when empty).
@@ -885,7 +494,7 @@ type jobSubmit struct {
 
 // jobSubmitted is the acknowledgement returned when a fleet job is enqueued.
 type jobSubmitted struct {
-	// ID is the job's activity id on the gpu-jobs namespace, used to poll or cancel it.
+	// ID is the job's activity id on the gpu namespace, used to poll or cancel it.
 	ID string `json:"id"`
 	// RunID identifies this execution of the job in the durable engine.
 	RunID string `json:"runId"`
@@ -897,9 +506,9 @@ type jobSubmitted struct {
 	GPU string `json:"gpu,omitempty"`
 }
 
-// submitFleetJob enqueues a job onto the caller org's `gpu-jobs` fleet queue —
+// submitFleetJob enqueues a job onto the caller org's canonical `gpu` fleet queue —
 // targeting a specific linked machine (`gpu: "dev_…"` → queue `gpu:dev_…`) or broadcasting
-// on `gpu-jobs` when `gpu` is omitted. `type` defaults to `research.bench` when
+// on `gpu` when `gpu` is omitted. `type` defaults to `research.bench` when
 // omitted. Idempotent on `id`: re-submitting an existing job id returns that job
 // without duplicating or resetting an active claim.
 //
@@ -910,120 +519,16 @@ func (o ops) submitFleetJob(ctx context.Context, in *jobSubmit) (*jobSubmitted, 
 	if err != nil {
 		return nil, err
 	}
-	id := strings.TrimSpace(in.ID)
-	if id == "" {
-		id = mintFleetJobID()
-	} else if !fleetJobRE.MatchString(id) {
-		return nil, zip.ErrBadRequest("invalid job id")
-	}
-	jobType := cmp.Or(strings.TrimSpace(in.Type), "research.bench")
-	if isEvalJob(jobType) {
-		return nil, zip.Errorf(http.StatusUnprocessableEntity, "%s jobs are made by the eval service for a run of POST /v1/eval/runs; a caller does not submit them", jobType)
-	}
-	target, err := jobTarget(in.GPU)
-	if err != nil {
-		return nil, err
-	}
-	queue := jobsNamespace
-	if target != "" {
-		queue = gpuQueuePrefix + target
-		if _, err = deviceOf(ctx, org, target); err != nil {
-			return nil, err
-		}
-	}
-	rawInput := bytes.TrimSpace(in.Input)
-	if len(rawInput) == 0 {
-		rawInput = []byte("{}")
-	}
-	if !json.Valid(rawInput) {
-		return nil, zip.ErrBadRequest("input must be valid JSON")
-	}
-	timeoutSecs := in.TimeoutSeconds
-	if timeoutSecs <= 0 {
-		timeoutSecs = defaultJobTimeoutSecs
-	}
-	if timeoutSecs > maxJobTimeoutSecs {
-		timeoutSecs = maxJobTimeoutSecs
-	}
-	attempts := in.Attempts
-	if attempts <= 0 {
-		attempts = 1
-	}
-	if attempts > maxJobAttempts {
-		attempts = maxJobAttempts
-	}
-	if o.State.reservations != nil {
-		st, err := o.reservationsFor(org)
-		if err != nil {
-			return nil, err
-		}
-		resID, whenIdle := fleetJobLeaseHints(in, rawInput)
-		callerUser, _ := reservationHolder(c)
-		if err := st.checkJobAdmission(ctx, target, resID, callerUser, principal.Super(c), whenIdle, o.now()); err != nil {
-			var conflict *ReservationConflictError
-			if errors.As(err, &conflict) {
-				c.SetHeader("Retry-After", strconv.Itoa(conflict.RetryAfterSeconds))
-				return nil, conflict.HTTPError()
-			}
-			return nil, err
-		}
-	}
-	act, err := workflow.WorkflowEnqueue(asCaller(ctx, org), &client.EnqueueIn{
-		Namespace: jobsNamespace,
-		ID:        id,
-		Type:      jobType,
-		Queue:     queue,
-		Input:     rawInput,
-		Attempts:  attempts,
-		Heartbeat: defaultJobHeartbeat.String(),
-		Start:     defaultJobWaitWindow.String(),
-		Close:     (time.Duration(timeoutSecs) * time.Second).String(),
-	})
-	if err != nil {
-		if errors.Is(err, cloud.ErrNoPeer) {
-			return nil, zip.Errorf(http.StatusServiceUnavailable, "tasks engine not ready")
-		}
-		if he, ok := errors.AsType[*zip.HTTPError](err); ok {
-			return nil, he
-		}
-		return nil, zip.Errorf(http.StatusBadGateway, "enqueue: %v", err)
-	}
-	runID := id
-	status := "queued"
-	if act != nil && len(act.Row) > 0 {
-		var row tasks.StandaloneActivity
-		if json.Unmarshal(act.Row, &row) == nil {
-			// Idempotent retries can return a job created with a different target or type.
-			if row.TaskQueue != "" {
-				target = gpuTarget(row.TaskQueue)
-			}
-			if row.Type.Name != "" {
-				jobType = row.Type.Name
-			}
-			if row.Execution.RunId != "" {
-				runID = row.Execution.RunId
-			}
-			if row.Status != "" {
-				status = normalizeStatus(row.Status)
-			}
-		}
-	}
-	return &jobSubmitted{
-		ID:     id,
-		RunID:  runID,
-		Type:   jobType,
-		Status: status,
-		GPU:    target,
-	}, nil
+	return o.enqueueGPUJob(ctx, c, org, in, true)
 }
 
-// jobRef addresses one fleet job on the caller org's `gpu-jobs` queue by path `:id`.
+// jobRef addresses one fleet job on the caller org's GPU queue by path `:id`.
 type jobRef struct {
-	// ID is the job (activity) id on the gpu-jobs namespace, bound from the URL path.
+	// ID is the job (activity) id on the gpu namespace, bound from the URL path.
 	ID string `json:"id"`
 }
 
-// getFleetJob returns one job from the caller org's `gpu-jobs` queue by id,
+// getFleetJob returns one job from the caller org's GPU queue by id,
 // including its normalized status, claiming worker, `failureCause` when failed,
 // and `result` JSON once completed — the poll companion to `submitFleetJob`.
 //
@@ -1033,47 +538,10 @@ func (o ops) getFleetJob(ctx context.Context, in *jobRef) (*gpuJob, error) {
 	if err != nil {
 		return nil, err
 	}
-	id := strings.TrimSpace(in.ID)
-	if id == "" {
-		return nil, zip.ErrBadRequest("job id required")
-	}
-	act, err := workflow.WorkflowActivity(asCaller(ctx, org), &client.ActivityIn{
-		Namespace: jobsNamespace,
-		ID:        id,
-	})
-	if err != nil {
-		if errors.Is(err, cloud.ErrNoPeer) {
-			return nil, zip.Errorf(http.StatusServiceUnavailable, "tasks engine not ready")
-		}
-		if he, ok := errors.AsType[*zip.HTTPError](err); ok {
-			return nil, he
-		}
-		return nil, zip.Errorf(http.StatusBadGateway, "describe job: %v", err)
-	}
-	if act == nil || len(act.Row) == 0 {
-		return nil, zip.ErrNotFound("job not found")
-	}
-	var row tasks.StandaloneActivity
-	if err := json.Unmarshal(act.Row, &row); err != nil {
-		return nil, zip.Errorf(http.StatusBadGateway, "decode job: %v", err)
-	}
-	j := toGPUJob(row, time.Now().UTC())
-	if row.Result != nil && !isEvalJob(row.Type.Name) {
-		if b, err := json.Marshal(row.Result); err == nil && string(b) != "null" {
-			j.Result = b
-		}
-	}
-	return &j, nil
+	return o.getJob(ctx, org, in.ID)
 }
 
-// isEvalJob reports whether a job type is one of the eval service's. Its result
-// holds the worker's completions of items a benchmark keeps sealed, so the queue
-// view shows its state and never its output.
-func isEvalJob(jobType string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(jobType)), evalJobPrefix)
-}
-
-// jobCancel identifies the render to cancel and why.
+// jobCancel identifies the job to cancel and why.
 type jobCancel struct {
 	// ID is the job (activity) id, from the URL path.
 	ID string `json:"id"`
@@ -1084,7 +552,7 @@ type jobCancel struct {
 	Reason string `json:"reason"`
 }
 
-// jobCanceled names the render a cancel stopped.
+// jobCanceled names the job a cancel stopped.
 type jobCanceled struct {
 	// Canceled is the job id that was canceled.
 	Canceled string `json:"canceled"`
@@ -1105,25 +573,7 @@ func (o ops) cancelFleetJob(ctx context.Context, in *jobCancel) (*jobCanceled, e
 	if err != nil {
 		return nil, err
 	}
-	id := strings.TrimSpace(in.ID)
-	if id == "" {
-		return nil, zip.ErrBadRequest("job id required")
-	}
-	run := cmp.Or(strings.TrimSpace(in.Run), id)
-	_, err = workflow.WorkflowCancel(asCaller(ctx, org), &client.CancelIn{
-		Namespace: jobsNamespace, ID: id, Run: run,
-		Reason: cmp.Or(strings.TrimSpace(in.Reason), "canceled from console"),
-	})
-	if err != nil {
-		if errors.Is(err, cloud.ErrNoPeer) {
-			return nil, zip.Errorf(http.StatusServiceUnavailable, "tasks engine not ready")
-		}
-		if he, ok := errors.AsType[*zip.HTTPError](err); ok {
-			return nil, he
-		}
-		return nil, zip.Errorf(http.StatusBadGateway, "cancel: %v", err)
-	}
-	return &jobCanceled{Canceled: id, Run: run}, nil
+	return o.cancelJob(ctx, org, in.ID, in.Run, in.Reason)
 }
 
 // asCaller is the context a call to the workflow app is made in: the request's own

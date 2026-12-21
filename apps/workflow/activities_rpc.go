@@ -100,14 +100,25 @@ func planeActivities(ctx context.Context, in *client.ActivitiesIn) (*client.Acti
 }
 
 // The GPU lane, and the fleet job types the plane writes may put on it:
-// studio.render, research.bench, research.tick, hanzod.run, fn.run, and echo.
+// studio.render, engine.serve, research.bench, research.tick, hanzod.run, fn.run, and echo.
 const (
-	laneNS = "gpu-jobs"
+	// laneNS is the canonical tasks namespace for the org's GPU queue.
+	laneNS = "gpu"
+	// legacyLaneNS is the deprecated pre-canonical namespace retained during
+	// rolling upgrades so existing hanzod workers polling "gpu-jobs" do not
+	// drop in-flight jobs.
+	legacyLaneNS = "gpu-jobs"
 	// maxInput bounds a job's input: a graph or benchmark spec, never large binary blobs.
 	maxInput = 1 << 20
 	// maxWindow bounds every window a job states.
 	maxWindow = 30 * 24 * time.Hour
 )
+
+// isLaneNS reports whether ns is the canonical GPU namespace ("gpu") or its
+// deprecated rolling-upgrade compatibility alias ("gpu-jobs").
+func isLaneNS(ns string) bool {
+	return strings.EqualFold(ns, laneNS) || strings.EqualFold(ns, legacyLaneNS)
+}
 
 const evalRun = "eval.run"
 
@@ -153,7 +164,7 @@ func planeEnqueue(ctx context.Context, in *client.EnqueueIn) (*client.Activity, 
 	if org == "" {
 		return nil, zip.ErrForbidden("enqueue: no org on the call")
 	}
-	if in.Namespace != laneNS || !laneTypes[in.Type] {
+	if !isLaneNS(in.Namespace) || !laneTypes[in.Type] {
 		return nil, zip.ErrBadRequest("enqueue: unsupported job type on the " + laneNS + " lane")
 	}
 	if in.ID == "" || in.Queue == "" {
@@ -215,7 +226,7 @@ func planeActivity(ctx context.Context, in *client.ActivityIn) (*client.Activity
 	if org == "" {
 		return nil, zip.ErrForbidden("activity: no org on the call")
 	}
-	if in.Namespace != laneNS {
+	if !isLaneNS(in.Namespace) {
 		return nil, zip.ErrBadRequest("activity: only the " + laneNS + " lane")
 	}
 	eng := engine()
@@ -241,7 +252,7 @@ func planeCancel(ctx context.Context, in *client.CancelIn) (*client.Unit, error)
 	if who.Org == "" {
 		return nil, zip.ErrForbidden("cancel: no org on the call")
 	}
-	if in.Namespace != laneNS {
+	if !isLaneNS(in.Namespace) {
 		return nil, zip.ErrBadRequest("cancel: only the " + laneNS + " lane")
 	}
 	eng := engine()

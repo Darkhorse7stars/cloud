@@ -44,6 +44,7 @@ const (
 	maxModelName        = 128
 	maxAccelerator      = 128
 	maxExecutionClasses = 16
+	maxGPUs             = 64
 	maxMemoryGB         = 1048576
 	maxBeat             = 64 << 10
 	appSubject          = "app:"
@@ -318,8 +319,8 @@ type SourceBeat struct {
 	// within five minutes of the server clock and newer than the last accepted beat),
 	// `version`, `zap` (the reachable ZAP endpoint; empty clears it, and a fleet
 	// device sends none), `providers` (state only, at most 32, replacing the last
-	// set), `busy`, and optionally `execution_classes`, `accelerator` and
-	// `memory_gb`. A field it does not name is refused.
+	// set), `busy`, and optionally `execution_classes`, `accelerator`,
+	// `memory_gb` and `gpus`. A field it does not name is refused.
 	Beat string `json:"beat"`
 	// Sig is the ed25519 signature by the device key, unpadded base64url, over
 	// `hanzo-source-heartbeat/2\n<id>\n<lowercase hex sha256 of beat>\n`.
@@ -336,6 +337,7 @@ type beatDoc struct {
 	ExecutionClasses []string         `json:"execution_classes,omitempty"`
 	Accelerator      string           `json:"accelerator,omitempty"`
 	MemoryGB         int              `json:"memory_gb,omitempty"`
+	GPUs             []DeviceGPU      `json:"gpus,omitempty"`
 }
 
 // SourceBeatReply is the answer to a heartbeat.
@@ -431,6 +433,68 @@ func validateMemoryGB(v int) error {
 		return zip.ErrBadRequest("memory_gb must be a non-negative integer up to 1048576")
 	}
 	return nil
+}
+
+var validGPUBackends = map[string]bool{
+	"cuda":   true,
+	"rocm":   true,
+	"metal":  true,
+	"vulkan": true,
+}
+
+func normalizeDeviceGPUs(in []DeviceGPU) ([]DeviceGPU, error) {
+	if in == nil {
+		return nil, nil
+	}
+	if len(in) > maxGPUs {
+		return nil, zip.ErrBadRequest("too many gpus")
+	}
+	out := make([]DeviceGPU, 0, len(in))
+	seen := make(map[int]struct{}, len(in))
+	for i, g := range in {
+		idx := g.Index
+		if idx < 0 {
+			return nil, zip.ErrBadRequest("gpu index must be non-negative")
+		}
+		if _, dup := seen[idx]; dup {
+			if idx == 0 && i > 0 {
+				idx = i
+			} else {
+				return nil, zip.ErrBadRequest("gpu index repeated")
+			}
+		}
+		seen[idx] = struct{}{}
+		name, err := normalizeAccelerator(g.Name)
+		if err != nil {
+			return nil, err
+		}
+		if name == "" {
+			return nil, zip.ErrBadRequest("gpu name is required")
+		}
+		backend := strings.ToLower(strings.TrimSpace(g.Backend))
+		if backend != "" && !validGPUBackends[backend] {
+			return nil, zip.ErrBadRequest("gpu backend must be from: cuda, rocm, metal, vulkan")
+		}
+		if err := validateMemoryGB(g.MemoryGB); err != nil {
+			return nil, err
+		}
+		var util *float64
+		if g.UtilizationPct != nil {
+			u := *g.UtilizationPct
+			if u < 0 || u > 100 {
+				return nil, zip.ErrBadRequest("gpu utilization_pct must be between 0 and 100")
+			}
+			util = &u
+		}
+		out = append(out, DeviceGPU{
+			Index:          idx,
+			Name:           name,
+			Backend:        backend,
+			MemoryGB:       g.MemoryGB,
+			UtilizationPct: util,
+		})
+	}
+	return out, nil
 }
 
 // beatMessage is the byte string a heartbeat's signature covers: the beat
@@ -589,10 +653,15 @@ func (o ops) heartbeat(ctx context.Context, in *SourceBeat) (*SourceBeatReply, e
 	if err := validateMemoryGB(doc.MemoryGB); err != nil {
 		return nil, err
 	}
+	gpus, err := normalizeDeviceGPUs(doc.GPUs)
+	if err != nil {
+		return nil, err
+	}
 	err = sto.Beat(ctx, subject, in.ID, beat{
 		At: at.Unix(), Version: strings.TrimSpace(doc.Version), Zap: doc.Zap,
 		ExecutionClasses: ecs, HasExecClasses: doc.ExecutionClasses != nil,
 		Accelerator: accel, MemoryGB: doc.MemoryGB,
+		GPUs: gpus, HasGPUs: doc.GPUs != nil,
 		Providers: ps,
 	}, now)
 	switch {

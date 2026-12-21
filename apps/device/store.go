@@ -133,6 +133,7 @@ type row struct {
 	ExecutionClasses []string
 	Accelerator      string
 	MemoryGB         int
+	GPUs             []DeviceGPU
 	// RunJobs is the owner's opt-in to teammates' jobs running on this machine: a
 	// separate choice from sharing a model provider, off at link, never set for a fleet device.
 	RunJobs   bool
@@ -160,6 +161,8 @@ type beat struct {
 	HasExecClasses   bool
 	Accelerator      string
 	MemoryGB         int
+	GPUs             []DeviceGPU
+	HasGPUs          bool
 	Providers        []prov
 }
 
@@ -188,6 +191,7 @@ CREATE TABLE IF NOT EXISTS sources (
   execution_classes_json TEXT NOT NULL DEFAULT '[]',
   accelerator            TEXT NOT NULL DEFAULT '',
   memory_gb              BIGINT NOT NULL DEFAULT 0,
+  gpus_json              TEXT NOT NULL DEFAULT '[]',
   run_jobs               BIGINT NOT NULL DEFAULT 0
 )`, `
 CREATE INDEX IF NOT EXISTS ix_sources_subject ON sources(subject, last_seen)`, `
@@ -258,6 +262,7 @@ CREATE INDEX IF NOT EXISTS ix_provider_accounts_subject ON provider_accounts(sub
 			{"sources", "execution_classes_json", `ALTER TABLE sources ADD COLUMN execution_classes_json TEXT NOT NULL DEFAULT '[]'`},
 			{"sources", "accelerator", `ALTER TABLE sources ADD COLUMN accelerator TEXT NOT NULL DEFAULT ''`},
 			{"sources", "memory_gb", `ALTER TABLE sources ADD COLUMN memory_gb BIGINT NOT NULL DEFAULT 0`},
+			{"sources", "gpus_json", `ALTER TABLE sources ADD COLUMN gpus_json TEXT NOT NULL DEFAULT '[]'`},
 			{"sources", "run_jobs", `ALTER TABLE sources ADD COLUMN run_jobs BIGINT NOT NULL DEFAULT 0`},
 			{"source_providers", "shared", `ALTER TABLE source_providers ADD COLUMN shared BIGINT NOT NULL DEFAULT 0`},
 			{"source_providers", "models_json", `ALTER TABLE source_providers ADD COLUMN models_json TEXT NOT NULL DEFAULT '[]'`},
@@ -286,22 +291,28 @@ CREATE INDEX IF NOT EXISTS ix_provider_accounts_subject ON provider_accounts(sub
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
-const cols = `id, subject, kind, name, os, arch, version, key, zap, last_seen, beat_at, linked_at, revoked_at, share_scope, execution_classes_json, accelerator, memory_gb, run_jobs`
+const cols = `id, subject, kind, name, os, arch, version, key, zap, last_seen, beat_at, linked_at, revoked_at, share_scope, execution_classes_json, accelerator, memory_gb, gpus_json, run_jobs`
 
 type scanner interface{ Scan(...any) error }
 
 func scan(r scanner) (row, error) {
 	var d row
-	var execClassesJSON string
+	var execClassesJSON, gpusJSON string
 	var runJobs int64
 	err := r.Scan(&d.ID, &d.Subject, &d.Kind, &d.Name, &d.OS, &d.Arch, &d.Version, &d.Key, &d.Zap,
-		&d.LastSeen, &d.BeatAt, &d.LinkedAt, &d.RevokedAt, &d.ShareScope, &execClassesJSON, &d.Accelerator, &d.MemoryGB, &runJobs)
+		&d.LastSeen, &d.BeatAt, &d.LinkedAt, &d.RevokedAt, &d.ShareScope, &execClassesJSON, &d.Accelerator, &d.MemoryGB, &gpusJSON, &runJobs)
 	d.RunJobs = runJobs != 0
 	d.ShareScope = normalizeShareScope(d.ShareScope)
 	if execClassesJSON != "" && execClassesJSON != "[]" {
 		var ecs []string
 		if json.Unmarshal([]byte(execClassesJSON), &ecs) == nil && len(ecs) > 0 {
 			d.ExecutionClasses = ecs
+		}
+	}
+	if gpusJSON != "" && gpusJSON != "[]" {
+		var gpus []DeviceGPU
+		if json.Unmarshal([]byte(gpusJSON), &gpus) == nil && len(gpus) > 0 {
+			d.GPUs = gpus
 		}
 	}
 	return d, err
@@ -350,6 +361,17 @@ func encodeExecutionClasses(ecs []string) (string, error) {
 	return string(b), nil
 }
 
+func encodeDeviceGPUs(gpus []DeviceGPU) (string, error) {
+	if len(gpus) == 0 {
+		return "[]", nil
+	}
+	b, err := json.Marshal(gpus)
+	if err != nil {
+		return "", fmt.Errorf("source: gpus: %w", err)
+	}
+	return string(b), nil
+}
+
 // Link registers d for its subject, or refreshes the subject's active source that
 // already holds the same device key (idempotent on subject+key) and reports
 // created=false. A banned key (banned) is errKeyRevoked either way: a row linked
@@ -359,7 +381,11 @@ func (s *Store) Link(ctx context.Context, owner string, d row, id string, now ti
 	if err != nil {
 		return row{}, false, err
 	}
-	if err := dialect.Text(d.Subject, d.Kind, d.Name, d.OS, d.Arch, d.Version, d.Key, d.Zap, execClassesJSON, d.Accelerator); err != nil {
+	gpusJSON, err := encodeDeviceGPUs(d.GPUs)
+	if err != nil {
+		return row{}, false, err
+	}
+	if err := dialect.Text(d.Subject, d.Kind, d.Name, d.OS, d.Arch, d.Version, d.Key, d.Zap, execClassesJSON, d.Accelerator, gpusJSON); err != nil {
 		return row{}, false, fmt.Errorf("source: %w", err)
 	}
 	tx, err := s.d.BeginWrite(ctx, s.db)
@@ -394,9 +420,17 @@ func (s *Store) Link(ctx context.Context, owner string, d row, id string, now ti
 		if d.MemoryGB > 0 {
 			memGB = d.MemoryGB
 		}
+		gpus := got.GPUs
+		if d.GPUs != nil {
+			gpus = d.GPUs
+		}
+		relinkGPUsJSON, err := encodeDeviceGPUs(gpus)
+		if err != nil {
+			return row{}, false, err
+		}
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE sources SET name=$1, os=$2, arch=$3, version=$4, zap=$5, execution_classes_json=$6, accelerator=$7, memory_gb=$8 WHERE id=$9 AND subject=$10`,
-			d.Name, d.OS, d.Arch, d.Version, d.Zap, ecsJSON, accel, memGB, got.ID, d.Subject); err != nil {
+			`UPDATE sources SET name=$1, os=$2, arch=$3, version=$4, zap=$5, execution_classes_json=$6, accelerator=$7, memory_gb=$8, gpus_json=$9 WHERE id=$10 AND subject=$11`,
+			d.Name, d.OS, d.Arch, d.Version, d.Zap, ecsJSON, accel, memGB, relinkGPUsJSON, got.ID, d.Subject); err != nil {
 			return row{}, false, fmt.Errorf("relink: %w", err)
 		}
 		if err := providers(ctx, tx, &got); err != nil {
@@ -406,7 +440,7 @@ func (s *Store) Link(ctx context.Context, owner string, d row, id string, now ti
 			return row{}, false, fmt.Errorf("commit: %w", err)
 		}
 		got.Name, got.OS, got.Arch, got.Version, got.Zap = d.Name, d.OS, d.Arch, d.Version, d.Zap
-		got.ExecutionClasses, got.Accelerator, got.MemoryGB = ecs, accel, memGB
+		got.ExecutionClasses, got.Accelerator, got.MemoryGB, got.GPUs = ecs, accel, memGB, gpus
 		return got, false, nil
 	case !errors.Is(err, sql.ErrNoRows):
 		return row{}, false, fmt.Errorf("lookup: %w", err)
@@ -432,9 +466,9 @@ func (s *Store) Link(ctx context.Context, owner string, d row, id string, now ti
 	d.ID, d.LinkedAt = id, now.Unix()
 	d.ShareScope = normalizeShareScope(d.ShareScope)
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO sources (owner, subject, kind, id, name, os, arch, version, key, zap, linked_at, share_scope, execution_classes_json, accelerator, memory_gb)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
-		owner, d.Subject, d.Kind, d.ID, d.Name, d.OS, d.Arch, d.Version, d.Key, d.Zap, d.LinkedAt, d.ShareScope, execClassesJSON, d.Accelerator, d.MemoryGB); err != nil {
+		`INSERT INTO sources (owner, subject, kind, id, name, os, arch, version, key, zap, linked_at, share_scope, execution_classes_json, accelerator, memory_gb, gpus_json)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+		owner, d.Subject, d.Kind, d.ID, d.Name, d.OS, d.Arch, d.Version, d.Key, d.Zap, d.LinkedAt, d.ShareScope, execClassesJSON, d.Accelerator, d.MemoryGB, gpusJSON); err != nil {
 		return row{}, false, fmt.Errorf("insert: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -797,9 +831,20 @@ func (s *Store) Beat(ctx context.Context, subject, id string, b beat, now time.T
 	if b.MemoryGB > 0 {
 		memGB = b.MemoryGB
 	}
+	gpus := d.GPUs
+	if b.HasGPUs {
+		gpus = b.GPUs
+	}
+	gpusJSON, err := encodeDeviceGPUs(gpus)
+	if err != nil {
+		return err
+	}
+	if err := dialect.Text(gpusJSON); err != nil {
+		return fmt.Errorf("source: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE sources SET version=$1, zap=$2, last_seen=$3, beat_at=$4, execution_classes_json=$5, accelerator=$6, memory_gb=$7 WHERE id=$8 AND subject=$9`,
-		b.Version, b.Zap, now.Unix(), b.At, ecsJSON, accel, memGB, id, subject); err != nil {
+		`UPDATE sources SET version=$1, zap=$2, last_seen=$3, beat_at=$4, execution_classes_json=$5, accelerator=$6, memory_gb=$7, gpus_json=$8 WHERE id=$9 AND subject=$10`,
+		b.Version, b.Zap, now.Unix(), b.At, ecsJSON, accel, memGB, gpusJSON, id, subject); err != nil {
 		return fmt.Errorf("beat: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM source_providers WHERE id=$1`, id); err != nil {

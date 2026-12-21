@@ -181,7 +181,12 @@ func TestFleetJobsFailSoftAndIngest(t *testing.T) {
 	if code, _ := do(t, app, http.MethodPost, "/v1/compute/fleet/samples", "acme", map[string]any{"gpuUtil": 0.5}); code != http.StatusBadRequest {
 		t.Fatalf("unit-less sample want 400, got %d", code)
 	}
-	// Cancel with no engine wired is a clean 503, not a panic/500.
+	// Cancel, Submit + Get with no workflow peer wired are clean 503s.
+	sockDir, _ := os.MkdirTemp("", "nowf")
+	defer os.RemoveAll(sockDir)
+	t.Setenv("ZIP_RUNTIME_DIR", sockDir)
+	plane.Unbind()
+	defer plane.Unbind()
 	if code, _ := do(t, app, http.MethodPost, "/v1/compute/fleet/jobs/j1/cancel", "acme", nil); code != http.StatusServiceUnavailable {
 		t.Fatalf("cancel with unwired engine want 503, got %d", code)
 	}
@@ -190,12 +195,6 @@ func TestFleetJobsFailSoftAndIngest(t *testing.T) {
 			t.Errorf("gpu=%q want 400, got %d", gpu, code)
 		}
 	}
-	// Submit + Get with no workflow peer wired are clean 503s.
-	sockDir, _ := os.MkdirTemp("", "nowf")
-	defer os.RemoveAll(sockDir)
-	t.Setenv("ZIP_RUNTIME_DIR", sockDir)
-	plane.Unbind()
-	defer plane.Unbind()
 	machines(t, dgx)
 	if code, _ := do(t, app, http.MethodPost, "/v1/compute/fleet/jobs", "acme", map[string]any{"gpu": dgxID, "input": map[string]any{"name": "probe"}}); code != http.StatusServiceUnavailable {
 		t.Fatalf("submit with unwired workflow peer want 503, got %d", code)
@@ -278,7 +277,7 @@ func TestSubmitAndGetFleetJobRoundTrip(t *testing.T) {
 	if sub.ID != "bench-2026-11-22" || sub.RunID != "bench-2026-11-22" || sub.Type != "research.bench" || sub.Status != "queued" || sub.GPU != dgxID {
 		t.Fatalf("submit response = %+v", sub)
 	}
-	if lastEnq.Namespace != "gpu-jobs" || lastEnq.Queue != "gpu:"+dgxID || lastEnq.Type != "research.bench" || lastEnq.Close != "10m0s" {
+	if lastEnq.Namespace != "gpu" || lastEnq.Queue != "gpu:"+dgxID || lastEnq.Type != "research.bench" || lastEnq.Close != "10m0s" {
 		t.Fatalf("enqueued payload = %+v", lastEnq)
 	}
 

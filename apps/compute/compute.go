@@ -267,6 +267,9 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// and turn a passthrough into a second answer.
 	g.Raw(http.MethodPost, "/machines/:id/:action", cloud.Handle(s, botAction))
 
+	// Top-level /v1/gpus resource group, orthogonal and composable with /v1/devices.
+	mountGPURoutes(app, o)
+
 	s.Log.Info("compute surface mounted", "mode", s.State.backend.Mode(),
 		"target", s.State.backend.Target(), "serviceAuth", serviceClientID() != "", "brand", cloud.Brand())
 	return nil

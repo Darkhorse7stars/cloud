@@ -125,10 +125,11 @@ func route(p string) (path, bool) {
 	return path{ns: "default", kind: first, rest: strings.Split(more, "/")}, true
 }
 
-// polled is a namespace a hanzod worker reads: it claims from gpu-jobs, bridges the
-// workflows left there, and registers in fleet.
+// polled is a namespace a hanzod worker reads: it claims from gpu (and legacy
+// gpu-jobs during rolling upgrades), bridges the workflows left there, and
+// registers in fleet.
 func polled(ns string) bool {
-	return strings.EqualFold(ns, laneNS) || strings.EqualFold(ns, "fleet")
+	return isLaneNS(ns) || strings.EqualFold(ns, "fleet")
 }
 
 func readOnly(method string) bool {

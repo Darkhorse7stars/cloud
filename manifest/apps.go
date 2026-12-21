@@ -444,7 +444,7 @@ var Apps = []App{
 	{Name: "git", Prefixes: []string{"/v1/git", "/v1/runner", "/v1/admin/git"}, Embedded: true},
 	// Lazy: periodic reconcile scheduler is disabled by default (CLOUD_SYNC_RECONCILE_INTERVAL); webhook and manual triggers wake on demand.
 	{Name: "sync", Prefixes: []string{"/v1/sync"}, Embedded: true},
-	{Name: "compute", Prefixes: []string{"/v1/compute"}, Embedded: true},
+	{Name: "compute", Prefixes: []string{"/v1/compute", "/v1/gpus"}, Embedded: true},
 	{Name: "captable", Prefixes: []string{"/v1/captable"}, Embedded: true},
 	{Name: "code", Prefixes: []string{"/v1/code"}, Embedded: true},
 	// lsp answers at its OWN root. code and lsp are two reads of one repository

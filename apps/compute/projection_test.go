@@ -222,7 +222,7 @@ func TestEveryRouteIsTypedOrNamed(t *testing.T) {
 
 	served, typed := map[string]bool{}, map[string]bool{}
 	for path, item := range doc.Paths {
-		if !strings.HasPrefix(path, "/v1/compute") {
+		if !strings.HasPrefix(path, "/v1/compute") && !strings.HasPrefix(path, "/v1/gpus") {
 			continue
 		}
 		for method := range item {
@@ -230,7 +230,7 @@ func TestEveryRouteIsTypedOrNamed(t *testing.T) {
 		}
 	}
 	for key := range reg.Ops {
-		if _, path, ok := strings.Cut(key, " "); ok && strings.HasPrefix(path, "/v1/compute") {
+		if _, path, ok := strings.Cut(key, " "); ok && (strings.HasPrefix(path, "/v1/compute") || strings.HasPrefix(path, "/v1/gpus")) {
 			typed[key] = true
 		}
 	}

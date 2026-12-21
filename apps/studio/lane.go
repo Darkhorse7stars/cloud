@@ -56,13 +56,15 @@ const (
 	cpuAttempts = 3
 )
 
-// The GPU lane (the workflow app's, cli/gpu.go's convention).
+// The GPU lane (the workflow app's canonical "gpu" namespace, with "gpu-jobs"
+// retained as a rolling-upgrade read/cancel compatibility alias).
 const (
-	gpuNS    = "gpu-jobs"
-	gpuType  = "studio.render"
-	gpuStart = 7 * 24 * time.Hour
-	gpuClose = 4 * time.Hour
-	gpuLease = time.Hour
+	gpuNS       = "gpu"
+	legacyGPUNS = "gpu-jobs"
+	gpuType     = "studio.render"
+	gpuStart    = 7 * 24 * time.Hour
+	gpuClose    = 4 * time.Hour
+	gpuLease    = time.Hour
 )
 
 // The engine's states for a standalone activity.
@@ -184,6 +186,9 @@ func (gpuLane) enqueue(ctx context.Context, org string, j job) error {
 func (gpuLane) describe(ctx context.Context, org, id string) (task, error) {
 	a, err := workflow.WorkflowActivity(cloud.For(ctx, org), &client.ActivityIn{Namespace: gpuNS, ID: id})
 	if status(err) == http.StatusNotFound {
+		a, err = workflow.WorkflowActivity(cloud.For(ctx, org), &client.ActivityIn{Namespace: legacyGPUNS, ID: id})
+	}
+	if status(err) == http.StatusNotFound {
 		return task{}, errNoJob
 	}
 	if err != nil {
@@ -199,6 +204,9 @@ func (gpuLane) describe(ctx context.Context, org, id string) (task, error) {
 
 func (gpuLane) cancel(ctx context.Context, org, id, reason string) error {
 	_, err := workflow.WorkflowCancel(cloud.For(ctx, org), &client.CancelIn{Namespace: gpuNS, ID: id, Reason: reason})
+	if status(err) == http.StatusNotFound {
+		_, err = workflow.WorkflowCancel(cloud.For(ctx, org), &client.CancelIn{Namespace: legacyGPUNS, ID: id, Reason: reason})
+	}
 	switch status(err) {
 	case http.StatusNotFound, http.StatusConflict:
 		return nil

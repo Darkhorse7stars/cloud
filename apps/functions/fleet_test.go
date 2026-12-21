@@ -48,8 +48,8 @@ func TestFleetRunCompletes(t *testing.T) {
 		t.Fatalf("res=%+v err=%v", res, err)
 	}
 	// The job went through the workflow app, which stamps who sent it: not written into the engine.
-	if len(*jobs) != 1 || (*jobs)[0].Type != "fn.run" || (*jobs)[0].Namespace != "gpu-jobs" || (*jobs)[0].Queue != "gpu-jobs" {
-		t.Fatalf("enqueued %+v, want one fn.run on the gpu-jobs lane", *jobs)
+	if len(*jobs) != 1 || (*jobs)[0].Type != "fn.run" || (*jobs)[0].Namespace != "gpu" || (*jobs)[0].Queue != "gpu" {
+		t.Fatalf("enqueued %+v, want one fn.run on the gpu lane", *jobs)
 	}
 }
 

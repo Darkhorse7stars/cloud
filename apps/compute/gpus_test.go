@@ -1,0 +1,567 @@
+package compute
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"hanzo.ai/cloud/client"
+	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/plane"
+	tasks "hanzo.ai/tasks/pkg/tasks"
+	luxlog "lux.network/log"
+	"zap-proto.io/zip"
+)
+
+const (
+	multiGPUDevID = "dev_11111111111111111111111111111111"
+	legacyGPUDev  = "dev_22222222222222222222222222222222"
+	cpuOnlyDevID  = "dev_33333333333333333333333333333333"
+	offlineDevID  = "dev_44444444444444444444444444444444"
+)
+
+func floatPtr(v float64) *float64 { return &v }
+
+// stubOrgDevices replaces both orgDevices and deviceOf for the duration of a test,
+// keyed strictly by org so cross-org isolation is exercised honestly.
+func stubOrgDevices(t *testing.T, byOrg map[string][]client.HostDevice) {
+	t.Helper()
+	origList := orgDevices
+	origOne := deviceOf
+	orgDevices = func(_ context.Context, org string) ([]client.HostDevice, error) {
+		return slices.Clone(byOrg[org]), nil
+	}
+	deviceOf = func(_ context.Context, org, id string) (client.HostDevice, error) {
+		for _, d := range byOrg[org] {
+			if d.ID == id {
+				return d, nil
+			}
+		}
+		return client.HostDevice{}, zip.ErrBadRequest("no machine of this org has that device id")
+	}
+	t.Cleanup(func() {
+		orgDevices = origList
+		deviceOf = origOne
+	})
+}
+
+// mockWorkflowPeer runs an in-process ZAP peer for workflow ops (activities, enqueue,
+// activity, cancel) keyed by (org, namespace, id) so multi-tenant & compat flows run
+// over the real plane client.
+type mockWorkflowPeer struct {
+	mu       sync.Mutex
+	jobs     map[string]map[string]map[string]tasks.StandaloneActivity // org -> ns -> id -> act
+	enqueues []client.EnqueueIn
+	cancels  []client.CancelIn
+}
+
+func startMockWorkflowPeer(t *testing.T) *mockWorkflowPeer {
+	t.Helper()
+	sockDir, err := os.MkdirTemp("", "gpuswf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	t.Setenv("ZIP_RUNTIME_DIR", sockDir)
+	plane.Unbind()
+	t.Cleanup(plane.Unbind)
+
+	m := &mockWorkflowPeer{
+		jobs: map[string]map[string]map[string]tasks.StandaloneActivity{},
+	}
+
+	peer := zip.New(zip.Config{Logger: luxlog.New("test")})
+	peer.Post("/workflow/activities", func(ctx context.Context, in *client.ActivitiesIn) (*client.Activities, error) {
+		org := cloud.Who(ctx).Org
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		var rows []tasks.StandaloneActivity
+		if byNS, ok := m.jobs[org]; ok {
+			for _, a := range byNS[in.Namespace] {
+				rows = append(rows, a)
+			}
+		}
+		raw, _ := json.Marshal(rows)
+		return &client.Activities{Rows: raw}, nil
+	}, zip.WithOperationID(client.WorkflowActivities))
+
+	peer.Post("/workflow/enqueue", func(ctx context.Context, in *client.EnqueueIn) (*client.Activity, error) {
+		org := cloud.Who(ctx).Org
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.enqueues = append(m.enqueues, *in)
+		if m.jobs[org] == nil {
+			m.jobs[org] = map[string]map[string]tasks.StandaloneActivity{}
+		}
+		if m.jobs[org][in.Namespace] == nil {
+			m.jobs[org][in.Namespace] = map[string]tasks.StandaloneActivity{}
+		}
+		if existing, ok := m.jobs[org][in.Namespace][in.ID]; ok {
+			b, _ := json.Marshal(existing)
+			return &client.Activity{Row: b}, nil
+		}
+		var decoded any
+		_ = json.Unmarshal(in.Input, &decoded)
+		act := tasks.StandaloneActivity{
+			Execution: tasks.ExecutionRef{WorkflowId: in.ID, RunId: in.ID},
+			Type:      tasks.TypeRef{Name: in.Type},
+			TaskQueue: in.Queue,
+			Input:     decoded,
+			Status:    "ACTIVITY_TASK_STATE_SCHEDULED",
+			Attempt:   1,
+			StartTime: time.Now().UTC().Format(time.RFC3339),
+		}
+		m.jobs[org][in.Namespace][in.ID] = act
+		b, _ := json.Marshal(act)
+		return &client.Activity{Row: b}, nil
+	}, zip.WithOperationID(client.WorkflowEnqueue))
+
+	peer.Post("/workflow/activity", func(ctx context.Context, in *client.ActivityIn) (*client.Activity, error) {
+		org := cloud.Who(ctx).Org
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if byNS, ok := m.jobs[org]; ok {
+			if a, ok := byNS[in.Namespace][in.ID]; ok {
+				b, _ := json.Marshal(a)
+				return &client.Activity{Row: b}, nil
+			}
+		}
+		return nil, zip.ErrNotFound("activity: no such activity")
+	}, zip.WithOperationID(client.WorkflowActivity))
+
+	peer.Post("/workflow/cancel", func(ctx context.Context, in *client.CancelIn) (*client.Unit, error) {
+		org := cloud.Who(ctx).Org
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		m.cancels = append(m.cancels, *in)
+		if byNS, ok := m.jobs[org]; ok {
+			if a, ok := byNS[in.Namespace][in.ID]; ok {
+				a.Status = "ACTIVITY_TASK_STATE_CANCELED"
+				byNS[in.Namespace][in.ID] = a
+				return &client.Unit{}, nil
+			}
+		}
+		return nil, zip.ErrNotFound("cancel: no such activity")
+	}, zip.WithOperationID(client.WorkflowCancel))
+
+	sock := zip.SocketPath("workflow")
+	go func() { _ = peer.Listen(sock) }()
+	t.Cleanup(func() { _ = peer.Shutdown() })
+	for range 300 {
+		if _, err := os.Stat(sock); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return m
+}
+
+func (m *mockWorkflowPeer) seed(org, ns string, a tasks.StandaloneActivity) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.jobs[org] == nil {
+		m.jobs[org] = map[string]map[string]tasks.StandaloneActivity{}
+	}
+	if m.jobs[org][ns] == nil {
+		m.jobs[org][ns] = map[string]tasks.StandaloneActivity{}
+	}
+	m.jobs[org][ns][a.Execution.WorkflowId] = a
+}
+
+func doGPUAs(t *testing.T, app *zip.App, method, path, org, user string, body any) (int, []byte) {
+	t.Helper()
+	var rd *bytes.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rd = bytes.NewReader(b)
+	} else {
+		rd = bytes.NewReader(nil)
+	}
+	req := httptest.NewRequest(method, path, rd)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if org != "" {
+		req.Header.Set("X-Org-Id", org)
+		req.Header.Set("X-User-Id", user)
+		req.Header.Set("X-User-Owner", org)
+	}
+	resp, err := app.Test(req, zip.TestConfig{Timeout: 10 * time.Second, FailOnTimeout: true})
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(resp.Body)
+	return resp.StatusCode, buf.Bytes()
+}
+
+// TestListAndFilterMultiGPUDevices verifies that a 4-GPU device emits 4 independently
+// addressable GPUs linked to device_id, a legacy single-GPU device synthesizes index 0,
+// a CPU-only device emits 0 GPUs, cloud GPU machines fold in cleanly, and query filters
+// (?device_id=, ?backend=, ?idle=true, ?min_memory_gb=) all compose accurately.
+func TestListAndFilterMultiGPUDevices(t *testing.T) {
+	wf := startMockWorkflowPeer(t)
+	now := time.Now().UTC()
+	// Seed a running job pinned to GPU index 2 on the 4-GPU device, and a queued job on index 1.
+	wf.seed("acme", gpuNamespace, tasks.StandaloneActivity{
+		Execution:   tasks.ExecutionRef{WorkflowId: "job-busy-gpu2", RunId: "job-busy-gpu2"},
+		Type:        tasks.TypeRef{Name: "research.bench"},
+		TaskQueue:   "gpu:" + multiGPUDevID,
+		Identity:    multiGPUDevID,
+		Input:       map[string]any{"name": "bench-gpu2", "gpu_index": 2},
+		Status:      "ACTIVITY_TASK_STATE_STARTED",
+		StartTime:   now.Add(-time.Minute).Format(time.RFC3339),
+		LeaseExpiry: now.Add(time.Hour).Format(time.RFC3339),
+	})
+	wf.seed("acme", gpuNamespace, tasks.StandaloneActivity{
+		Execution: tasks.ExecutionRef{WorkflowId: "job-queued-gpu1", RunId: "job-queued-gpu1"},
+		Type:      tasks.TypeRef{Name: "studio.render"},
+		TaskQueue: "gpu:" + multiGPUDevID,
+		Input:     map[string]any{"gpu_index": 1},
+		Status:    "ACTIVITY_TASK_STATE_SCHEDULED",
+		StartTime: now.Format(time.RFC3339),
+	})
+
+	stubOrgDevices(t, map[string][]client.HostDevice{
+		"acme": {
+			{
+				ID:               multiGPUDevID,
+				Name:             "hgx-4",
+				Owner:            "app:acme/grid",
+				Fleet:            true,
+				State:            "online",
+				ExecutionClasses: []string{"cuda", "train", "inference"},
+				GPUs: []client.HostGPU{
+					{Index: 0, Name: "NVIDIA H100 80GB", Backend: "cuda", MemoryGB: 80, UtilizationPct: floatPtr(4.5)},
+					{Index: 1, Name: "NVIDIA H100 80GB", Backend: "cuda", MemoryGB: 80, UtilizationPct: floatPtr(0.0)},
+					{Index: 2, Name: "NVIDIA RTX 4090", Backend: "cuda", MemoryGB: 24, UtilizationPct: floatPtr(92.0)},
+					{Index: 3, Name: "NVIDIA RTX 4090", Backend: "cuda", MemoryGB: 24, UtilizationPct: floatPtr(1.0)},
+				},
+			},
+			{
+				ID:               legacyGPUDev,
+				Name:             "halo",
+				Owner:            "app:acme/grid",
+				Fleet:            true,
+				State:            "online",
+				ExecutionClasses: []string{"rocm", "inference"},
+				Accelerator:      "AMD Strix Halo",
+				MemoryGB:         128,
+			},
+			{
+				ID:               cpuOnlyDevID,
+				Name:             "build-box",
+				Owner:            "u-alice",
+				State:            "online",
+				ExecutionClasses: []string{"cpu"},
+				MemoryGB:         64,
+			},
+			{
+				ID:          offlineDevID,
+				Name:        "sleepy-gpu",
+				Owner:       "app:acme/grid",
+				Fleet:       true,
+				State:       "offline",
+				Accelerator: "NVIDIA GB10",
+				MemoryGB:    128,
+			},
+		},
+		"other": {
+			{
+				ID:          "dev_99999999999999999999999999999999",
+				Name:        "other-gpu",
+				Owner:       "app:other/grid",
+				Fleet:       true,
+				State:       "online",
+				Accelerator: "NVIDIA B200",
+				MemoryGB:    192,
+			},
+		},
+	})
+
+	fv := &fakeVisor{
+		machinesByOwner: map[string][]map[string]any{
+			"acme": {
+				{"owner": "acme", "name": "cloud-h100", "id": "m-1", "size": "gpu-h100x2-160gb", "state": "running", "provider": "digitalocean"},
+			},
+		},
+	}
+	app := mountApp(t, fv)
+
+	// 1. Unfiltered GET /v1/gpus: 4 (hgx-4) + 1 (legacy halo) + 0 (cpu-only) + 1 (offline) + 2 (cloud-h100) = 8 GPUs.
+	code, body := doGPUAs(t, app, http.MethodGet, "/v1/gpus", "acme", "u-alice", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /v1/gpus = %d: %s", code, body)
+	}
+	var all orgGPUList
+	if err := json.Unmarshal(body, &all); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(all.GPUs) != 8 {
+		t.Fatalf("want 8 GPUs (4 multi + 1 legacy + 0 cpu + 1 offline + 2 cloud), got %d: %+v", len(all.GPUs), all.GPUs)
+	}
+	for _, g := range all.GPUs {
+		if g.DeviceID == cpuOnlyDevID {
+			t.Fatalf("CPU-only device must emit 0 GPUs, found %+v", g)
+		}
+		if g.DeviceID == "dev_99999999999999999999999999999999" {
+			t.Fatalf("cross-org GPU leaked into acme: %+v", g)
+		}
+	}
+
+	// 2. Filter ?device_id=<multiGPUDevID>: returns 4 independently addressable GPUs.
+	code, body = doGPUAs(t, app, http.MethodGet, "/v1/gpus?device_id="+multiGPUDevID, "acme", "u-alice", nil)
+	if code != http.StatusOK {
+		t.Fatalf("filter device_id = %d: %s", code, body)
+	}
+	var devOnly orgGPUList
+	_ = json.Unmarshal(body, &devOnly)
+	if len(devOnly.GPUs) != 4 {
+		t.Fatalf("want 4 GPUs on %s, got %d", multiGPUDevID, len(devOnly.GPUs))
+	}
+	for i, g := range devOnly.GPUs {
+		wantID := multiGPUDevID + ":" + string(rune('0'+i))
+		if g.ID != wantID || g.DeviceID != multiGPUDevID || g.Index != i {
+			t.Fatalf("gpu[%d] = %+v, want id=%s device_id=%s index=%d", i, g, wantID, multiGPUDevID, i)
+		}
+	}
+	if devOnly.GPUs[2].Status != "busy" || devOnly.GPUs[2].ActiveJobID != "job-busy-gpu2" {
+		t.Fatalf("gpu:2 should be busy with job-busy-gpu2, got %+v", devOnly.GPUs[2])
+	}
+	if devOnly.GPUs[1].Queued != 1 || devOnly.GPUs[1].Status != "idle" {
+		t.Fatalf("gpu:1 should have queued=1 and status=idle, got %+v", devOnly.GPUs[1])
+	}
+	if devOnly.GPUs[0].Status != "idle" || devOnly.GPUs[3].Status != "idle" {
+		t.Fatalf("gpu:0 and gpu:3 should stay idle, got %+v / %+v", devOnly.GPUs[0], devOnly.GPUs[3])
+	}
+
+	// 3. Filter ?device_id=<multiGPUDevID>&idle=true: excludes busy gpu:2, returns 3 GPUs.
+	code, body = doGPUAs(t, app, http.MethodGet, "/v1/gpus?device_id="+multiGPUDevID+"&idle=true", "acme", "u-alice", nil)
+	if code != http.StatusOK {
+		t.Fatalf("filter idle = %d: %s", code, body)
+	}
+	var idleOnly orgGPUList
+	_ = json.Unmarshal(body, &idleOnly)
+	if len(idleOnly.GPUs) != 3 {
+		t.Fatalf("want 3 idle GPUs on multi-GPU device, got %d: %+v", len(idleOnly.GPUs), idleOnly.GPUs)
+	}
+	for _, g := range idleOnly.GPUs {
+		if g.Index == 2 {
+			t.Fatalf("busy gpu:2 must be excluded by ?idle=true")
+		}
+	}
+
+	// 4. Filter ?backend=rocm: returns only legacy single-GPU device synthesized at index 0.
+	code, body = doGPUAs(t, app, http.MethodGet, "/v1/gpus?backend=rocm", "acme", "u-alice", nil)
+	if code != http.StatusOK {
+		t.Fatalf("filter backend=rocm = %d: %s", code, body)
+	}
+	var rocmOnly orgGPUList
+	_ = json.Unmarshal(body, &rocmOnly)
+	if len(rocmOnly.GPUs) != 1 || rocmOnly.GPUs[0].ID != legacyGPUDev+":0" || rocmOnly.GPUs[0].Index != 0 || rocmOnly.GPUs[0].MemoryGB != 128 {
+		t.Fatalf("backend=rocm want legacy device index 0 (128GB), got %+v", rocmOnly.GPUs)
+	}
+
+	// 5. Filter ?device_id=<multiGPUDevID>&min_memory_gb=80: returns the 2x 80GB H100s, excluding 24GB 4090s.
+	code, body = doGPUAs(t, app, http.MethodGet, "/v1/gpus?device_id="+multiGPUDevID+"&min_memory_gb=80", "acme", "u-alice", nil)
+	if code != http.StatusOK {
+		t.Fatalf("filter min_memory_gb = %d: %s", code, body)
+	}
+	var bigMem orgGPUList
+	_ = json.Unmarshal(body, &bigMem)
+	if len(bigMem.GPUs) != 2 {
+		t.Fatalf("want 2 GPUs >=80GB on multi-GPU device, got %d: %+v", len(bigMem.GPUs), bigMem.GPUs)
+	}
+
+	// 6. GET /v1/gpus/:id returns detail with device link, active job, and telemetry.
+	code, body = doGPUAs(t, app, http.MethodGet, "/v1/gpus/"+multiGPUDevID+":2", "acme", "u-alice", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /v1/gpus/:id = %d: %s", code, body)
+	}
+	var detail gpuDetail
+	if err := json.Unmarshal(body, &detail); err != nil {
+		t.Fatalf("decode detail: %v", err)
+	}
+	if detail.ID != multiGPUDevID+":2" || detail.Device == nil || detail.Device.ID != multiGPUDevID || detail.ActiveJob == nil || detail.ActiveJob.ID != "job-busy-gpu2" || detail.UtilizationPct == nil || *detail.UtilizationPct != 92.0 {
+		t.Fatalf("unexpected gpuDetail: %+v", detail)
+	}
+
+	// 7. Cross-org caller gets 404 on acme's GPU detail.
+	if code, _ := doGPUAs(t, app, http.MethodGet, "/v1/gpus/"+multiGPUDevID+":2", "other", "u-eve", nil); code != http.StatusNotFound {
+		t.Fatalf("cross-org GET /v1/gpus/:id want 404, got %d", code)
+	}
+}
+
+// TestGPURunQueueCancelAndLegacyCompat verifies:
+// - POST /v1/gpus/run submits onto canonical "gpu" namespace across workload types
+// - POST /v1/gpus/:id/run pins to device queue "gpu:<device_id>" with gpu_index in input
+// - GET /v1/gpus/queue folds canonical "gpu" + legacy "gpu-jobs" cleanly and filters by ?gpu=, ?device_id=, ?status=
+// - GET /v1/gpus/queue/:id & DELETE /v1/gpus/queue/:id work for BOTH canonical "gpu" and legacy "gpu-jobs"
+func TestGPURunQueueCancelAndLegacyCompat(t *testing.T) {
+	wf := startMockWorkflowPeer(t)
+	stubOrgDevices(t, map[string][]client.HostDevice{
+		"acme": {
+			{ID: multiGPUDevID, Name: "hgx-4", Owner: "app:acme/grid", Fleet: true, State: "online"},
+		},
+	})
+	app := mountApp(t, &fakeVisor{})
+
+	// Seed a legacy in-flight job on "gpu-jobs" (from an un-upgraded hanzod/0.6.13 worker).
+	wf.seed("acme", legacyGPUNamespace, tasks.StandaloneActivity{
+		Execution: tasks.ExecutionRef{WorkflowId: "legacy-job-1", RunId: "legacy-job-1"},
+		Type:      tasks.TypeRef{Name: "studio.render"},
+		TaskQueue: "gpu-jobs",
+		Status:    "ACTIVITY_TASK_STATE_SCHEDULED",
+		StartTime: time.Now().UTC().Add(-2 * time.Minute).Format(time.RFC3339),
+	})
+
+	// 1. Submit shared-lane jobs across workload types via POST /v1/gpus/run.
+	for _, typ := range []string{"research.bench", "engine.serve", "studio.render", "fn.run", "hanzod.run"} {
+		jobID := "run-" + strings.ReplaceAll(typ, ".", "-")
+		code, body := doGPUAs(t, app, http.MethodPost, "/v1/gpus/run", "acme", "u-bob", map[string]any{
+			"id":    jobID,
+			"type":  typ,
+			"input": map[string]any{"name": jobID},
+		})
+		if code != http.StatusOK {
+			t.Fatalf("POST /v1/gpus/run (%s) = %d: %s", typ, code, body)
+		}
+		var sub jobSubmitted
+		_ = json.Unmarshal(body, &sub)
+		if sub.ID != jobID || sub.Type != typ || sub.Status != "queued" || sub.GPU != "" {
+			t.Fatalf("submit (%s) = %+v", typ, sub)
+		}
+	}
+
+	// Verify all 5 shared submissions went onto canonical namespace "gpu" and queue "gpu".
+	if len(wf.enqueues) != 5 {
+		t.Fatalf("want 5 enqueues, got %d", len(wf.enqueues))
+	}
+	for _, enq := range wf.enqueues {
+		if enq.Namespace != gpuNamespace || enq.Queue != gpuNamespace {
+			t.Fatalf("shared run enqueued on ns=%q queue=%q, want %q/%q", enq.Namespace, enq.Queue, gpuNamespace, gpuNamespace)
+		}
+	}
+
+	// 2. Submit pinned GPU job via POST /v1/gpus/<device_id>:3/run.
+	code, body := doGPUAs(t, app, http.MethodPost, "/v1/gpus/"+multiGPUDevID+":3/run", "acme", "u-bob", map[string]any{
+		"job_id": "pinned-gpu3",
+		"type":   "engine.serve",
+		"input":  map[string]any{"model": "zen-4"},
+	})
+	if code != http.StatusOK {
+		t.Fatalf("POST /v1/gpus/:id/run = %d: %s", code, body)
+	}
+	last := wf.enqueues[len(wf.enqueues)-1]
+	if last.Namespace != gpuNamespace || last.Queue != "gpu:"+multiGPUDevID || last.Type != "engine.serve" {
+		t.Fatalf("pinned enqueue = %+v, want ns=gpu queue=gpu:%s type=engine.serve", last, multiGPUDevID)
+	}
+	var pinnedIn map[string]any
+	_ = json.Unmarshal(last.Input, &pinnedIn)
+	if pinnedIn["gpu_index"] != float64(3) || pinnedIn["model"] != "zen-4" {
+		t.Fatalf("pinned input = %v, want gpu_index=3 and model=zen-4", pinnedIn)
+	}
+
+	// 3. GET /v1/gpus/queue folds BOTH canonical "gpu" (6) + legacy "gpu-jobs" (1) = 7 jobs.
+	code, body = doGPUAs(t, app, http.MethodGet, "/v1/gpus/queue", "acme", "u-bob", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /v1/gpus/queue = %d: %s", code, body)
+	}
+	var q jobList
+	_ = json.Unmarshal(body, &q)
+	if len(q.Jobs) != 7 {
+		t.Fatalf("want 7 jobs (6 canonical + 1 legacy), got %d", len(q.Jobs))
+	}
+	namespaces := map[string]int{}
+	for _, j := range q.Jobs {
+		namespaces[j.Namespace]++
+	}
+	if namespaces["gpu"] != 6 || namespaces["gpu-jobs"] != 1 {
+		t.Fatalf("namespace fold = %v, want gpu=6 gpu-jobs=1", namespaces)
+	}
+
+	// 4. Filter queue by ?device_id=<multiGPUDevID> returns only pinned-gpu3.
+	code, body = doGPUAs(t, app, http.MethodGet, "/v1/gpus/queue?device_id="+multiGPUDevID, "acme", "u-bob", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /v1/gpus/queue?device_id = %d: %s", code, body)
+	}
+	var filtered jobList
+	_ = json.Unmarshal(body, &filtered)
+	if len(filtered.Jobs) != 1 || filtered.Jobs[0].ID != "pinned-gpu3" {
+		t.Fatalf("device_id filter = %+v, want [pinned-gpu3]", filtered.Jobs)
+	}
+
+	// 5. GET /v1/gpus/queue/:id finds legacy job via 404 fallback.
+	code, body = doGPUAs(t, app, http.MethodGet, "/v1/gpus/queue/legacy-job-1", "acme", "u-bob", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /v1/gpus/queue/legacy-job-1 = %d: %s", code, body)
+	}
+	var leg gpuJob
+	_ = json.Unmarshal(body, &leg)
+	if leg.ID != "legacy-job-1" || leg.Namespace != legacyGPUNamespace {
+		t.Fatalf("legacy job read = %+v", leg)
+	}
+
+	// 6. DELETE /v1/gpus/queue/:id cancels canonical job AND legacy job.
+	code, body = doGPUAs(t, app, http.MethodDelete, "/v1/gpus/queue/pinned-gpu3", "acme", "u-bob", nil)
+	if code != http.StatusOK {
+		t.Fatalf("DELETE /v1/gpus/queue/pinned-gpu3 = %d: %s", code, body)
+	}
+	code, body = doGPUAs(t, app, http.MethodDelete, "/v1/gpus/queue/legacy-job-1", "acme", "u-bob", nil)
+	if code != http.StatusOK {
+		t.Fatalf("DELETE /v1/gpus/queue/legacy-job-1 = %d: %s", code, body)
+	}
+	// Verify both are now canceled.
+	code, body = doGPUAs(t, app, http.MethodGet, "/v1/gpus/queue?status=canceled", "acme", "u-bob", nil)
+	var canceledList jobList
+	_ = json.Unmarshal(body, &canceledList)
+	if code != http.StatusOK || len(canceledList.Jobs) != 2 {
+		t.Fatalf("canceled jobs = %d %+v, want 2", code, canceledList.Jobs)
+	}
+
+	// 7. Cross-org caller sees empty queue and cannot cancel acme's jobs (404).
+	code, body = doGPUAs(t, app, http.MethodGet, "/v1/gpus/queue", "other", "u-eve", nil)
+	var otherQ jobList
+	_ = json.Unmarshal(body, &otherQ)
+	if code != http.StatusOK || len(otherQ.Jobs) != 0 {
+		t.Fatalf("cross-org queue want empty, got %d %+v", code, otherQ.Jobs)
+	}
+	if code, _ := doGPUAs(t, app, http.MethodDelete, "/v1/gpus/queue/run-research-bench", "other", "u-eve", nil); code != http.StatusNotFound {
+		t.Fatalf("cross-org DELETE want 404, got %d", code)
+	}
+}
+
+// TestGPUsRequireTenantFailClosed verifies every /v1/gpus route refuses unauthenticated callers with 401.
+func TestGPUsRequireTenantFailClosed(t *testing.T) {
+	app := mountApp(t, &fakeVisor{})
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   any
+	}{
+		{http.MethodGet, "/v1/gpus", nil},
+		{http.MethodGet, "/v1/gpus/" + multiGPUDevID + ":0", nil},
+		{http.MethodGet, "/v1/gpus/queue", nil},
+		{http.MethodGet, "/v1/gpus/queue/job-1", nil},
+		{http.MethodPost, "/v1/gpus/run", map[string]any{"type": "research.bench"}},
+		{http.MethodPost, "/v1/gpus/" + multiGPUDevID + ":0/run", map[string]any{"type": "research.bench"}},
+		{http.MethodDelete, "/v1/gpus/queue/job-1", nil},
+		{http.MethodPost, "/v1/gpus/queue/job-1/cancel", nil},
+	} {
+		if code, body := doGPUAs(t, app, tc.method, tc.path, "", "", tc.body); code != http.StatusUnauthorized {
+			t.Errorf("unauthenticated %s %s want 401, got %d: %s", tc.method, tc.path, code, body)
+		}
+	}
+}

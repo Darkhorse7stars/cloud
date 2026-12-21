@@ -32,7 +32,10 @@ func linked(t *testing.T) *tasks.Embedded {
 	prev := engine
 	engine = func() *tasks.Embedded { return srv }
 	t.Cleanup(func() { engine = prev })
-	if err := srv.View(tasks.Org("acme")).RegisterNamespace(tasks.Namespace{NamespaceInfo: tasks.NamespaceInfo{Name: "gpu-jobs"}}); err != nil {
+	if err := srv.View(tasks.Org("acme")).RegisterNamespace(tasks.Namespace{NamespaceInfo: tasks.NamespaceInfo{Name: laneNS}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.View(tasks.Org("acme")).RegisterNamespace(tasks.Namespace{NamespaceInfo: tasks.NamespaceInfo{Name: legacyLaneNS}}); err != nil {
 		t.Fatal(err)
 	}
 	return srv
@@ -82,7 +85,7 @@ func TestEvalHasOneProducerAndOneReader(t *testing.T) {
 	if newViewer(ctx, w).may(in.Queue, evalRun, inputOf(a.Input)) == nil {
 		t.Fatal("generic read disclosed a sealed job")
 	}
-	read := &client.ActivityIn{Namespace: laneNS, ID: in.ID}
+	read := &client.ActivityIn{Namespace: in.Namespace, ID: in.ID}
 	if _, err := planeActivity(ctx, read); httpStatus(err) != http.StatusNotFound {
 		t.Fatal("generic caller read worker result", err)
 	}
@@ -93,7 +96,7 @@ func TestEvalHasOneProducerAndOneReader(t *testing.T) {
 	if _, err := planeActivity(ctx, read); err != nil {
 		t.Fatal(err)
 	}
-	cancel := &client.CancelIn{Namespace: laneNS, ID: in.ID}
+	cancel := &client.CancelIn{Namespace: in.Namespace, ID: in.ID}
 	if _, err := planeCancel(ctx, cancel); httpStatus(err) != http.StatusNotFound {
 		t.Fatal("generic cancellation", err)
 	}

@@ -29,6 +29,20 @@ func isValidDeviceKind(kind string) bool {
 	}
 }
 
+// DeviceGPU describes one physical accelerator attached to a linked device.
+type DeviceGPU struct {
+	// Index is the zero-based ordinal of this physical accelerator on the host device (0..N-1).
+	Index int `json:"index"`
+	// Name is the accelerator model name (e.g. "NVIDIA H100 80GB", "NVIDIA GB10").
+	Name string `json:"name"`
+	// Backend is the compute runtime backend (`cuda`, `rocm`, `metal`, or `vulkan`).
+	Backend string `json:"backend,omitempty"`
+	// MemoryGB is the accelerator's VRAM or unified memory capacity in GiB.
+	MemoryGB int `json:"memory_gb,omitempty"`
+	// UtilizationPct is the latest observed utilization percentage (0..100), when reported.
+	UtilizationPct *float64 `json:"utilization_pct,omitempty"`
+}
+
 // Device is one linked endpoint holding an Ed25519 key, served at /v1/devices: a
 // person's desktop, phone, tablet, browser extension or CLI, or a headless node.
 // A person's token links a personal device; the org's application identity links
@@ -74,6 +88,8 @@ type Device struct {
 	Accelerator string `json:"accelerator,omitempty"`
 	// MemoryGB is the device's unified or accelerator memory capacity in GiB, when reported.
 	MemoryGB int `json:"memory_gb,omitempty"`
+	// GPUs lists each physical accelerator reported by the device (index 0..N-1).
+	GPUs []DeviceGPU `json:"gpus,omitempty"`
 	// Providers is the optional provider state reported by the device (state only, never secrets).
 	Providers []SourceProvider `json:"providers,omitempty"`
 }
@@ -101,6 +117,8 @@ type DeviceLink struct {
 	Accelerator string `json:"accelerator,omitempty"`
 	// MemoryGB optionally reports device memory in GiB (non-negative).
 	MemoryGB int `json:"memory_gb,omitempty"`
+	// GPUs optionally reports each physical accelerator on a multi-GPU device (index 0..N-1).
+	GPUs []DeviceGPU `json:"gpus,omitempty"`
 }
 
 // DeviceLinked acknowledges linking a personal device.
@@ -237,6 +255,7 @@ func (o ops) deviceView(r row, callerSubject string) Device {
 		LastSeen: stamp(r.LastSeen), LinkedAt: stamp(r.LinkedAt), Zap: r.Zap,
 		ShareScope: normalizeShareScope(r.ShareScope), RunJobs: owned && opened(r), Owned: owned, Fleet: fleet(r.Subject),
 		ExecutionClasses: slices.Clone(r.ExecutionClasses), Accelerator: r.Accelerator, MemoryGB: r.MemoryGB,
+		GPUs: slices.Clone(r.GPUs),
 		Providers: []SourceProvider{}, State: "offline",
 	}
 	if !owned {
@@ -310,10 +329,14 @@ func (o ops) linkDevice(ctx context.Context, in *DeviceLink) (*DeviceLinked, err
 	if err := validateMemoryGB(in.MemoryGB); err != nil {
 		return nil, err
 	}
+	gpus, err := normalizeDeviceGPUs(in.GPUs)
+	if err != nil {
+		return nil, err
+	}
 	r, created, err := sto.Link(ctx, org, row{
 		Subject: subject, Kind: kind, Name: strings.TrimSpace(in.Name), OS: strings.TrimSpace(in.OS),
 		Arch: strings.TrimSpace(in.Arch), Version: strings.TrimSpace(in.Version), Key: in.Key, Zap: in.Zap,
-		ExecutionClasses: ecs, Accelerator: accel, MemoryGB: in.MemoryGB,
+		ExecutionClasses: ecs, Accelerator: accel, MemoryGB: in.MemoryGB, GPUs: gpus,
 	}, mint.ID("dev"), o.s.State.now())
 	switch {
 	case errors.Is(err, errKind):

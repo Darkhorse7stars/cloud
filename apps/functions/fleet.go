@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	fleetNamespace = "gpu-jobs"
+	fleetNamespace = "gpu"
 	fleetJobType   = "fn.run"
 )
 

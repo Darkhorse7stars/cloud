@@ -2181,19 +2181,36 @@ type SourceOwned struct {
 // device a queue names by id, those Subject owns, or both together. At least one is
 // named. A machine is its id and nothing it was called: a name is whatever its
 // owner typed, and two machines may carry one.
+// HostIn asks the devices app for the org's active device named by ID, all devices
+// owned by Subject, or (when All is true) every active device visible to the caller in the org.
 type HostIn struct {
-	ID      string `json:"id"`      // the device a queue names: the id the registry issued at link, dev_ and 32 hex digits
-	Subject string `json:"subject"` // an owner's IAM subject, `app:<owner>/<name>` for the org's fleet
+	ID      string `json:"id"`            // the device a queue names: the id the registry issued at link, dev_ and 32 hex digits
+	Subject string `json:"subject"`       // an owner's IAM subject, `app:<owner>/<name>` for the org's fleet
+	All     bool   `json:"all,omitempty"` // when true, list all active devices visible to the caller in the org
+}
+
+// HostGPU is one physical accelerator reported by a linked device.
+type HostGPU struct {
+	Index          int      `json:"index"`
+	Name           string   `json:"name"`
+	Backend        string   `json:"backend,omitempty"`
+	MemoryGB       int      `json:"memory_gb,omitempty"`
+	UtilizationPct *float64 `json:"utilization_pct,omitempty"`
 }
 
 // HostDevice is one active device, as much of it as a decision about who may put
-// work on it needs.
+// work on it — or projecting its accelerators onto /v1/gpus — needs.
 type HostDevice struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`  // what its owner calls it, for display: never an address, and not unique
-	Owner string `json:"owner"` // the subject that linked it
-	Fleet bool   `json:"fleet"` // the org's application identity linked it: the org owns it
-	Open  bool   `json:"open"`  // its owner let teammates' jobs run on it: a switch of its own, off at link
+	ID               string    `json:"id"`
+	Name             string    `json:"name"`                        // what its owner calls it, for display: never an address, and not unique
+	Owner            string    `json:"owner"`                       // the subject that linked it
+	Fleet            bool      `json:"fleet"`                       // the org's application identity linked it: the org owns it
+	Open             bool      `json:"open"`                        // its owner let teammates' jobs run on it: a switch of its own, off at link
+	State            string    `json:"state,omitempty"`             // online | offline
+	ExecutionClasses []string  `json:"execution_classes,omitempty"` // cpu, cuda, rocm, metal, vulkan, inference, train
+	Accelerator      string    `json:"accelerator,omitempty"`       // primary accelerator model (legacy single-GPU fallback)
+	MemoryGB         int       `json:"memory_gb,omitempty"`         // unified or accelerator memory in GiB
+	GPUs             []HostGPU `json:"gpus,omitempty"`              // per-GPU entries for multi-GPU devices (index 0..N-1)
 }
 
 // HostDevices is the answer to DevicesHosts.

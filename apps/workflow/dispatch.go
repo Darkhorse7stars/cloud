@@ -67,7 +67,7 @@ var (
 	hostQueue   = regexp.MustCompile(`^queue:(` + deviceToken + `)\.p[1-4]$`)
 	legacyQueue = regexp.MustCompile(`^(?:gpu|hanzod):(` + deviceToken + `)(?:\.(?:high|low))?$`)
 	anyQueue    = regexp.MustCompile(`^queue:any\.p[1-4]$`)
-	sharedLane  = regexp.MustCompile(`^gpu-jobs(?:\.(?:high|low))?$`)
+	sharedLane  = regexp.MustCompile(`^(?:gpu|gpu-jobs)(?:\.(?:high|low))?$`)
 )
 
 // shape says whom a queue's work is for.

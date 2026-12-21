@@ -5,7 +5,9 @@ package device
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 
 	"hanzo.ai/cloud/client"
 	"hanzo.ai/cloud/sdk"
@@ -71,12 +73,13 @@ func owns(ctx context.Context, in *client.SourceOwnsIn) (*client.SourceOwned, er
 // in the answer, and a fault reaching the registry is an error (503), never an empty
 // list a caller could read as "no such host".
 func hostsRPC(ctx context.Context, in *client.HostIn) (*client.HostDevices, error) {
-	org := strings.TrimSpace(cloud.Who(ctx).Org)
+	who := cloud.Who(ctx)
+	org := strings.TrimSpace(who.Org)
 	if org == "" {
 		return nil, zip.ErrUnauthorized("hosts: no org on the call")
 	}
 	id, subject := strings.TrimSpace(in.ID), strings.TrimSpace(in.Subject)
-	if id == "" && subject == "" {
+	if id == "" && subject == "" && !in.All {
 		return nil, zip.ErrBadRequest("hosts: a device id or a subject is required")
 	}
 	if id != "" && !deviceID(id) {
@@ -89,13 +92,52 @@ func hostsRPC(ctx context.Context, in *client.HostIn) (*client.HostDevices, erro
 	if err != nil {
 		return nil, err
 	}
-	rows, err := sto.Hosts(ctx, id, subject)
+	var rows []row
+	if in.All && id == "" && subject == "" {
+		callerSub := strings.TrimSpace(who.User)
+		if fleet(callerSub) {
+			rows, err = sto.Hosts(ctx, "", callerSub)
+		} else {
+			rows, err = sto.ListOrg(ctx, callerSub)
+		}
+	} else {
+		rows, err = sto.Hosts(ctx, id, subject)
+	}
 	if err != nil {
 		return nil, zip.Errorf(http.StatusServiceUnavailable, "hosts: %v", err)
 	}
+	now := mounted.State.now()
 	out := &client.HostDevices{Devices: make([]client.HostDevice, 0, len(rows))}
 	for _, r := range rows {
-		out.Devices = append(out.Devices, client.HostDevice{ID: r.ID, Name: hostName(r.Name), Owner: r.Subject, Fleet: fleet(r.Subject), Open: opened(r)})
+		st := "offline"
+		if r.LastSeen != 0 && now.Sub(time.Unix(r.LastSeen, 0)) <= online {
+			st = "online"
+		}
+		var gpus []client.HostGPU
+		if len(r.GPUs) > 0 {
+			gpus = make([]client.HostGPU, 0, len(r.GPUs))
+			for _, g := range r.GPUs {
+				gpus = append(gpus, client.HostGPU{
+					Index:          g.Index,
+					Name:           g.Name,
+					Backend:        g.Backend,
+					MemoryGB:       g.MemoryGB,
+					UtilizationPct: g.UtilizationPct,
+				})
+			}
+		}
+		out.Devices = append(out.Devices, client.HostDevice{
+			ID:               r.ID,
+			Name:             hostName(r.Name),
+			Owner:            r.Subject,
+			Fleet:            fleet(r.Subject),
+			Open:             opened(r),
+			State:            st,
+			ExecutionClasses: slices.Clone(r.ExecutionClasses),
+			Accelerator:      r.Accelerator,
+			MemoryGB:         r.MemoryGB,
+			GPUs:             gpus,
+		})
 	}
 	return out, nil
 }

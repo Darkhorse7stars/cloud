@@ -35,6 +35,8 @@ import (
 )
 
 const (
+	gpuActivitiesPath     = "/v1/workflow/namespaces/gpu/activities"
+	gpuClaimPath          = "/v1/workflow/namespaces/gpu/activities/claim"
 	gpuJobsActivitiesPath = "/v1/workflow/namespaces/gpu-jobs/activities"
 	gpuJobsClaimPath      = "/v1/workflow/namespaces/gpu-jobs/activities/claim"
 )
@@ -109,13 +111,13 @@ func reservationGate(next http.Handler) http.Handler {
 }
 
 // reservable says whether r is an activity start or a claim on the shared lane's
-// namespace, as guarded reads the address.
+// namespace ("gpu" or legacy "gpu-jobs"), as guarded reads the address.
 func reservable(r *http.Request) (isClaim, isEnqueue bool) {
 	if r.Method != http.MethodPost {
 		return false, false
 	}
 	p, ok := route(r.URL.Path)
-	if !ok || !strings.EqualFold(p.ns, laneNS) || p.kind != "activities" {
+	if !ok || !isLaneNS(p.ns) || p.kind != "activities" {
 		return false, false
 	}
 	return slices.Equal(p.rest, []string{"claim"}), len(p.rest) == 0
