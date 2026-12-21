@@ -427,6 +427,12 @@ func (s *Server) Middleware() zip.Handler {
 	return func(c *zip.Ctx) error {
 		raw := Host(c)
 		if slug, firstParty, ok := s.siteSlug(raw); ok {
+			// The ZAP host (zap.<domain>) serves WebSocket/ZAP tunnel routes under
+			// /v1/ (e.g. /v1/dev/zap/:id, /v1/devices/:id/zap) on the API router
+			// even when a marketing site with slug "zap" exists.
+			if firstParty && slug == "zap" && strings.HasPrefix(c.Path(), "/v1/") {
+				return c.Continue()
+			}
 			if h := currentBaseHostHandler(); h != nil && isBasePath(c.Path()) {
 				if site, ok := s.resolveLivePinned(c.Context(), slug, firstParty); ok {
 					return h(site.Org, c)
