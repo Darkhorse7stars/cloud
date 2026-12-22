@@ -15,8 +15,7 @@ package kms_test
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
+	"crypto/mldsa"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -68,7 +67,7 @@ var every = []string{valHanzoToken, valHtpasswd, valOther, valMaster, valDeploy,
 
 type grantWorld struct {
 	app   *zip.App
-	key   *mldsa65.PrivateKey
+	key   *mldsa.PrivateKey
 	deps  cloud.Deps
 	chain *audit.Recorder
 }
@@ -80,11 +79,11 @@ type grantWorld struct {
 func newGrantWorld(t *testing.T, doc string, audited bool, logs ...io.Writer) grantWorld {
 	t.Helper()
 	kms.UseGrants(t, doc)
-	_, key, err := mldsa65.GenerateKey(rand.Reader)
+	key, err := authz.GenerateKey()
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	cfg := e2eCfg(t, e2eJWKS(t, key.Public().(*mldsa65.PublicKey)).URL)
+	cfg := e2eCfg(t, e2eJWKS(t, key.PublicKey()).URL)
 	deps := cloud.BuildDeps(cfg) // sets the process's default logger
 	if len(logs) > 0 {
 		prev := luxlog.Default()

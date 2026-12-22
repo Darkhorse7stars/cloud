@@ -28,12 +28,12 @@ package kms_test
 
 import (
 	"context"
-	"crypto/rand"
+	"crypto/mldsa"
 	"encoding/json"
-	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"strings"
 	"testing"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/internal/sqltest"
 	luxlog "lux.network/log"
 
@@ -54,13 +54,13 @@ import (
 // Two orgs are seeded at the IDENTICAL coordinate with DISTINCT plaintexts, the
 // same self-identifying-leak technique RED used: whichever string comes back
 // names the org that actually answered.
-func auditedWorld(t *testing.T) (*zip.App, *audit.Recorder, *mldsa65.PrivateKey, string) {
+func auditedWorld(t *testing.T) (*zip.App, *audit.Recorder, *mldsa.PrivateKey, string) {
 	t.Helper()
-	_, key, err := mldsa65.GenerateKey(rand.Reader)
+	key, err := authz.GenerateKey()
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	cfg := e2eCfg(t, e2eJWKS(t, key.Public().(*mldsa65.PublicKey)).URL)
+	cfg := e2eCfg(t, e2eJWKS(t, key.PublicKey()).URL)
 
 	rec, err := audit.Open(t.TempDir(), "audit", nil)
 	if err != nil {

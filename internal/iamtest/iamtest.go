@@ -1,6 +1,7 @@
 package iamtest
 
 import (
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
@@ -11,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/golang-jwt/jwt/v5"
 	"hanzo.ai/authz"
 )
@@ -61,7 +61,7 @@ type Claims struct {
 // By default (New), Issuer0 signs with FIPS 204 ML-DSA-65 (MLDSA65) to match
 // the pure post-quantum default of cloud's identity boundary.
 type Issuer0 struct {
-	pqKey  *mldsa65.PrivateKey
+	pqKey  *mldsa.PrivateKey
 	rsaKey *rsa.PrivateKey
 	kid    string
 	// URL is the JWKS endpoint. Point a validator at it with Config(), which stands a
@@ -69,23 +69,17 @@ type Issuer0 struct {
 	URL string
 }
 
-// New stands up a pure post-quantum (MLDSA65) JWKS endpoint and OIDC discovery
+// New stands up a pure post-quantum (ML-DSA-65 AKP) JWKS endpoint and OIDC discovery
 // document. A validator is pointed at it through sdk/oidctest or Discover(), so
 // the validator under test is assembled exactly as production assembles it.
 func New(t *testing.T) *Issuer0 {
 	t.Helper()
-	pub, priv, err := mldsa65.GenerateKey(rand.Reader)
+	priv, err := authz.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
 	iss := &Issuer0{pqKey: priv, kid: "cert-hanzo-mldsa65"}
-	body, _ := json.Marshal(map[string]any{"keys": []map[string]any{{
-		"kty": "MLDSA",
-		"kid": iss.kid,
-		"use": "sig",
-		"alg": authz.AlgMLDSA65,
-		"x":   base64.RawURLEncoding.EncodeToString(pub.Bytes()),
-	}}})
+	body, _ := json.Marshal(map[string]any{"keys": []authz.JWK{authz.PublicJWK(iss.kid, priv.PublicKey())}})
 	iss.URL = serveDiscoveryAndJWKS(t, body)
 	return iss
 }

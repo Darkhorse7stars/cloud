@@ -62,6 +62,8 @@ var custodied = map[string]holding{
 	"email": {app: "email"},
 	// apps/environment: a repository's environment secrets, read by a coding run.
 	"environment": {app: "environment"},
+	// apps/platform (broker.go): an org's forge runner credential.
+	"forge": {app: "platform"},
 	// apps/form: an org's form signing secret, sealed and read by the form plane.
 	"form": {app: "form"},
 	// apps/iam: an organization's signing keys, one PEM per cert, which IAM

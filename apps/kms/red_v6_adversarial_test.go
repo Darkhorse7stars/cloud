@@ -29,7 +29,7 @@ package kms_test
 // richer (multi-value aud + isAdmin), which Blue's single-aud helper can't express.
 
 import (
-	"crypto/rand"
+	"crypto/mldsa"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -38,7 +38,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"hanzo.ai/authz"
 	"hanzo.ai/cloud/internal/sqltest"
@@ -72,7 +71,7 @@ type redClaims struct {
 
 // mintRed signs a token with an arbitrary aud SET and an explicit isAdmin, against
 // the same kid=test-key the e2e JWKS serves.
-func mintRed(t *testing.T, key *mldsa65.PrivateKey, owner string, aud []string, isAdmin bool, exp time.Time) string {
+func mintRed(t *testing.T, key *mldsa.PrivateKey, owner string, aud []string, isAdmin bool, exp time.Time) string {
 	t.Helper()
 	kind := machineKind(owner, aud)
 	azp := ""
@@ -147,11 +146,11 @@ func getBearerHdr(t *testing.T, app *zip.App, path, token string, hdr map[string
 // while a returned plaintext names exactly which tenant the boundary selected.
 func TestRed_MultiValueAud_OwnerStillGoverns(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		_, key, err := mldsa65.GenerateKey(rand.Reader)
+		key, err := authz.GenerateKey()
 		if err != nil {
 			t.Fatalf("genkey: %v", err)
 		}
-		jwks := e2eJWKS(t, key.Public().(*mldsa65.PublicKey))
+		jwks := e2eJWKS(t, key.PublicKey())
 		app, deps := newAppWithIdentity(t, e2eCfg(t, jwks.URL)) // allowlist = ["hanzo-console"]
 
 		const acmeValue = "s3kr3t-of-acme"
@@ -216,11 +215,11 @@ func TestRed_MultiValueAud_OwnerStillGoverns(t *testing.T) {
 // question, an oracle that still exists, and a sharper answer than a status.
 func TestRed_AdminOrgMachineToken(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		_, key, err := mldsa65.GenerateKey(rand.Reader)
+		key, err := authz.GenerateKey()
 		if err != nil {
 			t.Fatalf("genkey: %v", err)
 		}
-		jwks := e2eJWKS(t, key.Public().(*mldsa65.PublicKey))
+		jwks := e2eJWKS(t, key.PublicKey())
 		app, deps := newAppWithIdentity(t, e2eCfg(t, jwks.URL)) // AdminOrg="admin", allowlist=["hanzo-console"]
 
 		const adminValue = "s3kr3t-of-admin"
@@ -290,11 +289,11 @@ func TestRed_AdminOrgMachineToken(t *testing.T) {
 // paasValueA, which no status assertion alone would have caught.
 func TestRed_TrimCollapseOwner_FailsClosed(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		_, key, err := mldsa65.GenerateKey(rand.Reader)
+		key, err := authz.GenerateKey()
 		if err != nil {
 			t.Fatalf("genkey: %v", err)
 		}
-		jwks := e2eJWKS(t, key.Public().(*mldsa65.PublicKey))
+		jwks := e2eJWKS(t, key.PublicKey())
 		app, deps := newAppWithIdentity(t, e2eCfg(t, jwks.URL))
 		sealPlatformSecret(t, deps.KMS, paasOrgA, paasValueA) // maxpower
 		path := "/v1/kms" + paasEnvPath

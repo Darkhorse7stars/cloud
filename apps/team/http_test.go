@@ -91,7 +91,7 @@ func mountTeamVFS(t *testing.T, vfs object.Blobs) *zip.App {
 	// Membership is IAM's, so a team that resolves one needs the peer that holds
 	// it — in production it is a process, here it is in memory.
 	planetest.ServeIdentity(t)
-	app := zip.New(zip.Config{Logger: luxlog.New("test")})
+	app := zip.New(zip.Config{Logger: luxlog.New("test"), ReadBufferSize: 16 << 10})
 	compose(app)
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	if err := useWith(app, cloud.Deps{KMS: teamKMS(t, testSecret)}, vfs); err != nil {
@@ -376,7 +376,7 @@ func TestAccountRPCRequiresToken(t *testing.T) {
 // the security-load-bearing half.)
 // It seals the server secret in KMS, whose store is not on hanzo-sql, so it runs on SQLite alone.
 func TestDegradedWithoutSecret(t *testing.T) {
-	app := zip.New(zip.Config{Logger: luxlog.New("test")})
+	app := zip.New(zip.Config{Logger: luxlog.New("test"), ReadBufferSize: 16 << 10})
 	compose(app)
 	t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 	if err := useWith(app, cloud.Deps{KMS: teamKMS(t, "")}, newMemVFS()); err != nil {
@@ -414,7 +414,7 @@ func TestDegradedWithoutSecret(t *testing.T) {
 func TestInsecureHatchRemoved(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
 		t.Setenv("TEAM_DEV_INSECURE", "1")
-		app := zip.New(zip.Config{Logger: luxlog.New("test")})
+		app := zip.New(zip.Config{Logger: luxlog.New("test"), ReadBufferSize: 16 << 10})
 		compose(app)
 		t.Setenv("CLOUD_DATA_DIR", t.TempDir())
 		if err := useWith(app, cloud.Deps{KMS: teamKMS(t, "")}, newMemVFS()); err != nil {
@@ -533,7 +533,7 @@ func TestCallbackVerifiesOwner(t *testing.T) {
 				log:      luxlog.New("test"),
 				ident:    &identity{verify: verify, secret: testSecret, accounts: store},
 			}
-			app := zip.New(zip.Config{Logger: luxlog.New("test")})
+			app := zip.New(zip.Config{Logger: luxlog.New("test"), ReadBufferSize: 16 << 10})
 			g.register(app, func(h zip.Handler) zip.Handler { return h })
 			cb := httptest.NewRequest(http.MethodGet, "https://hanzo.team/v1/team/account/auth/openid/callback?code=ok&state=aaaa", nil)
 			cb.AddCookie(&http.Cookie{Name: stateCookie, Value: "aaaa|"})

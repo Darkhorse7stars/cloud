@@ -39,12 +39,12 @@ package kms_test
 // sealPlatformSecret from the e2e + red_v6_adversarial files (same kms_test package).
 
 import (
-	"crypto/rand"
-	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
+	"crypto/mldsa"
 	"net/http"
 	"testing"
 	"time"
 
+	"hanzo.ai/authz"
 	"hanzo.ai/cloud/internal/sqltest"
 	"zap-proto.io/zip"
 )
@@ -60,13 +60,13 @@ const (
 	slipOwnMachAud  = "admin-platform-kms" // the OWNER's machine aud: must strip admin
 )
 
-func adminSlipWorld(t *testing.T) (app *zip.App, key *mldsa65.PrivateKey, path string, sw map[string]string) {
+func adminSlipWorld(t *testing.T) (app *zip.App, key *mldsa.PrivateKey, path string, sw map[string]string) {
 	t.Helper()
-	_, k, err := mldsa65.GenerateKey(rand.Reader)
+	k, err := authz.GenerateKey()
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	jwks := e2eJWKS(t, k.Public().(*mldsa65.PublicKey))
+	jwks := e2eJWKS(t, k.PublicKey())
 	a, deps := newAppWithIdentity(t, e2eCfg(t, jwks.URL)) // AdminOrg="admin", allowlist=["hanzo-console"]
 	sealPlatformSecret(t, deps.KMS, paasOrgA, slipVictimValue)
 	sealPlatformSecret(t, deps.KMS, "admin", slipAdminValue)

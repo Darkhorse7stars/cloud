@@ -87,7 +87,7 @@ func enrolled(t *testing.T, store *accountStore, org, subject, name string) stri
 // the handler returns, so the assertion has to happen inside it.
 func withReq(t *testing.T, bearerTok, iamCookie, acctCookie string, fn func(*zip.Ctx)) {
 	t.Helper()
-	app := zip.New(zip.Config{})
+	app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 	ran := false
 	app.Raw(http.MethodGet, "/probe", func(c *zip.Ctx) error {
 		ran = true

@@ -179,7 +179,7 @@ func TestEnrolRPCProvisionsPKCESession(t *testing.T) {
 		id.audience[nativeAudience] = true
 		g := &api{accounts: store, ident: id, cfg: config{serverSecret: testSecret}}
 
-		app := zip.New(zip.Config{})
+		app := zip.New(zip.Config{ReadBufferSize: 16 << 10})
 		app.Raw(http.MethodPost, "/v1/team/account", g.rpc)
 
 		rpcCall := func(bearerTok, method string) (Result []SpaceInfo, Err *Status) {

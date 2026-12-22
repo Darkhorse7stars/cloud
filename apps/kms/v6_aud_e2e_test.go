@@ -16,8 +16,7 @@ package kms_test
 //                             → /v1/kms guard (owner == :org) → 200 own org / 403 else
 
 import (
-	"crypto/rand"
-	"encoding/base64"
+	"crypto/mldsa"
 	"encoding/json"
 	"hanzo.ai/cloud/sdk/oidctest"
 	"net/http"
@@ -26,7 +25,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	gjwt "github.com/golang-jwt/jwt/v5"
 	"hanzo.ai/cloud/internal/sqltest"
 	luxlog "lux.network/log"
@@ -60,14 +58,11 @@ type machineClaims struct {
 	TokenType string `json:"tokenType"`
 }
 
-// e2eJWKS serves a single-key MLDSA65 JWKS (kid=test-key) for pub — the endpoint
-// the identity validator fetches IAM signing keys from.
-func e2eJWKS(t *testing.T, pub *mldsa65.PublicKey) *httptest.Server {
+// e2eJWKS serves a single-key ML-DSA-65 AKP JWKS (kid=test-key) for pub — the
+// endpoint the identity validator fetches IAM signing keys from.
+func e2eJWKS(t *testing.T, pub *mldsa.PublicKey) *httptest.Server {
 	t.Helper()
-	body, err := json.Marshal(map[string]any{"keys": []map[string]any{{
-		"kty": "MLDSA", "kid": "test-key", "alg": authz.AlgMLDSA65, "use": "sig",
-		"x": base64.RawURLEncoding.EncodeToString(pub.Bytes()),
-	}}})
+	body, err := json.Marshal(map[string]any{"keys": []authz.JWK{authz.PublicJWK("test-key", pub)}})
 	if err != nil {
 		t.Fatalf("marshal jwks: %v", err)
 	}
@@ -76,7 +71,7 @@ func e2eJWKS(t *testing.T, pub *mldsa65.PublicKey) *httptest.Server {
 	return srv
 }
 
-func signKMSMLDSA(t *testing.T, key *mldsa65.PrivateKey, claims any) string {
+func signKMSMLDSA(t *testing.T, key *mldsa.PrivateKey, claims any) string {
 	t.Helper()
 	rawJSON, err := json.Marshal(claims)
 	if err != nil {
@@ -97,7 +92,7 @@ func signKMSMLDSA(t *testing.T, key *mldsa65.PrivateKey, claims any) string {
 
 // mintMachineToken signs a client_credentials-shaped token. owner + aud are passed
 // independently so negative cases (owner-mismatched aud, arbitrary aud) can be built.
-func mintMachineToken(t *testing.T, key *mldsa65.PrivateKey, owner, aud string, exp time.Time) string {
+func mintMachineToken(t *testing.T, key *mldsa.PrivateKey, owner, aud string, exp time.Time) string {
 	t.Helper()
 	return signKMSMLDSA(t, key, machineClaims{
 		Issuer: e2eIssuer,
@@ -176,11 +171,11 @@ func getWithBearer(t *testing.T, app *zip.App, path, token string) *http.Respons
 // request for another tenant's secret, so there is nothing to forbid.
 func TestPaaSSyncMachineTokenEndToEnd(t *testing.T) {
 	sqltest.Engines(t, func(t *testing.T, _ sqltest.Open) {
-		_, key, err := mldsa65.GenerateKey(rand.Reader)
+		key, err := authz.GenerateKey()
 		if err != nil {
 			t.Fatalf("genkey: %v", err)
 		}
-		jwks := e2eJWKS(t, key.Public().(*mldsa65.PublicKey))
+		jwks := e2eJWKS(t, key.PublicKey())
 		app, deps := newAppWithIdentity(t, e2eCfg(t, jwks.URL))
 
 		// Seal maxpower's platform secret at the exact coordinate the KMSSecret CR points

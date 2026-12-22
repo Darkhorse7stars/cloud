@@ -25,7 +25,7 @@ package kms_test
 
 import (
 	"cmp"
-	"crypto/rand"
+	"crypto/mldsa"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -34,7 +34,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"hanzo.ai/authz"
 	"hanzo.ai/cloud/internal/sqltest"
@@ -100,7 +99,7 @@ type isoTok struct {
 }
 
 // mint signs tok against the same kid=test-key JWKS the e2e harness serves.
-func (tk isoTok) mint(t *testing.T, key *mldsa65.PrivateKey) string {
+func (tk isoTok) mint(t *testing.T, key *mldsa.PrivateKey) string {
 	t.Helper()
 	// A USER token always carries its home org first (store.MemberOrgRefs), so nil
 	// defaults to that. A MACHINE carries NONE — that absence IS the machine signal
@@ -266,13 +265,13 @@ grants:
 // coordinate with DISTINCT values, plus the admin org's own secret. Returned
 // alongside the one URL every caller — victim, attacker, admin — must spell,
 // because the org is no longer nameable in a URL.
-func isoWorld(t *testing.T) (*zip.App, *mldsa65.PrivateKey, string) {
+func isoWorld(t *testing.T) (*zip.App, *mldsa.PrivateKey, string) {
 	t.Helper()
-	_, key, err := mldsa65.GenerateKey(rand.Reader)
+	key, err := authz.GenerateKey()
 	if err != nil {
 		t.Fatalf("genkey: %v", err)
 	}
-	jwks := e2eJWKS(t, key.Public().(*mldsa65.PublicKey))
+	jwks := e2eJWKS(t, key.PublicKey())
 	app, deps := newAppWithIdentity(t, e2eCfg(t, jwks.URL)) // AdminOrg="admin"
 	sealPlatformSecret(t, deps.KMS, paasOrgA, paasValueA)   // maxpower
 	sealPlatformSecret(t, deps.KMS, paasOrgB, isoValueB)    // acme, SAME coordinate
