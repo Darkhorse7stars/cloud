@@ -254,7 +254,7 @@ var Apps = []App{
 	// every delegated build in the estate was refused 404 for two days while
 	// the served document went on advertising the door.
 	// Eager: runs continuous cluster build reconciler, runner queue, and compute meter loops.
-	{Name: "platform", Prefixes: []string{"/v1/platform", "/v1/build"}, Eager: true, Embedded: true},
+	{Name: "platform", Prefixes: []string{"/v1/platform", "/v1/build", "/v1/admin/platform"}, Eager: true, Embedded: true},
 	// Lazy (Embedded in-process): plane activity accounting keeps external site-edge and console instances warm without eager pinning.
 	{Name: "project", Pkg: "projects", Prefixes: []string{"/v1/project"}, Embedded: true},
 	{Name: "dns", Prefixes: []string{"/v1/dns"}, Embedded: true},

@@ -11,7 +11,6 @@ import (
 	"sync"
 
 	"hanzo.ai/cloud/sdk"
-	"hanzo.ai/cloud/sdk/env"
 )
 
 // runnerCredentialDir is where the broker finds the credential of the runner's owner, the one
@@ -25,19 +24,26 @@ const brokerAddr = "http://127.0.0.1:8099"
 // so no runner starts for its jobs. There is no platform runner to fall back to.
 var errNoRunnerCredential = errors.New("the org has no runner credential")
 
-// runnerPairsEnv lists the Factory namespaces whose runners the Factory accepts, as `<iam org>:<namespace>`
-// pairs separated by commas: the pairs of the Factory's own [iam] ORGS that cloud bills for. It is read from
-// the file universe keeps (charts/app/files/hanzo/forge-runner-pairs), which scripts/ci/pairs.py holds to
-// a subset of the Factory's pairs, so a namespace cloud starts runners for is one the Factory answers.
-const runnerPairsEnv = "CLOUD_FORGE_RUNNER_PAIRS"
-
 // runnerPaired is nil when the Factory pairs the IAM org the job bills to with the namespace the job's
-// repository is in. A runner of a pair the Factory does not hold is refused there (its credential is for an
-// org, and the namespace belongs to another), so a pod started for it would only wait and fail: the
-// launch is refused instead and no Job is made. With no pairs named no runner starts.
-func runnerPaired(org, owner string) error {
-	want := strings.ToLower(strings.TrimSpace(org)) + ":" + strings.ToLower(strings.TrimSpace(owner))
-	for _, pair := range strings.Split(env.Or(runnerPairsEnv, ""), ",") {
+// repository is in. Effective pairings come from live admin.hanzo.ai platform settings stored in
+// hanzo-sql, falling back out of the box to the canonical Hanzo estate pairings (defaultForgeRunnerPairs)
+// so zero operational environment variables are required. A pair not in the active list — or any pair
+// when DisableForgeRunners is set — is refused before a Job, Secret, or KMS read is attempted.
+func runnerPaired(ctx context.Context, s *cloud.Service[state], org, owner string) error {
+	o := strings.ToLower(strings.TrimSpace(org))
+	ns := strings.ToLower(strings.TrimSpace(owner))
+	if o == "" || ns == "" {
+		return fmt.Errorf("%w: the forge pairs no runner of the org %q with the namespace %q", cloud.ErrRunnerRefused, org, owner)
+	}
+	cfg, _, _, err := effectivePlatformSettings(ctx, s)
+	if err != nil {
+		return fmt.Errorf("%w: could not read platform runner settings: %v", cloud.ErrRunnerRefused, err)
+	}
+	if cfg.DisableForgeRunners {
+		return fmt.Errorf("%w: forge runners are disabled in platform settings", cloud.ErrRunnerRefused)
+	}
+	want := o + ":" + ns
+	for _, pair := range cfg.RunnerPairs {
 		if strings.ToLower(strings.TrimSpace(pair)) == want {
 			return nil
 		}

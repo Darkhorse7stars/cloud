@@ -41,12 +41,11 @@ func runnerService(t *testing.T, classes ...string) *cloud.Service[state] {
 }
 
 // clusterService is a platform whose cluster holds objs and installs these
-// runtime classes, with a store for runner usage.
+// runtime classes, with a store for runner usage and live platform settings.
 func clusterService(t *testing.T, classes []string, objs ...runtime.Object) *cloud.Service[state] {
 	t.Helper()
-	t.Setenv(runnerImageEnv, "oci.hanzo.ai/hanzoai/git-runner:4")
-	t.Setenv(runnerNamespaceEnv, "hanzo")
-	t.Setenv(runnerPairsEnv, estatePairs)
+	t.Setenv(runnerImageEnv, "")
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
 	was := forgeHost
 	forgeHost = "git.hanzo.ai"
 	t.Cleanup(func() { forgeHost = was })
@@ -56,12 +55,28 @@ func clusterService(t *testing.T, classes []string, objs ...runtime.Object) *clo
 			"metadata": map[string]any{"name": c}, "handler": c,
 		}})
 	}
-	return &cloud.Service[state]{Log: log.New("test"), Brand: "hanzo", State: state{k8s: fakeK8sRaw(objs...), store: newTestStore(t), credential: sealed}}
+	store := newTestStore(t)
+	// Configure the test cluster's runner namespace via live admin.hanzo.ai
+	// platform settings in SQL (zero env vars). RunnerPairs defaults to
+	// defaultForgeRunnerPairs automatically.
+	seedPlatformSettings(t, store, PlatformSettings{RunnerNamespace: "hanzo"})
+	return &cloud.Service[state]{Log: log.New("test"), Brand: "hanzo", State: state{k8s: fakeK8sRaw(objs...), store: store, credential: sealed}}
 }
 
-// estatePairs is what universe declares for cloud (charts/app/files/hanzo/forge-runner-pairs): the
-// namespaces the Factory pairs with the IAM org `hanzo`.
-const estatePairs = "hanzo:hanzoai,hanzo:charts,hanzo:hanzo-apps,hanzo:hanzo-community,hanzo:hanzo-dart,hanzo:hanzo-docs,hanzo:hanzo-inc,hanzo:hanzozt"
+func seedPlatformSettings(t *testing.T, store *Store, cfg PlatformSettings) {
+	t.Helper()
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("marshal platform settings: %v", err)
+	}
+	if err := store.PutPlatformSettings(context.Background(), PlatformSettingsRecord{
+		Config:    string(raw),
+		UpdatedBy: "test-admin",
+		UpdatedAt: time.Now().Unix(),
+	}); err != nil {
+		t.Fatalf("seed platform settings: %v", err)
+	}
+}
 
 // sealed is KMS with one org's runner credential in it, and every other org's missing: an org that
 // nobody minted one for has none.
@@ -535,7 +550,10 @@ func TestAForgeRunnerRegistersOnlyWithTheForgeTheDeploymentDials(t *testing.T) {
 // the job, and no Job or Secret is made. The name it registers under is no function of the job.
 func TestAForgeRunnerOfAnOrgWithNoCredentialIsNotStarted(t *testing.T) {
 	s := jobService(t)
-	t.Setenv(runnerPairsEnv, estatePairs+",acme:acme")
+	seedPlatformSettings(t, s.State.store, PlatformSettings{
+		RunnerNamespace: "hanzo",
+		RunnerPairs:     append(slices.Clone(defaultForgeRunnerPairs), "acme:acme"),
+	})
 	ev := cloud.JobEvent{Org: "acme", Provider: "forge", Repo: "acme/app", ID: 50, Labels: []string{"linux-amd64"}, URL: "https://git.hanzo.ai"}
 	if _, err := launch(s, context.Background(), ev); !errors.Is(err, errNoRunnerCredential) {
 		t.Fatalf("launch for an org with no credential: %v", err)
@@ -1773,11 +1791,14 @@ func TestARunnerStartsOnlyForAPairTheForgeHolds(t *testing.T) {
 		t.Fatalf("a refused job made Jobs (%d, was %d) or read a credential (%d)", jobs(), made, reads)
 	}
 
-	// no pairs named, no runner
-	t.Setenv(runnerPairsEnv, "")
+	// disabling forge runners via live platform settings refuses every forge job
+	seedPlatformSettings(t, s.State.store, PlatformSettings{
+		RunnerNamespace:     "hanzo",
+		DisableForgeRunners: true,
+	})
 	ev := cloud.JobEvent{Org: "hanzo", Provider: "forge", Repo: "hanzoai/gui", ID: 500, Labels: []string{"linux-amd64"}, URL: "https://git.hanzo.ai"}
 	if _, err := launch(s, ctx, ev); !errors.Is(err, cloud.ErrRunnerRefused) {
-		t.Fatalf("with no pairs a runner started: %v", err)
+		t.Fatalf("with forge runners disabled a runner started: %v", err)
 	}
 
 	// the reason is logged once for a pair, and the plane answers it 422 so a receiver can tell it from a full cluster

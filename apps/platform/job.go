@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -35,13 +34,10 @@ import (
 // to (broker.go), and no event carries one.
 
 const (
-	// runnerImageEnv names the runner image: act_runner and GitHub's runner on
-	// the host executor, one entrypoint that reads which it was handed. Declared
-	// in the universe beside the cloud's other images, never a floating tag.
+	// runnerImageEnv is an optional cluster-manifest image pin when no live
+	// admin.hanzo.ai platform setting overrides RunnerImage. When both are
+	// unset, defaultRunnerImage is used out of the box.
 	runnerImageEnv = "RUNNER_IMAGE"
-	// runnerNamespaceEnv overrides where runner Jobs go; the default is this
-	// process's own namespace, which is where its Role to create them lives.
-	runnerNamespaceEnv = "CLOUD_PLATFORM_RUNNER_NS"
 	// The runner image may live on either registry, so the Job carries both.
 	ghcrPullSecret = "ghcr-secret"
 	ociPullSecret  = "oci-hanzo-ai"
@@ -136,17 +132,25 @@ func runnerPriority(org string, labels []string) string {
 	return runnerPriorityClass
 }
 
-// ownNamespace is the namespace this process runs in, from the service account
-// the cluster mounted, or the override.
-func ownNamespace() (string, error) {
-	if ns := strings.TrimSpace(os.Getenv(runnerNamespaceEnv)); ns != "" {
-		return ns, nil
-	}
-	b, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
+// errRunnerLocalMode reports that the process is running locally (outside a
+// Kubernetes cluster) with no RunnerNamespace configured in live platform settings.
+var errRunnerLocalMode = errors.New("runner: local execution mode (not in a Kubernetes cluster and no runnerNamespace configured)")
+
+// runnerNamespace resolves the Kubernetes namespace for ephemeral CI runner
+// Jobs without requiring any operational environment variable:
+//   - live admin.hanzo.ai PlatformSettings.RunnerNamespace when set in hanzo-sql,
+//   - "hanzo-ci" automatically when running in a Kubernetes cluster
+//     (KUBERNETES_SERVICE_HOST present),
+//   - errRunnerLocalMode when running locally outside Kubernetes.
+func runnerNamespace(ctx context.Context, s *cloud.Service[state]) (string, error) {
+	cfg, _, _, err := effectivePlatformSettings(ctx, s)
 	if err != nil {
-		return "", fmt.Errorf("runner namespace: not in a cluster and %s is unset", runnerNamespaceEnv)
+		return "", fmt.Errorf("runner namespace: %w", err)
 	}
-	return strings.TrimSpace(string(b)), nil
+	if cfg.RunnerNamespace != "" {
+		return cfg.RunnerNamespace, nil
+	}
+	return "", errRunnerLocalMode
 }
 
 // exposeJob publishes the launcher on the plane, for the process that verified
@@ -250,7 +254,7 @@ func forgeURL() (string, error) {
 func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (string, error) {
 	if forgeProvider(ev.Provider) {
 		owner, _, _ := strings.Cut(ev.Repo, "/")
-		if err := runnerPaired(ev.Org, owner); err != nil {
+		if err := runnerPaired(ctx, s, ev.Org, owner); err != nil {
 			if firstRefusal(ev.Org, owner) {
 				s.Log.Warn("forge runner refused: no pair", "org", ev.Org, "namespace", owner, "err", err)
 			}
@@ -261,11 +265,15 @@ func launch(s *cloud.Service[state], ctx context.Context, ev cloud.JobEvent) (st
 	if err := k.ready(); err != nil {
 		return "", err
 	}
-	image := strings.TrimSpace(os.Getenv(runnerImageEnv))
-	if image == "" {
-		return "", fmt.Errorf("runner: %s is unset", runnerImageEnv)
+	cfg, _, _, err := effectivePlatformSettings(ctx, s)
+	if err != nil {
+		return "", fmt.Errorf("runner settings: %w", err)
 	}
-	ns, err := ownNamespace()
+	image := cfg.RunnerImage
+	if image == "" {
+		image = defaultRunnerImage
+	}
+	ns, err := runnerNamespace(ctx, s)
 	if err != nil {
 		return "", err
 	}

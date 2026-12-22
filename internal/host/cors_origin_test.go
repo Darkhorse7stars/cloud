@@ -437,7 +437,7 @@ func TestLocalDevLoopbackIsCredentialedOnlyInDev(t *testing.T) {
 		t.Run("enabled_via_"+envVar, func(t *testing.T) {
 			t.Setenv("IAM_DEV_HOST_RELATIVE", "")
 			t.Setenv("IAM_DEV_BOOTSTRAP", "")
-			t.Setenv("CLOUD_ENV", "")
+			t.Setenv("CLOUD_ENV", "local")
 			t.Setenv(envVar, "1")
 
 			app := corsApp(t, nil)
@@ -461,7 +461,7 @@ func TestLocalDevLoopbackIsCredentialedOnlyInDev(t *testing.T) {
 		})
 	}
 
-	for _, prodEnv := range []string{"mainnet", "prod", "production", "MAINNET"} {
+	for _, prodEnv := range []string{"", "staging", "canary", "mainnet", "prod", "production", "MAINNET"} {
 		t.Run("refused_on_CLOUD_ENV_"+prodEnv, func(t *testing.T) {
 			t.Setenv("IAM_DEV_HOST_RELATIVE", "1")
 			t.Setenv("IAM_DEV_BOOTSTRAP", "1")
@@ -566,7 +566,7 @@ func TestLocalDevDomainOriginsCredentialedOnlyInDev(t *testing.T) {
 		t.Run("enabled_via_"+envVar, func(t *testing.T) {
 			t.Setenv("IAM_DEV_HOST_RELATIVE", "")
 			t.Setenv("IAM_DEV_BOOTSTRAP", "")
-			t.Setenv("CLOUD_ENV", "")
+			t.Setenv("CLOUD_ENV", "local")
 			t.Setenv(envVar, "1")
 
 			app := corsApp(t, nil)
@@ -590,7 +590,7 @@ func TestLocalDevDomainOriginsCredentialedOnlyInDev(t *testing.T) {
 		})
 	}
 
-	for _, prodEnv := range []string{"mainnet", "prod", "production", "MAINNET"} {
+	for _, prodEnv := range []string{"", "staging", "canary", "mainnet", "prod", "production", "MAINNET"} {
 		t.Run("refused_on_CLOUD_ENV_"+prodEnv, func(t *testing.T) {
 			t.Setenv("IAM_DEV_HOST_RELATIVE", "1")
 			t.Setenv("IAM_DEV_BOOTSTRAP", "1")

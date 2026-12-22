@@ -23,6 +23,7 @@ import (
 	"hanzo.ai/cloud/internal/lock"
 	"hanzo.ai/cloud/internal/remote"
 	"hanzo.ai/cloud/sdk"
+	"hanzo.ai/cloud/sdk/audit"
 	"hanzo.ai/cloud/sdk/brand"
 	"hanzo.ai/cloud/sdk/coord"
 	"hanzo.ai/cloud/sdk/env"
@@ -68,6 +69,7 @@ type EnvVarJSON struct {
 // s.Brand / s.Env / s.Domain — never re-plumbed here.
 type state struct {
 	store       *Store
+	audit       *audit.Recorder
 	projects    ProjectStore // IAM-backed project lifecycle (projects.go); apps live under its names
 	k8s         *k8sClient
 	kmsIdentity tenantKMSIdentity  // per-tenant KMS machine-identity provisioner (secrets.go); nil ⇒ sync stays fail-closed pending
@@ -119,15 +121,27 @@ func use(app cloud.Router, deps cloud.Deps, mountCapabilities bool) error {
 	// the isolated build ns (holding only the per-org push creds + git token), never
 	// alongside the platform secrets (H2). The operator provisions this namespace and
 	// its scoped credentials (like every other build credential today).
-	k := newK8sClient(env.Or("CLOUD_PLATFORM_IMAGE_PREFIX", defaultBuildImagePrefix), env.Or("CLOUD_PLATFORM_BUILD_NS", defaultBuildNamespace))
+	buildNS := env.Or("CLOUD_PLATFORM_BUILD_NS", defaultBuildNamespace)
+	sitesHost := env.Or("CLOUD_PLATFORM_SITES_HOST", defaultSitesHost)
+	if savedRec, sErr := store.GetPlatformSettings(context.Background()); sErr == nil && strings.TrimSpace(savedRec.Config) != "" {
+		var saved PlatformSettings
+		if json.Unmarshal([]byte(savedRec.Config), &saved) == nil {
+			if saved.BuildNamespace != "" {
+				buildNS = saved.BuildNamespace
+			}
+			if saved.SitesHost != "" {
+				sitesHost = saved.SitesHost
+			}
+		}
+	}
+	k := newK8sClient(env.Or("CLOUD_PLATFORM_IMAGE_PREFIX", defaultBuildImagePrefix), buildNS)
 	if k.initErr != "" {
 		log.Warn("kubernetes client unavailable; deploy/build will fail closed", "err", k.initErr)
 	}
 
-	sitesHost := env.Or("CLOUD_PLATFORM_SITES_HOST", "hanzo.app")
 	k.apex = sitesHost
 	s := &cloud.Service[state]{Base: cloud.NewBase(deps, "platform"),
-		State: state{store: store, k8s: k, kmsIdentity: newKMSOrgIdentity(deps.KMS, deps.IAMIssuer, cloud.Brand()),
+		State: state{store: store, audit: deps.Audit, k8s: k, kmsIdentity: newKMSOrgIdentity(deps.KMS, deps.IAMIssuer, cloud.Brand()),
 			sitesHost: sitesHost, tip: lsRemoteTip,
 			reconcileWake: make(chan struct{}, 1), queueWake: make(chan struct{}, 1)}}
 	// The project source is the CANONICAL IAM: the iam peer over the plane when
@@ -347,6 +361,12 @@ func routes(app cloud.Router, s *cloud.Service[state], mountCapabilities ...bool
 	b.Post("", o.runnerBuild, zip.WithStatus(http.StatusAccepted))
 	b.Get("/:id", o.getBuild)
 	b.Get("/:id/logs", o.getBuildLog)
+
+	// Live operator-managed platform settings for admin.hanzo.ai (settings.go).
+	// SuperAdmin-only (owner == "admin", person credential), backed by hanzo-sql.
+	admin := app.Group("/v1/admin/platform")
+	admin.Get("/settings", o.getPlatformSettings, zip.WithOperationID("get_platform_settings"))
+	admin.Put("/settings", o.setPlatformSettings, zip.WithOperationID("set_platform_settings"))
 }
 
 // ── tenancy ──────────────────────────────────────────────────────────────────

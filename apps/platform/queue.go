@@ -105,7 +105,7 @@ func runQueue(s *cloud.Service[state], ctx context.Context) {
 // queue with one platform identity does not exist.
 func drain(s *cloud.Service[state], ctx context.Context, github bool) bool {
 	k := s.State.k8s
-	ns, err := ownNamespace()
+	ns, err := runnerNamespace(ctx, s)
 	if err != nil || k.ready() != nil {
 		return false
 	}

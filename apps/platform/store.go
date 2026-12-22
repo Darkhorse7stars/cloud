@@ -336,6 +336,16 @@ CREATE TABLE IF NOT EXISTS platform_runner_usage (
   PRIMARY KEY (org, pod)
 );
 CREATE INDEX IF NOT EXISTS ix_pf_runner_usage ON platform_runner_usage(org, workload, arch, ended_at);
+
+-- Live operator-managed platform settings edited at admin.hanzo.ai
+-- (GET/PUT /v1/admin/platform/settings). Single canonical row (id='default'),
+-- shared across all replicas on hanzo-sql and embedded SQLite locally.
+CREATE TABLE IF NOT EXISTS platform_settings (
+  id         TEXT PRIMARY KEY,
+  config     TEXT NOT NULL DEFAULT '{}',
+  updated_by TEXT NOT NULL DEFAULT '',
+  updated_at BIGINT NOT NULL DEFAULT 0
+);
 `
 	// The whole migration is one transaction through tx alone (Dialect.Migrate): two
 	// replicas opening the store at once do not run its DDL against each other.
@@ -1358,4 +1368,47 @@ func (s *Store) DeleteDomain(ctx context.Context, org, appID, host string) (bool
 		return true, fmt.Errorf("delete domain: the claim is gone but KMS still holds its token: %w", err)
 	}
 	return true, nil
+}
+
+// ── live admin.hanzo.ai platform settings ────────────────────────────────────
+
+const platformSettingsRowID = "default"
+
+// PlatformSettingsRecord is the persisted operator configuration row in
+// platform_settings (hanzo-sql in cluster prod, SQLite locally).
+type PlatformSettingsRecord struct {
+	Config    string
+	UpdatedBy string
+	UpdatedAt int64
+}
+
+// GetPlatformSettings returns the persisted operator platform settings row, or
+// errNotFound when nothing has been saved and zero-env defaults are in force.
+func (s *Store) GetPlatformSettings(ctx context.Context) (PlatformSettingsRecord, error) {
+	var rec PlatformSettingsRecord
+	err := s.db.QueryRowContext(ctx,
+		`SELECT config, updated_by, updated_at FROM platform_settings WHERE id=$1`,
+		platformSettingsRowID,
+	).Scan(&rec.Config, &rec.UpdatedBy, &rec.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PlatformSettingsRecord{}, errNotFound
+	}
+	if err != nil {
+		return PlatformSettingsRecord{}, fmt.Errorf("get platform settings: %w", err)
+	}
+	return rec, nil
+}
+
+// PutPlatformSettings upserts the canonical operator platform settings row.
+func (s *Store) PutPlatformSettings(ctx context.Context, rec PlatformSettingsRecord) error {
+	if _, err := s.db.ExecContext(ctx,
+		`INSERT INTO platform_settings (id, config, updated_by, updated_at)
+		 VALUES ($1, $2, $3, $4)
+		 ON CONFLICT(id) DO UPDATE SET
+		   config=excluded.config, updated_by=excluded.updated_by, updated_at=excluded.updated_at`,
+		platformSettingsRowID, rec.Config, rec.UpdatedBy, rec.UpdatedAt,
+	); err != nil {
+		return fmt.Errorf("put platform settings: %w", err)
+	}
+	return nil
 }
