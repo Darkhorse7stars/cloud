@@ -12,16 +12,18 @@
 //
 //	data:
 //	  schedule: "30 1 * * *"        # 5/6-field cron
-//	  job.yaml: |                   # EITHER: a batchv1 Job manifest to run
-//	    apiVersion: batch/v1
-//	    kind: Job
-//	    ...
+//	  task.json: |                  # PREFERRED: an in-process Go task executor
+//	    {"task":"oci-pull-refresh"} # registered in nativeTasks (tasks.go) — ZERO K8s pods
 //	  poke.json: |                  # OR: a plane poke — an op this binary serves,
 //	    {"app":"commerce","op":"billing_renew"}    # asked as the platform, through
 //	                                # its client in planeOps (workflows.go)
 //	  poke.json: |                  # OR: an HTTP poke, for endpoints outside it
 //	    {"url":"http://pricing.hanzo.svc:8080/v1/sync",
 //	     "method":"POST","bearerEnv":"PRICING_API_KEY"}
+//	  job.yaml: |                   # LEGACY: a batchv1 Job manifest to run
+//	    apiVersion: batch/v1
+//	    kind: Job
+//	    ...
 //
 // so adding/changing/removing platform cron is a universe git edit — zero
 // cloud code, except that a plane poke's op must be one cron holds a client for.

@@ -20,8 +20,8 @@ import (
 	"hanzo.ai/cloud/sdk/kit"
 	tasksclient "hanzo.ai/tasks/pkg/sdk/client"
 	"hanzo.ai/tasks/pkg/sdk/temporal"
-	tasksworker "hanzo.ai/tasks/pkg/sdk/worker"
 	tasksengine "hanzo.ai/tasks/pkg/tasks"
+	"k8s.io/client-go/kubernetes"
 	luxlog "lux.network/log"
 )
 
@@ -30,6 +30,7 @@ type fakeKube struct {
 	mu      sync.Mutex
 	entries map[string]entry
 	created []string
+	cs      kubernetes.Interface
 	// jobs marks created jobs done+succeeded immediately.
 	failJobs    bool
 	lostReplies int
@@ -113,6 +114,12 @@ func (f *fakeKube) runs(context.Context) (map[string]string, error) {
 	return maps.Clone(f.status), nil
 }
 
+func (f *fakeKube) kubeClient() kubernetes.Interface {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.cs
+}
+
 // quick is the pace these tests run cron at: a Job is looked at, and a firing
 // retried, in a fraction of a second rather than after ten.
 var quick = pace{watch: 50 * time.Millisecond, retry: 200 * time.Millisecond}
@@ -153,13 +160,7 @@ func newTestEngine(t *testing.T, k kube) (*tasksengine.Embedded, tasksengine.Vie
 		t.Fatalf("Dial: %v", err)
 	}
 	t.Cleanup(cli.Close)
-	w := tasksworker.New(cli, taskQueue, tasksworker.Options{})
-	w.RegisterWorkflow(PokeWorkflow)
-	w.RegisterWorkflow(JobWorkflow)
-	w.RegisterWorkflow(ReconcileWorkflow)
-	w.RegisterActivity(PokeActivity)
-	w.RegisterActivity(RunJobActivity)
-	w.RegisterActivity(ReconcileActivity)
+	w := newCronWorker(cli)
 	if err := w.Start(); err != nil {
 		t.Fatalf("worker: %v", err)
 	}

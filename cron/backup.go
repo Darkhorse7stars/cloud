@@ -60,6 +60,8 @@ type Stored struct {
 	At string `json:"at"`
 	// Bytes is the size of the copy.
 	Bytes int64 `json:"bytes"`
+	// SHA256 is the verified digest of the stored backup artifact, when recorded.
+	SHA256 string `json:"sha256,omitempty"`
 	// Note is one line about it.
 	Note string `json:"note,omitempty"`
 	// Free and Total are the archive drive's bytes, from the job that can see it.
@@ -102,8 +104,12 @@ func Backups(ctx context.Context) ([]Backup, error) {
 		if json.Unmarshal([]byte(runs[idPrefix+e.Name]), &r) == nil {
 			b.Last, b.Result, b.Error = r.At, r.Result, r.Error
 		}
-		if b.Running, err = k.hasActiveJob(ctx, e.Name, ""); err != nil {
-			return nil, err
+		if e.Kind == kindTask {
+			b.Running = isTaskActive(e.Name)
+		} else {
+			if b.Running, err = k.hasActiveJob(ctx, e.Name, ""); err != nil {
+				return nil, err
+			}
 		}
 		b.Stored = stored(ctx, e.Name)
 		out = append(out, b)
@@ -174,25 +180,23 @@ func backup(ctx context.Context, name string) (tasksengine.View, *tasksengine.Sc
 
 var statusClient = &http.Client{Timeout: 3 * time.Second}
 
-// stored reads the report of one backup from the archive (BACKUP_STATUS_URL, the
-// folder the jobs write <name>.json to). No report is nil, never a zero size.
+// stored reads the report of one backup from BACKUP_STATUS_URL when set, or
+// directly from the S3 backup status bucket (hanzo-backup/status/<name>.json)
+// written by in-process backup tasks. No report is nil, never a zero size.
 func stored(ctx context.Context, name string) *Stored {
-	base := strings.TrimRight(env.Or("BACKUP_STATUS_URL", ""), "/")
-	if base == "" {
+	if base := strings.TrimRight(env.Or("BACKUP_STATUS_URL", ""), "/"); base != "" {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/%s.json", base, url.PathEscape(name)), nil)
+		if err == nil {
+			resp, err := statusClient.Do(req)
+			if err == nil {
+				defer resp.Body.Close()
+				var s Stored
+				if resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&s) == nil && s.At != "" {
+					return &s
+				}
+			}
+		}
 		return nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/%s.json", base, url.PathEscape(name)), nil)
-	if err != nil {
-		return nil
-	}
-	resp, err := statusClient.Do(req)
-	if err != nil {
-		return nil
-	}
-	defer resp.Body.Close()
-	var s Stored
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&s) != nil || s.At == "" {
-		return nil
-	}
-	return &s
+	return readStoredStatusFromS3(ctx, name)
 }

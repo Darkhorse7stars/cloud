@@ -38,8 +38,8 @@ type EntryInput struct {
 	Fired time.Time `json:"fired,omitzero"`
 }
 
-// PokeResult / JobResult surface run outcomes in the workflow result (what
-// the Tasks console shows on the execution).
+// PokeResult / JobResult / TaskResult surface run outcomes in the workflow
+// result (what the Tasks console shows on the execution).
 type (
 	PokeResult struct {
 		URL    string `json:"url"`
@@ -47,6 +47,10 @@ type (
 	}
 	JobResult struct {
 		Job string `json:"job"`
+	}
+	TaskResult struct {
+		Task    string `json:"task"`
+		Summary string `json:"summary"`
 	}
 )
 
@@ -85,6 +89,24 @@ func JobWorkflow(ctx workflow.Context, in EntryInput) (JobResult, error) {
 	})
 	var out JobResult
 	err := workflow.ExecuteActivity(actCtx, RunJobActivity, in).Get(actCtx, &out)
+	return out, err
+}
+
+// TaskWorkflow runs one in-process native Go task entry as a single activity.
+// Zero Kubernetes Jobs or pods are spawned. Transient leadership handoffs retry
+// automatically; terminal execution errors (TaskRan, UnknownTask) fail loudly in
+// the Tasks console and cron-status so operators see the failure immediately.
+func TaskWorkflow(ctx workflow.Context, in EntryInput) (TaskResult, error) {
+	actCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		StartToCloseTimeout: taskTimeout,
+		HeartbeatTimeout:    jobBeatTimeout,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval: activityPace().retry, BackoffCoefficient: 2.0,
+			MaximumInterval: time.Minute, MaximumAttempts: 3,
+		},
+	})
+	var out TaskResult
+	err := workflow.ExecuteActivity(actCtx, RunTaskActivity, in).Get(actCtx, &out)
 	return out, err
 }
 
