@@ -106,7 +106,7 @@ require (
 	hanzo.ai/o11y v1.5.109
 	hanzo.ai/orm v0.6.52
 	hanzo.ai/outbound v1.0.1
-	hanzo.ai/pubsub v1.4.11
+	hanzo.ai/pubsub v1.5.7
 	hanzo.ai/reward v0.1.10
 	// The object store plugin/s3 embeds. Only that binary links it — the host
 	// imports no subsystem, and this require does not change what cmd/cloud links.
@@ -736,6 +736,7 @@ require (
 	hanzo.ai/csqlite v0.1.4 // indirect
 	hanzo.ai/kms/sdk/go v1.1.10 // indirect
 	hanzo.ai/plugin v0.1.2 // indirect
+	hanzo.ai/pubsub-go v1.53.1 // indirect
 	hanzo.ai/sqlcipher v0.1.2 // indirect
 	k8s.io/apiextensions-apiserver v0.36.2 // indirect
 	k8s.io/apiserver v0.36.2 // indirect

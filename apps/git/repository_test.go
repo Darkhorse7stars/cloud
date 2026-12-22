@@ -20,7 +20,6 @@ var goGitAllowed = map[string]string{
 	"push.go":       "the write path: builds commit/tree objects directly",
 	"storage.go":    "repository initialisation over the S3-backed storer",
 	"merge.go":      "the merge path: reads two branch refs, walks ancestry, compare-and-sets one",
-	"ssh.go":        "the SSH transport: finds the end of a pushed pack by walking its own framing",
 	"serve.go":      "the smart-HTTP protocol served from the objects store: refs, negotiation, packs, pushes",
 	"walk.go":       "which objects a fetch is owed: the commit and tree walk over the objects store",
 	"vault.go":      "where a repository's history is, and copying a directory's into the store",

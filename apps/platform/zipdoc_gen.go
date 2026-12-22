@@ -38,6 +38,22 @@ func init() {
 			"domainRef.project": "Project is the project the application lives under, from the path.",
 		},
 	})
+	zip.Describe("hanzo.ai/cloud/apps/platform GET /v1/admin/platform/settings", zip.Doc{
+		Description: "Reads the live platform control-plane settings managed by admin.hanzo.ai:\nrunner namespace, Factory runner org:namespace pairings, runner image, build\nnamespace, and sites apex host, together with the auto-detected execution\nmode (`cluster` or `local`). `saved` is false when no override is persisted\nin hanzo-sql and the zero-env defaults are in force.\n\nSuperAdmin only (`owner == \"admin\"`, person credential, never an app token).",
+		Fields: map[string]string{
+			"PlatformSettings.buildNamespace":      "BuildNamespace is the isolated Kubernetes namespace where BuildKit Jobs\nrun. Empty defaults to \"hanzo-build\".",
+			"PlatformSettings.disableForgeRunners": "DisableForgeRunners refuses all Factory/Forge runner launches when true,\nregardless of RunnerPairs.",
+			"PlatformSettings.runnerImage":         "RunnerImage is the pinned container image for ephemeral CI runner Jobs.\nMust target an owned registry host and namespace.",
+			"PlatformSettings.runnerNamespace":     "RunnerNamespace is the Kubernetes namespace where ephemeral CI runner Jobs\nrun. Empty auto-detects: \"hanzo-ci\" inside a Kubernetes cluster\n(KUBERNETES_SERVICE_HOST present), or local mode outside a cluster.",
+			"PlatformSettings.runnerPairs":         "RunnerPairs lists the Factory `<iam-org>:<namespace>` pairs admitted for\nephemeral Forge/Factory runners. Empty uses the canonical Hanzo estate\ndefaults; a non-empty list replaces the defaults.",
+			"PlatformSettings.sitesHost":           "SitesHost is the apex domain for deployed app hostnames (<slug>.<sitesHost>).\nEmpty defaults to \"hanzo.app\".",
+			"PlatformSettingsView.mode":            "Mode reports the auto-detected execution mode: \"cluster\" when running in\nKubernetes (KUBERNETES_SERVICE_HOST present), or \"local\" outside a cluster.",
+			"PlatformSettingsView.saved":           "Saved is false when nothing is persisted in platform_settings and the\nzero-env defaults are in force.",
+			"PlatformSettingsView.settings":        "Settings are the effective platform settings currently in force.",
+			"PlatformSettingsView.updatedAt":       "UpdatedAt is when settings were last saved, RFC 3339 UTC.",
+			"PlatformSettingsView.updatedBy":       "UpdatedBy is the SuperAdmin subject that last saved settings.",
+		},
+	})
 	zip.Describe("hanzo.ai/cloud/apps/platform GET /v1/build/:id", zip.Doc{
 		Description: "Answers one build: its status, and for a failed build the reason.\n\nA build belongs to the organization its credential names, so it is read by the\ncredential that could have asked for it, and another organization's build is\n404 rather than 403: whether an id exists is not said to anyone it is not for.",
 		Fields: map[string]string{
@@ -1007,6 +1023,22 @@ func init() {
 			"runView.shape":     "Shape is the compute size label the request asked for, or \"auto\".",
 			"runView.status":    "Status is the application's state — `deploying` on a fresh accept.",
 			"runView.url":       "URL is the run's live HTTPS address.",
+		},
+	})
+	zip.Describe("hanzo.ai/cloud/apps/platform PUT /v1/admin/platform/settings", zip.Doc{
+		Description: "Replaces the live platform control-plane settings in hanzo-sql (or embedded\nSQLite locally) and answers the effective settings now in force. Empty fields\nfall back to zero-env out-of-box defaults; non-empty fields override them\nlive across replicas with no restart or environment variable changes.\n\nSuperAdmin only (`owner == \"admin\"`, person credential, never an app token).\nEvery change is recorded on the tamper-evident audit trail (`platform.settings.set`)\nwith before/after snapshots before taking effect.",
+		Fields: map[string]string{
+			"PlatformSettings.buildNamespace":      "BuildNamespace is the isolated Kubernetes namespace where BuildKit Jobs\nrun. Empty defaults to \"hanzo-build\".",
+			"PlatformSettings.disableForgeRunners": "DisableForgeRunners refuses all Factory/Forge runner launches when true,\nregardless of RunnerPairs.",
+			"PlatformSettings.runnerImage":         "RunnerImage is the pinned container image for ephemeral CI runner Jobs.\nMust target an owned registry host and namespace.",
+			"PlatformSettings.runnerNamespace":     "RunnerNamespace is the Kubernetes namespace where ephemeral CI runner Jobs\nrun. Empty auto-detects: \"hanzo-ci\" inside a Kubernetes cluster\n(KUBERNETES_SERVICE_HOST present), or local mode outside a cluster.",
+			"PlatformSettings.runnerPairs":         "RunnerPairs lists the Factory `<iam-org>:<namespace>` pairs admitted for\nephemeral Forge/Factory runners. Empty uses the canonical Hanzo estate\ndefaults; a non-empty list replaces the defaults.",
+			"PlatformSettings.sitesHost":           "SitesHost is the apex domain for deployed app hostnames (<slug>.<sitesHost>).\nEmpty defaults to \"hanzo.app\".",
+			"PlatformSettingsView.mode":            "Mode reports the auto-detected execution mode: \"cluster\" when running in\nKubernetes (KUBERNETES_SERVICE_HOST present), or \"local\" outside a cluster.",
+			"PlatformSettingsView.saved":           "Saved is false when nothing is persisted in platform_settings and the\nzero-env defaults are in force.",
+			"PlatformSettingsView.settings":        "Settings are the effective platform settings currently in force.",
+			"PlatformSettingsView.updatedAt":       "UpdatedAt is when settings were last saved, RFC 3339 UTC.",
+			"PlatformSettingsView.updatedBy":       "UpdatedBy is the SuperAdmin subject that last saved settings.",
 		},
 	})
 	zip.Describe("hanzo.ai/cloud/apps/platform PUT /v1/platform/apps/:app/project", zip.Doc{

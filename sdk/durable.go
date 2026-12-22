@@ -126,6 +126,32 @@ func TasksEventsHandler() http.Handler {
 	return *p
 }
 
+// tasksNamespacesHandler holds the guarded durable-engine namespaces handler
+// registered by apps/workflow so sibling planes (such as apps/flow on
+// /v1/flows/namespaces/*, aliased from /v1/flow/namespaces/*) delegate directly
+// to the ONE shared guarded durable engine without importing apps/workflow.
+var tasksNamespacesHandler atomic.Pointer[http.Handler]
+
+// SetTasksNamespacesHandler registers (or clears, when h is nil) the guarded
+// durable-engine namespaces handler for the shared in-process tasks engine.
+func SetTasksNamespacesHandler(h http.Handler) {
+	if h == nil {
+		tasksNamespacesHandler.Store(nil)
+		return
+	}
+	tasksNamespacesHandler.Store(&h)
+}
+
+// TasksNamespacesHandler returns the guarded durable-engine namespaces handler
+// registered by apps/workflow, or nil when not yet mounted.
+func TasksNamespacesHandler() http.Handler {
+	p := tasksNamespacesHandler.Load()
+	if p == nil {
+		return nil
+	}
+	return *p
+}
+
 // WaitEmbeddedTasks blocks until the in-process tasks engine is installed or ctx is
 // canceled, returning nil if ctx ends first. Unlike polling EmbeddedTasks on a timer,
 // waiting consumes zero CPU and zero wakeups while idle.

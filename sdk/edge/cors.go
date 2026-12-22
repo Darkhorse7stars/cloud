@@ -142,17 +142,20 @@ func SecureHost(origin string) (string, bool) {
 }
 
 // DevLoopbackAllowed reports whether local-dev origins are admitted with
-// credentials. Unconditionally false on mainnet/prod.
+// credentials. Only explicit non-production dev environments ("dev", "local",
+// "test") with IAM_DEV_HOST_RELATIVE=1 or IAM_DEV_BOOTSTRAP=1 are allowed;
+// unset or any other CLOUD_ENV (such as "staging", "canary", "mainnet", "prod")
+// unconditionally refuses it.
 func DevLoopbackAllowed() bool {
 	if strings.TrimSpace(os.Getenv("IAM_DEV_HOST_RELATIVE")) != "1" &&
 		strings.TrimSpace(os.Getenv("IAM_DEV_BOOTSTRAP")) != "1" {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("CLOUD_ENV"))) {
-	case "mainnet", "prod", "production":
-		return false
+	case "dev", "local", "test":
+		return true
 	}
-	return true
+	return false
 }
 
 // LoopbackOrigin reports whether origin is a canonical loopback browser origin.

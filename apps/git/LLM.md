@@ -805,43 +805,11 @@ question for N misses), `linkstore_test.go` (the copy follows every ref of the h
 deletions included; an unchanged host costs a listing and no pack; relinking drops the old
 copy; the same on a real object store), `audit_test.go`.
 
-### What the store held before links, measured 2026-08-21
+## SSH authentication (IAM SSH CA only)
 
-**201.7G of the 214.3G on cloud's ReadWriteOnce claim was `/var/lib/cloud/git`**,
-against 11G for every other thing on it — what pinned the deployment to one
-replica. 3,160 bare repositories across 74 orgs; 2,603 (82%) also on the forge;
-553 volume-only, all first-party, 54 of them (6.9G) found nowhere on the forge.
-Cross-org duplication is real and verified by SHA, not by size (`hanzo-inc/phi`
-and `hanzoai/phi`, 10.4G, same HEAD), and `kms` is NOT (`hanzoai/kms` a44b5ea6…
-against `hanzo/kms` 8c64ef62…), which is why identity is asserted per repository
-and never inferred from a name. The forge's copies are Forgejo pull mirrors of
-GitHub; cloud's carried no remote at all.
-
-What had already moved off this store, measured:
-measured: `apps/sync`'s importer answers the same `GitImporter` and
-`GitMirrorController` clients AGAINST THE FORGE and says so in its own header;
-`apps/deploy` and `apps/lsp` already read tree and rev from the forge; the live
-push endpoint is `/v1/platform/hook` and `apps/git/webhook.go` is a 410 tombstone
-pointing at it. And the SSH entry point was already dead: it bound `:2222`, no
-chart or compose exposed it, cloud's Service published no 22 or 2222, and
-`gitSSHHost` advertised `git@git.hanzo.ai:` — which resolves to the forge's
-Service, not to that listener. It is deleted (ssh.go, pack.go, keys.go,
-keystore.go and `/v1/git/keys`, with `ssh_keys.db` and the host key it wrote
-under the data root): the forge serves SSH for every repository whose home it is.
-
-## SSH is served again (`ssh.go`, `sshkeys.go`), as part of the forge parity work
-
-The 2026-08 deletion above is reversed on purpose: git.hanzo.ai is to be served by
-this app (PARITY.md). The new listener shares nothing with the old one. It starts
-only when `GIT_SSH_ADDR` is set and refuses to start without `GIT_SSH_HOST_KEY` (a
-generated key would differ per replica). Keys are rows of the system-namespace
-store `ssh_keys` on hanzo-sql, so any replica authenticates any key; a fingerprint
-belongs to one row across all orgs. It serves repositories in the objects store
-through the same `advertisement` / `serveFetch` / `receive` the HTTP transport
-calls (`afterReceive` is the shared push effect), adapting git's stateful protocol:
-fetch answers each have-round NAK and hands the accumulated request to serveFetch
-on `done`; push finds the pack's end from its own framing. Not served: linked
-repositories, directory-backed repositories, protocol v2.
+Bare-key SSH listeners (`ssh.go`) and the `ssh_keys` store are retired. `/v1/git/keys`
+answers `410 Gone` pointing callers to short-lived IAM SSH certificates at `/v1/iam/ssh/ca`.
+Repository SSH access is served over Hanzo ZT using IAM-issued SSH certificates.
 
 ## Run logs (`apps/git/logs.go`)
 

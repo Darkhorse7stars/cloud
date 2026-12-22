@@ -84,7 +84,7 @@ func runUsage(s *cloud.Service[state], ctx context.Context) {
 // ended. A pod that started before since is followed in part.
 func sample(s *cloud.Service[state], ctx context.Context, seen map[string]*trace, since time.Time) {
 	k := s.State.k8s
-	ns, err := ownNamespace()
+	ns, err := runnerNamespace(ctx, s)
 	if err != nil || k.ready() != nil {
 		return
 	}

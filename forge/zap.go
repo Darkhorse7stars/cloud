@@ -792,13 +792,16 @@ func (z *PurePQZAPTransport) hardenInjectedTLS(addr string) (*tls.Config, error)
 	if cached := z.tlsCache[cacheKey]; cached != nil {
 		return cached.cfg, nil
 	}
+	if z.tlsConfig.InsecureSkipVerify {
+		return nil, errors.New("refusing InsecureSkipVerify on Pure-PQ ZAP transport")
+	}
 	for i := range z.tlsConfig.Certificates {
 		if err := verifyPQClientCert(z.tlsConfig.Certificates[i]); err != nil {
 			return nil, err
 		}
 	}
 	base := z.tlsConfig.Clone()
-	if base.ServerName == "" && !base.InsecureSkipVerify {
+	if base.ServerName == "" {
 		var cert tls.Certificate
 		if len(base.Certificates) > 0 {
 			cert = base.Certificates[0]

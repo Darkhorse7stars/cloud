@@ -1965,7 +1965,7 @@ func (k *k8sClient) missingGrants(ctx context.Context, ns string) ([]grant, erro
 // and what is lost without it, and a runner namespace no ResourceQuota holds
 // runners in: the nodes are then all that bounds them.
 func checkRunnerGrants(s *cloud.Service[state], ctx context.Context) {
-	ns, err := ownNamespace()
+	ns, err := runnerNamespace(ctx, s)
 	if err != nil || s.State.k8s.ready() != nil {
 		return
 	}

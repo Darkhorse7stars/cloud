@@ -576,7 +576,7 @@ func identityHosts(t *testing.T, pinned string) []string {
 func TestLocalDevLoopbackSignInAndCookieRoutes(t *testing.T) {
 	t.Run("enabled_in_dev", func(t *testing.T) {
 		t.Setenv("IAM_DEV_HOST_RELATIVE", "1")
-		t.Setenv("CLOUD_ENV", "")
+		t.Setenv("CLOUD_ENV", "local")
 		app := signInApp(t)
 
 		for _, origin := range []string{"http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"} {
@@ -628,7 +628,7 @@ func TestLocalDevDomainSignInAndCookieRoutes(t *testing.T) {
 	t.Run("enabled_in_dev", func(t *testing.T) {
 		t.Setenv("IAM_DEV_HOST_RELATIVE", "1")
 		t.Setenv("IAM_DEV_BOOTSTRAP", "")
-		t.Setenv("CLOUD_ENV", "")
+		t.Setenv("CLOUD_ENV", "local")
 		app := signInApp(t)
 
 		for _, origin := range devDomains {
@@ -664,7 +664,7 @@ func TestLocalDevDomainSignInAndCookieRoutes(t *testing.T) {
 		}
 	})
 
-	for _, prodEnv := range []string{"mainnet", "prod", "production"} {
+	for _, prodEnv := range []string{"", "staging", "canary", "mainnet", "prod", "production"} {
 		t.Run("refused_in_"+prodEnv, func(t *testing.T) {
 			t.Setenv("IAM_DEV_HOST_RELATIVE", "1")
 			t.Setenv("IAM_DEV_BOOTSTRAP", "1")

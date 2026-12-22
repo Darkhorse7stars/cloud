@@ -19,16 +19,18 @@ const DevBootstrapEnv = "IAM_DEV_BOOTSTRAP"
 const DevConsoleClientID = "hanzo-console"
 
 // DevBootstrapAllowed reports whether local dev IAM bootstrap is permitted in
-// this process. Production and mainnet environments unconditionally refuse it.
+// this process. Only explicit non-production dev environments ("dev", "local",
+// "test") with IAM_DEV_BOOTSTRAP=1 are allowed; unset or any other CLOUD_ENV
+// (such as "staging", "canary", "mainnet", "prod") unconditionally refuses it.
 func DevBootstrapAllowed() bool {
 	if strings.TrimSpace(env.Or(DevBootstrapEnv, "")) != "1" {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(env.Or("CLOUD_ENV", ""))) {
-	case "mainnet", "prod", "production":
-		return false
+	case "dev", "local", "test":
+		return true
 	}
-	return true
+	return false
 }
 
 // DevMintCredsPath is where local dev bootstrap stores the per-volume

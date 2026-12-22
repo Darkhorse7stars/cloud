@@ -88,9 +88,13 @@ func routes(app cloud.Router, s *cloud.Service[state]) {
 
 	g := app.Group("/v1/flows")
 	ev := flowEventsHandler()
+	ns := flowNamespacesHandler()
 	g.Get("/status", o.status)
 	g.Raw(http.MethodGet, "/events", ev)
 	g.Raw(http.MethodGet, "/runs/events", ev)
+	g.Raw(http.MethodGet, "/namespaces/*", ns)
+	g.Raw(http.MethodPost, "/namespaces/*", ns)
+	g.Raw(http.MethodDelete, "/namespaces/*", ns)
 	g.Post("/runs", o.run)
 	g.Get("/runs", o.runs)
 	g.Get("/runs/:id", o.getRun,

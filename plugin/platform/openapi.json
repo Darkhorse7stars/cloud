@@ -17,6 +17,9 @@
   ],
   "tags": [
     {
+      "name": "admin"
+    },
+    {
       "name": "build"
     },
     {
@@ -24,6 +27,80 @@
     }
   ],
   "paths": {
+    "/v1/admin/platform/settings": {
+      "get": {
+        "operationId": "get_platform_settings",
+        "summary": "Reads the live platform control-plane settings managed by admin.hanzo.ai: runner namespace, Factory runner org:namespace pairings, runner image, build namespace, and sites apex host, together with the auto-detected execution mode (`cluster` or `local`).",
+        "description": "Reads the live platform control-plane settings managed by admin.hanzo.ai:\nrunner namespace, Factory runner org:namespace pairings, runner image, build\nnamespace, and sites apex host, together with the auto-detected execution\nmode (`cluster` or `local`). `saved` is false when no override is persisted\nin hanzo-sql and the zero-env defaults are in force.\n\nSuperAdmin only (`owner == \"admin\"`, person credential, never an app token).",
+        "tags": [
+          "admin"
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/platform.PlatformSettingsView"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-tool": true
+      },
+      "put": {
+        "operationId": "set_platform_settings",
+        "summary": "Replaces the live platform control-plane settings in hanzo-sql (or embedded SQLite locally) and answers the effective settings now in force.",
+        "description": "Replaces the live platform control-plane settings in hanzo-sql (or embedded\nSQLite locally) and answers the effective settings now in force. Empty fields\nfall back to zero-env out-of-box defaults; non-empty fields override them\nlive across replicas with no restart or environment variable changes.\n\nSuperAdmin only (`owner == \"admin\"`, person credential, never an app token).\nEvery change is recorded on the tamper-evident audit trail (`platform.settings.set`)\nwith before/after snapshots before taking effect.",
+        "tags": [
+          "admin"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/platform.PlatformSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/platform.PlatformSettingsView"
+                }
+              }
+            },
+            "description": "ok"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem-details"
+                }
+              }
+            },
+            "description": "refused"
+          }
+        },
+        "x-tool": true
+      }
+    },
     "/v1/build": {
       "post": {
         "operationId": "post_build",
@@ -2823,6 +2900,63 @@
           },
           "value": {
             "description": "Value is the plaintext, and it is WRITE-ONLY once the entry is secret: a\nsealed value reads back as \"\", and sending \"\" again KEEPS what is sealed\nrather than wiping it. Only a non-empty value seals a new one.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "platform.PlatformSettings": {
+        "properties": {
+          "buildNamespace": {
+            "description": "BuildNamespace is the isolated Kubernetes namespace where BuildKit Jobs\nrun. Empty defaults to \"hanzo-build\".",
+            "type": "string"
+          },
+          "disableForgeRunners": {
+            "description": "DisableForgeRunners refuses all Factory/Forge runner launches when true,\nregardless of RunnerPairs.",
+            "type": "boolean"
+          },
+          "runnerImage": {
+            "description": "RunnerImage is the pinned container image for ephemeral CI runner Jobs.\nMust target an owned registry host and namespace.",
+            "type": "string"
+          },
+          "runnerNamespace": {
+            "description": "RunnerNamespace is the Kubernetes namespace where ephemeral CI runner Jobs\nrun. Empty auto-detects: \"hanzo-ci\" inside a Kubernetes cluster\n(KUBERNETES_SERVICE_HOST present), or local mode outside a cluster.",
+            "type": "string"
+          },
+          "runnerPairs": {
+            "description": "RunnerPairs lists the Factory `\u003ciam-org\u003e:\u003cnamespace\u003e` pairs admitted for\nephemeral Forge/Factory runners. Empty uses the canonical Hanzo estate\ndefaults; a non-empty list replaces the defaults.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sitesHost": {
+            "description": "SitesHost is the apex domain for deployed app hostnames (\u003cslug\u003e.\u003csitesHost\u003e).\nEmpty defaults to \"hanzo.app\".",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "platform.PlatformSettingsView": {
+        "properties": {
+          "mode": {
+            "description": "Mode reports the auto-detected execution mode: \"cluster\" when running in\nKubernetes (KUBERNETES_SERVICE_HOST present), or \"local\" outside a cluster.",
+            "type": "string"
+          },
+          "saved": {
+            "description": "Saved is false when nothing is persisted in platform_settings and the\nzero-env defaults are in force.",
+            "type": "boolean"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/platform.PlatformSettings",
+            "description": "Settings are the effective platform settings currently in force."
+          },
+          "updatedAt": {
+            "description": "UpdatedAt is when settings were last saved, RFC 3339 UTC.",
+            "type": "string"
+          },
+          "updatedBy": {
+            "description": "UpdatedBy is the SuperAdmin subject that last saved settings.",
             "type": "string"
           }
         },

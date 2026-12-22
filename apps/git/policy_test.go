@@ -1,7 +1,6 @@
 package git
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -156,20 +155,6 @@ func TestFreeGitQuotas(t *testing.T) {
 			t.Fatalf("repo size cap push: got %d %s, want 413", code, body)
 		}
 	})
-}
-
-func TestReadPackRejectsOversizedStream(t *testing.T) {
-	// A bogus pack stream larger than maxBytes must terminate immediately with
-	// errPushTooLarge rather than buffering unbounded bytes into memory.
-	fakeStream := bytes.NewReader(append([]byte("PACK\x00\x00\x00\x02\x00\x00\x00\x01"), bytes.Repeat([]byte("x"), 4096)...))
-	var dst bytes.Buffer
-	err := readPack(fakeStream, &dst, 128)
-	if !errors.Is(err, errPushTooLarge) {
-		t.Fatalf("readPack oversized stream: got %v, want errPushTooLarge", err)
-	}
-	if dst.Len() > 256 {
-		t.Fatalf("readPack buffered %d bytes past 128-byte cap", dst.Len())
-	}
 }
 
 func TestDynamicGitLimitsFromCommerce(t *testing.T) {

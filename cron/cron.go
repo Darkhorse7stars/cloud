@@ -203,9 +203,11 @@ func newCronWorker(cli tasksclient.Client) tasksworker.Worker {
 	w := tasksworker.New(cli, taskQueue, tasksworker.Options{})
 	w.RegisterWorkflow(PokeWorkflow)
 	w.RegisterWorkflow(JobWorkflow)
+	w.RegisterWorkflow(TaskWorkflow)
 	w.RegisterWorkflow(ReconcileWorkflow)
 	w.RegisterActivity(PokeActivity)
 	w.RegisterActivity(RunJobActivity)
+	w.RegisterActivity(RunTaskActivity)
 	w.RegisterActivity(ReconcileActivity)
 	return w
 }
@@ -367,8 +369,11 @@ func logSchedules(view tasksengine.View, log luxlog.Logger) {
 // ConfigMap, so payload edits apply without re-registration.
 func scheduleFor(e entry) tasksengine.Schedule {
 	wf := "JobWorkflow"
-	if e.Kind == kindPoke {
+	switch e.Kind {
+	case kindPoke:
 		wf = "PokeWorkflow"
+	case kindTask:
+		wf = "TaskWorkflow"
 	}
 	return tasksengine.Schedule{
 		ScheduleId: idPrefix + e.Name,

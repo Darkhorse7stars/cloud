@@ -118,7 +118,7 @@ func exposeBuild() {
 			// org's own release pipeline. Who may land such a push is decided by
 			// the repository's write access in the git app, and this build is the
 			// estate's when the org is.
-			out, err := build(s, ctx, laneOf(who.Org, true), who.Org, runnerBuildReq{
+			out, err := build(s, ctx, laneOf(who.Org, true), who.Org, false, runnerBuildReq{
 				Repo: in.Repo, SHA: in.SHA, Image: in.Image, Branch: in.Branch, Ref: in.Ref,
 				Dockerfile: in.Dockerfile, Context: in.Context, DockerTarget: in.DockerTarget,
 				OS: in.OS, Arch: in.Arch, Args: client.Named(in.Args), Platforms: in.Platforms,

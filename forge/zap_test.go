@@ -644,3 +644,39 @@ func TestSource_ZAPEndpoint_PreservesPublicOriginAndAudience(t *testing.T) {
 		t.Fatal("non-ZAP CLOUD_FORGE_ZAP_ENDPOINT=http:// MUST fail closed")
 	}
 }
+
+func TestPurePQZAPTransport_RejectsInjectedInsecureSkipVerify(t *testing.T) {
+	pki := makeForgeMLDSA65PKI(t)
+	addr, cln := startPurePQZAPForgeMuxServer(t, pki, func(req *fasthttp.Request, s transport.Stream) {
+		var resp fasthttp.Response
+		resp.SetStatusCode(fasthttp.StatusOK)
+		resp.SetBodyString(`{"name":"cloud","full_name":"hanzoai/cloud"}`)
+		if frame, err := zaphttp.MarshalResponse(&resp); err == nil {
+			_ = s.Send(frame)
+		}
+	})
+
+	tr := NewPurePQZAPTransport()
+	tr.tlsConfig = &tls.Config{
+		Certificates:       []tls.Certificate{pki.clientCert},
+		RootCAs:            pki.caPool,
+		InsecureSkipVerify: true,
+	}
+	defer func() { _ = tr.Close() }()
+
+	if _, err := tr.hardenInjectedTLS(addr); err == nil || !strings.Contains(err.Error(), "refusing InsecureSkipVerify on Pure-PQ ZAP transport") {
+		t.Fatalf("hardenInjectedTLS(InsecureSkipVerify=true) err = %v, want refusing InsecureSkipVerify error", err)
+	}
+
+	c, err := New("zap+pq://"+addr, "machine-jwt")
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	c.http = &http.Client{Timeout: 3 * time.Second, Transport: tr}
+	if _, err := c.Machine().Repo(context.Background(), "hanzoai", "cloud"); err == nil || !strings.Contains(err.Error(), "refusing InsecureSkipVerify on Pure-PQ ZAP transport") {
+		t.Fatalf("Repo with InsecureSkipVerify=true err = %v, want fail-closed refusal", err)
+	}
+	if accepts := cln.accepts.Load(); accepts != 0 {
+		t.Fatalf("server accepted %d handshakes despite InsecureSkipVerify refusal, want 0", accepts)
+	}
+}

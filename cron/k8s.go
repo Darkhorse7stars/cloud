@@ -58,6 +58,7 @@ type entryKind string
 const (
 	kindJob  entryKind = "job"
 	kindPoke entryKind = "poke"
+	kindTask entryKind = "task"
 )
 
 // entry is one parsed cron ConfigMap.
@@ -67,6 +68,7 @@ type entry struct {
 	Kind     entryKind
 	JobYAML  []byte   // kind=job: the batchv1 Job manifest
 	Poke     pokeSpec // kind=poke
+	Task     taskSpec // kind=task: in-process Go executor (zero K8s pods)
 	Backup   string   // what it saves, for an entry that is a backup (backup.go)
 }
 
@@ -89,6 +91,10 @@ type kube interface {
 	recordRun(ctx context.Context, data map[string]string) error
 	// runs reads cron-status back; a map nobody has written yet is empty.
 	runs(ctx context.Context) (map[string]string, error)
+	// kubeClient returns the underlying Kubernetes clientset for in-process tasks
+	// that interact with the Kubernetes API (e.g. oci-pull-refresh, git-standby-sync),
+	// or nil when unavailable.
+	kubeClient() kubernetes.Interface
 }
 
 // ── package wiring (set once by start; test-overridable) ────────────────
@@ -151,6 +157,7 @@ func (e errKube) jobDone(context.Context, string) (bool, bool, error)        { r
 func (e errKube) jobFailure(context.Context, string) string                  { return "" }
 func (e errKube) recordRun(context.Context, map[string]string) error         { return e.err }
 func (e errKube) runs(context.Context) (map[string]string, error)            { return nil, e.err }
+func (e errKube) kubeClient() kubernetes.Interface                           { return nil }
 
 // ── real cluster implementation ─────────────────────────────────────────
 
@@ -177,6 +184,8 @@ func defaultKube() kube {
 	}
 	return &clusterKube{cs: cs, ns: kubeNamespace()}
 }
+
+func (k *clusterKube) kubeClient() kubernetes.Interface { return k.cs }
 
 func (k *clusterKube) listEnabled(ctx context.Context) ([]entry, error) {
 	cms, err := k.cs.CoreV1().ConfigMaps(k.ns).List(ctx, metav1.ListOptions{
@@ -230,7 +239,7 @@ func (k *clusterKube) getEntry(ctx context.Context, name string) (entry, error) 
 }
 
 // parseEntry validates one ConfigMap's data into an entry. Exactly one of
-// job.yaml / poke.json must be present.
+// task.json / poke.json / job.yaml must be present.
 func parseEntry(name string, data map[string]string) (entry, error) {
 	e := entry{Name: name, Schedule: data["schedule"], Backup: data["backup"]}
 	if e.Schedule == "" {
@@ -238,9 +247,32 @@ func parseEntry(name string, data map[string]string) (entry, error) {
 	}
 	jobYAML, hasJob := data["job.yaml"]
 	pokeJSON, hasPoke := data["poke.json"]
+	taskJSON, hasTask := data["task.json"]
+	count := 0
+	if hasJob {
+		count++
+	}
+	if hasPoke {
+		count++
+	}
+	if hasTask {
+		count++
+	}
+	if count == 0 {
+		return entry{}, fmt.Errorf("neither task.json, poke.json nor job.yaml set")
+	}
+	if count > 1 {
+		return entry{}, fmt.Errorf("multiple entry payloads set (task.json, poke.json, job.yaml) — pick one")
+	}
 	switch {
-	case hasJob && hasPoke:
-		return entry{}, fmt.Errorf("both job.yaml and poke.json set — pick one")
+	case hasTask:
+		e.Kind = kindTask
+		if err := json.Unmarshal([]byte(taskJSON), &e.Task); err != nil {
+			return entry{}, fmt.Errorf("task.json: %w", err)
+		}
+		if strings.TrimSpace(e.Task.Task) == "" {
+			return entry{}, fmt.Errorf("task.json: missing task name")
+		}
 	case hasJob:
 		e.Kind, e.JobYAML = kindJob, []byte(jobYAML)
 	case hasPoke:
@@ -258,8 +290,6 @@ func parseEntry(name string, data map[string]string) (entry, error) {
 		case !op && e.Poke.URL == "":
 			return entry{}, fmt.Errorf("poke.json: needs an op (app, op) or a url")
 		}
-	default:
-		return entry{}, fmt.Errorf("neither job.yaml nor poke.json set")
 	}
 	return e, nil
 }

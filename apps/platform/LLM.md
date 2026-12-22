@@ -145,10 +145,13 @@ first. The broker's requests and limits go through the LimitRange as a runner's 
 min raises both, its max holds the limits, its ratio raises the requests). The Job carries
 `hanzo.ai/billed-org` and `hanzo.ai/job`, and its pod `hanzo.ai/org`.
 
-A launch starts only for an org and namespace pair the Factory holds (`runnerPaired`). The pairs are
-`CLOUD_FORGE_RUNNER_PAIRS`, `<iam org>:<namespace>` separated by commas, read from the file universe
-keeps (`charts/app/files/hanzo/forge-runner-pairs`), a subset of the Factory's own `[iam] ORGS` pairs. Any
-other pair, and an empty list, is refused with `cloud.ErrRunnerRefused` before a pod, a Secret or a KMS
+A launch starts only for an org and namespace pair the Factory holds (`runnerPaired`). Out of the box,
+canonical Hanzo estate pairings (`defaultForgeRunnerPairs`) and the runner namespace (`hanzo-ci` in a
+Kubernetes cluster when `KUBERNETES_SERVICE_HOST` is present, or local execution outside a cluster) work
+with zero environment variables. SuperAdmin operators (`owner == "admin"`, person credential) can inspect
+and override these live via `GET/PUT /v1/admin/platform/settings`, persisted in `hanzo-sql` (`platform_settings`)
+and audit-logged (`platform.settings.set`). Any unpaired org:namespace — or any forge job when
+`disableForgeRunners` is set — is refused with `cloud.ErrRunnerRefused` before a pod, a Secret or a KMS
 read, and logged once per pair (`firstRefusal`). The platform op answers it 422; `cloud.OnWorkflowJob`
 restores the error from the 422, and the Factory webhook answers 200 `ignored`, since nothing starts the
 job later and a delivery sent again is refused again. A repository or owner named `.` or `..` is no

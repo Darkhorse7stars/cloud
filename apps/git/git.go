@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"hanzo.ai/cloud/apps/git/objects"
-	"hanzo.ai/cloud/sdk/env"
 	"hanzo.ai/cloud/sdk/text"
 
 	"hanzo.ai/cloud/sdk"
@@ -56,11 +55,7 @@ type state struct {
 	// life ends at Shutdown. Work a request starts and does not wait for — a
 	// linked repository's arrival (link.go) — runs under it. Shutdown waits for
 	// arrivals, post-push maintenance and event delivery before closing stores.
-	life context.Context
-	// keys is the SSH key registry (sshkeys.go), opened on first use; ssh is the
-	// listener when GIT_SSH_ADDR is set (ssh.go).
-	keys     *keyHolder
-	ssh      *sshServer
+	life     context.Context
 	end      context.CancelFunc
 	arriving *sync.WaitGroup
 }
@@ -244,7 +239,6 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 		links:    newAnswers(),
 		activity: newActivityCache(readActivity),
 		life:     life,
-		keys:     &keyHolder{},
 		metrics:  &metricsHolder{},
 		end:      end,
 		arriving: &sync.WaitGroup{},
@@ -306,17 +300,6 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// Move a native repository into the org's made forge workspace on demand
 	// when a coding run targets a repository pushed directly to Hanzo Git (home_rpc.go).
 	exposeHome()
-
-	if addr := env.Or("GIT_SSH_ADDR", ""); addr != "" {
-		host, err := hostSigner()
-		if err != nil {
-			return fmt.Errorf("git.Use: ssh: %w", err)
-		}
-		if s.State.ssh, err = startSSH(s, addr, host); err != nil {
-			return fmt.Errorf("git.Use: %w", err)
-		}
-		b.Log.Info("git ssh listening", "addr", s.State.ssh.addr())
-	}
 
 	b.Log.Info("git mounted", "brand", cloud.Brand(), "storage", "osfs", "root", gitRoot, "zap", "/zap")
 	return nil
@@ -901,20 +884,16 @@ func foldProject(p string) string {
 	return p
 }
 
-// Shutdown stops the SSH listener and closes every open store (per-org repo
-// metadata + the SSH key registry). Idempotent.
+// Shutdown closes every open store. Idempotent.
 func Shutdown() error {
 	s := mounted.Load()
 	if s == nil {
 		return nil
 	}
 	s.State.end()
-	if s.State.ssh != nil {
-		s.State.ssh.stop()
-	}
 	s.State.arriving.Wait()
 	s.State.vault.sweeping.Wait()
-	err := errors.Join(s.State.stores.CloseAll(), s.State.objects.CloseAll(), s.State.keys.close(), s.State.metrics.close())
+	err := errors.Join(s.State.stores.CloseAll(), s.State.objects.CloseAll(), s.State.metrics.close())
 	mounted.Store(nil)
 	return err
 }

@@ -8,8 +8,10 @@ package pubsub
 
 import (
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"zap-proto.io/zip"
 
 	"hanzo.ai/cloud/sdk/bus"
+	"hanzo.ai/cloud/sdk/env"
 )
 
 func init() {
@@ -107,8 +110,12 @@ func dial() (*nats.Conn, error) {
 		nats.ReconnectJitter(500*time.Millisecond, 2*time.Second),
 		nats.Timeout(2 * time.Second),
 	}
-	if p := here(); p != nil && !bus.Remote() {
-		return nats.Connect("", append(opts, nats.InProcessServer(p))...)
+	if p := here(); p != nil && useInProcess() {
+		inProcOpts := append(opts, nats.InProcessServer(p))
+		if u, pass, ok := urlUserInfo(bus.URL()); ok {
+			inProcOpts = append(inProcOpts, nats.UserInfo(u, pass))
+		}
+		return nats.Connect("", inProcOpts...)
 	}
 	rawURL := bus.URL()
 	tlsCfg, err := bus.TLSConfig(rawURL)
@@ -162,6 +169,34 @@ func here() nats.InProcessConnProvider {
 	local.Lock()
 	defer local.Unlock()
 	return local.p
+}
+
+// useInProcess reports whether this process should connect directly to its
+// in-process embedded broker rather than dialing CLOUD_PUBSUB_URL over TCP.
+// Single-node boots (!bus.Remote()) always use in-process. Multi-pod embedded
+// clusters (CLOUD_PUBSUB_EMBED=true) default to in-process (authenticating with
+// credentials from CLOUD_PUBSUB_URL when present) unless CLOUD_PUBSUB_INPROCESS=false.
+func useInProcess() bool {
+	if !bus.Remote() {
+		return true
+	}
+	return (env.Bool("CLOUD_PUBSUB_EMBED", false) || strings.TrimSpace(env.Or("CLOUD_PUBSUB_CONFIG", "")) != "") &&
+		env.Bool("CLOUD_PUBSUB_INPROCESS", true)
+}
+
+// urlUserInfo extracts user/password credentials from the first URL in rawURL
+// so in-process connections land in the same NATS account as network clients.
+func urlUserInfo(rawURL string) (user, pass string, ok bool) {
+	first := strings.TrimSpace(strings.Split(rawURL, ",")[0])
+	if first == "" {
+		return "", "", false
+	}
+	u, err := neturl.Parse(first)
+	if err != nil || u.User == nil {
+		return "", "", false
+	}
+	p, _ := u.User.Password()
+	return u.User.Username(), p, u.User.Username() != "" || p != ""
 }
 
 var local struct {

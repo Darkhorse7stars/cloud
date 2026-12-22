@@ -59,6 +59,23 @@ struct Declaration {
     Automated   bool        @112
 }
 
+struct PlatformSettings {
+    RunnerNamespace     text       @0
+    RunnerPairs         list<text> @8
+    DisableForgeRunners bool       @16
+    RunnerImage         text       @24
+    BuildNamespace      text       @32
+    SitesHost           text       @40
+}
+
+struct PlatformSettingsView {
+    Saved     bool  @0
+    Mode      text  @8
+    Settings  bytes @16
+    UpdatedAt text  @24
+    UpdatedBy text  @32
+}
+
 struct addDomainReq {
     Project text @0
     App     text @8
@@ -602,6 +619,13 @@ interface platform {
     # release and is excluded — reaching the cluster is what makes one. Requires a
     # validated principal; 401 without one.
     get_platform_releases() returns (rep: releaseBoard)
+    # Reads the live platform control-plane settings managed by admin.hanzo.ai:
+    # runner namespace, Factory runner org:namespace pairings, runner image, build
+    # namespace, and sites apex host, together with the auto-detected execution
+    # mode (`cluster` or `local`). `saved` is false when no override is persisted
+    # in hanzo-sql and the zero-env defaults are in force.
+    # SuperAdmin only (`owner == "admin"`, person credential, never an app token).
+    get_platform_settings() returns (rep: PlatformSettingsView)
     # Syncs one app now: CD applies the commit it compared, to this one
     # Application.
     # Every Application is manual — its AppProject admits only a manual sync — so this
@@ -808,19 +832,28 @@ interface platform {
     # with until their next deploy or restart. Requires a validated principal; 401
     # without one.
     put_platform_projects_by_project_apps_by_app_env(req: setEnvReq) returns (rep: appOut)
+    # Replaces the live platform control-plane settings in hanzo-sql (or embedded
+    # SQLite locally) and answers the effective settings now in force. Empty fields
+    # fall back to zero-env out-of-box defaults; non-empty fields override them
+    # live across replicas with no restart or environment variable changes.
+    # SuperAdmin only (`owner == "admin"`, person credential, never an app token).
+    # Every change is recorded on the tamper-evident audit trail (`platform.settings.set`)
+    # with before/after snapshots before taking effect.
+    set_platform_settings(req: PlatformSettings) returns (rep: PlatformSettingsView)
 }
 
 # ---------------------------------------------------------------------
-# 41 op(s) here. What follows is what this schema does not carry.
+# 43 op(s) here. What follows is what this schema does not carry.
 #
 # blocked (2) — the op is absent; the field has no wire form:
 #   get_platform_capabilities  CapabilitiesDocument.Capabilities  map[string]openapi.CapabilityStatus  (map)
 #   post_build  runnerBuildReq.Args  map[string]string  (map)
 #
-# opaque (37) — crosses, arrives without its name:
+# opaque (38) — crosses, arrives without its name:
 #   AppView.Drift  platform.Verdict
 #   Declaration.Env  platform.declareEnv (list element)
 #   Declaration.Secrets  platform.SecretRef (list element)
+#   PlatformSettingsView.Settings  platform.PlatformSettings
 #   appOut.Env  platform.EnvVarJSON (list element)
 #   appOut.Image  platform.imageView
 #   appOut.Repo  platform.gitSource

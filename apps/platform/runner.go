@@ -447,6 +447,25 @@ func repoOwnerInOrg(repoURL, org string) bool {
 // app is issued for a purpose and not handed an org's self-service surface — so the
 // only credential that still reached this endpoint from a pipeline was the fabric's
 // shared token, which names no org and is therefore wider than any single build.
+// repoOwnerInEstate reports whether the repo's forge owner is one of the
+// estate namespaces in ownedNamespaces (used for SuperAdmin builds at home in
+// the reserved admin org).
+func repoOwnerInEstate(repoURL string) bool {
+	slug := repoSlug(repoURL)
+	owner, _, ok := strings.Cut(slug, "/")
+	if !ok || owner == "" {
+		return false
+	}
+	return ownedNamespaces[strings.ToLower(owner)]
+}
+
+// isSuperAdminAtHome reports whether c is a validated SuperAdmin person
+// (owner == "admin", principal.Super) acting from the reserved admin org.
+// Applications never hold SuperAdmin authority.
+func isSuperAdminAtHome(c *zip.Ctx, org string) bool {
+	return principal.Super(c) && !principal.IsApp(c) && org == authz.AdminOrg
+}
+
 // ciOf reports whether the caller, acting in org (runnerOrg), is org's own CI:
 // the application IAM keeps as admin/<org>-ci, acting as itself. That is its
 // IAM id, <owner>/<name>, and the boundary mints its user id as
@@ -534,16 +553,20 @@ func (o ops) runnerBuild(ctx context.Context, body *runnerBuildReq) (*runnerBuil
 	}
 	// The org's own CI (ciOf) is its staff here and nobody else is: a person who
 	// administers the org, and any other application of it, builds as a customer.
-	return build(o.s, ctx, laneOf(org, ciOf(c, org)), org, *body)
+	// A validated SuperAdmin person acting from the reserved admin org
+	// (owner == "admin") may build any owned estate image while remaining
+	// bounded by imageAllowed and imageExcluded.
+	return build(o.s, ctx, laneOf(org, ciOf(c, org)), org, isSuperAdminAtHome(c, org), *body)
 }
 
 // build launches one image build for org, confined to what org owns: the
 // registry namespaces orgRegistryNamespaces names for it, and on the artifact
-// lane the forge owner of the same name. Every caller is confined alike — a
-// platform SuperAdmin builds into another brand by acting in that brand's org,
-// and the build is then that org's, charged and recorded there. l is whose
-// build it is, decided by the caller (laneOf).
-func build(s *cloud.Service[state], ctx context.Context, l lane, org string, req runnerBuildReq) (*runnerBuildResp, error) {
+// lane the forge owner of the same name. A validated SuperAdmin person acting
+// from the reserved admin org (super == true, owner == "admin") is permitted to
+// build across the owned estate registries (still bounded by imageAllowed and
+// imageExcluded); every other caller is strictly confined to its own org. l is
+// whose build it is, decided by the caller (laneOf).
+func build(s *cloud.Service[state], ctx context.Context, l lane, org string, super bool, req runnerBuildReq) (*runnerBuildResp, error) {
 
 	req.Repo = strings.TrimSpace(req.Repo)
 	req.Image = strings.TrimSpace(req.Image)
@@ -565,7 +588,7 @@ func build(s *cloud.Service[state], ctx context.Context, l lane, org string, req
 	// allocator reading the same registry cannot reserve anything the first one
 	// honours, so there is one.
 	if len(req.Binaries) > 0 {
-		return runnerArtifactBuild(s, ctx, l, req, ref, rev, org)
+		return runnerArtifactBuild(s, ctx, l, req, ref, rev, org, super)
 	}
 	if req.Repo == "" || req.Image == "" {
 		return nil, zip.ErrBadRequest("repo and image are required")
@@ -604,16 +627,17 @@ func build(s *cloud.Service[state], ctx context.Context, l lane, org string, req
 	// imageAllowed proved the image targets a registry the fabric owns; this proves
 	// that organization owns the namespace, so it publishes into its own brand and
 	// can never overwrite another brand's image through the shared push credential.
-	// No caller is exempt, platform sudo included: a SuperAdmin reaches another
-	// brand's namespace by acting in that brand's org, never from its own.
-	if !imageInOrgRegistry(req.Image, org) {
+	// SuperAdmin (owner == "admin") acting from the reserved admin org is permitted
+	// to build owned estate images (already bounded by imageAllowed + imageExcluded);
+	// non-admin orgs and applications remain strictly confined to their own org.
+	if !super && !imageInOrgRegistry(req.Image, org) {
 		return nil, zip.ErrForbidden("image registry-org must match your organization")
 	}
 	// A tag is a ref of Image's own repository (tagRef), so it lands in the
 	// namespace just bound. Every ref the build writes is still asked what Image
 	// was: what is authorized is what is pushed, name by name.
 	for _, t := range tags {
-		if r := tagRef(req.Image, t); !imageAllowed(r) || imageExcluded(r) || !imageInOrgRegistry(r, org) {
+		if r := tagRef(req.Image, t); !imageAllowed(r) || imageExcluded(r) || (!super && !imageInOrgRegistry(r, org)) {
 			return nil, zip.ErrForbidden("tag " + t + " must publish where image does")
 		}
 	}
@@ -686,7 +710,7 @@ func build(s *cloud.Service[state], ctx context.Context, l lane, org string, req
 // lane adds are its own: the repo URL (the same allowlisted-git-host validator
 // the image lane uses), the recipe (binarySpec.validate), and the forge owner,
 // which must be one that organization owns.
-func runnerArtifactBuild(s *cloud.Service[state], ctx context.Context, l lane, req runnerBuildReq, ref, rev, org string) (*runnerBuildResp, error) {
+func runnerArtifactBuild(s *cloud.Service[state], ctx context.Context, l lane, req runnerBuildReq, ref, rev, org string, super bool) (*runnerBuildResp, error) {
 	if strings.TrimSpace(req.Image) != "" {
 		return nil, zip.ErrBadRequest("a build produces binaries or an image, never both")
 	}
@@ -723,9 +747,9 @@ func runnerArtifactBuild(s *cloud.Service[state], ctx context.Context, l lane, r
 		return nil, zip.ErrBadRequest("bucket must be a valid object-store bucket name")
 	}
 	// Same H1 confinement the image lane applies to a registry namespace: an
-	// organization publishes artifacts only for the forge owner it owns, and no
-	// caller is exempt.
-	if !repoOwnerInOrg(repoURL, org) {
+	// organization publishes artifacts only for the forge owner it owns;
+	// SuperAdmin (owner == "admin") may publish for owned estate forge owners.
+	if (!super && !repoOwnerInOrg(repoURL, org)) || (super && !repoOwnerInEstate(repoURL)) {
 		return nil, zip.ErrForbidden("repo owner must match your organization")
 	}
 
