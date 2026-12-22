@@ -16,7 +16,6 @@ import (
 	"hanzo.ai/cloud/sdk"
 	"hanzo.ai/cloud/sdk/bus"
 	"hanzo.ai/cloud/sdk/env"
-	psembed "hanzo.ai/pubsub/embed"
 )
 
 // Mount order is the row position in manifest/apps.go: this infrastructure data
@@ -24,8 +23,8 @@ import (
 // prefix (/v1/pubsub), so the position only fixes the pubsub-before-kafka
 // mount sequence.
 
-// srv holds the running embedded server so shutdown can stop it. Set once by Mount.
-var srv *psembed.Server
+// srv holds the running embedded broker so shutdown can stop it. Set once by Mount.
+var srv *embeddedBroker
 
 // Mount starts the embedded PubSub server, binding NATS + JetStream in-process,
 // and registers the tenant endpoint (/v1/pubsub, typed.go) over it.
@@ -36,12 +35,10 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 	// rather than quietly publishing a surface no projection knows about.
 	log := luxlog.Default().New("subsystem", "pubsub")
 
-	// THE PLANE IS SOMEWHERE ELSE. CLOUD_PUBSUB_URL names the deployment's shared
-	// hanzoai/pubsub cluster, so every pod sees the same streams and consumers and none
-	// holds state of its own: this pod binds no port and keeps no store. What stays is
-	// the tenant endpoint, which rides that cluster like every other client. The
-	// embedded server is for a laptop and a single node: no CLOUD_PUBSUB_URL.
-	if bus.Remote() {
+	// THE PLANE IS SOMEWHERE ELSE. CLOUD_PUBSUB_URL names a remote hanzoai/pubsub
+	// cluster unless CLOUD_PUBSUB_EMBED=true / CLOUD_PUBSUB_CONFIG explicitly runs
+	// the clustered broker natively inside each cloud pod.
+	if !shouldEmbed() {
 		routes(app, &cloud.Service[state]{Base: cloud.NewBase(deps, "pubsub")})
 		log.Info("pubsub rides the shared cluster; no embedded server", "url", bus.Display(), "door", "/v1/pubsub")
 		return nil
@@ -80,47 +77,28 @@ func Use(app cloud.Router, deps cloud.Deps) error {
 
 	host := env.Or("CLOUD_PUBSUB_HOST", "0.0.0.0")
 
-	// Claim the address BEFORE handing it to the embedded server, because the
-	// embedded server cannot report that it failed to take it: Open calls
-	// ConfigureLogger, installing the NATS logger whose Fatalf exits the process,
-	// and the accept loop hits the bind error before ReadyForConnections is ever
-	// consulted. So on the most common failure — something already holds the port —
-	// Open never returns and the error branch below is unreachable; the process
-	// simply vanishes, with no cloud log line naming the subsystem and no shutdown
-	// of what already mounted.
-	//
-	// Probing first turns that into the error Mount is documented to return, so boot
-	// aborts through cloud's own path. It cannot close the race completely (the port
-	// can be taken between this Close and the server's own bind), which is why the
-	// library's exit stays as the backstop rather than being papered over.
-	// An ephemeral port has nothing to probe: the kernel picks one that is free
-	// by definition, so the pre-flight below would be asking whether -1 is taken.
-	if port > 0 {
-		if err := claimable(host, port); err != nil {
-			return fmt.Errorf("pubsub.Use:  cannot bind %s (fail-closed): %w", net.JoinHostPort(host, strconv.Itoa(port)), err)
-		}
-	}
-
-	s, err := psembed.Open(psembed.Options{
+	s, err := openBroker(brokerParams{
 		Host:       host,
 		Port:       port,
-		ServerName: env.Or("CLOUD_PUBSUB_SERVER_NAME", "cloud-pubsub-"+cmp.Or(strings.TrimSpace(cloud.Brand()), "hanzo")),
+		ServerName: defaultServerName(),
 		StoreDir:   dataDir,
 		MaxPayload: maxPayload,
-	})
+	}, log)
 	if err != nil {
 		// Fail closed: a broken messaging plane must abort boot.
-		return fmt.Errorf("pubsub.Use:  open embedded server (fail-closed): %w", err)
+		return fmt.Errorf("pubsub.Use:  %w", err)
 	}
 	srv = s
-	// State what the plane can hold before anything is told it is serving, so the
-	// first stream declared on it is sized for this node. A limit the server will
-	// not take is a plane whose streams would be refused one by one: boot stops.
-	held, err := budget(s.NATS(), store)
-	if err != nil {
-		srv = nil
-		s.Shutdown()
-		return fmt.Errorf("pubsub.Use:  the store budget (fail-closed): %w", err)
+	// State what the plane can hold on the global account when JetStream is active
+	// on $G (multi-account server.conf sets explicit per-account limits instead).
+	var held int64
+	if ns := s.NATS(); ns != nil && ns.GlobalAccount() != nil && ns.GlobalAccount().JetStreamEnabled() {
+		held, err = budget(ns, store)
+		if err != nil {
+			srv = nil
+			s.Shutdown()
+			return fmt.Errorf("pubsub.Use:  the store budget (fail-closed): %w", err)
+		}
 	}
 	// Say so, so a co-resident client dials this server in memory rather than over
 	// TCP. bus cannot ask — asking would mean importing this package, which is the

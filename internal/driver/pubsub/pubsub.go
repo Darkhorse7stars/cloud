@@ -84,6 +84,18 @@ func newNATSBus(url, name string) (*natsBus, error) {
 			}
 		}),
 	}
+	if p := here(); p != nil && useInProcess() {
+		inProcOpts := append(opts, nats.InProcessServer(p))
+		if u, pass, ok := urlUserInfo(url); ok {
+			inProcOpts = append(inProcOpts, nats.UserInfo(u, pass))
+		}
+		nc, err := nats.Connect("", inProcOpts...)
+		if err != nil {
+			return nil, err
+		}
+		b.nc = nc
+		return b, nil
+	}
 	tlsCfg, err := bus.TLSConfig(url)
 	if err != nil {
 		return nil, err
