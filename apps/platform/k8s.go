@@ -411,7 +411,7 @@ func (k *k8sClient) ensureTenantReady(ctx context.Context, ns, org string) (bool
 	if err := k.ensureNamespaceExists(ctx, ns, org); err != nil {
 		return false, err
 	}
-	return k.canGetResourceQuotas(ctx, ns)
+	return k.canCreateResourceQuotas(ctx, ns)
 }
 
 // ensureBoundObject create-or-updates one namespaced policy object (ResourceQuota
@@ -445,7 +445,11 @@ func (k *k8sClient) ensureBoundObject(ctx context.Context, gvr schema.GroupVersi
 // ahead of the RoleBinding and failed with `resourcequotas ... is forbidden`,
 // self-healing only on a manual retry.
 //
-// The gate is a SelfSubjectAccessReview poll — "can I get resourcequotas in ns?":
+// The gate is a SelfSubjectAccessReview poll — "can I create resourcequotas in ns?":
+// probing "create" (rather than "get") is load-bearing because ClusterRole/cloud
+// grants cluster-wide read-only get/list/watch on resourcequotas for capacity
+// placement, so a "get" probe returns true before the operator's per-tenant
+// write RoleBinding (hanzo-cloud-platform-tenant) has landed (hanzo-inc/cloud#1491).
 //   - allowed  → the RoleBinding has landed; proceed. The already-onboarded tenant
 //     returns on the FIRST probe with no sleep, so the auto-glue fast path is
 //     unchanged (one lightweight, non-persisted apiserver call).
@@ -476,7 +480,7 @@ func (k *k8sClient) waitForTenantRBAC(ctx context.Context, ns string) error {
 	})
 	deadline := time.Now().Add(timeout)
 	for {
-		allowed, probeErr := k.canGetResourceQuotas(ctx, ns)
+		allowed, probeErr := k.canCreateResourceQuotas(ctx, ns)
 		if allowed {
 			return nil
 		}
@@ -497,18 +501,20 @@ func (k *k8sClient) waitForTenantRBAC(ctx context.Context, ns string) error {
 	}
 }
 
-// canGetResourceQuotas asks the apiserver, as cloud-api's OWN identity, whether it
-// may `get` resourcequotas in ns — the exact op ensureNamespace performs next. It
-// POSTs a SelfSubjectAccessReview and reads .status.allowed. A create error (rare)
-// is returned so the poller can retry-within-window rather than fail on a flake.
-func (k *k8sClient) canGetResourceQuotas(ctx context.Context, ns string) (bool, error) {
+// canCreateResourceQuotas asks the apiserver, as cloud-api's OWN identity,
+// whether it may `create` resourcequotas in ns — verifying that the operator's
+// per-tenant write RoleBinding (`hanzo-cloud-platform-tenant`) has landed rather
+// than being fooled by cluster-wide read-only `get/list/watch` on resourcequotas.
+// It POSTs a SelfSubjectAccessReview and reads .status.allowed. A create error
+// (rare) is returned so the poller can retry-within-window rather than fail on a flake.
+func (k *k8sClient) canCreateResourceQuotas(ctx context.Context, ns string) (bool, error) {
 	ssar := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "authorization.k8s.io/v1",
 		"kind":       "SelfSubjectAccessReview",
 		"spec": map[string]any{
 			"resourceAttributes": map[string]any{
 				"namespace": ns,
-				"verb":      "get",
+				"verb":      "create",
 				"group":     "", // core API group
 				"resource":  "resourcequotas",
 			},
